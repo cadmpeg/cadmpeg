@@ -484,3 +484,87 @@ fn a_body_whose_composite_state_is_not_readable_gives_up_its_snapshot() {
         assert_eq!(inputs.solid_parts(1).is_ok(), parts == Some(1), "{stated}");
     }
 }
+
+#[test]
+fn thin_extrude_replay_refuses_missing_reversal_key() {
+    use super::sketch::{SketchFrame, SolvedEntity, SolvedGeometry, SolvedSketch};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = with_parts(&[]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let bundle = archive::Bundle::open(&ctx, view).unwrap();
+    let mut report = super::Report::default();
+    let inputs = topology::Inputs::new(
+        &bundle,
+        "partstudios/studio",
+        "synthetic-microversion",
+        &[],
+        &mut report,
+    );
+    inputs.sketches.borrow_mut().push(SolvedSketch {
+        id: SketchId::mint(id("sketch", "sk")).unwrap(),
+        owner: id("feature", "sk"),
+        name: None,
+        frame: SketchFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+        },
+        entities: vec![SolvedEntity {
+            id: SketchEntityId::mint(id("entity", "sk/edge")).unwrap(),
+            construction: false,
+            endpoint_refs: Vec::new(),
+            conic: None,
+            geometry: SolvedGeometry::Line {
+                start: Point2 { u: 0.0, v: 0.0 },
+                end: Point2 { u: 1.0, v: 0.0 },
+            },
+        }],
+        carriers: Vec::new(),
+        relations: Vec::new(),
+        unread: false,
+    });
+    let compact = "%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1S9$sk.wireOpS9$queryTypeB9$QueryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS4$edge";
+    let wall_query = json!({
+        "queryString": format!(
+            "query=qCompressed(1.0,{},id);",
+            json::to_string(&compact).unwrap()
+        )
+    });
+    let feature = json!({
+        "featureId": "thin",
+        "featureType": "extrude",
+        "name": "Thin",
+        "parameters": [
+            {"parameterId": "bodyType", "value": "THIN"},
+            {"parameterId": "operationType", "value": "NEW"},
+            {"parameterId": "endBound", "value": "BLIND"},
+            {"parameterId": "depth", "expression": "2 mm"},
+            {"parameterId": "wallShape", "queries": [wall_query]}
+        ]
+    });
+    let mut map_report = super::Report::default();
+    let mut staged = super::history::Staged::default();
+    let usage = super::parameter_usage::ParameterUsage::new(&feature);
+    let result = super::features::map(
+        &feature,
+        1,
+        &inputs,
+        &super::history::History::default(),
+        &mut staged,
+        &mut map_report,
+        &usage,
+    );
+    let err = result.expect_err("thin extrude missing oppositeDirection must refuse in replay");
+    assert!(
+        err.reason.contains("oppositeDirection"),
+        "unexpected refusal: {err:?}"
+    );
+}

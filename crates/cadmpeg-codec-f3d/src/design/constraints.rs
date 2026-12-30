@@ -389,7 +389,10 @@ fn exact_rectangular_pattern(
                 return None;
             }
             let distance =
-                cadmpeg_ir::scalar::Length::new(direction.evaluated_distance.get() * 10.0);
+                cadmpeg_ir::scalar::Length::new(
+                    direction.evaluated_distance.get()
+                        * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                );
             let distance = distance?;
             if distance_parameter.is_some_and(|parameter| {
                 design_length(parameter)

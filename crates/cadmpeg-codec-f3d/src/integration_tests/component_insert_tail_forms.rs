@@ -49,7 +49,9 @@ fn paired_frame_rejected(
     });
     findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
-            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+            && finding
+                .message
+                .starts_with("Fusion Design parameter scope has an invalid paired frame")
     })
 }
 

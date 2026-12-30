@@ -17,7 +17,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
-use super::super::ops::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
+use super::super::ops::UNREAD_BOOLEAN;
 
 pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) scope: &'a ProductDefinitionId,
@@ -99,22 +99,7 @@ pub(in crate::design_v11) fn separate_joins(
             continue;
         }
         let feature = &mut features[index];
-        let (boolean, field) =
-            if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
-                (thicken.boolean.as_mut(), OWN_BOOLEAN_FIELD)
-            } else {
-                let output = feature.definition.operation.solid_output_mut();
-                (
-                    output.and_then(|output| output.boolean.as_mut()),
-                    BOOLEAN_FIELD,
-                )
-            };
-        let joins = |boolean: &&mut Boolean| {
-            let join = BooleanOp::Join;
-            matches!(boolean, Boolean::Apply { op, .. } if *op == join)
-        };
-        if let Some(boolean) = boolean.filter(joins) {
-            *boolean = Boolean::NewBody;
+        if let Some(field) = feature.definition.operation.promote_leading_new_body() {
             separate.push((feature.id.clone(), field));
         }
     }

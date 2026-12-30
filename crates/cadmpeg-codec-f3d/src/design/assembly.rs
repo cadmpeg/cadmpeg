@@ -1398,7 +1398,7 @@ fn scope_limits(
     };
     let scale = match limits.kind {
         DesignAssemblyLimitKind::Angular => 1.0,
-        DesignAssemblyLimitKind::Linear => 10.0,
+        DesignAssemblyLimitKind::Linear => crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
     };
     let (minimum, maximum) = ordered_limits(limits.minimum() * scale, limits.maximum() * scale)
         .ok_or_else(|| {
@@ -1633,7 +1633,7 @@ fn project_assembly_joint(
     let angle = FiniteReal::new(alignment.angle())
         .ok_or_else(|| CodecError::Malformed("joint angle must be finite".into()))?;
     let [x, y, z] = alignment.offset().map(|value| {
-        FiniteReal::new(value * 10.0)
+        FiniteReal::new(value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
             .ok_or_else(|| CodecError::Malformed("joint translation_offset must be finite".into()))
     });
     let offset = [x?, y?, z?];
@@ -1696,9 +1696,9 @@ fn rigid_group_member_joints(
         return projected;
     };
     let angle = FiniteReal::new(alignment.angle());
-    let offset = alignment
-        .offset()
-        .map(|value| FiniteReal::new(value * 10.0));
+    let offset = alignment.offset().map(|value| {
+        FiniteReal::new(value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
+    });
     let first_frame = super::components::neutral_transform(first.frame.transform.rows());
     let (Some(angle), [Some(x), Some(y), Some(z)], Ok(first_frame)) = (angle, offset, first_frame)
     else {

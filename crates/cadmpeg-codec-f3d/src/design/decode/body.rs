@@ -268,9 +268,9 @@ fn body_bounds_record(
                 .ok_or_else(|| CodecError::malformed("scene bounds component index overflow"))?,
         ];
         FinitePoint3::new(Point3::new(
-            values[x].get() * 10.0,
-            values[y].get() * 10.0,
-            values[z].get() * 10.0,
+            values[x].get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+            values[y].get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+            values[z].get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
         ))
         .ok_or_else(|| {
             CodecError::Malformed("scene bounds maximum and minimum must be finite".into())

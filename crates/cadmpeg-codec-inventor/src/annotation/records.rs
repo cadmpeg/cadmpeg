@@ -103,7 +103,7 @@ pub(super) const PAIR_RELATION: [u8; 16] = [
 pub(super) const EDGE_ITEM: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
-pub(super) const WORK_AXIS: [u8; 16] = crate::sketch::spatial::WORK_AXIS_TYPE;
+pub(super) const WORK_AXIS: [u8; 16] = crate::pmdc::class_offsets::WORK_AXIS_TYPE;
 pub(super) const GEOMETRY_LINK: [u8; 16] = [
     0x97, 0x11, 0x32, 0x7c, 0x5a, 0x4b, 0x08, 0xdd, 0x9a, 0x44, 0x21, 0xb6, 0x52, 0x00, 0xc2, 0x5e,
 ];
@@ -1203,7 +1203,7 @@ pub(super) fn tolerance_feature(
     expect_type(
         segment,
         content.next,
-        &[crate::label::FEATURE_LABEL_TYPE],
+        &[crate::pmdc::class_offsets::FEATURE_LABEL_TYPE],
         "tolerance-feature label",
     )?;
     expect_type(

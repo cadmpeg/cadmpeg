@@ -158,49 +158,83 @@ pub(super) fn validate_dimension_companion_recipes<'a>(
     }
 }
 
-pub(super) fn validate_dimension_locus_pairs<'a>(
+struct LocusPairRow<'a> {
+    id: &'a str,
+    record_index: u32,
+    companion_record_index: u32,
+    governing_companion_record_index: u32,
+    byte_offset: u64,
+    paired_byte_offset: u64,
+    first_locus: Option<u32>,
+    second_locus: u32,
+}
+
+fn validate_locus_pairs<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
+    pairs: impl IntoIterator<Item = LocusPairRow<'a>>,
+    excluded_companions: &[&HashSet<(&'a str, u32)>],
+    message: &'static str,
 ) -> HashSet<(&'a str, u32)> {
     let native = ctx.native;
-    let companions_by_index = &ctx.companions_by_index;
-    let sketch_geometry_indices = &ctx.sketch_geometry_indices;
     let by_offset = design::decode::dimension_frames::DimensionOwners::new(
         &native.design_parameter_owners,
         &native.design_parameters,
     );
-    let mut locus_pair_indices = HashSet::new();
-    let mut locus_pair_companions = HashSet::new();
-    for pair in &native.design_dimension_locus_pairs {
-        let native_stream = design_stream(&pair.id);
-        let unique_index = locus_pair_indices.insert((native_stream, pair.record_index));
-        let unique_companion =
-            locus_pair_companions.insert((native_stream, pair.companion_record_index));
-        let companion = companions_by_index.get(&(native_stream, pair.companion_record_index));
-        let companion_contains_frame = companion.is_some_and(|companion| {
-            companion_holds_frame(ctx, native_stream, companion, pair.byte_offset())
-        });
-        let dimension_companion = companion
-            .is_some_and(|companion| is_dimension_companion(ctx, native_stream, companion));
-        let governs_following_dimension = by_offset.following(&pair.id, pair.paired_byte_offset())
-            == Some(pair.governing_companion_record_index);
-        let valid = companion_contains_frame
-            && dimension_companion
-            && governs_following_dimension
-            && sketch_geometry_indices.contains(&(native_stream, pair.loci()[0].geometry_index()))
-            && sketch_geometry_indices.contains(&(native_stream, pair.loci()[1].geometry_index()))
+    let mut pair_indices = HashSet::new();
+    let mut pair_companions = HashSet::new();
+    for pair in pairs {
+        let stream = design_stream(pair.id);
+        let unique_index = pair_indices.insert((stream, pair.record_index));
+        let unique_companion = pair_companions.insert((stream, pair.companion_record_index));
+        let companion = ctx
+            .companions_by_index
+            .get(&(stream, pair.companion_record_index));
+        let valid = companion.is_some_and(|c| {
+            companion_holds_frame(ctx, stream, c, pair.byte_offset)
+                && is_dimension_companion(ctx, stream, c)
+        }) && by_offset.following(pair.id, pair.paired_byte_offset)
+            == Some(pair.governing_companion_record_index)
+            && !excluded_companions
+                .iter()
+                .any(|set| set.contains(&(stream, pair.companion_record_index)))
+            && pair
+                .first_locus
+                .into_iter()
+                .chain([pair.second_locus])
+                .all(|index| ctx.sketch_geometry_indices.contains(&(stream, index)))
             && unique_index
             && unique_companion;
         if !valid {
-            push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design dimension locus pair has an invalid frame or geometry link",
-                Some(pair.id.clone()),
-            );
+            push_constant_finding(findings, Check::NativeLinks, message, Some(pair.id.into()));
         }
     }
-    locus_pair_companions
+    pair_companions
+}
+
+pub(super) fn validate_dimension_locus_pairs<'a>(
+    ctx: &Ctx<'a, '_>,
+    findings: &mut Vec<Finding>,
+) -> HashSet<(&'a str, u32)> {
+    validate_locus_pairs(
+        ctx,
+        findings,
+        ctx.native
+            .design_dimension_locus_pairs
+            .iter()
+            .map(|p| LocusPairRow {
+                id: &p.id,
+                record_index: p.record_index,
+                companion_record_index: p.companion_record_index,
+                governing_companion_record_index: p.governing_companion_record_index,
+                byte_offset: p.byte_offset(),
+                paired_byte_offset: p.paired_byte_offset(),
+                first_locus: Some(p.loci()[0].geometry_index()),
+                second_locus: p.loci()[1].geometry_index(),
+            }),
+        &[],
+        "Fusion Design dimension locus pair has an invalid frame or geometry link",
+    )
 }
 
 pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec<Finding>) {
@@ -538,45 +572,23 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
     locus_pair_companions: &HashSet<(&'a str, u32)>,
     locus_group_companions: &HashSet<(&'a str, u32)>,
 ) {
-    let native = ctx.native;
-    let companions_by_index = &ctx.companions_by_index;
-    let sketch_geometry_indices = &ctx.sketch_geometry_indices;
-    let by_offset = design::decode::dimension_frames::DimensionOwners::new(
-        &native.design_parameter_owners,
-        &native.design_parameters,
+    validate_locus_pairs(
+        ctx,
+        findings,
+        ctx.native
+            .design_dimension_null_locus_pairs
+            .iter()
+            .map(|p| LocusPairRow {
+                id: &p.id,
+                record_index: p.record_index,
+                companion_record_index: p.companion_record_index,
+                governing_companion_record_index: p.governing_companion_record_index,
+                byte_offset: p.byte_offset(),
+                paired_byte_offset: p.paired_byte_offset(),
+                first_locus: None,
+                second_locus: p.loci()[1].geometry_index(),
+            }),
+        &[locus_pair_companions, locus_group_companions],
+        "Fusion Design null-locus dimension pair has an invalid frame or geometry link",
     );
-    let mut null_locus_pair_indices = HashSet::new();
-    let mut null_locus_pair_companions = HashSet::new();
-    for pair in &native.design_dimension_null_locus_pairs {
-        let native_stream = design_stream(&pair.id);
-        let unique_index = null_locus_pair_indices.insert((native_stream, pair.record_index));
-        let unique_companion =
-            null_locus_pair_companions.insert((native_stream, pair.companion_record_index));
-        let companion = companions_by_index.get(&(native_stream, pair.companion_record_index));
-        let companion_contains_frame = companion.is_some_and(|companion| {
-            companion_holds_frame(ctx, native_stream, companion, pair.byte_offset())
-        });
-        let dimension_companion = companion
-            .is_some_and(|companion| is_dimension_companion(ctx, native_stream, companion));
-        let governs_following_dimension = by_offset.following(&pair.id, pair.paired_byte_offset())
-            == Some(pair.governing_companion_record_index);
-        let companion_has_typed_frame = locus_pair_companions
-            .contains(&(native_stream, pair.companion_record_index))
-            || locus_group_companions.contains(&(native_stream, pair.companion_record_index));
-        let valid = companion_contains_frame
-            && dimension_companion
-            && governs_following_dimension
-            && !companion_has_typed_frame
-            && sketch_geometry_indices.contains(&(native_stream, pair.loci()[1].geometry_index()))
-            && unique_index
-            && unique_companion;
-        if !valid {
-            push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design null-locus dimension pair has an invalid frame or geometry link",
-                Some(pair.id.clone()),
-            );
-        }
-    }
 }

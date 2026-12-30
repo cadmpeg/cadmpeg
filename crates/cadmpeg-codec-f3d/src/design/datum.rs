@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 pub(crate) mod axis;
 pub(crate) mod entity_scopes;
 
-const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
