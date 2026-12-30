@@ -1453,30 +1453,7 @@ impl<'a> Builder<'a> {
                 curve_owners,
             )
         };
-        let build_index = |warm: bool| {
-            let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-            if warm {
-                std::thread::scope(|scope| {
-                    scope.spawn(|| {
-                        // discarded-value: warms the ModelIndex surface lookup table ahead of parallel queries.
-                        let _ = idx.surfaces("", cadmpeg_ir::index::StandardIndex);
-                    });
-                    scope.spawn(|| {
-                        // discarded-value: warms the ModelIndex curve lookup table ahead of parallel queries.
-                        let _ = idx.curves("", cadmpeg_ir::index::StandardIndex);
-                    });
-                    scope.spawn(|| {
-                        // discarded-value: warms the ModelIndex point lookup table ahead of parallel queries.
-                        let _ = idx.points("", cadmpeg_ir::index::StandardIndex);
-                    });
-                    scope.spawn(|| {
-                        idx.warm_procedural();
-                    });
-                });
-            }
-            idx
-        };
-
+        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let (
             (coedge_faces, edge_coedges),
             (points, bodies, shells, children, faces),
@@ -1490,26 +1467,41 @@ impl<'a> Builder<'a> {
                 surface_owners,
                 curve_owners,
             ),
-            model_index,
         ) = if use_parallel_tables {
             let mut slot_coedges = None;
             let mut slot_topo_a = None;
             let mut slot_topo_b = None;
             let mut slot_geom = None;
-            let mut slot_index = None;
             std::thread::scope(|scope| {
                 scope.spawn(|| slot_coedges = Some(build_coedge_maps()));
                 scope.spawn(|| slot_topo_a = Some(build_topo_a()));
                 scope.spawn(|| slot_topo_b = Some(build_topo_b()));
                 scope.spawn(|| slot_geom = Some(build_geom()));
-                scope.spawn(|| slot_index = Some(build_index(true)));
+                scope.spawn(|| {
+                    // discarded-value: warms the ModelIndex surface lookup table ahead of parallel queries.
+                    let _ = model_index.surfaces("", cadmpeg_ir::index::StandardIndex);
+                });
+                scope.spawn(|| {
+                    // discarded-value: warms the ModelIndex curve lookup table ahead of parallel queries.
+                    let _ = model_index.curves("", cadmpeg_ir::index::StandardIndex);
+                });
+                scope.spawn(|| {
+                    // discarded-value: warms the ModelIndex point lookup table ahead of parallel queries.
+                    let _ = model_index.points("", cadmpeg_ir::index::StandardIndex);
+                });
+                scope.spawn(|| {
+                    // discarded-value: warms the ModelIndex vertex lookup table ahead of parallel queries.
+                    let _ = model_index.vertices("", cadmpeg_ir::index::StandardIndex);
+                });
+                scope.spawn(|| {
+                    model_index.warm_procedural();
+                });
             });
             (
                 slot_coedges.unwrap_or_else(build_coedge_maps),
                 slot_topo_a.unwrap_or_else(build_topo_a),
                 slot_topo_b.unwrap_or_else(build_topo_b),
                 slot_geom.unwrap_or_else(build_geom),
-                slot_index.unwrap_or_else(|| build_index(true)),
             )
         } else {
             (
@@ -1517,7 +1509,6 @@ impl<'a> Builder<'a> {
                 build_topo_a(),
                 build_topo_b(),
                 build_geom(),
-                build_index(false),
             )
         };
         let extra_model_index = extra_curves_doc.map(cadmpeg_ir::index::ModelIndex::new_model_only);
@@ -2534,7 +2525,10 @@ impl<'a> Builder<'a> {
                     let Some(body) = display.body(face_id) else {
                         continue;
                     };
-                    let Some(&(Some(look), body_hidden)) = body_cache.get(body) else {
+                    let (body_look, body_hidden) = *body_cache
+                        .entry(body)
+                        .or_insert_with(|| (display.look(body), hides(body)));
+                    let Some(look) = body_look else {
                         continue;
                     };
                     (look, Some(body), body_hidden)

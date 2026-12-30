@@ -1699,10 +1699,10 @@ fn node_visibility(
     (out, ambiguous)
 }
 
-pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> FastMap<String, u64> {
+pub(crate) fn scanned_browser_node_entities(bytes: &[u8], workers: usize) -> FastMap<String, u64> {
     let mut entities = FastMap::default();
     let mut ambiguous = FastSet::default();
-    for record in scan_browser_node_identities(bytes) {
+    for record in scan_browser_node_identities(bytes, workers) {
         let key = record.guid.to_ascii_lowercase();
         if let Some(previous) = entities.get(&key) {
             if *previous != record.entity_suffix && !ambiguous.contains(&key) {
@@ -1750,12 +1750,8 @@ fn has_lp_ascii_guid(bytes: &[u8], start: usize) -> bool {
     true
 }
 
-fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
+fn scan_browser_node_identities(bytes: &[u8], workers: usize) -> Vec<ScannedBrowserNodeIdentity> {
     const MIN_TAIL: usize = 4 + 36 * 2 + 2 + 9;
-    // Max bytes read past `guid_at` by `parse_browser_node_from_guid`:
-    // 4 (len) + 72 (UTF-16LE GUID) + 2 (flags) + 2 * TYPED_LOCAL_REFERENCE_LEN (102).
-    const OVERLAP: usize =
-        4 + 36 * 2 + 2 + 2 * cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
     const PARALLEL_THRESHOLD: usize = 256 * 1024;
     let Some(limit) = bytes.len().checked_sub(MIN_TAIL) else {
         return Vec::new();
@@ -1764,30 +1760,23 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
     let finder = &*GUID_LEN_FINDER;
     let scan_range = |start: usize, end: usize| {
         let mut out = Vec::new();
-        let slice_end = end
-            .checked_add(OVERLAP)
-            .map_or(bytes.len(), |s| s.min(bytes.len()));
-        let window = &bytes[start..slice_end];
-        let rel_limit = end - start;
-        let search_end = rel_limit
+        let search_end = end
             .checked_add(GUID_LEN_NEEDLE.len() - 1)
-            .map_or(window.len(), |s| s.min(window.len()));
-        let mut from = 0usize;
-        while from < rel_limit {
-            let Some(rel) = finder.find(&window[from..search_end]) else {
+            .map_or(bytes.len(), |s| s.min(bytes.len()));
+        let mut from = start;
+        while from < end {
+            let Some(rel) = finder.find(&bytes[from..search_end]) else {
                 break;
             };
-            let local_at = from + rel;
-            if local_at >= rel_limit {
+            let at = from + rel;
+            if at >= end {
                 break;
             }
-            from = local_at + 1;
-            if !has_lp_ascii_guid(window, local_at) {
+            from = at + 1;
+            if !has_lp_ascii_guid(bytes, at) {
                 continue;
             }
-            if let Some(payload) =
-                super::presentation::parse_browser_node_from_guid(window, local_at)
-            {
+            if let Some(payload) = super::presentation::parse_browser_node_from_guid(bytes, at) {
                 out.push(ScannedBrowserNodeIdentity {
                     guid: payload.guid,
                     entity_suffix: payload.entity_suffix,
@@ -1796,7 +1785,6 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
         }
         out
     };
-    let workers = cadmpeg_core::parallelism();
     if workers <= 1 || bytes.len() < PARALLEL_THRESHOLD {
         return scan_range(0, limit);
     }
@@ -2804,7 +2792,7 @@ mod tests {
         bytes.extend_from_slice(&[0, 0, 1]);
         bytes.extend_from_slice(&42u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 0]);
-        let scanned = super::scanned_browser_node_entities(&bytes);
+        let scanned = super::scanned_browser_node_entities(&bytes, 1);
         assert_eq!(scanned.get(&GUID.to_ascii_lowercase()).copied(), Some(42));
     }
 

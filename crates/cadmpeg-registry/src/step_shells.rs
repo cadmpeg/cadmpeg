@@ -331,6 +331,13 @@ fn extract_shell_subset<'ir>(
     geom: &'ir Topology,
     target_shells: &FastSet<&'ir str>,
 ) -> Result<Topology, CodecError> {
+    if target_shells.len() == geom.shells.len() {
+        let mut records = geom.clone();
+        records.bodies.clear();
+        records.regions.clear();
+        return Ok(records);
+    }
+    // `coedge.radial_next` is not traversed because `cadmpeg-measure` does not read it.
     let mut keep_shells: FastSet<&'ir str> = FastSet::default();
     let mut keep_faces: FastSet<&'ir str> = FastSet::default();
     let mut keep_loops: FastSet<&'ir str> = FastSet::default();
@@ -782,12 +789,39 @@ fn measure_shells<'ir>(
         .iter()
         .map(|row| (row.body().as_str(), row))
         .collect();
-    Ok(owners
+    let mut results: BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>> = owners
         .iter()
         .filter_map(|(&shell, (body, _))| {
             Some((shell, MeasuredShell::of(rows.get(body.as_str())?)))
         })
-        .collect())
+        .collect();
+    let uncertain_bodies: Vec<BodyId> = owners
+        .iter()
+        .filter(|(&shell, _)| matches!(results.get(shell), Some(Err(_))))
+        .map(|(_, (body, _))| body.clone())
+        .collect();
+    if !uncertain_bodies.is_empty() {
+        let fallback = measurer.measure(
+            ctx,
+            &Selection {
+                bodies: uncertain_bodies,
+                ..Selection::default()
+            },
+        )?;
+        let fallback_rows: BTreeMap<&str, &BodyMeasures> = fallback
+            .bodies()
+            .iter()
+            .map(|row| (row.body().as_str(), row))
+            .collect();
+        for (&shell, (body, _)) in &owners {
+            if matches!(results.get(shell), Some(Err(_))) {
+                if let Some(row) = fallback_rows.get(body.as_str()) {
+                    results.insert(shell, MeasuredShell::of(row));
+                }
+            }
+        }
+    }
+    Ok(results)
 }
 
 fn roles(

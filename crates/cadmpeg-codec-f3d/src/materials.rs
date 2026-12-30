@@ -1443,90 +1443,22 @@ fn scan_one_design_bulkstream(
     else {
         return Ok(None);
     };
-    let (
-        body_map,
-        body_appearances,
-        occurrence_appearances,
-        (presentations, names_without_material),
-    ) = if workers > 1 {
-        let mut body_map = None;
-        let mut body_appearances = None;
-        let mut occurrence_appearances = None;
-        let mut pres_pair = None;
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                body_map = Some(crate::design::decode::body::body_bindings(bytes, &metadata));
-            });
-            scope.spawn(|| {
-                body_appearances = Some(collect_body_appearances(bytes, &metadata, workers));
-            });
-            scope.spawn(|| {
-                occurrence_appearances =
-                    Some(occurrences::read_stream(stream_name, bytes, &metadata));
-            });
-            scope.spawn(|| {
-                let result = (|| -> Result<_, CodecError> {
-                    let presentations =
-                        crate::design::decode::presentation::scan_body_presentations(
-                            scan,
-                            stream_name,
-                            bytes,
-                            &metadata,
-                        )?;
-                    let names_without_material =
-                        crate::design::decode::presentation::scan_names_without_material(
-                            scan,
-                            stream_name,
-                            bytes,
-                            &metadata,
-                            &presentations,
-                        )?;
-                    Ok((presentations, names_without_material))
-                })();
-                pres_pair = Some(result);
-            });
-        });
-        let (Some(body_map), Some(body_appearances), Some(occurrence_appearances), Some(pres_pair)) = (
-            body_map,
-            body_appearances,
-            occurrence_appearances,
-            pres_pair,
-        ) else {
-            return Err(CodecError::Malformed(
-                "F3D BulkStream parallel scan did not complete".into(),
-            ));
-        };
-        (
-            body_map?,
-            body_appearances?,
-            occurrence_appearances?,
-            pres_pair?,
-        )
-    } else {
-        let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-        let body_appearances = collect_body_appearances(bytes, &metadata, 1)?;
-        let occurrence_appearances = occurrences::read_stream(stream_name, bytes, &metadata)?;
-        let presentations = crate::design::decode::presentation::scan_body_presentations(
-            scan,
-            stream_name,
-            bytes,
-            &metadata,
-        )?;
-        let names_without_material =
-            crate::design::decode::presentation::scan_names_without_material(
-                scan,
-                stream_name,
-                bytes,
-                &metadata,
-                &presentations,
-            )?;
-        (
-            body_map,
-            body_appearances,
-            occurrence_appearances,
-            (presentations, names_without_material),
-        )
-    };
+    let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
+    let body_appearances = collect_body_appearances(bytes, &metadata, workers)?;
+    let occurrence_appearances = occurrences::read_stream(stream_name, bytes, &metadata)?;
+    let presentations = crate::design::decode::presentation::scan_body_presentations(
+        scan,
+        stream_name,
+        bytes,
+        &metadata,
+    )?;
+    let names_without_material = crate::design::decode::presentation::scan_names_without_material(
+        scan,
+        stream_name,
+        bytes,
+        &metadata,
+        &presentations,
+    )?;
     Ok(Some(ScannedDesignBulkStream {
         stream: stream_name.to_owned(),
         body_map,
@@ -1993,7 +1925,7 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, workers);
     let containers = metadata
         .types
         .iter()
@@ -2341,7 +2273,7 @@ pub(crate) fn browser_body_appearances(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, 1);
     let strings = lp_utf16_strings(bytes);
     let own = StoredAppearance::read(&strings, |_| None);
     dedup_browser_body_appearances(

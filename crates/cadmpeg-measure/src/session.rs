@@ -1198,7 +1198,17 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             placements,
             density: self.options.density,
         };
-        let body_out: Vec<BodyMeasures> = body_rows.iter().map(|body| bodies.row(body)).collect();
+        let body_out: Vec<BodyMeasures> = body_rows
+            .iter()
+            .map(|body| {
+                let mut row = bodies.row(body);
+                if work == Work::Body {
+                    // `FaceNeeds::Solid` skips `AREA_MOMENTS`, so never expose an area centroid.
+                    row.area_centroid = None;
+                }
+                row
+            })
+            .collect();
         Ok(SubsetMeasures {
             body_out,
             face_out,

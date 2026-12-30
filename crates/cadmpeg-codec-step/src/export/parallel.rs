@@ -109,9 +109,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
 
-            let mut lpt_indices = wave_indices.clone();
-            lpt_indices.sort_by(|&a, &b| plan[b].face_count.cmp(&plan[a].face_count));
-            let forks_lpt = {
+            let forks = {
                 let sources = ChunkSources {
                     tables: &self.tables,
                     approximations: self.approximations.ahead_view(),
@@ -123,7 +121,7 @@ impl<'a> Builder<'a> {
                         workers,
                         max_inflight_weight: None,
                     },
-                    &lpt_indices,
+                    &wave_indices,
                     |&index| u64_from_index(plan[index].face_count),
                     |fork_ctx, &index| {
                         let meta = &plan[index];
@@ -138,18 +136,7 @@ impl<'a> Builder<'a> {
                     },
                 )
             };
-            let mut pos_by_reg =
-                FastMap::with_capacity_and_hasher(wave_indices.len(), FastBuildHasher::default());
-            for (pos, &reg_idx) in wave_indices.iter().enumerate() {
-                pos_by_reg.insert(reg_idx, pos);
-            }
-            let mut by_wave_pos: Vec<Option<_>> = (0..wave_indices.len()).map(|_| None).collect();
-            for (reg_idx, forked) in lpt_indices.into_iter().zip(forks_lpt) {
-                if let Some(&pos) = pos_by_reg.get(&reg_idx) {
-                    by_wave_pos[pos] = Some(forked);
-                }
-            }
-            let mut forks = by_wave_pos.into_iter();
+            let mut forks = forks.into_iter();
 
             let Some(&last_wave_reg) = wave_indices.last() else {
                 continue;
@@ -166,7 +153,7 @@ impl<'a> Builder<'a> {
                     cursor += 1;
                     continue;
                 }
-                let Some(Some(forked)) = forks.next() else {
+                let Some(forked) = forks.next() else {
                     refused_at = Some(cursor);
                     break;
                 };
