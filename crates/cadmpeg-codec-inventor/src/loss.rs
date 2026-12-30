@@ -87,6 +87,9 @@ pub(crate) enum InventorLossCode {
     FeatureProfileBodyUndecoded,
     /// Splitting a composite loop region exceeded `SPLIT_LOOP_LIMIT`.
     FeatureProfileSplitLoopLimitReached,
+    /// Splitting a composite loop region was refused because an unselected
+    /// or incomplete curve touched or lay inside the selected material.
+    FeatureProfileSplitRefused,
     /// A feature label name stores unpaired UTF-16 surrogates, which the
     /// neutral name replaces.
     FeatureLabelNameReplaced,
@@ -305,6 +308,9 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceKindConflict,
     /// A `UFRxDoc` occurrence names no external reference.
     AssemblyOccurrenceWithoutReference,
+    /// A family-member reference names no factory, or the factory flag of a
+    /// reference does not agree with the members that name it.
+    AssemblyFamilyMemberUnlinked,
     AssemblyLodTableUnattributed,
     /// The occurrence patterns of a `UFRxDoc` model state stay in the native
     /// records without a component pattern (AS-03).
@@ -492,6 +498,7 @@ impl InventorLossCode {
             }
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureProfileSplitLoopLimitReached => "feature.profile-split-loop-limit-reached",
+            Self::FeatureProfileSplitRefused => "feature.profile-split-refused",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
@@ -774,6 +781,7 @@ impl InventorLossCode {
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceKindConflict => "assembly.occurrence-kind-conflict",
             Self::AssemblyOccurrenceWithoutReference => "assembly.occurrence-without-reference",
+            Self::AssemblyFamilyMemberUnlinked => "assembly.family-member-unlinked",
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
@@ -1042,6 +1050,7 @@ impl InventorLossCode {
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::FeatureProfileSplitLoopLimitReached
+            | Self::FeatureProfileSplitRefused
             | Self::SketchConstructionUnresolved
             | Self::SketchConstructionCarrierConflict
             | Self::SketchDegenerateLineNative
@@ -1152,6 +1161,7 @@ impl InventorLossCode {
             | Self::AssemblyLodTableFormAssumed
             | Self::AssemblyOccurrencePatternCountAssumed
             | Self::AssemblyOccurrencePatternIdUnlinked
+            | Self::AssemblyFamilyMemberUnlinked
             | Self::AssemblyOccurrencePatternPrototypeMismatch
             | Self::AssemblyOccurrencePatternVersionAssumed
             | Self::AssemblyOccurrencePatternGridUnmatched => LossTaxonomy::DecodeDiagnostic,
@@ -1268,6 +1278,7 @@ mod tests {
                 "sketch.spatial-constraint-curve-unevaluated",
                 "feature.profile-body-undecoded",
                 "feature.profile-split-loop-limit-reached",
+                "feature.profile-split-refused",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
                 "feature.edge-selection-empty-items-native",
@@ -1465,6 +1476,7 @@ mod tests {
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-kind-conflict",
                 "assembly.occurrence-without-reference",
+                "assembly.family-member-unlinked",
                 "assembly.lod-table-unattributed",
                 "assembly.occurrence-pattern-native",
                 "assembly.occurrence-pattern-count-assumed",

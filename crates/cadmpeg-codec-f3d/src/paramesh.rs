@@ -74,6 +74,7 @@ const ELEMENT_TRIANGLE_DELTA_CODE: u32 = 7;
 const ROLE_QUADS: u32 = 3;
 const PACKED_DIRECTION_BYTES: u32 = 8;
 
+#[derive(Clone)]
 pub(crate) struct MeshContainer {
     pub(crate) split_streams: Vec<cadmpeg_f3d_native::records::mesh::DesignMeshSplitStream>,
     pub(crate) face_group_metadata: Option<cadmpeg_f3d_native::records::mesh::DesignMeshFaceGroups>,
@@ -97,6 +98,7 @@ pub(crate) enum MeshAttributeDomain {
     Triangle,
 }
 
+#[derive(Clone)]
 pub(crate) struct MeshAttribute {
     pub(crate) role: u32,
     pub(crate) resource_guid: Option<String>,
@@ -106,6 +108,7 @@ pub(crate) struct MeshAttribute {
     pub(crate) addressing: MeshAttributeAddressing,
 }
 
+#[derive(Clone)]
 pub(crate) enum MeshAttributeAddressing {
     Vertex,
     Corner(Vec<u32>),
@@ -129,6 +132,7 @@ pub(crate) enum FloatWidth {
     Quad,
 }
 
+#[derive(Clone)]
 pub(crate) struct TriangleDeltaStream {
     values: Vec<u8>,
     decoded: Vec<u32>,
@@ -149,6 +153,7 @@ impl TriangleDeltaStream {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum MeshElements {
     Float { width: FloatWidth, values: Vec<u8> },
     PackedDirection { values: Vec<u8> },
@@ -201,6 +206,7 @@ impl MeshElements {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct MeshTriangleGroup {
     pub(crate) source_id: String,
     pub(crate) triangles: Vec<u32>,
@@ -386,7 +392,7 @@ struct RegisteredChannel<'a> {
     groups: UniqueFaceGroups,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct UniqueFaceGroups(Vec<(u32, String)>);
 
 impl UniqueFaceGroups {

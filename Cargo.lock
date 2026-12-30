@@ -446,10 +446,15 @@ dependencies = [
 name = "cadmpeg-codec-dwg"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+ "encoding_rs",
+ "libm",
+ "memchr",
  "serde_json",
 ]
 

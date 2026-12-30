@@ -5180,7 +5180,11 @@ impl<'r> Reader<'r, '_> {
                 .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
                 .count();
             let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let heavy_inner_workers = heavy_inner_workers_for(outer_workers, active_heavy);
+            let heavy_inner_workers = if active_heavy <= 1 {
+                outer_workers.max(1)
+            } else {
+                heavy_inner_workers_for(outer_workers, active_heavy)
+            };
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));

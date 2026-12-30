@@ -35,7 +35,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::geometry::GeometryData;
 use super::placement2::{placement2, Placement2};
 use super::reference::references;
-use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
+use super::{named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
 mod saved;
@@ -224,15 +224,8 @@ impl<'a> Reader<'a> {
     }
 
     fn text(&mut self, id: u64, value: &Value, field: &str) -> Option<NonBlankString> {
-        decode_text(
-            self.exchange,
-            value,
-            &mut self.losses,
-            id,
-            field,
-            StepLossCode::MetadataStringInvalid,
-        )
-        .and_then(NonBlankString::new)
+        super::decode_metadata_text(self.exchange, value, &mut self.losses, id, field)
+            .and_then(NonBlankString::new)
     }
 
     fn name(&mut self, id: u64, value: &Value) -> Option<String> {
