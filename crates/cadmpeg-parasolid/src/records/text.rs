@@ -228,7 +228,7 @@ impl<'v> Tokens<'v> {
         out: &mut Vec<u8>,
     ) -> Result<(), TransmitStopReason> {
         match data_type {
-            DataType::Pointer => write_index(out, self.index()?)?,
+            DataType::Pointer | DataType::Tag => write_index(out, self.index()?)?,
             DataType::Byte => out.push(self.byte()?),
             DataType::Char => out.push(self.character()?),
             DataType::Logical => out.push(match self.character()? {

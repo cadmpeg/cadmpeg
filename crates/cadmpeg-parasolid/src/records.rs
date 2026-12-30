@@ -254,13 +254,16 @@ pub enum DataType {
     /// `h`: one Hvec value.
     #[serde(rename = "h")]
     Hvec,
+    /// `t`: one tag, stored as a biased-index node reference.
+    #[serde(rename = "t")]
+    Tag,
     /// A declared type code without an established instance width.
     #[serde(skip)]
     Unestablished(u8),
 }
 
 impl DataType {
-    const CODES: [(u8, Self); 12] = [
+    const CODES: [(u8, Self); 13] = [
         (b'u', Self::Byte),
         (b'c', Self::Char),
         (b'l', Self::Logical),
@@ -273,6 +276,7 @@ impl DataType {
         (b'v', Self::Vector),
         (b'b', Self::Box),
         (b'h', Self::Hvec),
+        (b't', Self::Tag),
     ];
 
     fn read(value: &str) -> Option<Self> {
@@ -280,7 +284,7 @@ impl DataType {
             return None;
         };
         match code {
-            b'q' | b't' => Some(Self::Unestablished(code)),
+            b'q' => Some(Self::Unestablished(code)),
             _ => Self::CODES
                 .iter()
                 .find_map(|&(stated, data_type)| (stated == code).then_some(data_type)),
