@@ -94,7 +94,7 @@ fn a_modeled_thread_states_a_known_method_as_a_native_option() {
         walk_of(&mut exact, &native.feature_input_lanes[0].id).threads = vec![thread];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
-        let (timeline, _, _) = super::typed_timeline_with(&ir, &native, None, objects);
+        let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
         let feature = timeline_feature(&timeline, "Thread1");
         let Operation::Thread(thread) = &feature.definition.operation else {
             panic!("a thread")
@@ -103,6 +103,11 @@ fn a_modeled_thread_states_a_known_method_as_a_native_option() {
         assert_eq!(
             thread.native_options.get(&name),
             text.map(NativeOption::text).as_ref()
+        );
+        let note = noted(&typed.operations, SldprtLossCode::DesignOperandUnread).unwrap();
+        assert_eq!(
+            note.message.contains("the method of a modeled thread"),
+            method.is_none()
         );
     }
 }
