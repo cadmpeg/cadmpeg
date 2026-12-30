@@ -78,9 +78,15 @@ pub(crate) fn bind(
             }
             let sweep = sketch.frame.normal.get().scale(sign * side);
             let origin = sketch.frame.origin.get();
-            if let Some(face) =
-                extrude_target_plane_candidate(group, &inputs.resolution, origin, sweep)
-            {
+            let along =
+                |sweep| extrude_target_plane_candidate(group, &inputs.resolution, origin, sweep);
+            // The target plane gives the direction of a one-sided travel.
+            let face = along(sweep).or_else(|| {
+                matches!(extrusion.travel.sides, TravelSides::One(_))
+                    .then(|| along(sweep.scale(-1.0)))
+                    .flatten()
+            });
+            if let Some(face) = face {
                 retain_face_operand_resolution(group, inputs.resolution.operands, &face);
             }
         }

@@ -569,8 +569,15 @@ fn eval_candidate_inner(
                     tolerances,
                 )
             };
-            let ahead =
-                |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
+            let ahead = |candidates| {
+                let ends = (
+                    (before, before_planes),
+                    caps.as_slice(),
+                    candidate.offset?,
+                    tolerances,
+                );
+                target_ahead(candidates, ends, (start?, sweep), travel)
+            };
             let mut selected = ahead(targets);
             if named.len() < 2 {
                 selected = selected
@@ -920,8 +927,15 @@ fn reconciled(
                     tolerances,
                 )
             };
-            let ahead =
-                |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
+            let ahead = |candidates| {
+                let ends = (
+                    (&before, &before_planes),
+                    caps.as_slice(),
+                    (*offset)?,
+                    tolerances,
+                );
+                target_ahead(candidates, ends, (start?, sweep), travel)
+            };
             let mut selected = ahead(targets);
             if named.len() < 2 {
                 selected = selected
@@ -1277,6 +1291,38 @@ pub(super) fn exact_plane(
     slot: i64,
 ) -> Option<&AsmHistoricalPlane> {
     super::topology_rows::plane_of_face(topology, slot)
+}
+
+/// The target that lies ahead of the start along the travel. A one-sided
+/// travel to a face also goes against `sweep`, because the target plane gives
+/// its direction.
+fn target_ahead(
+    referenced: &BTreeSet<i64>,
+    (before, caps, offset, tolerances): (
+        (&AsmHistoricalTopology, &FacePlanes<'_>),
+        &[&AsmHistoricalPlane],
+        f64,
+        (f64, f64),
+    ),
+    (start, sweep): (Point3, Vector3),
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+) -> Option<i64> {
+    let along = |sweep| {
+        select_target(
+            referenced,
+            before,
+            caps,
+            Some(start),
+            sweep,
+            offset,
+            tolerances,
+        )
+    };
+    along(sweep).or_else(|| {
+        matches!(travel.sides, TravelSides::One(_))
+            .then(|| along(sweep.scale(-1.0)))
+            .flatten()
+    })
 }
 
 fn select_target(
