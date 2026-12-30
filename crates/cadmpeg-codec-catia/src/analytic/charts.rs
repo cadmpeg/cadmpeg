@@ -419,13 +419,12 @@ impl SphereChart {
         let rounding = (crad * (azimuth_range[0].abs() + azimuth_range[1].abs() + PI)
             + expected.abs())
             * (4.0 * f64::EPSILON);
-        let centered = (origin_val - expected).abs() <= rounding;
         let half_turn = PI * crad;
         let u_lo = azimuth_range[0] * crad;
         let u_hi = azimuth_range[1] * crad;
-        let bounds_active = u_lo * 0.5 >= origin_val * 0.5 - rounding * 0.5
-            && u_hi * 0.5 <= origin_val * 0.5 + half_turn + rounding * 0.5;
-        (centered || bounds_active).then_some(())?;
+        (u_lo * 0.5 >= origin_val * 0.5 - rounding * 0.5
+            && u_hi * 0.5 <= origin_val * 0.5 + half_turn + rounding * 0.5)
+            .then_some(())?;
         let [direction_x, direction_y, axis] = scaled_frame
             .map(|scaled| ExactHypotUnitVector3::from_scaled(scaled.get().into(), radius.get()));
         let direction_y = direction_y?;
@@ -548,45 +547,68 @@ pub(crate) struct CylinderChart {
 
 impl CylinderChart {
     pub(crate) fn read(payload: &[u8]) -> Option<Self> {
+        Self::read_framed(payload).flatten()
+    }
+
+    /// Decode a `b2 03 28` cylinder payload, distinguishing unframed byte-scan
+    /// hits (`None`) from framed records with invalid fields (`Some(None)`).
+    pub(crate) fn read_framed(payload: &[u8]) -> Option<Option<Self>> {
         use crate::layout::b2_axis_mask_cylinder_header as header;
         let mask = *payload.get(header::ZERO_MASK)?;
         (mask.checked_shr(6)? == 0).then_some(())?;
-        let origin = Cursor::new_at(payload, 0)?.point3()?;
-        let mut view = View::over_retained(payload);
-        view.seek(header::LEN)?;
-        let reference = components_without_zeros(&mut view, mask)?;
-        let transverse = components_without_zeros(&mut view, mask.checked_shr(3)?)?;
-        let frame = OrthonormalFrame3::completing(
-            UnitVector3::new(reference.into())?,
-            UnitVector3::new(transverse.into())?,
-        )?;
-        let radius = PositiveLength::new(view.f64_le()?)?;
-        let mut interval = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
-        let bounds = [interval()?, interval()?];
-        let u = bounds[0].endpoints();
-        let factor = match view.u8()? {
-            3 => {
-                // Accept any finite range origin whose full-turn domain contains [u0, u1].
-                let range_origin = view.f64_le()?;
-                let half_turn = PI * radius.get();
-                let rounding = RANGE_ORIGIN_MM
-                    .max(4.0 * f64::EPSILON * range_origin.abs().max(u[0].abs()).max(u[1].abs()));
-                (range_origin.is_finite()
-                    && u[0] * 0.5 >= range_origin * 0.5 - rounding * 0.5
-                    && u[1] * 0.5 <= range_origin * 0.5 + half_turn + rounding * 0.5)
-                    .then_some(1.0)?
-            }
-            6 => PositiveReal::new(view.f64_le()?)?.get(),
-            7 => 1.0,
+        let elided = usize::try_from((mask & 0x3f).count_ones()).ok()?;
+        let stored = 6_usize.checked_sub(elided)?;
+        let tail_at = stored
+            .checked_mul(8)
+            .and_then(|bytes| header::LEN.checked_add(bytes))
+            .and_then(|at| at.checked_add(5 * 8))?;
+        let tail_len = match payload.get(tail_at) {
+            Some(3 | 6) => 9_usize,
+            Some(7) => 1_usize,
             _ => return None,
         };
-        // Half of each length stays finite where the length itself does not.
-        let half_range = (u[1] * 0.5 - u[0] * 0.5) * factor;
-        let half_limit = PI * radius.get() + TURN_EXCESS_MM * 0.5;
-        (view.is_empty() && half_range <= half_limit).then(|| Self {
-            surface: CylinderSurface::new(origin, frame, radius),
-            bounds,
-            chart: ChartMap::arc_lengths(factor, [radius.get(), 1.0]),
-        })
+        (tail_at.checked_add(tail_len) == Some(payload.len())).then_some(())?;
+        let parse = || -> Option<Self> {
+            let origin = Cursor::new_at(payload, 0)?.point3()?;
+            let mut view = View::over_retained(payload);
+            view.seek(header::LEN)?;
+            let reference = components_without_zeros(&mut view, mask)?;
+            let transverse = components_without_zeros(&mut view, mask.checked_shr(3)?)?;
+            let frame = OrthonormalFrame3::completing(
+                UnitVector3::new(reference.into())?,
+                UnitVector3::new(transverse.into())?,
+            )?;
+            let radius = PositiveLength::new(view.f64_le()?)?;
+            let mut interval =
+                || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
+            let bounds = [interval()?, interval()?];
+            let u = bounds[0].endpoints();
+            let factor = match view.u8()? {
+                3 => {
+                    // Accept any finite range origin whose full-turn domain contains [u0, u1].
+                    let range_origin = view.f64_le()?;
+                    let half_turn = PI * radius.get();
+                    let rounding = RANGE_ORIGIN_MM.max(
+                        4.0 * f64::EPSILON * range_origin.abs().max(u[0].abs()).max(u[1].abs()),
+                    );
+                    (range_origin.is_finite()
+                        && u[0] * 0.5 >= range_origin * 0.5 - rounding * 0.5
+                        && u[1] * 0.5 <= range_origin * 0.5 + half_turn + rounding * 0.5)
+                        .then_some(1.0)?
+                }
+                6 => PositiveReal::new(view.f64_le()?)?.get(),
+                7 => 1.0,
+                _ => return None,
+            };
+            // Half of each length stays finite where the length itself does not.
+            let half_range = (u[1] * 0.5 - u[0] * 0.5) * factor;
+            let half_limit = PI * radius.get() + TURN_EXCESS_MM * 0.5;
+            (view.is_empty() && half_range <= half_limit).then(|| Self {
+                surface: CylinderSurface::new(origin, frame, radius),
+                bounds,
+                chart: ChartMap::arc_lengths(factor, [radius.get(), 1.0]),
+            })
+        };
+        Some(parse())
     }
 }

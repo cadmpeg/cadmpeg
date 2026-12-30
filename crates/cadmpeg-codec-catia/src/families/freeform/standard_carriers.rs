@@ -3518,6 +3518,22 @@ pub(super) fn u32_nurbs_surface(
         else {
             return Ok(None);
         };
+        if let Some((index, &weight)) = weights
+            .iter()
+            .enumerate()
+            .find(|(_, weight)| !weight.is_finite() || **weight <= 0.0)
+        {
+            crate::nurbs::note_refusal::<()>(
+                Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                    field: "u32le A_34 surface weights".to_owned(),
+                    index,
+                    weight,
+                }),
+                refusal,
+                format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
+            );
+            return Ok(None);
+        }
         Some(weights)
     } else {
         None

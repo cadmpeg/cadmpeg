@@ -9,7 +9,13 @@ fn resolve_surface_aliases(
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
 ) -> bool {
-    super::super::resolve_surface_aliases(records, by_id, surfaces, conflicts)
+    let mut changed = false;
+    let mut resolved = HashMap::new();
+    for record in records {
+        changed |=
+            super::super::resolve_surface_alias(record, by_id, &mut resolved, surfaces, conflicts);
+    }
+    changed
 }
 
 #[test]
@@ -155,7 +161,7 @@ fn plane_record(object_id: u32) -> B5Record {
 }
 
 #[test]
-fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so() {
+fn a_chain_of_surfaces_past_256_resolves_within_the_record_count_bound() {
     const BOUND: u32 = 256;
     const PLANE: u32 = 1000;
     let chain = |length: u32| {
@@ -346,6 +352,60 @@ fn an_offset_through_a_cache_wakes_when_the_cache_source_resolves_in_a_later_wav
     assert!(
         graph.offset_surfaces.contains_key(&4),
         "offset 4 must wake when indirect cache source 2 resolves in wave 1"
+    );
+}
+
+#[test]
+fn a_copy_of_a_revolution_wakes_when_its_profile_copy_resolves_in_a_later_wave() {
+    let mut line_payload = vec![0x80];
+    for value in [2.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0] {
+        line_payload.extend_from_slice(&value.to_le_bytes());
+    }
+    let profile = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x0e,
+        object_id: 10,
+        payload: line_payload,
+    };
+    let revolution_record = |object_id: u32, profile_curve: u32| {
+        let mut payload = vec![0x81];
+        payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(profile_curve));
+        for value in [
+            0.0_f64, 0.0, 0.0, // axis origin
+            1.0, 0.0, 0.0, // reference_x
+            0.0, 1.0, 0.0, // reference_y
+            0.0, 0.0, 1.0, // axis
+            0.0, 1.0, // angular range
+            0.0, 1.0, // profile range
+        ] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x05, 0x05]);
+        for value in [1.0_f64, 1.0, 1.0, 0.0] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload.push(0x01);
+        payload.extend_from_slice(&0.5_f64.to_le_bytes());
+        B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x2d,
+            object_id,
+            payload,
+        }
+    };
+    let graph = carrier_graph(&[
+        profile,
+        revolution_record(11, 10),
+        revolution_record(40, 20),
+        copy_record(20, 21, 1.0, [0.0, 0.0, 0.0]),
+        copy_record(21, 11, 1.0, [0.0, 0.0, 0.0]),
+        copy_record(30, 40, 1.0, [0.0, 0.0, 0.0]),
+    ]);
+    assert!(
+        graph.surfaces.contains_key(&30),
+        "copy 30 of revolution 40 must wake when profile copy 20 resolves in wave 1"
     );
 }
 

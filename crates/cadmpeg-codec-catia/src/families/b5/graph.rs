@@ -941,12 +941,7 @@ pub(in crate::families) fn parse_from_frames(
     scope: B5GraphScope,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let records = records_from_frames(
-        bytes,
-        frames,
-        Some(&WorkBudget::new(MAX_OBJECT_STREAM_SELECTION_WORK)),
-        Some(refusal),
-    );
+    let records = records_from_frames(bytes, frames, None, Some(refusal));
     parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
@@ -1811,21 +1806,6 @@ fn resolve_surface_alias(
     }
     merge_surface_candidate(surfaces, conflicts, record.object_id, surface.clone())
         == SurfaceMerge::Stored
-}
-
-#[cfg(test)]
-fn resolve_surface_aliases<'a>(
-    records: impl IntoIterator<Item = &'a B5Record>,
-    by_id: &HashMap<u32, &B5Record>,
-    surfaces: &mut BTreeMap<u32, B5Surface>,
-    conflicts: &mut HashSet<u32>,
-) -> bool {
-    let mut changed = false;
-    let mut resolved = HashMap::new();
-    for record in records {
-        changed |= resolve_surface_alias(record, by_id, &mut resolved, surfaces, conflicts);
-    }
-    changed
 }
 
 fn object_stream_pcurve_candidate(

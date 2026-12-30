@@ -711,9 +711,10 @@ pub(crate) fn try_decode_freeform_surfaces(
         )
         .count();
         let resolved_consolidated_revolutions =
-            crate::families::b2::records::b2_resolved_revolutions_from_records(
+            crate::families::b2::records::b2_resolved_revolutions_with_refusals(
                 &scan.data,
                 &consolidated_records,
+                Some(refusal),
             );
         let resolved_consolidated_revolution_count = resolved_consolidated_revolutions.len();
         let b2_spatial_circle_count = b2_spatial_circles.len();

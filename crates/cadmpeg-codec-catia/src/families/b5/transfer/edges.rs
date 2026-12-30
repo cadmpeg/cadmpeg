@@ -124,35 +124,13 @@ fn arcs_match_endpoints(
     let Some([a0, a1]) = analytic_range else {
         return Ok(false);
     };
-    let eval_analytic = |t: f64| -> Option<Point3> {
-        match analytic {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
-                Some(Point3::from(cadmpeg_ir::math::array::add(
-                    line.origin().get().into(),
-                    line.direction().as_raw().scale(t).into(),
-                )))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
-                let (sin_t, cos_t) = t.sin_cos();
-                let ref_x = circle.frame().reference().as_raw();
-                let ref_y = circle.frame().axis().as_raw().cross(*ref_x);
-                let radius = circle.radius().get();
-                let radial = cadmpeg_ir::math::array::add(
-                    ref_x.scale(radius * cos_t).into(),
-                    ref_y.scale(radius * sin_t).into(),
-                );
-                Some(Point3::from(cadmpeg_ir::math::array::add(
-                    circle.center().get().into(),
-                    radial,
-                )))
-            }
-            _ => None,
-        }
-    };
-    let (Some(ap0), Some(ap1)) = (eval_analytic(a0), eval_analytic(a1)) else {
+    let (Some(ap0), Some(ap1)) = (
+        finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(ctx, analytic, a0))?,
+        finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(ctx, analytic, a1))?,
+    ) else {
         return Ok(false);
     };
-    let (np0, np1) = (np0.get(), np1.get());
+    let (np0, np1, ap0, ap1) = (np0.get(), np1.get(), ap0.get(), ap1.get());
     let fwd = np0.distance(ap0) <= POINT_TOLERANCE && np1.distance(ap1) <= POINT_TOLERANCE;
     let rev = np0.distance(ap1) <= POINT_TOLERANCE && np1.distance(ap0) <= POINT_TOLERANCE;
     if !(fwd || rev) {
@@ -169,7 +147,7 @@ fn arcs_match_endpoints(
         if span < std::f64::consts::TAU - ang_tol {
             let start = a0.min(a1);
             let ref_x = circle.frame().reference().as_raw();
-            let ref_y = circle.frame().axis().as_raw().cross(*ref_x);
+            let ref_y = circle.frame().binormal();
             let center = circle.center().get();
             for fraction in [0.25_f64, 0.5, 0.75] {
                 let Some(sample) = finite_or_refusal(decode::nurbs_curve_point_at(
@@ -181,7 +159,7 @@ fn arcs_match_endpoints(
                     return Ok(false);
                 };
                 let delta = cadmpeg_ir::math::array::sub(sample.get().into(), center.into());
-                let angle = cadmpeg_ir::math::array::dot(delta, ref_y.into())
+                let angle = cadmpeg_ir::math::array::dot(delta, (*ref_y.as_raw()).into())
                     .atan2(cadmpeg_ir::math::array::dot(delta, (*ref_x).into()));
                 let offset = (angle - start).rem_euclid(std::f64::consts::TAU);
                 if offset > span + ang_tol && offset < std::f64::consts::TAU - ang_tol {
