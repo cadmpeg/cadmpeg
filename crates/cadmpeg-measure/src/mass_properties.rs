@@ -13,7 +13,10 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::physics::material_data::{
     MaterialConditions, MaterialValue, TemperatureApplicability,
 };
-use cadmpeg_ir::physics::{PhysicsTarget, G_PER_CM3_TO_KG_PER_MM3, KG_PER_M3_TO_KG_PER_MM3};
+use cadmpeg_ir::physics::{
+    PhysicsTarget, CUBIC_MM_PER_CUBIC_M, G_PER_CM3_TO_KG_PER_MM3, KG_MM2_PER_KG_M2,
+    KG_PER_M3_TO_KG_PER_MM3,
+};
 
 use crate::report::BodyMeasures;
 use crate::value::Quantity;
@@ -108,7 +111,7 @@ impl VolumeUnit {
         let inch = UnitSymbol::In.canonical().0;
         match self {
             Self::CubicMillimetre => 1.0,
-            Self::CubicMetre => 1.0e9,
+            Self::CubicMetre => CUBIC_MM_PER_CUBIC_M,
             Self::CubicCentimetre => 1.0e3,
             Self::CubicInch => inch * inch * inch,
         }
@@ -191,7 +194,7 @@ impl InertiaUnit {
     pub const fn to_kg_mm2(self) -> f64 {
         match self {
             Self::KgMm2 => 1.0,
-            Self::KgM2 => 1.0e6,
+            Self::KgM2 => KG_MM2_PER_KG_M2,
             Self::KgCm2 => 100.0,
             Self::GCm2 => 0.1,
         }

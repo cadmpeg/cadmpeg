@@ -41,8 +41,8 @@ impl Default for UnitFactors {
         Self {
             length_to_mm: 1_000.0,
             angle_to_rad: 1.0,
-            area_to_mm2: 1_000_000.0,
-            volume_to_mm3: 1_000_000_000.0,
+            area_to_mm2: cadmpeg_ir::physics::SQUARE_MM_PER_SQUARE_M,
+            volume_to_mm3: cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M,
             mass_to_kg: 1.0,
             length_symbol: UnitSymbol::M,
             angle_symbol: Some(UnitSymbol::Rad),
