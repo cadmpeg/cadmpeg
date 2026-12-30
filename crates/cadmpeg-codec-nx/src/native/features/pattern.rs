@@ -42,12 +42,11 @@ use std::num::NonZeroU8;
 mod borrowed_wires;
 
 use super::collect_operation_lanes;
+use super::collect_resolved_feature_references;
 use super::construction_payload_scalar_lanes;
 use super::construction_printable_strings;
-use super::format_feature_history_id;
 use super::offset_data_block_bytes;
 
-use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
 
 /// Ordered construction reference carried by a bounded pattern payload.
@@ -920,47 +919,35 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
 pub(in crate::native) fn feature_pattern_references(
     container: &Container,
 ) -> Result<Vec<FeaturePatternReference>, cadmpeg_core::CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        Ok(PatternReferences::read(record).and_then(|decoded| {
-            let layout = decoded.layout();
-            decoded
-                .into_references()
-                .into_iter()
-                .map(|reference| {
-                    let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
-                    Some(((reference.token, layout), base.checked_add(offset)?))
-                })
-                .collect()
-        }))
-    })?;
-    references
-        .into_iter()
-        .map(|reference| {
-            let (token, layout) = reference.token;
-            let ordinal = u32::try_from(reference.ordinal).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
-            })?;
-            Ok(FeaturePatternReference {
-                id: format_feature_history_id(
-                    "pattern-reference",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    Some(reference.ordinal),
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    None,
-                ),
+    collect_resolved_feature_references(
+        container,
+        "pattern-reference",
+        "NX pattern reference ordinal exceeds u32",
+        |record, base| {
+            Ok(PatternReferences::read(record).and_then(|decoded| {
+                let layout = decoded.layout();
+                decoded
+                    .into_references()
+                    .into_iter()
+                    .map(|reference| {
+                        let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
+                        Some(((reference.token, layout), base.checked_add(offset)?))
+                    })
+                    .collect()
+            }))
+        },
+        |id, operation_label, ordinal, (token, layout), data_block, source_offset| {
+            FeaturePatternReference {
+                id,
+                operation_label,
                 layout,
                 ordinal,
                 token,
-                data_block: reference.data_block,
-                source_offset: reference.source_offset,
-            })
-        })
-        .collect()
+                data_block,
+                source_offset,
+            }
+        },
+    )
 }
 
 pub(in crate::native) fn feature_pattern_counted_reference_lanes(

@@ -1490,16 +1490,26 @@ fn read_chain_rows(
     Some(())
 }
 
+/// Resolves a unique match across candidate object tables for `oid`.
+pub(crate) fn resolve_unique_oid<Tab, Out>(
+    tables: &[Tab],
+    oid: u32,
+    index: impl Fn(&Tab, u32) -> Option<usize>,
+    mut decode: impl FnMut(&Tab, usize) -> Option<Out>,
+) -> Option<Out> {
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let idx = index(table, oid)?;
+        decode(table, idx)
+    }))
+}
+
 /// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
 pub(crate) fn resolve_unique_model<T>(
     tables: &[ModelObjectTable<'_>],
     oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+    decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    super::unique_candidate(tables.iter().filter_map(|table| {
-        let index = table.index_by_oid(oid)?;
-        decode(table, index)
-    }))
+    resolve_unique_oid(tables, oid, ModelObjectTable::index_by_oid, decode)
 }
 
 #[cfg(test)]

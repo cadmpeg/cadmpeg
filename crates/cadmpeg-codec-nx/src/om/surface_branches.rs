@@ -38,11 +38,13 @@ impl SurfaceSuffix {
 
 impl<'de> Deserialize<'de> for SurfaceSuffix {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(
-            cadmpeg_ir::native::bytes::NativeBytes::<Vec<u8>>::deserialize(deserializer)?
-                .into_inner(),
-        )
-        .map_err(serde::de::Error::custom)
+        let bytes = super::operation_core::deserialize_validated_bytes(deserializer, |bytes| {
+            (1..=5)
+                .contains(&bytes.len())
+                .then_some(())
+                .ok_or("surface suffix must contain 1 through 5 bytes")
+        })?;
+        Ok(Self(bytes))
     }
 }
 

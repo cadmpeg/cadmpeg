@@ -1796,6 +1796,7 @@ pub(crate) fn identical_instance_output_payload_lane(
         let [first_schema_index, second_schema_index, third_schema_index] =
             count_schema_index.row_indices();
         let mut at = start + 4;
+        let mut selectors = Vec::with_capacity(usize::from(declared_count - 1));
         for ordinal in 2..=declared_count {
             (record.payload().get(at) == Some(&first_schema_index)).then_some(())?;
             (record.payload().get(at + 1) == Some(&second_schema_index)).then_some(())?;
@@ -1803,8 +1804,11 @@ pub(crate) fn identical_instance_output_payload_lane(
             (record.payload().get(at + 4) == Some(&third_schema_index)).then_some(())?;
             at += 5;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
-            let width = atom.raw().len();
-            at += width;
+            selectors.push(LocatedCompactIndex {
+                atom,
+                offset: record.payload_offset() + at,
+            });
+            at += atom.raw().len();
             (record.payload().get(at) == Some(&0x00)).then_some(())?;
             (record.payload().get(at + 1) == Some(&ordinal)).then_some(())?;
             at += 2;
@@ -1813,14 +1817,15 @@ pub(crate) fn identical_instance_output_payload_lane(
         (record.payload().get(at) == Some(&0x00)).then_some(())?;
         (record.payload().get(at + 1) == Some(&terminal_count)).then_some(())?;
         (record.payload().get(at + 2..at + 2 + SENTINEL.len()) == Some(&SENTINEL)).then_some(())?;
-        Some((
-            start,
+        let selectors = compact::CountedIndexMembers::new(selectors).ok()?;
+        Some(IdenticalInstanceOutputPayloadLane {
+            offset: record.payload_offset() + start,
             leading_schema_index,
             count_schema_index,
-            declared_count,
-        ))
+            selectors,
+        })
     };
-    let (start, leading_schema_index, count_schema_index, declared_count) = unique_candidate(
+    unique_candidate(
         record
             .payload()
             .len()
@@ -1828,29 +1833,7 @@ pub(crate) fn identical_instance_output_payload_lane(
             .into_iter()
             .flat_map(|last| 0..last)
             .filter_map(decode),
-    )?;
-    let mut selectors = Vec::new();
-    let mut at = start + 4;
-    for _ in 2..=declared_count {
-        at += 5;
-        let atom = record
-            .payload()
-            .get(at..)
-            .and_then(CompactIndexAtom::read)?;
-        selectors.push(LocatedCompactIndex {
-            atom,
-            offset: record.payload_offset() + at,
-        });
-        at += atom.raw().len() + 2;
-    }
-    compact::CountedIndexMembers::new(selectors)
-        .ok()
-        .map(|selectors| IdenticalInstanceOutputPayloadLane {
-            offset: record.payload_offset() + start,
-            leading_schema_index,
-            count_schema_index,
-            selectors,
-        })
+    )
 }
 
 pub(crate) fn point_feature_payload_header(
@@ -3090,26 +3073,29 @@ pub(crate) fn counted_record_references(
             at += 1;
             continue;
         };
-        if end > bytes.len() || (0..count).any(|index| bytes[at + 2 + index * 3] != 0x90) {
+        if end > bytes.len() {
             at += 1;
             continue;
         }
-        if (0..count).any(|index| {
-            let token = at + 2 + index * 3;
-            View::u16_be_at(bytes, token + 1).is_none_or(|value| usize::from(value) >= record_count)
-        }) {
-            at += 1;
-            continue;
-        }
+        let start_len = references.len();
+        let mut complete = true;
         for index in 0..count {
             let token = at + 2 + index * 3;
-            let Some(value) = View::u16_be_at(bytes, token + 1) else {
+            let Some(value) = View::u16_be_at(bytes, token + 1)
+                .filter(|&value| bytes[token] == 0x90 && usize::from(value) < record_count)
+            else {
+                complete = false;
                 break;
             };
             references.push(LocatedReference {
                 offset: base_offset + token,
                 value,
             });
+        }
+        if !complete {
+            references.truncate(start_len);
+            at += 1;
+            continue;
         }
         at = end;
     }

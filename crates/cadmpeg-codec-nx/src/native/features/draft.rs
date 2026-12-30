@@ -35,8 +35,6 @@ use super::construction_payload_scalar_lanes;
 use super::construction_printable_strings;
 use super::construction_records::format_offset_data_block_id;
 use super::construction_records::unique_offset_data_store;
-use super::format_feature_history_id;
-use super::visit_feature_history_operation_records;
 
 use crate::om::draft_leading::DraftLeadingLane;
 mod borrowed_wires;
@@ -631,62 +629,37 @@ pub(in crate::native) fn feature_draft_construction_index_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionIndexLane>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let lane = crate::om::draft_leading::scan(record.payload_view());
-            let Some(lane) = lane else {
-                return;
-            };
-            let projected = (|| -> Option<FeatureDraftConstructionIndexLane> {
-                let section_ordinal = if let Some(graph) =
-                    crate::om::draft_references::draft_feature_payload_references(
-                        record.payload_view(),
-                    ) {
-                    let complete_indices = graph
-                        .references()
-                        .into_iter()
-                        .map(|(token, _)| token.value())
-                        .chain(lane.indices().map(|token| token.atom.value()))
-                        .collect::<Vec<_>>();
-
-                    unique_offset_data_store(&indexed, &complete_indices)
-                } else {
-                    None
-                };
-                let frame = lane.into_absolute(entry_offset)?;
-                let indices = match section_ordinal {
-                    None => FeatureDraftConstructionIndices::Unresolved(frame),
-                    Some(section_ordinal) => FeatureDraftConstructionIndices::Resolved(
-                        frame.resolve(|index| format_offset_data_block_id(section_ordinal, index)),
-                    ),
-                };
-                let id = format_feature_history_id(
-                    "draft-construction-index-lane",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-
-                Some(FeatureDraftConstructionIndexLane {
-                    id,
-                    operation_label,
-                    indices,
-                })
-            })();
-            if let Some(lane) = projected {
-                lanes.push(lane);
-            }
+        "draft-construction-index-lane",
+        |payload, entry_offset| {
+            let lane = crate::om::draft_leading::scan(payload)?;
+            let section_ordinal = crate::om::draft_references::draft_feature_payload_references(
+                payload,
+            )
+            .and_then(|graph| {
+                let complete_indices = graph
+                    .references()
+                    .into_iter()
+                    .map(|(token, _)| token.value())
+                    .chain(lane.indices().map(|token| token.atom.value()))
+                    .collect::<Vec<_>>();
+                unique_offset_data_store(&indexed, &complete_indices)
+            });
+            let frame = lane.into_absolute(entry_offset)?;
+            Some(match section_ordinal {
+                None => FeatureDraftConstructionIndices::Unresolved(frame),
+                Some(section_ordinal) => FeatureDraftConstructionIndices::Resolved(
+                    frame.resolve(|index| format_offset_data_block_id(section_ordinal, index)),
+                ),
+            })
         },
-    )?;
-    Ok(lanes)
+        |id, operation_label, _, indices| FeatureDraftConstructionIndexLane {
+            id,
+            operation_label,
+            indices,
+        },
+    )
 }
 
 pub(in crate::native) fn feature_draft_construction_payloads(

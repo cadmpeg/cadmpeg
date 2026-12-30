@@ -103,23 +103,17 @@ pub(crate) struct PairPosition<F> {
     offset: u64,
 }
 
-#[derive(serde::Deserialize)]
-struct PairPositionWire {
-    discriminator: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PairPositionWire<D> {
+    discriminator: D,
     payload_offset: u64,
     value_payload_offsets: [u64; 2],
 }
 
 impl<F: PairForm> serde::Serialize for PairPosition<F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(serde::Serialize)]
-        struct Ref<'a> {
-            discriminator: cadmpeg_ir::native::bytes::NativeBytes<&'a [u8]>,
-            payload_offset: u64,
-            value_payload_offsets: [u64; 2],
-        }
-        Ref {
-            discriminator: self.discriminator().into(),
+        PairPositionWire {
+            discriminator: cadmpeg_ir::native::bytes::NativeBytes::from(self.discriminator()),
             payload_offset: self.offset(),
             value_payload_offsets: self.value_offsets(),
         }
@@ -129,7 +123,10 @@ impl<F: PairForm> serde::Serialize for PairPosition<F> {
 
 impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = PairPositionWire::deserialize(deserializer)?;
+        let wire =
+            PairPositionWire::<cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>>::deserialize(
+                deserializer,
+            )?;
         Self::from_wire(
             &wire.discriminator,
             wire.payload_offset,

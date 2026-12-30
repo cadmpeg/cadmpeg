@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Terminal datum-plane index lanes with derived token positions.
 
-use super::compact::NullableCompactIndex;
 use super::compact::{CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
 use cadmpeg_core::decode::View;
 use std::ops::Add;
@@ -94,36 +93,24 @@ pub(crate) fn scan(bytes: &[u8]) -> Vec<DatumIndexLane> {
         if declared_count < 2 {
             continue;
         }
-        let mut scan_at = start + 2;
+        let mut at = start + 2;
+        let mut indices = Vec::with_capacity(usize::from(declared_count - 1));
         let mut complete = true;
         for _ in 1..declared_count {
-            let Some(token) =
-                NullableCompactIndex::read(bytes, scan_at).filter(|token| token.atom.is_some())
-            else {
+            let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
                 complete = false;
                 break;
             };
-            scan_at += token.raw().len();
+            at += atom.raw().len();
+            indices.push(atom);
         }
-        if !complete || bytes.get(scan_at) != Some(&0x00) || scan_at + 5 != bytes.len() {
-            continue;
-        }
-        let mut indices = Vec::new();
-        let mut at = start + 2;
-        for _ in 1..declared_count {
-            let Some(token) = LocatedCompactIndex::read(&bytes[..scan_at], at) else {
-                break;
-            };
-            at += token.atom.raw().len();
-            indices.push(token.atom);
-        }
-        if indices.len() != usize::from(declared_count - 1) {
+        if !complete || bytes.get(at) != Some(&0x00) || at + 5 != bytes.len() {
             continue;
         }
         let Some(indices) = CountedIndexMembers::new(indices).ok() else {
             continue;
         };
-        let Some(trailer) = View::u32_be_at(bytes, scan_at + 1) else {
+        let Some(trailer) = View::u32_be_at(bytes, at + 1) else {
             continue;
         };
         if let Some(lane) = DatumIndexLane::<usize>::new(indices, trailer, start) {
