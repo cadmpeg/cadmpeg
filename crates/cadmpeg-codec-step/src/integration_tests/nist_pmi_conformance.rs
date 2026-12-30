@@ -164,11 +164,7 @@ fn option_agrees<T: Copy>(left: Option<T>, right: Option<T>, agree: impl Fn(T, T
 }
 
 fn annotation<'a>(ir: &'a CadIr, id: &cadmpeg_ir::ids::PmiId) -> &'a PmiAnnotation {
-    ir.model
-        .pmi
-        .iter()
-        .find(|annotation| &annotation.id == id)
-        .unwrap_or_else(|| panic!("annotation {}", id.as_str()))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.pmi, id.as_str(), |a| a.id.as_str())
 }
 
 fn dimensions(ir: &CadIr) -> Vec<Dimension> {

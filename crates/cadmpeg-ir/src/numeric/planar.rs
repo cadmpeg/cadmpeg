@@ -841,13 +841,78 @@ pub fn polygon_boundaries_intersect(
     false
 }
 
-/// Shifts each polygon by whole multiples of `periods` so its box center is
-/// nearest to the box center of `polygons[outer]`.
+/// Shifts `point` by whole multiples of `periods` inside `[low, high]` and
+/// returns the first lifted point accepted by `accept`.
+///
+/// # Errors
+///
+/// Returns [`crate::math::period::LiftError`] when coordinates or periods are
+/// non-finite/unresolved, or when the combined number of `(u, v)` lift pairs
+/// tested exceeds `MAX_PERIOD_LIFTS`.
+pub fn find_periodic_lift(
+    [low, high]: [Point2; 2],
+    point: Point2,
+    periods: [Option<f64>; 2],
+    mut accept: impl FnMut(Point2) -> bool,
+) -> Result<Option<Point2>, crate::math::period::LiftError> {
+    use crate::math::period::{LiftError, PeriodLifts};
+    // resource-cap: MAX_PERIOD_LIFTS = 4
+    const MAX_PERIOD_LIFTS: usize = 1 << 16;
+    let axis_lifts = |value: f64, span: [f64; 2], period: Option<f64>| match period {
+        Some(period) => PeriodLifts::in_span(value, span, period, MAX_PERIOD_LIFTS, true),
+        None => Ok(PeriodLifts::fixed(value, span, true)),
+    };
+    let u_lifts = axis_lifts(point.u, [low.u, high.u], periods[0])?;
+    let v_lifts = axis_lifts(point.v, [low.v, high.v], periods[1])?;
+    let mut remaining = MAX_PERIOD_LIFTS;
+    for u in u_lifts {
+        for v in v_lifts.clone() {
+            remaining = remaining.checked_sub(1).ok_or(LiftError::Exhausted)?;
+            let candidate = Point2::new(u, v);
+            if accept(candidate) {
+                return Ok(Some(candidate));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `polygon` encloses any integer-period lift of `point` under
+/// `periods` (checking every lift that overlaps `polygon`'s bounding box).
+///
+/// # Errors
+///
+/// Propagates [`crate::math::period::LiftError`] from [`find_periodic_lift`].
+pub fn encloses_periodic<P: Copy + Into<Point2>>(
+    polygon: &[P],
+    point: impl Into<Point2>,
+    periods: [Option<f64>; 2],
+) -> Result<bool, crate::math::period::LiftError> {
+    let point = point.into();
+    let Some(span) = points_bounds(polygon.iter().copied().map(Into::into)) else {
+        return Ok(false);
+    };
+    if periods == [None, None] {
+        return Ok(point_in_box(point, span, 0.0) && encloses(polygon.iter().copied(), point));
+    }
+    Ok(find_periodic_lift(span, point, periods, |lifted| {
+        encloses(polygon.iter().copied(), lifted)
+    })?
+    .is_some())
+}
+
+/// Shifts each polygon by whole multiples of `periods` so a vertex lands
+/// inside `polygons[outer]` when any overlapping period achieves that, else so
+/// its box center is nearest to the box center of `polygons[outer]`.
+///
+/// # Errors
+///
+/// Propagates [`crate::math::period::LiftError`] from [`find_periodic_lift`].
 pub fn align_polygons_periodic(
     polygons: &mut [Vec<Point2>],
     outer: usize,
     [u, v]: [Option<f64>; 2],
-) {
+) -> Result<(), crate::math::period::LiftError> {
     let middle = |polygon: &[Point2]| {
         let [low, high] = polygon_box(polygon);
         Point2::new(low.u.midpoint(high.u), low.v.midpoint(high.v))
@@ -857,14 +922,33 @@ pub fn align_polygons_periodic(
             crate::math::period::nearest_turn(value, target, period) - value
         })
     };
-    let target = middle(&polygons[outer]);
-    for polygon in polygons {
-        let from = middle(polygon);
-        let [du, dv] = [shift(from.u, target.u, u), shift(from.v, target.v, v)];
+    let outer_box = polygon_box(&polygons[outer]);
+    let target = Point2::new(
+        outer_box[0].u.midpoint(outer_box[1].u),
+        outer_box[0].v.midpoint(outer_box[1].v),
+    );
+    let outer_points: Vec<Point2> = polygons[outer].clone();
+    for (index, polygon) in polygons.iter_mut().enumerate() {
+        if index == outer || polygon.is_empty() {
+            continue;
+        }
+        let chosen = if u.is_some() || v.is_some() {
+            find_periodic_lift(outer_box, polygon[0], [u, v], |lifted| {
+                encloses(outer_points.iter().copied(), lifted)
+            })?
+            .map(|lifted| [lifted.u - polygon[0].u, lifted.v - polygon[0].v])
+        } else {
+            None
+        };
+        let [du, dv] = chosen.unwrap_or_else(|| {
+            let from = middle(polygon);
+            [shift(from.u, target.u, u), shift(from.v, target.v, v)]
+        });
         for point in polygon {
             *point = Point2::new(point.u + du, point.v + dv);
         }
     }
+    Ok(())
 }
 
 /// Whether all polygons other than `polygons[outer]` are pairwise disjoint
@@ -1420,5 +1504,47 @@ mod tests {
             1e-10
         ));
         assert!(!super::holes_nest_once(&[outer, hole, island], 0, 1e-10));
+    }
+
+    #[test]
+    fn encloses_periodic_and_align_handle_helical_multi_period_loops() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let ribbon = vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(7.0, 5.0),
+            Point2::new(5.0, 5.0),
+        ];
+        let hole = vec![
+            Point2::new(0.2, 0.05),
+            Point2::new(0.4, 0.05),
+            Point2::new(0.4, 0.15),
+            Point2::new(0.2, 0.15),
+        ];
+        assert_eq!(
+            super::encloses_periodic(&ribbon, [0.2, 0.1], [Some(TAU), None]),
+            Ok(true)
+        );
+        assert_eq!(
+            super::encloses_periodic(&ribbon, [0.2 + 3.0 * TAU, 0.1], [Some(TAU), None]),
+            Ok(true)
+        );
+        assert_eq!(
+            super::encloses_periodic(&ribbon, [0.2, 3.0], [Some(TAU), None]),
+            Ok(false)
+        );
+        let mut polygons = vec![ribbon, hole];
+        super::align_polygons_periodic(&mut polygons, 0, [Some(TAU), None]).unwrap();
+        assert!(super::holes_nest_once(&polygons, 0, 1e-10));
+    }
+
+    #[test]
+    fn find_periodic_lift_caps_combined_doubly_periodic_pairs() {
+        let span = [Point2::new(0.0, 0.0), Point2::new(400.0, 400.0)];
+        let result =
+            super::find_periodic_lift(span, Point2::new(0.5, 0.5), [Some(1.0), Some(1.0)], |_| {
+                false
+            });
+        assert_eq!(result, Err(crate::math::period::LiftError::Exhausted));
     }
 }
