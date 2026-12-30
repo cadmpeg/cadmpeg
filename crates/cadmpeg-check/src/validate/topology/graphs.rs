@@ -599,7 +599,7 @@ fn check_reciprocity<'a, P, C, I>(
     (parent_id, parent_children): (impl Fn(&'a P) -> &'a str, impl Fn(&'a P) -> I),
     (child_id, child_parent): (impl Fn(&'a C) -> &'a str, impl Fn(&'a C) -> &'a str),
     (parent_kind, child_kind): (&str, &str),
-    mut on_parent_child: impl FnMut(&'a P, &'a str, &mut Vec<Finding>),
+    mut on_parent: impl FnMut(&'a P, &mut Vec<Finding>),
     mut on_child: impl FnMut(&'a C, &mut Vec<Finding>),
 ) -> (Vec<Finding>, Vec<Finding>)
 where
@@ -620,12 +620,17 @@ where
     let mut listed: Vec<Option<&str>> = vec![None; children.len()];
     for parent in parents {
         let p_id = parent_id(parent);
+        on_parent(parent, &mut parent_out);
         for c_id in parent_children(parent) {
-            on_parent_child(parent, c_id, &mut parent_out);
             if let Some(&idx) = child_idx.get(c_id) {
                 let slot = index_from_u32(idx);
                 listed[slot] = Some(p_id);
-                if child_parent(&children[slot]) != p_id {
+                if !cadmpeg_ir::topology::child_agrees(
+                    p_id,
+                    c_id,
+                    child_parent(&children[slot]),
+                    std::iter::once(c_id),
+                ) {
                     reciprocity_error(&mut parent_out, p_id, child_kind, c_id);
                 }
             }
@@ -654,7 +659,6 @@ pub(in crate::validate) fn check_child_list_reciprocity(
     let run_regions_shells = || {
         let mut small = Vec::with_capacity(8);
         let mut large: FastSet<&str> = FastSet::default();
-        let mut current_region: Option<(&str, bool)> = None;
         let mut member_small = Vec::with_capacity(8);
         let mut member_large: FastSet<&str> = FastSet::default();
         check_reciprocity(
@@ -665,23 +669,23 @@ pub(in crate::validate) fn check_child_list_reciprocity(
             ),
             (|s| s.id.as_str(), |s| s.region.as_str()),
             ("region", "shell"),
-            |region, s_id, parent_out| {
+            |region, parent_out| {
+                let marked = matches!(
+                    region.unstated,
+                    Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
+                );
+                if !marked {
+                    return;
+                }
+                let use_large = region.stated_shells().nth(8).is_some();
+                if use_large {
+                    large.clear();
+                } else {
+                    small.clear();
+                }
                 let r_id = region.id.as_str();
-                if current_region.map(|(id, _)| id) != Some(r_id) {
-                    let marked = matches!(
-                        region.unstated,
-                        Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
-                    );
-                    let use_large = marked && region.stated_shells().nth(8).is_some();
-                    if marked {
-                        if use_large {
-                            large.clear();
-                        } else {
-                            small.clear();
-                        }
-                    }
-                    current_region = Some((r_id, marked && use_large));
-                    if marked && dup_check(s_id, &mut small, &mut large, use_large) {
+                for s_id in region.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str) {
+                    if dup_check(s_id, &mut small, &mut large, use_large) {
                         record_finding(
                             parent_out,
                             Check::ReferentialIntegrity,
@@ -693,24 +697,6 @@ pub(in crate::validate) fn check_child_list_reciprocity(
                             ),
                         );
                     }
-                    return;
-                }
-                let marked = matches!(
-                    region.unstated,
-                    Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
-                );
-                let use_large = current_region.is_some_and(|(_, ul)| ul);
-                if marked && dup_check(s_id, &mut small, &mut large, use_large) {
-                    record_finding(
-                        parent_out,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(r_id),
-                        cadmpeg_ir::rule!(
-                            "topology.region-mark-names-shell-twice-one",
-                            "region's mark names shell `{s_id}` twice, or one its `shells` names"
-                        ),
-                    );
                 }
             },
             |shell, child_out| {
@@ -748,7 +734,6 @@ pub(in crate::validate) fn check_child_list_reciprocity(
     let run_faces_loops = || {
         let mut small = Vec::with_capacity(8);
         let mut large: FastSet<&str> = FastSet::default();
-        let mut current_face: Option<(&str, bool)> = None;
         check_reciprocity(
             (&ir.geometry.faces, &ir.geometry.loops),
             (
@@ -757,31 +742,27 @@ pub(in crate::validate) fn check_child_list_reciprocity(
             ),
             (|l| l.id.as_str(), |l| l.face.as_str()),
             ("face", "loop"),
-            |face, l_id, parent_out| {
-                let f_id = face.id.as_str();
-                let use_large = if current_face.map(|(id, _)| id) == Some(f_id) {
-                    current_face.is_some_and(|(_, ul)| ul)
+            |face, parent_out| {
+                let use_large = face.loops.stated().nth(8).is_some();
+                if use_large {
+                    large.clear();
                 } else {
-                    let ul = face.loops.stated().nth(8).is_some();
-                    if ul {
-                        large.clear();
-                    } else {
-                        small.clear();
+                    small.clear();
+                }
+                let f_id = face.id.as_str();
+                for l_id in face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str) {
+                    if dup_check(l_id, &mut small, &mut large, use_large) {
+                        record_finding(
+                            parent_out,
+                            Check::ReferentialIntegrity,
+                            Severity::Error,
+                            Some(f_id),
+                            cadmpeg_ir::rule!(
+                                "topology.face-lists-loop-more-once",
+                                "face lists loop `{l_id}` more than once"
+                            ),
+                        );
                     }
-                    current_face = Some((f_id, ul));
-                    ul
-                };
-                if dup_check(l_id, &mut small, &mut large, use_large) {
-                    record_finding(
-                        parent_out,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(f_id),
-                        cadmpeg_ir::rule!(
-                            "topology.face-lists-loop-more-once",
-                            "face lists loop `{l_id}` more than once"
-                        ),
-                    );
                 }
             },
             |_, _| {},
@@ -797,7 +778,7 @@ pub(in crate::validate) fn check_child_list_reciprocity(
             ),
             (|c| c.id.as_str(), |c| c.owner_loop.as_str()),
             ("loop", "coedge"),
-            |_, _, _| {},
+            |_, _| {},
             |_, _| {},
         )
     };

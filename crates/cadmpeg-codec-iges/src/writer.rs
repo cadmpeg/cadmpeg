@@ -1347,7 +1347,12 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
                         shell_id,
                         format_args!("wire region {}", region.id),
                     )?;
-                    if shell.region != region.id {
+                    if !cadmpeg_ir::topology::child_agrees(
+                        region.id.as_str(),
+                        shell.id.as_str(),
+                        shell.region.as_str(),
+                        std::iter::once(shell_id.as_str()),
+                    ) {
                         return Err(CodecError::malformed(format_args!(
                             "IGES wire shell {} is not owned by region {}",
                             shell.id, region.id
@@ -1952,7 +1957,12 @@ struct UsedTopology {
 
 impl UsedTopology {
     fn loop_(&mut self, face: &cadmpeg_ir::topology::Face, loop_: &Loop) -> Result<(), CodecError> {
-        if loop_.face != face.id {
+        if !cadmpeg_ir::topology::child_agrees(
+            face.id.as_str(),
+            loop_.id.as_str(),
+            loop_.face.as_str(),
+            face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
+        ) {
             return Err(CodecError::malformed(format_args!(
                 "IGES loop {} is not a valid loop of face {}",
                 loop_.id, face.id
@@ -1980,7 +1990,12 @@ impl UsedTopology {
             id,
             format_args!("loop {}", loop_.id),
         )?;
-        if coedge.owner_loop != loop_.id {
+        if !cadmpeg_ir::topology::child_agrees(
+            loop_.id.as_str(),
+            id.as_str(),
+            coedge.owner_loop.as_str(),
+            loop_.coedges().iter().map(CoedgeId::as_str),
+        ) {
             return Err(CodecError::malformed(format_args!(
                 "IGES coedge {id} is not a valid loop use"
             )));
@@ -2210,7 +2225,13 @@ fn validate_brep_topology<'a>(
                     format_args!("region {}", region.id),
                 )?;
                 let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
-                if shell.region != region.id || shell_faces.is_empty() {
+                if !cadmpeg_ir::topology::child_agrees(
+                    region.id.as_str(),
+                    shell.id.as_str(),
+                    shell.region.as_str(),
+                    std::iter::once(shell_id.as_str()),
+                ) || shell_faces.is_empty()
+                {
                     return Err(CodecError::malformed(format_args!(
                         "IGES shell {} is not a nonempty shell of region {}",
                         shell.id, region.id
@@ -6830,19 +6851,13 @@ struct CurveEntityRequest<'a> {
 }
 
 struct CurveLookup<'ir> {
-    curves: BTreeMap<&'ir str, &'ir cadmpeg_ir::geometry::Curve>,
+    records: cadmpeg_ir::index::records::TopologyRecords<'ir>,
     edges_by_curve: BTreeMap<&'ir str, Vec<&'ir Edge>>,
     construction: ConstructionCurveIndex<'ir>,
 }
 
 impl<'ir> CurveLookup<'ir> {
     fn new(ir: &'ir CadIr) -> Self {
-        let curves = ir
-            .geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect();
         let mut edges_by_curve = BTreeMap::<&'ir str, Vec<&'ir Edge>>::new();
         for edge in &ir.geometry.edges {
             if let Some(curve) = edge.curve() {
@@ -6850,14 +6865,14 @@ impl<'ir> CurveLookup<'ir> {
             }
         }
         Self {
-            curves,
+            records: cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
             edges_by_curve,
             construction: ConstructionCurveIndex::build(ir),
         }
     }
 
     fn curve(&self, id: &CurveId) -> Option<&'ir cadmpeg_ir::geometry::Curve> {
-        self.curves.get(id.as_str()).copied()
+        self.records.curves(id.as_str())
     }
 
     fn edges(&self, id: &CurveId) -> &[&'ir Edge] {

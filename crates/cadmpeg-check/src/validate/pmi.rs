@@ -488,30 +488,6 @@ pub(super) fn check_pmi(
                         break;
                     }
                 }
-                for curve in &presentation.curves {
-                    if ids.curves(curve.as_str(), StandardIndex).is_none() {
-                        error(
-                            findings,
-                            annotation.id.as_str(),
-                            cadmpeg_ir::rule!(
-                                "pmi.unresolved-curve",
-                                "presentation curve {curve} names no curve"
-                            ),
-                        );
-                    }
-                }
-                for asset in &presentation.assets {
-                    if ids.assets(asset.as_str(), StandardIndex).is_none() {
-                        error(
-                            findings,
-                            annotation.id.as_str(),
-                            cadmpeg_ir::rule!(
-                                "pmi.unresolved-asset",
-                                "presentation asset {asset} names no asset"
-                            ),
-                        );
-                    }
-                }
                 check_placement(
                     annotation.id.as_str(),
                     presentation,

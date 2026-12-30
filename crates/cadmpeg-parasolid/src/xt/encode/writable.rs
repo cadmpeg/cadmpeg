@@ -344,12 +344,7 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
     if !ir.geometry.coedges.iter().any(further) {
         return (ir, Vec::new());
     }
-    let records: BTreeMap<_, _> = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let omitted = ir
         .geometry
         .coedges
@@ -358,7 +353,13 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
             let further = coedge.pcurves.iter().skip(kept(coedge));
             further.map(move |use_| (coedge, use_))
         })
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect();
     let mut owned = ir.into_owned();
     for coedge in &mut owned.geometry.coedges {

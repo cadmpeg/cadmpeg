@@ -39,6 +39,7 @@ mod presentation;
 pub(crate) mod process;
 mod products;
 mod referential_integrity;
+pub(crate) use referential_integrity::{check_entity, SeenPairs};
 mod tolerances;
 mod topology;
 mod views;
@@ -583,7 +584,12 @@ fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
     );
 }
 
-const STATE_READERS: &[&str] = &["geometry_payloads", "referential_integrity", "products"];
+const STATE_READERS: &[&str] = &[
+    "geometry_payloads",
+    "referential_integrity",
+    "products",
+    "topology",
+];
 
 fn warm_shared(
     workers: usize,

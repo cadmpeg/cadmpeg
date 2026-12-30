@@ -175,15 +175,16 @@ impl KindSet {
 }
 
 const fn principal_kind(entity: PrincipalEntity) -> TargetKind {
-    match entity {
-        PrincipalEntity::Origin => TargetKind::Point,
-        PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis => {
-            TargetKind::Axis
-        }
-        PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane => {
-            TargetKind::Plane
-        }
-        PrincipalEntity::Frame => TargetKind::Frame,
+    use super::ops::picks::{is_line, is_plane, is_point, Class};
+    let class = Class::Principal(entity);
+    if is_point(class) {
+        TargetKind::Point
+    } else if is_line(class) {
+        TargetKind::Axis
+    } else if is_plane(class) {
+        TargetKind::Plane
+    } else {
+        TargetKind::Frame
     }
 }
 
@@ -224,11 +225,15 @@ pub(super) fn possible_kinds(
             }
             let mut set = KindSet::EMPTY;
             for kind in kinds {
-                let bit = match kind {
-                    NameKind::Body => KindSet::BODY,
-                    NameKind::Vertex => KindSet::POINT.0,
-                    NameKind::Edge | NameKind::Curve => KindSet::CURVE.0,
-                    NameKind::Face | NameKind::Surface => KindSet::SURFACE.0,
+                let class = super::ops::picks::Class::Name(kind);
+                let bit = if super::ops::picks::is_body(class) {
+                    KindSet::BODY
+                } else if super::ops::picks::is_point(class) {
+                    KindSet::POINT.0
+                } else if super::ops::picks::is_line(class) {
+                    KindSet::CURVE.0
+                } else {
+                    KindSet::SURFACE.0
                 };
                 set.0 |= bit;
             }

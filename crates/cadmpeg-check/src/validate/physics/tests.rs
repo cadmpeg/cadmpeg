@@ -35,11 +35,12 @@ fn a_collider_names_an_existing_body_and_material() {
     let findings = referential_findings(&ir);
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(findings.iter().any(|finding| {
-        finding.rule.as_str() == "physics.references-missing"
+        finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
             && finding.message.contains("physical material")
     }));
     assert!(findings.iter().any(|finding| {
-        finding.rule.as_str() == "physics.references-missing" && finding.message.contains("body")
+        finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+            && finding.message.contains("body")
     }));
 }
 

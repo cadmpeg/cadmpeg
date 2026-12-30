@@ -243,8 +243,18 @@ fn check_listed(
         .iter()
         .filter(|_| !listed.bodies.is_empty())
         .collect::<BTreeSet<_>>();
+    let body_exists: BTreeSet<&str> = records
+        .ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.as_str())
+        .collect();
     for body in &listed.bodies {
-        if !bodies.contains(body) && !stored.contains(&(definition.id.clone(), body.clone())) {
+        if body_exists.contains(body.as_str())
+            && !bodies.contains(body)
+            && !stored.contains(&(definition.id.clone(), body.clone()))
+        {
             error(
                 findings,
                 Check::ReferentialIntegrity,
@@ -263,7 +273,10 @@ fn check_listed(
         .filter(|_| !listed.occurrences.is_empty())
         .collect::<BTreeSet<_>>();
     for occurrence in &listed.occurrences {
-        if !occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
+        if records.occurrences.contains_key(occurrence.as_str())
+            && !occurrences.contains(occurrence)
+            && !moved.contains(occurrence.as_str())
+        {
             error(
                 findings,
                 Check::ReferentialIntegrity,

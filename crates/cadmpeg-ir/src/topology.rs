@@ -1763,6 +1763,17 @@ impl TryFrom<PointWire> for Point {
     }
 }
 
+/// Whether `child_parent` names `parent` and `listed` contains `child`.
+#[must_use]
+pub fn child_agrees<'a>(
+    parent: &str,
+    child: &str,
+    child_parent: &str,
+    listed: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    child_parent == parent && listed.into_iter().any(|entry| entry == child)
+}
+
 cadmpeg_core::named_optional_field!(
     deserialize_tolerance,
     crate::scalar::PositiveLength,

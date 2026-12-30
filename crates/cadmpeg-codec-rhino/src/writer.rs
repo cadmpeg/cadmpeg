@@ -1127,13 +1127,9 @@ fn reverse_loops(geometry: &mut cadmpeg_ir::brep::Topology) {
         .iter()
         .filter_map(|edge| Some((edge.id.as_str(), edge.param_range()?.get())))
         .collect::<HashMap<_, _>>();
-    let pcurves = geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<HashMap<_, _>>();
+    let pcurves = cadmpeg_ir::index::records::TopologyRecords::new(geometry);
     let interval = |use_: &PcurveUse, edge_range: Option<[f64; 2]>| {
-        let pcurve = pcurves.get(use_.pcurve.as_str())?;
+        let pcurve = pcurves.pcurves(use_.pcurve.as_str())?;
         DirectedParameterRange::new(convert::use_interval(use_, pcurve, edge_range).ok()?).ok()
     };
     for coedge in &mut geometry.coedges {

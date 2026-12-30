@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use crate::validate::design::configurations::{configuration_in_scope, ConfigurationKeys};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -19,7 +20,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::process::state::{ProcessBase, ProcessState, ProcessStateOf};
 use cadmpeg_ir::queries::design::MemberKey;
 use cadmpeg_ir::queries::process::{setup_of_state, ProcessRecords};
-use cadmpeg_ir::report::check::{Check, Finding, RuleName, Ruled};
+use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::rule_name;
 
@@ -34,18 +35,6 @@ pub(super) fn check_evaluations(
     check_chains(records, max_chain_depth, findings)?;
     check_material_removal(records, findings);
     Ok(())
-}
-
-fn configuration_of(
-    records: &ProcessRecords<'_>,
-    configuration: &str,
-    scope: Option<&str>,
-) -> bool {
-    records
-        .design
-        .configurations
-        .get(configuration)
-        .is_some_and(|listed| scope.is_none_or(|scope| listed.scope.as_str() == scope))
 }
 
 /// `Operation.configuration_states` keys name configurations of the setup's
@@ -73,7 +62,11 @@ fn check_configuration_states(records: &ProcessRecords<'_>, findings: &mut Vec<F
             .setup_of(id)
             .and_then(|setup| records.scope_of_setup(setup));
         for configuration in operation.configuration_states.keys() {
-            if !configuration_of(records, configuration.as_str(), scope) {
+            if !configuration_in_scope(
+                &records.design.configurations,
+                configuration.as_str(),
+                scope,
+            ) {
                 super::error(
                     findings,
                     id,
@@ -87,150 +80,24 @@ fn check_configuration_states(records: &ProcessRecords<'_>, findings: &mut Vec<F
     }
 }
 
-#[derive(Clone, Copy)]
-enum KeyIssue {
-    Repeat,
-    Scope,
-    Mixed,
-}
-
-struct ConfigurationKeys<'a, K: Ord, O: Ord> {
-    keys: BTreeMap<(K, Option<&'a str>), &'a str>,
-    keyed: BTreeMap<O, (bool, bool, &'a str)>,
-    noun: &'static str,
-    rule_of: fn(KeyIssue) -> (Check, RuleName),
-}
-
-impl<'a, K: Ord, O: Ord> ConfigurationKeys<'a, K, O> {
-    fn new(noun: &'static str, rule_of: fn(KeyIssue) -> (Check, RuleName)) -> Self {
-        Self {
-            keys: BTreeMap::new(),
-            keyed: BTreeMap::new(),
-            noun,
-            rule_of,
-        }
-    }
-
-    fn emit(
-        &self,
-        findings: &mut Vec<Finding>,
-        entity: &str,
-        issue: KeyIssue,
-        message: std::fmt::Arguments<'_>,
-    ) {
-        let (check, rule) = (self.rule_of)(issue);
-        crate::validate::record_finding(
-            findings,
-            check,
-            Severity::Error,
-            Some(entity),
-            Ruled {
-                rule: &rule,
-                message,
-            },
-        );
-    }
-
-    fn record(
-        &mut self,
-        records: &ProcessRecords<'_>,
-        (id, configuration, scope): (&'a str, Option<&'a str>, Option<&str>),
-        key: K,
-        owner: O,
-        repeat_what: &str,
-        findings: &mut Vec<Finding>,
-    ) {
-        let noun = self.noun;
-        if let Some(first) = self.keys.insert((key, configuration), id) {
-            self.emit(
-                findings,
-                id,
-                KeyIssue::Repeat,
-                format_args!("{noun} repeats the {repeat_what} of {noun} {first}"),
-            );
-        }
-        let seen = self.keyed.entry(owner).or_insert((false, false, id));
-        match configuration {
-            None => seen.0 = true,
-            Some(configuration) => {
-                seen.1 = true;
-                if !configuration_of(records, configuration, scope) {
-                    self.emit(
-                        findings,
-                        id,
-                        KeyIssue::Scope,
-                        format_args!(
-                            "{noun} names {configuration}, which is no configuration of its setup's scope"
-                        ),
-                    );
-                }
-            }
-        }
-    }
-
-    fn finish(
-        self,
-        message: &str,
-        use_owner: impl Fn(&O, &'a str) -> &'a str,
-        findings: &mut Vec<Finding>,
-    ) {
-        let (check, rule) = (self.rule_of)(KeyIssue::Mixed);
-        for (owner, (unkeyed, keyed, id)) in self.keyed {
-            if unkeyed && keyed {
-                crate::validate::record_finding(
-                    findings,
-                    check,
-                    Severity::Error,
-                    Some(use_owner(&owner, id)),
-                    Ruled {
-                        rule: &rule,
-                        message: format_args!("{message}"),
-                    },
-                );
-            }
-        }
-    }
-}
-
-fn toolpath_key_rule(issue: KeyIssue) -> (Check, RuleName) {
-    match issue {
-        KeyIssue::Repeat => (
-            Check::Process,
-            rule_name!("process.toolpath-repeats-operation-feature-configuration-toolpath"),
-        ),
-        KeyIssue::Scope => (
-            Check::Process,
-            rule_name!("process.toolpath-names-no-configuration-setup-scope"),
-        ),
-        KeyIssue::Mixed => (
-            Check::Process,
-            rule_name!("process.operation-toolpaths-keyed-no-configuration-toolpaths"),
-        ),
-    }
-}
-
-fn state_key_rule(issue: KeyIssue) -> (Check, RuleName) {
-    match issue {
-        KeyIssue::Repeat => (
-            Check::Process,
-            rule_name!("process.process-state-repeats-configuration-process-state"),
-        ),
-        KeyIssue::Scope => (
-            Check::Process,
-            rule_name!("process.process-state-names-no-configuration-setup"),
-        ),
-        KeyIssue::Mixed => (
-            Check::Process,
-            rule_name!("process.process-states-one-keyed-no-configuration"),
-        ),
-    }
-}
-
 /// At most one toolpath per (`operation`, `feature`, `configuration`); for
 /// one operation, toolpaths keyed `None` and keyed `Some` do not both occur;
 /// a configuration names one of the setup's scope (§7.8).
 fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut keys = ConfigurationKeys::new("toolpath", toolpath_key_rule);
+    let mut keys = ConfigurationKeys::new([
+        (
+            Check::Process,
+            rule_name!("process.toolpath-repeats-operation-feature-configuration-toolpath"),
+        ),
+        (
+            Check::Process,
+            rule_name!("process.toolpath-names-no-configuration-setup-scope"),
+        ),
+        (
+            Check::Process,
+            rule_name!("process.operation-toolpaths-keyed-no-configuration-toolpaths"),
+        ),
+    ]);
     for toolpath in &records.ir.process.toolpaths {
         let operation = toolpath.operation.as_str();
         let feature = toolpath.feature.as_ref().map(MachiningFeatureId::as_str);
@@ -239,17 +106,15 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             .setup_of(operation)
             .and_then(|setup| records.scope_of_setup(setup));
         keys.record(
-            records,
+            &records.design.configurations,
             (toolpath.id.as_str(), configuration, scope),
-            (operation, feature),
-            operation,
-            "operation, feature, and configuration",
+            ((operation, feature), operation, operation),
+            ("toolpath", "operation, feature, and configuration"),
             findings,
         );
     }
     keys.finish(
         "operation has toolpaths keyed by no configuration and toolpaths keyed by one",
-        |operation, _| operation,
         findings,
     );
 }
@@ -279,7 +144,20 @@ impl<'a> OfKey<'a> {
 /// state and names a feature of the setup's scope.
 fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = records.ir;
-    let mut keys = ConfigurationKeys::new("process state", state_key_rule);
+    let mut keys = ConfigurationKeys::new([
+        (
+            Check::Process,
+            rule_name!("process.process-state-repeats-configuration-process-state"),
+        ),
+        (
+            Check::Process,
+            rule_name!("process.process-state-names-no-configuration-setup"),
+        ),
+        (
+            Check::Process,
+            rule_name!("process.process-states-one-keyed-no-configuration"),
+        ),
+    ]);
     for state in &ir.process.states {
         let id = state.id.as_str();
         let of = OfKey::of(&state.of);
@@ -305,11 +183,10 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
         let scope = setup.and_then(|setup| records.scope_of_setup(setup));
         let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
         keys.record(
-            records,
+            &records.design.configurations,
             (id, configuration, scope),
-            of,
-            of,
-            "`of` and configuration",
+            (of, of, id),
+            ("process state", "`of` and configuration"),
             findings,
         );
         if let Some(feature) = &state.feature {
@@ -332,7 +209,6 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     }
     keys.finish(
         "process states of one `of` are keyed by no configuration and by one",
-        |_, id| id,
         findings,
     );
 }

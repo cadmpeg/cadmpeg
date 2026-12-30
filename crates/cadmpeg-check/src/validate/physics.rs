@@ -40,87 +40,8 @@ impl<'ir, 'idx> Arenas<'ir, 'idx> {
         }
     }
 
-    fn missing(&self, target: &PhysicsTarget) -> Option<(&'static str, String)> {
-        let (kind, id, present) = match target {
-            PhysicsTarget::Body { body } => (
-                "body",
-                body.as_str(),
-                self.ids.bodies(body.as_str(), StandardIndex).is_some(),
-            ),
-            PhysicsTarget::Occurrence { occurrence } => (
-                "occurrence",
-                occurrence.as_str(),
-                self.ids
-                    .occurrences(occurrence.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-            PhysicsTarget::Definition { definition } => (
-                "product definition",
-                definition.as_str(),
-                self.ids
-                    .product_definitions(definition.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-        };
-        (!present).then(|| (kind, id.to_owned()))
-    }
-
-    fn missing_solver_target(&self, target: &SolverTarget) -> Option<(&'static str, String)> {
-        let (kind, id, present) = match target {
-            SolverTarget::Scene { scene } => (
-                "physics scene",
-                scene.as_str(),
-                self.ids
-                    .physics_scenes(scene.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-            SolverTarget::Occurrence { occurrence } => (
-                "occurrence",
-                occurrence.as_str(),
-                self.ids
-                    .occurrences(occurrence.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-            SolverTarget::Definition { definition } => (
-                "product definition",
-                definition.as_str(),
-                self.ids
-                    .product_definitions(definition.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-            SolverTarget::Body { body } => (
-                "body",
-                body.as_str(),
-                self.ids.bodies(body.as_str(), StandardIndex).is_some(),
-            ),
-            SolverTarget::Collider { collider } => (
-                "collider",
-                collider.as_str(),
-                self.ids
-                    .colliders(collider.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-            SolverTarget::Joint { joint } => (
-                "joint feature",
-                joint.as_str(),
-                self.joints.contains(joint.as_str()),
-            ),
-            SolverTarget::PhysicalMaterial { material } => (
-                "physical material",
-                material.as_str(),
-                self.ids
-                    .physical_materials(material.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-            SolverTarget::Articulation { articulation } => (
-                "articulation",
-                articulation.as_str(),
-                self.ids
-                    .articulations(articulation.as_str(), StandardIndex)
-                    .is_some(),
-            ),
-        };
-        (!present).then(|| (kind, id.to_owned()))
+    fn missing_joint(&self, joint: &str) -> Option<(&'static str, String)> {
+        (!self.joints.contains(joint)).then(|| ("joint feature", joint.to_owned()))
     }
 }
 
@@ -203,44 +124,13 @@ pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
         return;
     }
     let arenas = Arenas::new(ids);
-    let material = |id: Option<&cadmpeg_ir::ids::PhysicalMaterialId>| {
-        id.filter(|id| ids.physical_materials(id.as_str(), StandardIndex).is_none())
-            .map(|id| ("physical material", id.as_str().to_owned()))
-    };
-    for record in &model.mass_properties {
-        let owner = record.id.as_str();
-        for gap in [
-            arenas.missing(&record.target.entity),
-            material(record.material.as_ref()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            missing(findings, owner, gap);
-        }
-    }
-    for record in &model.rigid_bodies {
-        if let Some(gap) = arenas.missing(&record.target.entity) {
-            missing(findings, record.id.as_str(), gap);
-        }
-    }
     for record in &model.colliders {
-        let owner = record.id.as_str();
-        for gap in [
-            arenas.missing(&record.target.entity),
-            material(record.material.as_ref()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            missing(findings, owner, gap);
-        }
         if let Some(defect) = primitive_defect(&record.shape) {
             record_finding(
                 findings,
                 Check::GeometricConsistency,
                 Severity::Error,
-                Some(owner),
+                Some(record.id.as_str()),
                 cadmpeg_ir::rule!(
                     "physics.collider-primitive-invalid",
                     "the primitive collider shape {defect}"
@@ -249,11 +139,11 @@ pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
         }
     }
     for record in &model.articulations {
-        let joint = record
+        if let Some(gap) = record
             .joint
-            .clone()
-            .and_then(|joint| arenas.missing_solver_target(&SolverTarget::Joint { joint }));
-        for gap in arenas.missing(&record.root.entity).into_iter().chain(joint) {
+            .as_deref()
+            .and_then(|joint| arenas.missing_joint(joint.as_str()))
+        {
             missing(findings, record.id.as_str(), gap);
         }
     }
@@ -266,8 +156,10 @@ pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
             }
         }
         for target in targets {
-            if let Some(gap) = arenas.missing_solver_target(&target.entity) {
-                missing(findings, owner, gap);
+            if let SolverTarget::Joint { joint } = &target.entity {
+                if let Some(gap) = arenas.missing_joint(joint.as_str()) {
+                    missing(findings, owner, gap);
+                }
             }
         }
     }

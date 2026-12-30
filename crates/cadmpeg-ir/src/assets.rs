@@ -13,7 +13,7 @@ use crate::ids::Identity;
 
 crate::ids::id_type!(
     /// Stable identity of one document asset.
-    AssetId, compose
+    AssetId => Asset, compose
 );
 
 /// Nonempty embedded asset bytes.

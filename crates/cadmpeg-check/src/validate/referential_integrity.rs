@@ -3,59 +3,85 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{record_finding, OwnerFindings};
+use super::record_finding;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::index::identities::IdentitySet;
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
+use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
+use cadmpeg_ir::schema::{ArenaRecord, EntityKind, EntitySchema};
 
-type DesignSet<'a> = std::collections::HashSet<&'a str, FastBuildHasher>;
+pub(in crate::validate) type SeenPairs =
+    std::collections::HashSet<(String, String, ReferenceKind), FastBuildHasher>;
 type ResolvedMap = std::collections::HashMap<
     String,
-    std::collections::HashSet<String, FastBuildHasher>,
+    std::collections::HashSet<(String, ReferenceKind), FastBuildHasher>,
     FastBuildHasher,
 >;
-type SeenPairs = std::collections::HashSet<(String, String), FastBuildHasher>;
+
+#[derive(Default)]
+struct DesignSet<'a> {
+    by_kind: std::collections::HashSet<(&'a str, EntityKind), FastBuildHasher>,
+    any: std::collections::HashSet<&'a str, FastBuildHasher>,
+}
+
+impl DesignSet<'_> {
+    fn contains(&self, id: &str, kind: ReferenceKind) -> bool {
+        match kind {
+            ReferenceKind::Arena(arena) => self.by_kind.contains(&(id, arena)),
+            ReferenceKind::Any => self.any.contains(id),
+            ReferenceKind::Native | ReferenceKind::Local => false,
+        }
+    }
+}
 
 fn design_identities(ir: &CadIr) -> DesignSet<'_> {
     macro_rules! collect {
-        (@arena $ids:ident, design, $field:ident) => {
-            $ids.extend(ir.design.$field.iter().map(ArenaRecord::record_identity));
+        (@arena $ids:ident, design, $field:ident, $ty:ty) => {
+            for record in &ir.design.$field {
+                let id = record.record_identity();
+                $ids.by_kind.insert((id, <$ty as ArenaRecord>::KIND));
+                $ids.any.insert(id);
+            }
         };
-        (@arena $ids:ident, $home:ident, $field:ident) => {};
+        (@arena $ids:ident, $home:ident, $field:ident, $ty:ty) => {};
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {{
-            let mut ids = std::collections::HashSet::default();
-            $(collect!(@arena ids, $home, $field);)*
+            let mut ids = DesignSet::default();
+            $(collect!(@arena ids, $home, $field, $ty);)*
             ids
         }};
     }
     cadmpeg_ir::document::every_arena_registry!(collect)
 }
 
-const NON_TOPOLOGY_MISSING_REFERENCE_RULES: &[&str] = &[
-    "drawings.asset-unresolved",
-    "physics.references-missing",
-    "point_clouds.references-missing-product-definition",
-    "products.representation-names-no-body-definition",
-    "products.representation-names-no-feature-definition-scope",
-    "products.representation-names-no-occurrence-definition",
-    "referential_integrity.unresolved-typed-reference",
-    "saved_views.references-missing-product-definition",
-];
-
-fn is_non_topology_referential_finding(finding: &Finding) -> bool {
-    finding.check == Check::ReferentialIntegrity
-        && finding.severity == Severity::Error
-        && NON_TOPOLOGY_MISSING_REFERENCE_RULES
-            .binary_search(&finding.rule.as_str())
-            .is_ok()
+const fn is_topology_owner(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::Body
+            | EntityKind::Region
+            | EntityKind::Shell
+            | EntityKind::Face
+            | EntityKind::Loop
+            | EntityKind::Coedge
+            | EntityKind::Edge
+            | EntityKind::Vertex
+            | EntityKind::Point
+            | EntityKind::Surface
+            | EntityKind::Curve
+            | EntityKind::SubdSurface
+            | EntityKind::Pcurve
+            | EntityKind::ProceduralSurface
+            | EntityKind::ProceduralCurve
+            | EntityKind::Appearance
+            | EntityKind::SourceAttribute
+    )
 }
+
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
-    index: &dyn IdentitySet,
+    index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let states = std::cell::OnceCell::new();
@@ -63,20 +89,20 @@ pub(super) fn check_typed_references(
         ctx,
         ir,
         index,
-        None,
+        false,
         || states.get_or_init(|| super::design::states::States::new(ir)),
         findings,
     )
 }
 
-pub(super) fn check_typed_references_sync_with<'s, 'a: 's, I: IdentitySet + Sync>(
+pub(super) fn check_typed_references_sync_with<'s, 'a: 's>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &'a CadIr,
-    index: &I,
+    index: &ModelIndex<'a>,
     states: impl FnOnce() -> &'s super::design::states::States<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    check_typed_references_impl(ctx, ir, index, Some(index), states, findings)
+    check_typed_references_impl(ctx, ir, index, true, states, findings)
 }
 
 const PARALLEL_ARENA_RECORDS: usize = 8_192;
@@ -85,22 +111,22 @@ const PARALLEL_CHUNK_RECORDS: usize = 2_048;
 fn check_typed_references_impl<'s, 'a: 's>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &'a CadIr,
-    index: &dyn IdentitySet,
-    sync_index: Option<&(dyn IdentitySet + Sync)>,
+    index: &ModelIndex<'a>,
+    allow_parallel: bool,
     states: impl FnOnce() -> &'s super::design::states::States<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let design = design_identities(ir);
-    let mut state_targets: Vec<(String, String, String, cadmpeg_ir::design::refs::StateRef)> =
-        Vec::new();
+    let mut state_targets: Vec<(
+        String,
+        EntityKind,
+        &'static str,
+        String,
+        cadmpeg_ir::design::refs::StateRef,
+    )> = Vec::new();
     cadmpeg_ir::normalize::states::each_target_entity(&ir.model, |owner, entity, _, state| {
-        if let (Some((arena, id)), Some(state)) = (topology_target(entity), state) {
-            state_targets.push((
-                owner.to_owned(),
-                arena.to_owned(),
-                id.to_owned(),
-                state.clone(),
-            ));
+        if let (Some((kind, arena, id)), Some(state)) = (topology_target(entity), state) {
+            state_targets.push((owner.to_owned(), kind, arena, id.to_owned(), state.clone()));
         }
     })
     .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -108,16 +134,23 @@ fn check_typed_references_impl<'s, 'a: 's>(
         if let (Some(state), cadmpeg_ir::tessellation::Meshed::Body { body, faces }) =
             (&mesh.state, &mesh.of)
         {
-            for (arena, id) in
-                std::iter::once(("bodies", body.as_str()))
-                    .chain(faces.iter().map(|face| ("faces", face.as_str())))
-                    .chain(mesh.triangle_groups().iter().filter_map(|group| {
-                        group.face.as_ref().map(|face| ("faces", face.as_str()))
-                    }))
+            for (kind, arena, id) in std::iter::once((EntityKind::Body, "bodies", body.as_str()))
+                .chain(
+                    faces
+                        .iter()
+                        .map(|face| (EntityKind::Face, "faces", face.as_str())),
+                )
+                .chain(mesh.triangle_groups().iter().filter_map(|group| {
+                    group
+                        .face
+                        .as_ref()
+                        .map(|face| (EntityKind::Face, "faces", face.as_str()))
+                }))
             {
                 state_targets.push((
                     mesh.id.as_str().to_owned(),
-                    arena.to_owned(),
+                    kind,
+                    arena,
                     id.to_owned(),
                     state.clone(),
                 ));
@@ -146,92 +179,42 @@ fn check_typed_references_impl<'s, 'a: 's>(
                 })
                 .or_insert(evaluation.id.as_str());
         }
-        for (owner, arena, id, state) in state_targets {
+        for (owner, kind, arena, id, state) in state_targets {
             if let Some(held) = evaluations
                 .get(&state)
-                .and_then(|evaluation| states.holds_id(evaluation, &arena, &id))
+                .and_then(|evaluation| states.holds_id(evaluation, arena, &id))
             {
+                let ref_kind = ReferenceKind::Arena(kind);
                 if held {
-                    resolved.entry(owner).or_default().insert(id);
-                } else if seen.insert((owner.clone(), id.clone())) {
-                    record_finding(
-                        findings,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(&owner),
-                        cadmpeg_ir::rule!(
-                            "referential_integrity.unresolved-typed-reference",
-                            "unresolved typed reference {id}"
-                        ),
-                    );
+                    resolved.entry(owner).or_default().insert((id, ref_kind));
+                } else if seen.insert((owner.clone(), id.clone(), ref_kind)) {
+                    emit_missing(findings, &owner, &id, ref_kind, false);
                 }
             }
         }
     }
     for (definition, body) in ir.stored_listed_bodies() {
-        if !index.contains(body.as_str()) {
+        let ref_kind = ReferenceKind::Arena(EntityKind::Body);
+        if !index.contains_reference(body.as_str(), ref_kind) {
             resolved
                 .entry(definition.as_str().to_owned())
                 .or_default()
-                .insert(body.as_str().to_owned());
+                .insert((body.as_str().to_owned(), ref_kind));
         }
     }
     let targets = ReferenceTargets {
         design: &design,
         resolved: &resolved,
         index,
-        sync_index,
+        allow_parallel,
     };
-    macro_rules! arena_role {
-        (regions) => {
-            Some(role_of_region)
-        };
-        (shells) => {
-            Some(role_of_shell)
-        };
-        (faces) => {
-            Some(role_of_face)
-        };
-        (loops) => {
-            Some(role_of_loop)
-        };
-        (coedges) => {
-            Some(role_of_coedge)
-        };
-        (edges) => {
-            Some(role_of_edge)
-        };
-        (vertices) => {
-            Some(role_of_vertex)
-        };
-        (surfaces) => {
-            Some(role_of_surface)
-        };
-        (curves) => {
-            Some(role_of_curve)
-        };
-        (procedural_surfaces) => {
-            Some(role_of_procedural_surface)
-        };
-        (procedural_curves) => {
-            Some(role_of_procedural_curve)
-        };
-        (attributes) => {
-            Some(role_of_attribute)
-        };
-        ($other:ident) => {
-            None
-        };
-    }
-    let mut owned = OwnerFindings::default();
     macro_rules! check_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(check_arena(
                 ctx,
                 &ir.$home.$field,
                 &targets,
-                arena_role!($field),
-                (&mut seen, &mut owned),
+                &mut seen,
                 findings,
             )?;)*
         };
@@ -240,304 +223,85 @@ fn check_typed_references_impl<'s, 'a: 's>(
     Ok(())
 }
 
-fn role_of_region(region: &cadmpeg_ir::topology::Region, target: &str) -> Option<&'static str> {
-    if region.body.as_str() == target {
-        Some("body")
-    } else if region.stated_shells().any(|shell| shell.as_str() == target) {
-        Some("shell")
-    } else {
-        None
-    }
-}
-
-fn role_of_shell(shell: &cadmpeg_ir::topology::Shell, target: &str) -> Option<&'static str> {
-    if shell.region.as_str() == target {
-        Some("region")
-    } else if shell.wire_edges().any(|edge| edge.as_str() == target) {
-        Some("wire edge")
-    } else if shell
-        .free_vertices()
-        .any(|vertex| vertex.as_str() == target)
-    {
-        Some("free vertex")
-    } else if shell.subds().any(|subd| subd.as_str() == target) {
-        Some("subdivision cage")
-    } else {
-        None
-    }
-}
-
-fn role_of_face(face: &cadmpeg_ir::topology::Face, target: &str) -> Option<&'static str> {
-    if face.shell.as_str() == target {
-        Some("shell")
-    } else if face.surface.as_str() == target {
-        Some("surface")
-    } else if face.loops.stated().any(|lp| lp.as_str() == target) {
-        Some("loop")
-    } else {
-        None
-    }
-}
-
-fn role_of_loop(loop_: &cadmpeg_ir::topology::Loop, target: &str) -> Option<&'static str> {
-    use cadmpeg_ir::topology::LoopBoundary;
-    if loop_.face.as_str() == target {
-        return Some("face");
-    }
-    match &loop_.boundary {
-        LoopBoundary::Vertex { vertex, .. } if vertex.as_str() == target => Some("vertex"),
-        LoopBoundary::Vertex { pcurves, .. }
-            if pcurves.iter().any(|p| p.pcurve.as_str() == target) =>
-        {
-            Some("pcurve(vertex use)")
-        }
-        LoopBoundary::Vertex { .. } => None,
-        LoopBoundary::Ring(ring) => {
-            if ring
-                .coedges()
-                .iter()
-                .any(|coedge| coedge.as_str() == target)
-            {
-                Some("coedge")
-            } else if ring
-                .vertex_uses()
-                .iter()
-                .any(|use_| use_.vertex.as_str() == target)
-            {
-                Some("vertex")
-            } else if ring
-                .vertex_uses()
-                .iter()
-                .any(|use_| use_.after.as_str() == target)
-            {
-                Some("coedge(vertex-use after)")
-            } else if ring
-                .vertex_uses()
-                .iter()
-                .any(|use_| use_.pcurves.iter().any(|p| p.pcurve.as_str() == target))
-            {
-                Some("pcurve(vertex use)")
-            } else {
-                None
-            }
-        }
-    }
-}
-
-fn role_of_coedge(coedge: &cadmpeg_ir::topology::Coedge, target: &str) -> Option<&'static str> {
-    if coedge.owner_loop.as_str() == target {
-        Some("loop")
-    } else if coedge.edge.as_str() == target {
-        Some("edge")
-    } else if coedge.radial_next.as_str() == target {
-        Some("coedge(radial_next)")
-    } else if coedge
-        .use_curve
-        .as_ref()
-        .is_some_and(|curve| curve.curve.as_str() == target)
-    {
-        Some("coedge use curve")
-    } else if coedge
-        .pcurves
-        .iter()
-        .any(|use_| use_.pcurve.as_str() == target)
-    {
-        Some("pcurve")
-    } else {
-        None
-    }
-}
-
-fn role_of_edge(edge: &cadmpeg_ir::topology::Edge, target: &str) -> Option<&'static str> {
-    if edge.curve().is_some_and(|curve| curve.as_str() == target) {
-        Some("curve")
-    } else if edge
-        .ends
-        .as_ref()
-        .is_some_and(|ends| ends.start.as_str() == target)
-    {
-        Some("vertex(start)")
-    } else if edge
-        .ends
-        .as_ref()
-        .is_some_and(|ends| ends.end.as_str() == target)
-    {
-        Some("vertex(end)")
-    } else {
-        None
-    }
-}
-
-fn role_of_vertex(vertex: &cadmpeg_ir::topology::Vertex, target: &str) -> Option<&'static str> {
-    (vertex.point.as_str() == target).then_some("point")
-}
-
-fn role_of_surface(surface: &cadmpeg_ir::geometry::Surface, target: &str) -> Option<&'static str> {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    match &surface.geometry {
-        SurfaceGeometry::Procedural { construction, .. } if construction.as_str() == target => {
-            Some("procedural surface construction")
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-            record: Some(record),
-        }) if record.as_str() == target => Some("unknown record"),
-        SurfaceGeometry::Procedural { .. } | SurfaceGeometry::Solved(_) => None,
-    }
-}
-
-fn role_of_curve(curve: &cadmpeg_ir::geometry::Curve, target: &str) -> Option<&'static str> {
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    match &curve.geometry {
-        CurveGeometry::Procedural { construction, .. } if construction.as_str() == target => {
-            Some("procedural curve construction")
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. })
-            if segments
-                .iter()
-                .any(|segment| segment.curve.as_str() == target) =>
-        {
-            Some("curve")
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-            record: Some(record),
-        }) if record.as_str() == target => Some("unknown record"),
-        CurveGeometry::Procedural { .. } | CurveGeometry::Solved(_) => None,
-    }
-}
-
-fn role_of_procedural_surface(
-    procedural: &cadmpeg_ir::geometry::ProceduralSurface,
-    target: &str,
-) -> Option<&'static str> {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    match procedural.definition() {
-        ProceduralSurfaceDefinition::Unknown {
-            record: Some(record),
-            ..
-        } if record.as_str() == target => Some("unknown record"),
-        ProceduralSurfaceDefinition::CurveBounded {
-            boundary_pcurves, ..
-        } if boundary_pcurves
-            .iter()
-            .any(|pcurve| pcurve.as_str() == target) =>
-        {
-            Some("pcurve boundary")
-        }
-        _ if target.contains(":surface#") => Some("surface"),
-        _ if target.contains(":curve#") => Some("curve"),
-        _ if target.contains(":pcurve#") => Some("pcurve boundary"),
-        _ => None,
-    }
-}
-
-fn role_of_procedural_curve(
-    procedural: &cadmpeg_ir::geometry::ProceduralCurve,
-    target: &str,
-) -> Option<&'static str> {
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    match procedural.definition() {
-        ProceduralCurveDefinition::Unknown {
-            record: Some(record),
-            ..
-        } if record.as_str() == target => Some("unknown record"),
-        _ if target.contains(":surface#") => Some("surface"),
-        _ if target.contains(":curve#") => Some("curve"),
-        _ => None,
-    }
-}
-
-fn role_of_attribute(
-    attribute: &cadmpeg_ir::attributes::SourceAttribute,
-    target: &str,
-) -> Option<&'static str> {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-    if attribute
-        .values
-        .iter()
-        .flatten()
-        .any(|value| matches!(value, AttributeValue::Parameter(id) if id.as_str() == target))
-    {
-        return Some("parameter");
-    }
-    match &attribute.target.entity {
-        AttributeTarget::Configuration(id) if id.as_str() == target => Some("configuration"),
-        AttributeTarget::Body(id) if id.as_str() == target => Some("body"),
-        AttributeTarget::Face(id) if id.as_str() == target => Some("face"),
-        AttributeTarget::Coedge(id) if id.as_str() == target => Some("coedge"),
-        AttributeTarget::Edge(id) if id.as_str() == target => Some("edge"),
-        AttributeTarget::Vertex(id) if id.as_str() == target => Some("vertex"),
-        _ => None,
-    }
-}
-
 struct ReferenceTargets<'a> {
     design: &'a DesignSet<'a>,
     resolved: &'a ResolvedMap,
-    index: &'a dyn IdentitySet,
-    sync_index: Option<&'a (dyn IdentitySet + Sync)>,
+    index: &'a ModelIndex<'a>,
+    allow_parallel: bool,
 }
 
-type RoleFn<T> = Option<fn(&T, &str) -> Option<&'static str>>;
-
-fn emit_missing<T>(
-    findings: &mut Vec<Finding>,
-    entity: &T,
-    owner: &str,
-    target: &str,
-    role: RoleFn<T>,
-) {
-    match role.and_then(|role_of| role_of(entity, target)) {
-        Some(target_kind) => {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(owner),
-                cadmpeg_ir::rule!(
-                    "topology.references-missing",
-                    "references missing {target_kind} `{target}`"
-                ),
-            );
-        }
-        None => {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(owner),
-                cadmpeg_ir::rule!(
-                    "referential_integrity.unresolved-typed-reference",
-                    "unresolved typed reference {target}"
-                ),
-            );
-        }
+impl ReferenceTargets<'_> {
+    fn resolves(&self, owner: &str, target: &str, kind: ReferenceKind) -> bool {
+        self.design.contains(target, kind)
+            || self
+                .resolved
+                .get(owner)
+                .is_some_and(|ids| ids.iter().any(|(id, k)| id == target && *k == kind))
+            || self.index.contains_reference(target, kind)
     }
 }
 
-fn check_entity<T: EntitySchema>(
+fn emit_missing(
+    findings: &mut Vec<Finding>,
+    owner: &str,
+    target: &str,
+    kind: ReferenceKind,
+    topology_owner: bool,
+) {
+    match (topology_owner, kind.label()) {
+        (true, Some(noun)) => record_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "topology.references-missing",
+                "references missing {noun} `{target}`"
+            ),
+        ),
+        (false, Some(noun)) => record_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.unresolved-typed-reference",
+                "references missing {noun} `{target}`"
+            ),
+        ),
+        (_, None) => record_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.unresolved-typed-reference",
+                "unresolved typed reference {target}"
+            ),
+        ),
+    }
+}
+
+pub(in crate::validate) fn check_entity<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &T,
-    (design, resolved): (&DesignSet<'_>, &ResolvedMap),
-    index: &dyn IdentitySet,
-    role: RoleFn<T>,
+    resolves: &impl Fn(&str, &str, ReferenceKind) -> bool,
+    topology_owner: bool,
     seen: &mut SeenPairs,
-    mut on_finding: impl FnMut(Option<String>, Finding),
+    mut on_finding: impl FnMut(Option<(String, ReferenceKind)>, Finding),
 ) -> Result<(), cadmpeg_core::CodecError> {
     let owner = entity.identity();
     let mut local = Vec::new();
-    let walk = entity.visit_references(ctx, &mut |target| {
-        if design.contains(target)
-            || resolved.get(owner).is_some_and(|ids| ids.contains(target))
-            || index.contains(target)
-        {
+    let walk = entity.visit_typed_references(ctx, &mut |target, kind| {
+        if resolves(owner, target, kind) {
             return Ok(());
         }
-        if !seen.insert((owner.to_owned(), target.to_owned())) {
+        if !seen.insert((owner.to_owned(), target.to_owned(), kind)) {
             return Ok(());
         }
-        emit_missing(&mut local, entity, owner, target, role);
+        emit_missing(&mut local, owner, target, kind, topology_owner);
         if let Some(finding) = local.pop() {
-            on_finding(Some(target.to_owned()), finding);
+            on_finding(Some((target.to_owned(), kind)), finding);
         }
         Ok(())
     });
@@ -567,29 +331,20 @@ fn check_entity_slice<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entities: &[T],
     targets: &ReferenceTargets<'_>,
-    role: RoleFn<T>,
-    (seen, owned): (&mut SeenPairs, &mut OwnerFindings),
+    seen: &mut SeenPairs,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let topology_owner = is_topology_owner(T::KIND);
+    let resolves =
+        |owner: &str, target: &str, kind: ReferenceKind| targets.resolves(owner, target, kind);
     for entity in entities {
         check_entity(
             ctx,
             entity,
-            (targets.design, targets.resolved),
-            targets.index,
-            role,
+            &resolves,
+            topology_owner,
             seen,
-            |target, finding| {
-                if role.is_none() {
-                    if let (Some(target), Some(owner)) = (&target, &finding.entity) {
-                        if owned.names(findings, owner, target, is_non_topology_referential_finding)
-                        {
-                            return;
-                        }
-                    }
-                }
-                findings.push(finding);
-            },
+            |_, finding| findings.push(finding),
         )?;
     }
     Ok(())
@@ -599,16 +354,14 @@ fn check_arena<T: EntitySchema + Sync>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entities: &[T],
     targets: &ReferenceTargets<'_>,
-    role: RoleFn<T>,
-    state: (&mut SeenPairs, &mut OwnerFindings),
+    seen: &mut SeenPairs,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     check_arena_threshold(
         ctx,
         entities,
         targets,
-        role,
-        state,
+        seen,
         findings,
         (PARALLEL_ARENA_RECORDS, PARALLEL_CHUNK_RECORDS),
     )
@@ -618,37 +371,33 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entities: &[T],
     targets: &ReferenceTargets<'_>,
-    role: RoleFn<T>,
-    (seen, owned): (&mut SeenPairs, &mut OwnerFindings),
+    seen: &mut SeenPairs,
     findings: &mut Vec<Finding>,
     (parallel_threshold, chunk_records): (usize, usize),
 ) -> Result<(), cadmpeg_core::CodecError> {
     let workers = cadmpeg_core::parallelism();
-    let Some(par_index) = targets
-        .sync_index
-        .filter(|_| entities.len() >= parallel_threshold && workers >= 2)
-    else {
-        return check_entity_slice(ctx, entities, targets, role, (seen, owned), findings);
-    };
+    if !targets.allow_parallel || entities.len() < parallel_threshold || workers < 2 {
+        return check_entity_slice(ctx, entities, targets, seen, findings);
+    }
     let chunk_size = chunk_records.max(1);
     let chunks: Vec<&[T]> = entities.chunks(chunk_size).collect();
     if chunks.len() < 2 {
-        return check_entity_slice(ctx, entities, targets, role, (seen, owned), findings);
+        return check_entity_slice(ctx, entities, targets, seen, findings);
     }
-    let design = targets.design;
-    let resolved = targets.resolved;
+    let topology_owner = is_topology_owner(T::KIND);
+    let resolves =
+        |owner: &str, target: &str, kind: ReferenceKind| targets.resolves(owner, target, kind);
     let checked = ctx.fork_prefix(workers, &chunks, |fork_ctx, &chunk| {
         let mut local_seen = SeenPairs::default();
-        let mut chunk_entries: Vec<(Option<String>, Finding)> = Vec::new();
+        let mut chunk_entries: Vec<(Option<(String, ReferenceKind)>, Finding)> = Vec::new();
         for entity in chunk {
             if check_entity(
                 fork_ctx,
                 entity,
-                (design, resolved),
-                par_index,
-                role,
+                &resolves,
+                topology_owner,
                 &mut local_seen,
-                |target, finding| chunk_entries.push((target, finding)),
+                |key, finding| chunk_entries.push((key, finding)),
             )
             .is_err()
             {
@@ -658,19 +407,9 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         Some(chunk_entries)
     });
     let committed = checked.len();
-    for (target, finding) in checked.into_iter().flatten() {
-        if let (Some(target), Some(owner)) = (target, &finding.entity) {
-            if role.is_none()
-                && owned.names(
-                    findings,
-                    owner,
-                    &target,
-                    is_non_topology_referential_finding,
-                )
-            {
-                continue;
-            }
-            if !seen.insert((owner.clone(), target)) {
+    for (key, finding) in checked.into_iter().flatten() {
+        if let (Some((target, kind)), Some(owner)) = (key, &finding.entity) {
+            if !seen.insert((owner.clone(), target, kind)) {
                 continue;
             }
         }
@@ -686,66 +425,54 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
             ctx,
             &entities[start.min(entities.len())..],
             targets,
-            role,
-            (seen, owned),
+            seen,
             findings,
         );
     }
     Ok(())
 }
 
-fn topology_target(entity: &serde_json::Value) -> Option<(&str, &str)> {
-    let kind = entity.get("kind")?.as_str()?;
-    let arena = match kind {
-        "body" => "bodies",
-        "region" => "regions",
-        "shell" => "shells",
-        "face" => "faces",
-        "loop" => "loops",
-        "coedge" => "coedges",
-        "edge" => "edges",
-        "vertex" => "vertices",
-        "point" => "points",
-        "surface" => "surfaces",
-        "curve" => "curves",
-        "subd" => "subds",
-        "pcurve" => "pcurves",
-        "procedural_surface" => "procedural_surfaces",
-        "procedural_curve" => "procedural_curves",
-        _ => "",
+fn topology_target(entity: &serde_json::Value) -> Option<(EntityKind, &'static str, &str)> {
+    let kind_name = entity.get("kind")?.as_str()?;
+    let target_kind = |name: &str| -> Option<(EntityKind, &'static str)> {
+        match name {
+            "body" | "bodies" => Some((EntityKind::Body, "bodies")),
+            "region" | "regions" => Some((EntityKind::Region, "regions")),
+            "shell" | "shells" => Some((EntityKind::Shell, "shells")),
+            "face" | "faces" => Some((EntityKind::Face, "faces")),
+            "loop" | "loops" => Some((EntityKind::Loop, "loops")),
+            "coedge" | "coedges" => Some((EntityKind::Coedge, "coedges")),
+            "edge" | "edges" => Some((EntityKind::Edge, "edges")),
+            "vertex" | "vertices" => Some((EntityKind::Vertex, "vertices")),
+            "point" | "points" => Some((EntityKind::Point, "points")),
+            "surface" | "surfaces" => Some((EntityKind::Surface, "surfaces")),
+            "curve" | "curves" => Some((EntityKind::Curve, "curves")),
+            "subd" | "subds" => Some((EntityKind::SubdSurface, "subds")),
+            "pcurve" | "pcurves" => Some((EntityKind::Pcurve, "pcurves")),
+            "procedural_surface" | "procedural_surfaces" => {
+                Some((EntityKind::ProceduralSurface, "procedural_surfaces"))
+            }
+            "procedural_curve" | "procedural_curves" => {
+                Some((EntityKind::ProceduralCurve, "procedural_curves"))
+            }
+            _ => None,
+        }
     };
-    if !arena.is_empty() {
+    if let Some((kind, arena)) = target_kind(kind_name) {
         return Some((
+            kind,
             arena,
             entity
                 .get("value")
                 .and_then(serde_json::Value::as_str)
-                .or_else(|| entity.get(kind).and_then(serde_json::Value::as_str))?,
+                .or_else(|| entity.get(kind_name).and_then(serde_json::Value::as_str))?,
         ));
     }
-    if kind == "record" {
+    if kind_name == "record" {
         let value = entity.get("value")?;
-        let arena = value.get("arena")?.as_str()?;
-        if matches!(
-            arena,
-            "bodies"
-                | "regions"
-                | "shells"
-                | "faces"
-                | "loops"
-                | "coedges"
-                | "edges"
-                | "vertices"
-                | "points"
-                | "surfaces"
-                | "curves"
-                | "subds"
-                | "pcurves"
-                | "procedural_surfaces"
-                | "procedural_curves"
-        ) {
-            return Some((arena, value.get("id")?.as_str()?));
-        }
+        let arena_name = value.get("arena")?.as_str()?;
+        let (kind, arena) = target_kind(arena_name)?;
+        return Some((kind, arena, value.get("id")?.as_str()?));
     }
     None
 }
@@ -889,18 +616,12 @@ mod tests {
         ir.model.tessellations.push(tessellation);
         let mut findings = Vec::new();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let index = ModelIndex::build(&ir);
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-            for id in index.identities(cadmpeg_ir::index::StandardIndex) {
-                add(id, ());
-            }
-        });
-        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
         assert!(findings.iter().any(|finding| {
             finding.check == Check::ReferentialIntegrity
                 && finding.severity == Severity::Error
                 && finding.entity.as_deref() == Some(owner.as_str())
-                && finding.message == format!("unresolved typed reference {missing}")
+                && finding.message == format!("references missing asset `{missing}`")
         }));
     }
 
@@ -918,10 +639,9 @@ mod tests {
             "test:model:body#owner".try_into().unwrap(),
             listed.iter().map(|id| (*id).try_into().unwrap()).collect(),
         ));
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut findings = Vec::new();
-        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
         for target in listed {
             assert!(
                 findings.iter().any(|finding| {
@@ -943,7 +663,6 @@ mod tests {
             "test:model:body#owner".try_into().unwrap(),
             vec![missing.try_into().unwrap()],
         ));
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut findings = Vec::new();
         crate::validate::record_finding(
@@ -956,7 +675,7 @@ mod tests {
                 "entity schema cannot state its typed references: {missing}"
             ),
         );
-        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
         assert!(
             findings.iter().any(|finding| {
                 finding.rule.as_str() == "topology.references-missing"
@@ -994,14 +713,13 @@ mod tests {
             "test:model:vertex#owner".try_into().unwrap(),
             "test:model:point#missing".try_into().unwrap(),
         ));
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = 0;
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut findings = Vec::new();
         let Err(CodecError::ResourceLimit(limit)) =
-            check_typed_references(&ctx, &ir, &identities, &mut findings)
+            check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings)
         else {
             panic!("typed reference validation must refuse");
         };
@@ -1042,66 +760,64 @@ mod tests {
                 unstated: None,
                 active: None,
             });
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut findings = Vec::new();
-        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].check, Check::ReferentialIntegrity);
         assert_eq!(findings[0].severity, Severity::Error);
         assert_eq!(findings[0].entity.as_deref(), Some(owner));
         assert_eq!(
             findings[0].message,
-            format!("unresolved typed reference {target}")
+            format!("references missing body `{target}`")
         );
-        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
         assert_eq!(findings.len(), 1);
         ctx.finish_session().unwrap();
     }
 
     #[test]
     fn parallel_referential_integrity_matches_serial_order() {
-        use super::{check_arena_threshold, role_of_vertex, ReferenceTargets, SeenPairs};
+        use super::{check_arena_threshold, DesignSet, ReferenceTargets, SeenPairs};
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
         use cadmpeg_core::CodecError;
-        use std::collections::{HashMap, HashSet};
+        use std::collections::HashMap;
 
-        let vertices: Vec<cadmpeg_ir::topology::Vertex> = (0..256_u32)
-            .map(|i| {
-                let point = if i % 17 == 0 {
-                    format!("test:model:point#missing_{}", i % 5)
-                } else {
-                    format!("test:model:point#ok_{i}")
-                };
-                let vertex_id = format!("test:model:vertex#v{}", i % 64);
-                cadmpeg_ir::topology::Vertex::new(
-                    vertex_id.as_str().try_into().unwrap(),
-                    point.try_into().unwrap(),
-                )
-            })
-            .collect();
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-            for (i, vertex) in vertices.iter().enumerate() {
-                if i % 17 != 0 {
-                    add(vertex.point.as_str(), ());
-                }
-            }
-        });
-        let design = HashSet::default();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        for i in 0..256_u32 {
+            let point = if i % 17 == 0 {
+                format!("test:model:point#missing_{}", i % 5)
+            } else {
+                let id = format!("test:model:point#ok_{i}");
+                ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
+                    id.as_str().try_into().unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    None,
+                ));
+                id
+            };
+            let vertex_id = format!("test:model:vertex#v{}", i % 64);
+            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+                vertex_id.as_str().try_into().unwrap(),
+                point.try_into().unwrap(),
+            ));
+        }
+        let index = ModelIndex::build(&ir);
+        let design = DesignSet::default();
         let resolved = HashMap::default();
         let targets_s = ReferenceTargets {
             design: &design,
             resolved: &resolved,
-            index: &identities,
-            sync_index: None,
+            index: &index,
+            allow_parallel: false,
         };
         let targets_p = ReferenceTargets {
             design: &design,
             resolved: &resolved,
-            index: &identities,
-            sync_index: Some(&identities),
+            index: &index,
+            allow_parallel: true,
         };
 
         for max_depth in [16_u64, 0] {
@@ -1110,14 +826,12 @@ mod tests {
             policy.limits.max_recursion_depth = max_depth;
             let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena_s, &policy).unwrap();
             let mut seen_s = SeenPairs::default();
-            let mut owned_s = crate::validate::OwnerFindings::default();
             let mut findings_s = Vec::new();
             let res_s = check_arena_threshold(
                 &ctx_s,
-                &vertices,
+                &ir.geometry.vertices,
                 &targets_s,
-                Some(role_of_vertex),
-                (&mut seen_s, &mut owned_s),
+                &mut seen_s,
                 &mut findings_s,
                 (usize::MAX, 32),
             );
@@ -1125,14 +839,12 @@ mod tests {
             let arena_p = DecodeArena::new();
             let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena_p, &policy).unwrap();
             let mut seen_p = SeenPairs::default();
-            let mut owned_p = crate::validate::OwnerFindings::default();
             let mut findings_p = Vec::new();
             let res_p = check_arena_threshold(
                 &ctx_p,
-                &vertices,
+                &ir.geometry.vertices,
                 &targets_p,
-                Some(role_of_vertex),
-                (&mut seen_p, &mut owned_p),
+                &mut seen_p,
                 &mut findings_p,
                 (64, 32),
             );
@@ -1154,10 +866,10 @@ mod tests {
 
     #[test]
     fn missing_topology_reference_emits_one_finding_serial_and_parallel() {
-        use super::{check_arena_threshold, role_of_shell, ReferenceTargets, SeenPairs};
+        use super::{check_arena_threshold, DesignSet, ReferenceTargets, SeenPairs};
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
         use cadmpeg_ir::ids::EdgeId;
-        use std::collections::{HashMap, HashSet};
+        use std::collections::HashMap;
 
         let mut ir = unit_cube().expect("valid unit cube fixture");
         let missing = EdgeId::mint("test:model:edge#missing-wire").expect("valid identity");
@@ -1174,12 +886,7 @@ mod tests {
         assert_eq!(matching[0].check, Check::ReferentialIntegrity);
 
         let index = ModelIndex::build(&ir);
-        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-            for id in index.identities(cadmpeg_ir::index::StandardIndex) {
-                add(id, ());
-            }
-        });
-        let design = HashSet::default();
+        let design = DesignSet::default();
         let resolved = HashMap::default();
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1192,14 +899,10 @@ mod tests {
             &ReferenceTargets {
                 design: &design,
                 resolved: &resolved,
-                index: &identities,
-                sync_index: None,
+                index: &index,
+                allow_parallel: false,
             },
-            Some(role_of_shell),
-            (
-                &mut SeenPairs::default(),
-                &mut crate::validate::OwnerFindings::default(),
-            ),
+            &mut SeenPairs::default(),
             &mut findings_s,
             (usize::MAX, 1),
         )
@@ -1210,14 +913,10 @@ mod tests {
             &ReferenceTargets {
                 design: &design,
                 resolved: &resolved,
-                index: &identities,
-                sync_index: Some(&identities),
+                index: &index,
+                allow_parallel: true,
             },
-            Some(role_of_shell),
-            (
-                &mut SeenPairs::default(),
-                &mut crate::validate::OwnerFindings::default(),
-            ),
+            &mut SeenPairs::default(),
             &mut findings_p,
             (1, 1),
         )
@@ -1225,5 +924,296 @@ mod tests {
         assert_eq!(findings_s.len(), 1, "{findings_s:#?}");
         assert_eq!(findings_s, findings_p);
         assert_eq!(findings_s[0].rule.as_str(), "topology.references-missing");
+    }
+
+    #[test]
+    fn wrong_kind_target_and_self_reference_report_topology_references_missing() {
+        use cadmpeg_ir::ids::{SurfaceId, VertexId};
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+        // Edge end naming a face.
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let face_id = ir.geometry.faces[0].id.clone();
+        ir.geometry.edges[0].ends.as_mut().unwrap().start =
+            VertexId::mint(face_id.as_str()).unwrap();
+        let mut findings = Vec::new();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:#?}");
+        assert_eq!(findings[0].rule.as_str(), "topology.references-missing");
+        assert_eq!(
+            findings[0].message,
+            format!("references missing vertex `{face_id}`")
+        );
+
+        // Face surface naming a curve.
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let curve_id = ir.geometry.curves[0].id.clone();
+        ir.geometry.faces[0].surface = SurfaceId::mint(curve_id.as_str()).unwrap();
+        findings.clear();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:#?}");
+        assert_eq!(findings[0].rule.as_str(), "topology.references-missing");
+        assert_eq!(
+            findings[0].message,
+            format!("references missing surface `{curve_id}`")
+        );
+
+        // Face surface naming its own face id (wrong-kind self-reference).
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let own_face = ir.geometry.faces[0].id.clone();
+        ir.geometry.faces[0].surface = SurfaceId::mint(own_face.as_str()).unwrap();
+        findings.clear();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:#?}");
+        assert_eq!(findings[0].rule.as_str(), "topology.references-missing");
+        assert_eq!(
+            findings[0].message,
+            format!("references missing surface `{own_face}`")
+        );
+    }
+
+    #[test]
+    fn procedural_curve_naming_unusual_missing_curve_id_reports_curve() {
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralCurveProvenance};
+        use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let missing = CurveId::mint("catia:consolidated:line-profile-curve#1").unwrap();
+        let owner = ProceduralCurveId::mint("catia:consolidated:offset-curve#1").unwrap();
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            owner.clone(),
+            ProceduralCurveProvenance::default(),
+            ProceduralCurveDefinition::Offset {
+                base_curve: missing.clone(),
+                reference_surface: ir.geometry.surfaces[0].id.clone(),
+                distance: 1.0,
+                distance_sense: 1,
+                solved_curve: None,
+            },
+        ));
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:#?}");
+        assert_eq!(findings[0].entity.as_deref(), Some(owner.as_str()));
+        assert_eq!(findings[0].rule.as_str(), "topology.references-missing");
+        assert_eq!(
+            findings[0].message,
+            format!("references missing curve `{missing}`")
+        );
+    }
+
+    #[test]
+    fn every_topology_and_geometry_reference_field_catches_missing_and_wrong_kind() {
+        use cadmpeg_ir::geometry::{
+            CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{
+            BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId,
+            ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId,
+            VertexId,
+        };
+        use cadmpeg_ir::topology::{CoedgeUseCurve, LoopBoundary, PcurveUse};
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let base = unit_cube().expect("valid unit cube fixture");
+        let wrong_body = base.geometry.bodies[0].id.as_str();
+        let wrong_face = base.geometry.faces[0].id.as_str();
+        let missing = "test:mut:kind#missing";
+
+        let check_one = |ir: &cadmpeg_ir::CadIr, owner: &str, expected_noun: &str, target: &str| {
+            let mut findings = Vec::new();
+            check_typed_references(&ctx, ir, &ModelIndex::build(ir), &mut findings).unwrap();
+            let matching: Vec<_> = findings
+                .iter()
+                .filter(|f| {
+                    f.entity.as_deref() == Some(owner)
+                        && f.rule.as_str() == "topology.references-missing"
+                        && f.message == format!("references missing {expected_noun} `{target}`")
+                })
+                .collect();
+            assert_eq!(
+                matching.len(),
+                1,
+                "owner={owner} noun={expected_noun} target={target}: {findings:#?}"
+            );
+        };
+
+        macro_rules! mutate_field {
+            ($label:expr, $target_noun:expr, $owner:expr, $wrong:expr, |$ir:ident, $val:ident| $assign:expr) => {{
+                let mut $ir = base.clone();
+                let $val = missing;
+                $assign;
+                check_one(&$ir, $owner, $target_noun, missing);
+
+                let mut $ir = base.clone();
+                let $val = $wrong;
+                $assign;
+                check_one(&$ir, $owner, $target_noun, $wrong);
+            }};
+        }
+
+        // Region
+        let r_owner = base.geometry.regions[0].id.to_string();
+        mutate_field!("region.body", "body", &r_owner, wrong_face, |ir, v| {
+            ir.geometry.regions[0].body = BodyId::mint(v).unwrap();
+        });
+        mutate_field!("region.shells", "shell", &r_owner, wrong_body, |ir, v| {
+            ir.geometry.regions[0].shells = vec![ShellId::mint(v).unwrap()];
+        });
+        // Shell
+        let s_owner = base.geometry.shells[0].id.to_string();
+        mutate_field!("shell.region", "region", &s_owner, wrong_body, |ir, v| {
+            ir.geometry.shells[0].region = RegionId::mint(v).unwrap();
+        });
+        mutate_field!("shell.wire_edge", "edge", &s_owner, wrong_body, |ir, v| {
+            ir.geometry.shells[0].add_wire_edge(EdgeId::mint(v).unwrap());
+        });
+        mutate_field!(
+            "shell.free_vertex",
+            "vertex",
+            &s_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.shells[0].add_free_vertex(VertexId::mint(v).unwrap());
+            }
+        );
+        // Face
+        let f_owner = base.geometry.faces[0].id.to_string();
+        mutate_field!("face.shell", "shell", &f_owner, wrong_body, |ir, v| {
+            ir.geometry.faces[0].shell = ShellId::mint(v).unwrap();
+        });
+        mutate_field!("face.surface", "surface", &f_owner, wrong_body, |ir, v| {
+            ir.geometry.faces[0].surface = SurfaceId::mint(v).unwrap();
+        });
+        mutate_field!("face.loops", "loop", &f_owner, wrong_body, |ir, v| {
+            ir.geometry.faces[0].loops =
+                cadmpeg_ir::topology::FaceLoops::Stated(vec![LoopId::mint(v).unwrap()]);
+        });
+        // Loop
+        let l_owner = base.geometry.loops[0].id.to_string();
+        mutate_field!("loop.face", "face", &l_owner, wrong_body, |ir, v| {
+            ir.geometry.loops[0].face = FaceId::mint(v).unwrap();
+        });
+        mutate_field!("loop.coedge", "coedge", &l_owner, wrong_body, |ir, v| {
+            if let LoopBoundary::Ring(ring) = &mut ir.geometry.loops[0].boundary {
+                let mut coedges = ring.coedges().to_vec();
+                coedges[0] = CoedgeId::mint(v).unwrap();
+                *ring = cadmpeg_ir::topology::LoopRing::new(coedges).unwrap();
+            }
+        });
+        // Coedge
+        let c_owner = base.geometry.coedges[0].id.to_string();
+        mutate_field!(
+            "coedge.owner_loop",
+            "loop",
+            &c_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.coedges[0].owner_loop = LoopId::mint(v).unwrap();
+            }
+        );
+        mutate_field!("coedge.edge", "edge", &c_owner, wrong_body, |ir, v| {
+            ir.geometry.coedges[0].edge = EdgeId::mint(v).unwrap();
+        });
+        mutate_field!(
+            "coedge.radial_next",
+            "coedge",
+            &c_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.coedges[0].radial_next = CoedgeId::mint(v).unwrap();
+            }
+        );
+        mutate_field!(
+            "coedge.use_curve",
+            "curve",
+            &c_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+                    curve: CurveId::mint(v).unwrap(),
+                    parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0])
+                        .unwrap(),
+                });
+            }
+        );
+        mutate_field!("coedge.pcurves", "pcurve", &c_owner, wrong_body, |ir, v| {
+            ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(PcurveId::mint(v).unwrap())];
+        });
+        // Edge
+        let e_owner = base.geometry.edges[0].id.to_string();
+        mutate_field!("edge.start", "vertex", &e_owner, wrong_body, |ir, v| {
+            ir.geometry.edges[0].ends.as_mut().unwrap().start = VertexId::mint(v).unwrap();
+        });
+        mutate_field!("edge.end", "vertex", &e_owner, wrong_body, |ir, v| {
+            ir.geometry.edges[0].ends.as_mut().unwrap().end = VertexId::mint(v).unwrap();
+        });
+        mutate_field!("edge.curve", "curve", &e_owner, wrong_body, |ir, v| {
+            let curve_id = CurveId::mint(v).unwrap();
+            ir.geometry.edges[0].geometry = cadmpeg_ir::topology::EdgeGeometry::Curve {
+                curve: curve_id,
+                parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
+            };
+        });
+        // Vertex
+        let v_owner = base.geometry.vertices[0].id.to_string();
+        mutate_field!("vertex.point", "point", &v_owner, wrong_body, |ir, v| {
+            ir.geometry.vertices[0].point = PointId::mint(v).unwrap();
+        });
+        // Surface
+        let surf_owner = base.geometry.surfaces[0].id.to_string();
+        mutate_field!(
+            "surface.procedural",
+            "procedural surface construction",
+            &surf_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
+                    construction: ProceduralSurfaceId::mint(v).unwrap(),
+                    cache: None,
+                };
+            }
+        );
+        mutate_field!(
+            "surface.unknown_record",
+            "unknown record",
+            &surf_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.surfaces[0].geometry =
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: Some(UnknownId::mint(v).unwrap()),
+                    });
+            }
+        );
+        // Curve
+        let crv_owner = base.geometry.curves[0].id.to_string();
+        mutate_field!(
+            "curve.procedural",
+            "procedural curve construction",
+            &crv_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
+                    construction: ProceduralCurveId::mint(v).unwrap(),
+                    cache: None,
+                };
+            }
+        );
+        mutate_field!(
+            "curve.unknown_record",
+            "unknown record",
+            &crv_owner,
+            wrong_body,
+            |ir, v| {
+                ir.geometry.curves[0].geometry =
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                        record: Some(UnknownId::mint(v).unwrap()),
+                    });
+            }
+        );
     }
 }

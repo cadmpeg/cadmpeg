@@ -890,7 +890,7 @@ fn a_presentation_curve_and_asset_name_records() {
         Vec::new(),
         PmiDefinition::Presentation(missing),
     ));
-    assert_errors(&mut ir, "pmi.unresolved-curve", 1);
+    assert_no_pmi_errors(&mut ir);
 
     let mut ir = CadIr::empty();
     let mut missing = Presentation::new(None, None, Vec::new());
@@ -902,7 +902,7 @@ fn a_presentation_curve_and_asset_name_records() {
         Vec::new(),
         PmiDefinition::Presentation(missing),
     ));
-    assert_errors(&mut ir, "pmi.unresolved-asset", 1);
+    assert_no_pmi_errors(&mut ir);
 }
 
 #[test]

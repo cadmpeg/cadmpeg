@@ -26,7 +26,115 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
-use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::report::check::{Check, Finding, RuleName, Ruled};
+use cadmpeg_ir::report::Severity;
+use std::collections::HashMap;
+
+/// Whether `configuration` belongs to `scope` (`None` accepts any scope).
+pub(in crate::validate) fn configuration_in_scope(
+    configurations: &HashMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
+    configuration: &str,
+    scope: Option<&str>,
+) -> bool {
+    configurations
+        .get(configuration)
+        .is_some_and(|listed| scope.is_none_or(|scope| listed.scope.as_str() == scope))
+}
+
+/// Checks repeat `(key, configuration)` entries, configuration scope membership,
+/// and mixed unkeyed/keyed owners. `rules` holds `[repeat, scope, mixed]`.
+pub(in crate::validate) struct ConfigurationKeys<'a, K: Ord, O: Ord> {
+    keys: BTreeMap<(K, Option<&'a str>), &'a str>,
+    keyed: BTreeMap<O, (bool, bool, &'a str)>,
+    rules: [(Check, RuleName); 3],
+}
+
+impl<'a, K: Ord, O: Ord> ConfigurationKeys<'a, K, O> {
+    pub(in crate::validate) fn new(rules: [(Check, RuleName); 3]) -> Self {
+        Self {
+            keys: BTreeMap::new(),
+            keyed: BTreeMap::new(),
+            rules,
+        }
+    }
+
+    pub(in crate::validate) fn record_key(
+        &mut self,
+        id: &'a str,
+        configuration: Option<&'a str>,
+        key: K,
+        (noun, repeat_what): (&str, &str),
+        findings: &mut Vec<Finding>,
+    ) {
+        if let Some(first) = self.keys.insert((key, configuration), id) {
+            let (check, rule) = &self.rules[0];
+            crate::validate::record_finding(
+                findings,
+                *check,
+                Severity::Error,
+                Some(id),
+                Ruled {
+                    rule,
+                    message: format_args!("{noun} repeats the {repeat_what} of {noun} {first}"),
+                },
+            );
+        }
+    }
+
+    pub(in crate::validate) fn record(
+        &mut self,
+        configurations: &HashMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
+        (id, configuration, scope): (&'a str, Option<&'a str>, Option<&str>),
+        (key, owner, report_mixed_on): (K, O, &'a str),
+        (noun, repeat_what): (&str, &str),
+        findings: &mut Vec<Finding>,
+    ) {
+        self.record_key(id, configuration, key, (noun, repeat_what), findings);
+        let seen = self
+            .keyed
+            .entry(owner)
+            .or_insert((false, false, report_mixed_on));
+        match configuration {
+            None => seen.0 = true,
+            Some(configuration) => {
+                seen.1 = true;
+                if !configuration_in_scope(configurations, configuration, scope) {
+                    let (check, rule) = &self.rules[1];
+                    crate::validate::record_finding(
+                        findings,
+                        *check,
+                        Severity::Error,
+                        Some(id),
+                        Ruled {
+                            rule,
+                            message: format_args!(
+                                "{noun} names {configuration}, which is no configuration of its setup's scope"
+                            ),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    pub(in crate::validate) fn finish(self, message: &str, findings: &mut Vec<Finding>) {
+        let (check, rule) = &self.rules[2];
+        for (_, (unkeyed, keyed, entity)) in self.keyed {
+            if unkeyed && keyed {
+                crate::validate::record_finding(
+                    findings,
+                    *check,
+                    Severity::Error,
+                    Some(entity),
+                    Ruled {
+                        rule,
+                        message: format_args!("{message}"),
+                    },
+                );
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Holder {
@@ -190,11 +298,11 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             ),
         ),
         (Some(active), true) => {
-            let of_scope = index
-                .configurations
-                .get(active.as_str())
-                .is_some_and(|configuration| configuration.scope == scope.definition);
-            if !of_scope {
+            if !configuration_in_scope(
+                &index.configurations,
+                active.as_str(),
+                Some(scope.definition.as_str()),
+            ) {
                 super::error(
                     findings,
                     id,
@@ -279,10 +387,9 @@ pub(in crate::validate) fn check_configuration_ref(
 ) {
     match configuration {
         ConfigurationRef::Local(local) => {
-            let of_prototype = index
-                .configurations
-                .get(local.as_str())
-                .is_some_and(|c| Some(c.scope.as_str()) == prototype);
+            let of_prototype = prototype.is_some_and(|prototype| {
+                configuration_in_scope(&index.configurations, local.as_str(), Some(prototype))
+            });
             if !of_prototype {
                 super::error(
                     findings,
@@ -440,11 +547,11 @@ fn check_arrangement(
         );
     }
     if let Some(configuration) = &arrangement.configuration {
-        let of_scope = index
-            .configurations
-            .get(configuration.as_str())
-            .is_some_and(|c| c.scope == arrangement.scope);
-        if !of_scope {
+        if !configuration_in_scope(
+            &index.configurations,
+            configuration.as_str(),
+            Some(arrangement.scope.as_str()),
+        ) {
             super::error(
                 findings,
                 id,

@@ -518,11 +518,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
         | PickTarget::Datum {
             part: Some(DatumPart::Principal(entity)),
             ..
-        } if matches!(
-            entity,
-            PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
-        ) =>
-        {
+        } if super::ops::picks::is_line(super::ops::picks::Class::Principal(*entity)) => {
             StatedCurve::Endless
         }
         PickTarget::Datum {
@@ -664,12 +660,7 @@ fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         index,
         pick,
         |element| matches!(element, DatumElement::Plane(_)),
-        |entity| {
-            matches!(
-                entity,
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-            )
-        },
+        |entity| super::ops::picks::is_plane(super::ops::picks::Class::Principal(entity)),
     )
 }
 
