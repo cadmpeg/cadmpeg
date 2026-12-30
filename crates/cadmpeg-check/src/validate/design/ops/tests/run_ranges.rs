@@ -153,3 +153,34 @@ fn a_path_run_with_unstated_sides_and_parameter_seed_bounds_at_last() {
         pattern_of("extrude", layout, vec![skipped(vec![100])]);
     assert_finding(&ir, "design.instance-index-lies-outside-run-coordinate");
 }
+
+#[test]
+fn a_sketch_pattern_count_bound_to_zero_warns() {
+    use cadmpeg_ir::design::ops::sketch::{SketchPattern, SketchPatternAxis, SketchPatternLayout};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::ValueKind;
+    let mut ir = sketched();
+    let mut zero = cadmpeg_ir::test_support::design::parameter("zero", ValueKind::Integer);
+    zero.value = Some(ParameterValue::Integer(0));
+    ir.design.parameters.push(zero);
+    ir.design.sketch_constraints.push(constraint(
+        "pattern_zero",
+        SketchRelation::Pattern(Box::new(SketchPattern {
+            seeds: vec![id("sketch-entity", "line")],
+            ..SketchPattern::new(SketchPatternLayout::Linear {
+                directions: vec![SketchPatternAxis::new(Spacing::Pitch {
+                    count: Some(Dimension::Parameter(id("parameter", "zero"))),
+                    pitch: Some(Dimension::Literal(length(1.0))),
+                })],
+            })
+        })),
+    ));
+    let found = design_findings(&ir);
+    assert!(
+        found.iter().any(|finding| {
+            finding.rule.as_str() == "design.cached-values-parameters-dimensions-bind"
+                && finding.severity == cadmpeg_ir::report::Severity::Warning
+        }),
+        "{found:#?}"
+    );
+}

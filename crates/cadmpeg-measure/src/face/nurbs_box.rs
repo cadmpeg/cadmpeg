@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Trimmed positive-weight surface bounds from homogeneous Bézier patches.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::nurbs::bezier::homogeneous_spans;
 use cadmpeg_ir::math::Point3;
 
@@ -75,13 +77,17 @@ fn split_polygon_in_place(
     right_stride: usize,
 ) -> Measure<()> {
     let len = work.len();
+    let last = len.checked_sub(1_usize).ok_or_else(no_bound)?;
     out_left[0] = work[0];
-    out_right[(len - 1) * right_stride] = work[len - 1];
+    let right_last = last.checked_mul(right_stride).ok_or_else(no_bound)?;
+    out_right[right_last] = work[last];
     for step in 1..len {
-        let length = len - step;
+        let length = len.checked_sub(step).ok_or_else(no_bound)?;
+        let prev_last = length.checked_sub(1_usize).ok_or_else(no_bound)?;
         for index in 0..length {
+            let next_index = index.checked_add(1_usize).ok_or_else(no_bound)?;
             let mut point = [0.0; 4];
-            for ((value, start), end) in point.iter_mut().zip(work[index]).zip(work[index + 1]) {
+            for ((value, start), end) in point.iter_mut().zip(work[index]).zip(work[next_index]) {
                 *value = cadmpeg_ir::scalar::interpolate(start, end, fraction)
                     .ok_or_else(no_bound)?
                     .get();
@@ -91,8 +97,10 @@ fn split_polygon_in_place(
             }
             work[index] = point;
         }
-        out_left[step * left_stride] = work[0];
-        out_right[(length - 1) * right_stride] = work[length - 1];
+        let left_slot = step.checked_mul(left_stride).ok_or_else(no_bound)?;
+        let right_slot = prev_last.checked_mul(right_stride).ok_or_else(no_bound)?;
+        out_left[left_slot] = work[0];
+        out_right[right_slot] = work[prev_last];
     }
     Ok(())
 }
@@ -122,13 +130,21 @@ impl Patch {
             for v in 0..nv {
                 let col: &mut [Control] = if nu <= INLINE_SPLIT_CAP {
                     for (u, slot) in stack_col.iter_mut().take(nu).enumerate() {
-                        *slot = self.controls[u * nv + v];
+                        let idx = u
+                            .checked_mul(nv)
+                            .and_then(|base| base.checked_add(v))
+                            .ok_or_else(no_bound)?;
+                        *slot = self.controls[idx];
                     }
                     &mut stack_col[..nu]
                 } else {
                     scratch.work.clear();
                     for u in 0..nu {
-                        scratch.work.push(self.controls[u * nv + v]);
+                        let idx = u
+                            .checked_mul(nv)
+                            .and_then(|base| base.checked_add(v))
+                            .ok_or_else(no_bound)?;
+                        scratch.work.push(self.controls[idx]);
                     }
                     &mut scratch.work[..nu]
                 };
@@ -144,8 +160,8 @@ impl Patch {
         } else {
             let mut stack_row = [[0.0; 4]; INLINE_SPLIT_CAP];
             for u in 0..nu {
-                let row_start = u * nv;
-                let row_end = row_start + nv;
+                let row_start = u.checked_mul(nv).ok_or_else(no_bound)?;
+                let row_end = row_start.checked_add(nv).ok_or_else(no_bound)?;
                 if nv <= INLINE_SPLIT_CAP {
                     stack_row[..nv].copy_from_slice(&self.controls[row_start..row_end]);
                     split_polygon_in_place(
@@ -176,7 +192,11 @@ impl Patch {
         let mut high = self.domain;
         low[self.axis][1] = parameter;
         high[self.axis][0] = parameter;
-        let next_axis = 1 - self.axis;
+        let next_axis = match self.axis {
+            0 => 1_usize,
+            1 => 0_usize,
+            _ => return Err(no_bound()),
+        };
         Ok((
             Self {
                 domain: low,
@@ -442,9 +462,16 @@ fn refine(
             }
             if let Some(shape) = shape {
                 eval.charge(shape.points.len())?;
-                if shape.points.iter().enumerate().any(|(index, a)| {
-                    crosses(domain, *a, shape.points[(index + 1) % shape.points.len()])
-                }) {
+                if shape
+                    .points
+                    .windows(2)
+                    .any(|pair| crosses(domain, pair[0], pair[1]))
+                    || shape
+                        .points
+                        .last()
+                        .zip(shape.points.first())
+                        .is_some_and(|(last, first)| crosses(domain, *last, *first))
+                {
                     return Ok(Some(false));
                 }
             }
@@ -480,9 +507,9 @@ fn refine(
         }
     }
     let mut result = boundary;
-    let mut visited = 0;
+    let mut visited = 0_usize;
     while let Some((patch, middle_inside)) = pending.pop() {
-        visited += 1;
+        visited = visited.checked_add(1_usize).ok_or_else(no_bound)?;
         if visited > MAX_NURBS_BOX_PATCHES {
             return Err(no_bound());
         }
@@ -521,7 +548,10 @@ fn refine(
             return Err(no_bound());
         }
         let mut alternate = patch.clone();
-        alternate.axis = 1 - patch.axis;
+        alternate.axis = match patch.axis {
+            0 => 1,
+            _ => 0,
+        };
         let first = patch.split(&mut scratch)?;
         let second = alternate.split(&mut scratch)?;
         let score = |pair: &(Patch, Patch)| -> Measure<(f64, [Option<bool>; 2])> {

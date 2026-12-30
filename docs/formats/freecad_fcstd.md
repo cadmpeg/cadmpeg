@@ -1652,7 +1652,10 @@ most one `PropertyPlacement` value and the same representation discriminator, nu
 and finite position and rotation-component rules as product placements.
 
 A paired joint is stated once, as a design `Joint`. A grounded object is the occurrence's
-`grounded` flag. The decode does not fill an assembly-joint list.
+`grounded` flag. The solver moves a component with all that it holds. The component is the first
+object on the path of a reference that is no group, no `App::LinkGroup`, and no
+`Assembly::AssemblyLink` whose `Rigid` is false. Where a reference names an object inside that
+component, the `flexible` flag of the component's occurrence is false. The decode does not fill an assembly-joint list.
 
 Each paired joint is a design `Joint` feature whose identity is minted from the joint object. The
 `Assembly` that lists the joint, directly or in its `JointGroup`, is the feature's component, and
@@ -1660,6 +1663,8 @@ connector paths start at its definition. A connector is a frame construction on 
 `Reference1` or `Reference2`: the reference object and each leading sub-name segment that names an
 object placed in the prototype reached give the occurrence path, and the rest of the sub-name is the
 element's native name. A reference with no element names the whole occurrence.
+A reference names one element of a link array by its `App::LinkElement`, or by the array and a
+sub-name segment that is the name or the index of the element.
 `Offset1` or `Offset2` is the construction's fixed step where it is not the identity, and
 `Placement1` or `Placement2` is its resolved frame. A connector whose `Detach1` or `Detach2` is true
 is detached: `FreeCAD` holds its placement fixed in the referenced part and applies no offset. It
@@ -1685,8 +1690,14 @@ cylindrical, and slider joints, and the solver's iteration from the stored place
 others, keep the nearer sense: these joints have the alignment `nearest`. Rack-pinion, screw, gears, and belt
 joints are couplings whose pitch radius,
 pitch, or radii are `Distance` and `Distance2`. The solver drops a screw or rack-pinion joint where
-no slider joint shares a moving part with it along a colinear z axis; the joint states its stored
-coupling. Another family is a native kind with its source
+no slider joint shares a moving part with it along a parallel z axis; the joint states its stored
+coupling. A coupling turns or moves each part about or along the z axis of its own connector,
+whatever the sense of the joint that holds the part, and it has no effect where one of its parts
+holds the other. For a turn of the first part, gears turn the second part by
+`-Distance / Distance2` of it and a belt by `Distance / Distance2`, a rack moves by `Distance` per
+radian of the pinion, and a nut moves by `-Distance` per turn of the screw. A negative value
+reverses the motion. `corpus/freecad_fcstd/fixtures/couplings.FCStd` stores the four couplings.
+Another family is a native kind with its source
 label. The joint's suppression is the feature's suppression. Each other stored joint value is a
 source setting under its property name, `fcstd:<name>` (Rule N case (b)): a value the kind does not use, a limit
 whose enable flag is false and that flag, an angle outside zero to a half turn whose reflection is

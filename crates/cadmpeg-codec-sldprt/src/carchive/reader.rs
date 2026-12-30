@@ -777,6 +777,9 @@ pub(crate) enum WalkedEntity {
     Axis(u32),
     /// A body, by the identity of the face that its component names, which has no list.
     BodyBy(Box<WalkedFaceHop>),
+    /// A body with no face reference, by the identifiers after its component: its own, and then
+    /// those that it had before, the oldest last. With none, the component names no body.
+    BodyIds(Vec<u32>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
     /// the sketch's points, and the model position, in metres, that the reference stores after its
     /// handle block.
@@ -969,6 +972,9 @@ pub(crate) struct WalkedProjection {
     pub(crate) entity: Option<WalkedEntity>,
 }
 
+/// The most identifiers of one body.
+const BODY_IDENTIFIERS: usize = 256;
+
 impl WalkedEntity {
     pub(crate) fn is_edge(&self) -> bool {
         match self {
@@ -1064,7 +1070,12 @@ pub(crate) struct GuideContour {
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
-        matches!(self, Self::Body(Some(_)) | Self::BodyBy(_))
+        match self {
+            Self::Body(face) => face.is_some(),
+            Self::BodyBy(_) => true,
+            Self::BodyIds(ids) => !ids.is_empty(),
+            _ => false,
+        }
     }
 }
 
@@ -1341,7 +1352,13 @@ pub(crate) struct WalkedRadius {
 
 /// The size of a variable fillet on one of its edges.
 const EDGE_DIMENSION: &str = "moEdgeDim_c";
-const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
+const LIST_OWNERS: &[&str] = &[
+    "Chamfer_c",
+    "Fillet_c",
+    "VarFillet_c",
+    "moShell_c",
+    "moDome_c",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -1486,6 +1503,8 @@ pub(crate) struct Reader<'b> {
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<HelixWords>,
     pub(crate) point_references: Vec<WalkedPoint>,
+    /// The number of the feature of each dome read whose closing option bytes are zero.
+    pub(crate) plain_domes: Vec<u32>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// The fill patterns, in stream order.
     pub(crate) fills: Vec<WalkedFill>,
@@ -1506,6 +1525,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) reused_profiles: Vec<(String, String)>,
     /// The curves of sketches that components name, by where each component starts.
     sketch_curves: LayeredMap<usize, WalkedEntity>,
+    /// The end and the members of each group of entities, without members where one is unread.
+    pub(crate) group_reads: Vec<(usize, Vec<WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<WalkedList>,
     pub(crate) edge_radii: Vec<WalkedRadius>,
     pub(crate) starts: Vec<WalkedStart>,
@@ -1736,9 +1757,11 @@ snapshot_fields! {
         checkpoints: Vec<Checkpoint>,
     ],
     vec: [
+        group_reads,
         reused_profiles,
         profile_names,
         member_parts,
+        plain_domes,
         slots,
         selections,
         contour_holders,
@@ -1887,6 +1910,7 @@ impl<'b> Reader<'b> {
             plane_references: Vec::new(),
             helices: Vec::new(),
             point_references: Vec::new(),
+            plain_domes: Vec::new(),
             mirrors: Vec::new(),
             fills: Vec::new(),
             combine_words: Vec::new(),
@@ -1901,6 +1925,7 @@ impl<'b> Reader<'b> {
             profile_names: Vec::new(),
             reused_profiles: Vec::new(),
             sketch_curves: LayeredMap::default(),
+            group_reads: Vec::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
             starts: Vec::new(),
@@ -2880,7 +2905,7 @@ impl<'b> Reader<'b> {
             let entity = self.entity(&class, at, &value).or_else(|| {
                 BODY_CLASSES
                     .contains(&&*class)
-                    .then_some(WalkedEntity::Body(None))
+                    .then(|| self.numbered_body())
             });
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
@@ -2905,6 +2930,11 @@ impl<'b> Reader<'b> {
         }
         if &*class == GROUP_CLASS {
             let group = self.group(at);
+            let members = match &group {
+                Some(WalkedEntity::Group(members)) => members.clone(),
+                _ => Vec::new(),
+            };
+            self.group_reads.push((self.p, members));
             self.entities.insert(at, group);
         }
         let retained = retained_value_bytes(&value)?;
@@ -3057,7 +3087,7 @@ impl<'b> Reader<'b> {
         owners.find(|class| *class != "moPMarkRecord_c")
     }
 
-    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its
+    /// Whether the object list being read belongs to a fillet, a chamfer, a shell or a dome. Its
     /// members are then kept.
     pub(crate) fn starts_fillet_list(&mut self) -> bool {
         let fillet = self
@@ -3301,6 +3331,20 @@ impl<'b> Reader<'b> {
         };
         let empty = selection.regions.is_empty() && selection.chains.is_empty();
         (!empty).then_some(selection)
+    }
+
+    /// The body of the component that ends here and has no face reference: a u32 count of
+    /// identifiers, the identifiers and i32 `-1` follow it.
+    fn numbered_body(&self) -> WalkedEntity {
+        let read = || {
+            let count = usize::try_from(self.pu32(self.p).ok()?).ok()?;
+            let first = self.p.checked_add(size_of::<u32>())?;
+            let end = first.checked_add(count.checked_mul(size_of::<u32>())?)?;
+            let closed = count <= BODY_IDENTIFIERS && self.eq(end, &[0xff; 4]);
+            let ids = (first..end).step_by(size_of::<u32>());
+            closed.then(|| ids.map(|at| self.pu32(at).ok()).collect::<Option<Vec<_>>>())?
+        };
+        read().map_or(WalkedEntity::Body(None), WalkedEntity::BodyIds)
     }
 
     /// Keep the number of the contour that the component profile being read takes.
@@ -3774,11 +3818,22 @@ impl<'b> Reader<'b> {
 
     /// The lists of the hops read in `span` that name a face and have a list, in stream order.
     pub(crate) fn faces_in(&self, span: std::ops::Range<usize>) -> Vec<Vec<u32>> {
+        self.face_hops(span)
+            .filter_map(WalkedFaceHop::list)
+            .collect()
+    }
+
+    /// The hops read in `span` that name a face and have no list, in stream order.
+    pub(crate) fn unlisted_faces_in(&self, span: std::ops::Range<usize>) -> Vec<WalkedFaceHop> {
+        let hops = self.face_hops(span).filter(|hop| hop.list().is_none());
+        hops.cloned().collect()
+    }
+
+    fn face_hops(&self, span: std::ops::Range<usize>) -> impl Iterator<Item = &WalkedFaceHop> {
         let [first, last] =
             [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
         let hops = self.hop_reads.get(first..last).unwrap_or_default().iter();
-        let faces = hops.filter(|(_, hop)| !hop.names_edge());
-        faces.filter_map(|(_, hop)| hop.list()).collect()
+        hops.map(|(_, hop)| &**hop).filter(|hop| !hop.names_edge())
     }
 
     pub(crate) fn note_edge_ref(&mut self, marker: usize, entries: u32, from: usize) {

@@ -10,6 +10,8 @@
 //! lengths on the same quantum, so a 3D chord from platform libm does not
 //! pick a different branch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::convert::truncate_f64_to_usize;
 use cadmpeg_ir::compare::floats_agree;
 

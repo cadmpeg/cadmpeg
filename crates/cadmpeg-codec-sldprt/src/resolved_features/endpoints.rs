@@ -3497,7 +3497,7 @@ fn extended_compact_96_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_one_based_u16_endpoint_pair(payload, offset, locus_96::ENDPOINT_FIRST)
+    one_based_u16_endpoint_pair(payload, offset, locus_96::ENDPOINT_FIRST)
 }
 
 fn current_compact_104_indexed_line_endpoint_indices(
@@ -3997,7 +3997,7 @@ fn legacy_coordinate_roster_selected_axis_endpoint_indices(
     (marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && CurveHead::at(payload, offset) == Some(CurveHead(0, Locus::Geometry, 2, 0, 0x0d))
         && zero_selector_record(payload, offset, 64, &[]))
-    .then(|| distinct_one_based_u16_endpoint_pair(payload, offset, 64))
+    .then(|| one_based_u16_endpoint_pair(payload, offset, 64))
     .flatten()
 }
 
@@ -4026,7 +4026,7 @@ fn legacy_profile_roster_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_one_based_u16_endpoint_pair(payload, offset, 64)
+    one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
 pub(super) fn compact_legacy_curve_endpoint_indices(
@@ -4242,7 +4242,7 @@ pub(super) fn distinct_one_based_u16_endpoint_pair(
     one_based_u16_endpoint_pair(payload, offset, relative).filter(|[first, second]| first != second)
 }
 
-pub(super) fn distinct_u16_endpoints(
+fn u16_endpoints(
     payload: &[u8],
     offset: usize,
     [first, second]: [usize; 2],
@@ -4252,8 +4252,16 @@ pub(super) fn distinct_u16_endpoints(
         let id = u16_at(payload, offset, relative)?;
         admits(id).then_some(u32::from(id))
     };
-    let endpoints = [endpoint(first)?, endpoint(second)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    Some([endpoint(first)?, endpoint(second)?])
+}
+
+pub(super) fn distinct_u16_endpoints(
+    payload: &[u8],
+    offset: usize,
+    endpoints: [usize; 2],
+    admits: impl Fn(u16) -> bool,
+) -> Option<[u32; 2]> {
+    u16_endpoints(payload, offset, endpoints, admits).filter(|[first, second]| first != second)
 }
 
 pub(super) fn compact_indexed_curve_endpoint_indices(
@@ -4319,7 +4327,7 @@ fn legacy_compact_84_coordinate_roster_endpoint_indices(
     if record.get(legacy_84_roster::MARKER..legacy_84_roster::HEADER) != Some(LEGACY_SKETCH_MARKER)
         || !legacy_header(payload, offset)
         || record.get(legacy_84_roster::SHARED_SELECTOR..legacy_84_roster::NATIVE_KIND)
-            != Some(&[0x00, 0x00, 0x80, 0xbf])
+            != Some(&super::markers::NEG_ONE_F32)
         || record.get(legacy_84_roster::NATIVE_KIND + 4..legacy_84_roster::PROFILE_LOCUS)
             != Some(&[0; 2])
         || marker_locus(payload, offset) != Some(Locus::Profile)
@@ -5003,7 +5011,7 @@ pub(super) fn legacy_direct_compact_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
+    u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
 }
 
 fn legacy_compact_roster_selected_axis_endpoint_indices(
@@ -5016,7 +5024,7 @@ fn legacy_compact_roster_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_one_based_u16_endpoint_pair(payload, offset, 56)
+    one_based_u16_endpoint_pair(payload, offset, 56)
 }
 
 fn legacy_code_five_or_six_selected_axis_endpoint_indices(
@@ -5096,8 +5104,7 @@ pub(super) fn current_compact_roster_selected_axis(payload: &[u8], offset: usize
     {
         return false;
     }
-    let endpoint = |relative| u16_at(payload, offset, relative);
-    matches!((endpoint(56), endpoint(58)), (Some(first), Some(second)) if first != second)
+    true
 }
 
 fn compact_legacy_selected_axis_endpoint_indices(

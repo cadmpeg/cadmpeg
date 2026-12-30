@@ -2,6 +2,8 @@
 //! Face boundaries: shared edge samples, and each loop as a polyline in the
 //! parameter plane of its face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -390,8 +392,11 @@ impl Sampler<'_, '_> {
             })?;
             let n =
                 f64_from_index(count).ok_or_else(|| Refusal::new("too many circle segments"))?;
-            let mut params = Vec::with_capacity(count + 1);
-            let mut points = Vec::with_capacity(count + 1);
+            let cap = count
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("too many circle segments"))?;
+            let mut params = Vec::with_capacity(cap);
+            let mut points = Vec::with_capacity(cap);
             params.push(low);
             points.push(start);
             let mut exhausted = false;
@@ -403,7 +408,10 @@ impl Sampler<'_, '_> {
                 };
                 let b = if k == count { end } else { point(to)? };
                 if k == 1 || k == count {
-                    let last = params.len() - 1;
+                    let last = params
+                        .len()
+                        .checked_sub(1)
+                        .ok_or_else(|| Refusal::new("empty edge sample list"))?;
                     self.bisect(
                         &point,
                         (params[last], points[last]),
@@ -442,7 +450,9 @@ impl Sampler<'_, '_> {
                     .windows(2)
                     .filter(|pair| pair[0] < pair[1] && pair[0] < high && pair[1] > low)
                     .count();
-                2 * spans
+                2_usize
+                    .checked_mul(spans)
+                    .ok_or_else(|| Refusal::new("too many NURBS edge seeds"))?
             }
             _ => SEEDS,
         }
@@ -452,10 +462,13 @@ impl Sampler<'_, '_> {
         let mut points = vec![start];
         let mut exhausted = false;
         for seed in 0..seeds {
+            let next_seed = seed
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("edge seed overflow"))?;
             let from = low + span * f64_from_index(seed).unwrap_or_default() / seeds_f;
-            let to = low + span * f64_from_index(seed + 1).unwrap_or_default() / seeds_f;
+            let to = low + span * f64_from_index(next_seed).unwrap_or_default() / seeds_f;
             let a = if seed == 0 { start } else { point(from)? };
-            let b = if seed + 1 == seeds { end } else { point(to)? };
+            let b = if next_seed == seeds { end } else { point(to)? };
             self.bisect(
                 &point,
                 (from, a),
@@ -515,14 +528,17 @@ impl Sampler<'_, '_> {
         };
         let exceeds = exceeds_limit(sag, self.chord) || turned;
         if depth < MAX_DEPTH && exceeds {
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("edge bisection depth overflow"))?;
             self.bisect(
                 point,
                 a,
                 (middle, on),
-                depth + 1,
+                next_depth,
                 (&mut *output.0, &mut *output.1, &mut *output.2),
             )?;
-            self.bisect(point, (middle, on), b, depth + 1, output)?;
+            self.bisect(point, (middle, on), b, next_depth, output)?;
         } else {
             *output.2 |= exceeds;
             output.0.push(b.0);
@@ -702,7 +718,8 @@ fn junction_closure(
             snapped[axis] = whole_periods(closure[axis], period);
         }
         let gap = closure[axis] - snapped[axis];
-        if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[1 - axis]) {
+        let other = usize::from(axis == 0);
+        if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[other]) {
             return None;
         }
     }
@@ -715,7 +732,8 @@ fn regular_junction(
 ) -> Result<Option<usize>, Refusal> {
     for at in 1..traced.len() {
         let (Some(end), Some(start)) = (
-            traced[at - 1].uv.last().copied(),
+            at.checked_sub(1)
+                .and_then(|prev| traced[prev].uv.last().copied()),
             traced[at].uv.first().copied(),
         ) else {
             continue;
@@ -765,8 +783,9 @@ fn pole_closure(
 
 fn along_one_parameter(displacement: Uv) -> bool {
     (0..2).any(|axis| {
+        let other = usize::from(axis == 0);
         displacement[axis] != 0.0
-            && displacement[1 - axis].abs() <= POLE_LINE_SLOPE * displacement[axis].abs()
+            && displacement[other].abs() <= POLE_LINE_SLOPE * displacement[axis].abs()
     })
 }
 
@@ -1014,13 +1033,14 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             if regular.is_empty() {
                 continue;
             }
-            let mut nearest = 0;
+            let mut nearest = 0_usize;
             for (at, flag) in flags.iter().enumerate().take(coedge.uv.len()) {
                 if flag[axis] {
-                    while nearest + 1 < regular.len()
-                        && regular[nearest + 1].abs_diff(at) < regular[nearest].abs_diff(at)
-                    {
-                        nearest += 1;
+                    while let Some(next) = nearest.checked_add(1).filter(|&next| {
+                        next < regular.len()
+                            && regular[next].abs_diff(at) < regular[nearest].abs_diff(at)
+                    }) {
+                        nearest = next;
                     }
                     coedge.uv[at][axis] = coedge.uv[regular[nearest]][axis];
                 }
@@ -1036,8 +1056,23 @@ fn span_degenerate(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Resu
         if !traced[at].degenerate {
             continue;
         }
-        let before = traced[(at + count - 1) % count].uv.last().copied();
-        let after = traced[(at + 1) % count].uv.first().copied();
+        let prev = if at > 0 {
+            at.checked_sub(1)
+        } else {
+            count.checked_sub(1)
+        }
+        .ok_or_else(|| Refusal::new("empty traced boundary"))?;
+        let next = if let Some(n) = at.checked_add(1) {
+            if n < count {
+                n
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let before = traced[prev].uv.last().copied();
+        let after = traced[next].uv.first().copied();
         let coedge = &mut traced[at];
         if let (Some(before), Some(after)) = (before, after) {
             let place = coedge.uv.first().copied().unwrap_or(before);

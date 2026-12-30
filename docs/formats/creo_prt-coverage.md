@@ -561,15 +561,21 @@ that gate.
   maximum values, and unit areas. Conflicts and unread suffixes retain native
   text and name the affected segment in a loss. Displayed tangent symbols take
   precedence over clear logical fields with `pmi.tangent-plane-display-assumed`. Composite segments retain their
-  grouping and separate datum systems. Other datum-feature and geometric-target
+  grouping and separate datum systems; `PTC_GTOL_COMP_SHARE_DTM_REFS` accepts
+  `false` and `PTC_GTOL_UNITAREA_DISP_TYPE` accepts `DXD`, while other values
+  charge `pmi.modifiers-unresolved`. Frame text placed left, right, or below
+  transfers as owner-linked presentation records. Other datum-feature and geometric-target
   associations remain unresolved. Failed compressed
   expansions retain their existing unresolved classification.
 - Datum-tag and definition slot joins count intervening and trailing nulls.
   Each tag selects its stored definition slot, including the first tag.
   Additional tag text transfers separately. Unread rows keep the label roster
   incomplete and do not discard later readable labels.
-- The counted `Notes.notes` rows supply full multiline note text, displayed
-  dimension slots, and single edge or surface leaders. Attribute-only text
+- The counted `Notes.notes` rows supply full multiline note text,
+  `0x81` parameter-note runs, geometric-characteristic symbols (`0x845`),
+  inline `00 0c 98`/`9a` height scalars after `txt_attrib`, displayed
+  dimension slots, and single edge or surface leaders; empty `Sld_Notes`
+  sections and `f2`-closed `notes` arrays read cleanly. Attribute-only text
   remains readable with losses for incomplete content and leaders. Prefix and
   displayed-reference text joins charge `pmi.note-text-assumed`. Stored
   `&ad<n>` references join typed dimension slots. Dimension callouts retain

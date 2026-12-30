@@ -892,6 +892,61 @@ fn a_round_corner_refuses_a_placed_conic() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
+#[test]
+fn a_round_corner_refuses_a_curved_nurbs_edge() {
+    let lines = "design.round-corner-profile-not-lines";
+    let mut ir = cadmpeg_ir::test_support::design::document();
+    let three = &bottom_edges(&ir)[..3];
+    let edge_id = &ir.geometry.edges[three[0]];
+    let (EdgeCarrier::Curve(curve_id) | EdgeCarrier::Bounded(curve_id, _)) = &edge_id.carrier
+    else {
+        panic!("expected curve carrier");
+    };
+    let curve_id = curve_id.clone();
+    let nurbs = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(5.0, 5.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|c| c.id == curve_id)
+        .unwrap();
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+    let round = Some(CornerRound::Round(positive(1.0)));
+    with(&mut ir, |ir| {
+        let wall = ThinWall {
+            corner_round: round,
+            ..ThinWall::new(Thickness::OneSide {
+                value: Some(positive(1.0)),
+                side: Some(WallSide::Left),
+            })
+        };
+        FeatureOperation::Revolve(Box::new(Revolve::new(
+            current(edges(ir, three)),
+            SolidOutput {
+                body: Some(BodyForm::Thin(wall)),
+                ..SolidOutput::new()
+            },
+        )))
+    });
+    let found = ruled(&ir, lines);
+    assert_eq!(
+        found.len(),
+        1,
+        "expected curved NURBS edge to be refused: {found:?}"
+    );
+}
+
 fn spine_sweep(ir: &CadIr, path: &[usize], start: EntityRef) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep::new(
         SweepSection::Profile(current(vec![face(ir, bottom(ir))])),

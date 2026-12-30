@@ -3135,6 +3135,8 @@ impl Ambiguous {
     }
 }
 
+const HEAVY_ACTIVE_PARALLEL_MIN_ROWS: usize = 50_000;
+
 fn parallel_wave_plan(
     active_count: i64,
     max_workers: usize,
@@ -3162,7 +3164,12 @@ fn parallel_wave_plan(
                     .map_or(1_usize, |w| w.min(wave_cap))
             })
     };
-    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(12));
+    let min_parallel_wants =
+        if row_snapshots && active_records.is_some_and(|n| n > HEAVY_ACTIVE_PARALLEL_MIN_ROWS) {
+            Some(2)
+        } else {
+            wave_width.checked_mul(4).map(|count| count.max(12))
+        };
     (wave_width, min_parallel_wants)
 }
 
@@ -3199,19 +3206,19 @@ mod wave_plan_tests {
 
         let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
         assert_eq!(cw100, 12);
-        assert_eq!(cmin100, Some(48));
+        assert_eq!(cmin100, Some(2));
 
         let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
         assert_eq!(cw200, 12);
-        assert_eq!(cmin200, Some(48));
+        assert_eq!(cmin200, Some(2));
 
         let (cw234, cmin234) = parallel_wave_plan(233_831, 16, true);
         assert_eq!(cw234, 12);
-        assert_eq!(cmin234, Some(48));
+        assert_eq!(cmin234, Some(2));
 
         let (cw299, cmin299) = parallel_wave_plan(299_000, 16, true);
         assert_eq!(cw299, 12);
-        assert_eq!(cmin299, Some(48));
+        assert_eq!(cmin299, Some(2));
 
         let (cw_one, _) = parallel_wave_plan(299_000, 1, true);
         assert_eq!(cw_one, 1);

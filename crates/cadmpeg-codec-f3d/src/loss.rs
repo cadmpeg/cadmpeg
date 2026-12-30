@@ -430,6 +430,10 @@ pub(crate) enum F3dLossCode {
     FeatureSelectionReferenceLost,
     FeatureDeriveSourceVersionAssumed,
     FeatureBodyTailUnbound,
+    /// An operand group selects a set that differs from what its members state
+    /// each, and the stored input state does not hold every entity of that
+    /// set, so the selection states no resolved set.
+    FeatureOperandSetIncomplete,
     FeaturePickStateUnstored,
     FeatureBodyTailSlotAssumed,
     FeatureConsumedBodySlotAssumed,
@@ -1534,6 +1538,7 @@ impl F3dLossCode {
             Self::FeatureSelectionReferenceLost => "feature.selection-reference-lost",
             Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
+            Self::FeatureOperandSetIncomplete => "feature.operand-set-incomplete",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
             Self::FeatureConsumedBodySlotAssumed => "feature.consumed-body-slot-assumed",
@@ -2757,6 +2762,7 @@ impl F3dLossCode {
             | Self::FeatureSelectionReferenceLost
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
+            | Self::FeatureOperandSetIncomplete
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureConsumedBodySlotAssumed
@@ -3575,6 +3581,7 @@ impl F3dLossCode {
             | Self::FeatureSelectionReferenceLost
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
+            | Self::FeatureOperandSetIncomplete
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureConsumedBodySlotAssumed
@@ -4641,6 +4648,7 @@ mod tests {
                 "feature.selection-reference-lost",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
+                "feature.operand-set-incomplete",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
                 "feature.consumed-body-slot-assumed",

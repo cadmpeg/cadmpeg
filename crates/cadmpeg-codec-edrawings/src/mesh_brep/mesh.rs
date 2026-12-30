@@ -21,13 +21,19 @@ pub(super) struct Mesh {
     pub(super) min_cos: Vec<f64>,
     pub(super) dropped: usize,
     pub(super) signed_volume: f64,
+    pub(super) tolerance: f64,
 }
 
 impl Mesh {
+    pub(super) fn plane_tolerance(&self) -> f64 {
+        PLANE_DISTANCE_TOLERANCE_MM.max(self.tolerance)
+    }
+
     pub(super) fn build(
         welded: Welded,
         triangles: &[[u32; 3]],
         groups: Option<&[u32]>,
+        tolerance: f64,
     ) -> Result<Self, MeshBrepError> {
         let Welded { positions, map } = welded;
         let mut mesh = Self {
@@ -43,6 +49,7 @@ impl Mesh {
             min_cos: Vec::with_capacity(triangles.len()),
             dropped: 0,
             signed_volume: 0.0,
+            tolerance,
         };
         for (tri_idx, triangle) in triangles.iter().enumerate() {
             let mut ids = [0_u32; 3];
@@ -86,7 +93,7 @@ impl Mesh {
             .max(norm(sub(pc, pb)))
             .max(norm(sub(pa, pc)));
         let altitude = double_area / longest;
-        let slack = (2.0 * PLANE_DISTANCE_TOLERANCE_MM / altitude)
+        let slack = (2.0 * self.plane_tolerance() / altitude)
             .atan()
             .clamp(PLANE_ANGLE_TOLERANCE_RAD, SLIVER_ANGLE_LIMIT_RAD);
         self.tris.push(ids);

@@ -13,10 +13,7 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::{periods, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::Sense;
 
-use super::{
-    exact::DOMAIN_END_SLACK, loop_join_tolerance, solved_surface, spline_ends, CoedgePcurve,
-    PcurveForm,
-};
+use super::{loop_join_tolerance, solved_surface, spline_ends, CoedgePcurve, PcurveForm};
 
 pub(super) enum RingBand {
     NotRings,
@@ -76,7 +73,7 @@ pub(super) fn ring_band(
     };
     let heights = [ring_a.2, ring_b.2];
     let above = [ring_a.3, ring_b.3];
-    match periods::ring_band(heights, above, TAU, TAU * DOMAIN_END_SLACK) {
+    match periods::ring_band(heights, above, TAU, periods::RING_BAND_SLACK) {
         periods::RingBand::SameSide => RingBand::SameSide,
         periods::RingBand::Undecided => RingBand::Assumed {
             rings: [ring_a.1.to_owned(), ring_b.1.to_owned()],
@@ -86,4 +83,53 @@ pub(super) fn ring_band(
             turns,
         },
     }
+}
+
+/// Extends the `v` hull of a sphere face bounded by one latitude loop (with no
+/// pole trim) to the enclosed pole (`+pi/2` or `-pi/2`).
+pub(in crate::writer) fn sphere_cap_hull(
+    surface: &SurfaceGeometry,
+    sense: Sense,
+    pcurves: &[(String, Option<CoedgePcurve>)],
+    loops: &[Range<usize>],
+) -> Option<([f64; 2], [f64; 2])> {
+    if !matches!(
+        solved_surface(surface),
+        Some(SolvedSurfaceGeometry::Sphere(_))
+    ) {
+        return None;
+    }
+    let [only] = loops else {
+        return None;
+    };
+    let mut travel = [0.0; 2];
+    let mut u_span = [f64::INFINITY, f64::NEG_INFINITY];
+    let mut v_span = [f64::INFINITY, f64::NEG_INFINITY];
+    for index in only.clone() {
+        let Some((
+            _,
+            Some(CoedgePcurve {
+                form: PcurveForm::Stated(spline),
+                directed: true,
+                ..
+            }),
+        )) = pcurves.get(index)
+        else {
+            return None;
+        };
+        let [start, end] = spline_ends(spline);
+        travel[0] += end[0] - start[0];
+        travel[1] += end[1] - start[1];
+        for point in spline.points() {
+            u_span = [u_span[0].min(point.x), u_span[1].max(point.x)];
+            v_span = [v_span[0].min(point.y), v_span[1].max(point.y)];
+        }
+    }
+    let v = periods::sphere_pole_cap(
+        travel,
+        v_span,
+        sense == Sense::Forward,
+        periods::RING_BAND_SLACK,
+    )?;
+    (u_span[0] < u_span[1] && v[0] < v[1]).then_some((u_span, v))
 }

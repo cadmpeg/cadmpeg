@@ -93,7 +93,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
@@ -525,6 +525,23 @@ impl ExactProfiles {
         Some(held.filter(|entity| entity.names_face()).collect())
     }
 
+    /// The members of the groups of entities (`moCompEntGroup_c`) in `span` of the lane `lane`, in
+    /// stream order. A group with an unread member gives none.
+    pub(crate) fn groups_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Vec<&[crate::carchive::reader::WalkedEntity]> {
+        let Some(walk) = self.through(lane, span) else {
+            return Vec::new();
+        };
+        let groups = &walk.groups;
+        let [first, last] =
+            [span.start, span.end].map(|at| groups.partition_point(|(end, _)| *end <= at));
+        let held = groups.get(first..last).unwrap_or_default().iter();
+        held.map(|(_, members)| &members[..]).collect()
+    }
+
     pub(crate) fn entities_in(
         &self,
         lane: &str,
@@ -657,6 +674,13 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
+    /// Whether the lane `lane` holds the dome `feature` with closing option bytes of
+    /// zero.
+    pub(crate) fn plain_dome(&self, lane: &str, feature: u32) -> bool {
+        let walk = self.walks.get(lane);
+        walk.is_some_and(|walk| walk.plain_domes.contains(&feature))
+    }
+
     pub(crate) fn mirror(
         &self,
         lane: &str,
@@ -753,7 +777,7 @@ impl ExactProfiles {
         let body = |entity: &Option<WalkedEntity>| {
             matches!(
                 entity,
-                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_))
+                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) | WalkedEntity::BodyIds(_))
             )
         };
         let run = entities
@@ -761,7 +785,9 @@ impl ExactProfiles {
             .map(|(_, entity)| entity)
             .skip_while(|entity| !body(entity))
             .take_while(|entity| body(entity));
-        for entity in run {
+        // A component with no face reference and no identifier names no body.
+        let absent = Some(WalkedEntity::BodyIds(Vec::new()));
+        for entity in run.filter(|entity| **entity != absent) {
             let entity = entity.as_ref().filter(|entity| entity.is_body())?;
             if !bodies.contains(&entity) {
                 bodies.push(entity);
@@ -2638,8 +2664,17 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             owned_markers_by_feature = markers_by_owner(&lane.sketch_entities);
             &owned_markers_by_feature
         };
+        let marked_lists = lane.sketch_entities.iter();
+        let marked_lists = marked_lists.filter(|marker| marker.feature_ref.is_some());
+        let marked_lists = marked_lists.filter_map(|marker| index_from_u64(marker.offset()));
+        let marked_lists = marked_lists.filter_map(|offset| record_lists.list_of(offset));
+        let marked_lists = marked_lists.collect::<BTreeSet<_>>();
         let marker_offsets =
             SortedOffsets::new(lane.sketch_entities.iter().map(SketchInputEntity::offset));
+        let feature_of_marker = lane.sketch_entities.iter();
+        let feature_of_marker = feature_of_marker
+            .map(|marker| (marker.offset(), marker.feature_ref.as_deref()))
+            .collect::<HashMap<_, _>>();
         let owned_terminal_carriers;
         let terminal_carriers = if let Some(cached) = cached {
             cached.terminal_carriers()
@@ -2714,7 +2749,18 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .iter()
                 .map(|marker| (marker.offset(), marker.id()))
                 .collect::<HashMap<_, _>>();
-            let owns = |at: usize| object_marker_ids.contains_key(&u64_from_index(at));
+            let own_lists = object_markers.iter();
+            let own_lists = own_lists.filter_map(|marker| index_from_u64(marker.offset()));
+            let own_lists = own_lists.filter_map(|offset| record_lists.list_of(offset));
+            let own_lists = own_lists.collect::<BTreeSet<_>>();
+            let in_own_list = |at: usize| {
+                let list = record_lists.list_of(at);
+                list.is_some_and(|list| own_lists.contains(&list))
+            };
+            let owns = |at: usize| {
+                object_marker_ids.contains_key(&u64_from_index(at))
+                    || (in_own_list(at) && !marker_offsets.contains(u64_from_index(at)))
+            };
             let in_object = |at: usize| {
                 let offset = u64_from_index(at);
                 owns(at) || (start..end).contains(&offset) && !marker_offsets.contains(offset)
@@ -3606,10 +3652,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 }
             }
             let mut unread_records = Vec::new();
-            for offset in record_lists.curves_in(start..end) {
-                if marker_offsets.contains(u64_from_index(offset)) {
-                    continue;
-                }
+            let own_curves = own_lists.iter();
+            let own_curves = own_curves.flat_map(|&list| record_lists.curves_of(list));
+            let own_curves = own_curves.filter(|&offset| {
+                let offset = u64_from_index(offset);
+                let owner = feature_of_marker.get(&offset);
+                !object_marker_ids.contains_key(&offset)
+                    && owner.is_none_or(|owner| *owner == Some(native_feature.id.as_str()))
+            });
+            let other_curves = record_lists.curves_in(start..end).filter(|&offset| {
+                let list = record_lists.list_of(offset);
+                !in_own_list(offset)
+                    && !marker_offsets.contains(u64_from_index(offset))
+                    && !list.is_some_and(|list| marked_lists.contains(&list))
+            });
+            for offset in own_curves.chain(other_curves) {
                 let listed = match listed_entity(
                     &lane.native_payload,
                     record_lists,
@@ -3728,7 +3785,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 &mut projected,
                 QUANTUM,
             );
-            resolve_connected_marker_arcs(&mut projected, QUANTUM);
+            let assumed_three_point = resolve_connected_marker_arcs(&mut projected, QUANTUM);
+            if assumed_three_point > 0 {
+                losses.push(
+                    crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
+                        "sketch {sketch_id}: {assumed_three_point} connected marker-arc component(s) \
+                         fitted a circle from three endpoints, which admits any non-collinear triple \
+                         without an independent witness."
+                    )),
+                );
+            }
             for entity in &mut projected {
                 if let Some((geometry, endpoint_refs, center_ref)) =
                     listed_entities.get(entity.id())

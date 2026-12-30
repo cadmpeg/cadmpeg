@@ -8,7 +8,25 @@
 #   enable `clippy::arithmetic_side_effects` for production code; or
 # - `exempt = "<reason>"`: non-empty reason the crate has no enforced boundary.
 
-require_all_crates = false
+require_all_crates = true
+
+[cadmpeg]
+modules = [
+    "src/application/artifact_store.rs",
+    "src/design_projection.rs",
+    "src/digits.rs",
+    "src/edit.rs",
+    "src/inspect/cmp.rs",
+    "src/inspect/diff.rs",
+    "src/inspect/hexdump.rs",
+    "src/inspect/layout.rs",
+    "src/inspect/mod.rs",
+    "src/inspect/search.rs",
+    "src/loader/companions.rs",
+    "src/measure/surface_diff.rs",
+    "src/reporting/listing.rs",
+    "src/standard_input.rs",
+]
 
 [cadmpeg-asm]
 modules = [
@@ -70,6 +88,40 @@ modules = [
     "src/topology_transfer.rs",
     "src/topology_transfer/locations.rs",
     "src/triangulation.rs",
+]
+
+[cadmpeg-check]
+modules = [
+    "src/draft.rs",
+    "src/edit.rs",
+    "src/validate/design/caches/constructions.rs",
+    "src/validate/design/caches/placements.rs",
+    "src/validate/design/configurations.rs",
+    "src/validate/design/containers.rs",
+    "src/validate/design/evaluations.rs",
+    "src/validate/design/folds.rs",
+    "src/validate/design/index.rs",
+    "src/validate/design/motion.rs",
+    "src/validate/design/names.rs",
+    "src/validate/design/ops/assembly.rs",
+    "src/validate/design/ops/body.rs",
+    "src/validate/design/ops/dressup.rs",
+    "src/validate/design/ops/sketches.rs",
+    "src/validate/design/ops/swept.rs",
+    "src/validate/design/overrides.rs",
+    "src/validate/design/parameter_records.rs",
+    "src/validate/design/picked/chains.rs",
+    "src/validate/design/picked/chains/sketch.rs",
+    "src/validate/design/resolved.rs",
+    "src/validate/design/resolved/state_topology.rs",
+    "src/validate/design/routes.rs",
+    "src/validate/design/sheets.rs",
+    "src/validate/design/states.rs",
+    "src/validate/process/operations.rs",
+    "src/validate/process/walk.rs",
+    "src/validate/referential_integrity.rs",
+    "src/validate/topology/graphs.rs",
+    "src/validate/topology/procedural_owners.rs",
 ]
 
 [cadmpeg-codec-3dxml]
@@ -1179,6 +1231,11 @@ modules = [
     "src/xml.rs",
 ]
 
+[cadmpeg-codec-mjcf]
+modules = [
+    "src/decode.rs",
+]
+
 [cadmpeg-codec-nwd]
 modules = [
     "src/header.rs",
@@ -2070,6 +2127,9 @@ modules = [
     "src/text.rs",
 ]
 
+[cadmpeg-derive]
+exempt = "compile-time proc-macro crate; processes Rust TokenStream input only, no runtime file decoding"
+
 [cadmpeg-f3d-native]
 modules = [
     "src/bytes/property_block.rs",
@@ -2141,6 +2201,42 @@ modules = [
     "src/records/topology/face.rs",
 ]
 
+[cadmpeg-ir]
+modules = [
+    "src/bytes.rs",
+    "src/design/container.rs",
+    "src/document_digest.rs",
+    "src/hash.rs",
+    "src/hash/digest.rs",
+    "src/identity_hash.rs",
+    "src/ids.rs",
+    "src/index.rs",
+    "src/index/identities.rs",
+    "src/math/point_grid.rs",
+    "src/members.rs",
+    "src/native/bytes.rs",
+    "src/native/canon.rs",
+    "src/native/compare.rs",
+    "src/native/mod.rs",
+    "src/native/pretty.rs",
+    "src/native/privacy.rs",
+    "src/native/writer.rs",
+    "src/part21/lex.rs",
+    "src/part21/strings.rs",
+    "src/queries/entities.rs",
+    "src/queries/state_view/resolver.rs",
+    "src/queries/states.rs",
+    "src/queries/states/state/graph.rs",
+    "src/read/text.rs",
+    "src/repro/signature.rs",
+    "src/scalar/arithmetic.rs",
+    "src/scalar/sum.rs",
+    "src/schema/rewrite.rs",
+    "src/source_fidelity.rs",
+    "src/topology/radial_rings.rs",
+    "src/topology/sameness.rs",
+]
+
 [cadmpeg-jt]
 modules = [
     "src/container.rs",
@@ -2150,6 +2246,53 @@ modules = [
     "src/topology.rs",
     "src/topology/face_slots.rs",
     "src/version.rs",
+]
+
+[cadmpeg-layout-tables]
+exempt = "test-only layout-table verifier with no src/ library or binary"
+
+[cadmpeg-lower]
+modules = [
+    "src/capacity.rs",
+    "src/edge_ranges.rs",
+    "src/edge_recovery.rs",
+    "src/freeze.rs",
+    "src/joined_knots.rs",
+    "src/parameter_line.rs",
+    "src/placed_bodies.rs",
+    "src/point_uses.rs",
+    "src/revolved_trace.rs",
+    "src/solved_form_pcurves.rs",
+    "src/subset_lowering.rs",
+    "src/use_intervals.rs",
+]
+
+[cadmpeg-measure]
+modules = [
+    "src/ahead.rs",
+    "src/boundary/piece.rs",
+    "src/budget.rs",
+    "src/compare/candidates.rs",
+    "src/compare/classes.rs",
+    "src/declared.rs",
+    "src/edges.rs",
+    "src/extent.rs",
+    "src/face/nurbs_box.rs",
+    "src/region.rs",
+    "src/region/closed.rs",
+    "src/region/finite.rs",
+    "src/region/membership.rs",
+    "src/region/periodic.rs",
+    "src/report.rs",
+    "src/session/cut.rs",
+    "src/session/findings.rs",
+    "src/session/frontier.rs",
+]
+
+[cadmpeg-mechanism]
+modules = [
+    "src/mass.rs",
+    "src/parts.rs",
 ]
 
 [cadmpeg-parasolid]
@@ -2190,4 +2333,28 @@ modules = [
     "src/lib.rs",
     "src/physics.rs",
     "src/property.rs",
+]
+
+[cadmpeg-registry]
+modules = [
+    "src/catalog.rs",
+    "src/disposition.rs",
+    "src/repro.rs",
+    "src/scan.rs",
+    "src/step_shells.rs",
+    "src/validation.rs",
+]
+
+[cadmpeg-tessellate]
+modules = [
+    "src/ahead.rs",
+    "src/boundary.rs",
+    "src/count.rs",
+    "src/domain.rs",
+    "src/face.rs",
+    "src/pcurve.rs",
+    "src/plane.rs",
+    "src/refine.rs",
+    "src/surface.rs",
+    "src/triangulate.rs",
 ]

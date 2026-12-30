@@ -410,3 +410,100 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         ));
     };
 }
+
+#[test]
+fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities() {
+    let (mut scan, mut ir, mut section) = admitted_extrusion_fixture();
+    let lower = -5.0e307;
+    let upper = 5.0e292;
+    let normal = [0.6, -0.8, 0.0];
+    let u_axis = [0.8, 0.6, 0.0];
+    let origin = [1.797_693_134_862_315_5e308, 0.0, 0.0];
+    let upper_plane_origin = [
+        origin[0] + (-1.0e307) * u_axis[0] + upper * normal[0],
+        origin[1] + (-1.0e307) * u_axis[1] + upper * normal[1],
+        0.0,
+    ];
+    scan.features.section_transforms[0] = crate::placement::FeatureSectionTransform::new(
+        7,
+        Some(7),
+        origin,
+        u_axis,
+        [0.0, 0.0, 1.0],
+        0,
+    )
+    .expect("section frame");
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 204, None),
+            table_entry(33, 200, Some(11)),
+            table_entry(34, 200, Some(12)),
+            table_entry(35, 200, Some(13)),
+            table_entry(36, 200, Some(14)),
+        ],
+    )
+    .with_surface_ids([31, 32, 33, 34, 35, 36]);
+    ir.geometry.surfaces = vec![
+        model_surface(
+            31,
+            plane_geometry(
+                std::array::from_fn(|i| origin[i] + lower * normal[i]),
+                normal,
+                u_axis,
+            ),
+        ),
+        model_surface(32, plane_geometry(upper_plane_origin, normal, u_axis)),
+    ];
+    // Provide perpendicular side planes so `feature_plane_equations` resolves and
+    // `extrusion_span` uses only planes 31 and 32.
+    ir.geometry.surfaces.extend(
+        (33..=36).map(|id| model_surface(id, plane_geometry(origin, [0.0, 0.0, 1.0], u_axis))),
+    );
+    // Keep the profile unit-scale and non-self-intersecting so `ordered_extrusion_profiles`
+    // and `extrusion_brep_side_surface` succeed (`bot.x + sweep.x` rounds to `f64::MAX`),
+    // while `origin.x + 0.6 * upper` overflows to infinity on the top edge.
+    section.curves[1].stored.geometry = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(1.0, 0.0),
+                Point2::new(2.0, 0.5),
+                Point2::new(1.0, 1.0),
+            ],
+            None,
+            false,
+        )
+        .expect("nurbs curve"),
+    };
+    let mut carriers = carriers(section);
+    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+    let count = crate::decode::with_service_context(|ctx| {
+        super::transfer_resolved_extrusion_breps(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut diagnostics,
+            &mut carriers,
+        )
+    })
+    .expect("clean rejection without panic");
+    assert_eq!(count, 0);
+    assert!(
+        diagnostics
+            .rejected_extrusion_bodies
+            .iter()
+            .any(|(_, reason)| reason.contains("top edge curve")),
+        "expected top edge curve rejection, got {:?}",
+        diagnostics.rejected_extrusion_bodies
+    );
+    assert!(ir.geometry.points.is_empty());
+    assert!(ir.geometry.vertices.is_empty());
+    assert!(ir.geometry.edges.is_empty());
+    assert!(ir.geometry.curves.is_empty());
+    assert!(ir.geometry.bodies.is_empty());
+}

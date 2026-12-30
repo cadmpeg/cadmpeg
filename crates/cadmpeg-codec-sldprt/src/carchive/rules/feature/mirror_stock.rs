@@ -132,10 +132,13 @@ pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
         .ok_or_else(|| bad("mirror stock pair count"))?;
     let ids = u32s(r, id_count)?;
     r.expect_zeros(4, "mirror stock pairs u32 0")?;
-    r.st.sk.set_mirror(true);
-    let plane = r.ptr(None);
-    r.st.sk.set_mirror(false);
-    let plane = plane?;
+    let plane = super::super::with_flag(
+        r,
+        |st| st.sk.mirror(),
+        |st, v| st.sk.set_mirror(v),
+        true,
+        |r| r.ptr(None),
+    )?;
     let mut parts = Vec::new();
     framed_tail(r, &mut parts, "mirror stock: no next object")?;
     n.set("body", V::from(body));

@@ -30,6 +30,7 @@ pub(crate) mod evaluation_cycles;
 mod geometry_consistency;
 mod geometry_payloads;
 mod identity_order;
+mod json_walk;
 mod native_links;
 mod physics;
 mod pmi;
@@ -63,7 +64,12 @@ use topology::{check_subdivision_schemes, check_tolerances, check_topology_toler
 /// which punctuation can enclose.
 fn message_names(message: &str, id: &str) -> bool {
     message.match_indices(id).any(|(at, _)| {
-        let (before, after) = (&message[..at], &message[at + id.len()..]);
+        let Some(after_start) = at.checked_add(id.len()) else {
+            return false;
+        };
+        let (Some(before), Some(after)) = (message.get(..at), message.get(after_start..)) else {
+            return false;
+        };
         before
             .chars()
             .rev()
@@ -75,6 +81,40 @@ fn message_names(message: &str, id: &str) -> bool {
                 .all(|next| ")]},;:.'\"`".contains(next))
                 || after.starts_with("'s "))
     })
+}
+
+#[derive(Default)]
+struct OwnerFindings {
+    by_owner: std::collections::HashMap<String, Vec<usize>>,
+    seen: usize,
+}
+
+impl OwnerFindings {
+    fn names(
+        &mut self,
+        findings: &[Finding],
+        owner: &str,
+        target: &str,
+        accept: fn(&Finding) -> bool,
+    ) -> bool {
+        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
+            if !accept(finding) {
+                continue;
+            }
+            if let Some(entity) = &finding.entity {
+                self.by_owner
+                    .entry(entity.clone())
+                    .or_default()
+                    .push(position);
+            }
+        }
+        self.seen = findings.len();
+        self.by_owner.get(owner).is_some_and(|positions| {
+            positions
+                .iter()
+                .any(|&position| message_names(&findings[position].message, target))
+        })
+    }
 }
 
 /// Keys present in both `native_options` and `source_settings` of one record.
@@ -392,7 +432,9 @@ fn run_passes_on(
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());
         }
-        next += 1;
+        next = next
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("validation pass index overflow"))?;
     }
     if next == passes.len() {
         return Ok(());

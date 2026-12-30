@@ -4,7 +4,7 @@ use crate::native::tests::code_count;
 use crate::test_support::test_owned::{
     append_tetrahedral_shell, owned_test_file, owned_test_file_with_structures, OwnedTestEntity,
 };
-use crate::test_support::{decode, decode_container, iges_arena, source_tag};
+use crate::test_support::{decode, decode_container, iges_arena, record_where, source_tag};
 
 #[track_caller]
 fn first_fields(
@@ -477,11 +477,7 @@ fn decode_general_symbol_keeps_its_geometry_when_the_leader_list_overruns() {
     ]);
     assert_overdeclared_contract(&bytes, 5);
     let result = decode(bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let symbol = native.arenas()["annotations"]
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "general_symbol")
-        .expect("general symbol");
+    let symbol = record_where(iges_arena(&result, "annotations"), "kind", "general_symbol");
     let fields = symbol.fields().unwrap();
 
     assert_eq!(fields["declared_geometry_count"], 1);

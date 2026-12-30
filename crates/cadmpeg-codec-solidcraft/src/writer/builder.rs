@@ -8,9 +8,10 @@
 //! held before later features changed them. `SolidCraft` evaluates the history
 //! on open and rebuilds the cache. Feature dimensions preserve parameter bindings.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
@@ -54,7 +55,7 @@ use serde_json::{Map, Value};
 use zip::CompressionMethod;
 
 use super::assembly::AssemblyPlan;
-use super::lower::{LoweredDesign, LoweredFeature, Order};
+use super::lower::{LoweredDesign, LoweredFeature, Order, PartialSets};
 use crate::dialect::CURRENT_FORMAT;
 use crate::history::is_full_turn;
 use crate::loss::SolidcraftLossCode;
@@ -1062,7 +1063,7 @@ fn serialize_features(
                 return None;
             }
             let source = item.feature.id.clone();
-            let before = lowered.lineage.body_counter.last();
+            let mut made_bodies = Vec::new();
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
             if item.in_placed_container {
@@ -1218,7 +1219,7 @@ fn serialize_features(
                             .feature_bodies
                             .insert(item.feature.id.clone(), name.clone());
                     }
-                    lowered.lineage.body_counter.step_maker(
+                    made_bodies = lowered.lineage.body_counter.step_maker(
                         Some(item.feature.id.clone()),
                         names.iter().cloned(),
                         true,
@@ -1376,6 +1377,7 @@ fn serialize_features(
                     ));
                 };
                 let body = body.clone();
+                made_bodies = allocated;
                 lowered.lineage.active_bodies.push(body.clone());
                 if let Some(result) = independent {
                     lowered.lineage.body_ids.insert(result.body.clone(), body.clone());
@@ -1510,8 +1512,8 @@ fn serialize_features(
                 if let Some(component) = component_of(item) {
                     record["component"] = json!(component);
                     if !item.suppressed {
-                        for id in before + 1..=lowered.lineage.body_counter.last() {
-                            body_components.insert(format!("Body{id}"), component);
+                        for name in made_bodies {
+                            body_components.insert(name, component);
                         }
                     }
                 }
@@ -2052,6 +2054,8 @@ fn built_on(base: &LoweredDesign, bodies: usize, end: usize, imports: usize) -> 
         lineage: super::lower::Lineage {
             parameters: base.lineage.parameters.clone(),
             losses: base.lineage.losses.clone(),
+            partial_sets: base.lineage.partial_sets,
+            refused_partial_set: Rc::clone(&base.lineage.refused_partial_set),
             body_counter: crate::body_counter::BodyCounter::from_count(
                 cadmpeg_core::decode::u64_from_index(bodies),
             ),
@@ -2425,11 +2429,34 @@ fn independent_histories<'a>(
     ))
 }
 
+/// The generated document. An edge set that nothing states refuses its
+/// feature, which a stored result then replaces. Where the design cannot be
+/// written so, each such feature is written with the edges that the set's
+/// members name.
 fn build_document(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
+) -> Result<BuiltDocument, CodecError> {
+    // An attempt at a stored-result cut can meet the set after another feature
+    // has failed, and its error is then not the one that comes back.
+    let refused = Rc::<Cell<bool>>::default();
+    let build = |sets| build_once(ctx, ir, encoding, step_exporter, sets, &refused);
+    match build(PartialSets::Refuse) {
+        Err(CodecError::NotImplemented(_)) if refused.get() => build(PartialSets::Write),
+        result => result,
+    }
+}
+
+/// The document and cut boundary of `ir`.
+fn build_once(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+    partial_sets: PartialSets,
+    refused_partial_set: &Rc<Cell<bool>>,
 ) -> Result<BuiltDocument, CodecError> {
     let assembly = AssemblyPlan::build(ir)?;
     let mut joints = Vec::new();
@@ -2456,6 +2483,8 @@ fn build_document(
         Ok(lowered) => (lowered, None),
         Err(error) => return Err(error),
     };
+    lowered.lineage.partial_sets = partial_sets;
+    lowered.lineage.refused_partial_set = Rc::clone(refused_partial_set);
     if lowered.order == Order::Stated && !lowered.features.iter().map(|f| f.rolled_back).is_sorted()
     {
         return Err(refuse(
@@ -2930,9 +2959,9 @@ fn parameter_records(parameters: &[super::lower::LoweredParameter]) -> Vec<Value
 }
 
 fn body_names(topology: &Topology) -> Vec<String> {
-    (1..=topology.bodies.len())
-        .map(|index| format!("Body{index}"))
-        .collect()
+    crate::body_counter::BodyCounter::<()>::default()
+        .preview_implicit(topology.bodies.len())
+        .unwrap_or_default()
 }
 
 /// One STEP import of the solids of a model without features.
@@ -3083,6 +3112,8 @@ fn prefix_cut(
                 return Err(native_err);
             };
             let mut trial = built_on(base, names.len(), end, 1);
+            trial.lineage.partial_sets = lowered.lineage.partial_sets;
+            trial.lineage.refused_partial_set = Rc::clone(&lowered.lineage.refused_partial_set);
             let omissions = assembly.omission_losses(ir, &lowered.features);
             trial.lineage.losses.get_mut().extend(omissions);
             trial.lineage.active_bodies.clone_from(&names);
@@ -3955,7 +3986,10 @@ mod tests {
                 UnitVector3::X_AXIS,
             )),
         );
-        plane.after = vec![PostStep::Flip(Dimension::Literal(true))];
+        plane.after = vec![PostStep::Translate {
+            axis: cadmpeg_ir::design::construction::FrameAxis::X,
+            distance: Dimension::Literal(Length::new(1.0).unwrap()),
+        }];
         push_plane(&mut ir, plane);
         assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported steps"));
 

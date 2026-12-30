@@ -18,12 +18,47 @@ pub(crate) enum MechanismLossCode {
     ComponentRepeated,
     /// The placement of a component mirrors or shears it.
     PlacementNotRigid,
-    /// A relation between two parts states no motion, so they move apart.
+    /// A relation between two parts states no geometry that is read, so it
+    /// holds neither of them.
     JointWithoutMotion,
+    /// A mate states a range or a value that is not read, so its parts move
+    /// further than the source lets them.
+    MateOpen,
+    /// The mates between two parts leave a motion that no joint states, so they
+    /// move apart.
+    MatesWithoutJoint,
     /// A joint names the part that it moves first, and a tree cannot hold it.
     JointOutsideTree,
     /// A stated mass covers parts that move apart from each other.
     MassOfSeveralParts,
+    /// A link model does not state a joint.
+    JointNotInModel,
+    /// A link model does not state a limit of a joint.
+    JointLimitOmitted,
+    /// A link model does not state a drive of a joint.
+    JointDriveOmitted,
+    /// A link model starts at rest and the source states a speed.
+    BodyVelocityOmitted,
+    /// A face has no mesh.
+    FaceUnmeshed,
+    /// A link has no mass and takes a light one.
+    MassAssumed,
+    /// A body collides as its convex hull and states another collider.
+    ColliderHull,
+    /// A body without a volume does not collide.
+    ColliderFlat,
+    /// A placement stretches a primitive collider to a shape that is none.
+    ColliderStretched,
+    /// A link model does not state a coupling.
+    CouplingNotInModel,
+    /// A link model has no design history.
+    FeatureNotInModel,
+    /// A body has one color in a link model, and its faces have others.
+    FaceColorOmitted,
+    /// A body has no surface to show.
+    BodyWithoutSurface,
+    /// A link model has one friction and no restitution.
+    MaterialResponseOmitted,
 }
 
 impl MechanismLossCode {
@@ -35,8 +70,24 @@ impl MechanismLossCode {
             Self::ComponentRepeated => "component.repeated",
             Self::PlacementNotRigid => "placement.not-rigid",
             Self::JointWithoutMotion => "joint.without-motion",
+            Self::MateOpen => "mate.open",
+            Self::MatesWithoutJoint => "mates.without-joint",
             Self::JointOutsideTree => "joint.outside-tree",
             Self::MassOfSeveralParts => "mass.of-several-parts",
+            Self::JointNotInModel => "joint.not-in-model",
+            Self::JointLimitOmitted => "joint.limit-omitted",
+            Self::JointDriveOmitted => "joint.drive-omitted",
+            Self::BodyVelocityOmitted => "body.velocity-omitted",
+            Self::FaceUnmeshed => "face.unmeshed",
+            Self::MassAssumed => "mass.assumed",
+            Self::ColliderHull => "collider.hull",
+            Self::ColliderFlat => "collider.flat",
+            Self::ColliderStretched => "collider.stretched",
+            Self::CouplingNotInModel => "coupling.not-in-model",
+            Self::FeatureNotInModel => "feature.not-in-model",
+            Self::FaceColorOmitted => "face.color-omitted",
+            Self::BodyWithoutSurface => "body.without-surface",
+            Self::MaterialResponseOmitted => "material.response-omitted",
         }
     }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly operations (§6.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::report::check::Ruled;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -425,7 +427,7 @@ pub(super) fn check_connectors(
         JointKind::Motion { motion, .. } if !matches!(motion, JointMotion::Rigid) => connectors
             .iter()
             .all(|connector| matches!(connector, JointConnector::Frame(_))),
-        JointKind::Concentric => connectors.iter().all(|connector| {
+        JointKind::Concentric | JointKind::ConcentricLocked => connectors.iter().all(|connector| {
             matches!(
                 connector,
                 JointConnector::Axis(_) | JointConnector::Frame(_) | JointConnector::Entity(_)
@@ -819,9 +821,10 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
     }
     if selections
         .iter()
-        .any(|selection| matches!(&selection.picks, Picks::Named(members) if members.as_slice().is_empty()))
+        .any(|selection| picks::named(selection).is_some_and(<[_]>::is_empty))
     {
-        record(cadmpeg_ir::rule!("design.assembly-participant-selection-named-no-pick", 
+        record(cadmpeg_ir::rule!(
+            "design.assembly-participant-selection-named-no-pick",
             "an assembly participant selection is Named with no pick"
         ));
     }
@@ -866,7 +869,7 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
             .iter()
             .any(|term| matches!(term.rule, SelectionRule::Affected))
     };
-    let mut holding = 0;
+    let mut holding = 0_usize;
     for selection in &selections {
         if let Picks::Rule {
             terms, excluded, ..
@@ -878,7 +881,10 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
                 ));
             }
             if affected(terms) {
-                holding += 1;
+                let Some(next) = holding.checked_add(1_usize) else {
+                    continue;
+                };
+                holding = next;
             }
         }
     }
@@ -1198,7 +1204,13 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
             .map(|(feature, _, place)| (*feature, *place))
             .collect();
         for (at, &(first, first_place)) in placements.iter().enumerate() {
-            for &(second, second_place) in &placements[at + 1..] {
+            let Some(rest) = at
+                .checked_add(1_usize)
+                .and_then(|start| placements.get(start..))
+            else {
+                continue;
+            };
+            for &(second, second_place) in rest {
                 if (!first_place || !second_place)
                     && order_between(index, first, second) == CommonOrder::Unordered
                 {

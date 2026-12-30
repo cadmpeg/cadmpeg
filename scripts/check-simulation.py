@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Simulate the USD physics that cadmpeg writes.
+"""Simulate the physics that cadmpeg writes.
 
 Each scene in ``crates/cadmpeg-codec-usd/tests/simulation`` states a physical
 relation, such as a gear ratio. The check simulates the scene as authored and
@@ -8,7 +8,9 @@ as cadmpeg writes it, verifies the relation in both runs, and verifies that
 the two runs agree. ``COUPLED`` puts other couplings into one of the scenes. Each
 CAD assembly in ``CAD_CASES`` is converted with ``--simulation``, and the check
 verifies the motion that the joints leave. Newton simulates it with the MuJoCo
-solver, which holds the joints of an articulation exactly. It is a manual check: it needs a simulator, not CI.
+solver, which holds the joints of an articulation exactly. The engine ``mujoco``
+simulates the assemblies as MJCF. It is a manual check: it needs
+a simulator, not CI.
 
 Run it with an interpreter that has the engine installed, on the CPU. The
 PhysX engine runs with these versions; ovphysx 0.8 and ovstage 0.4 changed the
@@ -17,9 +19,11 @@ stage population API that the script calls:
     pip install ovphysx==0.7.0.74035321 ovstage==0.3.0.1791986420 \
         physx-usd-schemas==25.11.2.72696984 newton-usd-schemas==0.9.0   # --engine physx
     pip install "newton[sim,importers]"     # --engine newton
+    pip install mujoco==4.1.0               # --engine mujoco
 
-    python scripts/check-usd-simulation.py --engine physx
-    python scripts/check-usd-simulation.py --engine newton --cadmpeg target/release/cadmpeg
+    python scripts/check-simulation.py --engine physx
+    python scripts/check-simulation.py --engine newton --cadmpeg target/release/cadmpeg
+    python scripts/check-simulation.py --engine mujoco
 """
 
 import argparse
@@ -52,11 +56,15 @@ def rack(result):
     return [] if close(turned, expected) else [f"pinion {turned:.4f} deg is not 36 deg/m x {travel:.5f} m"]
 
 
-def fall(result, seconds=1.0, gravity=9.81):
-    position = result["/World/Ball"]["position"]
+def fallen(seconds, gravity=9.81):
     steps = round(seconds / STEP)
     # Semi-implicit Euler: the drop after n steps is g dt^2 n (n + 1) / 2.
-    drop = gravity * STEP * STEP * steps * (steps + 1) / 2.0
+    return gravity * STEP * STEP * steps * (steps + 1) / 2.0
+
+
+def fall(result):
+    position = result["/World/Ball"]["position"]
+    drop = fallen(1.0)
     failures = []
     if not close(position[0], 0.1):
         failures.append(f"x {position[0]:.5f} m is not 0.1 m")
@@ -70,6 +78,22 @@ def mimic(result):
     return [] if close(follower, 2.0 * leader) else [f"follower {follower:.4f} is not 2 x leader {leader:.4f}"]
 
 
+def linkage(result):
+    """A motor turns the crank of a parallelogram, whose sides are 1 m and 2 m."""
+    crank, coupler, rocker = (result[f"/World/{name}"] for name in ("Crank", "Coupler", "Rocker"))
+    turned = crank["turned"]
+    failures = [] if turned > 45.0 else [f"the crank turned by {turned:.3f} degrees"]
+    if not close(rocker["turned"], turned):
+        failures.append(f"the rocker turned by {rocker['turned']:.3f} degrees, not by {turned:.3f}")
+    if abs(coupler["turned"]) > RELATION_TOLERANCE * turned:
+        failures.append(f"the coupler turned by {coupler['turned']:.3f} degrees")
+    angle = math.atan2(0.8, 0.6) + math.radians(turned)
+    for found, expected in zip(coupler["position"], (math.cos(angle), math.sin(angle), 0.0)):
+        if abs(found - expected) > RELATION_TOLERANCE:
+            failures.append(f"the coupler is at {found:.4f} m, not at {expected:.4f} m")
+    return failures
+
+
 # (scene, seconds, bodies, relation, engines).
 CASES = [
     ("gear.usda", 1.0, ["/World/A", "/World/B"], gear, {"physx"}),
@@ -77,6 +101,7 @@ CASES = [
     ("rack_cm.usda", 1.0, ["/World/Pinion", "/World/Rack"], rack, {"physx"}),
     ("fall_cm.usda", 1.0, ["/World/Ball"], fall, {"physx", "newton"}),
     ("mimic.usda", 1.0, ["/World/Leader", "/World/Follower"], mimic, {"physx", "newton"}),
+    ("linkage.usda", 1.0, ["/World/Crank", "/World/Coupler", "/World/Rocker"], linkage, {"physx", "newton", "mujoco"}),
 ]
 
 
@@ -105,6 +130,31 @@ def held(result, falls, placed=True):
             failures.append(f"{name} moved by {moved} m, not down by {drop} m")
     return failures
 
+
+def driven(result, names):
+    """The nut of a screw with a pitch of 200 mm falls, and drives a gear, a pulley, and a rack.
+
+    The relations are those that FreeCAD gives the parts in its own simulation.
+    """
+    screw, gear, pulley, rack, nut = (result[name] for name in names)
+    travel = nut["position"][2] - nut["start"][2]
+    turned = screw["turned"]
+    failures = [] if travel < -RUN_TOLERANCE else [f"the nut moved by {travel} m, not down"]
+    for name, found, expected in [
+        ("screw", turned, -travel / 0.2 * 360.0),
+        ("gear", gear["turned"], -0.5 * turned),
+        ("pulley", pulley["turned"], 0.5 * turned),
+        ("rack", rack["position"][0] - rack["start"][0], 0.01 * math.radians(turned)),
+    ]:
+        if not close(found, expected):
+            failures.append(f"the {name} moved by {found:.5f}, not by {expected:.5f}")
+    return failures
+
+
+COUPLED_PARTS = [
+    f"/fcstd_native_object_Assembly/fcstd_native_object_{name}"
+    for name in ("Leader", "Gear", "Pulley", "Rack", "Nut")
+]
 
 # The axis of each joint is vertical. Gravity turns no hinge, and a slider falls
 # to its limit, which is 11 mm below the place where its file saves it.
@@ -148,7 +198,50 @@ CAD_CASES = [
         lambda result: held(result, {}, placed=False),
         1.0,
     ),
+    # One part stands on another one, which is grounded. Faces that touch hold it
+    # up, with or without a pin in it. The pin alone lets it fall.
+    (
+        "alibre/M01a.AD_ASM",
+        ["/M01a/P01a_1_", "/M01a/P01a_2_"],
+        lambda result: held(result, {}),
+        1.0,
+    ),
+    (
+        "alibre/M02b.AD_ASM",
+        ["/M02b/P03a_1_", "/M02b/P16a_1_"],
+        lambda result: held(result, {}),
+        1.0,
+    ),
+    (
+        "alibre/M02a.AD_ASM",
+        ["/M02a/P03a_1_", "/M02a/P16a_1_"],
+        lambda result: held(result, {"/M02a/P16a_1_": fallen(0.5)}),
+        0.5,
+    ),
+    (
+        "freecad_fcstd/fixtures/couplings.FCStd",
+        COUPLED_PARTS,
+        lambda result: driven(result, COUPLED_PARTS),
+        0.3,
+    ),
 ]
+
+SCREW = "Hexagon_Socket_Head_Cap_Screw_DIN_912___M3_x_0_5_x_12_Steel_4_6_Plain"
+# The links that robot formats have for the bodies of each CAD assembly. The other
+# assemblies name them as the last component of the USD path.
+LINKS = {
+    "f3d/joint_revolute_angle_offset_limits.f3d": ["A", "B"],
+    "f3d/joint_slider_offset_limits.f3d": ["A", "B"],
+    "f3d/joint_revolute_limits.f3d": ["link"],
+    "f3d/component_insert_moved_by_joint.f3z": ["f2sc_screws_plate", SCREW, f"{SCREW}_2", f"{SCREW}_3"],
+    "f3d/motion_link_revolute_slider.f3d": ["A", "B_2", "B"],
+    "f3d/occurrence_ground_pin_nested.f3d": ["A", "Q", "P"],
+}
+
+
+def links(source, bodies):
+    return LINKS.get(source) or [body.rsplit("/", 1)[1] for body in bodies]
+
 
 
 def literal(value):
@@ -262,7 +355,7 @@ def simulate_physx(path, seconds, bodies):
         PhysX.set_cpu_mode(True)
         simulate_physx.registered = True
     physx = PhysX()
-    stage = ovstage.Stage("check-usd-simulation")
+    stage = ovstage.Stage("check-simulation")
     try:
         ovstage.population.open_usd(stage, str(path), ordinal=1, domains=ovstage.PopulationDomain.ALL)
         stage.advance_write_floor(ordinal=1).wait()
@@ -376,6 +469,39 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     }
 
 
+def simulate_mujoco(path, seconds, bodies):
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(path))
+    model.opt.timestep = STEP
+    data = mujoco.MjData(model)
+    if model.nkey:
+        mujoco.mj_resetDataKeyframe(model, data, 0)
+
+    def poses():
+        # MuJoCo states the real part of a quaternion first.
+        return [[*body.xpos, *body.xquat[1:], body.xquat[0]] for body in map(data.body, bodies)]
+
+    mujoco.mj_forward(model, data)
+    start, first = poses(), None
+    tracker = Tracker(start)
+    for _ in range(round(seconds / STEP)):
+        mujoco.mj_step(model, data)
+        mujoco.mj_kinematics(model, data)
+        first = first or poses()
+        tracker.update(poses())
+    return {
+        name: {
+            "position": end[:3],
+            "start": begin[:3],
+            "displaced": displacement(begin, after),
+            "heading": tracker.start[index],
+            "turned": tracker.turned[index],
+        }
+        for index, (name, begin, after, end) in enumerate(zip(bodies, start, first, poses(), strict=True))
+    }
+
+
 def in_metres(result, path):
     scale = meters_per_unit(path)
     return {
@@ -399,11 +525,35 @@ def report(engine, case, problems):
     return bool(problems)
 
 
+def check_mujoco(cadmpeg):
+    """Simulates the coupled scene and the CAD assemblies as MJCF."""
+    leader = ["/World/Leader", "/World/Follower", "/World/Slide"]
+    cases = [
+        (SCENES / scene, bodies, relation, seconds)
+        for scene, seconds, bodies, relation, engines in CASES
+        if "mujoco" in engines
+    ]
+    cases.append((SCENES / "coupled.usda", leader, lambda result: coupled(result, *COUPLED[0][2:]), 1.0))
+    cases += [(ROOT / "corpus" / source, *rest) for source, *rest in CAD_CASES]
+    failures = 0
+    with tempfile.TemporaryDirectory() as scratch:
+        for source, bodies, relation, seconds in cases:
+            written = pathlib.Path(scratch) / f"{source.stem}.xml"
+            convert(cadmpeg, source, written)
+            names = links(f"{source.parent.name}/{source.name}", bodies)
+            found = simulate_mujoco(written, seconds, names)
+            result = {body: found[name] for body, name in zip(bodies, names, strict=True)}
+            failures += report("mujoco", source.name, relation(result))
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--engine", choices=["physx", "newton"], required=True)
+    parser.add_argument("--engine", choices=["physx", "newton", "mujoco"], required=True)
     parser.add_argument("--cadmpeg", default=str(ROOT / "target/release/cadmpeg"))
     args = parser.parse_args()
+    if args.engine == "mujoco":
+        sys.exit(1 if check_mujoco(args.cadmpeg) else 0)
     simulate = simulate_physx if args.engine == "physx" else simulate_newton
     solver = ["SolverMuJoCo"] if args.engine == "newton" else []
     failures = 0
@@ -447,7 +597,7 @@ def main():
             failures += report(args.engine, f"coupled.usda ({name})", coupled(result, turn, travel))
         for source, bodies, relation, seconds in CAD_CASES:
             written = (pathlib.Path(scratch) / source).with_suffix(".usda")
-            written.parent.mkdir(exist_ok=True)
+            written.parent.mkdir(parents=True, exist_ok=True)
             convert(args.cadmpeg, ROOT / "corpus" / source, written, "--simulation")
             result = simulate(written, seconds, bodies, *solver)
             failures += report(args.engine, source, relation(result))

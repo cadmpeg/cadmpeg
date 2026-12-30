@@ -5,6 +5,7 @@
 //! A stated mass holds for all that is inside its target, so the outermost
 //! one inside a part counts. A stated density holds for each body inside its
 //! target that has no nearer one.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -178,10 +179,10 @@ fn measure<'ir>(
 
 /// The mass properties that the document states of one entity.
 #[derive(Debug, Clone, Default)]
-struct Properties {
-    mass: Option<PositiveReal>,
-    center: Option<FinitePoint3>,
-    inertia: Option<PrincipalInertia>,
+pub(crate) struct Properties {
+    pub(crate) mass: Option<PositiveReal>,
+    pub(crate) center: Option<FinitePoint3>,
+    pub(crate) inertia: Option<PrincipalInertia>,
     /// In kilograms per cubic millimetre.
     density: Option<PositiveReal>,
 }
@@ -202,7 +203,7 @@ impl Properties {
 }
 
 /// The mass records of the document by their targets.
-struct Stated<'ir> {
+pub(crate) struct Stated<'ir> {
     assembly: &'ir Assembly,
     bodies: BTreeMap<&'ir BodyId, &'ir MassProperties>,
     occurrences: BTreeMap<&'ir OccurrenceId, &'ir MassProperties>,
@@ -211,7 +212,7 @@ struct Stated<'ir> {
 }
 
 impl<'ir> Stated<'ir> {
-    fn of(ir: &'ir CadIr, assembly: &'ir Assembly) -> Self {
+    pub(crate) fn of(ir: &'ir CadIr, assembly: &'ir Assembly) -> Self {
         let mut stated = Self {
             assembly,
             bodies: BTreeMap::new(),
@@ -269,7 +270,7 @@ impl<'ir> Stated<'ir> {
             .or(self.properties(self.definitions.get(&component.definition)))
     }
 
-    fn part(&self, part: &Part, target: &PhysicsTarget) -> Properties {
+    pub(crate) fn part(&self, part: &Part, target: &PhysicsTarget) -> Properties {
         match target {
             PhysicsTarget::Body { body } => self.body(body),
             _ => self.component(&part.chain),
@@ -317,9 +318,11 @@ impl<'ir> Masses<'ir> {
     ) -> Option<Lump> {
         let whole = self.stated.part(part, target);
         let inner = |chain: &Chain| {
-            (part.chain.len() + 1..=chain.len())
-                .map(|depth| chain[..depth].to_vec())
-                .find(|outer| self.stated.component(outer).mass.is_some())
+            part.chain.len().checked_add(1_usize).and_then(|start| {
+                (start..=chain.len())
+                    .map(|depth| chain[..depth].to_vec())
+                    .find(|outer| self.stated.component(outer).mass.is_some())
+            })
         };
         let mut groups: BTreeMap<Chain, Vec<&PlacedBody>> = BTreeMap::new();
         for chain in part.components.iter().filter_map(inner) {

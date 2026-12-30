@@ -12,6 +12,8 @@
 //! periods in the segment's span, and a segment whose lifts
 //! [`Lifts::periodic`] refuses gives the region no indicator.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::period::nearest_lift;
 
 use super::lifts::Lifts;
@@ -51,8 +53,8 @@ fn lifts(x0: f64, span: [f64; 2], period: Option<f64>) -> Outcome<Lifts> {
 
 fn on_leg(value: f64, from: f64, to: f64, period: Option<f64>) -> bool {
     let along = match period {
-        Some(period) if to >= from => from + (value - from).rem_euclid(period),
-        Some(period) => from - (from - value).rem_euclid(period),
+        Some(period) if to >= from => from + f64::rem_euclid(value - from, period),
+        Some(period) => from - f64::rem_euclid(from - value, period),
         None => value,
     };
     if to >= from {
@@ -71,22 +73,36 @@ pub(crate) struct Indicator {
 
 impl Indicator {
     fn crossings(&self, held: usize, at: f64, from: f64, to: f64) -> Outcome<i64> {
-        let run = 1 - held;
+        let run = match held {
+            0 => 1_usize,
+            1 => 0_usize,
+            _ => return Ok(0),
+        };
         let direction: i64 = if to >= from { 1 } else { -1 };
         let sense: i64 = if held == 0 { 1 } else { -1 };
-        let mut count = 0;
+        let neg_sense: i64 = if held == 0 { -1 } else { 1 };
+        let mut count = 0_i64;
         for polyline in &self.loops {
             for (a, b) in polyline.segments() {
                 if a[held] == b[held] {
                     continue;
                 }
-                let side = if b[held] > a[held] { sense } else { -sense };
+                let side = if b[held] > a[held] { sense } else { neg_sense };
                 let range = [a[held].min(b[held]), a[held].max(b[held])];
                 for lift in lifts(at, range, self.periods[held])? {
                     let crossing =
                         a[run] + (lift - a[held]) / (b[held] - a[held]) * (b[run] - a[run]);
                     if on_leg(crossing, from, to, self.periods[run]) {
-                        count += side * direction;
+                        let delta = if side == direction { 1_i64 } else { -1_i64 };
+                        count =
+                            count
+                                .checked_add(delta)
+                                .ok_or_else(|| crate::failure::Missing {
+                                    reason:
+                                        crate::reason::UnavailableReason::EvaluationWorkExhausted,
+                                    entity: None,
+                                    message: "region crossing count overflow".to_owned(),
+                                })?;
                     }
                 }
             }
@@ -103,9 +119,16 @@ impl Indicator {
         let v_target = self.nearest(1, v, target[1]);
         let u_target = self.nearest(0, u, target[0]);
         let level = self.clear_level(v_target);
-        Ok(1 + self.crossings(0, u, v, level)?
-            + self.crossings(1, level, u, u_target)?
-            + self.crossings(0, u_target, level, v_target)?)
+        let overflow = || crate::failure::Missing {
+            reason: crate::reason::UnavailableReason::EvaluationWorkExhausted,
+            entity: None,
+            message: "region crossing count overflow".to_owned(),
+        };
+        1_i64
+            .checked_add(self.crossings(0, u, v, level)?)
+            .and_then(|total| total.checked_add(self.crossings(1, level, u, u_target).ok()?))
+            .and_then(|total| total.checked_add(self.crossings(0, u_target, level, v_target).ok()?))
+            .ok_or_else(overflow)
     }
 
     fn clear_level(&self, v: f64) -> f64 {
@@ -120,7 +143,7 @@ impl Indicator {
             polyline.points.iter().map(move |point| {
                 let offset = point[1] - v;
                 match self.periods[1] {
-                    Some(period) => offset.rem_euclid(period),
+                    Some(period) => f64::rem_euclid(offset, period),
                     None => offset,
                 }
             })
@@ -154,7 +177,13 @@ impl Indicator {
 
     pub(crate) fn beyond(&self, toward: f64) -> Outcome<i64> {
         let [u, v] = self.reference;
-        Ok(1 + self.crossings(0, u, v, toward * f64::INFINITY)?)
+        self.crossings(0, u, v, toward * f64::INFINITY)?
+            .checked_add(1_i64)
+            .ok_or_else(|| crate::failure::Missing {
+                reason: crate::reason::UnavailableReason::EvaluationWorkExhausted,
+                entity: None,
+                message: "region crossing count overflow".to_owned(),
+            })
     }
 }
 
