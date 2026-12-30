@@ -11,6 +11,8 @@
 //! ends are one node where they are one vertex or lie within the linear
 //! tolerance of each other.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -123,7 +125,10 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
     let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
     for (at, &first) in order.iter().enumerate() {
-        for &second in &order[at + 1..] {
+        let Some(rest) = at.checked_add(1_usize).and_then(|start| order.get(start..)) else {
+            continue;
+        };
+        for &second in rest {
             if points[second].x - points[first].x > reach {
                 break;
             }
@@ -136,9 +141,11 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
         .map(|at| disjoint_set::root(&mut parent, at))
         .collect();
     let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
-    let mut degree = vec![0; points.len()];
+    let mut degree = vec![0_usize; points.len()];
     for &at in ends.iter().flatten() {
-        degree[at] += 1;
+        if let Some(next) = degree[at].checked_add(1_usize) {
+            degree[at] = next;
+        }
     }
     let shape = match chains::chains(&ends).as_slice() {
         [] | [chains::Chain::Closed(_)] => Shape::Closed,

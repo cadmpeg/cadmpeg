@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The hasher of identity tables.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Fast deterministic hasher for bounded internal document identity tables.

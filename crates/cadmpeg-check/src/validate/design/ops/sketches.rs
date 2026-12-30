@@ -3,6 +3,8 @@
 //! defining forms and roles, relation operands, patterns, regions, and the
 //! parameters sketch dimensions bind.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::report::check::Ruled;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -277,8 +279,11 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             if let Some(frame) = &plane.resolved {
                 let axes = [frame.x_axis, frame.y_axis, frame.z_axis].map(Vector3::from);
                 let tolerance = index.ir.tolerances.angular.get();
-                let orthogonal =
-                    (0..3).all(|i| (i + 1..3).all(|j| axes[i].dot(axes[j]).abs() <= tolerance));
+                let orthogonal = (0_usize..3).all(|i| {
+                    i.checked_add(1_usize).is_some_and(|next| {
+                        (next..3).all(|j| axes[i].dot(axes[j]).abs() <= tolerance)
+                    })
+                });
                 if !orthogonal {
                     error(
                         findings,

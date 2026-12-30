@@ -3,6 +3,8 @@
 //! callbacks, tracking JSON container paths and capturing selected struct
 //! slices as `serde_json::Map<String, Value>`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 
 use serde::Serialize;
@@ -186,7 +188,7 @@ impl<V: StructVisitor> Reader<'_, V> {
             }
             b'{' => {
                 if self.in_tag() {
-                    self.tag_depth += 1;
+                    enter_level(&mut self.tag_depth);
                 }
                 self.containers.push(Container::Object {
                     map: std::mem::take(&mut self.map_next),
@@ -198,7 +200,7 @@ impl<V: StructVisitor> Reader<'_, V> {
             }
             b'[' => {
                 if self.in_tag() {
-                    self.tag_depth += 1;
+                    enter_level(&mut self.tag_depth);
                 }
                 self.containers.push(Container::Array { index: 0 });
             }
@@ -207,7 +209,7 @@ impl<V: StructVisitor> Reader<'_, V> {
                     if self.tag_depth == 0 {
                         self.finish_tag();
                     } else {
-                        self.tag_depth -= 1;
+                        leave_level(&mut self.tag_depth);
                     }
                 }
                 self.containers.pop();
@@ -238,7 +240,7 @@ impl<V: StructVisitor> Reader<'_, V> {
                     self.finish_tag();
                 }
                 match self.containers.last_mut() {
-                    Some(Container::Array { index }) => *index += 1,
+                    Some(Container::Array { index }) => enter_level(index),
                     Some(Container::Object {
                         expects_key,
                         has_key,
@@ -278,23 +280,23 @@ impl<V: StructVisitor> Reader<'_, V> {
 
     fn begin(&mut self, name: &'static str) {
         if self.unentered > 0 {
-            self.unentered += 1;
+            enter_level(&mut self.unentered);
             self.structs.push(Role::Skipped);
             return;
         }
         let role = match self.visitor.enter(name) {
             Action::Enter => Role::Entered,
             Action::SkipSubtree => {
-                self.unentered += 1;
+                enter_level(&mut self.unentered);
                 Role::Skipped
             }
             Action::Capture {
                 token,
                 skip_children,
             } => {
-                self.captures += 1;
+                enter_level(&mut self.captures);
                 if skip_children {
-                    self.unentered += 1;
+                    enter_level(&mut self.unentered);
                 }
                 Role::Captured {
                     token,
@@ -316,10 +318,10 @@ impl<V: StructVisitor> Reader<'_, V> {
                 skipped,
             }) => {
                 if skipped {
-                    self.unentered -= 1;
+                    leave_level(&mut self.unentered);
                 }
                 let parsed = json_value(&self.text[start..]);
-                self.captures -= 1;
+                leave_level(&mut self.captures);
                 if self.captures == 0 {
                     self.text.clear();
                 }
@@ -327,9 +329,23 @@ impl<V: StructVisitor> Reader<'_, V> {
                     self.visitor.finish(token, path, object);
                 }
             }
-            Some(Role::Skipped) => self.unentered -= 1,
+            Some(Role::Skipped) => leave_level(&mut self.unentered),
             Some(Role::Entered) | None => {}
         }
+    }
+}
+
+/// The counts are bounded by the length of the text in memory, so neither
+/// step can leave the range of `usize`.
+fn enter_level(count: &mut usize) {
+    if let Some(next) = count.checked_add(1) {
+        *count = next;
+    }
+}
+
+fn leave_level(count: &mut usize) {
+    if let Some(next) = count.checked_sub(1) {
+        *count = next;
     }
 }
 
@@ -343,7 +359,7 @@ fn key_text(raw: &[u8]) -> String {
     if !raw.contains(&b'\\') {
         return String::from_utf8_lossy(raw).into_owned();
     }
-    let mut quoted = Vec::with_capacity(raw.len() + 2);
+    let mut quoted = Vec::with_capacity(raw.len());
     quoted.push(b'"');
     quoted.extend_from_slice(raw);
     quoted.push(b'"');

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite sums with an exact-product fallback for floating-point range loss.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::scalar::{FiniteReal, NonZeroReal};
 
 #[inline]
@@ -189,8 +191,8 @@ const _: () =
     assert!(EXACT_PRODUCT_EXPONENT + (EXACT_SUM_WORDS_I32 * 64 - 1) + 2 <= MAX_SCALED_EXPONENT);
 
 impl ScaledExponent {
-    fn difference(self, other: Self) -> i32 {
-        self.0 - other.0
+    fn difference(self, other: Self) -> Option<i32> {
+        self.0.checked_sub(other.0)
     }
 }
 
@@ -206,7 +208,7 @@ impl ScaledValue {
     /// exponent is at most one above a finite binary64 exponent.
     pub(crate) fn doubled(self) -> Self {
         Self {
-            exponent: ScaledExponent(self.exponent.0 + 1),
+            exponent: ScaledExponent(self.exponent.0.checked_add(1).unwrap_or(self.exponent.0)),
             ..self
         }
     }
@@ -223,11 +225,10 @@ impl ScaledValue {
     }
 
     pub(crate) fn scaled_by(self, scale_exponent: ScaledExponent) -> f64 {
-        crate::scalar::scale_power_of_two(
-            self.sign * self.mantissa,
-            self.exponent.difference(scale_exponent),
-        )
-        .map_or(self.sign * f64::INFINITY, FiniteReal::get)
+        self.exponent
+            .difference(scale_exponent)
+            .and_then(|exp| crate::scalar::scale_power_of_two(self.sign * self.mantissa, exp))
+            .map_or(self.sign * f64::INFINITY, FiniteReal::get)
     }
     #[inline]
     pub(crate) fn finite(self) -> Result<FiniteReal, f64> {
@@ -238,7 +239,9 @@ impl ScaledValue {
     #[inline]
     pub fn quotient(self, denominator: Self) -> Result<FiniteReal, f64> {
         let ratio = self.sign * denominator.sign * (self.mantissa / denominator.mantissa);
-        crate::scalar::scale_power_of_two(ratio, self.exponent.difference(denominator.exponent))
+        self.exponent
+            .difference(denominator.exponent)
+            .and_then(|exp| crate::scalar::scale_power_of_two(ratio, exp))
             .ok_or(ratio.signum() * f64::INFINITY)
     }
 
@@ -258,12 +261,13 @@ impl ScaledValue {
     ) -> Result<FiniteReal, f64> {
         const { assert!(N <= 5) };
         let mut mantissa = self.sign * self.mantissa;
-        let mut exponent = self.exponent.0 + i32::from(doubled);
+        let mut exponent = self.exponent.0.checked_add(i32::from(doubled));
         for denominator in denominators {
             mantissa /= denominator.sign * denominator.mantissa;
-            exponent -= denominator.exponent.0;
+            exponent = exponent.and_then(|exp| exp.checked_sub(denominator.exponent.0));
         }
-        crate::scalar::scale_power_of_two(mantissa, exponent)
+        exponent
+            .and_then(|exp| crate::scalar::scale_power_of_two(mantissa, exp))
             .ok_or(mantissa.signum() * f64::INFINITY)
     }
 
@@ -276,9 +280,21 @@ impl ScaledValue {
     /// and a shift within the binary64 exponent range keeps the sum far inside
     /// `i32`.
     pub(crate) fn quotient_shifted_product(self, denominator: Self, exponent_shift: i32) -> f64 {
+        let Some(exponent) = self
+            .exponent
+            .difference(denominator.exponent)
+            .and_then(|diff| diff.checked_add(exponent_shift))
+        else {
+            let sign = self.sign * denominator.sign;
+            return if exponent_shift > 0 {
+                sign * f64::INFINITY
+            } else {
+                sign * 0.0
+            };
+        };
         crate::math::power_of_two_product(
             self.sign * denominator.sign * (self.mantissa / denominator.mantissa),
-            self.exponent.difference(denominator.exponent) + exponent_shift,
+            exponent,
         )
     }
 
@@ -295,6 +311,7 @@ impl ScaledValue {
         // The least subnormal magnitude is `2^-1074`; raised, it is `2^-1010`,
         // above the least normal magnitude `2^-1022`.
         const RAISE: i32 = 64;
+        const OFFSET: i32 = MIN_SIGNIFICAND_EXPONENT + MAX_SIGNIFICAND_BITS - 1;
         let value = value.get();
         let (normal, raised) = if value.abs() < f64::MIN_POSITIVE {
             (value * 2.0_f64.powi(RAISE), RAISE)
@@ -306,12 +323,14 @@ impl ScaledValue {
         // endian-exception: reconstructed-scalar
         let field = i32::from(u16::from_le_bytes([field_bits[0], field_bits[1]]));
         let significand = (1_u64 << 52) | (bits & ((1_u64 << 52) - 1));
+        let exponent = field
+            .checked_add(OFFSET)
+            .and_then(|exp| exp.checked_sub(raised))
+            .unwrap_or(MIN_SCALED_EXPONENT);
         Self {
             sign: if bits >> 63 != 0 { -1.0 } else { 1.0 },
             mantissa: f64::from_bits((1022_u64 << 52) | (significand & ((1_u64 << 52) - 1))),
-            exponent: ScaledExponent(
-                field - 1 + MIN_SIGNIFICAND_EXPONENT + MAX_SIGNIFICAND_BITS - raised,
-            ),
+            exponent: ScaledExponent(exponent),
         }
     }
 
@@ -336,19 +355,26 @@ impl ScaledValue {
 
 fn highest_bit(magnitude: Words<'_>, window: Window) -> Option<u16> {
     let words = window.words();
-    let start = (words.start.max(magnitude.base) - magnitude.base).min(magnitude.slice.len());
-    let end = (words.end.max(magnitude.base) - magnitude.base).min(magnitude.slice.len());
+    let start = words
+        .start
+        .max(magnitude.base)
+        .checked_sub(magnitude.base)?
+        .min(magnitude.slice.len());
+    let end = words
+        .end
+        .max(magnitude.base)
+        .checked_sub(magnitude.base)?
+        .min(magnitude.slice.len());
     let offset = magnitude.slice[start..end]
         .iter()
         .rposition(|value| *value != 0)?;
-    let word = magnitude.base + start + offset;
-    u16::try_from(
-        word * 64
-            + cadmpeg_core::decode::index_from_u32(
-                magnitude.slice[start + offset].checked_ilog2()?,
-            ),
-    )
-    .ok()
+    let word = magnitude.base.checked_add(start)?.checked_add(offset)?;
+    let bit = word
+        .checked_mul(64)?
+        .checked_add(cadmpeg_core::decode::index_from_u32(
+            magnitude.slice[start.checked_add(offset)?].checked_ilog2()?,
+        ))?;
+    u16::try_from(bit).ok()
 }
 
 fn finite_significand(value: f64) -> Option<(bool, u64, u16)> {
@@ -362,7 +388,11 @@ fn finite_significand(value: f64) -> Option<(bool, u64, u16)> {
     if exponent_field == 0 {
         (fraction != 0).then_some((negative, fraction, 0))
     } else {
-        Some((negative, (1_u64 << 52) | fraction, exponent_field - 1))
+        Some((
+            negative,
+            (1_u64 << 52) | fraction,
+            exponent_field.checked_sub(1)?,
+        ))
     }
 }
 
@@ -375,12 +405,17 @@ fn add_word_wide(
 ) {
     let (sum, mut carry) = words[index].overflowing_add(value);
     words[index] = sum;
-    let mut index = index + 1;
+    let Some(mut index) = index.checked_add(1) else {
+        return;
+    };
     while carry {
         let (sum, next) = words[index].overflowing_add(1);
         words[index] = sum;
         carry = next;
-        index += 1;
+        let Some(next_index) = index.checked_add(1) else {
+            break;
+        };
+        index = next_index;
     }
     window.include(low, index);
 }
@@ -436,8 +471,11 @@ impl ExactSignedSum {
                 positive: [0; EXACT_SUM_WORDS],
                 negative: [0; EXACT_SUM_WORDS],
             });
-            wide.positive[base..base + SMALL_SUM_WORDS].copy_from_slice(&positive);
-            wide.negative[base..base + SMALL_SUM_WORDS].copy_from_slice(&negative);
+            let Some(end) = base.checked_add(SMALL_SUM_WORDS) else {
+                return;
+            };
+            wide.positive[base..end].copy_from_slice(&positive);
+            wide.negative[base..end].copy_from_slice(&negative);
             self.storage = Accumulator::Wide(wide);
         }
     }
@@ -447,7 +485,11 @@ impl ExactSignedSum {
             return;
         }
         if matches!(self.storage, Accumulator::Empty) {
-            let base = (index.max(2) - 2).min(EXACT_SUM_WORDS - SMALL_SUM_WORDS);
+            const SMALL_BASE_LIMIT: usize = EXACT_SUM_WORDS - SMALL_SUM_WORDS;
+            let Some(shifted) = index.max(2).checked_sub(2) else {
+                return;
+            };
+            let base = shifted.min(SMALL_BASE_LIMIT);
             self.storage = Accumulator::Small {
                 base,
                 positive: [0; SMALL_SUM_WORDS],
@@ -455,7 +497,11 @@ impl ExactSignedSum {
             };
         }
         if let Accumulator::Small { base, .. } = self.storage {
-            if index < base || index >= base + SMALL_SUM_WORDS {
+            if index < base
+                || base
+                    .checked_add(SMALL_SUM_WORDS)
+                    .is_none_or(|end| index >= end)
+            {
                 self.promote_to_wide();
             }
         }
@@ -476,14 +522,40 @@ impl ExactSignedSum {
             if limb == 0 {
                 continue;
             }
-            let bit = shift + limb_index * 64;
+            let Some(bit) = limb_index
+                .checked_mul(64)
+                .and_then(|offset| shift.checked_add(offset))
+            else {
+                self.invalid = true;
+                return;
+            };
             let word = bit / 64;
             let remainder = bit % 64;
             if remainder == 0 {
                 self.add_word(negative, word, limb);
             } else {
-                self.add_word(negative, word, limb << remainder);
-                self.add_word(negative, word + 1, limb >> (64 - remainder));
+                let Ok(shift_left) = u32::try_from(remainder) else {
+                    self.invalid = true;
+                    return;
+                };
+                let Some(low_part) = limb.checked_shl(shift_left) else {
+                    self.invalid = true;
+                    return;
+                };
+                let Some(shift_right) = 64_u32.checked_sub(shift_left) else {
+                    self.invalid = true;
+                    return;
+                };
+                let Some(high_part) = limb.checked_shr(shift_right) else {
+                    self.invalid = true;
+                    return;
+                };
+                let Some(next_word) = word.checked_add(1) else {
+                    self.invalid = true;
+                    return;
+                };
+                self.add_word(negative, word, low_part);
+                self.add_word(negative, next_word, high_part);
             }
         }
     }
@@ -495,7 +567,7 @@ impl ExactSignedSum {
     pub(crate) fn add_factors<const N: usize>(&mut self, factors: [f64; N]) {
         assert!(N <= 4);
         let mut product = [0_u64; 4];
-        let mut words = 0;
+        let mut words = 0_usize;
         let mut negative = false;
         let mut exponent = 0_i32;
         for factor in factors {
@@ -503,19 +575,36 @@ impl ExactSignedSum {
                 return;
             };
             negative ^= sign;
-            exponent += MIN_SIGNIFICAND_EXPONENT + i32::from(biased);
+            let Some(next_exp) = exponent
+                .checked_add(MIN_SIGNIFICAND_EXPONENT)
+                .and_then(|exp| exp.checked_add(i32::from(biased)))
+            else {
+                self.invalid = true;
+                return;
+            };
+            exponent = next_exp;
             if words == 0 {
                 product[0] = significand;
                 words = 1;
                 continue;
             }
-            if significand == 1 << 52 {
-                exponent += 52;
+            if significand == 1_u64 << 52 {
+                let Some(next_exp) = exponent.checked_add(52) else {
+                    self.invalid = true;
+                    return;
+                };
+                exponent = next_exp;
                 continue;
             }
             let mut carry = 0_u128;
             for word in &mut product[..words] {
-                let value = u128::from(*word) * u128::from(significand) + carry;
+                let Some(value) = u128::from(*word)
+                    .checked_mul(u128::from(significand))
+                    .and_then(|prod| prod.checked_add(carry))
+                else {
+                    self.invalid = true;
+                    return;
+                };
                 let bytes = value.to_le_bytes();
                 // endian-exception: reconstructed-scalar
                 *word = u64::from_le_bytes([
@@ -529,30 +618,73 @@ impl ExactSignedSum {
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ]);
             if product[words] != 0 {
-                words += 1;
+                let Some(next_words) = words.checked_add(1) else {
+                    self.invalid = true;
+                    return;
+                };
+                words = next_words;
             }
         }
-        let Ok(shift) = usize::try_from(exponent - EXACT_PRODUCT_EXPONENT) else {
+        let Some(shift) = exponent
+            .checked_sub(EXACT_PRODUCT_EXPONENT)
+            .and_then(|diff| usize::try_from(diff).ok())
+        else {
             self.invalid = true;
             return;
         };
         let remainder = shift % 64;
         let mut limbs = [0_u64; 5];
+        let Ok(shift_left) = u32::try_from(remainder) else {
+            self.invalid = true;
+            return;
+        };
+        let Some(shift_right) = 64_u32.checked_sub(shift_left) else {
+            self.invalid = true;
+            return;
+        };
         for (index, word) in product[..words].iter().enumerate() {
-            limbs[index] |= word << remainder;
+            let Some(shifted) = word.checked_shl(shift_left) else {
+                self.invalid = true;
+                return;
+            };
+            limbs[index] |= shifted;
             if remainder != 0 {
-                limbs[index + 1] = word >> (64 - remainder);
+                let Some(next_idx) = index.checked_add(1) else {
+                    self.invalid = true;
+                    return;
+                };
+                let Some(hi) = word.checked_shr(shift_right) else {
+                    self.invalid = true;
+                    return;
+                };
+                limbs[next_idx] = hi;
             }
         }
-        let mut low = 0;
-        let mut high = words + usize::from(remainder != 0);
-        while high > low && limbs[high - 1] == 0 {
-            high -= 1;
+        let mut low = 0_usize;
+        let Some(mut high) = words.checked_add(usize::from(remainder != 0)) else {
+            self.invalid = true;
+            return;
+        };
+        while high > low {
+            let Some(prev) = high.checked_sub(1) else {
+                break;
+            };
+            if limbs[prev] != 0 {
+                break;
+            }
+            high = prev;
         }
         while low < high && limbs[low] == 0 {
-            low += 1;
+            let Some(next) = low.checked_add(1) else {
+                break;
+            };
+            low = next;
         }
-        self.add_limbs(negative, shift / 64 + low, &limbs[low..high]);
+        let Some(start_word) = (shift / 64).checked_add(low) else {
+            self.invalid = true;
+            return;
+        };
+        self.add_limbs(negative, start_word, &limbs[low..high]);
     }
 
     fn add_limbs(&mut self, negative: bool, index: usize, limbs: &[u64]) {
@@ -560,20 +692,34 @@ impl ExactSignedSum {
             return;
         }
         if matches!(self.storage, Accumulator::Empty) && limbs.len() <= SMALL_SUM_WORDS {
-            let max_base = EXACT_SUM_WORDS - SMALL_SUM_WORDS;
-            let base = (index.max(2) - 2).min(max_base);
-            if index >= base && index + limbs.len() <= base + SMALL_SUM_WORDS {
+            const SMALL_BASE_LIMIT: usize = EXACT_SUM_WORDS - SMALL_SUM_WORDS;
+            let Some(shifted) = index.max(2).checked_sub(2) else {
+                return;
+            };
+            let base = shifted.min(SMALL_BASE_LIMIT);
+            let Some(index_end) = index.checked_add(limbs.len()) else {
+                return;
+            };
+            let Some(base_end) = base.checked_add(SMALL_SUM_WORDS) else {
+                return;
+            };
+            if index >= base && index_end <= base_end {
                 let mut positive = [0_u64; SMALL_SUM_WORDS];
                 let mut neg = [0_u64; SMALL_SUM_WORDS];
-                let offset = index - base;
+                let Some(offset) = index.checked_sub(base) else {
+                    return;
+                };
+                let Some(offset_end) = offset.checked_add(limbs.len()) else {
+                    return;
+                };
                 let target = if negative { &mut neg } else { &mut positive };
-                target[offset..offset + limbs.len()].copy_from_slice(limbs);
+                target[offset..offset_end].copy_from_slice(limbs);
                 self.storage = Accumulator::Small {
                     base,
                     positive,
                     negative: neg,
                 };
-                self.window.include(index, index + limbs.len());
+                self.window.include(index, index_end);
                 return;
             }
         }
@@ -584,25 +730,42 @@ impl ExactSignedSum {
         } = &mut self.storage
         {
             let base = *base;
-            if index >= base && index + limbs.len() <= base + SMALL_SUM_WORDS {
+            let Some(index_end) = index.checked_add(limbs.len()) else {
+                return;
+            };
+            let Some(base_end) = base.checked_add(SMALL_SUM_WORDS) else {
+                return;
+            };
+            if index >= base && index_end <= base_end {
                 let target = if negative { neg } else { positive };
-                let offset = index - base;
+                let Some(offset) = index.checked_sub(base) else {
+                    return;
+                };
+                let Some(offset_end) = offset.checked_add(limbs.len()) else {
+                    return;
+                };
                 let mut carry = false;
-                for (slot, &limb) in target[offset..offset + limbs.len()].iter_mut().zip(limbs) {
+                for (slot, &limb) in target[offset..offset_end].iter_mut().zip(limbs) {
                     let (sum, first) = slot.overflowing_add(limb);
                     let (sum, second) = sum.overflowing_add(u64::from(carry));
                     *slot = sum;
                     carry = first || second;
                 }
-                let mut cursor = offset + limbs.len();
+                let mut cursor = offset_end;
                 while carry && cursor < SMALL_SUM_WORDS {
                     let (sum, next) = target[cursor].overflowing_add(1);
                     target[cursor] = sum;
                     carry = next;
-                    cursor += 1;
+                    let Some(next_cursor) = cursor.checked_add(1) else {
+                        break;
+                    };
+                    cursor = next_cursor;
                 }
                 if !carry {
-                    self.window.include(index, base + cursor);
+                    let Some(win_end) = base.checked_add(cursor) else {
+                        return;
+                    };
+                    self.window.include(index, win_end);
                     return;
                 }
                 self.promote_to_wide();
@@ -612,7 +775,7 @@ impl ExactSignedSum {
                     } else {
                         &mut wide.positive
                     };
-                    add_word_wide(target, &mut self.window, index, base + SMALL_SUM_WORDS, 1);
+                    add_word_wide(target, &mut self.window, index, base_end, 1);
                 }
                 return;
             }
@@ -653,14 +816,16 @@ impl ExactSignedSum {
         else {
             return Some(());
         };
-        let product = u128::from(significand) * u128::from(factor_significand);
-        let shift = value.exponent.0
-            + 2 * MIN_SIGNIFICAND_EXPONENT
-            + i32::from(exponent)
-            + i32::from(factor_exponent)
-            - EXACT_PRODUCT_EXPONENT;
+        let product = u128::from(significand).checked_mul(u128::from(factor_significand))?;
+        let shift = value
+            .exponent
+            .0
+            .checked_add(2 * MIN_SIGNIFICAND_EXPONENT)?
+            .checked_add(i32::from(exponent))?
+            .checked_add(i32::from(factor_exponent))?
+            .checked_sub(EXACT_PRODUCT_EXPONENT)?;
         let shift = usize::try_from(shift).ok()?;
-        if shift + 128 >= EXACT_SUM_WORDS * 64 {
+        if shift.checked_add(128)? >= EXACT_SUM_WORDS * 64 {
             return None;
         }
         self.add_shifted(negative ^ factor_negative, product, shift);
@@ -685,6 +850,8 @@ impl ExactSignedSum {
     /// Rounding through a 53-bit scaled mantissa first can discard a tail that
     /// breaks a tie at half of the smallest subnormal.
     pub(crate) fn finite_sum(&mut self) -> Option<FiniteReal> {
+        const SUBNORMAL_HIGH_BIT: usize = SUBNORMAL_UNIT_BIT + 52;
+        const SUBNORMAL_GUARD_BIT: usize = SUBNORMAL_UNIT_BIT - 1;
         if self.invalid {
             return None;
         }
@@ -694,23 +861,22 @@ impl ExactSignedSum {
         };
         let highest = highest_bit(magnitude, window)?;
         let highest_bit = usize::from(highest);
-        if highest_bit >= SUBNORMAL_UNIT_BIT + 52 {
+        if highest_bit >= SUBNORMAL_HIGH_BIT {
             return rounded_magnitude(negative, magnitude, window.low, highest)?
                 .finite()
                 .ok();
         }
         let mut units = 0_u64;
         if highest_bit >= SUBNORMAL_UNIT_BIT {
-            units = bit_field(
-                magnitude,
-                SUBNORMAL_UNIT_BIT,
-                highest_bit + 1 - SUBNORMAL_UNIT_BIT,
-            );
+            let count = highest_bit
+                .checked_add(1)?
+                .checked_sub(SUBNORMAL_UNIT_BIT)?;
+            units = bit_field(magnitude, SUBNORMAL_UNIT_BIT, count)?;
         }
-        let guard = bit_is_set(magnitude, SUBNORMAL_UNIT_BIT - 1);
-        let sticky = any_bit_below(magnitude, window.low, SUBNORMAL_UNIT_BIT - 1);
+        let guard = bit_is_set(magnitude, SUBNORMAL_GUARD_BIT)?;
+        let sticky = any_bit_below(magnitude, window.low, SUBNORMAL_GUARD_BIT)?;
         if guard && (sticky || units & 1 != 0) {
-            units += 1;
+            units = units.checked_add(1)?;
         }
         if units == 0 {
             return Some(FiniteReal::ZERO);
@@ -732,7 +898,7 @@ impl ExactSignedSum {
             } => (*base, positive, negative),
             Accumulator::Wide(wide) => (0, &mut wide.positive, &mut wide.negative),
         };
-        let range = (words.start - base)..(words.end - base);
+        let range = (words.start.checked_sub(base)?)..(words.end.checked_sub(base)?);
         let is_negative = positive[range.clone()]
             .iter()
             .zip(&negative[range.clone()])
@@ -764,30 +930,46 @@ impl ExactSignedSum {
     }
 }
 
-fn bit_is_set(words: Words<'_>, bit: usize) -> bool {
-    words.get(bit / 64) & (1_u64 << (bit % 64)) != 0
+fn bit_is_set(words: Words<'_>, bit: usize) -> Option<bool> {
+    let shift = u32::try_from(bit % 64).ok()?;
+    let mask = 1_u64.checked_shl(shift)?;
+    Some(words.get(bit / 64) & mask != 0)
 }
 
-fn bit_field(words: Words<'_>, low: usize, count: usize) -> u64 {
+fn bit_field(words: Words<'_>, low: usize, count: usize) -> Option<u64> {
     let (word, offset) = (low / 64, low % 64);
-    let mut field = words.get(word) >> offset;
-    if offset != 0 && word + 1 < EXACT_SUM_WORDS {
-        field |= words.get(word + 1) << (64 - offset);
+    let offset_u32 = u32::try_from(offset).ok()?;
+    let mut field = words.get(word).checked_shr(offset_u32)?;
+    if offset != 0 {
+        let next_word = word.checked_add(1)?;
+        if next_word < EXACT_SUM_WORDS {
+            let high_shift = 64_u32.checked_sub(offset_u32)?;
+            field |= words.get(next_word).checked_shl(high_shift)?;
+        }
     }
     if count < 64 {
-        field & ((1_u64 << count) - 1)
+        let count_u32 = u32::try_from(count).ok()?;
+        let mask = 1_u64.checked_shl(count_u32)?.checked_sub(1)?;
+        Some(field & mask)
     } else {
-        field
+        Some(field)
     }
 }
 
-fn any_bit_below(words: Words<'_>, low: usize, bit: usize) -> bool {
+fn any_bit_below(words: Words<'_>, low: usize, bit: usize) -> Option<bool> {
     let (word, offset) = (bit / 64, bit % 64);
     let scan_low = low.min(word);
-    let start = (scan_low.max(words.base) - words.base).min(words.slice.len());
-    let end = (word.max(words.base) - words.base).min(words.slice.len());
-    words.slice[start..end].iter().any(|value| *value != 0)
-        || words.get(word) & ((1_u64 << offset) - 1) != 0
+    let start = scan_low
+        .max(words.base)
+        .checked_sub(words.base)?
+        .min(words.slice.len());
+    let end = word
+        .max(words.base)
+        .checked_sub(words.base)?
+        .min(words.slice.len());
+    let offset_u32 = u32::try_from(offset).ok()?;
+    let mask = 1_u64.checked_shl(offset_u32)?.checked_sub(1)?;
+    Some(words.slice[start..end].iter().any(|value| *value != 0) || words.get(word) & mask != 0)
 }
 
 fn rounded_magnitude(
@@ -796,35 +978,41 @@ fn rounded_magnitude(
     low: usize,
     highest_bit: u16,
 ) -> Option<ScaledValue> {
-    let keep = (highest_bit + 1).min(53);
-    let mut significand = bit_field(
-        magnitude,
-        usize::from(highest_bit + 1 - keep),
-        usize::from(keep),
-    );
+    let keep = highest_bit.checked_add(1)?.min(53);
+    let low_bit = usize::from(highest_bit.checked_add(1)?.checked_sub(keep)?);
+    let mut significand = bit_field(magnitude, low_bit, usize::from(keep))?;
     if keep == 53 {
         let guard_bit = highest_bit
             .checked_sub(keep)
-            .is_some_and(|bit| bit_is_set(magnitude, usize::from(bit)));
+            .and_then(|bit| bit_is_set(magnitude, usize::from(bit)))
+            .unwrap_or(false);
         let sticky = highest_bit
             .checked_sub(keep)
-            .is_some_and(|bit| any_bit_below(magnitude, low, usize::from(bit)));
+            .and_then(|bit| any_bit_below(magnitude, low, usize::from(bit)))
+            .unwrap_or(false);
         if guard_bit && (sticky || significand & 1 != 0) {
-            significand += 1;
+            significand = significand.checked_add(1)?;
             if significand == 1_u64 << 53 {
+                let exponent = EXACT_PRODUCT_EXPONENT
+                    .checked_add(i32::from(highest_bit))?
+                    .checked_add(2)?;
                 return Some(ScaledValue {
                     sign: if negative { -1.0 } else { 1.0 },
                     mantissa: 0.5,
-                    exponent: ScaledExponent(EXACT_PRODUCT_EXPONENT + i32::from(highest_bit) + 2),
+                    exponent: ScaledExponent(exponent),
                 });
             }
         }
     }
+    let neg_keep = i32::from(keep).checked_neg()?;
+    let exponent = EXACT_PRODUCT_EXPONENT
+        .checked_add(i32::from(highest_bit))?
+        .checked_add(1)?;
     Some(ScaledValue {
         sign: if negative { -1.0 } else { 1.0 },
         mantissa: cadmpeg_core::convert::f64_from_u64(significand)?
-            * crate::math::normal_power_of_two(-i32::from(keep))?,
-        exponent: ScaledExponent(EXACT_PRODUCT_EXPONENT + i32::from(highest_bit) + 1),
+            * crate::math::normal_power_of_two(neg_keep)?,
+        exponent: ScaledExponent(exponent),
     })
 }
 
@@ -859,7 +1047,7 @@ fn extended_ratio_products<const N: usize>(
         return Some([FiniteReal::ZERO; N]);
     };
     let ratio = value.sign * denominator.sign * (value.mantissa / denominator.mantissa);
-    let exponent = value.exponent.difference(denominator.exponent);
+    let exponent = value.exponent.difference(denominator.exponent)?;
     let mut products = [FiniteReal::ZERO; N];
     for (product, factor) in products.iter_mut().zip(factors) {
         let Some(factor) = scaled_finite(factor.get()) else {
@@ -867,7 +1055,7 @@ fn extended_ratio_products<const N: usize>(
         };
         *product = crate::scalar::scale_power_of_two(
             ratio * factor.sign * factor.mantissa,
-            exponent + factor.exponent.0,
+            exponent.checked_add(factor.exponent.0)?,
         )?;
     }
     Some(products)
@@ -956,12 +1144,12 @@ fn expansion(values: &[f64], terms: &mut [f64; SEPARABLE_VALUES]) -> Option<usiz
             carried = sum;
             if error != 0.0 {
                 terms[kept] = error;
-                kept += 1;
+                kept = kept.checked_add(1)?;
             }
         }
         if carried != 0.0 {
             terms[kept] = carried;
-            kept += 1;
+            kept = kept.checked_add(1)?;
         }
         len = kept;
     }
@@ -1039,7 +1227,10 @@ pub(crate) fn exact_small_dot<const N: usize>(
             q = s;
             if e != 0.0 {
                 exp[write] = e;
-                write += 1;
+                let Some(next) = write.checked_add(1) else {
+                    return false;
+                };
+                write = next;
             }
         }
         if q != 0.0 {
@@ -1047,7 +1238,10 @@ pub(crate) fn exact_small_dot<const N: usize>(
                 return false;
             }
             exp[write] = q;
-            write += 1;
+            let Some(next) = write.checked_add(1) else {
+                return false;
+            };
+            write = next;
         }
         len = write;
         true
@@ -1074,7 +1268,8 @@ pub(crate) fn exact_small_dot<const N: usize>(
     if len == 0 {
         return Some(FiniteReal::ZERO);
     }
-    let hi = exp[len - 1];
+    let last = len.checked_sub(1)?;
+    let hi = exp[last];
     if !hi.is_normal() {
         return None;
     }
@@ -1082,7 +1277,7 @@ pub(crate) fn exact_small_dot<const N: usize>(
         return FiniteReal::new(hi);
     }
     let mut tail_abs = 0.0_f64;
-    for &term in &exp[..len - 1] {
+    for &term in &exp[..last] {
         tail_abs += term.abs();
     }
     // Strictly below a quarter ULP of `hi`, so rounding cannot cross a midpoint.

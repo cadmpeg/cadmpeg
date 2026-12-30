@@ -6,6 +6,8 @@
 //! coordinates of the definition that owns the body (CADIR §8), so it stays as
 //! it is.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

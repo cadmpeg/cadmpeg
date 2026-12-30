@@ -2,6 +2,8 @@
 //! The records of design parameters and spreadsheets (§5.12): names, owners,
 //! kinds, units, cached values, and the sheets that own cell parameters.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -50,23 +52,29 @@ pub(super) fn check_parameter_records(
                     ),
                 );
             }
-            *positions
+            let count = positions
                 .entry((
                     parameter.scope.as_str(),
                     parameter.owner.as_ref().map(owner_key),
                     position,
                 ))
-                .or_default() += 1;
+                .or_default();
+            if let Some(next) = count.checked_add(1_usize) {
+                *count = next;
+            }
         }
         match &parameter.name {
             Some(name) => {
-                *names
+                let count = names
                     .entry((
                         parameter.scope.as_str(),
                         parameter.owner.as_ref().map(owner_key),
                         name.as_str(),
                     ))
-                    .or_default() += 1;
+                    .or_default();
+                if let Some(next) = count.checked_add(1_usize) {
+                    *count = next;
+                }
             }
             None if !cells.contains(id) => unnamed.push(id),
             None => {}

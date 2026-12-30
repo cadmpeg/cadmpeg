@@ -7,6 +7,8 @@
 //! recognised by the name serde gives it, so a field added to a process type
 //! is walked without a change here.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::fmt;
 

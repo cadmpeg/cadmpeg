@@ -5,6 +5,8 @@
 //! the region becomes one ring that repeats the bridge ends. Ears are then
 //! clipped until three vertices remain.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::Point3;
 
 use crate::plane::{cross, cross2, signed_area, sub, Uv};
@@ -45,11 +47,30 @@ fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     along > 0.0 && along < length
 }
 
+fn next_idx(at: usize, len: usize) -> usize {
+    if let Some(next) = at.checked_add(1) {
+        if next < len {
+            next
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+fn prev_idx(at: usize, len: usize) -> usize {
+    match (at.checked_sub(1), len.checked_sub(1)) {
+        (Some(prev), _) | (None, Some(prev)) => prev,
+        (None, None) => 0,
+    }
+}
+
 fn visible(points: &[Uv], from: usize, to: usize, rings: &[&[usize]]) -> bool {
     let (a, b) = (points[from], points[to]);
     for ring in rings {
         for at in 0..ring.len() {
-            let (c, d) = (ring[at], ring[(at + 1) % ring.len()]);
+            let (c, d) = (ring[at], ring[next_idx(at, ring.len())]);
             if on_segment(a, b, points[c]) {
                 return false;
             }
@@ -117,7 +138,11 @@ fn bridge(
             };
             gap(a).total_cmp(&gap(b)).then(a.cmp(b))
         });
-        let mut rings = Vec::with_capacity(1 + holes.len() - at);
+        let cap = holes[at..]
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Refusal::new("too many rings"))?;
+        let mut rings = Vec::with_capacity(cap);
         rings.push(outer.as_slice());
         rings.extend(holes[at..].iter().map(|(ring, _)| ring.as_slice()));
         let target = candidates
@@ -129,8 +154,8 @@ fn bridge(
             .find(|position| {
                 let count = outer.len();
                 let at = points[outer[*position]];
-                let next = points[outer[(position + 1) % count]];
-                let previous = points[outer[(position + count - 1) % count]];
+                let next = points[outer[next_idx(*position, count)]];
+                let previous = points[outer[prev_idx(*position, count)]];
                 in_wedge(at, next, previous, points[from])
             })
             .unwrap_or(target);
@@ -158,13 +183,16 @@ fn inside(points: &[Uv], a: usize, b: usize, c: usize, p: usize) -> bool {
 fn simple(points: &[Uv], ring: &[usize]) -> bool {
     let mut segments: Vec<_> = (0..ring.len())
         .map(|i| {
-            let (a, b) = (points[ring[i]], points[ring[(i + 1) % ring.len()]]);
+            let (a, b) = (points[ring[i]], points[ring[next_idx(i, ring.len())]]);
             (a[0].min(b[0]), a[0].max(b[0]), a, b)
         })
         .collect();
     segments.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     for (i, &(_, high, a, b)) in segments.iter().enumerate() {
-        for &(low, _, c, d) in &segments[i + 1..] {
+        let Some(rest) = i.checked_add(1).and_then(|start| segments.get(start..)) else {
+            continue;
+        };
+        for &(low, _, c, d) in rest {
             if low > high {
                 break;
             }
@@ -196,7 +224,11 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
         .collect();
     let mut ring = bridge(points, outer, holes)?;
     ring.dedup_by(|a, b| points[*a] == points[*b]);
-    while ring.len() > 3 && points[ring[0]] == points[ring[ring.len() - 1]] {
+    while ring.len() > 3
+        && ring
+            .last()
+            .is_some_and(|&last| points[ring[0]] == points[last])
+    {
         ring.pop();
     }
     let mut triangles = clip(points, &ring);
@@ -220,7 +252,7 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
     let (Some(first), Some(last)) = (ring.first(), ring.len().checked_sub(1)) else {
         return true;
     };
-    let fan = (1..last).map(|at| [0, at, at + 1]);
+    let fan = (1..last).filter_map(|at| Some([0, at, at.checked_add(1)?]));
     let mut normal = [0.0; 3];
     for [_, b, c] in fan.clone() {
         let turn = cross(sub(ring[b], *first), sub(ring[c], *first));
@@ -237,7 +269,11 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
     });
     let flat = |point: &Point3| -> Uv {
         let at = [point.x, point.y, point.z];
-        let uv = [at[(axis + 1) % 3], at[(axis + 2) % 3]];
+        let uv = match axis {
+            0 => [at[1], at[2]],
+            1 => [at[2], at[0]],
+            _ => [at[0], at[1]],
+        };
         if normal[axis] < 0.0 {
             [uv[1], uv[0]]
         } else {
@@ -254,7 +290,7 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
     let points: Vec<Uv> = ring.iter().map(flat).collect();
     let count = points.len();
     let kept: Vec<usize> = (0..count)
-        .filter(|at| points[*at] != points[(at + count - 1) % count])
+        .filter(|at| points[*at] != points[prev_idx(*at, count)])
         .collect();
     let mut triangles = clip(&points, &kept);
     let reversed: f64 = triangles
@@ -262,12 +298,12 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
         .map(|[a, b, c]| cross2(points[*a], points[*b], points[*c]).min(0.0))
         .sum();
     for (at, start) in kept.iter().enumerate() {
-        let end = kept[(at + 1) % kept.len()];
+        let end = kept[next_idx(at, kept.len())];
         let mut previous = *start;
-        let mut copy = (start + 1) % count;
+        let mut copy = next_idx(*start, count);
         while copy != end {
             triangles.push([previous, copy, end]);
-            (previous, copy) = (copy, (copy + 1) % count);
+            (previous, copy) = (copy, next_idx(copy, count));
         }
     }
     out.extend(triangles);
@@ -276,12 +312,12 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
 
 fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     let size = ring.len();
-    if size < 3 {
+    let Some(tri_cap) = size.checked_sub(2) else {
         return Vec::new();
-    }
+    };
     let simple = simple(points, ring);
-    let mut prev: Vec<_> = (0..size).map(|i| (i + size - 1) % size).collect();
-    let mut next: Vec<_> = (0..size).map(|i| (i + 1) % size).collect();
+    let mut prev: Vec<_> = (0..size).map(|i| prev_idx(i, size)).collect();
+    let mut next: Vec<_> = (0..size).map(|i| next_idx(i, size)).collect();
     let mut reflex = Vec::new();
     let mut slot = vec![None; ring.len()];
     let turn =
@@ -304,7 +340,7 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     for i in 0..size {
         update(i, prev[i], next[i], &mut reflex);
     }
-    let mut triangles = Vec::with_capacity(size - 2);
+    let mut triangles = Vec::with_capacity(tri_cap);
     let mut head = 0;
     let mut blocked = vec![None; ring.len()];
     for count in (4..=size).rev() {

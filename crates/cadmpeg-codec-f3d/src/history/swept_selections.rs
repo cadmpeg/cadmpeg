@@ -154,8 +154,17 @@ pub(crate) fn read<'a>(
     let groups = ScopeGroups::of(sources.groups);
     let operands = (&Operands::of(sources.bodies), &faces);
     for scope in sources.scopes {
-        for (group, state_id, slots) in limits(scope, groups.of_scope(scope), targets, operands) {
+        for (group, state_id, slots, body) in
+            limits(scope, groups.of_scope(scope), targets, operands)
+        {
             selected.faces(sources.groups, &faces, &group, state_id, &slots, false);
+            // A limit takes one face or one body. Several faces of a body are
+            // that body, not a set that the group selects beside its members.
+            if body && slots.len() > 1 {
+                if let Some(selection) = selected.groups.get_mut(&group) {
+                    selection.member_slots.clear();
+                }
+            }
         }
     }
     selected
@@ -233,7 +242,7 @@ fn limits(
         &Operands<'_, DesignBodyRecipeOperand>,
         &Operands<'_, DesignFaceOperand>,
     ),
-) -> Vec<(String, i64, Vec<i64>)> {
+) -> Vec<(String, i64, Vec<i64>, bool)> {
     let groups = groups.iter().copied();
     let ends = match scope.payload() {
         DesignScopePayload::Revolve(Some(stored)) => {
@@ -255,14 +264,15 @@ fn limits(
     };
     let target = targets.get(scope.id.as_str());
     let limit = |group: &DesignConstructionOperandGroup| {
+        let body = group.extrude_face_role().is_none();
         let (state_id, slots) = match target {
-            _ if group.extrude_face_role().is_none() => body_recipe_faces(scope, group, bodies),
+            _ if body => body_recipe_faces(scope, group, bodies),
             Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
             _ => group_faces(scope, group, faces),
         }?;
-        Some((group.id.clone(), state_id, slots))
+        Some((group.id.clone(), state_id, slots, body))
     };
     ends.into_iter().filter_map(limit).collect()
 }

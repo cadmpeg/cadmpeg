@@ -3,6 +3,8 @@
 //! of one sketch whose solve is current, and the picked sketch curves that
 //! are no line segments.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, EntityDefinition, EntityForm, PlanarCurve, SketchEntity, SketchSpace,
@@ -183,8 +185,11 @@ pub(super) fn shape<'a, O: MemberOrder>(
             Some(Ends::Closed) | None => return Ok(None),
             Some(Ends::Two(start, end)) => {
                 let first = points.len();
+                let Some(second) = first.checked_add(1) else {
+                    return Ok(None);
+                };
                 points.extend([start, end]);
-                curves.push([first, first + 1]);
+                curves.push([first, second]);
             }
         }
     }

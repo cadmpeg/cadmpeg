@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The STEP writer with the measured roles of the shells of solid regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_codec_step::{RegionShells, ShellRoles, StepCodec, StepWriteOptions};
@@ -866,6 +868,7 @@ fn roles(
             }
         }
         containers.sort_by(|(a, _), (b, _)| a.box_volume().total_cmp(&b.box_volume()));
+        let container_count = containers.len();
         match containers.as_mut_slice() {
             [] => {
                 return Err(format!(
@@ -880,8 +883,7 @@ fn roles(
             [(_, solid), others @ ..] => {
                 if !others.is_empty() {
                     assumed.push(format!(
-                        "cavity shell {id} is enclosed by {} shells of positive volume (or containment could not exclude them) and was given to the smallest",
-                        others.len() + 1
+                        "cavity shell {id} is enclosed by {container_count} shells of positive volume (or containment could not exclude them) and was given to the smallest",
                     ));
                 }
                 solid.push(id.clone());

@@ -14,6 +14,8 @@
 //! dimensionless reals). Names and picks hold no dimension, and a dimension's
 //! value is not entered.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};

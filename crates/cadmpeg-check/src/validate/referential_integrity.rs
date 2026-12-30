@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registry-driven validation of every typed entity reference.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{record_finding, OwnerFindings};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::identities::IdentitySet;
@@ -379,9 +381,14 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         findings.push(finding);
     }
     if committed < chunks.len() {
+        let Some(start) = committed.checked_mul(chunk_size) else {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "referential integrity chunk offset overflow",
+            ));
+        };
         return check_entity_slice(
             ctx,
-            &entities[committed * chunk_size..],
+            &entities[start.min(entities.len())..],
             targets,
             owned,
             findings,
