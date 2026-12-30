@@ -55,7 +55,7 @@ The PVS member is binary when it begins with the six ASCII bytes `PV-PVS`. The b
 
 | Offset | Width | Field | Meaning |
 | -----: | ----: | ----- | ------- |
-| 0 | 10 | `signature` | ASCII `PV-PVS` followed by four ASCII decimal digits: `0301`, `0302`, `0303`, `0304`, or `0305`. |
+| 0 | 10 | `signature` | ASCII `PV-PVS` followed by four ASCII decimal digits: `0301`, `0302`, `0303`, `0304`, or `0305`. A member with another four-digit value, in this field or in the XML `version` attribute, is read with the `0305` grammar and is unverified. |
 | 10 | 4 | `first_stream_offset` | `u32`. File offset of the first stream payload. |
 | 14 | 4 | `stream_count` | `u32`. Number of stream directory entries. |
 
@@ -234,6 +234,8 @@ A PVS file that begins with `<PV_FILE` is an XML document with root element `PV_
 | `section_properties` | Property stream (§3.13) with the empty name. |
 | `section_properties/property_component_ref@index_offset` | Property set (§3.13); `index_offset` is `step`. |
 | `property@name`, `@value` | Property (§3.13). |
+
+A `component` with an `illustration3d_source` child is an illustration root.
 
 The complete XML grammar is an open item.
 

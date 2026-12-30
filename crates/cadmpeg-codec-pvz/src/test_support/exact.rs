@@ -256,15 +256,14 @@ impl Stream {
         let mut cursor = cadmpeg_core::decode::View::over_retained(&self.bytes);
         let mut seen = 0_usize;
         let mut found = None;
-        while !cursor.is_empty() {
+        loop {
             let at = cursor.position();
-            let tag = cursor.req_u32_le().expect("record tag");
-            let length = usize::try_from(cursor.req_u32_le().expect("record length"))
-                .expect("record length fits an index");
-            let body = cursor.req_take_child(length).expect("record payload");
-            if tag == wanted {
+            let Some(record) = crate::tlv::next(&mut cursor).expect("record") else {
+                break;
+            };
+            if record.tag == wanted {
                 if seen == index {
-                    found = Some((at, body.start(), body.end()));
+                    found = Some((at, record.payload.start(), record.payload.end()));
                     break;
                 }
                 seen = seen.checked_add(1).expect("record count");

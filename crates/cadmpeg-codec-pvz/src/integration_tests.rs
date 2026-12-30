@@ -760,7 +760,7 @@ fn an_xml_component_with_an_illustration_source_is_a_group() {
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.name.as_deref() == Some("TOP.ASM"))
+        .find(|definition| definition.name() == Some("TOP.ASM"))
         .unwrap();
     assert!(matches!(
         root.kind,

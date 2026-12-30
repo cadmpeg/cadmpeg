@@ -1126,8 +1126,8 @@ dialect = "pvz:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = """
-no known structure-member signature or XML version; the member is read on the
-residual path with the grammar its leading bytes select and charges
+no known structure-member signature or XML version; the member is read with
+the grammar its leading bytes select and charges
 pvz/source.dialect-unverified"""
 
 # --------------------------------------------------------------------------
