@@ -181,7 +181,9 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
             read_sequence_at::<5>(stream, &mut at)
                 .is_some_and(|references| references.iter().all(|reference| *reference > 1))
         }
-        tag if ATTRIBUTE_RECORDS.contains(&tag) => attribute_record_end(stream, end).is_some(),
+        tag if ATTRIBUTE_RECORDS.contains(&tag) || tag == TAG_VALUES => {
+            attribute_record_end(stream, end).is_some()
+        }
         _ => false,
     }
 }
@@ -195,6 +197,8 @@ const CHART: u8 = node_type::CHART.to_be_bytes()[1];
 const TERM: u8 = node_type::LIMIT.to_be_bytes()[1];
 
 const RING_LINK: u8 = node_type::GEOMETRIC_OWNER.to_be_bytes()[1];
+
+const TAG_VALUES: u8 = node_type::TAG_VALUES.to_be_bytes()[1];
 
 pub(crate) const ATTRIBUTE_RECORDS: std::ops::RangeInclusive<u8> = 0x4f..=0x54;
 

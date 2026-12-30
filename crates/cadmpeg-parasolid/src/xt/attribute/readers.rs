@@ -23,6 +23,7 @@ use crate::xmt::{NonNullXmt, XmtTarget};
 
 use super::attribute_action::AttributeAction;
 use super::attribute_nodes;
+use super::counted_values::reference_lane_end;
 use super::entity_references::EntityReferences;
 use super::name_references::NameReferences;
 use super::value_records;
@@ -740,6 +741,10 @@ fn definition_prefix_at(
     prefix().map(Ok).or(known.then_some(Err(xmt)))
 }
 
+/// The largest tag count that a byte scan follows to the end of its record.
+// resource-cap: MAX_SCANNED_TAG_VALUES = 2
+const MAX_SCANNED_TAG_VALUES: usize = 8_192;
+
 /// The first byte after a complete attribute-family record starting at `offset`.
 ///
 /// A type-80 definition counts only its leading fields, because its field list
@@ -756,7 +761,7 @@ pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize>
         0x4f | 0x54 => 1,
         0x52 => 4,
         0x53 => 8,
-        0x50 => 0,
+        0x50 | 0x58 => 0,
         _ => return None,
     };
     (bytes.get(offset) == Some(&0)).then_some(())?;
@@ -767,6 +772,10 @@ pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize>
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at = at.checked_add(4)?;
     NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
+    if u16::from(tag) == node_type::TAG_VALUES {
+        (count <= MAX_SCANNED_TAG_VALUES).then_some(())?;
+        return reference_lane_end(bytes, at, count);
+    }
     let end = at.checked_add(count.checked_mul(width)?)?;
     bytes.get(at..end).map(|_| end)
 }

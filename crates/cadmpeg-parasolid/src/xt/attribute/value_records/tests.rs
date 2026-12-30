@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::encoded_xmt;
+use crate::test_support::transmit::counted_node;
+
 #[test]
 fn unowned_value_candidates_cannot_hide_referenced_values() {
     crate::test_support::with_decode_context(|_ctx| {
@@ -114,7 +117,7 @@ fn parasolid_entity_value_records_dispatches_all_value_families() {
         let mut tags = vec![0x00, 0x58];
         tags.extend_from_slice(&1u32.to_be_bytes());
         tags.extend_from_slice(&16u16.to_be_bytes());
-        tags.extend_from_slice(&17u32.to_be_bytes());
+        tags.extend_from_slice(&17u16.to_be_bytes());
         bytes.extend(tags);
         bytes.extend(vector_record(0x59, 17, &vectors));
 
@@ -175,6 +178,46 @@ fn parasolid_value_scan_does_not_admit_nested_counted_candidates() {
     assert_eq!(u32::from(records.integers[0].xmt), 10);
     assert_eq!(records.integers[0].value.as_slice().len(), 4);
     assert!(records.doubles.is_empty());
+}
+
+fn tag_record(xmt: u32, count: u32, values: &[u32]) -> Vec<u8> {
+    let payload: Vec<u8> = values.iter().copied().flat_map(encoded_xmt).collect();
+    counted_node(0x58, count, xmt, &payload)
+}
+
+#[test]
+fn a_tag_record_ends_after_its_last_reference() {
+    for values in [&[7, 9][..], &[40_000][..], &[7, 40_000, 1][..]] {
+        let count = u32::try_from(values.len()).unwrap();
+        let mut bytes = tag_record(16, count, values);
+        let end = bytes.len();
+        bytes.extend(counted_node(0x52, 1, 17, &681_u32.to_be_bytes()));
+
+        let records = super::entity_value_records(&bytes).unwrap();
+        assert_eq!(records.tags.len(), 1);
+        assert_eq!(records.tags[0].byte_len, end);
+        assert_eq!(records.tags[0].value.as_slice(), values);
+        assert_eq!(records.integers.len(), 1);
+        assert_eq!(records.integers[0].offset, end);
+
+        let candidates = super::value_record_candidates(&bytes, &[16, 17].into());
+        assert_eq!(candidates.get(&16).unwrap(), &[0]);
+        assert_eq!(candidates.get(&17).unwrap(), &[end]);
+    }
+}
+
+#[test]
+fn a_tag_record_with_a_missing_reference_does_not_frame() {
+    for bytes in [
+        tag_record(16, 3, &[7, 9]),
+        tag_record(16, u32::MAX, &[7, 9]),
+        tag_record(16, 2, &[7, 0]),
+    ] {
+        assert!(super::value_record_frame_at(&bytes, 0).is_none());
+    }
+    let mut cut = tag_record(16, 2, &[7, 40_000]);
+    cut.pop();
+    assert!(super::value_record_frame_at(&cut, 0).is_none());
 }
 
 #[test]
