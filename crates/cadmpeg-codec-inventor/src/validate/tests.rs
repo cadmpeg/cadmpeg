@@ -1012,7 +1012,10 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
     ir.native.own_mut(token).set_arena(
         &ctx,
         "am_dc_constraints",
-        &[cadmpeg_core::json!({"invalid": true})],
+        &[cadmpeg_core::json!({
+            "id": "inventor:amdc:constraint#bad",
+            "invalid": true
+        })],
     )?;
     let findings = super::validate_native(&ctx, token, &ir)?;
     assert!(
