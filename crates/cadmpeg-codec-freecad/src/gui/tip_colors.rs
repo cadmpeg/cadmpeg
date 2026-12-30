@@ -253,14 +253,15 @@ fn providers_by_object(graph: &Graph) -> HashMap<&str, Provider<'_>> {
 }
 
 fn application_properties(properties: &[PropertyRecord]) -> HashMap<(&str, &str), &PropertyRecord> {
-    crate::native::properties_by_owner(properties)
-        .into_iter()
-        .flat_map(|(owner, owned)| {
-            ["Tip", "Shape"].into_iter().filter_map(move |name| {
-                Some(((owner, name), crate::native::property(&owned, name)?))
-            })
-        })
-        .collect()
+    let mut found = HashMap::new();
+    for property in properties {
+        if matches!(property.name.as_str(), "Tip" | "Shape") {
+            found
+                .entry((property.owner.as_str(), property.name.as_str()))
+                .or_insert(property);
+        }
+    }
+    found
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

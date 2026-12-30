@@ -178,7 +178,10 @@ pub(crate) fn parse(
             if !framed {
                 return Ok(None);
             }
-            let new_layout = node.attribute("new").is_some_and(|value| value != "0");
+            let new_layout = node
+                .attribute("new")
+                .and_then(crate::native::parse_int_flag)
+                == Some(true);
             let data_node = if new_layout {
                 string_hasher_successor(node)?
             } else {
@@ -567,7 +570,14 @@ fn validate_string_hasher_node(
             "StringHasher is not owned by a direct Part carrier".into(),
         ));
     }
-    let new_layout = node.attribute("new").is_some_and(|value| value != "0");
+    let new_layout = match node.attribute("new") {
+        None => false,
+        Some(value) => crate::native::parse_int_flag(value).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "StringHasher new attribute {value:?} is not an integer flag"
+            ))
+        })?,
+    };
     if new_layout {
         let expected_successor = marker_index.and_then(|index| index.checked_add(1));
         if successor_count != 1 || successor_index != expected_successor {

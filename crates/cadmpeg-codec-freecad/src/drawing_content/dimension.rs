@@ -255,13 +255,13 @@ fn measure_views(
         }
         let rotation = property(properties, object, "Rotation")
             .and_then(|property| attribute(property, "Float"))
-            .and_then(|text| text.parse::<f64>().ok());
+            .and_then(crate::native::parse_finite);
         views.insert(
             object.to_owned(),
             MeasureView {
                 direction,
                 x_direction,
-                rotation: rotation.filter(|rotation| rotation.is_finite()),
+                rotation,
             },
         );
     }

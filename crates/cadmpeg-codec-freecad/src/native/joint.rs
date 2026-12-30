@@ -49,17 +49,6 @@ impl ParameterKind {
             _ => return None,
         })
     }
-
-    /// The element of the value of a property of type `type_name`, where such
-    /// a property carries this kind.
-    pub(crate) fn tag(self, type_name: &str) -> Option<&'static str> {
-        match (self, type_name) {
-            (Self::Angle, "App::PropertyAngle" | "App::PropertyFloat")
-            | (Self::Length, "App::PropertyLength" | "App::PropertyFloat") => Some("Float"),
-            (Self::Boolean, "App::PropertyBool") => Some("Bool"),
-            _ => None,
-        }
-    }
 }
 
 impl JointParameter {
@@ -74,7 +63,7 @@ impl JointParameter {
                 Ok(Self::Scalar { raw, value })
             }
             Some(ParameterKind::Boolean) => {
-                let value = super::parse_bool(&raw).ok_or_else(|| {
+                let value = super::property_bool_word(&raw).ok_or_else(|| {
                     format!("joint parameter {name} has an invalid boolean {raw:?}")
                 })?;
                 Ok(Self::Boolean { raw, value })

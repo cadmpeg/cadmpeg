@@ -541,13 +541,7 @@ fn mint(
     held.iter()
         .copied()
         .filter(|property| {
-            crate::native::joint::ParameterKind::of(&property.name).is_some_and(|kind| {
-                matches!(
-                    kind,
-                    crate::native::joint::ParameterKind::Length
-                        | crate::native::joint::ParameterKind::Angle
-                )
-            }) && matches!(
+            matches!(
                 property.type_name.as_str(),
                 "App::PropertyLength" | "App::PropertyAngle"
             )

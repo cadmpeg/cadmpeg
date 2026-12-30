@@ -209,15 +209,42 @@ const GENERIC: &[Field] = &[field(
     },
 )];
 
-/// The `BaseGeom` and branch-specific fields that follow `GeometryType`.
-pub(crate) fn geometry_fields(kind: i64) -> Option<(&'static [Field], &'static [Field])> {
-    let shape = match kind {
-        1 => CIRCLE,
-        2 => ARC_OF_CIRCLE,
-        7 => GENERIC,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GeometryShape {
+    Circle,
+    ArcOfCircle,
+    Generic,
+}
+
+/// The shape kind, `BaseGeom` fields, and branch-specific fields that follow `GeometryType`.
+pub(crate) fn geometry_kind(
+    kind: i64,
+) -> Option<(GeometryShape, &'static [Field], &'static [Field])> {
+    let (shape, fields) = match kind {
+        1 => (GeometryShape::Circle, CIRCLE),
+        2 => (GeometryShape::ArcOfCircle, ARC_OF_CIRCLE),
+        7 => (GeometryShape::Generic, GENERIC),
         _ => return None,
     };
-    Some((BASE_GEOMETRY, shape))
+    Some((shape, BASE_GEOMETRY, fields))
+}
+
+pub(crate) fn field_scalar(node: Node<'_, '_>, name: &str) -> Option<f64> {
+    parse_finite(child(node, name)?.attribute("value")?)
+}
+
+pub(crate) fn field_i64(node: Node<'_, '_>, name: &str) -> Option<i64> {
+    parse_i64(child(node, name)?)
+}
+
+pub(crate) fn vector_coords(node: Node<'_, '_>) -> Option<[f64; 3]> {
+    let [x, y, z] = ["X", "Y", "Z"].map(|name| parse_finite(node.attribute(name)?));
+    Some([x?, y?, z?])
+}
+
+pub(crate) fn point_2d(node: Node<'_, '_>) -> Option<[f64; 2]> {
+    let [x, y, z] = vector_coords(node)?;
+    (z == 0.0).then_some([x, y])
 }
 
 pub(crate) fn parse_i64(node: Node<'_, '_>) -> Option<i64> {
@@ -289,13 +316,13 @@ fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
 }
 
 fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
-    let texts = ["X", "Y", "Z"].map(|name| node.attribute(name).unwrap_or_default());
-    let [x, y, z] = texts.map(parse_finite);
-    x.zip(y)
-        .zip(z)
-        .and_then(|((x, y), z)| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))
+    vector_coords(node)
+        .and_then(|[x, y, z]| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))
         .map(NativeOption::Vector)
-        .or_else(|| Some(NativeOption::text(texts.join(" "))))
+        .or_else(|| {
+            let texts = ["X", "Y", "Z"].map(|name| node.attribute(name).unwrap_or_default());
+            Some(NativeOption::text(texts.join(" ")))
+        })
 }
 
 pub(crate) fn child<'a, 'input>(

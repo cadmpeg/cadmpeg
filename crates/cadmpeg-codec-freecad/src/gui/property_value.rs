@@ -424,11 +424,10 @@ fn require_finite_attribute(
             "GUI property {property_name} {record} has no {attribute}"
         ))
     })?;
-    if crate::native::parse_finite(raw).is_none() {
-        let detail = if raw.parse::<f64>().is_ok() {
-            "a non-finite"
-        } else {
-            "an invalid"
+    if let Err(fault) = crate::native::parse_finite_checked(raw) {
+        let detail = match fault {
+            crate::native::FloatFault::NonFinite => "a non-finite",
+            crate::native::FloatFault::Invalid => "an invalid",
         };
         return Err(CodecError::malformed(format_args!(
             "GUI property {property_name} {record} has {detail} {attribute}"

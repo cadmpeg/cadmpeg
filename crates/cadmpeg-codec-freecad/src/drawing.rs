@@ -234,8 +234,7 @@ fn drawing_parameters(properties: &[&PropertyRecord]) -> BTreeMap<String, String
     .into_iter()
     .filter_map(|name| {
         let property = stored_property(properties, name)?;
-        let tag = property_type(&property.type_name).and_then(|spec| spec.root)?;
-        let value = property.sole_value(tag)?;
+        let value = property.values().first()?;
         Some((name.to_owned(), value.raw_xml.clone()))
     })
     .collect()
@@ -253,18 +252,9 @@ fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&
 fn carrier_type_matches(name: &str, type_name: &str) -> bool {
     match name {
         "Source" => link_form(type_name).is_some(),
-        "XSource" => {
-            link_form(type_name) == Some(crate::property_type::LinkForm::XLinkSubList)
-                && type_name == "App::PropertyXLinkList"
-        }
-        "Sources" => {
-            link_form(type_name) == Some(crate::property_type::LinkForm::LinkList)
-                && type_name == "App::PropertyLinkList"
-        }
-        "References2D" | "References3D" | "Source3d" => {
-            link_form(type_name) == Some(crate::property_type::LinkForm::LinkSubList)
-                && type_name == "App::PropertyLinkSubList"
-        }
+        "XSource" => type_name == "App::PropertyXLinkList",
+        "Sources" => type_name == "App::PropertyLinkList",
+        "References2D" | "References3D" | "Source3d" => type_name == "App::PropertyLinkSubList",
         "X" | "Y" => matches!(
             type_name,
             "App::PropertyDistance" | "App::PropertyLength" | "App::PropertyFloat"

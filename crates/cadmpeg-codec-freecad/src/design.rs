@@ -1426,38 +1426,21 @@ fn append_operation_parameters(
             if known.contains(&property.name) {
                 continue;
             }
-            if is_bag {
-                let Some((value, fallback_text)) =
-                    component_parameters::dynamic_component(property)
-                else {
-                    continue;
-                };
-                let (engine, expression) = match expression_binding(properties, &property.name) {
-                    Some((engine, expression)) => (Some(engine), expression),
-                    None => (None, fallback_text),
-                };
-                known.insert(property.name.clone());
-                reads.push(component_parameters::build_stored_parameter(
-                    object,
-                    Some(owner.clone()),
-                    property,
-                    &property.name,
-                    Some(value),
-                    expression,
-                    engine.as_deref(),
-                )?);
-                continue;
-            }
-            let Some(value) = scalar_value(ctx, property)? else {
+            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
+            else {
                 continue;
             };
-            let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+            let (engine, expression) = match expression_binding(properties, &property.name) {
+                Some((engine, expression)) => (Some(engine), expression),
+                None => (None, fallback_text),
+            };
             known.insert(property.name.clone());
-            reads.push(property_parameter(
+            reads.push(component_parameters::build_stored_parameter(
                 object,
-                owner.clone(),
+                Some(owner.clone()),
                 property,
-                value,
+                &property.name,
+                Some(value),
                 expression,
                 engine.as_deref(),
             )?);
@@ -1636,23 +1619,6 @@ struct SketchTransfer {
     parameters: Vec<StoredParameter>,
     stored: StoredSketch,
     externals: BTreeMap<SketchEntityId, StoredExternal>,
-}
-
-fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
-    let mut stated = node
-        .descendants()
-        .filter(|child| child.has_tag_name("Construction"))
-        .peekable();
-    if stated.peek().is_some() {
-        return stated.any(|child| child.attribute("value").is_some_and(|value| value != "0"));
-    }
-    node.descendants().any(|child| {
-        child.has_tag_name("GeoExtension")
-            && child.attribute("type") == Some("Sketcher::SketchGeometryExtension")
-            && child
-                .attribute("geometryModeFlags")
-                .is_some_and(|flags| flags.chars().rev().nth(1) == Some('1'))
-    })
 }
 
 fn sketch_carrier<'a, 'input>(
@@ -1968,7 +1934,7 @@ fn parse_sketch(
                 read_entities.push(ReadEntity::curve(
                     sketch_entity_id(object, index)?,
                     curve,
-                    is_construction_geometry(node),
+                    crate::native::is_construction_geometry(node),
                     Some(geometry.id.clone()),
                 ));
             }
@@ -2478,20 +2444,20 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
     let mut poles = Vec::new();
     for pole in node.children().filter(|child| child.has_tag_name("Pole")) {
         let point = FinitePoint2::new(Point2::new(
-            pole.attribute("X")?.parse().ok()?,
-            pole.attribute("Y")?.parse().ok()?,
+            crate::native::parse_finite(pole.attribute("X")?)?,
+            crate::native::parse_finite(pole.attribute("Y")?)?,
         ))?;
-        let z = FiniteReal::new(pole.attribute("Z")?.parse::<f64>().ok()?)?;
+        let z = FiniteReal::new(crate::native::parse_finite(pole.attribute("Z")?)?)?;
         if z.get() != 0.0 {
             return None;
         }
-        let weight = PositiveReal::new(pole.attribute("Weight")?.parse::<f64>().ok()?)?;
+        let weight = PositiveReal::new(crate::native::parse_finite(pole.attribute("Weight")?)?)?;
         poles.push((point, weight));
     }
     let mut knots = Vec::new();
     for knot in node.children().filter(|child| child.has_tag_name("Knot")) {
         knots.push((
-            FiniteReal::new(knot.attribute("Value")?.parse::<f64>().ok()?)?,
+            FiniteReal::new(crate::native::parse_finite(knot.attribute("Value")?)?)?,
             knot.attribute("Mult")?.parse::<usize>().ok()?,
         ));
     }
@@ -2708,7 +2674,7 @@ fn finite_float_selector(
         &[runtime_type],
         "Float",
         absent_default,
-        |text| text.parse::<f64>().ok().and_then(FiniteReal::new),
+        |text| crate::native::parse_finite(text).and_then(FiniteReal::new),
     )
 }
 
@@ -2799,7 +2765,7 @@ fn parse_constraints(
         })?;
         let parameter = if matches!(type_code, Some(6..=9 | 11 | 16 | 18 | 19)) {
             node.attribute("Value")
-                .and_then(|value| value.parse::<f64>().ok())
+                .and_then(crate::native::parse_finite)
                 .map(|value| {
                     let id = parameter_id(object, ParameterPlace::Constraint(index + 1))?;
                     let value = match type_code {
@@ -2839,10 +2805,25 @@ fn parse_constraints(
                         (indexed, named) => indexed.or(named),
                     };
                     let mut parameter_properties = BTreeMap::new();
-                    parameter_properties.insert(
-                        cadmpeg_core::nonblank_literal!("is_driving"),
-                        (node.attribute("IsDriving").unwrap_or("1")).to_owned(),
-                    );
+                    let is_driving = match node.attribute("IsDriving") {
+                        None => Some("1".to_owned()),
+                        Some(raw) if crate::native::parse_int_flag(raw).is_some() => {
+                            Some(raw.to_owned())
+                        }
+                        Some(raw) => {
+                            losses.push(crate::loss::FreecadLossCode::SketchNativeConstraint.note(
+                                format!(
+                                    "{} constraint {index} has invalid IsDriving flag {raw:?}",
+                                    property.id
+                                ),
+                            ));
+                            None
+                        }
+                    };
+                    if let Some(is_driving) = is_driving {
+                        parameter_properties
+                            .insert(cadmpeg_core::nonblank_literal!("is_driving"), is_driving);
+                    }
                     if let Some(name) = node.attribute("Name").filter(|name| !name.is_empty()) {
                         parameter_properties.insert(
                             if first_named.get(name) == Some(&index) {
@@ -2930,7 +2911,7 @@ fn parse_constraints(
             parameter,
             value: node
                 .attribute("Value")
-                .and_then(|value| value.parse::<f64>().ok()),
+                .and_then(crate::native::parse_finite),
             name: nonempty_attr(node, "Name"),
             active: bool_attr(node, "IsActive"),
             orientation: node
@@ -3547,22 +3528,10 @@ fn preceding_profile_feature_dependencies<'a>(
 
     let mut shape_property_by_owner = HashMap::with_capacity(properties_by_owner.len());
     for (owner, properties) in properties_by_owner {
-        let mut selected = None;
-        let mut duplicate = false;
-        for property in properties
-            .iter()
-            .filter(|property| property.name == "Shape")
+        if let Ok(Some(property)) =
+            crate::native::sole_named_property(owner, properties.iter().copied(), "Shape")
         {
-            if selected.is_some() {
-                duplicate = true;
-                break;
-            }
-            selected = Some(*property);
-        }
-        if !duplicate {
-            if let Some(property) = selected {
-                shape_property_by_owner.insert(*owner, property);
-            }
+            shape_property_by_owner.insert(*owner, property);
         }
     }
 
@@ -3724,7 +3693,7 @@ fn scalar_value(
 ) -> Result<Option<FiniteReal>, CodecError> {
     let tag = required!(value_tag(&property.type_name, &["Integer", "Float"]));
     direct_parsed_value(ctx, property, tag, |text| {
-        text.parse::<f64>().ok().and_then(FiniteReal::new)
+        crate::native::parse_finite(text).and_then(FiniteReal::new)
     })
 }
 

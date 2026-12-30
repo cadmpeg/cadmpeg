@@ -140,12 +140,11 @@ pub(crate) fn property<'a>(
 
 pub(crate) fn sole_named_property<'a>(
     owner: &str,
-    properties: &[&'a PropertyRecord],
+    properties: impl IntoIterator<Item = &'a PropertyRecord>,
     name: &str,
 ) -> Result<Option<&'a PropertyRecord>, CodecError> {
     let mut matching = properties
-        .iter()
-        .copied()
+        .into_iter()
         .filter(|property| property.name == name);
     let first = matching.next();
     if matching.next().is_some() {
@@ -2113,8 +2112,64 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+/// `App::PropertyBool::Restore` (`src/App/PropertyStandard.cpp`): only
+/// exact `"true"` is true. Other boolean-like tokens (`"false"`, `"0"`, `"1"`,
+/// case variants) read false; non-boolean text yields `None`.
+pub(crate) fn property_bool_word(value: &str) -> Option<bool> {
+    if value == "true" {
+        Some(true)
+    } else if value.eq_ignore_ascii_case("true")
+        || value.eq_ignore_ascii_case("false")
+        || value == "0"
+        || value == "1"
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// An integer flag attribute (`Construction`, `new`, `IsDriving`):
+/// any integer other than zero is true.
+pub(crate) fn parse_int_flag(value: &str) -> Option<bool> {
+    value.parse::<i64>().ok().map(|flag| flag != 0)
+}
+
+/// Whether a sketch geometry XML node is marked as construction geometry,
+/// from a `<Construction value="..."/>` element or `geometryModeFlags`.
+pub(crate) fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
+    let mut stated = node
+        .descendants()
+        .filter(|child| child.has_tag_name("Construction"))
+        .peekable();
+    if stated.peek().is_some() {
+        return stated.any(|child| child.attribute("value").and_then(parse_int_flag) == Some(true));
+    }
+    node.descendants().any(|child| {
+        child.has_tag_name("GeoExtension")
+            && child.attribute("type") == Some("Sketcher::SketchGeometryExtension")
+            && child
+                .attribute("geometryModeFlags")
+                .is_some_and(|flags| flags.chars().rev().nth(1) == Some('1'))
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FloatFault {
+    Invalid,
+    NonFinite,
+}
+
+pub(crate) fn parse_finite_checked(text: &str) -> Result<f64, FloatFault> {
+    match text.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        Ok(_) => Err(FloatFault::NonFinite),
+        Err(_) => Err(FloatFault::Invalid),
+    }
+}
+
 pub(crate) fn parse_finite(text: &str) -> Option<f64> {
-    text.parse::<f64>().ok().filter(|value| value.is_finite())
+    parse_finite_checked(text).ok()
 }
 
 pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {

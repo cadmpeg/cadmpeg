@@ -63,7 +63,7 @@ pub(super) fn component<'a>(
                 axis,
                 ["valueX", "valueY", "valueZ"],
             )?;
-            let number: f64 = text.parse().ok()?;
+            let number = crate::native::parse_finite(text)?;
             let value = match source.type_name.as_str() {
                 "App::PropertyVectorDistance" | "App::PropertyPosition" => {
                     StoredValue::Length(Length::new(number)?)
@@ -100,27 +100,43 @@ pub(super) fn component<'a>(
     })
 }
 
+/// Reads a numeric dynamic property from its pre-parsed values without
+/// re-parsing XML (angles remain in degrees).
+pub(super) fn dynamic_scalar(source: &PropertyRecord) -> Option<FiniteReal> {
+    let tag = crate::property_type::property_type(&source.type_name)?.root?;
+    if !matches!(tag, "Float" | "Integer") {
+        return None;
+    }
+    let text = crate::facts::attribute(source, tag)?;
+    FiniteReal::new(crate::native::parse_finite(text)?)
+}
+
+pub(super) fn dynamic_scalar_named(owned: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
+    dynamic_scalar(property(owned, name)?)
+}
+
 pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
+    let tag = crate::property_type::property_type(&source.type_name)?.root?;
     match source.type_name.as_str() {
         "App::PropertyLength" | "App::PropertyDistance" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let value = Length::new(text.parse().ok()?)?;
+            let text = crate::facts::attribute(source, tag)?;
+            let value = Length::new(crate::native::parse_finite(text)?)?;
             Some((StoredValue::Length(value), text.to_owned()))
         }
         "App::PropertyAngle" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let degrees: f64 = text.parse().ok()?;
+            let text = crate::facts::attribute(source, tag)?;
+            let degrees = crate::native::parse_finite(text)?;
             let value = Angle::new(degrees.to_radians())?;
             Some((StoredValue::Angle(value), text.to_owned()))
         }
         "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let value = FiniteReal::new(text.parse().ok()?)?;
+            let text = crate::facts::attribute(source, tag)?;
+            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
             Some((StoredValue::Real(value), text.to_owned()))
         }
         "App::PropertyArea" | "App::PropertyVolume" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let value = FiniteReal::new(text.parse().ok()?)?;
+            let text = crate::facts::attribute(source, tag)?;
+            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
             let quantity = if source.type_name == "App::PropertyArea" {
                 Quantity::of(2, 0, 0, 0)
             } else {
@@ -129,7 +145,7 @@ pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue,
             Some((StoredValue::Quantity { quantity, value }, text.to_owned()))
         }
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            let text = crate::facts::attribute(source, "Integer")?;
+            let text = crate::facts::attribute(source, tag)?;
             let value = text.parse::<i64>().ok()?;
             Some((StoredValue::Integer(value), text.to_owned()))
         }
@@ -139,7 +155,7 @@ pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue,
             Some((StoredValue::Boolean(flag), text.to_owned()))
         }
         "App::PropertyString" => {
-            let text = crate::facts::attribute(source, "String")?;
+            let text = crate::facts::attribute(source, tag)?;
             Some((StoredValue::String(text.to_owned()), text.to_owned()))
         }
         _ => None,

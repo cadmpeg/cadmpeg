@@ -404,24 +404,34 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             .collect::<Option<Vec<_>>>()?;
         (items.len() == count).then_some(NativeOption::List(items))
     };
+    let root = crate::property_type::property_type(kind).and_then(|spec| spec.root);
     match kind {
         "App::PropertyBool" => Some(NativeOption::Bool(Dimension::Literal(
-            crate::native::parse_bool(attribute(property, "Bool")?)?,
+            crate::native::parse_bool(attribute(property, root?)?)?,
         ))),
-        "App::PropertyEnumeration"
-        | "App::PropertyInteger"
-        | "App::PropertyIntegerConstraint"
-        | "App::PropertyPercent" => integer(attribute(property, "Integer")?),
+        "App::PropertyEnumeration" => {
+            let selected = crate::enumeration::Enumeration::of(property)?;
+            if selected.has_own_entries() {
+                Some(NativeOption::text(selected.label()?))
+            } else {
+                Some(NativeOption::Integer(Dimension::Literal(
+                    selected.signed_index()?,
+                )))
+            }
+        }
+        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
+            integer(attribute(property, root?)?)
+        }
         "App::PropertyLength" | "App::PropertyDistance" => {
             Some(NativeOption::Length(Dimension::Literal(Length::new(
-                crate::native::parse_finite(attribute(property, "Float")?)?,
+                crate::native::parse_finite(attribute(property, root?)?)?,
             )?)))
         }
         "App::PropertyAngle" => Some(NativeOption::Angle(Dimension::Literal(Angle::new(
-            crate::native::parse_finite(attribute(property, "Float")?)?.to_radians(),
+            crate::native::parse_finite(attribute(property, root?)?)?.to_radians(),
         )?))),
         "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            real(attribute(property, "Float")?)
+            real(attribute(property, root?)?)
         }
         "App::PropertyString"
         | "App::PropertyFont"
@@ -429,26 +439,18 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         | "App::PropertyFile"
         | "App::PropertyFileIncluded"
         | "App::PropertyPath"
-        | "App::PropertyPersistentObject" => {
-            let tag = crate::property_type::property_type(kind)?.root?;
-            Some(NativeOption::text(attribute(property, tag)?))
-        }
+        | "App::PropertyPersistentObject" => Some(NativeOption::text(attribute(property, root?)?)),
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
-            let vector = vector_value(property.sole_value("PropertyVector")?)?;
+            let vector = vector_value(property.sole_value(root?)?)?;
             let [x, y, z] = vector.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
         "App::PropertyPosition" => {
-            point(vector_value(property.sole_value("PropertyVector")?)?).map(NativeOption::Point)
+            point(vector_value(property.sole_value(root?)?)?).map(NativeOption::Point)
         }
-        "App::PropertyColor" => integer(
-            property
-                .sole_value("PropertyColor")?
-                .attributes
-                .get("value")?,
-        ),
+        "App::PropertyColor" => integer(property.sole_value(root?)?.attributes.get("value")?),
         "Materials::PropertyMaterial" => {
-            let value = property.sole_value("PropertyMaterial")?;
+            let value = property.sole_value(root?)?;
             let has_image = ["image", "imagePath"].iter().any(|name| {
                 value
                     .attributes

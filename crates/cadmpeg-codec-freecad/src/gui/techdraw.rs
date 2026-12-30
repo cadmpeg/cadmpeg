@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use roxmltree::Node;
 
 use super::property_value::{gui_list_count, validate_gui_records};
-use crate::drawing_formats::{fields, geometry_fields, parse_i64, Field, Form, Place};
+use crate::drawing_formats::{fields, geometry_kind, parse_i64, Field, Form, Place};
 use crate::native::parse_bool;
 
 pub(super) fn validate_gui_techdraw_list(
@@ -50,7 +50,7 @@ impl Record<'_> {
         self.sequence(&mut rest, fields)?;
         if let Some(geometry) = stored.iter().find(|node| node.has_tag_name("GeometryType")) {
             let kind = self.integer(*geometry)?;
-            let Some((base_fields, shape)) = geometry_fields(kind) else {
+            let Some((_, base_fields, shape)) = geometry_kind(kind) else {
                 return Err(CodecError::NotImplemented(format!(
                     "GUI property {} TechDraw geometry has an unsupported GeometryType",
                     self.property_name

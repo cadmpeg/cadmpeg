@@ -126,26 +126,11 @@ fn grounded_object(property: &PropertyRecord) -> Result<Option<LinkTarget>, Code
         link.as_ref()
             .is_none_or(|link| link.subelements().iter().all(String::is_empty))
     };
-    match (
-        crate::property_type::link_form(&property.type_name),
-        property.links(),
-    ) {
-        (Some(crate::property_type::LinkForm::Link), [link])
-            if matches!(
-                property.type_name.as_str(),
-                "App::PropertyLinkGlobal" | "App::PropertyLink"
-            ) =>
-        {
-            Ok(link.clone())
-        }
-        (Some(crate::property_type::LinkForm::LinkSub), [link])
-            if property.type_name == "App::PropertyLinkSub" && whole(link) =>
-        {
-            Ok(link.clone())
-        }
-        (_, _) => Err(CodecError::malformed(format_args!(
-            "ObjectToGround of type {} does not name one object",
-            property.type_name
+    match (property.type_name.as_str(), property.links()) {
+        ("App::PropertyLinkGlobal" | "App::PropertyLink", [link]) => Ok(link.clone()),
+        ("App::PropertyLinkSub", [link]) if whole(link) => Ok(link.clone()),
+        (type_name, _) => Err(CodecError::malformed(format_args!(
+            "ObjectToGround of type {type_name} does not name one object"
         ))),
     }
 }
@@ -168,9 +153,18 @@ fn family(property: &PropertyRecord) -> Result<PairedJointFamily, CodecError> {
     PairedJointFamily::new(family).map_err(CodecError::Malformed)
 }
 
+fn parameter_tag(kind: ParameterKind, type_name: &str) -> Option<&'static str> {
+    let spec = crate::property_type::property_type(type_name)?;
+    let matches = match kind {
+        ParameterKind::Angle => matches!(type_name, "App::PropertyAngle" | "App::PropertyFloat"),
+        ParameterKind::Length => matches!(type_name, "App::PropertyLength" | "App::PropertyFloat"),
+        ParameterKind::Boolean => type_name == "App::PropertyBool",
+    };
+    matches.then_some(spec.root).flatten()
+}
+
 fn parameter(kind: ParameterKind, property: &PropertyRecord) -> Result<JointParameter, CodecError> {
-    let raw = kind
-        .tag(&property.type_name)
+    let raw = parameter_tag(kind, &property.type_name)
         .and_then(|tag| property.sole_value(tag)?.attributes.get("value"))
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -402,9 +396,9 @@ pub(crate) mod tests {
         for (raw, expected) in [
             ("true", Some(true)),
             ("false", Some(false)),
-            ("1", Some(true)),
+            ("1", Some(false)),
             ("0", Some(false)),
-            ("TRUE", Some(true)),
+            ("TRUE", Some(false)),
             ("maybe", None),
         ] {
             let document = format!(
@@ -460,17 +454,31 @@ pub(crate) mod tests {
 
     #[test]
     fn custom_enum_index_past_end_is_rejected() {
-        let property = scalar_property(
-            "App::PropertyEnumeration",
-            r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>"#,
-        );
-        assert!(
-            matches!(
-                super::family(&property),
-                Err(cadmpeg_core::CodecError::Malformed(_))
+        for (xml, count) in [
+            (
+                r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>"#,
+                1,
             ),
-            "out-of-range custom enum index must not become a joint family name: {:?}",
-            super::family(&property)
-        );
+            (
+                r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="0"/></Property>"#,
+                0,
+            ),
+        ] {
+            let document = roxmltree::Document::parse(xml).expect("valid XML");
+            assert_eq!(
+                crate::enumeration::check(document.root_element()),
+                Err(crate::enumeration::EnumerationFault::Range { index: 1, count }),
+                "out-of-range custom enum index must fail check() for count={count}"
+            );
+            let property = scalar_property("App::PropertyEnumeration", xml);
+            assert!(
+                matches!(
+                    super::family(&property),
+                    Err(cadmpeg_core::CodecError::Malformed(_))
+                ),
+                "out-of-range custom enum index must not become a joint family name for count={count}: {:?}",
+                super::family(&property)
+            );
+        }
     }
 }

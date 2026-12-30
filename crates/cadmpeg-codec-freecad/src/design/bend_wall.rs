@@ -218,15 +218,17 @@ fn read_wall(
         return Ok(Err("it is not on edges of one plate"));
     }
     let length = stated!(
-        super::scalar_named(ctx, owned, "length")?.and_then(PositiveLength::from_assigned_real),
+        super::component_parameters::dynamic_scalar_named(owned, "length")
+            .and_then(PositiveLength::from_assigned_real),
         "its length is not a positive number"
     );
     let radius = stated!(
-        super::scalar_named(ctx, owned, "radius")?.and_then(PositiveLength::from_assigned_real),
+        super::component_parameters::dynamic_scalar_named(owned, "radius")
+            .and_then(PositiveLength::from_assigned_real),
         "its bend radius is not a positive number"
     );
     let degrees = stated!(
-        super::scalar_named(ctx, owned, "angle")?,
+        super::component_parameters::dynamic_scalar_named(owned, "angle"),
         "its angle is not a number"
     )
     .get();

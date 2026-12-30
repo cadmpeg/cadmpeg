@@ -413,7 +413,7 @@ fn array_base(owned: &[&PropertyRecord], path_array: bool) -> Result<Option<Link
         } else {
             "App::PropertyLink"
         };
-        Ok(single_link(property, expected, "Link", "Base")?.cloned())
+        Ok(single_link(property, expected, "Base")?.cloned())
     }))
     .map(Option::flatten)
 }
@@ -515,19 +515,13 @@ fn flag(owned: &[&PropertyRecord], name: &str) -> Result<bool, Refusal> {
 }
 
 fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
-    single_parsed_value(
-        property,
-        "App::PropertyInteger",
-        "Count",
-        "Integer",
-        |value| {
-            value
-                .parse::<usize>()
-                .ok()
-                .filter(|count| (1..=MAX_LINK_ARRAY_ELEMENTS).contains(count))
-                .map(u64_from_index)
-        },
-    )
+    single_parsed_value(property, "App::PropertyInteger", "Count", |value| {
+        value
+            .parse::<usize>()
+            .ok()
+            .filter(|count| (1..=MAX_LINK_ARRAY_ELEMENTS).contains(count))
+            .map(u64_from_index)
+    })
     .map_err(|_| malformed("Count is no admitted number of copies"))
 }
 

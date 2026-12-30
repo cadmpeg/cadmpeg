@@ -154,7 +154,7 @@ impl Stored {
                 if selected.has_own_entries() {
                     Self::text(selected.label()?.to_owned())
                 } else {
-                    Self::integer(source::integer(property)?)
+                    Self::integer(selected.signed_index()?)
                 }
             }
             ("String" | "File" | "FileIncluded" | "Font", []) => {

@@ -70,7 +70,7 @@ pub(super) fn transfer_topology_colors(
     }
     let subelements = Subelements::of(object_id, kind, lookups)?;
     let spread = match subelements.spread(count) {
-        Spread::Mismatch { mapped }
+        Spread::Mismatch { mapped, .. }
             if mapped > 0 && count > 1 && colors[1..].iter().all(|&color| color == colors[0]) =>
         {
             colors.truncate(1);
@@ -81,12 +81,17 @@ pub(super) fn transfer_topology_colors(
     match spread {
         Spread::Whole | Spread::Each => {}
         Spread::NoShape => return Ok(()),
-        Spread::Mismatch { mapped } => {
+        Spread::Mismatch { mapped, slots } => {
+            let detail = if mapped == slots {
+                format!("{mapped} mapped subelements")
+            } else {
+                format!("indices up to {slots}, {mapped} present")
+            };
             push_gui_appearance_loss(
                 losses,
                 FreecadLossCode::AppearanceTopologyColorCountMismatch,
                 format_args!(
-                    "FCStd provider {provider_name} {} color count {count} does not match {mapped} mapped subelements; native color list retained and neutral override withheld",
+                    "FCStd provider {provider_name} {} color count {count} does not match {detail}; native color list retained and neutral override withheld",
                     kind.name()
                 ),
                 provenance,

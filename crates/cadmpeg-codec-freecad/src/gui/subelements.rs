@@ -52,7 +52,7 @@ pub(super) enum Spread {
     Whole,
     Each,
     NoShape,
-    Mismatch { mapped: usize },
+    Mismatch { mapped: usize, slots: usize },
 }
 
 pub(super) struct Subelements<'l, 's, 'i> {
@@ -88,7 +88,10 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
         } else if slots == count {
             Spread::Each
         } else {
-            Spread::Mismatch { mapped: present }
+            Spread::Mismatch {
+                mapped: present,
+                slots,
+            }
         }
     }
 
@@ -214,7 +217,13 @@ mod tests {
             topology: TopologyIndex::new(&ir),
         };
         let gapped_faces = Subelements::of("object", Subelement::Face, &gapped_lookups).unwrap();
-        assert_eq!(gapped_faces.spread(2), Spread::Mismatch { mapped: 2 });
+        assert_eq!(
+            gapped_faces.spread(2),
+            Spread::Mismatch {
+                mapped: 2,
+                slots: 3
+            }
+        );
         assert_eq!(gapped_faces.spread(3), Spread::Each);
     }
 }

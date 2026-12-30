@@ -251,7 +251,8 @@ pub(super) fn displayed_shape_payload<'s>(
     let Some(shape_properties) = shapes.shape_properties.get(object_id) else {
         return Ok(None);
     };
-    let Some(property) = crate::native::sole_named_property(object_id, shape_properties, "Shape")?
+    let Some(property) =
+        crate::native::sole_named_property(object_id, shape_properties.iter().copied(), "Shape")?
     else {
         return Ok(None);
     };
