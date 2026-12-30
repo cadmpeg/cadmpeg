@@ -1117,52 +1117,153 @@ impl<'r, 'a> Names<'r, 'a> {
         Some(record)
     }
 
-    /// The owning pattern of a feature copy inside a `GenerativeTool` record.
-    fn pattern_of_copy(&self, record: &'r NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
+    /// The owning pattern and `GenerativeTool` holder of a feature copy inside
+    /// a `GenerativeTool` record.
+    fn pattern_of_copy(
+        &self,
+        record: &'r NamedRecord<'a>,
+    ) -> Option<(&'r NamedRecord<'a>, &'r NamedRecord<'a>)> {
         let holder = record
             .object
             .owner_entity_id()
             .and_then(|id| self.named.record(self.graph, id))
             .filter(|owner| owner.class() == classes::GENERATIVE_TOOL)?;
-        holder
+        let pattern = holder
             .object
             .owner_entity_id()
             .and_then(|id| self.named.record(self.graph, id))
             .filter(|pattern| {
                 self.stated.features.contains_key(&pattern.entity.entity_id)
                     && classes::operation(pattern.class()) == Operation::Pattern
-            })
+            })?;
+        Some((pattern, holder))
     }
 
-    /// The owning `Mirror` and seed feature entity of a feature copy inside a
-    /// `Mirror`'s `GenerativeTool` record.
-    fn mirror_copy(&self, record: &'r NamedRecord<'a>) -> Option<(&'r NamedRecord<'a>, u32)> {
-        let mirror = self
-            .pattern_of_copy(record)
-            .filter(|pattern| pattern.class() == "Mirror")?;
+    /// The owning pattern, seed feature entity, and instance index of a feature
+    /// copy inside a `Mirror` or one-dimensional `RectPattern` `GenerativeTool`
+    /// record.
+    fn pattern_copy(
+        &self,
+        record: &'r NamedRecord<'a>,
+    ) -> Option<(&'r NamedRecord<'a>, u32, InstanceIndex)> {
+        let (pattern, holder) = self.pattern_of_copy(record)?;
         let (None, seed) = persistent_identity(&record.object.head)? else {
             return None;
         };
         let seed_record = self.named.record(self.graph, seed)?;
-        let listed = mirror.fields().entities("ListSpec").contains(&seed)
-            || mirror.fields().entity("Item") == Some(seed);
-        (listed
-            && seed_record.class() == record.class()
-            && self.stated.features.contains_key(&seed))
-        .then_some((mirror, seed))
+        let listed = pattern.fields().entities("ListSpec").contains(&seed)
+            || pattern.fields().entity("Item") == Some(seed);
+        if !listed
+            || seed_record.class() != record.class()
+            || !self.stated.features.contains_key(&seed)
+        {
+            return None;
+        }
+        let instance = match pattern.class() {
+            "Mirror" => InstanceIndex(vec![1]),
+            "RectPattern" => self.rect_copy_instance(pattern, holder, record, seed)?,
+            _ => return None,
+        };
+        Some((pattern, seed, instance))
     }
 
-    /// The seed sketch entity of a sketch owned by a `Mirror`'s `GenerativeTool` copy.
-    fn mirror_sketch_seed(&self, sketch: u32) -> Option<u32> {
+    /// The 1-based instance index of `record` inside a one-dimensional
+    /// `RectPattern`'s `GenerativeTool._FtrList`, requiring exact copy count
+    /// agreement with `Nb1` and a unique occurrence of `record`.
+    fn rect_copy_instance(
+        &self,
+        pattern: &NamedRecord<'a>,
+        holder: &NamedRecord<'a>,
+        record: &NamedRecord<'a>,
+        seed: u32,
+    ) -> Option<InstanceIndex> {
+        let selects = |name| self.named.target(pattern, name);
+        let opens = |name| {
+            selects(name).is_none_or(|position| {
+                matches!(position.value().and_then(|value| value.integer()), Some(1))
+            })
+        };
+        if !opens("i") || !opens("j") || selects("Line1").is_none() {
+            return None;
+        }
+        let single_second = selects("Line2").is_none()
+            || matches!(
+                selects("Nb2")
+                    .and_then(NamedRecord::value)
+                    .and_then(|value| value.integer()),
+                Some(1)
+            );
+        if !single_second {
+            return None;
+        }
+        let count = selects("Nb1")
+            .and_then(NamedRecord::value)
+            .and_then(|value| value.integer())
+            .filter(|&count| count >= 2)?;
+        let expected = usize::try_from(count.checked_sub(1)?).ok()?;
+        let target_id = record.entity.entity_id;
+        let target_class = record.class();
+        let mut total = 0_usize;
+        let mut found = None;
+        for &member_id in holder.fields().entities("_FtrList") {
+            let Some(member) = self.named.record(self.graph, member_id) else {
+                continue;
+            };
+            if member.class() != target_class {
+                continue;
+            }
+            if persistent_identity(&member.object.head) != Some((None, seed)) {
+                continue;
+            }
+            if member_id == target_id && found.replace(total).is_some() {
+                return None;
+            }
+            total = total.checked_add(1)?;
+        }
+        if total != expected {
+            return None;
+        }
+        let step = i32::try_from(found?.checked_add(1)?).ok()?;
+        let index = if selects("Line2").is_some() {
+            vec![step, 0]
+        } else {
+            vec![step]
+        };
+        Some(InstanceIndex(index))
+    }
+
+    /// The seed sketch entity of a sketch owned by a `Mirror` or `RectPattern`
+    /// `GenerativeTool` feature copy, or directly by a `RectPattern`'s
+    /// `GenerativeTool` record.
+    fn copy_sketch_seed(&self, sketch: u32) -> Option<u32> {
         let record = self.named.record(self.graph, sketch)?;
-        let copy = record
+        if !classes::is_sketch(record.class()) {
+            return None;
+        }
+        let owner = record
             .object
             .owner_entity_id()
             .and_then(|id| self.named.record(self.graph, id))?;
-        self.mirror_copy(copy)?;
         let (None, seed) = persistent_identity(&record.object.head)? else {
             return None;
         };
+        let allowed = if owner.class() == classes::GENERATIVE_TOOL {
+            owner
+                .object
+                .owner_entity_id()
+                .and_then(|id| self.named.record(self.graph, id))
+                .is_some_and(|pattern| {
+                    self.stated.features.contains_key(&pattern.entity.entity_id)
+                        && pattern.class() == "RectPattern"
+                        && (pattern.fields().entities("ListSpec").contains(&seed)
+                            || pattern.fields().entity("Item") == Some(seed))
+                })
+        } else {
+            self.pattern_copy(owner).is_some()
+        };
+        if !allowed {
+            return None;
+        }
         let seed_record = self.named.record(self.graph, seed)?;
         (seed_record.class() == record.class() && classes::is_sketch(seed_record.class()))
             .then_some(seed)
@@ -1183,7 +1284,7 @@ impl<'r, 'a> Names<'r, 'a> {
             && !sources.is_empty()
             && !self.stated.features.contains_key(&record.entity.entity_id)
         {
-            if let Some(pattern) = self.pattern_of_copy(record) {
+            if let Some((pattern, _)) = self.pattern_of_copy(record) {
                 record = pattern;
             }
         }
@@ -1224,13 +1325,13 @@ impl<'r, 'a> Names<'r, 'a> {
                 .then(|| Rc::new(Cell::Plane(feature.clone(), plane)));
         }
         let Some(feature) = self.stated.features.get(&entity) else {
-            let (mirror, seed) = self.mirror_copy(record)?;
-            let mirror_feature = self.stated.features.get(&mirror.entity.entity_id)?;
+            let (pattern, seed, instance) = self.pattern_copy(record)?;
+            let pattern_feature = self.stated.features.get(&pattern.entity.entity_id)?;
             let seed_cell = self.cell(seed, key, raw_sources, child_entities, kind, room)?;
             let Cell::Entity(seed_entity) = seed_cell.as_ref() else {
                 return None;
             };
-            return wrap_instance(mirror_feature, seed_entity, room).map(Rc::new);
+            return wrap_instance(pattern_feature, &instance, seed_entity, room).map(Rc::new);
         };
         let made = Making {
             record,
@@ -1265,7 +1366,7 @@ impl<'r, 'a> Names<'r, 'a> {
         }
         let element = key.parse().ok().and_then(|number| {
             self.elements.get(&(sketch, number)).or_else(|| {
-                let seed = self.mirror_sketch_seed(sketch)?;
+                let seed = self.copy_sketch_seed(sketch)?;
                 self.elements.get(&(seed, number))
             })
         });
@@ -2306,14 +2407,19 @@ fn merged(feature: Option<&FeatureId>, sources: &[&Cell], room: &mut usize) -> O
     )
 }
 
-fn wrap_instance(feature: &FeatureId, entity: &Entity, room: &mut usize) -> Option<Cell> {
+fn wrap_instance(
+    feature: &FeatureId,
+    instance: &InstanceIndex,
+    entity: &Entity,
+    room: &mut usize,
+) -> Option<Cell> {
     let depth = entity.depth.checked_add(1)?;
     let nodes = entity.nodes.checked_add(1)?;
     (depth <= MAX_NAME_DEPTH && nodes <= MAX_NAME_NODES).then_some(())?;
     *room = room.checked_sub(1)?;
     let wrap = |name: &TopoName| TopoName::Instance {
         feature: feature.clone(),
-        instance: InstanceIndex(vec![1]),
+        instance: instance.clone(),
         of: Box::new(name.clone()),
     };
     Some(Cell::Entity(Entity {
