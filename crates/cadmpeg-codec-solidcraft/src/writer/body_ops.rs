@@ -392,9 +392,9 @@ pub(super) fn pattern(
                 return Err(refuse("has a path pattern against its path"));
             }
             let (sketch, curves) = path_curves(ir, lineage, path)?;
-            record(
-                json!({"type": pattern_keys::PATH, "path_sketch": sketch, "path": curves, "count": count(c.as_ref())?, "spacing": step(copies(c.as_ref()), distance.as_ref())?, "extent": extent}),
-            )
+            let mut output = json!({"type": pattern_keys::PATH, "path_sketch": sketch, "path": curves, "spacing": step(copies(c.as_ref()), distance.as_ref())?, "extent": extent});
+            output[pattern_keys::COUNT] = json!(count(c.as_ref())?);
+            record(output)
         }
         PatternLayout::Mirror(layout) if layout.stitch_tolerance.is_none() => {
             let plane = super::planes::mirror_plane_ref(ir, &layout.plane, lineage, name)?;

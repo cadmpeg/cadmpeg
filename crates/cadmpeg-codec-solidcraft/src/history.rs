@@ -591,8 +591,6 @@ pub(crate) mod pattern_keys {
     pub(crate) const ANGLE: &str = "angle";
     pub(crate) const ALIGNMENT: &str = "alignment";
     pub(crate) const REVERSED: &str = "reversed";
-    pub(crate) const CIRCULAR_ALL: [&str; 7] =
-        ["type", ORIGIN, AXIS, COUNT, ANGLE, ALIGNMENT, REVERSED];
 }
 
 const BOOLEAN_OPS: [(&str, BooleanOp); 3] = [

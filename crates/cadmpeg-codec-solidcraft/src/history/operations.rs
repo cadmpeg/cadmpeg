@@ -850,8 +850,17 @@ impl Inputs<'_> {
         let span = super::linked_angle(self.scope, angle, total.abs())?;
         let mut axis_construction = make::axis(origin, axis)?;
         let mut axis_extras = serde_json::Map::new();
+        let known = [
+            "type",
+            pattern_keys::ORIGIN,
+            pattern_keys::AXIS,
+            pattern_keys::COUNT,
+            pattern_keys::ANGLE,
+            pattern_keys::ALIGNMENT,
+            pattern_keys::REVERSED,
+        ];
         for (key, value) in pattern.as_object().into_iter().flatten() {
-            if value.is_null() || pattern_keys::CIRCULAR_ALL.contains(&key.as_str()) {
+            if value.is_null() || known.contains(&key.as_str()) {
                 continue;
             }
             if key.starts_with("axis_") || key == "reference" {
@@ -906,7 +915,7 @@ impl Inputs<'_> {
         {
             return None;
         }
-        let count_expr = pattern.get("count")?;
+        let count_expr = pattern.get(pattern_keys::COUNT)?;
         let spacing_expr = pattern.get("spacing")?;
         length(self.scope, Some(spacing_expr))?;
         let distance = bind::signed_length(self.scope, spacing_expr)?;
@@ -936,9 +945,7 @@ impl Inputs<'_> {
         self.patterned(record, PatternLayout::Mirror(MirrorLayout::new(plane)))
     }
 
-    fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
-        let sketch = record.get("sketch")?.as_u64()?;
-        self.sketches.contains_key(&sketch).then_some(())?;
+    pub(super) fn decode_profile(&self, record: &Value, sketch: u64) -> Option<Selection<Ordered>> {
         let selection = super::decode_profile(record, sketch, self.sketch_entities)?;
         if let Picks::Named(picks) = &selection.picks {
             let count = picks
@@ -949,6 +956,12 @@ impl Inputs<'_> {
             self.unread.set(self.unread.get() + count);
         }
         Some(selection)
+    }
+
+    fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
+        let sketch = record.get("sketch")?.as_u64()?;
+        self.sketches.contains_key(&sketch).then_some(())?;
+        self.decode_profile(record, sketch)
     }
 
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {

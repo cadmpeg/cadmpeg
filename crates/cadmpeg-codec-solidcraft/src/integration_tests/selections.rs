@@ -314,6 +314,52 @@ fn sweep_sided_curves_profile_decodes_as_typed_region() {
 }
 
 #[test]
+fn fabrication_sided_curves_profiles_decode_as_typed_regions() {
+    let profile = json!({"type": "sided_curves", "loops": [[
+        {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+        {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]});
+    let document = json!({"format": "solidcraft/87", "name": "FabProf", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Box1", "suppressed": false, "type": "box",
+         "corner": [0.0, 0.0, 0.0], "length": "20 mm", "width": "20 mm", "height": "4 mm",
+         "operation": "new_body"},
+        {"id": 2, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [2.0, 2.0]}, {"id": "p2", "pos": [18.0, 2.0]},
+             {"id": "p3", "pos": [18.0, 18.0]}, {"id": "p4", "pos": [2.0, 18.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 3, "name": "Vents", "suppressed": false, "type": "cell_grid", "sketch": 2,
+         "profiles": profile.clone(), "mode": "cut", "shape": "hexagon", "size": "4 mm",
+         "dot_grid": "hexagonal", "web": "1 mm", "clip": "snap", "through_all": true,
+         "direction": "positive", "targets": ["Body1"]},
+        {"id": 4, "name": "Bend", "suppressed": false, "type": "living_hinge", "sketch": 2,
+         "profiles": profile, "slot_length": "8 mm", "bridge": "1 mm",
+         "row_spacing": "2 mm", "clip": "run_out", "targets": ["Body1"]},
+        {"id": 5, "name": "Missing", "suppressed": false, "type": "living_hinge", "sketch": 2,
+         "profiles": {"type": "sided_curves", "loops": [[{"curve": "nope", "side": "left"}]]},
+         "slot_length": "8 mm", "bridge": "1 mm", "row_spacing": "2 mm", "clip": "run_out",
+         "targets": ["Body1"]}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    for (index, op_kind) in [(2, "cell_field"), (3, "living_hinge")] {
+        let op = &ops[index]["definition"]["operation"];
+        assert_eq!(op["kind"], op_kind, "{op}");
+        let kind = op["value"]["region"]["picks"]["value"][0]["target"]["kind"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing region target kind: {op}"));
+        assert_eq!(kind, "sketch_region", "{op}");
+    }
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+}
+
+#[test]
 fn cylinder_fillet_regenerates_after_stripping_source() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let document = json!({"format": "solidcraft/87", "name": "CylFillet", "units": "mm",
