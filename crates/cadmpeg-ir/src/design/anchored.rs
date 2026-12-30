@@ -4,6 +4,43 @@
 use super::refs::Position;
 use super::selection::Anchor;
 
+/// Steps backward through `items`, returning the last item for which
+/// `is_stateless` returns `Ok(false)` (or propagating the first error).
+///
+/// # Errors
+///
+/// Returns the error from `is_stateless`.
+pub fn last_stateful<T, E>(
+    items: impl DoubleEndedIterator<Item = T>,
+    mut is_stateless: impl FnMut(&T) -> Result<bool, E>,
+) -> Result<Option<T>, E> {
+    for item in items.rev() {
+        if !is_stateless(&item)? {
+            return Ok(Some(item));
+        }
+    }
+    Ok(None)
+}
+
+/// Steps backward through `items`, calling `visit` on each item before testing
+/// whether it is stateless; returns the first non-`None` result from `visit`,
+/// or `None` once a stateful item is reached.
+pub fn find_entering_state<T, R>(
+    items: impl DoubleEndedIterator<Item = T>,
+    mut visit: impl FnMut(&T) -> Option<Option<R>>,
+    mut is_stateless: impl FnMut(&T) -> bool,
+) -> Option<Option<R>> {
+    for item in items.rev() {
+        if let Some(found) = visit(&item) {
+            return Some(found);
+        }
+        if !is_stateless(&item) {
+            return Some(None);
+        }
+    }
+    None
+}
+
 /// The states of a scope that the anchor of one selection can name.
 ///
 /// The required methods look up what the document states. The provided methods

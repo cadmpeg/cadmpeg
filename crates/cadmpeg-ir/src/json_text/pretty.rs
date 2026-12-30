@@ -110,38 +110,42 @@ impl Pretty {
             max_depth,
             containers,
         } = self;
+        let mut scan = crate::bounds::Scan {
+            depth: *depth,
+            ..crate::bounds::Scan::default()
+        };
         while i < len {
             match bytes[i] {
                 b'"' => {
                     let start = i;
-                    i = crate::bounds::skip_json_string(bytes, i);
+                    i = scan.skip_string(bytes, i);
                     out.push_str(&compact[start..i]);
-                    *max_depth = (*max_depth).max(*depth + 1);
+                    *max_depth = (*max_depth).max(scan.depth + 1);
                 }
                 open @ (b'{' | b'[') => {
                     let close = if open == b'{' { b'}' } else { b']' };
                     if bytes.get(i + 1) == Some(&close) {
                         out.push_str(if open == b'{' { "{}" } else { "[]" });
-                        *max_depth = (*max_depth).max(*depth + 1);
-                        *containers = (*containers).max(*depth + 1);
+                        *max_depth = (*max_depth).max(scan.depth + 1);
+                        *containers = (*containers).max(scan.depth + 1);
                         i += 2;
                     } else {
-                        *depth += 1;
-                        *max_depth = (*max_depth).max(*depth);
-                        *containers = (*containers).max(*depth);
+                        scan.byte(open);
+                        *max_depth = (*max_depth).max(scan.depth);
+                        *containers = (*containers).max(scan.depth);
                         out.push(char::from(open));
-                        out.push_line(false, base_indent + *depth);
+                        out.push_line(false, base_indent + scan.depth);
                         i += 1;
                     }
                 }
                 close @ (b'}' | b']') => {
-                    *depth = (*depth).max(1) - 1;
-                    out.push_line(false, base_indent + *depth);
+                    scan.byte(close);
+                    out.push_line(false, base_indent + scan.depth);
                     out.push(char::from(close));
                     i += 1;
                 }
                 b',' => {
-                    out.push_line(true, base_indent + *depth);
+                    out.push_line(true, base_indent + scan.depth);
                     i += 1;
                 }
                 b':' => {
@@ -152,7 +156,7 @@ impl Pretty {
                     && matches!(bytes.get(i + 4), None | Some(b',' | b'}' | b']')) =>
                 {
                     out.push_str("0.0");
-                    *max_depth = (*max_depth).max(*depth + 1);
+                    *max_depth = (*max_depth).max(scan.depth + 1);
                     i += 4;
                 }
                 _ => {
@@ -162,10 +166,11 @@ impl Pretty {
                         i += 1;
                     }
                     out.push_str(&compact[start..i]);
-                    *max_depth = (*max_depth).max(*depth + 1);
+                    *max_depth = (*max_depth).max(scan.depth + 1);
                 }
             }
         }
+        *depth = scan.depth;
     }
 }
 

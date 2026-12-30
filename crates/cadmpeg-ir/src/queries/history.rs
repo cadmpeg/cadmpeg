@@ -985,42 +985,47 @@ fn indexed_dependents_match_fixed_point() {
     }
 }
 
-#[test]
-fn nested_ordered_container_after_stops_at_its_rollback() {
-    let root = ContainerId::mint("test:s:container#root").unwrap();
-    let inner = ContainerId::mint("test:s:container#inner").unwrap();
-    let f1 = FeatureId::mint("test:s:feature#1").unwrap();
-    let f2 = FeatureId::mint("test:s:feature#2").unwrap();
-    let design = crate::document::Design {
-        containers: vec![
-            Container::Ordered {
-                id: root.clone(),
-                name: None,
-                kind: crate::design::container::OrderedKind::Timeline,
-                members: vec![Member::Container(inner.clone())],
-                folders: vec![],
-                rollback: Some(crate::design::container::Rollback::End),
-                placement: None,
-            },
-            Container::Ordered {
-                id: inner.clone(),
-                name: None,
-                kind: crate::design::container::OrderedKind::Body,
-                members: vec![Member::Feature(f1.clone()), Member::Feature(f2.clone())],
-                folders: vec![],
-                rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
-                    f2.clone(),
-                ))),
-                placement: None,
-            },
-        ],
-        ..crate::document::Design::default()
-    };
-    let history = History::new(&design);
-    let after_inner = Position::After(Member::Container(inner));
-    assert!(history.state_depends(&after_inner, &BTreeSet::from([f1])));
-    assert!(
-        !history.state_depends(&after_inner, &BTreeSet::from([f2])),
-        "After(Container(inner)) must not depend on a feature behind its rollback bar"
-    );
+#[cfg(test)]
+mod rollback_tests {
+    use super::*;
+
+    #[test]
+    fn nested_ordered_container_after_stops_at_its_rollback() {
+        let root = ContainerId::mint("test:s:container#root").unwrap();
+        let inner = ContainerId::mint("test:s:container#inner").unwrap();
+        let f1 = FeatureId::mint("test:s:feature#1").unwrap();
+        let f2 = FeatureId::mint("test:s:feature#2").unwrap();
+        let design = crate::document::Design {
+            containers: vec![
+                Container::Ordered {
+                    id: root.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Timeline,
+                    members: vec![Member::Container(inner.clone())],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::End),
+                    placement: None,
+                },
+                Container::Ordered {
+                    id: inner.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Body,
+                    members: vec![Member::Feature(f1.clone()), Member::Feature(f2.clone())],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
+                        f2.clone(),
+                    ))),
+                    placement: None,
+                },
+            ],
+            ..crate::document::Design::default()
+        };
+        let history = History::new(&design);
+        let after_inner = Position::After(Member::Container(inner));
+        assert!(history.state_depends(&after_inner, &BTreeSet::from([f1])));
+        assert!(
+            !history.state_depends(&after_inner, &BTreeSet::from([f2])),
+            "After(Container(inner)) must not depend on a feature behind its rollback bar"
+        );
+    }
 }

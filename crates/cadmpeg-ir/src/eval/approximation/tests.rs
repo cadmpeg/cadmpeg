@@ -1441,3 +1441,376 @@ fn certified_projection_sets_samples_ran_out_when_budget_refuses() {
         "certified::fit returned None on exhausted sample budget without setting samples_ran_out"
     );
 }
+
+#[test]
+fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
+    use crate::geometry::nurbs::{NurbsPoles3, NurbsSurface};
+    use crate::math::portable::Portable;
+
+    let radius = 10.0_f64;
+    let span = 1.0_f64;
+    let fit_at = |start: f64, doc_tol: f64| {
+        let tol = doc_tol * super::TOLERANCE_FRACTION;
+        let mut cyl = |u: f64, v: f64| {
+            Some(Point3::new(
+                radius * u.portable_cos(),
+                radius * u.portable_sin(),
+                v,
+            ))
+        };
+        let mut budget = FitBudget::new(usize::MAX, usize::MAX);
+        let grid = sample(
+            [
+                Axis::new([start, start + span], &[], SEED_PATCHES).unwrap(),
+                Axis::new([0.0, 10.0], &[], SEED_PATCHES).unwrap(),
+            ],
+            false,
+            tol,
+            &mut budget,
+            &mut cyl,
+        )
+        .expect("cylinder fits");
+        let surface = NurbsSurface::new(
+            3,
+            3,
+            grid.knots[0],
+            grid.knots[1],
+            NurbsPoles3::Polynomial {
+                points: grid.rows.into_iter().flatten().collect(),
+            },
+            false,
+            false,
+        )
+        .unwrap();
+        let mut max_err = 0.0_f64;
+        for i in 0..=80 {
+            let u = start + span * (f64::from(i) + 0.37) / 81.0;
+            let v = 10.0 * (f64::from(i % 20) + 0.41) / 20.0;
+            let actual = crate::eval::decode::nurbs_surface_point_at(
+                EvaluationAdmission::Standard,
+                &surface,
+                u,
+                v,
+            )
+            .unwrap()
+            .get();
+            let expected = cyl(u, v).unwrap();
+            max_err = max_err.max(actual.distance(expected));
+        }
+        (max_err, tol)
+    };
+    for doc_tol in [1.0e-5, 1.0e-7] {
+        let (far_err, tol) = fit_at(-27298.0, doc_tol);
+        let (near_err, _) = fit_at(0.0, doc_tol);
+        assert!(
+            far_err <= tol,
+            "far angle error {far_err} exceeded tol {tol} (doc_tol {doc_tol})"
+        );
+        assert!(
+            near_err <= tol,
+            "near angle error {near_err} exceeded tol {tol} (doc_tol {doc_tol})"
+        );
+    }
+}
+
+#[test]
+fn narrow_sharp_bend_between_probes_exceeds_sampled_tolerance() {
+    use crate::geometry::nurbs::{NurbsPoles3, NurbsSurface};
+
+    // Place a narrow Gaussian ridge strictly between PROBES (0, 0.125, 0.5, 0.875, 1.0)
+    // of every seed patch on [0, 1].
+    let center = 0.25 * 0.31;
+    let sigma = 0.008;
+    let height = 0.01;
+    let tol = 1.0e-4;
+    let mut bump = |u: f64, v: f64| {
+        let d = (u - center) / sigma;
+        Some(Point3::new(u, v, height * (-0.5 * d * d).exp()))
+    };
+    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
+    let grid = sample(
+        [
+            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
+            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
+        ],
+        false,
+        tol,
+        &mut budget,
+        &mut bump,
+    )
+    .expect("sampled fit succeeds");
+    let surface = NurbsSurface::new(
+        3,
+        3,
+        grid.knots[0],
+        grid.knots[1],
+        NurbsPoles3::Polynomial {
+            points: grid.rows.into_iter().flatten().collect(),
+        },
+        false,
+        false,
+    )
+    .unwrap();
+    let mut max_err = 0.0_f64;
+    for i in 0..=200 {
+        let u = f64::from(i) / 200.0;
+        let actual = crate::eval::decode::nurbs_surface_point_at(
+            EvaluationAdmission::Standard,
+            &surface,
+            u,
+            0.5,
+        )
+        .unwrap()
+        .get();
+        max_err = max_err.max(actual.distance(bump(u, 0.5).unwrap()));
+    }
+    assert!(
+        max_err <= tol,
+        "sampled fit missed narrow bend between probes: max_err={max_err} > tol={tol}"
+    );
+}
+
+#[test]
+fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
+    use crate::geometry::analytic::LineCurve;
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use crate::geometry::{ProceduralSurface, SurfaceGeometry};
+    use crate::ids::{CoedgeId, LoopId, ProceduralSurfaceId};
+    use crate::math::Vector3;
+    use crate::scalar::UnitVector3;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let face_index = ir
+        .geometry
+        .faces
+        .iter()
+        .position(|face| {
+            let Some(loop_id) = face.loops.stated().next() else {
+                return false;
+            };
+            let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == loop_id) else {
+                return false;
+            };
+            lp.coedges().iter().all(|cid| {
+                let Some(c) = ir.geometry.coedges.iter().find(|c| &c.id == cid) else {
+                    return false;
+                };
+                let Some(e) = ir.geometry.edges.iter().find(|e| e.id == c.edge) else {
+                    return false;
+                };
+                e.vertices().iter().all(|vid| {
+                    let Some(v) = ir.geometry.vertices.iter().find(|v| &v.id == vid) else {
+                        return false;
+                    };
+                    ir.geometry
+                        .points
+                        .iter()
+                        .find(|p| p.id == v.point)
+                        .is_some_and(|p| p.position().get().z == 0.0)
+                })
+            })
+        })
+        .expect("unit cube has a z=0 face");
+    let shared_surface = ir.geometry.faces[face_index].surface.clone();
+    let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    ));
+    let construction = ProceduralSurfaceId::mint("test:model:construction#plane").unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Extrusion(
+            ExtrusionSurfaceConstruction::try_new(
+                directrix,
+                None,
+                UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+                None,
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == shared_surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let point_of_vertex = |vid: &crate::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        ir.geometry
+            .points
+            .iter()
+            .find(|p| p.id == v.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    let face0_loop = ir.geometry.faces[face_index]
+        .loops
+        .stated()
+        .next()
+        .unwrap()
+        .clone();
+    let face0_coedges: Vec<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .coedges()
+        .to_vec();
+    let mut face0_first = None;
+    let mut face0_first_pcurve = None;
+    for (idx, cid) in face0_coedges.iter().enumerate() {
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .clone();
+        let edge = ir
+            .geometry
+            .edges
+            .iter()
+            .find(|e| e.id == coedge.edge)
+            .unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        let p0 = point_of_vertex(&ends.start);
+        let p1 = point_of_vertex(&ends.end);
+        let dir = p1.vector_from(p0);
+        let len = dir.norm();
+        let pid = PcurveId::mint(format!("test:model:pcurve#side{idx}")).unwrap();
+        let line_geom = PcurveGeometry::Line(
+            LinePcurve::try_new(
+                Point2::new(p0.x, p0.y),
+                Point2::new(dir.x / len, dir.y / len),
+            )
+            .unwrap(),
+        );
+        ir.geometry.pcurves.push(Pcurve {
+            id: pid.clone(),
+            geometry: line_geom,
+            metadata: PcurveMetadata::default(),
+        });
+        let range = if idx == 0 {
+            face0_first = Some(coedge.clone());
+            face0_first_pcurve = Some(pid.clone());
+            [0.0, 1.0e-9]
+        } else {
+            [0.0, len]
+        };
+        ir.geometry
+            .coedges
+            .iter_mut()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .pcurves = vec![PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+            ..PcurveUse::new(pid)
+        }];
+    }
+    // Attach face 1 to the same procedural surface with a valid trim on side 0.
+    let face0_coedge = face0_first.unwrap();
+    let edge0 = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|e| e.id == face0_coedge.edge)
+        .unwrap();
+    let ends0 = edge0.ends.as_ref().unwrap();
+    let len0 = point_of_vertex(&ends0.end).distance(point_of_vertex(&ends0.start));
+    let mut face1 = ir.geometry.faces[face_index].clone();
+    face1.id = crate::ids::FaceId::mint("test:model:face#extra").unwrap();
+    let loop1_id = LoopId::mint("test:model:loop#extra").unwrap();
+    let coedge1_id = CoedgeId::mint("test:model:coedge#extra").unwrap();
+    let mut loop1 = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .clone();
+    loop1.id = loop1_id.clone();
+    loop1.face = face1.id.clone();
+    loop1
+        .replace_ring(vec![coedge1_id.clone()], Vec::new())
+        .unwrap();
+    let mut coedge1 = face0_coedge;
+    coedge1.id = coedge1_id;
+    coedge1.owner_loop = loop1_id.clone();
+    coedge1.pcurves = vec![PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([0.0, len0]).unwrap()),
+        ..PcurveUse::new(face0_first_pcurve.unwrap())
+    }];
+    face1.loops = crate::topology::FaceLoops::unspecified(vec![loop1_id]);
+    ir.geometry.faces.push(face1);
+    ir.geometry.loops.push(loop1);
+    ir.geometry.coedges.push(coedge1);
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
+    assert!(
+        approximator.surface(shared_surface.as_str()).is_some(),
+        "valid second face must keep the shared procedural surface fitted"
+    );
+}
+
+#[test]
+fn curve_domain_uses_closed_traversal_range_for_circle_and_ellipse() {
+    use crate::geometry::analytic::{CircleCurve, EllipseCurve};
+    use crate::math::Vector3;
+    use std::f64::consts::TAU;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let circle_id = CurveId::mint("test:model:curve#circle").unwrap();
+    let ellipse_id = CurveId::mint("test:model:curve#ellipse").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        circle_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        ellipse_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+                3.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let edges = super::CurveEdges {
+        edges: &ir.geometry.edges,
+        by_curve: std::sync::OnceLock::new(),
+    };
+    assert_eq!(
+        super::curve_domain(&index, &edges, &circle_id),
+        Some([0.0, TAU])
+    );
+    assert_eq!(
+        super::curve_domain(&index, &edges, &ellipse_id),
+        Some([0.0, TAU])
+    );
+}

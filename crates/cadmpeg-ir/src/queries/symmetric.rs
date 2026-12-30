@@ -858,26 +858,30 @@ impl<'a> StateSources<'a> {
             let Container::Ordered { members, .. } = container else {
                 return None;
             };
-            for member in members.get(..index)?.iter().rev() {
-                match self.at(scope_idx, configuration, &Position::After(member.clone())) {
-                    StateSourceLookup::Found(source) => return Some(source),
-                    StateSourceLookup::Invalid => return None,
-                    StateSourceLookup::Absent => {}
-                }
-                let stateless = match member {
-                    Member::Feature(feature) => ir.is_stateless(feature, configuration).ok()?,
-                    Member::Container(inner) => {
-                        for held in self.timelines[scope_idx].under(inner) {
-                            if !ir.is_stateless(held.feature, configuration).ok()? {
-                                return None;
-                            }
-                        }
-                        true
+            if let Some(found) = crate::design::anchored::find_entering_state(
+                members.get(..index)?.iter(),
+                |member| match self.at(
+                    scope_idx,
+                    configuration,
+                    &Position::After((*member).clone()),
+                ) {
+                    StateSourceLookup::Found(source) => Some(Some(source)),
+                    StateSourceLookup::Invalid => Some(None),
+                    StateSourceLookup::Absent => None,
+                },
+                |member| match member {
+                    Member::Feature(feature) => {
+                        ir.is_stateless(feature, configuration).unwrap_or(false)
                     }
-                };
-                if !stateless {
-                    return None;
-                }
+                    Member::Container(inner) => {
+                        self.timelines[scope_idx].under(inner).all(|held| {
+                            ir.is_stateless(held.feature, configuration)
+                                .unwrap_or(false)
+                        })
+                    }
+                },
+            ) {
+                return found;
             }
         }
         let (root, _) = around.last()?;

@@ -2403,7 +2403,6 @@ fn curve_domain(
     if let Some(domain) = carrier
         .geometry
         .solved()
-        .filter(|solved| matches!(solved, SolvedCurveGeometry::Nurbs(_)))
         .and_then(SolvedCurveGeometry::closed_traversal_range)
     {
         return Some(domain.endpoints());

@@ -71,63 +71,109 @@ pub(crate) const fn build_delim_table(comma: bool, line: bool) -> [bool; 256] {
 
 pub(crate) const DEEP_DELIM: [bool; 256] = build_delim_table(false, false);
 
-/// Advances past a JSON string starting at `start` (pointing at `b'"'`),
-/// returning the index after the closing quote or `bytes.len()` if unterminated.
-pub(crate) fn skip_json_string(bytes: &[u8], start: usize) -> usize {
-    let Some(mut pos) = start.checked_add(1) else {
-        return bytes.len();
-    };
-    while pos < bytes.len() {
-        let Some(hit) = memchr::memchr2(b'"', b'\\', &bytes[pos..]) else {
-            return bytes.len();
-        };
-        if bytes[pos + hit] == b'\\' {
-            pos = match pos.checked_add(hit).and_then(|at| at.checked_add(2)) {
-                Some(next) if next < bytes.len() => next,
-                _ => return bytes.len(),
-            };
-        } else {
-            return pos + hit + 1;
+/// Incremental JSON nesting scanner tracking string/escape state and depth
+/// across arbitrary byte chunks.
+#[derive(Debug, Default)]
+pub(crate) struct Scan {
+    pub(crate) depth: usize,
+    pub(crate) deepest: usize,
+    pub(crate) string: bool,
+    pub(crate) escaped: bool,
+}
+
+impl Scan {
+    pub(crate) fn byte(&mut self, byte: u8) {
+        if self.string {
+            if self.escaped {
+                self.escaped = false;
+            } else if byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.string = false;
+            }
+            return;
+        }
+        match byte {
+            b'"' => self.string = true,
+            b'{' | b'[' => {
+                self.depth += 1;
+                self.deepest = self.deepest.max(self.depth);
+            }
+            b'}' | b']' => {
+                if let Some(next) = self.depth.checked_sub(1) {
+                    self.depth = next;
+                }
+            }
+            _ => {}
         }
     }
-    bytes.len()
+
+    /// Advances past a JSON string starting at `start` (pointing at `b'"'`),
+    /// returning the index after the closing quote or `bytes.len()` if
+    /// unterminated.
+    pub(crate) fn skip_string(&mut self, bytes: &[u8], start: usize) -> usize {
+        let Some(mut pos) = start.checked_add(1) else {
+            self.string = true;
+            return bytes.len();
+        };
+        while pos < bytes.len() {
+            let Some(hit) = memchr::memchr2(b'"', b'\\', &bytes[pos..]) else {
+                self.string = true;
+                return bytes.len();
+            };
+            if bytes[pos + hit] == b'\\' {
+                pos = match pos.checked_add(hit).and_then(|at| at.checked_add(2)) {
+                    Some(next) if next < bytes.len() => next,
+                    Some(next) if next == bytes.len() => {
+                        self.string = true;
+                        return bytes.len();
+                    }
+                    _ => {
+                        self.string = true;
+                        self.escaped = true;
+                        return bytes.len();
+                    }
+                };
+            } else {
+                self.string = false;
+                self.escaped = false;
+                return pos + hit + 1;
+            }
+        }
+        self.string = true;
+        bytes.len()
+    }
+
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        let mut pos = 0;
+        while pos < bytes.len() {
+            if self.string {
+                self.byte(bytes[pos]);
+                pos += 1;
+                continue;
+            }
+            while pos < bytes.len() && !DEEP_DELIM[usize::from(bytes[pos])] {
+                pos += 1;
+            }
+            if pos >= bytes.len() {
+                break;
+            }
+            if bytes[pos] == b'"' {
+                pos = self.skip_string(bytes, pos);
+            } else {
+                self.byte(bytes[pos]);
+                pos += 1;
+            }
+        }
+    }
 }
 
 /// The depth of JSON text (§2.5), read without parsing it.
 #[doc(hidden)]
 pub fn text_depth(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let mut pos = 0;
-    let mut depth = 0_usize;
-    let mut deepest = 0_usize;
-    while pos < bytes.len() {
-        while pos < bytes.len() && !DEEP_DELIM[usize::from(bytes[pos])] {
-            pos += 1;
-        }
-        if pos >= bytes.len() {
-            break;
-        }
-        match bytes[pos] {
-            b'"' => {
-                pos = skip_json_string(bytes, pos);
-            }
-            b'{' | b'[' => {
-                depth += 1;
-                deepest = deepest.max(depth);
-                pos += 1;
-            }
-            b'}' | b']' => {
-                if let Some(next) = depth.checked_sub(1) {
-                    depth = next;
-                }
-                pos += 1;
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-    deepest
+    let mut scan = Scan::default();
+    scan.feed(text.as_bytes());
+    scan.deepest
 }
 
 thread_local! {

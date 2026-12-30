@@ -98,21 +98,42 @@ pub struct DesignConfiguration {
 arena_record!(DesignConfiguration, DesignConfiguration, id);
 
 /// Appends `arrangement` to `in_force` when none of its first `checked`
+/// entries replaces it and `admit` accepts it.
+///
+/// # Errors
+///
+/// Returns the error from `admit`.
+pub fn try_push_unreplaced_in<'a, E>(
+    in_force: &mut Vec<&'a Arrangement>,
+    checked: usize,
+    arrangement: &'a Arrangement,
+    admit: impl FnOnce() -> Result<(), E>,
+) -> Result<bool, E> {
+    if in_force
+        .iter()
+        .take(checked)
+        .any(|existing| existing.replaces(arrangement))
+    {
+        return Ok(false);
+    }
+    admit()?;
+    in_force.push(arrangement);
+    Ok(true)
+}
+
+/// Appends `arrangement` to `in_force` when none of its first `checked`
 /// entries replaces it.
 pub fn push_unreplaced_in<'a>(
     in_force: &mut Vec<&'a Arrangement>,
     checked: usize,
     arrangement: &'a Arrangement,
 ) -> bool {
-    if in_force
-        .iter()
-        .take(checked)
-        .any(|existing| existing.replaces(arrangement))
-    {
-        return false;
-    }
-    in_force.push(arrangement);
-    true
+    matches!(
+        try_push_unreplaced_in::<std::convert::Infallible>(in_force, checked, arrangement, || Ok(
+            ()
+        )),
+        Ok(true)
+    )
 }
 
 /// Appends `arrangement` to `in_force` when no entry already in it replaces it.
