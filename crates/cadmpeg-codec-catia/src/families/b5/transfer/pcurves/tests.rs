@@ -142,7 +142,8 @@ fn constant_u_line_on_left_handed_cone_matches_surface_chart() {
         let SolvedCurveGeometry::Line(line) = lifted else {
             panic!("expected generator line on left-handed cone, got {lifted:?}");
         };
-        let expected = super::super::graph::analytic_point(&cone, [0.5, 0.0]).expect("cone point");
+        let expected =
+            crate::families::b5::graph::analytic_point(&cone, [0.5, 0.0]).expect("cone point");
         let actual = line.origin().get();
         let dist = ((actual.x - expected[0]).powi(2)
             + (actual.y - expected[1]).powi(2)
@@ -160,7 +161,10 @@ fn pcurve_on_revolution_surface_fits_and_reports_loss() {
     crate::test_support::with_service_context(|ctx| {
         let profile = crate::families::b5::graph::B5Profile::Line {
             point: test_b5::point([2.0, 0.0, 0.0]),
-            direction: cadmpeg_ir::scalar::FiniteVector3::new(0.0, 0.0, 1.0).expect("finite"),
+            direction: cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(
+                0.0, 0.0, 1.0,
+            ))
+            .expect("finite"),
             parameter_range: test_b5::increasing([-1.0, 1.0]),
         };
         let profiles = std::collections::BTreeMap::from([(9, profile)]);
