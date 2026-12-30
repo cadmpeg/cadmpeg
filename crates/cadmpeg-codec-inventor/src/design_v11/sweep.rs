@@ -6,7 +6,10 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepGuide, SweepSection};
+use cadmpeg_ir::design::ops::swept::{
+    Guide, Loft, LoftShape, Section, Spine, SpineLimits, Sweep, SweepControls, SweepGuide,
+    SweepSection,
+};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -52,6 +55,21 @@ pub(super) fn project(
             ) else {
                 return Ok(None);
             };
+            let mut extra_profiles = Vec::with_capacity(partial.extra_profiles.len());
+            let mut extra_unread = 0_usize;
+            for extra in &partial.extra_profiles {
+                let Some((selection, resolved)) =
+                    resolved_selection(extra, selection_reads, SelectionKind::Profile(sketches))
+                else {
+                    return Ok(None);
+                };
+                if !resolved {
+                    extra_unread = extra_unread.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor sweep section count overflow")
+                    })?;
+                }
+                extra_profiles.push(selection);
+            }
             let Some((path, path_resolved)) =
                 resolved_selection(partial.path, selection_reads, SelectionKind::Path)
             else {
@@ -66,28 +84,51 @@ pub(super) fn project(
                     return Ok(None);
                 };
                 rail_read = read;
-                guides.push(SweepGuide::new(path));
+                guides.push(path);
             }
-            let operation = FeatureOperation::Sweep(Box::new(Sweep {
-                guides,
-                native_options: options,
-                source_settings: settings,
-                ..Sweep::new(
-                    SweepSection::Profile(profile),
-                    path,
-                    SweepControls::new(),
-                    SpineLimits::new(),
-                    SolidOutput {
-                        body: Some(BodyForm::Solid),
-                        boolean: Some(partial.boolean),
-                        ..SolidOutput::new()
-                    },
-                )
-            }));
+            let output = SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(partial.boolean),
+                ..SolidOutput::new()
+            };
+            let operation = if extra_profiles.is_empty() {
+                FeatureOperation::Sweep(Box::new(Sweep {
+                    guides: guides.into_iter().map(SweepGuide::new).collect(),
+                    native_options: options,
+                    source_settings: settings,
+                    ..Sweep::new(
+                        SweepSection::Profile(profile),
+                        path,
+                        SweepControls::new(),
+                        SpineLimits::new(),
+                        output,
+                    )
+                }))
+            } else {
+                let mut sections =
+                    Vec::with_capacity(extra_profiles.len().checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor sweep section count overflow")
+                    })?);
+                sections.push(Section::of(profile));
+                sections.extend(extra_profiles.into_iter().map(Section::of));
+                FeatureOperation::Loft(Box::new(Loft {
+                    sections,
+                    spine: Some(Spine::Path {
+                        path,
+                        controls: Box::new(SweepControls::new()),
+                    }),
+                    guides: guides.into_iter().map(Guide::new).collect(),
+                    native_options: options,
+                    source_settings: settings,
+                    ..Loft::new(LoftShape::new(), output)
+                }))
+            };
             let unread = [profile_resolved, path_resolved]
                 .iter()
                 .filter(|read| !**read)
-                .count();
+                .count()
+                .checked_add(extra_unread)
+                .ok_or_else(|| CodecError::malformed("Inventor sweep unread count overflow"))?;
             let wire_path = path_resolved
                 && matches!(
                     selection_reads.get(partial.path.id().as_str()),
@@ -107,13 +148,9 @@ pub(super) fn project(
                     unread
                 )
             };
-            let further = match partial.further_sections {
-                0 => String::new(),
-                count => format!("; it leaves {count} further section selection(s) unread"),
-            };
             losses.push(InventorLossCode::FeatureSweepDefinitionPartial.note(format!(
-            "{retained}{further}; the path law, orientation, controls, and result topology remain unresolved."
-        )));
+                "{retained}; the path law, orientation, controls, and result topology remain unresolved."
+            )));
             if wire_path {
                 losses.push(InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
                 "Sweep {} keeps its path as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06).",
@@ -140,10 +177,10 @@ pub(super) fn project(
 
 pub(super) struct PartialSweep<'a> {
     pub(super) profile: &'a PmDcFeatureProperty,
+    pub(super) extra_profiles: Vec<&'a PmDcFeatureProperty>,
     pub(super) path: &'a PmDcFeatureProperty,
     pub(super) rail: Option<&'a PmDcFeatureProperty>,
     pub(super) boolean: Boolean,
-    pub(super) further_sections: usize,
 }
 
 pub(super) fn sweep_operands<'a>(
@@ -173,7 +210,12 @@ pub(super) fn sweep_operands<'a>(
     let items = operands
         .record(slots[0])?
         .listed(PmDcFeatureReferenceFamily::BoundaryPatch)?;
-    let profile = selection(*items.references().first()?)?;
+    let (first, rest) = items.references().split_first()?;
+    let profile = selection(*first)?;
+    let extra_profiles = rest
+        .iter()
+        .map(|reference| selection(*reference))
+        .collect::<Option<Vec<_>>>()?;
     let path = selection(slots[1])?;
     let rail = if slots[11].index() != 0 {
         Some(selection(slots[11])?)
@@ -181,8 +223,8 @@ pub(super) fn sweep_operands<'a>(
         None
     };
     Some(PartialSweep {
-        further_sections: items.references().len().checked_sub(1)?,
         profile,
+        extra_profiles,
         path,
         rail,
         boolean,

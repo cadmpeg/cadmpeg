@@ -1050,13 +1050,15 @@ fn round(
     let mut selection_unread = false;
     let mut radii_assumed = 0_usize;
     for k in 0..count {
-        let (edges, stated) = edges_of(
-            cluster,
-            types,
-            object,
-            end,
-            stride(ROUND_PROXY_AFTER_NAME, k, ROUND_STRIDE)?,
-        )?;
+        let edges_at = stride(ROUND_PROXY_AFTER_NAME, k, ROUND_STRIDE)?;
+        let (edges, stated) = match edges_of(cluster, types, object, end, edges_at) {
+            Ok(result) => result,
+            Err(reason) => {
+                selection_unread = true;
+                unread_operands.push(format!("the edges of edge set {k}: {reason}"));
+                continue;
+            }
+        };
         selection_unread |= !stated;
         let kind_at = stride(
             ROUND_KIND_AFTER_NAME,
@@ -1097,6 +1099,9 @@ fn round(
             hold: [None, None],
         });
     }
+    if sets.is_empty() {
+        return Err("no edge set reads".to_owned());
+    }
     let mut selections: Vec<_> = sets
         .iter_mut()
         .filter_map(|set| match set {
@@ -1134,12 +1139,23 @@ fn chamfer(
         return Err("the edge slot names no topology proxy".to_owned());
     };
     let mut selections = Vec::new();
+    let mut unread_operands = Vec::new();
     let mut stated = true;
     for index in 0..count {
         let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?;
-        let (edges, read) = edges_of(cluster, types, object, end, edges_at)?;
-        stated &= read;
-        selections.push(edges);
+        match edges_of(cluster, types, object, end, edges_at) {
+            Ok((edges, read)) => {
+                stated &= read;
+                selections.push(edges);
+            }
+            Err(reason) => {
+                stated = false;
+                unread_operands.push(format!("the edges of edge set {index}: {reason}"));
+            }
+        }
+    }
+    if selections.is_empty() {
+        return Err("no edge set reads".to_owned());
     }
     if count > 1 && !is(kind, CHAMFER_EQUAL) {
         return Err(format!(
@@ -1194,7 +1210,7 @@ fn chamfer(
                 .collect(),
             ..Chamfer::new(BlendControls::default())
         })),
-        unread: Vec::new(),
+        unread: unread_operands,
         selection_unread: !stated || has_reference,
         thread: ThreadNotes::default(),
         radii_assumed: 0,

@@ -229,14 +229,16 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
         .get("targets")
         .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
         .or_else(|| record.get("participants"));
-    let Some(names) = listed
-        .and_then(Value::as_array)
-        .filter(|names| !names.is_empty())
-    else {
+    let Some(listed) = listed.filter(|value| !value.is_null()) else {
         return Targets::unread(Anchor::Input);
     };
+    let Some(names) = listed.as_array().filter(|names| !names.is_empty()) else {
+        return unread(listed.to_string())
+            .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
+    };
     if names[..] == [json!("*")] {
-        return Targets::unread(Anchor::Input);
+        return unread(listed.to_string())
+            .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
     }
     bodies
         .selection(names)

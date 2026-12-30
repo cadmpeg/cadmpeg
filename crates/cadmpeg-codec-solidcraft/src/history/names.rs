@@ -229,15 +229,18 @@ pub(super) fn picks<O: MemberOrder>(
     let mut picks = Vec::new();
     for (name, point) in names.iter().zip(points) {
         let name = name.as_str()?;
-        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(parse(
-            name, catalog,
-        )?));
+        let target = parse(name, catalog).map_or(
+            cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+            cadmpeg_ir::design::selection::PickTarget::Entity,
+        );
+        let mut pick = Picked::new(target);
         pick.native = make::native_name(name);
-        let at = sketch::numbers3(Some(point))?;
-        pick.witness = Some(Witness {
-            point: Some(make::point3(at)?),
-            ..Witness::default()
-        });
+        if let Some(point) = sketch::numbers3(Some(point)).and_then(make::point3) {
+            pick.witness = Some(Witness {
+                point: Some(point),
+                ..Witness::default()
+            });
+        }
         picks.push(pick);
     }
     make::selection(picks)

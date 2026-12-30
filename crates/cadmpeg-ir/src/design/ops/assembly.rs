@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 use super::body::ScaleFactors;
 use super::shared::{Joint, PatternLayout};
 use crate::design::construction::{kinds, Construction, PlaneValue};
-use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ids::FeatureId;
 use crate::design::names::InstanceIndex;

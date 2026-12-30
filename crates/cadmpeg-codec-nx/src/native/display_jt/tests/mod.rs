@@ -1346,7 +1346,11 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
     let mut path = super::DisplayJtPath {
         placement: cadmpeg_ir::transform::Transform::identity(),
         final_transform: false,
+        ambient: [None; 4],
         diffuse: [None; 4],
+        specular: [None; 4],
+        emission: [None; 4],
+        shininess: None,
         override_vertex_colors: None,
         final_material: false,
         node_path: Vec::new(),
@@ -1388,6 +1392,40 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
         path.diffuse.map(|value| value.map(UnitBinary32::get)),
         [Some(0.1), Some(0.2), Some(0.3), Some(0.8)]
     );
+
+    let mut full = material([0.2, 0.3, 0.4, 1.0], 0, 0);
+    full.ambient = super::jt_rgba_from_wire([0.1, 0.2, 0.3, 1.0]).unwrap();
+    full.specular = super::jt_rgba_from_wire([0.5, 0.6, 0.7, 1.0]).unwrap();
+    full.emission = super::jt_rgba_from_wire([0.2, 0.0, 0.1, 1.0]).unwrap();
+    full.shininess = cadmpeg_jt::elements::JtShininess::new(32.0).unwrap();
+    let mut non_diffuse_path = super::DisplayJtPath {
+        placement: cadmpeg_ir::transform::Transform::identity(),
+        final_transform: false,
+        ambient: [None; 4],
+        diffuse: [None; 4],
+        specular: [None; 4],
+        emission: [None; 4],
+        shininess: None,
+        override_vertex_colors: None,
+        final_material: false,
+        node_path: Vec::new(),
+        instance_path: Vec::new(),
+    };
+    super::accumulate_display_jt_material(&mut non_diffuse_path, &full);
+    let properties = super::display_jt_path_properties(&non_diffuse_path);
+    assert_eq!(
+        properties.get("ambient.r").map(|v| v.get()),
+        Some(f64::from(0.1_f32))
+    );
+    assert_eq!(
+        properties.get("specular.g").map(|v| v.get()),
+        Some(f64::from(0.6_f32))
+    );
+    assert_eq!(
+        properties.get("emission.b").map(|v| v.get()),
+        Some(f64::from(0.1_f32))
+    );
+    assert_eq!(properties.get("shininess").map(|v| v.get()), Some(32.0));
 }
 
 #[test]

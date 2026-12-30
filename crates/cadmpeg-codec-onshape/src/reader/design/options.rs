@@ -44,15 +44,31 @@ pub(super) fn unstated<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Vec<&'a
 
 /// Whether `row` holds a value, or a part of one, that [`value`] leaves out.
 fn drops(row: &Value) -> bool {
-    if let Some(queries) = row.get("queries").and_then(Value::as_array) {
+    if let Some(queries) = row.get("queries").filter(|value| !value.is_null()) {
+        let Some(queries) = queries.as_array() else {
+            return true;
+        };
         return queries.iter().any(|row| {
-            let ids = row.get("deterministicIds").and_then(Value::as_array);
+            let raw_ids = row.get("deterministicIds").filter(|value| !value.is_null());
+            if raw_ids.is_some_and(|value| !value.is_array()) {
+                return true;
+            }
+            let ids = raw_ids.and_then(Value::as_array);
             let empty = ids.is_some_and(Vec::is_empty);
-            ids.is_some_and(|ids| ids.iter().any(|id| !id.is_string()))
-                || (!empty && query(row).is_none())
+            let bad_id = ids.is_some_and(|ids| ids.iter().any(|id| !id.is_string()));
+            let has_query_field = |key| {
+                row.get(key)
+                    .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
+            };
+            bad_id
+                || (query(row).is_none()
+                    && (!empty || has_query_field("queryString") || has_query_field("featureId")))
         });
     }
-    if let Some(items) = row.get("items").and_then(Value::as_array) {
+    if let Some(items) = row.get("items").filter(|value| !value.is_null()) {
+        let Some(items) = items.as_array() else {
+            return true;
+        };
         return items.iter().any(|item| {
             item.get("parameters")
                 .and_then(Value::as_array)

@@ -166,11 +166,30 @@ fn sweep(
     let path = trace(cluster, types, listed, ir, object.id, *path, "path")?;
     let mut incomplete = !path.stated;
     let mut dropped = path.losses;
-    let mut sections = lists
-        .sections
-        .iter()
-        .map(|id| profiles_selection(ir, cluster, types, owner, &[*id], false, "section"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut sections = Vec::with_capacity(lists.sections.len());
+    let mut has_readable_section = false;
+    for id in &lists.sections {
+        match profiles_selection(ir, cluster, types, owner, &[*id], false, "section") {
+            Ok(selection) => {
+                has_readable_section = true;
+                sections.push(selection);
+            }
+            Err(reason) => {
+                incomplete = true;
+                dropped.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                    "a section of sweep feature object {:#x} does not read: {reason}; the sweep keeps its other sections",
+                    object.id
+                )));
+                sections.push(cadmpeg_ir::design::selection::Selection::new(
+                    cadmpeg_ir::design::selection::Anchor::Input,
+                    cadmpeg_ir::design::selection::Picks::Unread,
+                ));
+            }
+        }
+    }
+    if !has_readable_section {
+        return Err("the sweep stores no readable section profile".to_owned());
+    }
     let mut guide_curves = Vec::new();
     for guide in guides {
         match trace(cluster, types, listed, ir, object.id, *guide, "guide") {

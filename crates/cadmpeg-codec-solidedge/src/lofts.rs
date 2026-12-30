@@ -12,7 +12,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
-use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -91,14 +91,38 @@ pub(crate) fn operands(
     losses: &mut Vec<LossNote>,
 ) -> Result<Operands, String> {
     let mut sections = Vec::new();
+    let mut readable_sections = 0_usize;
     let mut incomplete = false;
     let mut proxy_sections = 0_usize;
     for word in loft_section_words(cluster, types, object, end) {
-        let profile = word.map_err(|()| "the feature block holds no section slot".to_owned())?;
+        let unread_slot = |reason: String, losses: &mut Vec<LossNote>, incomplete: &mut bool| {
+            *incomplete = true;
+            losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                "loft feature object {:#x}: {reason}; the loft keeps its other sections",
+                object.id
+            )));
+            Selection::new(Anchor::Input, Picks::Unread)
+        };
+        let profile = match word {
+            Ok(profile) => profile,
+            Err(()) => {
+                sections.push(Section::of(unread_slot(
+                    "the feature block holds no section slot".to_owned(),
+                    losses,
+                    &mut incomplete,
+                )));
+                continue;
+            }
+        };
         let selection = if let Some(proxy) = cluster.object_of_class(types, profile, PROXY_CLASS) {
             let (selection, stated) = edge_selection(&proxy);
             if matches!(selection.picks, Picks::Unread) {
-                return Err("the section proxy stores no readable edge".to_owned());
+                sections.push(Section::of(unread_slot(
+                    "the section proxy stores no readable edge".to_owned(),
+                    losses,
+                    &mut incomplete,
+                )));
+                continue;
             }
             if !stated {
                 incomplete = true;
@@ -112,13 +136,22 @@ pub(crate) fn operands(
                 .ok_or_else(|| "the loft section count overflowed".to_owned())?;
             selection
         } else {
-            select(profile, "section")?
+            match select(profile, "section") {
+                Ok(selection) => selection,
+                Err(reason) => {
+                    sections.push(Section::of(unread_slot(reason, losses, &mut incomplete)));
+                    continue;
+                }
+            }
         };
+        readable_sections = readable_sections
+            .checked_add(1)
+            .ok_or_else(|| "the loft section count overflowed".to_owned())?;
         sections.push(Section::of(selection));
     }
-    if sections.len() < MIN_SECTIONS {
+    if sections.len() < MIN_SECTIONS || readable_sections < MIN_SECTIONS {
         return Err(format!(
-            "the feature names {} section profile(s)",
+            "the feature names {readable_sections} readable section profile(s) out of {}",
             sections.len()
         ));
     }

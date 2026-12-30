@@ -3981,7 +3981,11 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
 struct DisplayJtPath {
     placement: Transform,
     final_transform: bool,
+    ambient: [Option<UnitBinary32>; 4],
     diffuse: [Option<UnitBinary32>; 4],
+    specular: [Option<UnitBinary32>; 4],
+    emission: [Option<UnitBinary32>; 4],
+    shininess: Option<JtShininess>,
     override_vertex_colors: Option<bool>,
     final_material: bool,
     node_path: Vec<u32>,
@@ -4013,7 +4017,11 @@ fn accumulate_display_jt_material(
     path: &mut DisplayJtPath,
     attribute: &DisplayJtMaterialAttribute,
 ) {
+    const AMBIENT: u32 = 1 << 0;
     const LEGACY_DIFFUSE: u32 = 1 << 1;
+    const SPECULAR: u32 = 1 << 2;
+    const EMISSION: u32 = 1 << 3;
+    const SHININESS: u32 = 1 << 4;
     const OVERRIDE_VERTEX_COLORS: u32 = 1 << 5;
     const DIFFUSE_RGB: u32 = 1 << 7;
     const DIFFUSE_ALPHA: u32 = 1 << 8;
@@ -4029,6 +4037,20 @@ fn accumulate_display_jt_material(
         JtMaterialVersion::One => attribute.field_inhibit_flags & LEGACY_DIFFUSE != 0,
         JtMaterialVersion::Two(_) => attribute.field_inhibit_flags & DIFFUSE_ALPHA != 0,
     };
+    for (flag, target, source) in [
+        (AMBIENT, &mut path.ambient, attribute.ambient),
+        (SPECULAR, &mut path.specular, attribute.specular),
+        (EMISSION, &mut path.emission, attribute.emission),
+    ] {
+        if attribute.field_inhibit_flags & flag == 0 {
+            for (slot, component) in target.iter_mut().zip(source) {
+                *slot = Some(component);
+            }
+        }
+    }
+    if attribute.field_inhibit_flags & SHININESS == 0 {
+        path.shininess = Some(attribute.shininess);
+    }
     if !rgb_inhibited {
         for (target, component) in path.diffuse[..3].iter_mut().zip(attribute.diffuse) {
             *target = Some(component);
@@ -4041,6 +4063,34 @@ fn accumulate_display_jt_material(
         path.override_vertex_colors = Some(attribute.data_flags & 0x20 != 0);
     }
     path.final_material |= attribute.state_flags & 0x01 != 0;
+}
+
+fn display_jt_path_properties(
+    path: &DisplayJtPath,
+) -> std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal> {
+    let mut properties = std::collections::BTreeMap::new();
+    for (channel, rgba) in [
+        ("ambient", path.ambient),
+        ("specular", path.specular),
+        ("emission", path.emission),
+    ] {
+        for (component, value) in ["r", "g", "b", "a"].into_iter().zip(rgba) {
+            if let (Some(key), Some(real)) = (
+                cadmpeg_core::text::NonBlankString::new(format!("{channel}.{component}")),
+                value.and_then(|v| FiniteReal::new(f64::from(v.get()))),
+            ) {
+                properties.insert(key, real);
+            }
+        }
+    }
+    if let (Some(key), Some(real)) = (
+        cadmpeg_core::text::NonBlankString::new("shininess"),
+        path.shininess
+            .and_then(|v| FiniteReal::new(f64::from(v.get()))),
+    ) {
+        properties.insert(key, real);
+    }
+    properties
 }
 
 fn display_jt_path_color(path: &DisplayJtPath) -> Option<Color> {
@@ -4282,7 +4332,11 @@ fn resolve_display_jt_node_paths(
         parent_states.push(DisplayJtPath {
             placement: Transform::identity(),
             final_transform: false,
+            ambient: [None; 4],
             diffuse: [None; 4],
+            specular: [None; 4],
+            emission: [None; 4],
+            shininess: None,
             override_vertex_colors: None,
             final_material: false,
             node_path: Vec::new(),
@@ -4338,11 +4392,16 @@ fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(millimetres(x), millimetres(y), millimetres(z)))
 }
 
+pub(super) type DisplayJtAppearance = (
+    Color,
+    std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
+);
+
 pub(super) fn display_jt_tessellations(
     ctx: &DecodeContext<'_>,
     inputs: &DisplayJtTessellationInputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<(Tessellation, u64, Option<Color>)>, CodecError> {
+) -> Result<Vec<(Tessellation, u64, Option<DisplayJtAppearance>)>, CodecError> {
     let DisplayJtTessellationInputs {
         meshes,
         coordinates,
@@ -4490,7 +4549,7 @@ pub(super) fn display_jt_tessellations(
             let placement = required!(PositiveReal::new(MM_PER_METRE)
                 .and_then(|scale| path.placement.scaled_translation(scale)));
             let color = if color_array.is_none() || path.override_vertex_colors == Some(true) {
-                display_jt_path_color(&path)
+                display_jt_path_color(&path).map(|color| (color, display_jt_path_properties(&path)))
             } else {
                 None
             };
