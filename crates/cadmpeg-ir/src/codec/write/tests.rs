@@ -332,7 +332,7 @@ macro_rules! synthesized_backend {
     ) => {
         $(#[$meta])*
         struct $name$(($field))?;
-        synthesized_backend!(@impl $name; $($rest)*);
+        crate::codec::write::tests::synthesized_backend!(@impl $name; $($rest)*);
     };
     (
         $(#[$meta:meta])*
@@ -341,7 +341,7 @@ macro_rules! synthesized_backend {
     ) => {
         $(#[$meta])*
         struct $name { $($fname: $fty,)* }
-        synthesized_backend!(@impl $name; $($rest)*);
+        crate::codec::write::tests::synthesized_backend!(@impl $name; $($rest)*);
     };
     (
         @impl $name:ident;
