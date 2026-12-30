@@ -2,6 +2,8 @@
 //! Body entries of the `PartsLiteData` stream and the display state they
 //! state (`docs/formats/solidedge.md` §12.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, HashMap};
@@ -91,7 +93,10 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
             Form::Current => entry::KIND,
             Form::Older => older::KIND,
         };
-        match View::u32_le_at(bytes, start + kind_at) {
+        let Some(kind_pos) = start.checked_add(kind_at) else {
+            return DesignEntries::Unproved;
+        };
+        match View::u32_le_at(bytes, kind_pos) {
             Some(KIND_DESIGN)
                 if found == DesignEntries::Absent && body_entry(bytes, start, form).is_some() =>
             {
@@ -102,7 +107,10 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
             }
             Some(_) => {}
         }
-        from = start + 1;
+        let Some(next) = start.checked_add(1) else {
+            break;
+        };
+        from = next;
     }
     found
 }
@@ -171,6 +179,7 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
 
 fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
     let (name, _) = crate::counted_span(bytes, tail.checked_add(body_name::COUNT)?, 2)?;
-    (1..=NAME_LIMIT).contains(&(name.len() / 2)).then_some(())?;
+    let units = name.len().checked_div(2)?;
+    (1..=NAME_LIMIT).contains(&units).then_some(())?;
     cadmpeg_core::decode::utf16le(name)
 }

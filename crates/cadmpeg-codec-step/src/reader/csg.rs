@@ -131,7 +131,11 @@ impl Shape {
     fn placed(&self, frame: &Frame) -> Self {
         let place = |point: cadmpeg_ir::math::Point3| frame.point(point.x, point.y, point.z);
         let turn = |vector: Vector3| {
-            frame.x.scale(vector.x) + frame.y.scale(vector.y) + frame.z.scale(vector.z)
+            Vector3::new(
+                frame.x.x * vector.x + frame.y.x * vector.y + frame.z.x * vector.z,
+                frame.x.y * vector.x + frame.y.y * vector.y + frame.z.y * vector.z,
+                frame.x.z * vector.x + frame.y.z * vector.y + frame.z.z * vector.z,
+            )
         };
         let moved = |inner: &Frame| Frame {
             origin: place(inner.origin),

@@ -197,6 +197,7 @@ where
                     sources: &[],
                     resolve: &resolve,
                     prev_contiguous: &prev_contiguous,
+                    allow_unextended_mapped: false,
                 };
                 match parse_surface_wrapper(record.class(), bytes, &lookup)? {
                     SurfaceWrapper::Alias(reference) => {

@@ -6,6 +6,7 @@
 //! Invalid entities and invalid basis/scale/weight/knot entries are isolated
 //! with their STEP entity id and exact field/item position while valid
 //! siblings continue to decode intact.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,14 +143,14 @@ fn parse_local_b_spline(
         .get(offset)
         .and_then(Value::integer)
         .ok_or_else(|| format!("LOCAL_B_SPLINE #{id} missing integer degree"))?;
-    let knots = base
-        .parameters
-        .get(offset + 1)
+    let knots = offset
+        .checked_add(1)
+        .and_then(|idx| base.parameters.get(idx))
         .and_then(int_list)
         .ok_or_else(|| format!("LOCAL_B_SPLINE #{id} missing integer knots list"))?;
-    let multiplicities = base
-        .parameters
-        .get(offset + 2)
+    let multiplicities = offset
+        .checked_add(2)
+        .and_then(|idx| base.parameters.get(idx))
         .and_then(int_list)
         .ok_or_else(|| format!("LOCAL_B_SPLINE #{id} missing integer multiplicities list"))?;
     Ok(LocalBSplineBasis {
@@ -241,52 +242,52 @@ fn parse_spline_record(
                     })?;
                 referenced_bases.extend(b_refs.iter().copied());
                 let b_splines = resolve_bases("u", &b_refs, bases, base_errors)?;
-                let knot_values = base
-                    .parameters
-                    .get(offset + 1)
+                let knot_values = offset
+                    .checked_add(1)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| "knot_values: missing list of real knot values".to_owned())?;
-                let cp_refs = base
-                    .parameters
-                    .get(offset + 2)
+                let cp_refs = offset
+                    .checked_add(2)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(ref_list)
                     .ok_or_else(|| {
                         "control_points_list: missing list of CARTESIAN_POINT references".to_owned()
                     })?;
-                let scaling_factors = base
-                    .parameters
-                    .get(offset + 3)
+                let scaling_factors = offset
+                    .checked_add(3)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| {
                         "scaling_factors: missing list of real scaling factors".to_owned()
                     })?;
-                let closed = base
-                    .parameters
-                    .get(offset + 4)
+                let closed = offset
+                    .checked_add(4)
+                    .and_then(|idx| base.parameters.get(idx))
                     .ok_or_else(|| "closed_curve: missing logical flag".to_owned())
                     .and_then(|v| {
                         logical_flag(v)
                             .map_err(|()| "closed_curve: invalid logical flag".to_owned())
                     })?;
-                let spline_type = base
-                    .parameters
-                    .get(offset + 5)
+                let spline_type = offset
+                    .checked_add(5)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::enumeration)
                     .and_then(LocallyRefinedSplineType::from_token)
                     .ok_or_else(|| {
                         "locally_refined_spline_type: invalid or missing enum".to_owned()
                     })?;
-                let self_intersect = base
-                    .parameters
-                    .get(offset + 6)
+                let self_intersect = offset
+                    .checked_add(6)
+                    .and_then(|idx| base.parameters.get(idx))
                     .ok_or_else(|| "self_intersect: missing logical flag".to_owned())
                     .and_then(|v| {
                         logical_flag(v)
                             .map_err(|()| "self_intersect: invalid logical flag".to_owned())
                     })?;
-                let domain = base
-                    .parameters
-                    .get(offset + 7)
+                let domain = offset
+                    .checked_add(7)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(domain_pair)
                     .ok_or_else(|| "domain: expected [min, max] real pair".to_owned())?;
                 (
@@ -311,9 +312,9 @@ fn parse_spline_record(
                     .ok_or_else(|| {
                         "u_b_splines: missing list of LOCAL_B_SPLINE references".to_owned()
                     })?;
-                let v_refs = base
-                    .parameters
-                    .get(offset + 1)
+                let v_refs = offset
+                    .checked_add(1)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(ref_list)
                     .ok_or_else(|| {
                         "v_b_splines: missing list of LOCAL_B_SPLINE references".to_owned()
@@ -322,69 +323,69 @@ fn parse_spline_record(
                 referenced_bases.extend(v_refs.iter().copied());
                 let u_b_splines = resolve_bases("u", &u_refs, bases, base_errors)?;
                 let v_b_splines = resolve_bases("v", &v_refs, bases, base_errors)?;
-                let u_knots = base
-                    .parameters
-                    .get(offset + 2)
+                let u_knots = offset
+                    .checked_add(2)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| "u_knots: missing list of real knot values".to_owned())?;
-                let v_knots = base
-                    .parameters
-                    .get(offset + 3)
+                let v_knots = offset
+                    .checked_add(3)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| "v_knots: missing list of real knot values".to_owned())?;
-                let cp_refs = base
-                    .parameters
-                    .get(offset + 4)
+                let cp_refs = offset
+                    .checked_add(4)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(ref_list)
                     .ok_or_else(|| {
                         "control_points_list: missing list of CARTESIAN_POINT references".to_owned()
                     })?;
-                let scaling_factors = base
-                    .parameters
-                    .get(offset + 5)
+                let scaling_factors = offset
+                    .checked_add(5)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| {
                         "scaling_factors: missing list of real scaling factors".to_owned()
                     })?;
-                let linearly_independent = base
-                    .parameters
-                    .get(offset + 6)
+                let linearly_independent = offset
+                    .checked_add(6)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::enumeration)
                     .and_then(LinearlyIndependentKind::from_token)
                     .ok_or_else(|| "linearly_independent: invalid or missing enum".to_owned())?;
-                let spline_type = base
-                    .parameters
-                    .get(offset + 7)
+                let spline_type = offset
+                    .checked_add(7)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::enumeration)
                     .and_then(LocallyRefinedSplineType::from_token)
                     .ok_or_else(|| {
                         "locally_refined_spline_type: invalid or missing enum".to_owned()
                     })?;
-                let self_intersect = base
-                    .parameters
-                    .get(offset + 8)
+                let self_intersect = offset
+                    .checked_add(8)
+                    .and_then(|idx| base.parameters.get(idx))
                     .ok_or_else(|| "self_intersect: missing logical flag".to_owned())
                     .and_then(|v| {
                         logical_flag(v)
                             .map_err(|()| "self_intersect: invalid logical flag".to_owned())
                     })?;
-                let u_closed = base
-                    .parameters
-                    .get(offset + 9)
+                let u_closed = offset
+                    .checked_add(9)
+                    .and_then(|idx| base.parameters.get(idx))
                     .ok_or_else(|| "u_closed: missing logical flag".to_owned())
                     .and_then(|v| {
                         logical_flag(v).map_err(|()| "u_closed: invalid logical flag".to_owned())
                     })?;
-                let v_closed = base
-                    .parameters
-                    .get(offset + 10)
+                let v_closed = offset
+                    .checked_add(10)
+                    .and_then(|idx| base.parameters.get(idx))
                     .ok_or_else(|| "v_closed: missing logical flag".to_owned())
                     .and_then(|v| {
                         logical_flag(v).map_err(|()| "v_closed: invalid logical flag".to_owned())
                     })?;
-                let domain_list = base
-                    .parameters
-                    .get(offset + 11)
+                let domain_list = offset
+                    .checked_add(11)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::list)
                     .filter(|list| list.len() == 2)
                     .ok_or_else(|| "domain: expected 2x2 real list".to_owned())?;
@@ -422,16 +423,16 @@ fn parse_spline_record(
                     .ok_or_else(|| {
                         "u_b_splines: missing list of LOCAL_B_SPLINE references".to_owned()
                     })?;
-                let v_refs = base
-                    .parameters
-                    .get(offset + 1)
+                let v_refs = offset
+                    .checked_add(1)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(ref_list)
                     .ok_or_else(|| {
                         "v_b_splines: missing list of LOCAL_B_SPLINE references".to_owned()
                     })?;
-                let w_refs = base
-                    .parameters
-                    .get(offset + 2)
+                let w_refs = offset
+                    .checked_add(2)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(ref_list)
                     .ok_or_else(|| {
                         "w_b_splines: missing list of LOCAL_B_SPLINE references".to_owned()
@@ -442,52 +443,52 @@ fn parse_spline_record(
                 let u_b_splines = resolve_bases("u", &u_refs, bases, base_errors)?;
                 let v_b_splines = resolve_bases("v", &v_refs, bases, base_errors)?;
                 let w_b_splines = resolve_bases("w", &w_refs, bases, base_errors)?;
-                let u_knots = base
-                    .parameters
-                    .get(offset + 3)
+                let u_knots = offset
+                    .checked_add(3)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| "u_knots: missing list of real knot values".to_owned())?;
-                let v_knots = base
-                    .parameters
-                    .get(offset + 4)
+                let v_knots = offset
+                    .checked_add(4)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| "v_knots: missing list of real knot values".to_owned())?;
-                let w_knots = base
-                    .parameters
-                    .get(offset + 5)
+                let w_knots = offset
+                    .checked_add(5)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| "w_knots: missing list of real knot values".to_owned())?;
-                let cp_refs = base
-                    .parameters
-                    .get(offset + 6)
+                let cp_refs = offset
+                    .checked_add(6)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(ref_list)
                     .ok_or_else(|| {
                         "control_points_list: missing list of CARTESIAN_POINT references".to_owned()
                     })?;
-                let scaling_factors = base
-                    .parameters
-                    .get(offset + 7)
+                let scaling_factors = offset
+                    .checked_add(7)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(real_list)
                     .ok_or_else(|| {
                         "scaling_factors: missing list of real scaling factors".to_owned()
                     })?;
-                let linearly_independent = base
-                    .parameters
-                    .get(offset + 8)
+                let linearly_independent = offset
+                    .checked_add(8)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::enumeration)
                     .and_then(LinearlyIndependentKind::from_token)
                     .ok_or_else(|| "linearly_independent: invalid or missing enum".to_owned())?;
-                let spline_type = base
-                    .parameters
-                    .get(offset + 9)
+                let spline_type = offset
+                    .checked_add(9)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::enumeration)
                     .and_then(LocallyRefinedSplineType::from_token)
                     .ok_or_else(|| {
                         "locally_refined_spline_type: invalid or missing enum".to_owned()
                     })?;
-                let domain_list = base
-                    .parameters
-                    .get(offset + 10)
+                let domain_list = offset
+                    .checked_add(10)
+                    .and_then(|idx| base.parameters.get(idx))
                     .and_then(Value::list)
                     .filter(|list| list.len() == 3)
                     .ok_or_else(|| "domain: expected 3x2 real list".to_owned())?;

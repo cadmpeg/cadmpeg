@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-governed `RSe` database, registry, and revision tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -396,7 +397,10 @@ fn registry_body(
         let node_count = match node_count {
             None | Some((0, _)) => 0,
             Some((count, offset)) => {
-                cursor.bounded("segment node count", count - 1, offset, 1_000_000)?
+                let extra = count
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::malformed("segment node count underflow"))?;
+                cursor.bounded("segment node count", extra, offset, 1_000_000)?
             }
         };
         let mut nodes = Vec::new();

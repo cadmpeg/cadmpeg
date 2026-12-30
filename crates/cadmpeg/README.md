@@ -80,6 +80,8 @@ Additional decode and export flags:
 
 - `--missing-states=geometry-true|history-true` (default `geometry-true`): controls how writers represent features whose state is absent from the document.
 - `--full-decode`: forces full source decoding. By default, `convert` decodes only as deeply as the target format requires (STEP, IGES, Rhino, and Parasolid `.x_b`/`.xmt_bin` outputs decode geometry and skip design intent). Any `--reject-lossy` flag also triggers a full decode.
+- `--simulation`: adds the physical records that a simulation needs and the source does not state: rigid bodies, mass and inertia, convex colliders, joints to the world for grounded parts, articulations, and a physics scene. It decodes the whole source. See [Simulation records](https://github.com/cadmpeg/cadmpeg/blob/main/docs/simulation.md).
+- `--density=VALUE`: the density in kg/m³ of a body that states none, with `--simulation` (default `1000`, reported as `mechanism/density.assumed`).
 - `--geometry-findings`: includes the orientation, loop-winding, and order warnings from `cadmpeg check`; these warnings change neither the output nor the exit status.
 
 ## Edit

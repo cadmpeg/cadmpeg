@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural validation for detached CMS signatures in Part 21.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -33,10 +35,13 @@ pub(super) fn decode_payload(
 ) -> Result<Vec<u8>, ParseError> {
     let mut compact = Vec::new();
 
-    let mut at = payload.start;
+    let mut at: usize = payload.start;
     while at < payload.end {
         if input[at].is_ascii_control() || input[at] == b' ' {
-            at += 1;
+            at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
+                offset: payload.start,
+                message: "SIGNATURE cursor overflow".into(),
+            })?;
             continue;
         }
         if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(input, at) {
@@ -45,19 +50,29 @@ pub(super) fn decode_payload(
                 continue;
             }
         }
-        if input.get(at..at + 2) == Some(b"/*") {
-            let body = at + 2;
-            if let Some(end) = input[body..payload.end]
-                .windows(2)
-                .position(|window| window == b"*/")
-            {
-                at = body + end + 2;
-                continue;
+        if let Some(body) = at.checked_add(2) {
+            if input.get(at..body) == Some(b"/*") {
+                if let Some(end) = input[body..payload.end]
+                    .windows(2)
+                    .position(|window| window == b"*/")
+                {
+                    at = body
+                        .checked_add(end)
+                        .and_then(|pos| pos.checked_add(2))
+                        .ok_or_else(|| ParseError::Syntax {
+                            offset: payload.start,
+                            message: "SIGNATURE cursor overflow".into(),
+                        })?;
+                    continue;
+                }
             }
         }
 
         compact.push(input[at]);
-        at += 1;
+        at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
+            offset: payload.start,
+            message: "SIGNATURE cursor overflow".into(),
+        })?;
     }
     let estimate = base64::decoded_len_estimate(compact.len());
 
@@ -150,7 +165,7 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
     fn take_header(&mut self) -> Result<(u8, BerLen), SigErr> {
         let tag = self.take_tag_octet()?;
         let first_length = *self.input.get(self.at).ok_or("missing BER length")?;
-        self.at += 1;
+        self.at = self.at.checked_add(1).ok_or("BER cursor overflow")?;
         if first_length == 0x80 {
             if tag & 0x20 == 0 {
                 return Err("indefinite length on primitive CMS value".into());
@@ -178,15 +193,16 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
     }
 
     fn take_tag_octet(&mut self) -> Result<u8, SigErr> {
+        const TAG_OCTET_LIMIT: usize = std::mem::size_of::<usize>() * 8;
         let tag = *self.input.get(self.at).ok_or("missing BER tag")?;
-        self.at += 1;
+        self.at = self.at.checked_add(1).ok_or("BER cursor overflow")?;
         if tag & 0x1f == 0x1f {
-            let mut octets = 0;
+            let mut octets = 0_usize;
             loop {
                 let byte = *self.input.get(self.at).ok_or("truncated BER tag")?;
-                self.at += 1;
-                octets += 1;
-                if octets > std::mem::size_of::<usize>() * 8 {
+                self.at = self.at.checked_add(1).ok_or("BER cursor overflow")?;
+                octets = octets.checked_add(1).ok_or("BER tag is too long")?;
+                if octets > TAG_OCTET_LIMIT {
                     return Err("BER tag is too long".into());
                 }
                 if byte & 0x80 == 0 {

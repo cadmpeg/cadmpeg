@@ -364,7 +364,12 @@ fn agrees(
             ),
             Some(Shape::Cylinder(origin, axis, radius)) => {
                 let from = center.vector_from(origin);
-                let radial = from - axis.scale(from.dot(axis));
+                let along_axis = from.dot(axis);
+                let radial = Vector3::new(
+                    from.x - axis.x * along_axis,
+                    from.y - axis.y * along_axis,
+                    from.z - axis.z * along_axis,
+                );
                 let normal = radial.unit().unwrap_or(axis);
                 ((radial.norm() - radius).abs(), along(z, normal))
             }

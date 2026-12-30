@@ -3,6 +3,8 @@
 //! active member, the occurrences the member table lists for it and the
 //! occurrences it excludes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
@@ -33,13 +35,15 @@ pub(crate) fn active_name(bytes: &[u8]) -> Option<String> {
 }
 
 fn record_starts(table: &[u8]) -> Vec<usize> {
-    (0..table
-        .len()
-        .checked_sub(family_member_header::LEN)
-        .map_or(0, |last| last + 1))
+    let Some(last) = table.len().checked_sub(family_member_header::LEN) else {
+        return Vec::new();
+    };
+    (0..=last)
         .filter(|&at| {
-            table[at..at + 4] == RECORD_TAG
-                && u32_at(table, at + family_member_header::MEMBER)
+            at.checked_add(4).and_then(|end| table.get(at..end)) == Some(RECORD_TAG.as_slice())
+                && at
+                    .checked_add(family_member_header::MEMBER)
+                    .and_then(|off| u32_at(table, off))
                     .is_some_and(|id| id > MEMBER_ID_BASE && id & 0xffff_f000 == MEMBER_ID_BASE)
         })
         .collect()
@@ -60,21 +64,21 @@ pub(crate) struct Selection {
 }
 
 fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
-    let (_, name_end) = name_at(table, start + family_member_header::LEN)?;
+    let (_, name_end) = name_at(table, start.checked_add(family_member_header::LEN)?)?;
     let record = table.get(start..end)?;
-    let after_name = name_end - start;
+    let after_name = name_end.checked_sub(start)?;
     let (excluded, replacement_at) = crate::counted_words(record, after_name)?;
     let (replacements, replacements_end) =
         crate::counted_span(record, replacement_at, family_replacement_entry::LEN)?;
     let blocks = replacements_end.checked_add(family_replacement_tail::LEN)?;
-    for block in 0..2 {
-        let at = blocks.checked_add(block * family_block::LEN)?;
+    for block in 0_usize..2 {
+        let at = blocks.checked_add(block.checked_mul(family_block::LEN)?)?;
         (u32_at(record, at)? == family_block::OPENING_VALUE
             && u32_at(record, at.checked_add(family_block::CLOSING)?)?
                 == family_block::CLOSING_VALUE)
             .then_some(())?;
     }
-    let count_at = blocks.checked_add(2 * family_block::LEN)?;
+    let count_at = blocks.checked_add(2_usize.checked_mul(family_block::LEN)?)?;
     let (occurrences, after_list) =
         crate::counted_span(record, count_at, family_occurrence_entry::LEN)?;
     let listed = occurrences
@@ -97,12 +101,17 @@ pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
         .iter()
         .enumerate()
         .map(|(index, &start)| {
-            let end = starts.get(index + 1).copied().unwrap_or(table.len());
+            let end = index
+                .checked_add(1)
+                .and_then(|next| starts.get(next).copied())
+                .unwrap_or(table.len());
             record_at(table, start, end)
         })
         .collect();
     let named_index = starts.iter().position(|&start| {
-        name_at(table, start + family_member_header::LEN)
+        start
+            .checked_add(family_member_header::LEN)
+            .and_then(|off| name_at(table, off))
             .is_some_and(|(name, _)| name.eq_ignore_ascii_case(named))
     })?;
     let mut active = named_index;

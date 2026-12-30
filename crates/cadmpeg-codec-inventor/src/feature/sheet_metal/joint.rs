@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a plate and its bend did to the sheet
 //! ([spec §13.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#135-solid-features)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
@@ -251,7 +252,11 @@ impl Joint {
                 .filter(|plane| parallel(normal(plane), axis))
                 .count()
                 >= BEND_CAPS
-            && edges.len() == self.sides - 1 + BEND_CAPS
+            && self
+                .sides
+                .checked_sub(1)
+                .and_then(|rest| rest.checked_add(BEND_CAPS))
+                == Some(edges.len())
     }
 }
 

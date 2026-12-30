@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common `PmDc` scalar, reference, content-header, and typed-list grammar.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::lower_hex;
@@ -38,9 +39,8 @@ pub(crate) fn type_id_eq(hex: &str, value: [u8; 16]) -> bool {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let bytes = hex.as_bytes();
     bytes.len() == 32
-        && value.iter().enumerate().all(|(i, &b)| {
-            bytes[i * 2] == DIGITS[usize::from(b >> 4)]
-                && bytes[i * 2 + 1] == DIGITS[usize::from(b & 0xf)]
+        && value.iter().zip(bytes.chunks_exact(2)).all(|(&b, pair)| {
+            pair[0] == DIGITS[usize::from(b >> 4)] && pair[1] == DIGITS[usize::from(b & 0xf)]
         })
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pre-R13 entity decoding for `ENTITIES`, `BLOCKS`, and `EXTRAS` sections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 
 use crate::legacy::eed::{parse_eed, LegacyEed};
@@ -816,7 +818,7 @@ fn parse_framed_entities(
         }
 
         let payload_end = if has_r11 && rec_size >= 6 {
-            rec_size - 2
+            rec_size.checked_sub(2).unwrap_or(rec_size)
         } else {
             rec_size
         };
@@ -1604,8 +1606,11 @@ fn parse_polyline(
                 curve_type = cursor.u16_le().ok_or("truncated POLYLINE curve_type")?;
             }
             if in_extra && payload_end > cursor.position() {
+                let tail_skip = payload_end
+                    .checked_sub(cursor.position())
+                    .ok_or("POLYLINE extra tail underflow")?;
                 cursor
-                    .skip(payload_end - cursor.position())
+                    .skip(tail_skip)
                     .ok_or("truncated POLYLINE extra tail")?;
             }
         }

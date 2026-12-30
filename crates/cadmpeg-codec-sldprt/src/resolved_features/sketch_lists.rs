@@ -64,7 +64,7 @@ const LEGACY_FIELDS: usize = legacy_arc::START;
 const SELECTOR: usize = head::SELECTOR;
 /// The selector bit of a helper record. What the indices of a curve record
 /// with this bit set select is open item EV-27.
-const SELECTOR_OPEN_BIT: u16 = 1;
+pub(super) const SELECTOR_OPEN_BIT: u16 = 1;
 /// The selector bit of a record that the sketch made. With bit 0 it is the
 /// record of a deleted entity, whatever other bits the selector sets.
 const SELECTOR_MADE_BIT: u16 = 4;
@@ -95,7 +95,7 @@ const CLOCKWISE: i32 = -1;
 const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
 const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
-pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
+pub(super) const SPATIAL_POINT_MASKS: [u16; 4] = [0x06, 0x0a, 0x0e, 0x0f];
 const PLANAR_POINT_TYPE: usize = 18;
 const SPATIAL_POINT_TYPE: usize = 26;
 const SPLINE_SENSE: i32 = 2;
@@ -488,6 +488,10 @@ impl SketchRecordLists {
 
     pub(super) fn list_of(&self, offset: usize) -> Option<usize> {
         self.records.get(&offset).map(|&(list, _)| list)
+    }
+
+    pub(super) fn points_of(&self, list_index: usize) -> &[usize] {
+        self.lists.get(list_index).map_or(&[], |list| &list.points)
     }
 
     pub(super) fn curves_of(&self, list_index: usize) -> Vec<usize> {

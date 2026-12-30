@@ -12,6 +12,8 @@
 //! Result bodies emitted by the solids reader share the primary object
 //! identity `vwx:u<uuid_hex>` (falling back to `r<ref_num>`, then `o<index>`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -135,6 +137,13 @@ struct ShapesStats {
     budget_capped: bool,
 }
 
+fn inc_usize(counter: &mut usize, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
+}
+
 impl ShapesStats {
     fn into_losses(self, emit_missing_body: bool) -> Vec<LossNote> {
         let mut losses = Vec::new();
@@ -169,8 +178,9 @@ impl ShapesStats {
             )));
         }
         if emit_missing_body
-            && self.missing_extrude_bodies + self.missing_sweep_bodies + self.missing_mxtrd_bodies
-                > 0
+            && (self.missing_extrude_bodies > 0
+                || self.missing_sweep_bodies > 0
+                || self.missing_mxtrd_bodies > 0)
         {
             losses.push(VwxLossCode::StepMissingBody.note(format!(
                 "missing stored solid body cache on {} extrude(s), {} sweep(s), {} multiple extrude(s)",
@@ -194,7 +204,7 @@ impl ShapesStats {
                 VwxLossCode::StepNative.note(format!("CSG solid opcode(s) kept native: {detail}")),
             );
         }
-        if self.constraints_dim + self.constraints_join + self.constraints_other > 0 {
+        if self.constraints_dim > 0 || self.constraints_join > 0 || self.constraints_other > 0 {
             losses.push(VwxLossCode::ConstraintUnread.note(format!(
                 "associative link records not transferred: {} endpoint-dim, {} wall-join, {} other",
                 self.constraints_dim, self.constraints_join, self.constraints_other
@@ -297,7 +307,7 @@ pub(crate) fn decode_shapes_and_steps(
 
     for rec in tree.iter() {
         if rec.rec_type() == KIND_CONSTRAINT {
-            decoder.count_constraint(rec);
+            decoder.count_constraint(rec)?;
         }
     }
 
@@ -416,7 +426,7 @@ impl ShapesDecoder<'_, '_, '_> {
         ir: &mut CadIr,
     ) -> Result<(), CodecError> {
         if depth > MAX_TREE_DEPTH {
-            self.stats.depth_capped += 1;
+            inc_usize(&mut self.stats.depth_capped, "depth_capped")?;
             return Ok(());
         }
         if !self.visited_records.insert(idx) {
@@ -436,8 +446,11 @@ impl ShapesDecoder<'_, '_, '_> {
             } else {
                 None
             };
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("tree depth overflow".into()))?;
             for child_idx in self.tree.children(idx) {
-                self.visit_design_child(child_idx, 0.0, sym_owner, depth + 1, ir)?;
+                self.visit_design_child(child_idx, 0.0, sym_owner, next_depth, ir)?;
             }
             return Ok(());
         }
@@ -445,8 +458,11 @@ impl ShapesDecoder<'_, '_, '_> {
             if self.is_skip_group(rec) {
                 return Ok(());
             }
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("tree depth overflow".into()))?;
             for child_idx in self.tree.children(idx) {
-                self.visit_design_child(child_idx, z_elev, owner_symdef, depth + 1, ir)?;
+                self.visit_design_child(child_idx, z_elev, owner_symdef, next_depth, ir)?;
             }
             return Ok(());
         }
@@ -473,10 +489,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 self.emit_csg_solid(rec, depth)?;
             }
             KIND_ROOF => {
-                self.emit_native_step(rec, "vwx:roof", "roof");
+                self.emit_native_step(rec, "vwx:roof", "roof")?;
             }
             KIND_ROOF_FACE => {
-                self.emit_stored_or_native(rec, "vwx:roof_face", "roof_face");
+                self.emit_stored_or_native(rec, "vwx:roof_face", "roof_face")?;
             }
             kind::PLUG_IN_OBJECT => {
                 if let Some(pio_kind) = self.pio_kind_of(idx) {
@@ -486,10 +502,10 @@ impl ShapesDecoder<'_, '_, '_> {
                                 rec,
                                 "vwx:tapered_extrude",
                                 "tapered_extrude",
-                            );
+                            )?;
                         }
                         PioKind::Slab => {
-                            self.emit_stored_or_native(rec, "vwx:slab", "slab");
+                            self.emit_stored_or_native(rec, "vwx:slab", "slab")?;
                         }
                     }
                 }
@@ -529,7 +545,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 return Ok(());
             }
             Err(_) => {
-                self.stats.damaged_shapes += 1;
+                inc_usize(&mut self.stats.damaged_shapes, "damaged_shapes")?;
                 return Ok(());
             }
         };
@@ -539,7 +555,7 @@ impl ShapesDecoder<'_, '_, '_> {
             self.mark_polyline_holes_visited(rec.index(), 0);
         }
 
-        self.count_shape_diagnostics(&shape);
+        self.count_shape_diagnostics(&shape)?;
 
         let key_stem = solids::object_scope(rec);
         let assoc = NonBlankString::new(key_stem.clone())
@@ -552,7 +568,7 @@ impl ShapesDecoder<'_, '_, '_> {
 
         if let Some(pt) = shape.point {
             let Some(pos) = FinitePoint3::new(Point3::new(pt[0], pt[1], z)) else {
-                self.stats.damaged_shapes += 1;
+                inc_usize(&mut self.stats.damaged_shapes, "damaged_shapes")?;
                 return Ok(());
             };
             let point_id = PointId::compose(
@@ -580,7 +596,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     record_index: rec.index(),
                     target: OwnerHintTarget::Body(body_id),
                 });
-                self.stats.wire_bodies += 1;
+                inc_usize(&mut self.stats.wire_bodies, "wire_bodies")?;
             }
             return Ok(());
         }
@@ -597,7 +613,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     continue;
                 };
                 let seg_key_text = format!("{key_stem}.s{seg_idx}");
-                seg_idx += 1;
+                inc_usize(&mut seg_idx, "segment_index")?;
                 let seg_key =
                     IdentityKey::try_new(&seg_key_text).unwrap_or_else(|_| base_key.clone());
                 let curve_id = CurveId::compose(
@@ -627,7 +643,7 @@ impl ShapesDecoder<'_, '_, '_> {
                         &[prev_end.as_ref(), loop_first.as_ref()],
                         p0,
                         assoc.as_ref(),
-                    );
+                    )?;
                     if loop_first.is_none() {
                         loop_first = Some((p0, start_v.clone()));
                     }
@@ -639,7 +655,7 @@ impl ShapesDecoder<'_, '_, '_> {
                         &[Some(&(p0, start_v.clone())), loop_first.as_ref()],
                         p1,
                         assoc.as_ref(),
-                    );
+                    )?;
                     prev_end = Some((p1, end_v.clone()));
                     (
                         EdgeCarrier::Bounded(curve_id, interval),
@@ -659,7 +675,7 @@ impl ShapesDecoder<'_, '_, '_> {
         }
 
         if edges.is_empty() {
-            self.stats.damaged_shapes += 1;
+            inc_usize(&mut self.stats.damaged_shapes, "damaged_shapes")?;
             return Ok(());
         }
         let ids = wire_ids(&base_key);
@@ -669,7 +685,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 record_index: rec.index(),
                 target: OwnerHintTarget::Body(body_id),
             });
-            self.stats.wire_bodies += 1;
+            inc_usize(&mut self.stats.wire_bodies, "wire_bodies")?;
         }
         Ok(())
     }
@@ -684,16 +700,24 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(None);
         }
         let payload = rec.payload();
-        if payload.len() != self.ab + 0xb8 {
-            self.stats.damaged_steps += 1;
+        if self.ab.checked_add(0xb8) != Some(payload.len()) {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
-        let (Some((frame, mirrored)), Some([raw_bot]), Some([raw_top])) = (
-            read_frame(payload, self.ab + 0x40),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xa4),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xac),
+        let (Some(frame_off), Some(bot_off), Some(top_off)) = (
+            self.ab.checked_add(0x40),
+            self.ab.checked_add(0xa4),
+            self.ab.checked_add(0xac),
         ) else {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
+            return Ok(None);
+        };
+        let (Some((frame, mirrored)), Some([raw_bot]), Some([raw_top])) = (
+            read_frame(payload, frame_off),
+            View::finite_f64s_le_at::<1>(payload, bot_off),
+            View::finite_f64s_le_at::<1>(payload, top_off),
+        ) else {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         };
         let (bot, top) = if mirrored {
@@ -702,13 +726,13 @@ impl ShapesDecoder<'_, '_, '_> {
             (raw_bot, raw_top)
         };
         let (Some(start_limit), Some(end_limit)) = (limit_length(bot), limit_length(top)) else {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         };
 
-        let profiles = self.collect_child_shapes(rec.index());
+        let profiles = self.collect_child_shapes(rec.index())?;
         if profiles.is_empty() {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
         let stem = solids::object_scope(rec);
@@ -716,7 +740,10 @@ impl ShapesDecoder<'_, '_, '_> {
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
         if !has_body && !is_hidden_operand {
-            self.stats.missing_extrude_bodies += 1;
+            inc_usize(
+                &mut self.stats.missing_extrude_bodies,
+                "missing_extrude_bodies",
+            )?;
         }
         let feat_id = self.push_feature(
             &stem,
@@ -749,16 +776,24 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(None);
         }
         let payload = rec.payload();
-        if payload.len() != self.ab + 0xb8 {
-            self.stats.damaged_steps += 1;
+        if self.ab.checked_add(0xb8) != Some(payload.len()) {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
-        let (Some((frame, mirrored)), Some([raw_bot]), Some([raw_top])) = (
-            read_frame(payload, self.ab + 0x40),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xa4),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xac),
+        let (Some(frame_off), Some(bot_off), Some(top_off)) = (
+            self.ab.checked_add(0x40),
+            self.ab.checked_add(0xa4),
+            self.ab.checked_add(0xac),
         ) else {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
+            return Ok(None);
+        };
+        let (Some((frame, mirrored)), Some([raw_bot]), Some([raw_top])) = (
+            read_frame(payload, frame_off),
+            View::finite_f64s_le_at::<1>(payload, bot_off),
+            View::finite_f64s_le_at::<1>(payload, top_off),
+        ) else {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         };
         let (bot, top) = if mirrored {
@@ -766,27 +801,31 @@ impl ShapesDecoder<'_, '_, '_> {
         } else {
             (raw_bot, raw_top)
         };
-        let profiles = self.collect_child_shapes(rec.index());
+        let profiles = self.collect_child_shapes(rec.index())?;
         if profiles.is_empty() {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
-        *self
-            .stats
-            .unverified_steps
-            .entry("multiple_extrude")
-            .or_default() += 1;
-        if profiles.len() > 2 {
-            *self
-                .stats
+        inc_usize(
+            self.stats
                 .unverified_steps
-                .entry("multiple_extrude_intermediate_spacing")
-                .or_default() += 1;
+                .entry("multiple_extrude")
+                .or_default(),
+            "multiple_extrude",
+        )?;
+        if profiles.len() > 2 {
+            inc_usize(
+                self.stats
+                    .unverified_steps
+                    .entry("multiple_extrude_intermediate_spacing")
+                    .or_default(),
+                "multiple_extrude_intermediate_spacing",
+            )?;
         }
         let stem = solids::object_scope(rec);
         let mut sections = Vec::new();
         let last_idx = if profiles.len() > 1 {
-            profiles.len() - 1
+            profiles.len().abs_diff(1)
         } else {
             0
         };
@@ -796,7 +835,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 bot
             } else {
                 let (Ok(i_u32), Ok(last_u32)) = (u32::try_from(i), u32::try_from(last_idx)) else {
-                    self.stats.damaged_steps += 1;
+                    inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
                     return Ok(None);
                 };
                 bot + (top - bot) * f64::from(i_u32) / f64::from(last_u32)
@@ -809,7 +848,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     origin.y + z_offset * z_axis.y,
                     origin.z + z_offset * z_axis.z,
                 )) else {
-                    self.stats.damaged_steps += 1;
+                    inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
                     return Ok(None);
                 };
                 section_frame.origin = moved;
@@ -827,7 +866,7 @@ impl ShapesDecoder<'_, '_, '_> {
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
         if !has_body && !is_hidden_operand {
-            self.stats.missing_mxtrd_bodies += 1;
+            inc_usize(&mut self.stats.missing_mxtrd_bodies, "missing_mxtrd_bodies")?;
         }
         let feat_id = self.push_feature(
             &stem,
@@ -856,40 +895,52 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(None);
         }
         let payload = rec.payload();
-        if payload.len() != self.ab + 0xd8 {
-            self.stats.damaged_steps += 1;
+        if self.ab.checked_add(0xd8) != Some(payload.len()) {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
-        let (Some((frame, mirrored)), Some(pitch), Some(step_deg), Some(start_deg), Some(arc_deg)) = (
-            read_frame(payload, self.ab + 0x40),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xb4).map(|[v]| v),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xbc).map(|[v]| v),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xc4).map(|[v]| v),
-            View::finite_f64s_le_at::<1>(payload, self.ab + 0xcc).map(|[v]| v),
+        let (Some(frame_off), Some(pitch_off), Some(step_off), Some(start_off), Some(arc_off)) = (
+            self.ab.checked_add(0x40),
+            self.ab.checked_add(0xb4),
+            self.ab.checked_add(0xbc),
+            self.ab.checked_add(0xc4),
+            self.ab.checked_add(0xcc),
         ) else {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
+            return Ok(None);
+        };
+        let (Some((frame, mirrored)), Some(pitch), Some(step_deg), Some(start_deg), Some(arc_deg)) = (
+            read_frame(payload, frame_off),
+            View::finite_f64s_le_at::<1>(payload, pitch_off).map(|[v]| v),
+            View::finite_f64s_le_at::<1>(payload, step_off).map(|[v]| v),
+            View::finite_f64s_le_at::<1>(payload, start_off).map(|[v]| v),
+            View::finite_f64s_le_at::<1>(payload, arc_off).map(|[v]| v),
+        ) else {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         };
         if mirrored {
-            *self
-                .stats
-                .unverified_steps
-                .entry("mirrored_sweep")
-                .or_default() += 1;
+            inc_usize(
+                self.stats
+                    .unverified_steps
+                    .entry("mirrored_sweep")
+                    .or_default(),
+                "mirrored_sweep",
+            )?;
         }
-        let profiles = self.collect_child_shapes(rec.index());
+        let profiles = self.collect_child_shapes(rec.index())?;
         if profiles.is_empty() {
-            self.stats.damaged_steps += 1;
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
         let axis_x = self
-            .find_sweep_axis_x(rec.index(), &profiles)
+            .find_sweep_axis_x(rec.index(), &profiles)?
             .unwrap_or(0.0);
         let stem = solids::object_scope(rec);
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
         if !has_body && !is_hidden_operand {
-            self.stats.missing_sweep_bodies += 1;
+            inc_usize(&mut self.stats.missing_sweep_bodies, "missing_sweep_bodies")?;
         }
         let sketch_id = self.push_sketch_feature(&stem, frame.clone(), &profiles)?;
         let axis_origin = FinitePoint3::new(Point3::new(
@@ -900,11 +951,13 @@ impl ShapesDecoder<'_, '_, '_> {
         .unwrap_or(frame.origin);
         let op = if pitch.abs() <= ZERO_PITCH_TOL {
             if start_deg.abs() > ZERO_START_ANGLE_DEG_TOL {
-                *self
-                    .stats
-                    .unverified_steps
-                    .entry("revolve_nonzero_start")
-                    .or_default() += 1;
+                inc_usize(
+                    self.stats
+                        .unverified_steps
+                        .entry("revolve_nonzero_start")
+                        .or_default(),
+                    "revolve_nonzero_start",
+                )?;
             }
             let raw_start = start_deg.to_radians();
             let raw_end = (start_deg + arc_deg).to_radians();
@@ -936,11 +989,13 @@ impl ShapesDecoder<'_, '_, '_> {
                 )
             }))
         } else {
-            *self
-                .stats
-                .unverified_steps
-                .entry("helical_sweep")
-                .or_default() += 1;
+            inc_usize(
+                self.stats
+                    .unverified_steps
+                    .entry("helical_sweep")
+                    .or_default(),
+                "helical_sweep",
+            )?;
             let turns = (arc_deg.abs() / 360.0).max(MIN_HELIX_TURNS);
             let law = PositiveLength::new(pitch.abs())
                 .zip(PositiveReal::new(turns))
@@ -1000,7 +1055,7 @@ impl ShapesDecoder<'_, '_, '_> {
         depth: usize,
     ) -> Result<Option<FeatureId>, CodecError> {
         if depth > MAX_TREE_DEPTH {
-            self.stats.depth_capped += 1;
+            inc_usize(&mut self.stats.depth_capped, "depth_capped")?;
             return Ok(None);
         }
         if !self.work.charge() {
@@ -1008,11 +1063,17 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(None);
         }
         let payload = rec.payload();
-        if payload.len() < self.ab + 0xf6 {
-            self.stats.damaged_steps += 1;
+        let (Some(min_len), Some(opcode_off)) =
+            (self.ab.checked_add(0xf6), self.ab.checked_add(0xf1))
+        else {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
+            return Ok(None);
+        };
+        if payload.len() < min_len {
+            inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
             return Ok(None);
         }
-        let opcode = payload[self.ab + 0xf1];
+        let opcode = payload[opcode_off];
         let stem = solids::object_scope(rec);
         let parent_has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
@@ -1028,7 +1089,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     if let Some(fid) = self.emit_extrude(child, parent_has_body)? {
                         operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
-                        self.stats.partial_csg_operands += 1;
+                        inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                         operand_picks.push(picked_native(&format!(
                             "unreadable-extrude:{}",
                             child.index()
@@ -1039,7 +1100,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     if let Some(fid) = self.emit_sweep(child, parent_has_body)? {
                         operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
-                        self.stats.partial_csg_operands += 1;
+                        inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                         operand_picks.push(picked_native(&format!(
                             "unreadable-sweep:{}",
                             child.index()
@@ -1050,7 +1111,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     if let Some(fid) = self.emit_multiple_extrude(child, parent_has_body)? {
                         operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
-                        self.stats.partial_csg_operands += 1;
+                        inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                         operand_picks.push(picked_native(&format!(
                             "unreadable-multiple-extrude:{}",
                             child.index()
@@ -1058,29 +1119,32 @@ impl ShapesDecoder<'_, '_, '_> {
                     }
                 }
                 kind::CSG_SOLID => {
-                    if let Some(fid) = self.emit_csg_solid(child, depth + 1)? {
+                    let next_depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::Malformed("CSG tree depth overflow".into()))?;
+                    if let Some(fid) = self.emit_csg_solid(child, next_depth)? {
                         operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
-                        self.stats.partial_csg_operands += 1;
+                        inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                         operand_picks
                             .push(picked_native(&format!("unreadable-csg:{}", child.index())));
                     }
                 }
                 kind::SOLID => {
-                    self.stats.partial_csg_operands += 1;
+                    inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                     operand_picks
                         .push(picked_native(&format!("primitive-solid:{}", child.index())));
                 }
                 kind::PLUG_IN_OBJECT => {
-                    self.stats.partial_csg_operands += 1;
+                    inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                     operand_picks.push(picked_native(&format!("plug-in-object:{}", child.index())));
                 }
                 kind::GROUP => {
-                    self.stats.partial_csg_operands += 1;
+                    inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                     operand_picks.push(picked_native(&format!("group:{}", child.index())));
                 }
                 kind::NURBS_SURFACE => {
-                    self.stats.partial_csg_operands += 1;
+                    inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                     operand_picks.push(picked_native(&format!("nurbs-surface:{}", child.index())));
                 }
                 _ => {}
@@ -1092,17 +1156,22 @@ impl ShapesDecoder<'_, '_, '_> {
                 let bool_op = match opcode {
                     0x01 => BooleanOp::Join,
                     0x02 => {
-                        *self
-                            .stats
-                            .unverified_steps
-                            .entry("csg_intersect")
-                            .or_default() += 1;
+                        inc_usize(
+                            self.stats
+                                .unverified_steps
+                                .entry("csg_intersect")
+                                .or_default(),
+                            "csg_intersect",
+                        )?;
                         BooleanOp::Intersect
                     }
                     _ => BooleanOp::Cut,
                 };
                 if operand_picks.is_empty() {
-                    *self.stats.native_csg_ops.entry(opcode).or_default() += 1;
+                    inc_usize(
+                        self.stats.native_csg_ops.entry(opcode).or_default(),
+                        "native_csg_ops",
+                    )?;
                     FeatureOperation::native(
                         CodecName::try_from(format!("vwx:csg_0x{opcode:02x}"))
                             .unwrap_or_else(|_| cadmpeg_ir::codec_name!("vwx:csg")),
@@ -1112,7 +1181,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     let mut tools: Vec<Picked> = operand_picks[1..].to_vec();
                     if tools.is_empty() {
                         tools.push(picked_native(&format!("operand:{}", rec.index())));
-                        self.stats.partial_csg_operands += 1;
+                        inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                     }
                     let tool_sel = OrderedSelection {
                         at: Anchor::Input,
@@ -1129,9 +1198,15 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
             }
             0x11 => {
-                if payload.len() == self.ab + 0x140 {
-                    *self.stats.unverified_steps.entry("csg_fillet").or_default() += 1;
-                    let radius = View::finite_f64s_le_at::<1>(payload, self.ab + 0x126)
+                if self.ab.checked_add(0x140) == Some(payload.len()) {
+                    inc_usize(
+                        self.stats.unverified_steps.entry("csg_fillet").or_default(),
+                        "csg_fillet",
+                    )?;
+                    let radius = self
+                        .ab
+                        .checked_add(0x126)
+                        .and_then(|off| View::finite_f64s_le_at::<1>(payload, off))
                         .and_then(|[v]| PositiveLength::new(v));
                     let size = radius.map(|r| FilletSize::Radius(Dimension::Literal(r)));
                     let edges = OrderedSelection::one(
@@ -1154,24 +1229,32 @@ impl ShapesDecoder<'_, '_, '_> {
                         ..Fillet::new(BlendControls::new())
                     }))
                 } else {
-                    self.stats.damaged_steps += 1;
-                    *self.stats.native_csg_ops.entry(0x11).or_default() += 1;
+                    inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
+                    inc_usize(
+                        self.stats.native_csg_ops.entry(0x11).or_default(),
+                        "native_csg_ops",
+                    )?;
                     FeatureOperation::native(cadmpeg_ir::codec_name!("vwx:csg_0x11"))
                 }
             }
             0x13 => {
-                let thick = if payload.len() == self.ab + 0x144 {
+                let thick = if self.ab.checked_add(0x144) == Some(payload.len()) {
                     Some(
-                        View::finite_f64s_le_at::<1>(payload, self.ab + 0x126)
+                        self.ab
+                            .checked_add(0x126)
+                            .and_then(|off| View::finite_f64s_le_at::<1>(payload, off))
                             .and_then(|[v]| PositiveLength::new(v)),
                     )
-                } else if payload.len() == self.ab + 0x102 {
+                } else if self.ab.checked_add(0x102) == Some(payload.len()) {
                     Some(None)
                 } else {
                     None
                 };
                 if let Some(thick) = thick {
-                    *self.stats.unverified_steps.entry("csg_shell").or_default() += 1;
+                    inc_usize(
+                        self.stats.unverified_steps.entry("csg_shell").or_default(),
+                        "csg_shell",
+                    )?;
                     let bodies = operand_picks
                         .first()
                         .cloned()
@@ -1188,8 +1271,11 @@ impl ShapesDecoder<'_, '_, '_> {
                         ))
                     }))
                 } else {
-                    self.stats.damaged_steps += 1;
-                    *self.stats.native_csg_ops.entry(0x13).or_default() += 1;
+                    inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
+                    inc_usize(
+                        self.stats.native_csg_ops.entry(0x13).or_default(),
+                        "native_csg_ops",
+                    )?;
                     FeatureOperation::native(cadmpeg_ir::codec_name!("vwx:csg_0x13"))
                 }
             }
@@ -1204,7 +1290,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
             }
             other => {
-                *self.stats.native_csg_ops.entry(other).or_default() += 1;
+                inc_usize(
+                    self.stats.native_csg_ops.entry(other).or_default(),
+                    "native_csg_ops",
+                )?;
                 FeatureOperation::native(
                     CodecName::try_from(format!("vwx:csg_0x{other:02x}"))
                         .unwrap_or_else(|_| cadmpeg_ir::codec_name!("vwx:csg")),
@@ -1217,8 +1306,16 @@ impl ShapesDecoder<'_, '_, '_> {
         Ok(Some(feat_id))
     }
 
-    fn emit_stored_or_native(&mut self, rec: Record<'_>, kind_tag: &str, stat_key: &'static str) {
-        *self.stats.unverified_steps.entry(stat_key).or_default() += 1;
+    fn emit_stored_or_native(
+        &mut self,
+        rec: Record<'_>,
+        kind_tag: &str,
+        stat_key: &'static str,
+    ) -> Result<(), CodecError> {
+        inc_usize(
+            self.stats.unverified_steps.entry(stat_key).or_default(),
+            "unverified_steps",
+        )?;
         let stem = solids::object_scope(rec);
         let op = if let Some(body_ids) = self.bodies_by_rec.get(&rec.index()) {
             FeatureOperation::Stored {
@@ -1236,16 +1333,26 @@ impl ShapesDecoder<'_, '_, '_> {
         };
         let feat_id = self.push_feature(&stem, op);
         self.record_body_names(&feat_id, rec.index());
+        Ok(())
     }
 
-    fn emit_native_step(&mut self, rec: Record<'_>, kind_tag: &str, stat_key: &'static str) {
-        *self.stats.unverified_steps.entry(stat_key).or_default() += 1;
+    fn emit_native_step(
+        &mut self,
+        rec: Record<'_>,
+        kind_tag: &str,
+        stat_key: &'static str,
+    ) -> Result<(), CodecError> {
+        inc_usize(
+            self.stats.unverified_steps.entry(stat_key).or_default(),
+            "unverified_steps",
+        )?;
         let stem = solids::object_scope(rec);
         let op = FeatureOperation::native(
             CodecName::try_from(kind_tag.to_owned())
                 .unwrap_or_else(|_| cadmpeg_ir::codec_name!("vwx:step")),
         );
         self.push_feature(&stem, op);
+        Ok(())
     }
 
     fn push_sketch_feature(
@@ -1294,7 +1401,7 @@ impl ShapesDecoder<'_, '_, '_> {
             FeatureOperation::Sketch(sketch_id.clone()),
         ));
         self.active_members.push(Member::Feature(feat_id));
-        self.stats.sketches += 1;
+        inc_usize(&mut self.stats.sketches, "sketches")?;
         Ok(sketch_id)
     }
 
@@ -1308,7 +1415,7 @@ impl ShapesDecoder<'_, '_, '_> {
         self.ctx.charge_entities(1, "vwx.sketch_entity")?;
         let key = IdentityKey::try_new(format!("{stem}.e{}", *ent_idx))
             .unwrap_or_else(|_| cadmpeg_ir::identity_key!("e"));
-        *ent_idx += 1;
+        inc_usize(ent_idx, "sketch_entity_index")?;
         let id = SketchEntityId::compose(
             &cadmpeg_ir::identity_namespace!("vwx", "design", "sketch_entity"),
             key,
@@ -1373,7 +1480,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             let mut key = format!("vwx:design:container#{}", group.stem);
             if !used_containers.insert(key.clone()) {
-                *seq += 1;
+                inc_usize(seq, "container_seq")?;
                 key = format!("vwx:design:container#{}-{seq}", group.stem);
                 used_containers.insert(key.clone());
             }
@@ -1401,7 +1508,7 @@ impl ShapesDecoder<'_, '_, '_> {
         if !loose_members.is_empty() {
             let mut key = format!("vwx:design:container#{timeline_key}");
             if !used_containers.insert(key.clone()) {
-                *seq += 1;
+                inc_usize(seq, "container_seq")?;
                 key = format!("vwx:design:container#{timeline_key}-{seq}");
                 used_containers.insert(key.clone());
             }
@@ -1499,7 +1606,7 @@ impl ShapesDecoder<'_, '_, '_> {
         Ok(())
     }
 
-    fn collect_child_shapes(&mut self, parent_idx: u32) -> Vec<Shape2d> {
+    fn collect_child_shapes(&mut self, parent_idx: u32) -> Result<Vec<Shape2d>, CodecError> {
         let mut out = Vec::new();
         for child_idx in self.tree.children(parent_idx) {
             let Some(child) = self.tree.get(child_idx) else {
@@ -1510,7 +1617,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             match curves::read_shape_2d(self.tree, child, self.format_version, self.work) {
                 Ok(Some(shape)) => {
-                    self.count_shape_diagnostics(&shape);
+                    self.count_shape_diagnostics(&shape)?;
                     out.push(shape);
                 }
                 Ok(None) => {}
@@ -1519,14 +1626,18 @@ impl ShapesDecoder<'_, '_, '_> {
                     break;
                 }
                 Err(_) => {
-                    self.stats.damaged_shapes += 1;
+                    inc_usize(&mut self.stats.damaged_shapes, "damaged_shapes")?;
                 }
             }
         }
-        out
+        Ok(out)
     }
 
-    fn find_sweep_axis_x(&mut self, parent_idx: u32, profiles: &[Shape2d]) -> Option<f64> {
+    fn find_sweep_axis_x(
+        &mut self,
+        parent_idx: u32,
+        profiles: &[Shape2d],
+    ) -> Result<Option<f64>, CodecError> {
         for child_idx in self.tree.children(parent_idx) {
             let Some(child) = self.tree.get(child_idx) else {
                 continue;
@@ -1535,7 +1646,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 match curves::read_shape_2d(self.tree, child, self.format_version, self.work) {
                     Ok(Some(shape)) => {
                         if let Some(pt) = shape.point {
-                            return Some(pt[0]);
+                            return Ok(Some(pt[0]));
                         }
                     }
                     Ok(None) => {}
@@ -1544,7 +1655,7 @@ impl ShapesDecoder<'_, '_, '_> {
                         break;
                     }
                     Err(_) => {
-                        self.stats.damaged_shapes += 1;
+                        inc_usize(&mut self.stats.damaged_shapes, "damaged_shapes")?;
                     }
                 }
             }
@@ -1557,7 +1668,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
             }
         }
-        min_x.is_finite().then_some(min_x)
+        Ok(min_x.is_finite().then_some(min_x))
     }
 
     fn has_parasolid_body_child(&self, parent_idx: u32) -> bool {
@@ -1582,8 +1693,11 @@ impl ShapesDecoder<'_, '_, '_> {
 
     fn is_skip_group(&self, rec: Record<'_>) -> bool {
         let payload = rec.payload();
-        if payload.len() >= self.ab + 4 {
-            let tag = &payload[self.ab..self.ab + 4];
+        if let Some(tag) = self
+            .ab
+            .checked_add(4)
+            .and_then(|end| payload.get(self.ab..end))
+        {
             if SKIP_GROUP_TAGS.iter().any(|t| t.as_slice() == tag) {
                 return true;
             }
@@ -1633,66 +1747,78 @@ impl ShapesDecoder<'_, '_, '_> {
             .collect();
         for h in holes {
             self.visited_records.insert(h);
-            self.mark_polyline_holes_visited(h, depth + 1);
+            if let Some(next_depth) = depth.checked_add(1) {
+                self.mark_polyline_holes_visited(h, next_depth);
+            }
         }
     }
 
-    fn count_shape_diagnostics(&mut self, shape: &Shape2d) {
+    fn count_shape_diagnostics(&mut self, shape: &Shape2d) -> Result<(), CodecError> {
         for loop_shape in std::iter::once(shape).chain(shape.holes.iter()) {
             let flags = loop_shape.unverified_flags;
             if (flags & curves::UNVERIFIED_POLY_FLAG_GT1) != 0 {
-                *self
-                    .stats
-                    .unverified_shapes
-                    .entry("polygon_flag_gt1")
-                    .or_default() += 1;
+                inc_usize(
+                    self.stats
+                        .unverified_shapes
+                        .entry("polygon_flag_gt1")
+                        .or_default(),
+                    "unverified_shapes",
+                )?;
             }
             if (flags & curves::UNVERIFIED_PLINE_B1_OPEN) != 0 {
-                *self
-                    .stats
-                    .unverified_shapes
-                    .entry("polyline_b1_open")
-                    .or_default() += 1;
+                inc_usize(
+                    self.stats
+                        .unverified_shapes
+                        .entry("polyline_b1_open")
+                        .or_default(),
+                    "unverified_shapes",
+                )?;
             }
             if (flags & curves::UNVERIFIED_PLINE_CNT2_LAST_VIS) != 0 {
-                *self
-                    .stats
-                    .unverified_shapes
-                    .entry("polyline_two_vertex_vis")
-                    .or_default() += 1;
+                inc_usize(
+                    self.stats
+                        .unverified_shapes
+                        .entry("polyline_two_vertex_vis")
+                        .or_default(),
+                    "unverified_shapes",
+                )?;
             }
             if (flags & curves::UNVERIFIED_PLINE_FLAG_040) != 0 {
-                *self
-                    .stats
-                    .unverified_shapes
-                    .entry("polyline_flag_0x40")
-                    .or_default() += 1;
+                inc_usize(
+                    self.stats
+                        .unverified_shapes
+                        .entry("polyline_flag_0x40")
+                        .or_default(),
+                    "unverified_shapes",
+                )?;
             }
             if (flags & curves::UNVERIFIED_ARC_NEG_SWEEP) != 0 {
-                *self
-                    .stats
-                    .unverified_shapes
-                    .entry("arc_negative_sweep")
-                    .or_default() += 1;
+                inc_usize(
+                    self.stats
+                        .unverified_shapes
+                        .entry("arc_negative_sweep")
+                        .or_default(),
+                    "unverified_shapes",
+                )?;
             }
             for seg in &loop_shape.segments {
                 if !seg.visible {
-                    self.stats.hidden_sides += 1;
+                    inc_usize(&mut self.stats.hidden_sides, "hidden_sides")?;
                 }
             }
         }
+        Ok(())
     }
 
-    fn count_constraint(&mut self, rec: Record<'_>) {
+    fn count_constraint(&mut self, rec: Record<'_>) -> Result<(), CodecError> {
         let payload = rec.payload();
         if payload.len() != 0x28 {
-            self.stats.constraints_other += 1;
-            return;
+            return inc_usize(&mut self.stats.constraints_other, "constraints_other");
         }
         match View::u16_le_at(payload, 2) {
-            Some(1) => self.stats.constraints_dim += 1,
-            Some(14..=16) => self.stats.constraints_join += 1,
-            _ => self.stats.constraints_other += 1,
+            Some(1) => inc_usize(&mut self.stats.constraints_dim, "constraints_dim"),
+            Some(14..=16) => inc_usize(&mut self.stats.constraints_join, "constraints_join"),
+            _ => inc_usize(&mut self.stats.constraints_other, "constraints_other"),
         }
     }
 }
@@ -1732,7 +1858,7 @@ fn intern_wire_vertex(
     candidates: &[Option<&(FinitePoint3, VertexId)>],
     pos: FinitePoint3,
     assoc: Option<&SourceObjectAssociation>,
-) -> VertexId {
+) -> Result<VertexId, CodecError> {
     let p = pos.get();
     let canon = |v: f64| {
         if v == 0.0 {
@@ -1743,17 +1869,17 @@ fn intern_wire_vertex(
     };
     let bit_key = (canon(p.x), canon(p.y), canon(p.z));
     if let Some(existing) = exact_vertices.get(&bit_key) {
-        return existing.clone();
+        return Ok(existing.clone());
     }
     for cand in candidates.iter().flatten() {
         let q = cand.0.get();
         if p.distance(q) <= WIRE_VERTEX_TOL {
             exact_vertices.insert(bit_key, cand.1.clone());
-            return cand.1.clone();
+            return Ok(cand.1.clone());
         }
     }
     let idx = *v_idx;
-    *v_idx += 1;
+    inc_usize(v_idx, "wire_vertex_index")?;
     let key = IdentityKey::try_new(format!("{}.v{idx}", base_key.as_str()))
         .unwrap_or_else(|_| base_key.clone());
     let point_id = PointId::compose(
@@ -1771,7 +1897,7 @@ fn intern_wire_vertex(
         .vertices
         .push(Vertex::new(vertex_id.clone(), point_id));
     exact_vertices.insert(bit_key, vertex_id.clone());
-    vertex_id
+    Ok(vertex_id)
 }
 
 fn collect_pio_formats(tree: &RecordTree<'_>, tables: &DocumentTables) -> HashMap<u32, PioKind> {
