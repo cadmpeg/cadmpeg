@@ -879,9 +879,6 @@ pub(super) fn draft_face_recipe_admitted(
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {
     use records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
-    if !super::construction_operands::is_draft_face_role(role) {
-        return false;
-    }
     match role {
         DesignOperandRole::ROLE_0X10 => kind == BoundedFace,
         DesignOperandRole::ROLE_0X21 => matches!(kind, Face | BoundedFace),
