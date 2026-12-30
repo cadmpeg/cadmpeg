@@ -685,6 +685,46 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
 }
 
 #[test]
+fn a_chamfer_set_that_is_not_held_completely_states_its_seeds_and_no_result() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        })
+    )]));
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let mut edges = group(0, 100, &[101], EDGES);
+    edges.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = Document::new([scope])
+        .groups([edges])
+        .owners([(20, 0.1)])
+        .stated();
+    let edges = &chamfer(&stated).sets[0].edges;
+    assert_eq!(seeds(edges), [101]);
+    let Picks::Rule {
+        terms,
+        resolved: None,
+        ..
+    } = &edges.picks
+    else {
+        panic!("expected a rule without a result")
+    };
+    assert_eq!(
+        terms[0].rule,
+        SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+    );
+}
+
+#[test]
 fn each_set_gives_its_size_to_the_face_group_that_it_names() {
     let set = |record: u32, group: u32, face: u32, owner: u32| {
         let mut set = bevel(

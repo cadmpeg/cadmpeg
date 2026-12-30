@@ -514,6 +514,50 @@ fn an_edge_flange_states_the_set_of_its_group_only_where_the_state_holds_it() {
 }
 
 #[test]
+fn a_flange_on_several_groups_states_one_set_only_where_the_state_holds_every_group() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    let together = |member: i64, slots: Vec<i64>| DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(member)],
+        slots,
+        inferred: false,
+        member_evidence: Vec::new(),
+    };
+    for (second, count) in [
+        (None, Some(3)),
+        (Some(together(9, vec![9, 8])), Some(3)),
+        (Some(together(9, vec![9, 10])), None),
+    ] {
+        let mut document = flange_document(flange_scope(flange_operation(
+            "symmetric_per_edge",
+            2,
+            &[40, 50],
+        )));
+        document.records.design_parameter_scopes[0].input_states = vec![state(
+            4,
+            [7, 8, 9]
+                .into_iter()
+                .map(|slot| edge_at(slot, interior))
+                .collect(),
+        )];
+        document.records.design_construction_operand_groups[0].selected =
+            Some(together(7, vec![7, 8]));
+        document.records.design_construction_operand_groups[1].selected = second;
+        let stated = document.stated();
+        let Picks::Rule {
+            terms, resolved, ..
+        } = &flange(&stated).edges.picks
+        else {
+            panic!("expected the rule of the groups")
+        };
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].seeds.as_slice().len(), 2);
+        assert_eq!(resolved.as_ref().map(|set| set.as_slice().len()), count);
+    }
+}
+
+#[test]
 fn the_width_of_an_edge_flange_follows_its_mode() {
     let setback = |value| mm(value, NonNegativeLength::new);
     for (mode, edges, owners, width) in [
