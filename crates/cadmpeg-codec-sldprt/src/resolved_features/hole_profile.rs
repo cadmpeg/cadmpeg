@@ -165,7 +165,7 @@ pub(crate) struct ProfileSizes<'a> {
 }
 
 const SAME_LENGTH_MM: f64 = 1.0e-9;
-const SAME_ANGLE_RAD: f64 = 1.0e-12;
+pub(crate) const SAME_ANGLE_RAD: f64 = 1.0e-12;
 const KIND_SIZES: usize = 3;
 
 /// Adds the value `shown` to `sizes`. A size that is there already within `tolerance` then names no

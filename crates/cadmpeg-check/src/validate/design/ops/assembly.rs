@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ops::assembly::{
 };
 use cadmpeg_ir::design::ops::body::{Kept, ScaleFactors, SplitMode};
 use cadmpeg_ir::design::ops::dressup::StageHole;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Bounds, ChainLinks, Joint, JointConnector, JointKind, JointMotion, PathAxisControl,
     PathRollControl,
@@ -246,7 +247,7 @@ fn check_bounds<Q: Bound + Clone>(
     }
     if let (Some(min), Some(max)) = (&bounds.min, &bounds.max) {
         site.bound(findings, |values| {
-            (value(values.get(min)?) > value(values.get(max)?))
+            bounds_reversed(&value(values.get(min)?), &value(values.get(max)?))
                 .then(|| "Bounds has min above max".to_owned())
         });
     }

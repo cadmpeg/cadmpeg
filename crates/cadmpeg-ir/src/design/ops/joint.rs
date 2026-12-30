@@ -529,6 +529,13 @@ impl JointMotion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reversed;
 
+/// Whether a lower value lies above an upper value, which is a range that
+/// holds no value.
+#[must_use]
+pub fn bounds_reversed<V: PartialOrd>(min: &V, max: &V) -> bool {
+    min > max
+}
+
 impl<Q: PartialOrd> Bounds<Q> {
     /// The range between two bounds, each with its value where it is known,
     /// or `None` where neither is stated.
@@ -541,7 +548,8 @@ impl<Q: PartialOrd> Bounds<Q> {
         min: Option<(Dimension<Q>, Option<V>)>,
         max: Option<(Dimension<Q>, Option<V>)>,
     ) -> Result<Option<Self>, Reversed> {
-        if matches!((&min, &max), (Some((_, Some(min))), Some((_, Some(max)))) if min > max) {
+        if matches!((&min, &max), (Some((_, Some(min))), Some((_, Some(max)))) if bounds_reversed(min, max))
+        {
             return Err(Reversed);
         }
         Ok((min.is_some() || max.is_some()).then(|| Self {

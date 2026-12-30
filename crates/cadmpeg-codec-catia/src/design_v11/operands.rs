@@ -58,6 +58,7 @@ enum Domain {
     InteriorAngle,
     SlopeAngle,
     PositiveReal,
+    NonZeroReal,
     Count,
 }
 
@@ -68,7 +69,7 @@ impl Domain {
                 ScalarKind::Length
             }
             Self::Angle | Self::InteriorAngle | Self::SlopeAngle => ScalarKind::Angle,
-            Self::PositiveReal => ScalarKind::Real,
+            Self::PositiveReal | Self::NonZeroReal => ScalarKind::Real,
             Self::Count => ScalarKind::Integer,
         }
     }
@@ -78,7 +79,7 @@ impl Domain {
             Self::Length | Self::Angle => true,
             Self::PositiveLength | Self::PositiveReal => PositiveReal::new(stored).is_some(),
             Self::UnsignedLength => stored >= 0.0,
-            Self::NonZeroLength => stored != 0.0,
+            Self::NonZeroLength | Self::NonZeroReal => stored != 0.0,
             Self::InteriorAngle => InteriorAngle::new(degrees_to_radians(stored)).is_some(),
             Self::SlopeAngle => SlopeAngle::new(degrees_to_radians(stored)).is_some(),
             Self::Count => stored >= 1.0,
@@ -1244,10 +1245,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(target) = self.only(limit, "Init")? else {
             return Ok(None);
         };
-        let offset = self
-            .value(limit, "OffsetFromSurface", ScalarKind::Length)?
-            .filter(|offset| offset.stored != 0.0)
-            .map(|offset| offset.id);
+        let offset = self.parameter(limit, "OffsetFromSurface", Domain::NonZeroLength)?;
         Ok(Some(End::Element { target, offset }))
     }
 

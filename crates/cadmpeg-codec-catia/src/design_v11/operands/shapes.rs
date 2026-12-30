@@ -333,7 +333,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             }
             let scalar = match self.named.record(self.graph, entity_id) {
                 Some(selected) => super::value(selected)?.is_some(),
-                None => true,
+                None => {
+                    self.missing_record.set(true);
+                    true
+                }
             };
             if !scalar && seen.insert(entity_id) {
                 records.extend(self.target(entity_id)?);
@@ -924,10 +927,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Element::Point => Motion::MirrorPoint(target),
             }));
         }
-        let ratio = self
-            .value(record, "Ratio", ScalarKind::Real)?
-            .filter(|ratio| ratio.stored != 0.0);
-        Ok(ratio.and_then(|Value { id: ratio, .. }| match element {
+        let ratio = self.parameter(record, "Ratio", Domain::NonZeroReal)?;
+        Ok(ratio.and_then(|ratio| match element {
             Element::Plane => Some(Motion::ScalePlane {
                 plane: target,
                 ratio,
@@ -1124,10 +1125,13 @@ impl<'r, 'a> Reader<'r, 'a> {
         let mut parameters = Vec::new();
         let roles = texts("UdfParamRoles");
         for (at, value) in self
-            .records(record, "UdfParameters")
+            .record_slots(record, "UdfParameters")
             .into_iter()
             .enumerate()
         {
+            let Some(value) = value else {
+                continue;
+            };
             if let Some(value) = super::value(value)? {
                 let name = roles.get(at).and_then(|name| role(name, &mut names));
                 parameters.push((name, value.id));

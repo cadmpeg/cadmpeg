@@ -476,6 +476,35 @@ fn a_user_feature_states_its_inputs_and_its_parameters() {
 }
 
 #[test]
+fn an_option_list_with_a_missing_record_is_reported() {
+    let trim = |support: &'static [u8]| {
+        let result = after_surfaces(
+            feature("GSMTrim")
+                .list("Trimmed", &[SURFACE, OTHER])
+                .list("Support", support),
+            Vec::new(),
+        );
+        has_loss(&result, CatiaLossCode::DesignOperandsUnread, "")
+    };
+    assert!(!trim(&[SURFACE]));
+    assert!(trim(&[40, SURFACE]));
+}
+
+#[test]
+fn a_user_parameter_after_a_missing_one_keeps_its_role() {
+    let result = after_surfaces(
+        feature("UdfFeature")
+            .list("UdfParameters", &[40, 32])
+            .property("UdfParamRoles", Property::Texts(vec!["`Width`", "`Depth`"]))
+            .property("UdfType", Property::Text("Pocketed")),
+        vec![length(32, "Depth", 4.0)],
+    );
+    let parameters = operation(result.ir(), USER)["parameters"].clone();
+    assert_eq!(parameters.as_array().unwrap().len(), 1, "{parameters}");
+    assert_eq!(parameters[0]["role"], "Depth");
+}
+
+#[test]
 fn a_list_of_results_places_them_before_itself() {
     let records = vec![
         feature("GSMMultiSel").list("_FtrList", &[SURFACE, OTHER]),

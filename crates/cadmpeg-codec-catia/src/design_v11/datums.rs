@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole,
-    Relation, Subject,
+    AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -36,14 +35,7 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
         },
         container: None,
     });
-    let input = ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(selections::named(at, vec![pick])?)),
-        ..ConstructionInput::new()
-    };
+    let input = ConstructionInput::coincident(selections::named(at, vec![pick])?);
     Ok(DatumElement::Plane(Construction::new(
         vec![input],
         Placed::Plane(principal(plane)).plane(),

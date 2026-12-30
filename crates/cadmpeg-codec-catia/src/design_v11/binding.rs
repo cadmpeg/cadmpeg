@@ -29,6 +29,7 @@ use crate::operation::{
     BallRadius, DirectedRun, Drawn, EdgeSet, End, HoleDirection, Layout, Operands, PatternOperands,
     SketchPick, Slope, Target,
 };
+use shapes::on;
 
 pub(super) mod shapes;
 mod sheet_metal;
@@ -339,13 +340,6 @@ fn records<O: MemberOrder>(
         *selection = reach.records(targets, Field::Geometry)?;
     }
     Ok(())
-}
-
-fn on<K: ConstructionKind>(
-    target: &Target,
-    reach: Reach<'_>,
-) -> Result<Construction<K>, CodecError> {
-    reach.one(target, Field::Any).map(construction_on)
 }
 
 fn sets<T: Clone, S>(

@@ -28,7 +28,7 @@ use crate::design::ops::shared::{
 use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use crate::design::selection::{
-    Members, OrderedSelection, PickTarget, Picks, Selection, SetSelection,
+    Members, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use crate::ids::OccurrenceId;
 use crate::provenance::ExternalDocument;
@@ -448,22 +448,29 @@ pub enum SplitTool {
 }
 
 impl SplitTool {
-    /// The tools that `tools` name: the plane tool where they are one datum
-    /// or origin plane alone, else tool geometry. A plane tool has no
-    /// `extend`.
+    /// The pick of `tools` where they are one datum or origin plane alone,
+    /// which is a plane tool and no tool geometry.
     #[must_use]
-    pub fn of(tools: SetSelection, extend: Option<ToolExtension>) -> Self {
-        let plane = match &tools.picks {
+    pub fn sole_plane(tools: &SetSelection) -> Option<&Picked> {
+        match &tools.picks {
             Picks::Named(picks) => match picks.as_slice() {
                 [pick] => matches!(
                     pick.target,
                     PickTarget::Datum { .. } | PickTarget::Principal { .. }
                 )
-                .then(|| pick.clone()),
+                .then_some(pick),
                 _ => None,
             },
             _ => None,
-        };
+        }
+    }
+
+    /// The tools that `tools` name: the plane tool where they are one datum
+    /// or origin plane alone, else tool geometry. A plane tool has no
+    /// `extend`.
+    #[must_use]
+    pub fn of(tools: SetSelection, extend: Option<ToolExtension>) -> Self {
+        let plane = Self::sole_plane(&tools).cloned();
         match plane {
             Some(pick) => Self::Plane(Box::new(Construction::new(
                 vec![ConstructionInput::coincident(Selection {
