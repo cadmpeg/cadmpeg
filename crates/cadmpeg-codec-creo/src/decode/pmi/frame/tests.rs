@@ -324,3 +324,34 @@ fn share_datums_and_unit_area_display_accept_only_known_neutral_defaults() {
     frame.attributes(&flags, Some(b"0.02"), 1.0);
     assert!(frame.unread);
 }
+
+#[test]
+fn dual_unit_bracket_matches_converted_primary_magnitude() {
+    let inch = Frame::read(Some("⌀0.030 [0.76]".as_bytes()), 25.4, true);
+    assert!(!inch.unread);
+    assert_eq!(inch.zone, Some(ToleranceZoneForm::CylindricalOrCircular));
+
+    let mm = Frame::read(Some("⌀0.76 [0.030]".as_bytes()), 1.0, true);
+    assert!(!mm.unread);
+    assert_eq!(mm.zone, Some(ToleranceZoneForm::CylindricalOrCircular));
+
+    let modified = Frame::read(Some("⌀0.030 [0.76]Ⓜ".as_bytes()), 25.4, true);
+    assert!(!modified.unread);
+    assert_eq!(
+        modified.modifiers,
+        [ToleranceModifier::MaximumMaterialRequirement]
+    );
+
+    for bad in [
+        "⌀0.030 [0.99]",
+        "⌀0.030 [0.76] [0.76]",
+        "⌀0.030 [abc]",
+        "⌀0.030 [0.76",
+    ] {
+        let frame = Frame::read(Some(bad.as_bytes()), 25.4, true);
+        assert!(frame.unread, "{bad}");
+        assert!(frame.native_options.contains_key("creo:tolerance_text"));
+    }
+    let cm = Frame::read(Some("⌀0.030 [0.76]".as_bytes()), 10.0, true);
+    assert!(cm.unread);
+}
