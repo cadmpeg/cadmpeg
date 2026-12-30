@@ -55,6 +55,14 @@ pub(super) enum Spread {
     Mismatch { mapped: usize, slots: usize },
 }
 
+pub(super) fn mismatch_detail(mapped: usize, slots: usize, noun: &str) -> String {
+    if mapped == slots {
+        format!("{mapped} mapped {noun}")
+    } else {
+        format!("{noun} indices up to {slots}, {mapped} present")
+    }
+}
+
 pub(super) struct Subelements<'l, 's, 'i> {
     kind: Subelement,
     index: &'l IdIndex<'i>,

@@ -82,11 +82,7 @@ pub(super) fn transfer_topology_colors(
         Spread::Whole | Spread::Each => {}
         Spread::NoShape => return Ok(()),
         Spread::Mismatch { mapped, slots } => {
-            let detail = if mapped == slots {
-                format!("{mapped} mapped subelements")
-            } else {
-                format!("indices up to {slots}, {mapped} present")
-            };
+            let detail = super::subelements::mismatch_detail(mapped, slots, "subelements");
             push_gui_appearance_loss(
                 losses,
                 FreecadLossCode::AppearanceTopologyColorCountMismatch,

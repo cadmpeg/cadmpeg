@@ -37,7 +37,7 @@ impl<'a> Enumeration<'a> {
     }
 
     /// The raw `Integer/@value` text of the selected entry.
-    pub(crate) fn raw_index(&self) -> Option<&'a str> {
+    pub(crate) fn raw_index(self) -> Option<&'a str> {
         self.raw
     }
 
