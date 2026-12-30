@@ -11,15 +11,6 @@
 use super::half;
 use super::syntax::{Number, Numbers, Packed, Value};
 
-pub(crate) fn unsigned_zero<T: Copy + Default + PartialEq>(value: T) -> T {
-    let zero = T::default();
-    if value == zero {
-        zero
-    } else {
-        value
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Component {
     Bool,

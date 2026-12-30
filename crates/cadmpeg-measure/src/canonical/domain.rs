@@ -450,13 +450,17 @@ pub(crate) fn sampled_blend_facing_away(
     if blend.native().is_some() || constant_radius(blend).is_none_or(|radius| radius == 0.0) {
         return Ok(geometry);
     }
-    let domain = |knots: &[f64], degree: u32, count: usize| -> Option<[f64; 2]> {
-        let degree = usize::try_from(degree).ok()?;
-        Some([*knots.get(degree)?, *knots.get(count)?])
-    };
     let (Some([u_low, u_high]), Some([v_low, v_high])) = (
-        domain(fit.u_knots().as_slice(), fit.u_degree(), fit.u_count()),
-        domain(fit.v_knots().as_slice(), fit.v_degree(), fit.v_count()),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+            fit.u_degree(),
+            fit.u_knots().as_slice(),
+            fit.u_count(),
+        ),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+            fit.v_degree(),
+            fit.v_knots().as_slice(),
+            fit.v_count(),
+        ),
     ) else {
         return Ok(geometry);
     };
