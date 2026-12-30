@@ -2246,7 +2246,10 @@ impl StateDecoder<'_> {
                         &selector,
                         out.arenas().bodies().values().map(|b| &b.id),
                         |id| eng.is_sketch_region_body(id),
-                        &out.body_native_keys().values().cloned().collect::<Vec<_>>(),
+                        &out.body_native_keys()
+                            .values()
+                            .map(|key| (**key).clone())
+                            .collect::<Vec<_>>(),
                     )? {
                         Err(reason) => Ok(Err(reason)),
                         Ok((head, kept)) => {

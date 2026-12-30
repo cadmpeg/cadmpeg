@@ -2434,7 +2434,6 @@ impl<'a> F3dDecodeSession<'a> {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
                 let materials = materials::bind_with_body_bindings(
-                    self.ctx,
                     material_assets,
                     &self.native.act_entities,
                     &prereqs.design_material_assignments,
@@ -2500,7 +2499,6 @@ impl<'a> F3dDecodeSession<'a> {
                 model_body_maps_explicitly_empty,
             } => {
                 let decoded_materials = materials::bind_with_body_bindings(
-                    self.ctx,
                     material_assets,
                     &self.native.act_entities,
                     &prereqs.design_material_assignments,

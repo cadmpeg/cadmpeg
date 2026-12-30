@@ -305,6 +305,7 @@ fn parse_canvas_layout(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_canvas_image;
+    use crate::metastream::IndexedRecordOffsets;
     use cadmpeg_core::serde_erase::json;
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {
         bytes[at..at + 4].copy_from_slice(&3u32.to_le_bytes());

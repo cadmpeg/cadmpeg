@@ -210,7 +210,8 @@ fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
         },
         occurrence_appearances: Default::default(),
     };
-    let body_maps = vec![crate::materials::index_body_map(&stream.body_map)];
+    let map_copy = stream.body_map.clone();
+    let body_maps = vec![crate::materials::index_body_map(&map_copy)];
     let body_bindings = vec![design_binding];
     let body_index = crate::materials::index_body_bindings(&body_bindings);
     let overrides =
@@ -310,7 +311,8 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
             },
         ),
     ]);
-    let body_maps = vec![index_body_map(&stream.body_map)];
+    let map_copy = stream.body_map.clone();
+    let body_maps = vec![index_body_map(&map_copy)];
     let body_bindings = vec![design_binding];
     let body_index = index_body_bindings(&body_bindings);
     let mut losses = Vec::new();
@@ -392,12 +394,23 @@ fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
 
     let meta = MetaStream {
         types: vec![SegmentTypeData {
-            type_guid: BROWSER_NODE_TYPE_GUID.to_owned(),
-            base_type_guid: Some(BROWSER_NODE_BASE_TYPE_GUID.to_owned()),
+            byte_offset: 0,
+            type_guid: cadmpeg_f3d_native::records::references::DesignRelaxedGuidText::try_from(
+                BROWSER_NODE_TYPE_GUID.to_owned(),
+            )
+            .unwrap(),
+            type_guid_offset: 0,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+                value: cadmpeg_f3d_native::records::references::DesignRelaxedGuidText::try_from(
+                    BROWSER_NODE_BASE_TYPE_GUID.to_owned(),
+                )
+                .unwrap(),
+                offset: 0,
+            },
             module: "Fusion".to_owned(),
             version: BROWSER_NODE_TYPE_VERSION,
-            entities: [(0, 1_u64)].into_iter().collect(),
-            ..SegmentTypeData::default()
+            version_offset: 0,
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![1]),
         }],
         records: Vec::new(),
         secondary_records: Vec::new(),

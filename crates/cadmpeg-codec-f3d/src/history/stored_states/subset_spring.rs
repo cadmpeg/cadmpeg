@@ -30,7 +30,6 @@ use std::fmt;
 use std::sync::Arc;
 
 use cadmpeg_asm::brep::incremental::OrderKey;
-#[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};

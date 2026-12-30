@@ -1085,7 +1085,6 @@ pub(crate) fn decode_assets<'a>(
 }
 
 pub(crate) fn bind_with_body_bindings(
-    ctx: &DecodeContext<'_>,
     assets: DecodedMaterialAssets,
     act_entities: &[ActEntity],
     assignments: &[DesignMaterialAssignment],
