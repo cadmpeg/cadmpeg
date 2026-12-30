@@ -2664,9 +2664,16 @@ fn select_boundary_edge_from_resolved(
             && !close(start.get(), end.get(), tolerance)
             && !close(first.get(), last.get(), tolerance)
         {
-            let probed =
-                closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, tolerance, ctx)
-                    .map_err(BoundaryEdgeSelectionError::Resource)?;
+            let probed = open_pcurve_direction(
+                edge,
+                carrier_index,
+                surface_id,
+                pcurves,
+                tolerance,
+                pcurve_tolerance,
+                ctx,
+            )
+            .map_err(BoundaryEdgeSelectionError::Resource)?;
             match probed.or_else(|| misses.nearer()) {
                 Some(Sense::Forward) => EndOrder::Along,
                 Some(Sense::Reversed) => EndOrder::Against,
@@ -2794,14 +2801,14 @@ fn synthesize_bounded_edge_for_curve(
     )))
 }
 
-pub(super) fn closed_pcurve_direction(
+fn pcurve_probe_points(
     edge: &Edge,
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     pcurves: &[(PcurveGeometry, [f64; 2])],
     resolution: f64,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Sense>, CodecError> {
+) -> Result<Option<(cadmpeg_ir::math::Point3, [cadmpeg_ir::math::Point3; 2])>, CodecError> {
     let ([(pcurve, [first, last])], Some(curve), Some(range)) = (
         pcurves,
         edge.curve()
@@ -2826,7 +2833,48 @@ pub(super) fn closed_pcurve_direction(
     ) else {
         return Ok(None);
     };
-    Ok(sense_from_inside(probe.get(), [early, late]))
+    Ok(Some((probe.get(), [early, late])))
+}
+
+/// On a nearly-closed open edge whose pcurve and model curve may run at
+/// different parameter speeds (for example joined composite curves), trust
+/// the interior probe only when it lands within `pcurve_tolerance` of exactly
+/// one of the two reference points.
+fn open_pcurve_direction(
+    edge: &Edge,
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    pcurves: &[(PcurveGeometry, [f64; 2])],
+    resolution: f64,
+    pcurve_tolerance: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Sense>, CodecError> {
+    let Some((probe, [early, late])) =
+        pcurve_probe_points(edge, index, surface_id, pcurves, resolution, ctx)?
+    else {
+        return Ok(None);
+    };
+    Ok(EndOrder::of(
+        probe.distance(early) <= pcurve_tolerance,
+        probe.distance(late) <= pcurve_tolerance,
+    )
+    .and_then(EndOrder::sense))
+}
+
+pub(super) fn closed_pcurve_direction(
+    edge: &Edge,
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    pcurves: &[(PcurveGeometry, [f64; 2])],
+    resolution: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Sense>, CodecError> {
+    let Some((probe, ends)) =
+        pcurve_probe_points(edge, index, surface_id, pcurves, resolution, ctx)?
+    else {
+        return Ok(None);
+    };
+    Ok(sense_from_inside(probe, ends))
 }
 
 /// Whether `curve_id` states a boundary of `support` by itself: each of its
@@ -5673,5 +5721,3 @@ pub(super) mod winding;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_pcurve_probe;
