@@ -1006,11 +1006,13 @@ and do not by themselves materialize a surface row or a face.
 A named `envlp f9 02 02` body stores the parameter-space box
 `[u0, v0, u1, v1]`, with `u0 <= u1` and `v0 <= v1`. Its four slots use the
 member-frame slot lane of §9.1, including the `e4`, `e5`, and `e6` repeats of
-the preceding slot. The lane adds the angular literals `11` positive pi, `12`
-positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15` negative pi,
-and `16` negative pi/2. The form `<n> <K> <b...>`, with `n` in `00..02` and
-`K` one of these angular literals, is the angle with its last `n + 1`
-IEEE-754 bytes replaced by the `n + 1` bytes `b...`.
+the preceding slot. The lane adds `0d` (`0.25`) and the angular literals `11`
+positive pi, `12` positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15`
+negative pi, and `16` negative pi/2. The form `<n> <K> <b...>`, with `n` in
+`00..02` and `K` one of these angular literals, is the angle with its last
+`n + 1` IEEE-754 bytes replaced by the `n + 1` bytes `b...`. The complete
+declared slot span owns compound-close (`e3`) bytes inside its scalar tokens;
+those bytes do not terminate the field.
 count-prefixed compact-integer array is typed as such only when exactly the
 declared number of compact integers consumes the entire bounded field body;
 trailing bytes make the field opaque.
@@ -2695,13 +2697,20 @@ consecutively. Each declared slot consumes one complete scalar token; an
 unresolved seven-byte DICT token remains one opaque slot and its payload is not
 searched for nested scalar openers. The complete declared scalar span owns
 header-shaped and compound-close bytes inside its scalar tokens; those bytes do
-not terminate the field. `i_points` uses eight-byte `28` and `41`
-positive sub-unit forms in addition to eight-byte `2d`/`46` world coordinates,
-the positive DICT lattice, and the `b3`/`b9` negative forms. `end_v_tangts`
-uses the signed coordinate DICT lattice defined for the second directrix
-coordinate lane. `u_params` and the seven-byte `v_params` forms use the
-positive DICT lattice. `v_params` also uses the eight-byte `28` positive
-sub-unit form.
+not terminate the field. In `splsrf` prototypes and positional `splsrf`
+prototype replays, `i_points`, `end_u_tangts`, `end_v_tangts`, `end_uv_deriv`,
+`u_params`, and `v_params` use the member-frame slot lane of §9.1, `e4..e6`
+repeats of the preceding slot, and `00 <constant_tag> <low_byte>` constant
+overrides (including `0b` = `0.06` and `12` = π/2). In that lane, `2d` and `46` are positive and
+negative eight-byte `>= 2` values, `31` is seven-byte positive `0x40`,
+`4b..df` use the signed DICT high words (for example `b9` = `bf e6`), and
+`0f`/`10`/`18` are `1.0`, `-1.0`, and `0.0`. In `fillet_srf`, `i_points` uses
+eight-byte `28` and `41` positive sub-unit forms in addition to eight-byte
+`2d`/`46` world coordinates, the positive DICT lattice, and the `b3`/`b9`
+negative forms, and `end_v_tangts` uses the signed coordinate DICT lattice
+defined for the second directrix coordinate lane. `u_params` and the seven-byte
+`v_params` forms of `fillet_srf` use the positive DICT lattice, and `v_params`
+also uses the eight-byte `28` positive sub-unit form.
 
 A curved-edge fillet carrier has three splines. `pnt_spline` defines `P(v)`,
 the `u = 0` boundary; `ctr_spline` defines `C(v)`, the locus of arc centers;
