@@ -26,6 +26,7 @@ mod offset_record;
 pub(crate) mod owner_numeric_tail;
 mod parameter_map;
 mod reference_chain;
+mod revolution_record;
 pub(crate) mod scan;
 mod spline_record;
 pub(crate) mod standard;

@@ -41,14 +41,14 @@ pub(crate) struct A5ChartBoundary {
     pub(crate) sides: [ChartSide; 4],
 }
 
-/// The charts, and the number of carriers with four chart sides that do not
+/// The charts, and the offsets of the carriers with four chart sides that do not
 /// read as a bounded rectangle.
 pub(crate) fn a5_chart_boundaries(
     data: &[u8],
     records: &[ConsolidatedRecord],
-) -> (Vec<A5ChartBoundary>, usize) {
+) -> (Vec<A5ChartBoundary>, Vec<usize>) {
     let mut charts = Vec::new();
-    let mut unread = 0_usize;
+    let mut unread = Vec::new();
     for window in records.windows(5) {
         let [carrier, a, b, c, d] = window else {
             continue;
@@ -65,7 +65,7 @@ pub(crate) fn a5_chart_boundaries(
         }
         match chart(data, carrier, sides) {
             Some(chart) => charts.push(chart),
-            None => unread = unread.saturating_add(1),
+            None => unread.push(carrier.pos),
         }
     }
     (charts, unread)
@@ -232,7 +232,7 @@ mod tests {
         bytes[split + 4] = 1;
         let (charts, unread) = a5_chart_boundaries(&bytes, &consolidated_records(&bytes));
         assert!(charts.is_empty());
-        assert_eq!(unread, 1);
+        assert_eq!(unread.len(), 1);
     }
 
     #[test]
@@ -242,7 +242,7 @@ mod tests {
         bytes[split + 6] = 0x7f;
         let (charts, unread) = a5_chart_boundaries(&bytes, &consolidated_records(&bytes));
         assert!(charts.is_empty());
-        assert_eq!(unread, 1);
+        assert_eq!(unread.len(), 1);
     }
 
     #[test]

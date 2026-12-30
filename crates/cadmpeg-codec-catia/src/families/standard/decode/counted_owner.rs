@@ -29,7 +29,7 @@ pub(super) fn bind_counted_owner_surfaces(
     }
     let (charts, unread) =
         crate::families::consolidated::a5_chart::a5_chart_boundaries(source.data, source.records);
-    refusal.push_a5_charts_unread(unread);
+    refusal.push_a5_charts_unread(unread.len());
     let charts = charts
         .into_iter()
         .filter(|chart| {

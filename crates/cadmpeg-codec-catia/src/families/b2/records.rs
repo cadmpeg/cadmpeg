@@ -30,6 +30,7 @@ use crate::families::chart_curve::LineRecord;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
+use crate::families::revolution_record::RevolutionRecord;
 use crate::solve::closed_walk::is_simple_cycle;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
@@ -2022,63 +2023,28 @@ pub(crate) fn b2_revolutions_from_records<'a>(
         }) else {
             continue;
         };
-        if frame.end.checked_sub(p) != Some(0xae)
-            || p.checked_add(131_usize)
-                .zip(p.checked_add(133_usize))
-                .and_then(|(s, e)| data.get(s..e))
-                != Some(&[0x05, 0x05])
-            || p.checked_add(141_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
-            || p.checked_add(149_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
-            || p.checked_add(157_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ZERO)
-            || p.checked_add(165_usize).and_then(|at| data.get(at)) != Some(&0x01)
-        {
-            continue;
-        }
-        let Some(profile_reference) = p
-            .checked_add(1_usize)
-            .and_then(|at| View::u16_le_at(data, at))
+        // This layout is the compact one with both profile ordinals equal to 1.
+        let Some(record) = data
+            .get(p..frame.end)
+            .filter(|payload| payload.len() == 0xae)
+            .and_then(RevolutionRecord::read)
+            .filter(|record| record.ordinals == [1, 1])
         else {
             continue;
         };
-        let Some(axis_frame) = p
-            .checked_add(3_usize)
-            .and_then(|at| read_f64_array::<12>(data, at))
-        else {
+        let Ok(profile_reference) = u16::try_from(record.profile.value) else {
             continue;
         };
-        let Some(bounds) = p
-            .checked_add(99_usize)
-            .and_then(|at| read_f64_array::<4>(data, at))
-        else {
+        let Some(origin) = FinitePoint3::new(record.origin) else {
             continue;
         };
-        let Some(angular_scale) = p.checked_add(133_usize).and_then(|at| f64_le(data, at)) else {
-            continue;
-        };
-        let Some(mean_angle_parameter) = p.checked_add(166_usize).and_then(|at| f64_le(data, at))
-        else {
-            continue;
-        };
-        let origin = FinitePoint3::from_coordinates(axis_frame[0], axis_frame[1], axis_frame[2]);
-        let axis_frame = axis_frame.map(FiniteReal::get);
-        let bounds = bounds.map(FiniteReal::get);
-        let mean_angle_parameter = mean_angle_parameter.get();
-        let direction_x: [f64; 3] = [axis_frame[3], axis_frame[4], axis_frame[5]];
-        let direction_y: [f64; 3] = [axis_frame[6], axis_frame[7], axis_frame[8]];
-        let axis: [f64; 3] = [axis_frame[9], axis_frame[10], axis_frame[11]];
-        let unit = ExactUnitVector3::new;
-        let (Some(direction_x), Some(direction_y), Some(axis)) =
-            (unit(direction_x), unit(direction_y), unit(axis))
-        else {
-            continue;
-        };
-        let Some(profile_frame) = UnitFrame3::right_handed(direction_x, direction_y, axis) else {
-            continue;
-        };
+        let (profile_frame, axis) = (record.frame, record.axis);
+        let mean_angle_parameter = record.mean_angle;
+        let bounds = record.angular_bounds;
         let (Some(angular_range), Some(profile_range), Some(angular_scale)) = (
-            IncreasingParameterInterval::new([bounds[0], bounds[1]]),
-            IncreasingParameterInterval::new([bounds[2], bounds[3]]),
-            PositiveReal::new(angular_scale.get()),
+            IncreasingParameterInterval::new(bounds),
+            IncreasingParameterInterval::new(record.profile_bounds),
+            PositiveReal::new(record.angular_scale),
         ) else {
             continue;
         };

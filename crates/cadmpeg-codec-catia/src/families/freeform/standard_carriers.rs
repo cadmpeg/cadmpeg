@@ -50,6 +50,7 @@ use crate::families::knot_lane::{
     limit_ordinals, surface_limits_resolve, HeaderWidth, KnotLane, SplineAxis,
 };
 use crate::families::offset_record::{OffsetRecord, OffsetScalars};
+use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
 use crate::families::spline_record::{space_spline_from_record, ChartSpline};
 use crate::families::standard::records::{
     standard_face_bounds, AnalyticSurfaceKind, StandardSurfaceRecord,
@@ -70,8 +71,6 @@ const PLANE_BOUNDS_TOLERANCE_MM: f64 = 0.05;
 const ZERO_EXTENT_TOLERANCE_MM: f64 = 1.0e-5;
 const NONZERO_EXTENT_MIN_MM: f64 = 1.0e-3;
 const DIRECTRIX_FIT_TOLERANCE_MM: f64 = 0.0005;
-const MIN_REVOLUTION_SPAN_RAD: f64 = 1.0e-9;
-const REVOLUTION_FULL_TURN_TOLERANCE_RAD: f64 = 1.0e-6;
 // resource-cap: MAX_ALIAS_DEPTH = 2
 const MAX_ALIAS_DEPTH: usize = 8;
 // resource-cap: MAX_JET_KNOTS = 2
@@ -2226,107 +2225,22 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let mut at = 0;
-        let Some(profile_ref) = allocation_reference(&payload, &mut at) else {
-            return Ok(None);
-        };
-        let Some(slice) = payload.get(at..) else {
-            return Ok(None);
-        };
-        let mut view = View::over_retained(slice);
-        let (Some(ox), Some(oy), Some(oz)) = (view.f64_le(), view.f64_le(), view.f64_le()) else {
-            return Ok(None);
-        };
-        let origin = Point3::new(ox, oy, oz);
-        if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
-            return Ok(None);
-        }
-        let (Some(dxx), Some(dxy), Some(dxz)) = (view.f64_le(), view.f64_le(), view.f64_le())
+        let Some(record) = RevolutionRecord::read(&payload)
+            .filter(|record| is_turn(record.angular_bounds, record.angular_scale))
         else {
             return Ok(None);
         };
-        let Some(dir_x) = ExactUnitVector3::new([dxx, dxy, dxz]) else {
-            return Ok(None);
-        };
-        let (Some(dyx), Some(dyy), Some(dyz)) = (view.f64_le(), view.f64_le(), view.f64_le())
-        else {
-            return Ok(None);
-        };
-        let Some(dir_y) = ExactUnitVector3::new([dyx, dyy, dyz]) else {
-            return Ok(None);
-        };
-        let (Some(ax), Some(ay), Some(az)) = (view.f64_le(), view.f64_le(), view.f64_le()) else {
-            return Ok(None);
-        };
-        let Some(axis) = ExactUnitVector3::new([ax, ay, az]) else {
-            return Ok(None);
-        };
-        if crate::checked::UnitFrame3::right_handed(dir_x, dir_y, axis).is_none() {
-            return Ok(None);
-        }
-        let (Some(ang_lo), Some(ang_hi), Some(prof_lo), Some(prof_hi)) =
-            (view.f64_le(), view.f64_le(), view.f64_le(), view.f64_le())
-        else {
-            return Ok(None);
-        };
-        let Some(ang_bounds) = IncreasingParameterInterval::new([ang_lo, ang_hi])
-            .map(IncreasingParameterInterval::endpoints)
-        else {
-            return Ok(None);
-        };
-        // Two ordinals of the profile limits come before four scalars, a flag,
-        // and the mean angle. The flag has the width of a compact or `u32le` value.
-        let wide = view.remaining() == 52;
-        let ordinals = if wide {
-            view.take(8)
-        } else {
-            let Some(length) = view.remaining().checked_sub(41) else {
-                return Ok(None);
-            };
-            view.take(length)
-        };
-        let Some(ordinals) = ordinals.and_then(limit_ordinals) else {
-            return Ok(None);
-        };
-        let (Some(angular_scale), Some(s1), Some(s2), Some(off)) =
-            (view.f64_le(), view.f64_le(), view.f64_le(), view.f64_le())
-        else {
-            return Ok(None);
-        };
-        let flag_is_valid = if wide {
-            view.u32_le().is_some_and(|flag| flag <= 1)
-        } else {
-            view.u8() == Some(0x01)
-        };
-        if s1.to_bits() != 1.0_f64.to_bits()
-            || s2.to_bits() != 1.0_f64.to_bits()
-            || off.to_bits() != 0.0_f64.to_bits()
-            || !flag_is_valid
-        {
-            return Ok(None);
-        }
-        let Some(mean_angle) = view.f64_le() else {
-            return Ok(None);
-        };
-        if !angular_scale.is_finite() || angular_scale <= 0.0 || !mean_angle.is_finite() {
-            return Ok(None);
-        }
-        let admitted = |[lower, upper]: &[f64; 2]| {
-            let span = (upper - lower) / angular_scale;
-            span > MIN_REVOLUTION_SPAN_RAD
-                && span <= std::f64::consts::TAU + REVOLUTION_FULL_TURN_TOLERANCE_RAD
-        };
-        if !admitted(&ang_bounds) {
-            return Ok(None);
-        }
+        let (origin, axis, angular_scale) = (record.origin, record.axis, record.angular_scale);
+        let ang_bounds = record.angular_bounds;
+        let admitted = |bounds: &[f64; 2]| is_turn(*bounds, angular_scale);
         let ang_bounds = std::iter::once(extended(chart, 1, ang_bounds, None))
             .chain(chart.and_then(|chart| chart.range(1, None)))
             .find(admitted)
             .unwrap_or(ang_bounds);
         let Some((profile_index, profile_record, prof_bounds)) = self.swept_profile(
             carrier_index,
-            profile_ref,
-            (ordinals, [prof_lo, prof_hi]),
+            record.profile,
+            (record.ordinals, record.profile_bounds),
             chart,
             refusal,
         )?
@@ -2849,31 +2763,17 @@ fn decode_b2_spatial_circle_arc(
     payload: &[u8],
     explicit_range: Option<[f64; 2]>,
 ) -> Option<NurbsCurve> {
-    if payload.len() != 14_usize * 8_usize {
-        return None;
-    }
-    let values = crate::wire::bytes::read_f64_array::<14>(payload, 0)?;
-    let center = Point3::new(values[0].get(), values[1].get(), values[2].get());
-    let raw = values.map(cadmpeg_ir::scalar::FiniteReal::get);
-    if raw[12].to_bits() != 1.0_f64.to_bits() {
-        return None;
-    }
-    let dir_x = UnitVector3::from(ExactUnitVector3::new([raw[3], raw[4], raw[5]])?);
-    let dir_y = UnitVector3::from(ExactUnitVector3::new([raw[6], raw[7], raw[8]])?);
+    let circle = SpatialCircle::read(payload)?;
+    let center = circle.center;
+    let dir_x = UnitVector3::from(circle.x);
+    let dir_y = UnitVector3::from(circle.y);
     let frame = OrthonormalFrame3::completing(dir_x, dir_y)?;
-    let radius = cadmpeg_ir::scalar::PositiveLength::new(raw[9])?.get();
-    let stored_range = IncreasingParameterInterval::new([raw[10], raw[11]])?.endpoints();
-    let [t0, t1] = explicit_range.unwrap_or(stored_range);
+    let radius = cadmpeg_ir::scalar::PositiveLength::new(circle.radius)?.get();
+    let [t0, t1] = explicit_range.unwrap_or(circle.range);
     let [t0, t1] = IncreasingParameterInterval::new([t0, t1])?.endpoints();
     let theta0 = t0 / radius;
     let theta1 = t1 / radius;
-    let span = theta1 - theta0;
-    if !theta0.is_finite()
-        || !theta1.is_finite()
-        || !span.is_finite()
-        || span <= MIN_REVOLUTION_SPAN_RAD
-        || span > std::f64::consts::TAU + REVOLUTION_FULL_TURN_TOLERANCE_RAD
-    {
+    if !theta0.is_finite() || !theta1.is_finite() || !is_turn([t0, t1], radius) {
         return None;
     }
     let x = frame.reference().as_raw().scale(radius);

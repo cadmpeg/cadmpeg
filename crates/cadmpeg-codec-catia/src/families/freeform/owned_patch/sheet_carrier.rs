@@ -24,6 +24,7 @@ use crate::families::a5a8::records::A5FreeformCurve;
 use crate::families::b2::records::{b2_sphere_geometry, b2_torus_geometry};
 use crate::families::consolidated::plane_record::plane_record;
 use crate::families::offset_record::OffsetRecord;
+use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
 use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::records::ConsolidatedRecord;
 
@@ -553,116 +554,24 @@ impl RevolvedArc {
     }
 
     pub(super) fn read_revolution(bytes: &[u8]) -> Option<(AllocationReference, RevolutionChart)> {
-        const MIN_SPAN_RAD: f64 = 1.0e-9;
-        let mut at = 0usize;
-        let profile_ref = allocation_reference(bytes, &mut at)?;
-        let mut view = View::over_retained(bytes.get(at..)?);
-        let origin = Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?);
-        if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
-            return None;
-        }
-        let dir_x = crate::checked::ExactUnitVector3::new([
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ])?;
-        let dir_y = crate::checked::ExactUnitVector3::new([
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ])?;
-        let axis = crate::checked::ExactUnitVector3::new([
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ])?;
-        crate::checked::UnitFrame3::right_handed(dir_x, dir_y, axis)?;
-        let ang_bounds =
-            IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?.endpoints();
-        let prof_bounds =
-            IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?.endpoints();
-        let (angular_scale, mean_angle) = if view.remaining() == 43 {
-            if view.take(2)? != [0x05, 0x05] {
-                return None;
-            }
-            let scale = view.f64_le()?;
-            let s1 = view.f64_le()?;
-            let s2 = view.f64_le()?;
-            let off = view.f64_le()?;
-            if s1.to_bits() != 1.0_f64.to_bits()
-                || s2.to_bits() != 1.0_f64.to_bits()
-                || off.to_bits() != 0.0_f64.to_bits()
-                || view.u8()? != 0x01
-            {
-                return None;
-            }
-            (scale, view.f64_le()?)
-        } else if view.remaining() == 52 {
-            let first_arc = view.u32_le()?;
-            let last_arc = view.u32_le()?;
-            if first_arc != 1 || last_arc == 0 {
-                return None;
-            }
-            let scale = view.f64_le()?;
-            let s1 = view.f64_le()?;
-            let s2 = view.f64_le()?;
-            let off = view.f64_le()?;
-            let flag = view.u32_le()?;
-            if s1.to_bits() != 1.0_f64.to_bits()
-                || s2.to_bits() != 1.0_f64.to_bits()
-                || off.to_bits() != 0.0_f64.to_bits()
-                || flag > 1
-            {
-                return None;
-            }
-            (scale, view.f64_le()?)
-        } else {
-            return None;
-        };
-        if !angular_scale.is_finite() || angular_scale <= 0.0 || !mean_angle.is_finite() {
-            return None;
-        }
-        let span = (ang_bounds[1] - ang_bounds[0]) / angular_scale;
-        if !span.is_finite()
-            || span <= MIN_SPAN_RAD
-            || span > std::f64::consts::TAU + super::CHART_TOLERANCE
-        {
-            return None;
-        }
-        Some((
-            profile_ref,
+        let record = RevolutionRecord::read(bytes)?;
+        is_turn(record.angular_bounds, record.angular_scale).then_some((
+            record.profile,
             RevolutionChart {
-                origin,
-                axis: UnitVector3::from(axis),
-                ang_bounds,
-                prof_bounds,
-                angular_scale,
+                origin: record.origin,
+                axis: UnitVector3::from(record.axis),
+                ang_bounds: record.angular_bounds,
+                prof_bounds: record.profile_bounds,
+                angular_scale: record.angular_scale,
             },
         ))
     }
 
     pub(super) fn from_arc_profile(chart: &RevolutionChart, profile_bytes: &[u8]) -> Option<Self> {
         const AXIS_ALIGN_TOL: f64 = 1.0e-6;
-        let mut view = View::over_retained(profile_bytes);
-        let center = Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?);
-        let pdx = crate::checked::ExactUnitVector3::new([
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ])?;
-        let pdy = crate::checked::ExactUnitVector3::new([
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ])?;
-        let radius = PositiveLength::new(view.f64_le()?)?;
-        let _range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-        let scale = view.f64_le()?;
-        let shift = view.f64_le()?;
-        if !view.is_empty() || scale.to_bits() != 1.0_f64.to_bits() || !shift.is_finite() {
-            return None;
-        }
-        let [x, y] = [pdx, pdy].map(|direction| *UnitVector3::from(direction).as_raw());
+        let circle = SpatialCircle::read(profile_bytes)?;
+        let radius = PositiveLength::new(circle.radius)?;
+        let [x, y] = [circle.x, circle.y].map(|direction| *UnitVector3::from(direction).as_raw());
         let normal = UnitVector3::normalized(x.cross(y))?;
         let middle = chart.prof_bounds[0].midpoint(chart.prof_bounds[1]) / radius.get();
         let (cos, sin) = (middle.cos(), middle.sin());
@@ -672,7 +581,7 @@ impl RevolvedArc {
             x.z * cos + y.z * sin,
         );
         let surface = revolved_circle(
-            FinitePoint3::new(center)?,
+            FinitePoint3::new(circle.center)?,
             radius,
             (chart.origin, chart.axis),
             chart
