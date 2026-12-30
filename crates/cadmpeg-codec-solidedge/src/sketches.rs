@@ -46,8 +46,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axes;
 use crate::units::MM_PER_M;
 
-mod arc_record;
-pub(crate) use arc_record::ArcLayout;
+pub(crate) mod arc_record;
+use arc_record::ArcLayout;
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
 pub(crate) mod member_chain;

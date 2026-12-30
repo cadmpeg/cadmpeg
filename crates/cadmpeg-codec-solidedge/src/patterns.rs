@@ -61,7 +61,8 @@ use crate::part_groups::mirror_group as mirror_group_of;
 use crate::proxy::{counted_name_end, edge_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
-use crate::sketches::{profile_frame, profile_members, ArcLayout, PROFILE_AFTER_NAME_SHORT};
+use crate::sketches::arc_record::ArcLayout;
+use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 use crate::slots::{double_object, named, real_at, MARK_REF};
 use crate::units::MM_PER_M;
 

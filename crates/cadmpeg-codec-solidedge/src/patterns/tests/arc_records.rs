@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::test_support::arcs::ArcRecord;
+use crate::test_support::pattern_tables::{table_document, table_objects};
 
 const VALUES: [f64; 5] = [0.020, 0.015, 0.01, 0.0, TAU];
 const SENSE: &str = "feature.pattern-sense-assumed";
@@ -72,5 +73,38 @@ fn a_pattern_arc_of_another_length_leaves_the_pattern_unresolved() {
         });
         assert!(unresolved(&result), "{len}");
         assert!(has(&result, UNREAD), "{len}");
+    }
+}
+
+#[test]
+fn a_skipped_instance_follows_the_direction_of_both_record_lengths() {
+    let entries = [[0, 0, 0, 0], [1, 0, 1, 1], [2, 0, 0, 0]];
+    for (direction, index) in [(1, 1), (0, 2)] {
+        for record in [
+            ArcRecord::short(VALUES, direction),
+            ArcRecord::long(VALUES, direction),
+        ] {
+            let objects = table_objects(
+                &PatternSpec {
+                    frame: &XY,
+                    seed: 13,
+                    kind: 2,
+                    counts: [3, 1],
+                    steps: [TAU / 3.0, 0.0],
+                    geometry: &[Member2d::ArcRecord(record)],
+                    guid: true,
+                },
+                Some(&entries),
+            );
+            let result = decode(table_document(objects, &[10, 13, 11]));
+            assert_eq!(
+                pattern(&result).instances,
+                PatternInstances::Implicit(vec![InstanceOverride {
+                    index: InstanceIndex(vec![index]),
+                    change: InstanceChange::Skipped,
+                }]),
+                "{direction}"
+            );
+        }
     }
 }
