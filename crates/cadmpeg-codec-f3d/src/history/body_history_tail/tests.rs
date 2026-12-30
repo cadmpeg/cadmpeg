@@ -853,3 +853,325 @@ fn gallop_partition_point_matches_std_across_gaps() {
     }
     assert_eq!(super::gallop_partition_point::<i64>(&[], |&v| v < 0), 0);
 }
+
+fn multi_transition_gap_history(state_count: usize, change_body2_at: Option<usize>) -> AsmHistory {
+    use cadmpeg_asm::sab::{Record, Token};
+    use cadmpeg_f3d_native::history_records::{
+        AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalRelation,
+        AsmHistoricalTopology, CachedRecordArchive,
+    };
+
+    let history_id = "f3d:BREP.panel.smbh:asm-history#0".to_string();
+    let mut archive = cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::new();
+    let insert_rec =
+        |archive: &mut cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
+         rev: i64,
+         val: i64| {
+            archive.insert(
+                rev,
+                Record {
+                    index: 0,
+                    name: "plane-surface".into(),
+                    tokens: vec![Token::Ref(-1), Token::Long(val)].into(),
+                    offset: 0,
+                    len: 0,
+                },
+            );
+        };
+    for slot in [1_i64, 2, 3, 4, 5, 6, 10, 20, 110, 120] {
+        insert_rec(&mut archive, slot, 0);
+    }
+    insert_rec(&mut archive, 1110, 0);
+    insert_rec(&mut archive, 1120, 1);
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let mut states = Vec::with_capacity(state_count);
+    for i in (0..state_count).rev() {
+        let i64_i = i64::try_from(i).unwrap();
+        let state_id = 100 + i64_i;
+        let extra_face = (i % 2 == 1).then_some(1000 + i64_i);
+        let mut faces = vec![10_i64, 20];
+        if let Some(ef) = extra_face {
+            faces.push(ef);
+            insert_rec(&mut archive, ef, 0);
+            insert_rec(&mut archive, ef + 100, 0);
+        }
+        let body1_faces = if let Some(ef) = extra_face {
+            vec![10, ef]
+        } else {
+            vec![10]
+        };
+        let surfaces: Vec<i64> = faces.iter().map(|face| face + 100).collect();
+        let face_loops = faces
+            .iter()
+            .map(|&face| relation(face, Vec::new()))
+            .collect();
+        let face_surfaces = faces
+            .iter()
+            .map(|&entity| AsmHistoricalCarrierBinding {
+                entity,
+                carrier: entity + 100,
+            })
+            .collect();
+        let topo = AsmHistoricalTopology {
+            bodies: vec![1, 2].into(),
+            regions: vec![3, 4].into(),
+            shells: vec![5, 6].into(),
+            body_regions: vec![relation(1, vec![3]), relation(2, vec![4])].into(),
+            region_shells: vec![relation(3, vec![5]), relation(4, vec![6])].into(),
+            shell_faces: vec![relation(5, body1_faces), relation(6, vec![20])].into(),
+            shell_wire_edges: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
+            shell_free_vertices: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
+            face_loops,
+            face_surfaces,
+            surfaces: surfaces.into(),
+            faces: faces.into(),
+            ..Default::default()
+        };
+        let body2_changed = change_body2_at.is_some_and(|at| i >= at);
+        let body1_rev = if i % 4 == 0 { 1110 } else { 110 };
+        let versions = topo
+            .slots()
+            .into_iter()
+            .map(|slot| {
+                let record_ref = match slot {
+                    110 => body1_rev,
+                    120 if body2_changed => 1120,
+                    other => other,
+                };
+                AsmEntityVersion {
+                    entity_ref: slot,
+                    record_ref,
+                }
+            })
+            .collect();
+        let next_ref = (i > 0).then_some(i64_i - 1);
+        states.push((
+            AsmDeltaState {
+                next_ref,
+                node_index: i64_i,
+                ..delta_state(
+                    format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
+                    &history_id,
+                    state_id,
+                )
+            },
+            Some(topo),
+            versions,
+        ));
+    }
+    let mut history = crate::test_support::history::history(history_id, 0, None, false, states);
+    history.cache_record_archive(CachedRecordArchive {
+        archive,
+        active_count: 0,
+        archived_ids: Vec::new(),
+        subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
+    });
+    history.compact_record_archive();
+    history
+}
+
+fn run_interior_gap_with(
+    history: &AsmHistory,
+    changes: &[Change<'_>],
+    body_id: &BodyId,
+    limit: usize,
+    workers: usize,
+    use_closures: bool,
+) -> (Option<(i64, i64, FeatureId)>, usize, bool, Option<usize>) {
+    let slot = super::super::body_closures::stable_ref(body_id.as_str()).unwrap();
+    let work = WorkBudget::new(limit);
+    let mut touch_cache = FastMap::default();
+    let mut window = SlidingTopologies::new(history);
+    let mut closures = WalkedClosures::default();
+    let mut touch_store = TouchStore::Window {
+        cache: &mut touch_cache,
+        window: &mut window,
+        closures: use_closures.then_some(&mut closures),
+    };
+    let mut revisions = None;
+    let mut spec = if workers > 1 {
+        SpecState::new(0, history, workers)
+    } else {
+        None
+    };
+    let result = interior_gap(
+        changes,
+        (0, history),
+        (body_id, slot, &work),
+        GapContext {
+            unique_history: true,
+            touch_store: &mut touch_store,
+            revisions: &mut revisions,
+            inverted: None,
+            spec_state: spec.as_mut(),
+        },
+    );
+    let rev_base_applied = spec.and_then(|s| s.rev_base.map(|(applied, _)| applied));
+    (result, work.consumed(), work.exhausted(), rev_base_applied)
+}
+
+#[test]
+fn pass3_interior_gap_sliding_prefetch_matches_single_thread_and_exhaustion() {
+    let state_count = 82_usize;
+    let head_state_id = 100 + i64::try_from(state_count - 1).unwrap();
+    let output = [body(2)];
+    let first = FeatureId::mint("test:model:feature#first").unwrap();
+    let last = FeatureId::mint("test:model:feature#last").unwrap();
+    let changes = [
+        Change {
+            feature: &first,
+            ordinal: 1,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 100,
+            }),
+        },
+        Change {
+            feature: &last,
+            ordinal: 2,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: head_state_id,
+            }),
+        },
+    ];
+
+    for (change_at, expected_end) in [(None, None), (Some(72), Some(172))] {
+        let history = multi_transition_gap_history(state_count, change_at);
+        let (res_1t, used_1t, exh_1t, _) = run_interior_gap_with(
+            &history,
+            &changes,
+            &output[0],
+            MAX_HISTORY_TAIL_WORK,
+            1,
+            true,
+        );
+        let (res_4t, used_4t, exh_4t, rev_4t) = run_interior_gap_with(
+            &history,
+            &changes,
+            &output[0],
+            MAX_HISTORY_TAIL_WORK,
+            4,
+            true,
+        );
+        let (res_16t, used_16t, exh_16t, rev_16t) = run_interior_gap_with(
+            &history,
+            &changes,
+            &output[0],
+            MAX_HISTORY_TAIL_WORK,
+            16,
+            true,
+        );
+
+        assert_eq!(res_1t.as_ref().map(|(_, end, _)| *end), expected_end);
+        assert_eq!(res_1t, res_4t);
+        assert_eq!(res_1t, res_16t);
+        assert!(!exh_1t && !exh_4t && !exh_16t);
+        assert_eq!(used_1t, used_4t, "change_at={change_at:?}: 1T vs 4T work");
+        assert_eq!(used_1t, used_16t, "change_at={change_at:?}: 1T vs 16T work");
+        // Verify multiple sliding-window refills ran past the initial window cap.
+        // The first window starts at min_rank=0; the second window starts at min_rank=window_cap.
+        assert!(
+            rev_4t.is_some_and(|applied| applied >= 16),
+            "4T must refill past window_cap=16, got {rev_4t:?}"
+        );
+        assert!(
+            rev_16t.is_some_and(|applied| applied >= 64),
+            "16T must refill past window_cap=64, got {rev_16t:?}"
+        );
+
+        let mut limits = vec![
+            1,
+            10,
+            used_1t / 4,
+            used_1t / 3,
+            used_1t / 2,
+            (used_1t * 3) / 4,
+            used_1t.checked_sub(1).unwrap_or(0),
+            used_1t,
+            used_1t + 1,
+        ];
+        limits.sort_unstable();
+        limits.dedup();
+        for limit in limits {
+            let (r1, u1, e1, _) =
+                run_interior_gap_with(&history, &changes, &output[0], limit, 1, true);
+            let (r4, u4, e4, _) =
+                run_interior_gap_with(&history, &changes, &output[0], limit, 4, true);
+            let (r16, u16, e16, _) =
+                run_interior_gap_with(&history, &changes, &output[0], limit, 16, true);
+            assert_eq!(r1, r4, "limit={limit}, change_at={change_at:?}: 1T vs 4T");
+            assert_eq!(r1, r16, "limit={limit}, change_at={change_at:?}: 1T vs 16T");
+            assert_eq!(
+                e1, e4,
+                "limit={limit}, change_at={change_at:?}: exh 1T vs 4T"
+            );
+            assert_eq!(
+                e1, e16,
+                "limit={limit}, change_at={change_at:?}: exh 1T vs 16T"
+            );
+            assert_eq!(
+                u1, u4,
+                "limit={limit}, change_at={change_at:?}: used 1T vs 4T"
+            );
+            assert_eq!(
+                u1, u16,
+                "limit={limit}, change_at={change_at:?}: used 1T vs 16T"
+            );
+        }
+    }
+}
+
+#[test]
+fn pass3_interior_gap_walked_closures_matches_uncached_closures() {
+    let state_count = 82_usize;
+    let history = multi_transition_gap_history(state_count, Some(70));
+    let output = [body(2)];
+    let first = FeatureId::mint("test:model:feature#first").unwrap();
+    let last = FeatureId::mint("test:model:feature#last").unwrap();
+    let changes = [
+        Change {
+            feature: &first,
+            ordinal: 1,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 100,
+            }),
+        },
+        Change {
+            feature: &last,
+            ordinal: 2,
+            bodies: &output,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 181,
+            }),
+        },
+    ];
+    let (res_cached, used_cached, exh_cached, _) = run_interior_gap_with(
+        &history,
+        &changes,
+        &output[0],
+        MAX_HISTORY_TAIL_WORK,
+        16,
+        true,
+    );
+    let (res_plain, used_plain, exh_plain, _) = run_interior_gap_with(
+        &history,
+        &changes,
+        &output[0],
+        MAX_HISTORY_TAIL_WORK,
+        16,
+        false,
+    );
+    assert_eq!(res_cached, res_plain);
+    assert_eq!(used_cached, used_plain);
+    assert_eq!(exh_cached, exh_plain);
+}
