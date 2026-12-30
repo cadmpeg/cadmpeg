@@ -54,8 +54,6 @@ mod surface;
 
 use picks::selection;
 
-const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
-
 pub(super) struct Context<'c, 'a> {
     pub(super) sources: &'c super::Sources<'a>,
     pub(super) sketches: &'c BTreeSet<&'c str>,
@@ -675,11 +673,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let end = match bound {
         Some("BLIND" | "SYMMETRIC") => Limit::Amount(distance(
             "depth",
-            if symmetric {
-                "TotalDistance"
-            } else {
-                "AlongDistance"
-            },
+            features::extrude_depth_role(symmetric),
             false,
         )?),
         Some("THROUGH_ALL") => Limit::ThroughAll,
@@ -938,16 +932,11 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let angle =
         |key, role, reverse| signed_angle(source, key, source.owned_parameter(role), reverse);
     let revolve_type = source.peek_tag("revolveType");
-    let full = revolve_type == Some("FULL") || source.flag("fullRevolve")?;
     let end_bound = source.peek_tag("endBound");
-    let blind = revolve_type == Some("ONE_DIRECTION")
-        || end_bound == Some("BLIND")
-        || end_bound.is_none() && features::parameter(source.record, "fullRevolve").is_ok();
-    if !full
-        && source
-            .quantity_value("angle", Some)
-            .is_ok_and(|angle| angle < 0.0)
-    {
+    let extent = features::revolve_extent(source.record)?;
+    let full = matches!(extent, features::RevolveExtent::Full);
+    if !full && source.revolve_angle.is_some_and(|angle| angle < 0.0) {
+        source.usage.account(&["angle"]);
         return Err(features::negative_angle());
     }
     source.usage.ignore_false(&[
@@ -967,24 +956,20 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             source.usage.account(&["revolveType"]);
         }
         Limit::ThroughAll
-    } else if blind {
+    } else {
         if revolve_type == Some("ONE_DIRECTION") {
             source.usage.account(&["revolveType"]);
         }
         if end_bound == Some("BLIND") {
             source.usage.account(&["endBound"]);
         }
-        source.usage.account(&["oppositeDirection"]);
-        let amount = angle("angle", "AlongAngle", reverse)?;
-        if matches!(amount, Dimension::Literal(angle) if
-            (angle.get().abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD)
-        {
+        source.usage.account(&["fullRevolve", "oppositeDirection"]);
+        if source.revolve_angle.is_some_and(features::is_full_turn) {
+            source.usage.account(&["angle"]);
             Limit::ThroughAll
         } else {
-            Limit::Amount(amount)
+            Limit::Amount(angle("angle", "AlongAngle", reverse)?)
         }
-    } else {
-        return Err("endBound does not name a full or blind revolve".into());
     };
     let span = match end {
         Limit::Amount(total) if source.flag("symmetric")? => {
@@ -1000,11 +985,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             // `angleBack` runs forward to the start, so a start behind the end
             // is one turn less against the direction.
             let back = source.quantity_value("angleBack", Some);
-            let behind = back.is_ok_and(|back| {
-                source
-                    .quantity_value("angle", Some)
-                    .is_ok_and(|end| back >= end)
-            });
+            let behind = back.is_ok_and(|back| source.revolve_angle.is_some_and(|end| back >= end));
             let start = if behind {
                 Dimension::Literal(source.quantity_value("angleBack", |back| {
                     let against = std::f64::consts::TAU - back;

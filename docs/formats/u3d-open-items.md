@@ -4,27 +4,27 @@
 
 ### UD-01. Arithmetic-coded bitstream reader for compressed U3D continuations
 
-**Question.** How should the ECMA-363 §9.10 adaptive arithmetic coder (static `cStaticFull + N` contexts, dynamic contexts, bit-reversal within 32-bit words, and escape symbols) be validated against real-world compressed `CLOD Base Mesh Continuation` (`0xFFFFFF3B`) and `CLOD Progressive Mesh Continuation` (`0xFFFFFF3C`) streams?
+**Question.** How do the ECMA-363 §9.10 adaptive arithmetic coder and optional texture-coordinate diffs in `CLOD Progressive Mesh Continuation` (`0xFFFFFF3C`) align with real-world compressed U3D files?
 
-**Known.** Standard U3D files without the `PROFILE_NO_COMPRESSION` (`0x04`) flag encode base face corner indices in `0xFFFFFF3B` and all vertex-split records in `0xFFFFFF3C` with the ECMA-363 arithmetic coder. Uncompressed base positions and normals in `0xFFFFFF3B` are already readable before the face section.
+**Known.** A bounded ECMA-363 §9.10 adaptive arithmetic bitstream reader (`src/bitstream.rs`) is implemented and wired into `CLOD Base Mesh Continuation` (`0xFFFFFF3B`) and `CLOD Progressive Mesh Continuation` (`0xFFFFFF3C`), verified round-trip against clean-room synthetic compressed meshes and progressive vertex-split updates.
 
-**Need.** Author minimal single-mesh U3D files in both uncompressed (`0x04`) and compressed modes from the same indexed triangle mesh, then verify bit-exact decoded triangles and vertex splits across both encodings.
+**Need.** Validate exact symbol-context alignment against real-world third-party compressed U3D files and add optional texture-coordinate diff decoding in `0xFFFFFF3C` (currently reported as `ProgressiveContinuationPending` when flagged).
 
 ### UD-02. Point Set and Line Set continuation decoding
 
-**Question.** How do `Point Set Continuation` (`0xFFFFFF3E`) and `Line Set Continuation` (`0xFFFFFF3F`) encode predicted positions, normals, colors, and segment topology in both uncompressed and arithmetic-coded modes?
+**Question.** How do optional per-point/per-line color channels and texture coordinates encode in real-world `Point Set Continuation` (`0xFFFFFF3E`) and `Line Set Continuation` (`0xFFFFFF3F`) streams?
 
-**Known.** `Point Set Declaration` (`0xFFFFFF36`) and `Line Set Declaration` (`0xFFFFFF37`) declare point/line counts, shading descriptions, and inverse quantization parameters, while `0xFFFFFF3E` and `0xFFFFFF3F` carry the encoded coordinate and connectivity payloads.
+**Known.** Uncompressed and arithmetic-coded `0xFFFFFF3E` and `0xFFFFFF3F` position, normal, shading ID, and segment payloads are decoded and lowered to CADIR `PointCloud` and wire `Body` (`BodyKind::Wire` with `Edge` + `LineCurve`) records under explicit `MAX_POINTS` and `MAX_LINES` caps.
 
-**Need.** Construct minimal U3D point-cloud and wireframe samples with known coordinates and compare decoded `PointCloud` and wireframe records against the inputs.
+**Need.** Verify optional per-point/per-line color channels and texture coordinates against real-world point-cloud and wireframe U3D exports.
 
 ### UD-03. Shading, material, shader, and texture resource lowering
 
-**Question.** How should `Material Resource` (`0xFFFFFF54`), `Lit Texture Shader` (`0xFFFFFF53`), `Shading Modifier` (`0xFFFFFF45`), and `Texture Declaration`/`Continuation` (`0xFFFFFF55`/`0xFFFFFF5C`) blocks bind to CADIR appearances and per-face `TessellationTriangleGroup` shading IDs?
+**Question.** How should embedded `Texture Declaration` / `Texture Continuation` (`0xFFFFFF55`/`0xFFFFFF5C`) PNG/JPEG pixel streams bind as CADIR texture assets alongside the lowered material and shading-modifier bindings?
 
-**Known.** `Material Resource` stores ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity; `Lit Texture Shader` binds a material name and texture channels; `Shading Modifier` maps per-face `shading_id` slots on a model chain to shader names.
+**Known.** `Material Resource` (`0xFFFFFF54`), `Lit Texture Shader` (`0xFFFFFF53`), and `Shading Modifier` (`0xFFFFFF45`) blocks are parsed and lowered to CADIR `Appearance` records and single-material (`Tessellation`) or multi-material (`TessellationTriangleGroup`) `AppearanceBinding`s. Unbound texture layer references emit `ShadingResourcesPending`.
 
-**Need.** Author a two-material U3D assembly with per-face shading IDs and embedded PNG/JPEG texture continuations, then verify appearance bindings and texture extraction.
+**Need.** Decode embedded `0xFFFFFF55`/`0xFFFFFF5C` image streams and bind them as CADIR texture assets on matching shader texture layers.
 
 ### UD-04. 3D PDF view and node override dictionaries
 

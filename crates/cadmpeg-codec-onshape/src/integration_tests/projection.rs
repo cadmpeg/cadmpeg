@@ -588,6 +588,181 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
     );
 }
 
+fn revolve_with_axis(mut edit: impl FnMut(&mut Value)) -> Vec<u8> {
+    changed_fixture(&fixture("revolve"), |response| {
+        let sketch = response["features"][0]["featureId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        response["features"][0]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "btType":"BTMSketchCurveSegment-155",
+                "entityId":"axis-line",
+                "isConstruction":true,
+                "geometry":{"btType":"BTCurveGeometryLine-117","dirY":1.0},
+                "startParam":0.0,
+                "endParam":0.015
+            }));
+        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{sketch}.wireOp")],"sketchEntityId":"axis-line"});
+        let axis = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["parameterId"] == "axis")
+            .unwrap();
+        replace_query(&mut axis["queries"][0], &query);
+        edit(response);
+    })
+}
+
+#[test]
+fn revolve_validation_accepts_blind_bound_without_revolve_type() {
+    let blind = revolve_with_axis(|response| {
+        let params = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap();
+        params.retain(|p| p["parameterId"] != "revolveType" && p["parameterId"] != "fullRevolve");
+        params.push(json!({"parameterId":"endBound","value":"BLIND"}));
+        params.push(json!({"parameterId":"angle","expression":"90 deg"}));
+    });
+    let (model, report) = super::bundle::read(&blind).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "revolve"],
+        "{:?}",
+        report.losses()
+    );
+    assert!(
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.detail.contains("revolve extent")),
+        "replay rejected BLIND revolve without revolveType: {:?}",
+        report.losses()
+    );
+    let op = crate::test_support::review::design_operation(&model.ir, "Ring");
+    assert_eq!(op["kind"], "revolve", "{:?}", report.losses());
+    assert_eq!(op["value"]["span"]["end"]["kind"], "amount", "{op:?}");
+}
+
+#[test]
+fn revolve_near_full_turn_variable_collapses_without_along_angle() {
+    let near_full = revolve_with_axis(|response| {
+        let params = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap();
+        for p in params.iter_mut() {
+            if p["parameterId"] == "revolveType" {
+                p["value"] = json!("ONE_DIRECTION");
+            }
+        }
+        params.push(json!({"parameterId":"angle","expression":"#turn"}));
+        response["features"].as_array_mut().unwrap().insert(
+            0,
+            json!({
+                "featureId":"var-turn",
+                "featureType":"assignVariable",
+                "name":"turn",
+                "parameters":[
+                    {"parameterId":"mode","value":"ASSIGNED"},
+                    {"parameterId":"variableType","value":"ANGLE"},
+                    {"parameterId":"name","value":"turn"},
+                    {"parameterId":"angleValue","expression":"6.283185307179086 rad"}
+                ]
+            }),
+        );
+        response["rollbackIndex"] = json!(3);
+    });
+    let (model, report) = super::bundle::read(&near_full).unwrap();
+    let op = crate::test_support::review::design_operation(&model.ir, "Ring");
+    assert_eq!(op["kind"], "revolve", "{:?}", report.losses());
+    assert_eq!(
+        op["value"]["span"]["end"]["kind"], "through_all",
+        "expected near-full-turn variable revolve to collapse to through_all: {op:?}"
+    );
+    let along_angle = model.ir.design.parameters.iter().any(|parameter| {
+        parameter
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("onshape:source_kind"))
+            == Some(&cadmpeg_ir::design::options::NativeOption::Text(
+                cadmpeg_ir::design::dimension::Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                    "AlongAngle"
+                )),
+            ))
+    });
+    assert!(
+        !along_angle,
+        "unexpected AlongAngle parameter for near-full-turn revolve: {:?}",
+        model
+            .ir
+            .design
+            .parameters
+            .iter()
+            .map(|p| (&p.id, &p.native_options))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn revolve_near_full_turn_scalar_variable_with_unit_collapses_without_along_angle() {
+    let near_full = revolve_with_axis(|response| {
+        let params = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap();
+        for p in params.iter_mut() {
+            if p["parameterId"] == "revolveType" {
+                p["value"] = json!("ONE_DIRECTION");
+            }
+        }
+        params.push(json!({"parameterId":"angle","expression":"#turn_scalar deg"}));
+        response["features"].as_array_mut().unwrap().insert(
+            0,
+            json!({
+                "featureId":"var-turn-scalar",
+                "featureType":"assignVariable",
+                "name":"turn_scalar",
+                "parameters":[
+                    {"parameterId":"mode","value":"ASSIGNED"},
+                    {"parameterId":"variableType","value":"NUMBER"},
+                    {"parameterId":"name","value":"turn_scalar"},
+                    {"parameterId":"numberValue","expression":"359.99999999998"}
+                ]
+            }),
+        );
+        response["rollbackIndex"] = json!(3);
+    });
+    let (model, report) = super::bundle::read(&near_full).unwrap();
+    let op = crate::test_support::review::design_operation(&model.ir, "Ring");
+    assert_eq!(op["kind"], "revolve", "{:?}", report.losses());
+    assert_eq!(
+        op["value"]["span"]["end"]["kind"], "through_all",
+        "expected near-full-turn scalar-unit revolve to collapse to through_all: {op:?}"
+    );
+    let along_angle = model.ir.design.parameters.iter().any(|parameter| {
+        parameter
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("onshape:source_kind"))
+            == Some(&cadmpeg_ir::design::options::NativeOption::Text(
+                cadmpeg_ir::design::dimension::Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                    "AlongAngle"
+                )),
+            ))
+    });
+    assert!(
+        !along_angle,
+        "unexpected AlongAngle parameter for near-full-turn scalar-unit revolve: {:?}",
+        model
+            .ir
+            .design
+            .parameters
+            .iter()
+            .map(|p| (&p.id, &p.native_options))
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn variables_keep_dependencies_and_drive_a_symmetric_extrusion() {
     let bytes = changed(|response| {
