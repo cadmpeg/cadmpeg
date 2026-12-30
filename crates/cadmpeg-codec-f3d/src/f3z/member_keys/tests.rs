@@ -201,7 +201,7 @@ fn root_parameter_scope_rescopes_member_scoped_placed_occurrences() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut fidelity = cadmpeg_ir::SourceFidelity::default();
+    let mut fidelity = cadmpeg_ir::SourceFidelity::new(Sha256Digest::digest(b""));
     let mut joints = Vec::new();
     let mut losses = Vec::new();
 
@@ -230,7 +230,7 @@ fn root_parameter_scope_rescopes_member_scoped_placed_occurrences() {
         .occurrences
         .push(Occurrence::new(child_id.clone(), part_def_id, None));
 
-    let mut scope_fields = cadmpeg_core::serde_erase::json::Map::new();
+    let mut scope_fields = serde_json::Map::new();
     scope_fields.insert(
         "placed_occurrences".to_owned(),
         cadmpeg_core::json!({
@@ -242,10 +242,10 @@ fn root_parameter_scope_rescopes_member_scoped_placed_occurrences() {
         scope_fields,
     )
     .unwrap();
-    ir.native
-        .own_mut(token)
-        .arenas_mut()
-        .insert("design_parameter_scopes".to_owned(), vec![root_scope]);
+    ir.native.own_mut(token).arenas_mut().insert(
+        cadmpeg_core::text::NonBlankString::new("design_parameter_scopes").unwrap(),
+        vec![root_scope],
+    );
 
     let instance_scopes = BTreeMap::from([(placing_id, "f3d:occ-0".to_owned())]);
     let keys = super::MemberKeys::new(&ir.model, &instance_scopes);
@@ -253,13 +253,14 @@ fn root_parameter_scope_rescopes_member_scoped_placed_occurrences() {
         &ctx,
         token,
         &mut ir,
-        &mut fidelity,
         &mut joints,
+        &mut fidelity,
         &mut losses,
     )
     .unwrap();
 
-    let scope = &ir.native.own(token).arenas()["design_parameter_scopes"][0];
+    let scope =
+        &ir.native.own(token).expect("f3d namespace").arenas()["design_parameter_scopes"][0];
     let json = scope.canonical_json_view();
     assert!(
         json.contains("f3d:part.f3d@model:occurrence#child"),
