@@ -416,9 +416,8 @@ impl<'a> PairReader<'a> {
             BinaryValueKind::Bytes => {
                 let len = usize::from(*self.bytes.get(self.pos).ok_or(PairError::Truncated)?);
                 self.pos = self.pos.checked_add(1).ok_or(PairError::Truncated)?;
-                let end = self.pos.checked_add(len).ok_or(PairError::Truncated)?;
-                let slice = self.bytes.get(self.pos..end).ok_or(PairError::Truncated)?;
-                self.pos = end;
+                let slice = cadmpeg_core::bytes::take_at(self.bytes, &mut self.pos, len)
+                    .ok_or(PairError::Truncated)?;
                 GroupValue::Bytes(slice)
             }
             BinaryValueKind::I8 => {

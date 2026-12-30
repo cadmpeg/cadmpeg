@@ -65,10 +65,8 @@ fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<Strin
     if count > max {
         return None;
     }
-    let end = start.checked_add(count)?;
-    let value = std::str::from_utf8(bytes.get(start..end)?).ok()?.to_owned();
-    *at = end;
-    Some(value)
+    let raw = cadmpeg_core::bytes::take_at(bytes, at, count)?;
+    Some(std::str::from_utf8(raw).ok()?.to_owned())
 }
 
 fn schema_too_large(bytes: u64) -> CodecError {

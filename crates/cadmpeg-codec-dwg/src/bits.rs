@@ -360,11 +360,12 @@ impl<'a> BitReader<'a> {
             return Err(BitError::Eof);
         }
         if self.bit_pos.trailing_zeros() >= 3 {
-            let start_byte = self.bit_pos >> 3;
-            let end_byte = start_byte
-                .checked_add(len)
-                .ok_or(BitError::LengthOverflow)?;
-            let slice = self.data.get(start_byte..end_byte).ok_or(BitError::Eof)?;
+            let mut start_byte = self.bit_pos >> 3;
+            let slice = cadmpeg_core::bytes::take_at_checked(self.data, &mut start_byte, len)
+                .map_err(|error| match error {
+                    cadmpeg_core::bytes::RangeError::Truncated => BitError::Eof,
+                    _ => BitError::LengthOverflow,
+                })?;
             self.bit_pos = end;
             return Ok(slice.to_vec());
         }
@@ -387,9 +388,13 @@ impl<'a> BitReader<'a> {
             return Err(BitError::Eof);
         }
         if self.bit_pos.trailing_zeros() >= 3 {
-            let start = self.bit_pos >> 3;
-            let stop = start.checked_add(N).ok_or(BitError::LengthOverflow)?;
-            let slice = self.data.get(start..stop).ok_or(BitError::Eof)?;
+            let mut start = self.bit_pos >> 3;
+            let slice = cadmpeg_core::bytes::take_at_checked(self.data, &mut start, N).map_err(
+                |error| match error {
+                    cadmpeg_core::bytes::RangeError::Truncated => BitError::Eof,
+                    _ => BitError::LengthOverflow,
+                },
+            )?;
             out.copy_from_slice(slice);
             self.bit_pos = end;
             return Ok(out);

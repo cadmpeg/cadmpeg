@@ -153,12 +153,21 @@ pub fn find_iter<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item
     search.into_iter().flatten()
 }
 
+/// Return `bytes[*at..*at + len]` and advance `*at`, distinguishing overflow from truncation.
+pub fn take_at_checked<'a>(
+    bytes: &'a [u8],
+    at: &mut usize,
+    len: usize,
+) -> Result<&'a [u8], RangeError> {
+    let end = at.checked_add(len).ok_or(RangeError::Overflow)?;
+    let slice = bytes.get(*at..end).ok_or(RangeError::Truncated)?;
+    *at = end;
+    Ok(slice)
+}
+
 /// Return `bytes[*at..*at + len]` and advance `*at`, or `None` on overflow or truncation.
 pub fn take_at<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
-    let end = at.checked_add(len)?;
-    let slice = bytes.get(*at..end)?;
-    *at = end;
-    Some(slice)
+    take_at_checked(bytes, at, len).ok()
 }
 
 /// Why an in-place byte write was refused without changing the buffer.

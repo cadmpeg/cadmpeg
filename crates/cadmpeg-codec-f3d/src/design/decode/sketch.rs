@@ -3183,11 +3183,9 @@ fn skip_txt_tag_outline(payload: &[u8], cursor: &mut usize) -> Option<()> {
         remaining(*cursor)?,
     )?;
     *cursor = cursor.checked_add(lines.checked_mul(TXT_TAG_OUTLINE_LINE)?)?;
-    let end = cursor.checked_add(2)?;
-    if payload.get(*cursor..end)? != [0; 2] {
+    if cadmpeg_core::bytes::take_at(payload, cursor, 2)? != [0; 2] {
         return None;
     }
-    *cursor = end;
     Some(())
 }
 

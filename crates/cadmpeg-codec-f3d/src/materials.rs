@@ -2971,9 +2971,7 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
             for _ in 0..count {
                 let length = index_from_u32(View::u32_le_at(record, position)?);
                 position = position.checked_add(4)?;
-                let end = position.checked_add(length)?;
-                record.get(position..end)?;
-                position = end;
+                cadmpeg_core::bytes::take_at(record, &mut position, length)?;
             }
             position.checked_sub(slot.checked_add(1)?)
         }
