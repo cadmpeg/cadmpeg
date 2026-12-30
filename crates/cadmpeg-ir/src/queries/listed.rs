@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::design::evaluation::{Evaluation, StateBase, StateDelta};
-use crate::design::refs::{Position, RecordRef};
+use crate::design::refs::Position;
 use crate::design::state_chain::ArenaChains;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessState};
@@ -63,9 +63,8 @@ impl<'a> Layer<'a> {
                 .filter(|body| bodies.contains(body))
                 .collect(),
             removed: delta
-                .removed
-                .iter()
-                .map(RecordRef::id)
+                .removed_bodies()
+                .map(BodyId::as_str)
                 .filter(|body| bodies.contains(body))
                 .collect(),
         }

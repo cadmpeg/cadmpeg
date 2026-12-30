@@ -10,7 +10,7 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::ids::ConfigurationId;
-use crate::design::refs::{Position, RecordRef};
+use crate::design::refs::Position;
 use crate::design::scope::{at_most_one, DesignScope};
 use crate::design::state_chain::{Chain, ChainWalk, StateLink};
 use crate::identity_hash::FastBuildHasher;
@@ -382,10 +382,8 @@ impl<'a> StateBodies<'a> {
             next = self.chains.walk(at).base;
         };
         for delta in deltas.into_iter().rev() {
-            for removed in &delta.removed {
-                if let RecordRef::Body(body) = removed {
-                    bodies.remove(body.as_str());
-                }
+            for body in delta.removed_bodies() {
+                bodies.remove(body.as_str());
             }
             bodies.extend(delta.records.bodies.iter().map(|body| body.id.as_str()));
         }

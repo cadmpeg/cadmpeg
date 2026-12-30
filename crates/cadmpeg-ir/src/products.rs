@@ -447,6 +447,22 @@ impl Occurrence {
             native_ref: None,
         }
     }
+
+    /// Visits the representation of this occurrence and of each nested
+    /// override that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.overrides {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
 }
 
 /// The definition that lists `occurrence` among the occurrences it owns.

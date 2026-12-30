@@ -64,15 +64,6 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
     for occurrence in &ir.model.occurrences {
         let id = occurrence.id.as_str();
-        if let Some(shown) = &occurrence.representation {
-            check_representation(
-                records,
-                Some(occurrence.prototype.as_str()),
-                shown,
-                id,
-                findings,
-            );
-        }
         for nested in &occurrence.overrides {
             check_path(
                 records,
@@ -83,16 +74,14 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 findings,
             );
             check_unconfigured(&nested.path, id, "a nested override's path", findings);
-            if let Some(shown) = &nested.representation {
-                check_representation(
-                    records,
-                    settled_prototype(records, &nested.path),
-                    shown,
-                    id,
-                    findings,
-                );
-            }
         }
+        occurrence.visit_representations(|path, shown| {
+            let definition = match path {
+                Some(path) => settled_prototype(records, path),
+                None => Some(occurrence.prototype.as_str()),
+            };
+            check_representation(records, definition, shown, id, findings);
+        });
     }
     check_generation(ir, findings);
     check_placements(ir, findings);

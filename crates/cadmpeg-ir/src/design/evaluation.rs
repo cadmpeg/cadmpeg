@@ -182,6 +182,16 @@ pub struct StateDelta {
     pub poses: BTreeMap<OccurrencePath, Option<Transform>>,
 }
 
+impl StateDelta {
+    /// The bodies of the base that the state does not hold.
+    pub(crate) fn removed_bodies(&self) -> impl Iterator<Item = &BodyId> {
+        self.removed.iter().filter_map(|record| match record {
+            RecordRef::Body(body) => Some(body),
+            _ => None,
+        })
+    }
+}
+
 /// A state held in full: its records and its name table.
 #[derive(Debug, Clone, Default, PartialEq, cadmpeg_derive::New)]
 pub struct HeldState {
