@@ -50,6 +50,7 @@ default = [
   "ironcad",
   "jt",
   "kompas",
+  "mjcf",
   "nwd",
   "nx",
   "onshape",
@@ -113,6 +114,7 @@ inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
 kompas = ["cadmpeg-registry/kompas"]
+mjcf = ["cadmpeg-registry/mjcf"]
 nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]

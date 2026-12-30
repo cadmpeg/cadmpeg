@@ -31,7 +31,7 @@ use super::placements::FACES;
 use super::producers::face_tags;
 use crate::classes;
 use crate::loss::CatiaLossCode;
-use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
+use crate::naming_report::{NamingReport, NamingReports, ReportKey, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
 use crate::native::named_records::{NamedRecord, NamedRecords};
@@ -360,13 +360,30 @@ impl<'r, 'a> Names<'r, 'a> {
             return;
         };
         let mut tagged = HashMap::new();
+        let mut fallback = HashMap::new();
         for (id, member) in report.by_precedence() {
+            let empty_selector = member.sources.is_empty()
+                && matches!(member.key, ReportKey::None)
+                && report.entities.get(&member.result).is_some_and(|&entity| {
+                    self.named
+                        .record(self.graph, entity)
+                        .is_some_and(|record| selects(record.class()))
+                });
+            let table = if empty_selector {
+                &mut fallback
+            } else {
+                &mut tagged
+            };
             for tag in &member.tags {
-                tagged.entry(*tag).or_insert(id);
+                table.entry(*tag).or_insert(id);
             }
         }
         self.current = face_tags(geometry)
-            .filter_map(|(face, tag)| Some((face.id.clone(), tag?, *tagged.get(&tag?)?)))
+            .filter_map(|(face, tag)| {
+                let tag = tag?;
+                let member = tagged.get(&tag).or_else(|| fallback.get(&tag))?;
+                Some((face.id.clone(), tag, *member))
+            })
             .collect();
     }
 

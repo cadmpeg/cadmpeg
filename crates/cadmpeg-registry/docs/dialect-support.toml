@@ -3123,3 +3123,28 @@ reason = """
 OLE2 CFB/binary stream container matched. Detection returns Confidence::No on
 whole inputs and the decoder refuses the input with WrongFormat.
 """
+
+
+# --------------------------------------------------------------------------
+# mjcf
+# --------------------------------------------------------------------------
+
+[format.mjcf]
+level = 0
+scored = ["mjcf:xml"]
+
+[[support]]
+dialect = "mjcf:xml"
+read = "detected"
+write = "emitted"
+reason = "Content detection of the `<mujoco>` root, the name of the model, and the counts of its elements. Written from the link model of `cadmpeg-mechanism` with links, joints, masses, meshes, and colliders."
+
+[[support]]
+dialect = "mjcf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`mjcf:unknown` means that the first element of the input is not `<mujoco>`.
+Detection returns `Confidence::No` and a forced decode returns `WrongFormat`.
+"""

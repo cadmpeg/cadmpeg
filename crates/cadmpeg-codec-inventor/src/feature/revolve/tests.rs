@@ -379,7 +379,9 @@ mod body_form {
                 parameter: reference(71),
                 ..Default::default()
             },
-            crate::record_identity::RecordTypeId::from_bytes(DIMENSION_TYPE),
+            crate::record_identity::RecordTypeId::from_bytes(
+                crate::pmdc::class_offsets::DIMENSION_TYPE,
+            ),
             properties[0].identity.segment_token.clone(),
             80,
         );

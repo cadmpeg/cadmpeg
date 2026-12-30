@@ -56,15 +56,19 @@ impl<B> DatumCsysFrame<B> {
             references.iter().map(|(token, _)| Some(token)),
             "source_offsets: datum-CSYS frame end overflows",
         )?;
-        let mut at = origin
+        let start = origin
             .checked_add(14_u64)
             .ok_or("source_offsets: datum-CSYS frame end overflows")?;
         let mut offsets = [0_u64; 8];
-        for (slot, (token, _)) in offsets.iter_mut().zip(&references) {
-            *slot = at;
-            at = at
-                .checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .ok_or("source_offsets: datum-CSYS frame end overflows")?;
+        for (slot, offset) in offsets
+            .iter_mut()
+            .zip(super::reference_index::token_offsets(
+                &references,
+                start,
+                |(token, _)| token.raw().len(),
+            ))
+        {
+            *slot = offset;
         }
         Ok(Self {
             control,
