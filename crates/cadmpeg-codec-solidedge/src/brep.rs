@@ -1785,9 +1785,16 @@ pub(crate) fn project(
         cadmpeg_ir::topology::shell_components::Join::Edge,
         |shell| !partial_shells.contains(&shell.id),
         |shell, ordinal, _| {
+            let key = shell
+                .as_str()
+                .rsplit_once('#')
+                .and_then(|(_, key)| key.parse::<u64>().ok())
+                .unwrap_or(0);
             ShellId::compose(
                 &cadmpeg_ir::identity_namespace!("solidedge", "brep", "shell"),
-                format_args!("{}.component-{ordinal}", shell.as_str()),
+                cadmpeg_ir::ids::IdentityKey::from(key)
+                    .dash(cadmpeg_ir::identity_key!("component"))
+                    .dash(ordinal),
             )
         },
     );
@@ -2564,6 +2571,7 @@ fn attach_fin_pcurves(
     let fit = Some(ir.tolerances.linear.get());
     let mut pcurves = BTreeMap::new();
     let mut uses = BTreeMap::new();
+    let mut new_curves = Vec::new();
     let mut use_curves: BTreeMap<CoedgeId, cadmpeg_ir::topology::CoedgeUseCurve> = BTreeMap::new();
     let mut existing_curves: BTreeSet<CurveId> = ir
         .geometry
@@ -2591,9 +2599,7 @@ fn attach_fin_pcurves(
                     {
                         let id = curve_id(stream, sp.index());
                         if existing_curves.insert(id.clone()) {
-                            ir.geometry
-                                .curves
-                                .push(Curve::new(id.clone(), curve_geometry));
+                            new_curves.push(Curve::new(id.clone(), curve_geometry));
                         }
                         use_curves.insert(
                             coedge_id(stream, *fin),
@@ -2659,6 +2665,7 @@ fn attach_fin_pcurves(
             },
         );
     }
+    ir.geometry.curves.extend(new_curves);
     for (id, geometry) in pcurves {
         ir.geometry.pcurves.push(Pcurve {
             id,
@@ -3396,7 +3403,10 @@ mod tests {
             let mut edges = super::EdgeReads::new();
             super::read_loop(&nodes, &mut edges, 5)
         };
-        let recovered = make(true, false).expect("backward ring recovers broken forward");
+        let recovered = match make(true, false) {
+            Ok(recovered) => recovered,
+            Err(unread) => panic!("backward ring recovers broken forward: {}", unread.reason),
+        };
         let super::LoopShape::Ring(ring) = recovered else {
             panic!("expected ring");
         };
@@ -3432,9 +3442,10 @@ mod tests {
             .iter()
             .find(|f| f.id == super::face_id(0, 4))
             .expect("face 4");
-        assert!(
-            matches!(face4.loops, FaceLoops::PartialUnspecified { ref loops } if loops.len() == 1)
-        );
+        assert!(matches!(
+            face4.loops,
+            cadmpeg_ir::topology::FaceLoops::PartialUnspecified { ref loops } if loops.len() == 1
+        ));
         assert!(ir
             .geometry
             .faces

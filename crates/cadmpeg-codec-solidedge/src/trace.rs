@@ -472,6 +472,7 @@ pub(crate) fn departure(
         return Ok(None);
     };
     let mut seeds: Seeds = [None, None];
+    let mut nappes: Nappes = [None, None];
     let mut worst = 0.0_f64;
     let mut probes = Vec::with_capacity(2 * points.len());
     for (index, point) in points.iter().enumerate() {
@@ -481,8 +482,8 @@ pub(crate) fn departure(
         }
     }
     for probe in probes {
-        for (support, seed) in supports.into_iter().zip(&mut seeds) {
-            let Some(foot) = project(ctx, support, probe, seed)? else {
+        for ((support, seed), nappe) in supports.into_iter().zip(&mut seeds).zip(&mut nappes) {
+            let Some(foot) = project(ctx, support, probe, seed, nappe)? else {
                 return Ok(None);
             };
             worst = worst.max(foot.distance(probe));
