@@ -6,7 +6,7 @@ use super::{
     indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, welded, Construct,
     EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
 };
-use crate::history::{rounded_turn, COUNT_EXTENT};
+use crate::history::{pattern_keys, rounded_turn, COUNT_EXTENT};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -162,8 +162,7 @@ fn layout(
             if let Some(expr) = expression {
                 expressions["angle"] = json!(expr);
             }
-            record["kind"] =
-                json!({"type":"circular","center":point_id(center),"angle":degrees,"count":n});
+            record["kind"] = json!({"type": pattern_keys::CIRCULAR, "center": point_id(center), "angle": degrees, "count": n});
             (
                 Layout::Turn {
                     center,
@@ -175,7 +174,7 @@ fn layout(
         SketchPatternLayout::Linear { directions } if (1..=2).contains(&directions.len()) => {
             let mut axes = Vec::new();
             let mut counts = [1, 1];
-            let mut kind = json!({"type":"rectangular","count2":1,"spacing2":0.0});
+            let mut kind = json!({"type": pattern_keys::RECTANGULAR, "count2": 1, "spacing2": 0.0});
             for (i, axis) in directions.iter().enumerate() {
                 if !matches!(axis.sides, None | Some(RunSides::One)) {
                     return Err(refuse("unsupported rectangular pattern sides"));

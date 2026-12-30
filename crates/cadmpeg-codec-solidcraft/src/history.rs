@@ -581,6 +581,19 @@ pub(crate) const RUN_FIELDS: [RunFields; 2] = [
     },
 ];
 pub(crate) const COUNT_EXTENT: &str = "count_extent";
+pub(crate) mod pattern_keys {
+    pub(crate) const RECTANGULAR: &str = "rectangular";
+    pub(crate) const CIRCULAR: &str = "circular";
+    pub(crate) const PATH: &str = "path";
+    pub(crate) const ORIGIN: &str = "origin";
+    pub(crate) const AXIS: &str = "axis";
+    pub(crate) const COUNT: &str = "count";
+    pub(crate) const ANGLE: &str = "angle";
+    pub(crate) const ALIGNMENT: &str = "alignment";
+    pub(crate) const REVERSED: &str = "reversed";
+    pub(crate) const CIRCULAR_ALL: [&str; 7] =
+        ["type", ORIGIN, AXIS, COUNT, ANGLE, ALIGNMENT, REVERSED];
+}
 
 const BOOLEAN_OPS: [(&str, BooleanOp); 3] = [
     ("join", BooleanOp::Join),
@@ -744,6 +757,7 @@ impl Walk<'_, '_> {
                     integers: &self.integers,
                     replays: &self.replays,
                     bodies: &self.bodies,
+                    sketch_entities: &self.ir.design.sketch_entities,
                     unread: Cell::new(0),
                     omitted: RefCell::new(Vec::new()),
                 };
@@ -1676,7 +1690,7 @@ fn without_duplicate_lines(
     dropped.then_some(filtered)
 }
 
-fn decode_profile(
+pub(super) fn decode_profile(
     record: &Value,
     sketch: u64,
     sketch_entities: &[SketchEntity<Planar>],

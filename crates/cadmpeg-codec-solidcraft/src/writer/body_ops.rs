@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::lower::Lineage;
 use super::planes::{fixed, has_native_options};
-use crate::history::{boolean_name, rounded_turn, COUNT_EXTENT, RUN_FIELDS};
+use crate::history::{boolean_name, pattern_keys, rounded_turn, COUNT_EXTENT, RUN_FIELDS};
 
 fn refuse(reason: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft body operation {reason}"))
@@ -252,7 +252,7 @@ pub(super) fn pattern(
                 None | Some(cadmpeg_ir::design::dimension::Dimension::Literal(false))
             ) =>
         {
-            let mut output = json!({"type":"rectangular"});
+            let mut output = json!({"type": pattern_keys::RECTANGULAR});
             let runs = std::iter::once(&layout.first).chain(layout.second.as_ref());
             for (index, (linear, fields)) in runs.zip(&RUN_FIELDS).enumerate() {
                 if has_native_options(&linear.direction) {
@@ -362,9 +362,13 @@ pub(super) fn pattern(
                     ))
                 }
             };
-            let mut output = json!({"type":"circular","origin":[origin.x,origin.y,origin.z],"axis":[direction.x,direction.y,direction.z],"count":c,"angle":angle});
+            let mut output = json!({"type": pattern_keys::CIRCULAR});
+            output[pattern_keys::ORIGIN] = json!([origin.x, origin.y, origin.z]);
+            output[pattern_keys::AXIS] = json!([direction.x, direction.y, direction.z]);
+            output[pattern_keys::COUNT] = json!(c);
+            output[pattern_keys::ANGLE] = json!(angle);
             if centred {
-                output["alignment"] = json!("center");
+                output[pattern_keys::ALIGNMENT] = json!("center");
             }
             record(output)
         }
@@ -389,7 +393,7 @@ pub(super) fn pattern(
             }
             let (sketch, curves) = path_curves(ir, lineage, path)?;
             record(
-                json!({"type":"path","path_sketch":sketch,"path":curves,"count":count(c.as_ref())?,"spacing":step(copies(c.as_ref()), distance.as_ref())?,"extent":extent}),
+                json!({"type": pattern_keys::PATH, "path_sketch": sketch, "path": curves, "count": count(c.as_ref())?, "spacing": step(copies(c.as_ref()), distance.as_ref())?, "extent": extent}),
             )
         }
         PatternLayout::Mirror(layout) if layout.stitch_tolerance.is_none() => {
