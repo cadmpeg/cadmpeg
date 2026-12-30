@@ -209,6 +209,19 @@ pub fn description_kind(description: &[u8]) -> DescriptionKind {
     }
 }
 
+/// Return the non-transmit file guise named by a Parasolid stream description,
+/// such as `"journal"` or `"schema"`, if any.
+#[must_use]
+pub fn non_transmit_description_guise(description: &[u8]) -> Option<&'static str> {
+    if description.starts_with(b": JOURNAL FILE created ") {
+        Some("journal")
+    } else if description.starts_with(b": SCHEMA FILE created ") {
+        Some("schema")
+    } else {
+        None
+    }
+}
+
 /// The position, among the streams that follow a transmit stream in file order, of the mesh node
 /// sequence whose meshes the MESH records of that stream receive.
 ///
@@ -231,7 +244,8 @@ pub fn mesh_file_after(following: impl IntoIterator<Item = DescriptionKind>) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        description_kind, holds_no_node, mesh_file_after, read, DescriptionKind, TransmitForm,
+        description_kind, holds_no_node, mesh_file_after, non_transmit_description_guise, read,
+        DescriptionKind, TransmitForm,
     };
     use crate::test_support::transmit::transmit_header_of;
 
@@ -293,6 +307,26 @@ mod tests {
         ] {
             assert_eq!(description_kind(description), expected, "{description:?}");
         }
+    }
+
+    #[test]
+    fn non_transmit_description_guise_matches_journal_and_schema() {
+        assert_eq!(
+            non_transmit_description_guise(b": JOURNAL FILE created by modeller version 1"),
+            Some("journal")
+        );
+        assert_eq!(
+            non_transmit_description_guise(b": SCHEMA FILE created by modeller version 1"),
+            Some("schema")
+        );
+        assert_eq!(
+            non_transmit_description_guise(b": TRANSMIT FILE created by modeller version 1"),
+            None
+        );
+        assert_eq!(
+            non_transmit_description_guise(b": MESH FILE created by modeller version 1"),
+            None
+        );
     }
 
     #[test]

@@ -23,6 +23,8 @@ const END_OF_HEADER_HEAD: &[u8] = b"**END_OF_HEADER";
 
 const FORMAT_KEY: &[u8] = b"FORMAT";
 
+const GUISE_KEY: &[u8] = b"GUISE";
+
 /// The transmit-stream form a preamble declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransmitFileForm {
@@ -33,6 +35,37 @@ pub enum TransmitFileForm {
     /// The preamble states no `FORMAT` key, or a value other than `binary`
     /// and `text`.
     Undeclared,
+}
+
+/// The Parasolid file guise a preamble declares via `GUISE=<value>;`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransmitFileGuise {
+    /// `GUISE=transmit`: a transmit model file.
+    Transmit,
+    /// `GUISE=schema`: a schema definition file (carries no geometry).
+    Schema,
+    /// `GUISE=journal`: a session journal file (carries no geometry).
+    Journal,
+    /// The preamble states no `GUISE` key, or another value.
+    Other,
+}
+
+impl TransmitFile<'_> {
+    /// The file guise declared by the preamble's `GUISE` entry.
+    #[must_use]
+    pub fn guise(&self) -> TransmitFileGuise {
+        self.entries
+            .iter()
+            .find(|entry| entry.key.as_ref() == GUISE_KEY)
+            .map_or(TransmitFileGuise::Other, |entry| {
+                match entry.value.as_ref() {
+                    b"transmit" => TransmitFileGuise::Transmit,
+                    b"schema" => TransmitFileGuise::Schema,
+                    b"journal" => TransmitFileGuise::Journal,
+                    _ => TransmitFileGuise::Other,
+                }
+            })
+    }
 }
 
 /// One `KEY=value;` entry of a preamble section.
