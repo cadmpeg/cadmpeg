@@ -689,7 +689,7 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     let Picks::Named(picks) = &target.picks else {
         panic!("a named face")
     };
-    assert_eq!(picks[0].witness, None);
+    assert_eq!(picks.as_slice()[0].witness, None);
 
     let boss = to_face(None, Some(plane));
     assert!(boss.unread("the face an extrude ends at"));
