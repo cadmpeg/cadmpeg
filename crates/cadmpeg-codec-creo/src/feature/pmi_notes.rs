@@ -181,7 +181,7 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
     class(view)?;
     let text = match kind {
         0x86 => String::new(),
-        0x12 | 0x10 | 0x2e | 0x823 | 0x845 => {
+        0x12 | 0x10 | 0x2e | 0x81 | 0x823 | 0x845 => {
             label(view)?;
             let bytes = nul_terminated(view)?;
             let text = std::str::from_utf8(bytes.strip_prefix(b"\xe8").unwrap_or(bytes)).ok()?;
@@ -204,10 +204,18 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
         compact(view)?;
         framing(view)?;
         while view.unread().first() != Some(&0xe2) {
+            if matches!(view.unread(), [0x00, 0x0c, 0x98 | 0x9a, ..]) {
+                scalar(view)?;
+                framing(view)?;
+                break;
+            }
             owner.get_or_insert(compact(view)?);
             framing(view)?;
         }
-    } else {
+    } else if kind == 0x81 {
+        compact(view)?;
+        framing(view)?;
+    } else if view.unread().first() != Some(&0xe2) {
         let mut probe = *view;
         let mut after = height(probe);
         for _ in 0..2 {

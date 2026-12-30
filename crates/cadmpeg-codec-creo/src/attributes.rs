@@ -218,20 +218,26 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let mut probe = *view;
     let head = probe.u8()?;
     let decoded = match head {
-        0x07 | 0x09..=0x0e => constant(head),
+        0x07..=0x0e => constant(head),
         0x00..=0x02 => {
             let selector = probe.u8()?;
             let width = usize::from(head).checked_add(1)?;
             let tail = probe.take(width)?;
-            constant(selector).and_then(|value| {
-                let mut bits = value.to_bits();
-                for (index, byte) in tail.iter().rev().enumerate() {
-                    let shift = u32::try_from(index.checked_mul(8)?).ok()?;
-                    bits = (bits & !(0xff_u64.checked_shl(shift)?))
-                        | (u64::from(*byte).checked_shl(shift)?);
-                }
-                Some(f64::from_bits(bits))
-            })
+            constant(selector)
+                .or_else(|| {
+                    (selector == 0x12)
+                        .then(|| crate::scalar::named_constant(0x12))
+                        .flatten()
+                })
+                .and_then(|value| {
+                    let mut bits = value.to_bits();
+                    for (index, byte) in tail.iter().rev().enumerate() {
+                        let shift = u32::try_from(index.checked_mul(8)?).ok()?;
+                        bits = (bits & !(0xff_u64.checked_shl(shift)?))
+                            | (u64::from(*byte).checked_shl(shift)?);
+                    }
+                    Some(f64::from_bits(bits))
+                })
         }
         _ => crate::scalar::frame_scalar(head, &mut probe),
     };
@@ -257,12 +263,9 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
 }
 
 fn constant(head: u8) -> Option<f64> {
-    matches!(
-        head,
-        0x04 | 0x07 | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x0e | 0x0f | 0x10
-    )
-    .then(|| crate::scalar::named_constant(head))
-    .flatten()
+    matches!(head, 0x04 | 0x07..=0x10)
+        .then(|| crate::scalar::named_constant(head))
+        .flatten()
 }
 
 /// Read an integer that is not null.

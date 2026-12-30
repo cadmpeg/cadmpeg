@@ -511,3 +511,68 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
     }
     assert_eq!(ledger.live_bytes(), 0);
 }
+
+#[test]
+fn heavy_low_want_history_parallelizes_with_exact_parity() {
+    use crate::design_v11::states::steps::{Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 6,
+        bodies: 6,
+        faces_per_body: 556,
+        updates_per_state: 1,
+    };
+    assert!(scale.active_records() > 50_000);
+    let bytes = scale.history_smbh();
+    let (current_bodies, all_wanted) = head_bodies_and_states(&bytes);
+    // Keep the head and three consecutive prior states so each step stays
+    // inside the per-step dirty-slot and wave scratch budgets while `wanted.len() == 4`.
+    let wanted: BTreeSet<Want> = all_wanted.iter().rev().take(4).cloned().collect();
+    assert_eq!(wanted.len(), 4);
+    let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let empty_topo = cadmpeg_ir::brep::Topology::default();
+    let current = Current::new(&empty_topo);
+    let names = std::collections::HashSet::new();
+
+    let run = |workers: usize| {
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            drop(engine::take_observed());
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            let read = reader
+                .read_with_workers(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &current_bodies,
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        null_keys: false,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut stepper,
+                    workers,
+                )
+                .expect("no ceiling");
+            assert!(read.is_ok(), "workers={workers}: {:?}", read.err());
+            (stepper.finish(), engine::take_observed())
+        })
+    };
+
+    let (serial, serial_obs) = run(1);
+    assert_eq!(serial_obs.waves, 0);
+    for workers in [4_usize, 16] {
+        let (parallel, obs) = run(workers);
+        assert!(
+            obs.waves > 0,
+            "heavy low-want stream at workers={workers} must execute parallel wave batches"
+        );
+        assert_eq!(
+            parallel, serial,
+            "heavy low-want parallel wave output must match serial output at {workers}T"
+        );
+    }
+}
