@@ -241,6 +241,7 @@ fn spatial_lines_that_the_configurations_agree_on_are_one_sketch() {
     };
     assert_eq!(read(&[1.0]), (vec![Some("0".to_owned())], 1));
     assert_eq!(read(&[1.0, 1.0]), (vec![None], 1));
+    assert_eq!(read(&[1.0, 1.0 + 1.0e-12]), (vec![None], 1));
     assert_eq!(read(&[1.0, 1.5]), (vec![], 0));
 }
 

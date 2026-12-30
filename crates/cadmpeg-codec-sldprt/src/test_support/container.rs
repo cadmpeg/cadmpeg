@@ -124,14 +124,22 @@ pub(crate) fn add_solidworks_version(source: &mut Vec<u8>, version: u32) {
     ));
 }
 
+/// The class declaration that opens the first record of class `name`.
+pub(crate) fn declared_class(name: &str) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xff, 1, 0];
+    bytes.extend(u16::try_from(name.len()).expect("class name").to_le_bytes());
+    bytes.extend_from_slice(name.as_bytes());
+    bytes
+}
+
 pub(crate) fn sldprt_with_body_and_envelope(body: &[u8]) -> Vec<u8> {
     let mut f = sldprt_with_body(body);
-    let mut payload = b"moBBoxCenterData_c".to_vec();
+    let mut payload = declared_class("moBBoxCenterData_c");
     payload.extend_from_slice(&1u32.to_le_bytes());
     for value in [0.01f64, 0.02, -0.03, 0.04] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
-    payload.extend_from_slice(b"moDefaultRefPlnData_c");
+    payload.extend(declared_class("moDefaultRefPlnData_c"));
     for value in [0.001f64, 0.002, 0.003, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
         payload.extend_from_slice(&value.to_le_bytes());
     }

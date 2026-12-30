@@ -1120,3 +1120,19 @@ fn repeated_circle_display_shape_takes_trailing_driving_scalar() {
     ];
     assert_eq!(shape(&lane, &bound.id), (false, false));
 }
+
+#[test]
+fn native_load_rejects_a_sketch_marker_with_a_missing_feature_owner() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(profile_sketch_source()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut wire = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
+    wire["sketch_input_entities"][0]["feature_ref"] =
+        cadmpeg_core::json!("sldprt:history:feature#missing");
+    let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
+    let error = load_error(&namespace);
+    assert!(error.contains("feature ownership"), "{error}");
+}

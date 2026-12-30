@@ -368,7 +368,7 @@ fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribu
 
 #[test]
 fn a_bounding_envelope_that_overflows_in_millimetres_is_not_admitted() {
-    let mut payload = b"moBBoxCenterData_c".to_vec();
+    let mut payload = crate::test_support::container::declared_class("moBBoxCenterData_c");
     payload.extend_from_slice(&1u32.to_le_bytes());
     for value in [1.0e306f64, 0.02, -0.03, 0.04] {
         payload.extend_from_slice(&value.to_le_bytes());
@@ -385,7 +385,7 @@ fn a_bounding_envelope_that_overflows_in_millimetres_is_not_admitted() {
 
 #[test]
 fn a_reference_plane_origin_that_overflows_in_millimetres_is_not_admitted() {
-    let mut payload = b"moDefaultRefPlnData_c".to_vec();
+    let mut payload = crate::test_support::container::declared_class("moDefaultRefPlnData_c");
     for value in [0.001f64, -1.0e306, 0.003, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
@@ -792,4 +792,20 @@ fn a_malformed_default_property_carrier_is_given_up_as_a_part() {
     let source = r#"<p:Properties xmlns:p="http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"/><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"/></p:Properties>"#;
     let decoded = decoded_member("docProps/ISolidWorksInformation.xml", source.as_bytes());
     assert_carrier_given_up(&decoded, "metadata.default-carrier-unsupported");
+}
+
+#[test]
+fn a_class_name_that_declares_no_record_gives_no_vectors() {
+    for token in [&b"moBBoxCenterData_c"[..], b"moDefaultRefPlnData_c"] {
+        let mut payload = b"<prop>".to_vec();
+        payload.extend_from_slice(token);
+        payload.extend_from_slice(&[0; 96]);
+        let attributes = scanned_metadata(&payload);
+        assert!(
+            !attributes.iter().any(|attribute| {
+                attribute.name == "bounding_envelope" || attribute.name == "default_reference_plane"
+            }),
+            "{attributes:?}"
+        );
+    }
 }
