@@ -297,7 +297,9 @@ impl<'a> MirrorIndex<'a> {
                 Property::PlaneReference { .. } => return None,
             },
             PmDcFeaturePropertyKind::Boolean { .. } => super::BOOLEAN_TYPE,
-            PmDcFeaturePropertyKind::RdxVariable { .. } => super::RDX_VARIABLE_TYPE,
+            PmDcFeaturePropertyKind::RdxVariable { .. } => {
+                crate::pmdc::class_offsets::RDX_VARIABLE_TYPE
+            }
             PmDcFeaturePropertyKind::SurfaceBody { .. } => super::SURFACE_BODY_TYPE,
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::ObjectCollection,
@@ -306,7 +308,7 @@ impl<'a> MirrorIndex<'a> {
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::FeatureDimensions,
                 ..
-            } => super::FEATURE_DIMENSIONS_TYPE,
+            } => crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE,
             _ => return None,
         };
         (property.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(type_id))
@@ -340,7 +342,7 @@ impl<'a> MirrorIndex<'a> {
             || label.identity.segment_token != source.identity.segment_token
             || label.identity.type_id
                 != crate::record_identity::RecordTypeId::from_bytes(
-                    crate::label::FEATURE_LABEL_TYPE,
+                    crate::pmdc::class_offsets::FEATURE_LABEL_TYPE,
                 )
             || label.class_id() != MIRROR_CLASS
         {

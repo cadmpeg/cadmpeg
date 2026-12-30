@@ -16,7 +16,6 @@ pub(super) const TYPE: [u8; 16] = [
     0xf3, 0x16, 0xde, 0x64, 0xd1, 0x11, 0xa8, 0xf1, 0x00, 0x08, 0x38, 0xb1, 0xd2, 0xdd, 0xdc, 0x09,
 ];
 pub(crate) const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
-pub(super) use crate::pmdc::class_offsets::EDGE_ITEM_TYPE;
 
 pub(super) fn kind_code(type_id: &RecordTypeId) -> Option<u16> {
     for (bytes, code) in [

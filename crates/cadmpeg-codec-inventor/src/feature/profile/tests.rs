@@ -16,9 +16,10 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use super::{edge_name, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
 use crate::feature::{
     PmDcEntityStyleLinkPayload, PmDcKernelEntityLink, PmDcKernelEntityLinkPayload,
-    ENTITY_STYLE_LINK_TYPE, KERNEL_ENTITY_LINK_TYPE,
+    ENTITY_STYLE_LINK_TYPE,
 };
 use crate::label::PmDcLinkedHeader;
+use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcSketchEntity;

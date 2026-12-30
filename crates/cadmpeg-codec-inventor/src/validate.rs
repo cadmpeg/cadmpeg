@@ -675,7 +675,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             arena::AM_DC_WORK_AXES,
             data.am_dc_work_axes.is_empty(),
             amdc,
-            &[crate::sketch::spatial::WORK_AXIS_TYPE],
+            &[crate::pmdc::class_offsets::WORK_AXIS_TYPE],
             &data.design_record_issues,
             &am_dc_readable,
             false,
@@ -1224,7 +1224,7 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
     let properties_by_record = crate::record_identity::record_index(&data.pm_dc_feature_properties);
     let selection_list_type = crate::pmdc::type_id_string(crate::feature::SELECTION_LIST_TYPE);
     let kernel_links = crate::record_identity::record_index(&data.pm_dc_kernel_entity_links);
-    let dimension_type = crate::pmdc::type_id_string(crate::feature::revolve::DIMENSION_TYPE);
+    let dimension_type = crate::pmdc::type_id_string(crate::pmdc::class_offsets::DIMENSION_TYPE);
     check_records(
         findings,
         stored,
@@ -1559,7 +1559,8 @@ fn face_property_is_admitted<'a>(
     property: &PmDcFeatureProperty,
     property_at: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
-    use crate::feature::{FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
+    use crate::feature::FACE_COLLECTION_TYPE;
+    use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
     use crate::pmdc::type_id_eq;
     let valid_item = |item: &PmDcFeatureProperty| {
         type_id_eq(item.identity.type_id.as_str(), FACE_ITEM_TYPE)

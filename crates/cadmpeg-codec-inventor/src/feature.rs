@@ -2,6 +2,12 @@
 //! Typed `PmDc` feature records and feature-list terminators.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+use crate::pmdc::class_offsets::{
+    AUXILIARY_ENUM_TYPE, BOUNDARY_PATCH_TYPE, CHAMFER_TYPE, EDGE_ITEM_TYPE, END_OF_FEATURES_TYPE,
+    EXTENT_TYPE, FACE_ITEM_TYPE, FEATURE_DIMENSIONS_TYPE, FILLET_EDGE_SELECTION_TYPE,
+    FILLET_EDGE_SETS_TYPE, FILLET_TYPE, HOLE_TYPE, KERNEL_ENTITY_LINK_TYPE, PART_OPERATION_TYPE,
+    PLACEMENT_TYPE, PROFILE_SELECTION_TYPE, RDX_VARIABLE_TYPE, WORK_AXIS_TYPE,
+};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -17,11 +23,10 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
 use serde::{Deserialize, Serialize};
 
-use crate::label::{
-    linked_header, parse_label, ClassId, PmDcFeatureLabel, PmDcLinkedHeader, FEATURE_LABEL_TYPE,
-};
+use crate::label::{linked_header, parse_label, ClassId, PmDcFeatureLabel, PmDcLinkedHeader};
 use crate::layout::pm_dc_work_point_fields as work_point;
 use crate::loss::InventorLossCode;
+use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
 use crate::pmdc::{
     content_header, frame_marker, inventor_id, reference_list, state_content_header,
     type_id_string, u32_list, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
@@ -33,7 +38,7 @@ use crate::record_identity::{
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
-use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
+use crate::sketch::spatial::WORK_POINT_TYPE;
 use crate::units::point_mm;
 use crate::{
     design::{DesignInventory, ReadParameter},
@@ -95,22 +100,15 @@ const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
 pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
 pub(crate) const FEATURE_TYPE: [u8; 16] = inventor_id(0x9087_4d91);
-use crate::pmdc::class_offsets::END_OF_FEATURES_TYPE;
 pub(crate) const BOOLEAN_TYPE: [u8; 16] = inventor_id(0x9087_4d28);
 const PLATE_SIDE_TYPE: [u8; 16] = [
     0x69, 0xb9, 0x50, 0x5e, 0xfb, 0x4b, 0xba, 0xa9, 0x25, 0xc3, 0xdf, 0xa8, 0x70, 0x81, 0x78, 0x10,
 ];
 pub(crate) const SURFACE_BODY_TYPE: [u8; 16] = inventor_id(0x9087_4d47);
 const ENTITY_STYLE_LINK_TYPE: [u8; 16] = inventor_id(0x9087_4d15);
-pub(crate) use crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE;
-pub(crate) use crate::pmdc::class_offsets::PART_OPERATION_TYPE;
 pub(crate) const SELECTION_LIST_TYPE: [u8; 16] = [
     0x7a, 0x25, 0xf2, 0xef, 0xd1, 0x11, 0x05, 0xaf, 0x00, 0x08, 0x47, 0xb0, 0x05, 0x24, 0xdc, 0x09,
 ];
-use crate::pmdc::class_offsets::AUXILIARY_ENUM_TYPE;
-use crate::pmdc::class_offsets::EXTENT_TYPE;
-pub(crate) use crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE;
-pub(crate) use crate::pmdc::class_offsets::RDX_VARIABLE_TYPE;
 pub(crate) const OBJECT_COLLECTION_TYPE: [u8; 16] = [
     0xae, 0x70, 0x68, 0x0e, 0xd1, 0x4a, 0x1e, 0x86, 0xd7, 0x62, 0x48, 0xb0, 0x3c, 0x2a, 0x96, 0xe1,
 ];
@@ -120,16 +118,7 @@ pub(crate) const BODY_SET_TYPE: [u8; 16] = [
 pub(crate) const FACE_COLLECTION_TYPE: [u8; 16] = [
     0xf1, 0xb2, 0xbc, 0x24, 0xd0, 0x11, 0x21, 0xdd, 0x00, 0x08, 0xd0, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-pub(crate) use crate::pmdc::class_offsets::FILLET_EDGE_SETS_TYPE;
-use crate::pmdc::class_offsets::FILLET_EDGE_SET_TYPE;
-pub(crate) use crate::pmdc::class_offsets::HOLE_TYPE;
-use crate::pmdc::class_offsets::PLACEMENT_TYPE;
 const EDGE_COLLECTION_TYPE: [u8; 16] = inventor_id(0x9087_4d51);
-pub(crate) use crate::pmdc::class_offsets::CHAMFER_TYPE;
-pub(crate) use crate::pmdc::class_offsets::EDGE_ITEM_TYPE;
-pub(crate) use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
-use crate::pmdc::class_offsets::FILLET_EDGE_SELECTION_TYPE;
-pub(crate) use crate::pmdc::class_offsets::FILLET_TYPE;
 pub(crate) const RECTANGULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x44, 0x32, 0x67, 0x20, 0xd2, 0x11, 0xc5, 0x1d, 0x60, 0x00, 0x2a, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
@@ -147,11 +136,9 @@ pub(crate) const PATTERN_FEATURE_TYPES: [[u8; 16]; 3] = [
 const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
     0x2e, 0xe6, 0x2b, 0x8b, 0xd2, 0x11, 0xdc, 0xdb, 0x60, 0x00, 0xa6, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
 ];
-pub(crate) use crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE;
 const PLATE_PROFILE_SELECTION_TYPE: [u8; 16] = [
     0x47, 0x3f, 0x20, 0xfc, 0xd1, 0x11, 0x01, 0xcf, 0x00, 0x08, 0x35, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
-pub(crate) use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
 pub(crate) const WORK_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 const TERMINATION_FLAG_TYPE: [u8; 16] = [
     0xfd, 0x24, 0x89, 0x3d, 0xd2, 0x11, 0xfa, 0x99, 0x00, 0x08, 0x40, 0xab, 0x06, 0x63, 0xdc, 0x09,
@@ -658,7 +645,7 @@ pub(crate) fn inventory(
                     record,
                     "admit Inventor sheet-metal flange",
                 ),
-                revolve::DIMENSION_TYPE => push_parsed(
+                crate::pmdc::class_offsets::DIMENSION_TYPE => push_parsed(
                     ctx,
                     &mut inventory.dimensions,
                     revolve::parse_dimension(ctx, record.payload),
@@ -1198,7 +1185,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
         coil::EXTENT_TYPE => Some(D::TerminatedEnum("coil extent", Enum::Auxiliary)),
         BOUNDARY_PATCH_TYPE => Some(D::References(Ref::BoundaryPatch)),
         SELECTION_LIST_TYPE => Some(D::References(Ref::SelectionList)),
-        hole::CENTERS_TYPE => Some(D::References(Ref::HoleCenters)),
+        crate::pmdc::class_offsets::CENTERS_TYPE => Some(D::References(Ref::HoleCenters)),
         FEATURE_DIMENSIONS_TYPE => Some(D::References(Ref::FeatureDimensions)),
         OBJECT_COLLECTION_TYPE => Some(D::References(Ref::ObjectCollection)),
         BODY_SET_TYPE => Some(D::Cursor("body set", parse_body_set)),
@@ -5393,8 +5380,8 @@ pub(crate) mod tests {
     use crate::label::PmDcFeatureLabelPayloadWire;
     use crate::label::{
         parse_label, ClassId, PmDcFeatureLabel, PmDcFeatureLabelPayload, PmDcLinkedHeader,
-        FEATURE_LABEL_TYPE,
     };
+    use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
 
     use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
@@ -5869,7 +5856,7 @@ pub(crate) mod tests {
                 entity_type: 42,
             },
             crate::record_identity::RecordTypeId::from_bytes(
-                crate::feature::KERNEL_ENTITY_LINK_TYPE,
+                crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE,
             ),
             segment,
             ordinal,
@@ -5895,7 +5882,7 @@ pub(crate) mod tests {
                 },
             },
             crate::record_identity::RecordTypeId::from_bytes(
-                crate::sketch::spatial::WORK_AXIS_TYPE,
+                crate::pmdc::class_offsets::WORK_AXIS_TYPE,
             ),
             segment(),
             ordinal,

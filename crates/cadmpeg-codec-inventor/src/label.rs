@@ -14,8 +14,6 @@ use crate::pmdc::{reference_list, type_id_string, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
-pub(crate) use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PmDcLinkedHeader {
     pub(crate) header_value: u32,

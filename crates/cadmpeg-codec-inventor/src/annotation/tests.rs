@@ -906,7 +906,7 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
         .put(FEATURE_AT, TOLERANCE_FEATURE, top.bytes())
         .put(
             FEATURE_LABEL_AT,
-            crate::label::FEATURE_LABEL_TYPE,
+            crate::pmdc::class_offsets::FEATURE_LABEL_TYPE,
             Vec::new(),
         )
         .put(
@@ -920,7 +920,11 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
             crate::feature::FACE_COLLECTION_TYPE,
             Vec::new(),
         )
-        .put(FACE_ITEM_AT, crate::feature::FACE_ITEM_TYPE, Vec::new())
+        .put(
+            FACE_ITEM_AT,
+            crate::pmdc::class_offsets::FACE_ITEM_TYPE,
+            Vec::new(),
+        )
         .put(
             FEATURE_SELECTOR_AT,
             FEATURE_FACE_SELECTOR,

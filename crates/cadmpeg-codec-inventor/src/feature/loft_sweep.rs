@@ -277,7 +277,7 @@ pub(crate) fn valid_references<'a, 'b>(
     } else {
         true
     };
-    let entity_link_type = type_id_string(super::KERNEL_ENTITY_LINK_TYPE);
+    let entity_link_type = type_id_string(crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE);
     let body_type = type_id_string(crate::kernel::KERNEL_RECORD_TYPE_ID);
     let condition_type = type_id_string(SECTION_CONDITION_TYPE);
     let parameter_type = type_id_string(crate::design::PARAMETER_FULL_TYPE);
@@ -331,8 +331,8 @@ pub(crate) fn valid_references<'a, 'b>(
             group,
             value,
         } => {
-            let face_item_type = type_id_string(super::FACE_ITEM_TYPE);
-            let edge_item_type = type_id_string(super::EDGE_ITEM_TYPE);
+            let face_item_type = type_id_string(crate::pmdc::class_offsets::FACE_ITEM_TYPE);
+            let edge_item_type = type_id_string(crate::pmdc::class_offsets::EDGE_ITEM_TYPE);
             let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
             let alt_group_type = type_id_string(FACE_LOOP_ALT_GROUP_TYPE);
             let group_matches = match *value {

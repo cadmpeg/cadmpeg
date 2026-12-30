@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::feature::operation::Operation;
-use crate::feature::{FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID};
+use crate::feature::{FACE_COLLECTION_TYPE, THREAD_CLASS_ID};
+use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
 use cadmpeg_core::serde_erase::json;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -12,7 +13,7 @@ fn thread_property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> TestResult<Pm
     let type_id = match &kind {
         PmDcFeaturePropertyKind::FaceItem { .. } => FACE_ITEM_TYPE,
         PmDcFeaturePropertyKind::Boolean { .. } => BOOLEAN_TYPE,
-        PmDcFeaturePropertyKind::EdgeItem { .. } => crate::feature::EDGE_ITEM_TYPE,
+        PmDcFeaturePropertyKind::EdgeItem { .. } => crate::pmdc::class_offsets::EDGE_ITEM_TYPE,
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             ..
@@ -24,8 +25,10 @@ fn thread_property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> TestResult<Pm
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FeatureDimensions,
             ..
-        } => crate::feature::FEATURE_DIMENSIONS_TYPE,
-        PmDcFeaturePropertyKind::RdxVariable { .. } => crate::feature::RDX_VARIABLE_TYPE,
+        } => crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE,
+        PmDcFeaturePropertyKind::RdxVariable { .. } => {
+            crate::pmdc::class_offsets::RDX_VARIABLE_TYPE
+        }
         _ => return Err("unsupported Thread fixture property".into()),
     };
     let property = test_property(ordinal, kind);

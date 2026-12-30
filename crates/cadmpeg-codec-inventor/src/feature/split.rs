@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split feature property grammars and projection.
 
+use crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -17,10 +18,10 @@ use super::result::FeatureResult;
 use super::{
     parse_enumeration, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    ProjectionIndex, PropertyDispatch, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
-    SURFACE_BODY_TYPE,
+    ProjectionIndex, PropertyDispatch, FEATURE_TYPE, SURFACE_BODY_TYPE,
 };
 use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::pmdc::class_offsets::{BOUNDARY_PATCH_TYPE, PROFILE_SELECTION_TYPE};
 
 pub(crate) mod face;
 pub(crate) mod trim;
@@ -41,7 +42,6 @@ pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
 pub(crate) const TOOL_ENUM_TYPE: [u8; 16] = [
     0x17, 0x90, 0xe1, 0xb8, 0xd3, 0x11, 0x46, 0x7b, 0xc0, 0x00, 0xe3, 0x95, 0x45, 0xdf, 0x72, 0x4f,
 ];
-pub(crate) use crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE;
 
 pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
     match type_id {

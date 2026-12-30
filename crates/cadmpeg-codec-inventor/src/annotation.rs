@@ -206,7 +206,12 @@ impl Joins {
                 if state == Some(0) {
                     return;
                 }
-                match face_selector(ctx, segment, payload, &[crate::feature::FACE_ITEM_TYPE]) {
+                match face_selector(
+                    ctx,
+                    segment,
+                    payload,
+                    &[crate::pmdc::class_offsets::FACE_ITEM_TYPE],
+                ) {
                     Ok(selector) => self
                         .feature_selectors
                         .entry(selector.source)

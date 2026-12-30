@@ -15,7 +15,6 @@ use super::{
 use crate::label::PmDcFeatureLabel;
 use crate::sketch::PmDcTransform;
 
-pub(super) use crate::pmdc::class_offsets::CENTERS_TYPE;
 pub(super) fn termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,

@@ -87,7 +87,7 @@ pub(crate) fn joins(
     let mut ambiguous: HashSet<u32> = HashSet::new();
     for (_, version, table) in document.record_tables(&[SegmentKind::AmBRep]) {
         for record in &table.records {
-            if record.type_id != crate::feature::KERNEL_ENTITY_LINK_TYPE {
+            if record.type_id != crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE {
                 continue;
             }
             result.descriptors = result.descriptors.checked_add(1).ok_or_else(|| {

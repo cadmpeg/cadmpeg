@@ -86,7 +86,7 @@ pub(crate) fn inventory(
                     "admit Inventor PmDc model root record",
                 )
             } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::label::FEATURE_LABEL_TYPE
+                && record.type_id == crate::pmdc::class_offsets::FEATURE_LABEL_TYPE
             {
                 push_parsed(
                     ctx,
@@ -108,7 +108,7 @@ pub(crate) fn inventory(
                     "admit Inventor AmDc work plane record",
                 )
             } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::sketch::spatial::WORK_AXIS_TYPE
+                && record.type_id == crate::pmdc::class_offsets::WORK_AXIS_TYPE
             {
                 push_parsed(
                     ctx,

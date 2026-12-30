@@ -3,6 +3,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::pmdc::class_offsets::{
+    ANGLE_TYPE, CIRCLE_CENTER_TYPE, DIAMETER_TYPE, DISTANCE_TYPE, EQUAL_DISTANCE_TYPE,
+    EQUAL_LENGTH_TYPE, EQUAL_RADIUS_TYPE, FIX_TYPE, HORIZONTAL_DISTANCE_TYPE,
+    POLYGON_RELATION_TYPE, POLYGON_TYPE, RADIUS_TYPE, SYMMETRIC_TYPE, VERTICAL_DISTANCE_TYPE,
+};
 use cadmpeg_core::decode::unique_index;
 use std::collections::{HashMap, HashSet};
 
@@ -227,15 +232,7 @@ const PERPENDICULAR_TYPE: [u8; 16] = inventor_id(0x9087_4d96);
 const TANGENT_TYPE: [u8; 16] = inventor_id(0x9087_4d97);
 const HORIZONTAL_TYPE: [u8; 16] = inventor_id(0x9087_4d98);
 const VERTICAL_TYPE: [u8; 16] = inventor_id(0x9087_4d99);
-use crate::pmdc::class_offsets::HORIZONTAL_DISTANCE_TYPE;
-use crate::pmdc::class_offsets::RADIUS_TYPE;
-use crate::pmdc::class_offsets::VERTICAL_DISTANCE_TYPE;
 const CIRCLE_PARAMETER_TYPE: [u8; 16] = circle_parameter::TYPE;
-use crate::pmdc::class_offsets::CIRCLE_CENTER_TYPE;
-use crate::pmdc::class_offsets::DIAMETER_TYPE;
-use crate::pmdc::class_offsets::EQUAL_DISTANCE_TYPE;
-use crate::pmdc::class_offsets::EQUAL_LENGTH_TYPE;
-use crate::pmdc::class_offsets::EQUAL_RADIUS_TYPE;
 const BLOCK_INSTANCE_TYPE: [u8; 16] = [
     0x4c, 0x12, 0xf1, 0x4c, 0x1d, 0x4f, 0x0f, 0xb4, 0xd3, 0xf8, 0x0f, 0x82, 0x44, 0x52, 0x8f, 0xcb,
 ];
@@ -245,15 +242,10 @@ const BLOCK_MEMBER_TYPE: [u8; 16] = [
 const BLOCK_GROUP_TYPE: [u8; 16] = [
     0xcf, 0x8d, 0x56, 0xf2, 0x32, 0x4a, 0x27, 0xdd, 0xb6, 0x66, 0xf1, 0x89, 0x4a, 0x9d, 0x16, 0x17,
 ];
-use crate::pmdc::class_offsets::POLYGON_RELATION_TYPE;
-use crate::pmdc::class_offsets::POLYGON_TYPE;
 const POLYGON_CONTROL_TYPE: [u8; 16] = [
     0x84, 0x5c, 0x3b, 0xbf, 0xd2, 0x11, 0x2a, 0xe9, 0x60, 0x00, 0x4b, 0xb3, 0x89, 0x32, 0xed, 0xb0,
 ];
-use crate::pmdc::class_offsets::ANGLE_TYPE;
-use crate::pmdc::class_offsets::DISTANCE_TYPE;
 const MIDPOINT_TYPE: [u8; 16] = sketch_entity_id(0x21e8_70bf);
-use crate::pmdc::class_offsets::FIX_TYPE;
 const HORIZONTAL_ALIGNMENT_TYPE: [u8; 16] = [
     0xc0, 0xa3, 0x55, 0x8f, 0xd1, 0x11, 0x5e, 0xe0, 0x80, 0x00, 0x66, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
 ];
@@ -263,7 +255,6 @@ const VERTICAL_ALIGNMENT_TYPE: [u8; 16] = [
 const COLLINEAR_TYPE: [u8; 16] = [
     0xe0, 0x7b, 0x9a, 0x5a, 0xd1, 0x11, 0x5d, 0xe0, 0x80, 0x00, 0x66, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
 ];
-use crate::pmdc::class_offsets::SYMMETRIC_TYPE;
 
 pub(crate) const fn sketch_entity_id(time_low: u32) -> [u8; 16] {
     crate::pmdc::guid_with_tail(
@@ -1183,7 +1174,7 @@ impl SketchRecordTag {
             TRANSFORM_TYPE => Some(Self::Transform),
             DIRECTION_TYPE => Some(Self::Direction),
             projection::TYPE => Some(Self::ProjectionLink),
-            projection::EDGE_ITEM_TYPE => Some(Self::EdgeItem),
+            crate::pmdc::class_offsets::EDGE_ITEM_TYPE => Some(Self::EdgeItem),
             projection::SELECTOR_TYPE => Some(Self::SelectorSource),
             pattern::TYPE => Some(Self::Pattern),
             block::DEFINITION_TYPE => Some(Self::BlockDefinition),

@@ -1635,7 +1635,10 @@ mod tests {
                 crate::test_support::test_fixtures::primary_envelope_fixture_with_brep_records(
                     &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
                     &[([0x39; 16], vec![0x27; 24])],
-                    vec![(crate::feature::KERNEL_ENTITY_LINK_TYPE, marked.clone())],
+                    vec![(
+                        crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE,
+                        marked.clone(),
+                    )],
                     major,
                     false,
                 );

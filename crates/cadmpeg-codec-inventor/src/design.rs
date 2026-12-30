@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::pmdc::class_offsets::{
+    DEGREE_TYPE, DIMENSIONLESS_TYPE, MILLIMETRE_TYPE, SECOND_DEGREE_TYPE, UNITLESS_TYPE,
+};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -69,17 +72,12 @@ pub(crate) const ASSEMBLY_END_MARKER_TYPE: [u8; 16] = [
 pub(crate) const ASSEMBLY_FEATURE_ITEM_TYPE: [u8; 16] = [
     0xd9, 0xc0, 0x19, 0x6b, 0xd5, 0x11, 0x6a, 0xcd, 0x10, 0x00, 0x1d, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
-use crate::pmdc::class_offsets::MILLIMETRE_TYPE;
 const METRE_TYPE: [u8; 16] = expression_id(0xf8a7_79f5);
 const INCH_TYPE: [u8; 16] = expression_id(0xf8a7_79f6);
 const FOOT_TYPE: [u8; 16] = expression_id(0xf8a7_79f7);
 const RADIAN_TYPE: [u8; 16] = [
     0xf2, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
-use crate::pmdc::class_offsets::DEGREE_TYPE;
-use crate::pmdc::class_offsets::DIMENSIONLESS_TYPE;
-use crate::pmdc::class_offsets::SECOND_DEGREE_TYPE;
-use crate::pmdc::class_offsets::UNITLESS_TYPE;
 const KILOGRAM_TYPE: [u8; 16] = expression_id(0xf8a7_79f1);
 const SECOND_TYPE: [u8; 16] = [
     0x25, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,

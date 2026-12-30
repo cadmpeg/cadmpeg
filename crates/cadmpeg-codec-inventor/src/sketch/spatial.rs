@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -50,8 +51,6 @@ pub(crate) const CENTER_POINT_TYPE: [u8; 16] = [
 pub(crate) const WORK_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df3e);
 
 pub(crate) const POINT_TYPE: [u8; 16] = WORK_POINT_TYPE;
-
-pub(crate) use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
 
 pub(crate) const LINE_TYPE: [u8; 16] = WORK_AXIS_TYPE;
 

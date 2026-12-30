@@ -6,9 +6,10 @@ use super::face_property_is_admitted;
 use crate::feature::tests::{reference_list, segment, test_header};
 use crate::feature::{
     PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
-    PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
+    PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE, FACE_COLLECTION_TYPE,
 };
 use crate::native::ufrx::{UfrxParsedPrefix, UfrxRecord};
+use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use cadmpeg_core::serde_erase::json;
