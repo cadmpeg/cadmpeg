@@ -162,6 +162,49 @@ fn an_l_shaped_chain_uses_both_extensions() {
     }
 }
 
+#[test]
+fn a_first_member_that_starts_at_a_joint_turns_the_walk() {
+    // The walk goes towards `-x` and then up: its left is the outer side.
+    let ell = vec![
+        Member2d::Line([0.0, 0.0, 0.02, 0.0]),
+        Member2d::Line([0.0, 0.02, 0.0, 0.0]),
+    ];
+    // `z = 0.75 * (y + 0.01)` is lower on the outer side only.
+    for (side, expected) in [(LEFT, true), (RIGHT, false)] {
+        assert_eq!(
+            charged(CUTOUT, std::slice::from_ref(&ell), RISES_IN_Y, side),
+            expected
+        );
+    }
+}
+
+#[test]
+fn an_arc_between_two_lines_keeps_the_order_on_its_inner_side() {
+    // The walk goes towards `+x`, around the arc and back: its left is the
+    // inner side, and the crossing line lies past the arc.
+    for arc in [
+        Member2d::DirectedArc([0.0, 0.0, 0.01, -FRAC_PI_2, FRAC_PI_2], 1),
+        Member2d::DirectedArc([0.0, 0.0, 0.01, FRAC_PI_2, -FRAC_PI_2], 0),
+    ] {
+        let chain = vec![
+            Member2d::Line([-0.02, -0.01, 0.0, -0.01]),
+            arc,
+            Member2d::Line([0.0, 0.01, -0.02, 0.01]),
+        ];
+        for (side, expected) in [(LEFT, false), (RIGHT, true)] {
+            assert_eq!(
+                read(
+                    CUTOUT,
+                    std::slice::from_ref(&chain),
+                    [FLAT, FALLS_IN_X],
+                    side
+                ),
+                (expected, [0.0, 0.6])
+            );
+        }
+    }
+}
+
 /// Three lines that go down, towards `+x` and up again; the ends of the two
 /// legs lean towards each other by `lean`. The inner side is on the left.
 fn channel(lean: f64) -> [Member2d; 3] {
