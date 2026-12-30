@@ -323,8 +323,8 @@ fn free_records(ir: &CadIr) -> BTreeSet<&str> {
             // A body walk reaches a construction only through its carrier.
             let carrier = surface_owners
                 .get(id)
-                .map(|owner| owner.as_str())
-                .or_else(|| curve_owners.get(id).map(|owner| owner.as_str()));
+                .map(cadmpeg_ir::ids::SurfaceId::as_str)
+                .or_else(|| curve_owners.get(id).map(cadmpeg_ir::ids::CurveId::as_str));
             !bodies.contains(id) && !used(id) && !carrier.is_some_and(used)
         })
         .collect()
