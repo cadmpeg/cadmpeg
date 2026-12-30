@@ -228,3 +228,23 @@ fn wall_sides_ignores_gap_lever_from_origin() {
     ];
     assert_eq!(side(&curves), Some(WallSide::Left));
 }
+
+#[test]
+fn ends_within_the_document_tolerance_join() {
+    let curves = [
+        line([0.0, 0.0], [10.0, 0.0]),
+        line([10.0 + 1.0e-8, 0.0], [10.0, 10.0]),
+    ];
+    assert_eq!(is_open(&curves.iter().collect::<Vec<_>>()), Some(true));
+    assert_eq!(side(&curves), Some(WallSide::Left));
+}
+
+#[test]
+fn curves_listed_out_of_order_have_the_side_of_their_chain() {
+    let curves = [
+        line([0.0, 0.0], [20.0, 0.0]),
+        line([20.0, 10.0], [0.0, 10.0]),
+        line([20.0, 0.0], [20.0, 10.0]),
+    ];
+    assert_eq!(side(&curves), Some(WallSide::Left));
+}

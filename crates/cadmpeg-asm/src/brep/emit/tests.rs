@@ -1887,3 +1887,108 @@ fn body_with_undecodable_transform_reports_a_loss() {
 }
 
 mod cached_blends;
+
+#[test]
+fn an_ellipse_with_the_larger_second_semiaxis_keeps_its_points_at_the_edge_ends() {
+    use crate::fast_hash::FastMap;
+
+    let format = crate::asm_format!("f3d");
+    let record = |index, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let ellipse = record(
+        10,
+        "ellipse",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position([1.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([2.0, 0.0, 0.0]),
+            Token::Double(1.5),
+        ],
+    );
+    for reversed in [false, true] {
+        let edge = record(
+            20,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(30),
+                Token::Double(0.3),
+                Token::Ref(31),
+                Token::Double(1.2),
+                Token::Ref(-1),
+                Token::Ref(10),
+                if reversed { Token::True } else { Token::False },
+            ],
+        );
+        let records = [ellipse.clone(), edge];
+        let by_index = records
+            .iter()
+            .map(|r| (i64::try_from(r.index).unwrap(), r))
+            .collect::<FastMap<_, _>>();
+        let reach = Reachable {
+            edges: FastSet::from_iter([20]),
+            vertices: FastSet::from_iter([30, 31]),
+            curves: FastSet::from_iter([10]),
+            ..Reachable::default()
+        };
+        let mut out = AsmBrep::default();
+        let reversed_refs = if reversed {
+            FastSet::from_iter([10])
+        } else {
+            FastSet::default()
+        };
+        emit_edges(
+            &mut out,
+            &records,
+            &by_index,
+            &reach,
+            CurveSenseRefs {
+                reversed_curve_refs: &reversed_refs,
+                forward_curve_refs: &FastSet::default(),
+            },
+            format,
+        )
+        .unwrap();
+        let [emitted] = out.edges.as_slice() else {
+            panic!("one edge")
+        };
+        let mut geometry =
+            crate::brep::geometry::decode_curve(&ellipse).expect("the ellipse is read");
+        if reversed {
+            crate::brep::geometry::reverse_curve_geometry(&mut geometry);
+        }
+        let CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(carrier)) = geometry else {
+            panic!("ellipse carrier")
+        };
+        let frame = carrier.frame();
+        let [x, y] = [*frame.reference(), frame.binormal()].map(cadmpeg_ir::math::Vector3::from);
+        let sense = if reversed { -1.0 } else { 1.0 };
+        for (parameter, stored) in emitted
+            .param_range()
+            .unwrap()
+            .get()
+            .into_iter()
+            .zip([0.3, 1.2])
+        {
+            let got = carrier
+                .center()
+                .get()
+                .translated(x, carrier.major_radius().get() * parameter.cos());
+            let got = got.translated(y, carrier.minor_radius().get() * parameter.sin());
+            let t: f64 = sense * stored;
+            // center + major cos t + ratio (axis x major) sin t, in millimetres
+            let want = cadmpeg_ir::math::Point3::new(10.0 + 20.0 * t.cos(), 30.0 * t.sin(), 0.0);
+            assert!(got.distance(want) < 1e-9, "{reversed} {got:?} {want:?}");
+        }
+    }
+}
