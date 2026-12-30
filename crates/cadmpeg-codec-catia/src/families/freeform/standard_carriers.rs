@@ -59,7 +59,7 @@ use crate::nurbs::DOMAIN_TOLERANCE;
 use crate::wire::bytes::{allocation_reference, compact_int, f64_le, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
-use super::rolling_ball_patch::{fit_profile, pcurve_seed_knots};
+use super::rolling_ball_patch::{fit_profile, pcurve_seed_knots, PROFILE_FIT_TOLERANCE_MM};
 use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart, SweptArcs};
 
 mod loop_chart;
@@ -69,7 +69,6 @@ use loop_chart::{extended, LoopChart};
 const PLANE_BOUNDS_TOLERANCE_MM: f64 = 0.05;
 const ZERO_EXTENT_TOLERANCE_MM: f64 = 1.0e-5;
 const NONZERO_EXTENT_MIN_MM: f64 = 1.0e-3;
-const DIRECTRIX_FIT_TOLERANCE_MM: f64 = 0.0005;
 // resource-cap: MAX_ALIAS_DEPTH = 2
 const MAX_ALIAS_DEPTH: usize = 8;
 // resource-cap: MAX_JET_KNOTS = 2
@@ -3013,7 +3012,7 @@ fn lift_chart_curve_to_3d(
             let point = eval::finite_or_refusal(eval::decode::surface_point(ctx, surface, u, v))?;
             Ok(point.map(|point| point.get().into()))
         },
-        DIRECTRIX_FIT_TOLERANCE_MM,
+        PROFILE_FIT_TOLERANCE_MM,
     )?;
     Ok(fitted.map(|(curve, max_err_mm)| (curve, Some(max_err_mm))))
 }

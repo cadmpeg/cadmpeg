@@ -26,7 +26,7 @@ use super::conics::{plane_conic, E5Arc};
 use super::expand_knots;
 use super::graph::{parse_pcurve_payload, E5Pcurve, E5PcurveKind};
 use super::records::{e5_planes, e5_records, read_nurbs_axis, turn_axis, E5Procedure, E5Surface};
-use crate::families::freeform::rolling_ball_patch::fit_profile;
+use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::nurbs::{exact_isocurve, LaneRefusals};
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 
@@ -37,7 +37,6 @@ const EXTRUSION_CLASS: u8 = 0xd2;
 const REVOLUTION_CLASS: u8 = 0xd3;
 const OFFSET_SURFACE_CLASS: u8 = 0xd7;
 const NORMAL_ALIGNMENT_TOLERANCE: f64 = 1.0e-9;
-const PROFILE_FIT_TARGET_MM: f64 = 5.0e-5;
 
 struct Profile {
     geometry: CurveGeometry,
@@ -570,7 +569,7 @@ impl Profiles<'_> {
             E5PcurveKind::Nurbs { knots, .. } => knots.iter().map(|k| k.get()).collect(),
             _ => Vec::new(),
         };
-        let (curve, error) = match fit_profile([lo, hi], &seeds, lift, PROFILE_FIT_TARGET_MM) {
+        let (curve, error) = match fit_profile([lo, hi], &seeds, lift, PROFILE_FIT_TOLERANCE_MM) {
             Ok(fitted) => fitted?,
             Err(limit) => {
                 self.limit.replace(Some(limit));

@@ -13,10 +13,9 @@ use cadmpeg_ir::scalar::UnitVector3;
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
 use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};
 
-use super::super::rolling_ball_patch::fit_edge_with_error;
+use super::super::rolling_ball_patch::{fit_edge_with_error, PROFILE_FIT_TOLERANCE_MM};
 use super::near;
 
-const DIRECTRIX_FIT_MM: f64 = 0.00015;
 const TANGENT_STEP: f64 = 0.001;
 const TANGENT_DOMAIN_PART: f64 = 0.001;
 const BOUND_AGREEMENT: f64 = 1.0e-9;
@@ -140,7 +139,7 @@ impl Extrusion {
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);
                 Some([p.x, p.y, p.z])
             },
-            DIRECTRIX_FIT_MM,
+            PROFILE_FIT_TOLERANCE_MM,
         )?;
         let [lo, hi] = self.bounds[1];
         let rows = curve

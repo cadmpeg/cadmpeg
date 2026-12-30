@@ -684,7 +684,7 @@ fn lift_chart_curve_to_3d_falls_back_to_one_micron_tolerance() {
             [0.0, 1.0],
             &[],
             |t| {
-                // High-frequency 0.00075 mm ripple fails 0.0005 mm within span cap, passes 0.001 mm.
+                // High-frequency 0.00075 mm ripple fails the fit tolerance within span cap, passes 0.001 mm.
                 let y = 0.00075 * (std::f64::consts::TAU * 600.0 * t).sin();
                 Ok(Some([t, y]))
             },
@@ -696,8 +696,9 @@ fn lift_chart_curve_to_3d_falls_back_to_one_micron_tolerance() {
     .expect("fallback fit succeeded");
     let err = fit_tolerance.expect("reported fit tolerance");
     assert!(
-        err > super::super::DIRECTRIX_FIT_TOLERANCE_MM && err <= 0.001,
-        "expected fallback fit error in (0.0005, 0.001], got {err}"
+        err > crate::families::freeform::rolling_ball_patch::PROFILE_FIT_TOLERANCE_MM
+            && err <= 0.001,
+        "expected fallback fit error in (0.00015, 0.001], got {err}"
     );
     assert!(curve.degree() >= 1);
 }
