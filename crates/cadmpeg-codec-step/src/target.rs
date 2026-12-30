@@ -566,6 +566,7 @@ fn clone_carrier_closure<'a>(
     let mut seen_coedges = vec![false; geom.coedges.len()];
     let mut seen_vertices = vec![false; geom.vertices.len()];
     let mut seen_points = vec![false; geom.points.len()];
+    let mut discovered_vertex_ids: Vec<&'a cadmpeg_ir::ids::VertexId> = Vec::new();
     let mut queue = Vec::new();
 
     for (idx, s) in geom.surfaces.iter().enumerate() {
@@ -710,14 +711,12 @@ fn clone_carrier_closure<'a>(
                 Node::ProcCurve(idx) => geom.procedural_curves[idx]
                     .definition()
                     .visit_identity_references(context, &mut visit_id),
-                Node::Pcurve(idx) => geom.pcurves[idx]
-                    .geometry
-                    .visit_identity_references(context, &mut visit_id),
+                Node::Pcurve(idx) => {
+                    geom.pcurves[idx].visit_identity_references(context, &mut visit_id)
+                }
                 Node::Edge(idx) => {
                     let edge = &geom.edges[idx];
-                    for vid in edge.vertices() {
-                        vertex_ids.insert(vid);
-                    }
+                    discovered_vertex_ids.extend(edge.vertices());
                     edge.visit_identity_references(context, &mut visit_id)
                 }
                 Node::Face(idx) => {
@@ -731,7 +730,7 @@ fn clone_carrier_closure<'a>(
                 }
                 Node::Vertex(idx) => {
                     let vertex = &geom.vertices[idx];
-                    vertex_ids.insert(&vertex.id);
+                    discovered_vertex_ids.push(&vertex.id);
                     vertex.visit_identity_references(context, &mut visit_id)
                 }
             };
@@ -789,6 +788,7 @@ fn clone_carrier_closure<'a>(
             subset.geometry.coedges.push(c.clone());
         }
     }
+    vertex_ids.extend(discovered_vertex_ids);
     for (idx, p) in geom.points.iter().enumerate() {
         if seen_points[idx] {
             point_ids.insert(&p.id);

@@ -329,27 +329,21 @@ fn kept_records(
         .collect();
     let gone_missing: BTreeSet<String> = record_ids(ir)
         .into_iter()
-        .filter(|id| !(held.contains(id) || scene.prims.contains_key(id)))
+        .filter(|id| {
+            !(held.contains(id) || scene.prims.contains_key(id) || gone_states.contains(id))
+        })
         .collect();
-    if gone_states.is_empty() {
-        if !gone_missing.is_empty() {
-            let released = release_records(ctx, &mut kept, gone_missing.clone())?;
-            left_out.dropped = released
-                .dropped
-                .difference(&gone_missing)
-                .cloned()
-                .collect();
-            left_out.marked = released.marked;
-        }
-    } else {
-        let mut gone_all = gone_states.clone();
-        gone_all.extend(gone_missing.iter().cloned());
-        let released = release_records(ctx, &mut kept, gone_all)?;
-        let mut shares = released.shares(&[gone_states, gone_missing]).into_iter();
-        if let Some(share) = shares.nth(1) {
-            left_out.dropped = share.dropped;
-            left_out.marked = share.marked;
-        }
+    if !gone_states.is_empty() {
+        release_records(ctx, &mut kept, gone_states)?;
+    }
+    if !gone_missing.is_empty() {
+        let released = release_records(ctx, &mut kept, gone_missing.clone())?;
+        left_out.dropped = released
+            .dropped
+            .difference(&gone_missing)
+            .cloned()
+            .collect();
+        left_out.marked = released.marked;
     }
     Ok(kept)
 }
@@ -665,13 +659,6 @@ impl Writer<'_, '_> {
         }
         builder.plan(&mut document, root, &inside, &owners(&kept));
         self.design = Some(builder.finish());
-    }
-
-    /// Whether any built design prim has parent path `parent`.
-    pub(super) fn has_design_prims(&self, parent: &str) -> bool {
-        self.design
-            .as_ref()
-            .is_some_and(|layer| layer.prims.iter().any(|prim| prim.parent == parent))
     }
 
     /// Writes the design prims whose parent has path `parent`.

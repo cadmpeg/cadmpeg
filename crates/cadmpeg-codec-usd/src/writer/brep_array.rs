@@ -393,14 +393,14 @@ impl<'ir> Writer<'ir, '_> {
         workers: usize,
     ) -> usize {
         const IN_FLIGHT: u64 = 256 << 20;
-        const FACE_WEIGHT: u64 = 32 << 10;
+        const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
         let wave_len = if workers <= 1 || bodies.len() < 4 {
             1
         } else {
             self.index.child_lists();
-            workers.checked_mul(4).unwrap_or(workers).max(64)
+            workers.checked_mul(2).unwrap_or(workers).max(16)
         };
         'waves: for wave in bodies.chunks(wave_len) {
             let prep = BodyJobPrep {
