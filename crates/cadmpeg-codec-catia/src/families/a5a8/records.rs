@@ -2172,19 +2172,10 @@ fn a5_surface_with_offset(
                 }
             }
             let Some((weights, tail, unmarked)) = decoded else {
-                if let Some(frame_bytes) = data.get(source_offset..end) {
-                    refusal.give_up(
-                        crate::nurbs::SourceFrame {
-                            kind: A5_NURBS_SURFACE_PART,
-                            offset: source_offset,
-                            bytes: frame_bytes,
-                        },
-                        cadmpeg_ir::unknown::part::Cause::Unreadable,
-                        crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
-                            "A CATIA carrier record states lanes the reader cannot lower: a5 NURBS surface record at byte {source_offset} states a weight program that fails row, flat, and direct decoding (including non-positive weights)"
-                        )),
-                    );
-                }
+                refusal.push_solver(
+                    format_args!("a5 NURBS surface record at byte {source_offset}"),
+                    "states a weight program that fails row, flat, and direct decoding (including non-positive weights)",
+                );
                 return Ok(None);
             };
             let inferred = weights.inferred;

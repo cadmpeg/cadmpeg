@@ -322,39 +322,57 @@ fn filter_withheld_graph(graph: &B5Graph, bad: &HashSet<u32>) -> B5Graph {
     filtered
 }
 
+struct WithheldPlan {
+    planned: Option<(B5Graph, TransferPlan)>,
+    withheld: Vec<(WithheldReason, Vec<u32>)>,
+}
+
 fn plan_with_withholding(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     initial: &B5Graph,
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<
-    (
-        Option<(B5Graph, TransferPlan)>,
-        Vec<(WithheldReason, Vec<u32>)>,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<WithheldPlan, cadmpeg_core::CodecError> {
     let mut current = initial.clone();
-    let mut withheld_batches: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
+    let mut withheld: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
     for _ in 0..=initial.faces.len() {
         if current.faces.is_empty() || !current.closes() {
-            return Ok((None, withheld_batches));
+            return Ok(WithheldPlan {
+                planned: None,
+                withheld,
+            });
         }
         match build_plan(ctx, &current, payload, refusal)? {
-            PlanOutcome::Planned(plan) => return Ok((Some((current, *plan)), withheld_batches)),
+            PlanOutcome::Planned(plan) => {
+                return Ok(WithheldPlan {
+                    planned: Some((current, *plan)),
+                    withheld,
+                });
+            }
             PlanOutcome::Withheld { faces, reason } => {
                 let bad: HashSet<u32> = faces.iter().copied().collect();
                 let before = current.faces.len();
                 current = filter_withheld_graph(&current, &bad);
-                withheld_batches.push((reason, faces));
+                withheld.push((reason, faces));
                 if current.faces.len() >= before {
-                    return Ok((None, withheld_batches));
+                    return Ok(WithheldPlan {
+                        planned: None,
+                        withheld,
+                    });
                 }
             }
-            PlanOutcome::Refused => return Ok((None, withheld_batches)),
+            PlanOutcome::Refused => {
+                return Ok(WithheldPlan {
+                    planned: None,
+                    withheld,
+                });
+            }
         }
     }
-    Ok((None, withheld_batches))
+    Ok(WithheldPlan {
+        planned: None,
+        withheld,
+    })
 }
 
 pub(in crate::families) fn transfer_groups(
@@ -395,10 +413,16 @@ pub(in crate::families) fn transfer_groups(
             .collect();
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
-        let (plan_result, withheld_batches) = if graph.complete {
+        let WithheldPlan {
+            planned: plan_result,
+            withheld: withheld_batches,
+        } = if graph.complete {
             plan_with_withholding(admission.context(), graph, payload, refusal)?
         } else {
-            (None, Vec::new())
+            WithheldPlan {
+                planned: None,
+                withheld: Vec::new(),
+            }
         };
         let kept_rest = plan_result.is_some();
         for (reason, withheld) in &withheld_batches {
@@ -473,8 +497,10 @@ pub(in crate::families) fn transfer(
     if !graph.complete && (graph.faces.is_empty() || !graph.closes()) {
         return Ok(false);
     }
-    let (plan_result, withheld_batches) =
-        plan_with_withholding(admission.context(), graph, payload, refusal)?;
+    let WithheldPlan {
+        planned: plan_result,
+        withheld: withheld_batches,
+    } = plan_with_withholding(admission.context(), graph, payload, refusal)?;
     let emitted = match plan_result {
         Some((kept_graph, plan)) => emit(
             ir,

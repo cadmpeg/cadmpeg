@@ -203,7 +203,7 @@ impl LaneRefusals {
             .collect()
     }
 
-    pub(crate) fn give_up(
+    fn give_up(
         &mut self,
         frame: SourceFrame<'_>,
         cause: cadmpeg_ir::unknown::part::Cause,

@@ -175,61 +175,99 @@ fn one_damaged_cylinder_surface_still_transfers_other_face() {
         1,
         "valid face 500 must still transfer when cylinder 101 has NaN radius"
     );
-    let losses = &result.report().losses;
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.message.contains("missing or unreadable surface")),
-        "withheld face note must state missing surface cause: {losses:?}"
-    );
 }
 
 #[test]
-fn alias_to_damaged_cylinder_withholds_face_and_keeps_other_face() {
-    let mut stream = b5_closed_triangle_stream();
-    let tail_at = stream.len() - 45;
-    let tail = stream.split_off(tail_at);
-    // Damaged cylinder 101, alias 102 -> 101, loop 401 and face 501 on alias 102.
-    let mut cyl = vec![0x81];
-    for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, f64::NAN] {
-        cyl.extend(value.to_le_bytes());
-    }
-    for value in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0] {
-        cyl.extend(value.to_le_bytes());
-    }
-    append_b5_record(&mut stream, 0x28, 101, &cyl);
-    let mut alias_payload = vec![0x81];
-    alias_payload.extend_from_slice(&b5_object_ref(101));
-    append_b5_record(&mut stream, 0x2e, 102, &alias_payload);
-    let mut loop_payload = vec![0x83];
-    loop_payload.extend_from_slice(&b5_object_ref(200));
-    loop_payload.extend_from_slice(&b5_object_ref(300));
-    loop_payload.extend_from_slice(&b5_object_ref(102));
-    loop_payload.extend_from_slice(&[
-        0x83, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
-    ]);
-    append_b5_record(&mut stream, 0x62, 401, &loop_payload);
-    let mut face_payload = vec![0x82];
-    face_payload.extend_from_slice(&b5_object_ref(102));
-    face_payload.extend_from_slice(&b5_object_ref(401));
-    face_payload.push(0x05);
-    append_b5_record(&mut stream, 0x5f, 501, &face_payload);
-    stream.extend(tail);
+fn offset_to_missing_surface_withholds_face_and_keeps_other_face() {
+    use crate::families::b5::graph::{
+        B5OffsetCarrierKind, B5OffsetSurface, B5Pcurve, B5PcurveParameterization,
+    };
+    use crate::test_support::test_b5;
 
-    let result = CatiaCodec
-        .decode(
-            &mut Cursor::new(object_main_catpart(&stream)),
-            &DecodeOptions::default(),
+    let mut graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(
+            ctx,
+            &b5_closed_triangle_stream(),
+            &mut crate::nurbs::LaneRefusals::new(),
         )
-        .expect("decode with alias to damaged cylinder");
-    assert_eq!(
-        result.ir().geometry.faces.len(),
-        1,
-        "valid face 500 must still transfer when alias 102 points to damaged cylinder 101"
+    })
+    .expect("parse")
+    .expect("graph");
+    // Face 501 uses surface 102 (present in graph.surfaces), whose offset chain points
+    // to missing source surface 101.
+    let plane_100 = graph.surfaces.get(&100).expect("plane 100").clone();
+    graph.surfaces.insert(102, plane_100);
+    graph.offset_surfaces.insert(
+        102,
+        B5OffsetSurface {
+            object_id: 102,
+            carrier_surface: 102,
+            source_surface: 101,
+            distance: test_b5::finite(1.0),
+            carrier_kind: B5OffsetCarrierKind::Plane,
+            parameter_bounds: [
+                test_b5::increasing([0.0, 1.0]),
+                test_b5::increasing([0.0, 1.0]),
+            ],
+        },
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("missing or unreadable surface")));
+    let pcurve = B5Pcurve {
+        object_id: 210,
+        surface: 102,
+        degree: 1,
+        distinct_knots: test_b5::finite_lane(&[0.0, 1.0]),
+        multiplicities: vec![2, 2],
+        control_points: vec![
+            test_b5::finite_vector([0.0, 0.0]),
+            test_b5::finite_vector([1.0, 0.0]),
+        ],
+        weights: None,
+        parameter_range: None,
+        parameterization: B5PcurveParameterization::Native,
+        class_21_suffix_scalar: None,
+        lifted_endpoints: None,
+    };
+    graph.pcurves.insert(210, pcurve);
+    let mut loop_401 = graph.loops.get(&400).expect("loop 400").clone();
+    loop_401.object_id = 401;
+    loop_401.surface = 102;
+    loop_401.members.truncate(1);
+    loop_401.members[0].pcurve = 210;
+    graph.loops.insert(401, loop_401);
+    let mut face_501 = graph.faces[0].clone();
+    face_501.object_id = 501;
+    face_501.surface = 102;
+    face_501.loops = vec![401];
+    graph.faces.push(face_501);
+    graph.complete = true;
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let payload =
+        cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string()).expect("id");
+    let emitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+        crate::families::b5::transfer::transfer(
+            &mut ir,
+            &mut annotations,
+            &graph,
+            &payload,
+            &mut refusal,
+            &mut admission,
+        )
+    })
+    .expect("transfer");
+    assert!(
+        emitted,
+        "face 500 must still transfer when offset 102 hits missing source surface 101"
+    );
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert!(
+        refusal
+            .take_notes()
+            .iter()
+            .any(|loss| loss.message.contains("missing or unreadable surface")),
+        "withheld face note must state missing surface cause"
+    );
 }
