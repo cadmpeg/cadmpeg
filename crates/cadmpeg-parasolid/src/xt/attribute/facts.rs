@@ -331,7 +331,7 @@ pub fn attribute_facts_with_primary(
                 let references = readers::referenced_xmts(&instances, &field_names, &name_lists);
                 let values = ValueIndex::new(&readers::value_records_of_references(
                     bytes,
-                    None,
+                    Some(primary),
                     &references,
                 )?);
                 declarations.records.extend(scanned_definitions(
@@ -404,8 +404,8 @@ pub fn attribute_facts_with_primary(
             xmt: u32::from(record.xmt),
         });
     }
-    match primary {
-        Some(primary) => record_refused_nodes(
+    if let Some(primary) = primary {
+        record_refused_nodes(
             primary,
             ATTRIBUTE,
             instances
@@ -414,14 +414,14 @@ pub fn attribute_facts_with_primary(
                 .chain(instance_copies),
             &mut unresolved,
             |offset, xmt| AttributeUnresolved::InstanceRefused { offset, xmt },
-        ),
-        None => unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
-            AttributeUnresolved::InstanceRefused {
-                offset,
-                xmt: u32::from(xmt),
-            }
-        })),
+        );
     }
+    unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
+        AttributeUnresolved::InstanceRefused {
+            offset,
+            xmt: u32::from(xmt),
+        }
+    }));
     let instances = instance_facts(
         instances,
         &classes,

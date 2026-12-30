@@ -829,3 +829,55 @@ fn unterminated_stream_keeps_framed_nodes_and_scans_behind_stop() {
         [AttributeFieldValue::Integer(vec![5])]
     );
 }
+
+#[test]
+fn early_stop_reports_refused_type_81_header_behind_stop() {
+    let mut bytes = header();
+    bytes.extend(key(60, "CLASS"));
+    bytes.extend(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
+    bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
+    let bad_offset = bytes.len();
+    // Truncated type-81 header: valid tag, count, and non-null identity, missing body fields.
+    bytes.extend_from_slice(&[0x00, 0x51, 0x00, 0x00, 0x00, 0x01]);
+    bytes.extend(encoded_xmt(77));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert!(
+        facts
+            .unresolved
+            .contains(&AttributeUnresolved::InstanceRefused {
+                offset: bad_offset,
+                xmt: 77,
+            }),
+        "unresolved: {:?}",
+        facts.unresolved
+    );
+}
+
+#[test]
+fn early_stop_readers_find_records_behind_stop() {
+    let mut bytes = header();
+    bytes.extend(key(60, "CLASS"));
+    bytes.extend(definition(50, 60, 8000, [0; 8], 70, &FLAGS_14, &[1]));
+    bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
+    bytes.extend(field_name_list(70, &[102]));
+    bytes.extend(characters(102, "val"));
+    bytes.extend(instance(40, 7, 50, 300, &[101]));
+    bytes.extend(integers(101, &[5]));
+
+    let primary = crate::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .expect("framed nodes before stop");
+    assert!(primary.stop_offset().is_some());
+
+    let entities = crate::xt::attribute::readers::entity_51_records_in(&bytes, Some(&primary));
+    assert!(entities.iter().any(|record| u32::from(record.xmt) == 40));
+
+    let xmts = crate::xt::attribute::readers::referenced_value_xmts(&bytes, Some(&primary));
+    assert!(xmts.contains(&101) && xmts.contains(&102), "xmts: {xmts:?}");
+
+    let values =
+        crate::xt::attribute::readers::referenced_value_records_in(&bytes, Some(&primary)).unwrap();
+    assert!(values.integers.iter().any(|r| u32::from(r.xmt) == 101));
+    assert!(values.strings.iter().any(|r| u32::from(r.xmt) == 102));
+}
