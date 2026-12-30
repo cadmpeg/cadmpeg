@@ -2,6 +2,8 @@
 //! Leaders (`LEADER`), multi-leaders (`MULTILEADER` / `MLEADERSTYLE`), and
 //! geometric tolerance feature control frames (`TOLERANCE`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -753,13 +755,25 @@ fn extract_gdt_letters(raw: &str) -> Vec<char> {
     let mut letters = Vec::new();
     let mut rest = raw;
     while let Some(pos) = rest.find("{\\Fgdt;") {
-        let after = &rest[pos + 7..];
-        if let Some(end) = after.find('}') {
-            letters.extend(after[..end].chars());
-            rest = &after[end + 1..];
-        } else {
+        let Some(after_start) = pos.checked_add("{\\Fgdt;".len()) else {
             break;
+        };
+        let Some(after) = rest.get(after_start..) else {
+            break;
+        };
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        if let Some(inner) = after.get(..end) {
+            letters.extend(inner.chars());
         }
+        let Some(next_start) = end.checked_add(1) else {
+            break;
+        };
+        let Some(next_rest) = after.get(next_start..) else {
+            break;
+        };
+        rest = next_rest;
     }
     letters
 }
@@ -768,10 +782,20 @@ fn clean_fcf_compartment(raw: &str, codepage: u16) -> String {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(pos) = rest.find("{\\Fgdt;") {
-        out.push_str(&clean_text(&rest[..pos], codepage).plain);
-        let after = &rest[pos + 7..];
-        if let Some(end) = after.find('}') {
-            for ch in after[..end].chars() {
+        if let Some(prefix) = rest.get(..pos) {
+            out.push_str(&clean_text(prefix, codepage).plain);
+        }
+        let Some(after_start) = pos.checked_add("{\\Fgdt;".len()) else {
+            break;
+        };
+        let Some(after) = rest.get(after_start..) else {
+            break;
+        };
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        if let Some(inner) = after.get(..end) {
+            for ch in inner.chars() {
                 let lbl = gdt_symbol_label(ch);
                 if lbl.is_empty() {
                     out.push(ch);
@@ -782,10 +806,14 @@ fn clean_fcf_compartment(raw: &str, codepage: u16) -> String {
                     out.push_str(lbl);
                 }
             }
-            rest = &after[end + 1..];
-        } else {
-            break;
         }
+        let Some(next_start) = end.checked_add(1) else {
+            break;
+        };
+        let Some(next_rest) = after.get(next_start..) else {
+            break;
+        };
+        rest = next_rest;
     }
     out.push_str(&clean_text(rest, codepage).plain);
     out.trim().to_owned()
@@ -922,8 +950,11 @@ pub(crate) fn emit_tolerance(
                     _ => None,
                 })
                 .collect();
-            let precedence =
-                NonZeroU32::new(u32::try_from(slot + 1).unwrap_or(1)).unwrap_or(NonZeroU32::MIN);
+            let precedence = slot
+                .checked_add(1)
+                .and_then(|v| u32::try_from(v).ok())
+                .and_then(NonZeroU32::new)
+                .unwrap_or(NonZeroU32::MIN);
             datum_refs.push(DatumReference {
                 modifiers: d_mods,
                 ..DatumReference::new(d_id, precedence)

@@ -12,6 +12,8 @@
 //! projects with its picks and no resolved values: its rule need not hold on
 //! the current placement.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
@@ -375,7 +377,7 @@ fn placed_side(
             "the side stores no level matrices".to_owned(),
         ));
     };
-    if levels.len() != side.path.len() - 1 {
+    if side.path.len().checked_sub(1) != Some(levels.len()) {
         return Err(path_rejection(format!(
             "the side stores {} level matrices for a path of {} steps",
             levels.len(),
@@ -391,7 +393,13 @@ fn occurrence_context(id: &OccurrenceId) -> PickContext {
 }
 
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
-    let mut steps = Vec::with_capacity(1 + later.len());
+    let capacity = later.len().checked_add(1).ok_or_else(|| {
+        Rejection::new(
+            InventorLossCode::AssemblyConstraintPathNative,
+            "a path has too many steps",
+        )
+    })?;
+    let mut steps = Vec::with_capacity(capacity);
     steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
     for step in later {
         let text = NonBlankString::new(step.to_string()).ok_or_else(|| {
@@ -1190,7 +1198,7 @@ fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
 
 fn circular_gap(held: f64, wanted: f64) -> f64 {
     let turn = 2.0 * std::f64::consts::PI;
-    let mut gap = (held - wanted).rem_euclid(turn);
+    let mut gap = f64::rem_euclid(held - wanted, turn);
     if gap > std::f64::consts::PI {
         gap = turn - gap;
     }

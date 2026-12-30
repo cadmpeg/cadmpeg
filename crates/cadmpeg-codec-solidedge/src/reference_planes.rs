@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::feature_list::{
     apply, feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex,
@@ -95,7 +96,9 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
             option: Some(reference_plane_construction_current::OPTION),
         })
     } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
-        let has_tail = bytes.len() > OLDER_VALUE_OFFSET - SLOT_HEADER_BYTES;
+        let has_tail = OLDER_VALUE_OFFSET
+            .checked_sub(SLOT_HEADER_BYTES)
+            .is_some_and(|min| bytes.len() > min);
         Some(ConstructionOffsets {
             kind: reference_plane_construction::KIND,
             first_parent: reference_plane_construction::FIRST_PARENT,
@@ -159,14 +162,18 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
         };
         corners.push(corner);
     }
-    let closed = (corners[4] - corners[0]).norm() <= EPS_RECT_CLOSED;
+    let [c0, c1, c2, c3, c4] = corners.as_slice() else {
+        return settings;
+    };
+    let sub = |a: Vector3, b: Vector3| Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z);
+    let closed = sub(*c4, *c0).norm() <= EPS_RECT_CLOSED;
     let coplanar = corners
         .iter()
-        .all(|corner| (*corner - point).dot(normal).abs() <= EPS_RECT_M);
-    let e0 = corners[1] - corners[0];
-    let e1 = corners[2] - corners[1];
-    let e2 = corners[3] - corners[2];
-    let e3 = corners[4] - corners[3];
+        .all(|corner| sub(*corner, point).dot(normal).abs() <= EPS_RECT_M);
+    let e0 = sub(*c1, *c0);
+    let e1 = sub(*c2, *c1);
+    let e2 = sub(*c3, *c2);
+    let e3 = sub(*c4, *c3);
     let width = e0.norm();
     let height = e1.norm();
     let orthogonal = width > 0.0

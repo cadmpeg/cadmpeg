@@ -2,6 +2,8 @@
 //! Draft (`JMAddDraftAssocFuntionEx`) and move-face (`SEMoveFaceAssocFunction`)
 //! features (`docs/formats/solidedge.md` §7.8).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;

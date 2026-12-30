@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane-reference records that name the entity supplying a Mirror plane.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -79,6 +80,12 @@ pub(crate) fn same_plane(first: &PmDcWorkPlane, second: &PmDcWorkPlane) -> bool 
     let (Some(first_normal), Some(second_normal)) = (normal(first), normal(second)) else {
         return false;
     };
+    let (first_point, second_point) = (point(first), point(second));
+    let offset = Vector3::new(
+        first_point.x - second_point.x,
+        first_point.y - second_point.y,
+        first_point.z - second_point.z,
+    );
     first_normal.cross(second_normal).norm() <= EPS_PLANE_COINCIDENT
-        && second_normal.dot(point(first) - point(second)).abs() <= EPS_PLANE_COINCIDENT
+        && second_normal.dot(offset).abs() <= EPS_PLANE_COINCIDENT
 }

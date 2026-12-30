@@ -163,25 +163,17 @@ fn parse_kv_fields(desc: &str, last_key: Option<&str>) -> BTreeMap<String, Strin
                 break;
             }
         }
-        // Find next unescaped '|'.
-        let bytes = rest.as_bytes();
-        let mut split_at = None;
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if bytes[i] == b'|' {
-                split_at = Some(i);
-                break;
-            }
-            i += 1;
-        }
-        let (segment, next_rest) = match split_at {
-            Some(pos) => (&rest[..pos], &rest[pos + 1..]),
-            None => (rest, ""),
-        };
+        let mut escaped = false;
+        let (segment, next_rest) = rest
+            .split_once(|c: char| {
+                if escaped {
+                    escaped = false;
+                    return false;
+                }
+                escaped = c == '\\';
+                c == '|'
+            })
+            .unwrap_or((rest, ""));
         if let Some((k, v)) = segment.split_once('=') {
             map.insert(k.to_owned(), unescape_field(v));
         }
@@ -485,43 +477,22 @@ fn parse_step_quoted(s: &str) -> Option<String> {
 }
 
 fn split_top_level_params(s: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut in_quote = false;
-    let mut start = 0usize;
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_quote {
-            if b == b'\'' {
-                if bytes.get(i + 1) == Some(&b'\'') {
-                    i += 2;
-                    continue;
-                }
-                in_quote = false;
-            }
-        } else {
-            match b {
-                b'\'' => in_quote = true,
-                b'(' => depth += 1,
-                b')' => {
-                    if let Some(next) = depth.checked_sub(1) {
-                        depth = next;
-                    }
-                }
-                b',' if depth == 0 => {
-                    parts.push(s[start..i].trim());
-                    start = i + 1;
-                }
+    let mut parts: Vec<&str> = s
+        .split(|c: char| {
+            match c {
+                '\'' => in_quote = !in_quote,
+                '(' if !in_quote => depth = depth.checked_add(1).unwrap_or(depth),
+                ')' if !in_quote => depth = depth.checked_sub(1).unwrap_or(depth),
                 _ => {}
             }
-        }
-        i += 1;
-    }
-    let tail = s[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
+            c == ',' && !in_quote && depth == 0
+        })
+        .map(str::trim)
+        .collect();
+    if parts.last().is_some_and(|tail| tail.is_empty()) {
+        parts.pop();
     }
     parts
 }
@@ -560,20 +531,17 @@ fn recover_omitted_sequences(input: &[u8], exchange: &Exchange) -> Vec<Recovered
             continue;
         };
         let rhs = rhs.trim();
-        let Some(open) = rhs.find('(') else {
+        let Some((entity, body)) = rhs.split_once('(') else {
             continue;
         };
-        let Some(close) = rhs.rfind(')') else {
+        let Some((params, _)) = body.rsplit_once(')') else {
             continue;
         };
-        if close <= open {
-            continue;
-        }
-        let entity = rhs[..open].trim().to_ascii_uppercase();
+        let entity = entity.trim().to_ascii_uppercase();
         if !SEQUENCE_TYPES.contains(&entity.as_str()) {
             continue;
         }
-        let params = split_top_level_params(&rhs[open + 1..close]);
+        let params = split_top_level_params(params);
         let name = params
             .first()
             .and_then(|p| parse_step_quoted(p))

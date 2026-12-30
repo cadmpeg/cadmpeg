@@ -393,6 +393,7 @@ pub(in crate::families) struct A5FreeformCurve {
     pub(in crate::families) sites: Vec<A5FreeformJet>,
     pub(in crate::families) chart_v_end: f64,
     pub(in crate::families) extended_v_end: Option<f64>,
+    pub(in crate::families) has_scalar_map: bool,
     construction_rail_shift_mm: f64,
     pub(in crate::families) tail_flag_inferred: bool,
 }
@@ -1218,6 +1219,7 @@ fn parse_a5_curve_payload(
         block_start,
         block_bytes,
         chart_v_end: (chart_v_end, extended_v_end),
+        has_scalar_map,
         tail_flag_inferred,
     } = (|| {
         if check_header {
@@ -1256,7 +1258,7 @@ fn parse_a5_curve_payload(
             at += 8;
         }
         let tail_start = at.checked_add(block_bytes.checked_mul(3)?)?;
-        let (chart_v_end, tail_flag_inferred) = a5_rolling_ball_tail(
+        let (chart_v_end, has_scalar_map, tail_flag_inferred) = a5_rolling_ball_tail(
             data.get(tail_start..end)?,
             count,
             [f64_le(data, knot_start)?.get(), previous_knot?],
@@ -1268,6 +1270,7 @@ fn parse_a5_curve_payload(
             block_start: at,
             block_bytes,
             chart_v_end,
+            has_scalar_map,
             tail_flag_inferred,
         })
     })()
@@ -1310,6 +1313,7 @@ fn parse_a5_curve_payload(
         sites,
         chart_v_end,
         extended_v_end,
+        has_scalar_map,
         construction_rail_shift_mm,
         tail_flag_inferred,
     })
@@ -1324,6 +1328,7 @@ struct A5CurveLayout {
     block_start: usize,
     block_bytes: usize,
     chart_v_end: (f64, Option<f64>),
+    has_scalar_map: bool,
     tail_flag_inferred: bool,
 }
 
@@ -1435,6 +1440,7 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
         block_start,
         block_bytes,
         chart_v_end: (r1, None),
+        has_scalar_map: false,
         tail_flag_inferred: false,
     })
 }
@@ -1651,9 +1657,14 @@ fn a5_rolling_ball_tail(
     count: usize,
     knot_range: [f64; 2],
     owned: bool,
-) -> Option<((f64, Option<f64>), bool)> {
+) -> Option<((f64, Option<f64>), bool, bool)> {
     let tail = parse_rolling_ball_tail(data, count, knot_range, owned)?;
-    Some(((tail.v_end, tail.extended_v_end), tail.flag_inferred))
+    let has_scalar_map = matches!(tail.scalar, RollingBallTailScalar::Explicit { .. });
+    Some((
+        (tail.v_end, tail.extended_v_end),
+        has_scalar_map,
+        tail.flag_inferred,
+    ))
 }
 
 fn project_rolling_ball_rails(

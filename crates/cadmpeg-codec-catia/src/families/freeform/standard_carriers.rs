@@ -723,6 +723,9 @@ pub(in crate::families::freeform) struct WrapperLookup<'a> {
     /// Returns the immediately preceding record when `reference` is backward
     /// distance 1 and physically contiguous with the wrapper record.
     pub(super) prev_contiguous: &'a dyn Fn(AllocationReference) -> Option<&'a ConsolidatedRecord>,
+    /// Whether the contiguous `0x37` `0x88` branch accepts a mapped `A:0x32`
+    /// carrier without the `+2` extended sheet trailer.
+    pub(super) allow_unextended_mapped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1086,6 +1089,24 @@ fn extended_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<S
     .then_some(SurfaceWrapper::ExtendedRolling(target))
 }
 
+fn mapped_prev_a32(
+    lookup: &WrapperLookup<'_>,
+    record: &ConsolidatedRecord,
+) -> Option<crate::families::a5a8::records::A5FreeformCurve> {
+    let jet = crate::families::a5a8::records::a5_rolling_curve_from_record_in_sources(
+        lookup.data,
+        lookup.sources,
+        record,
+        true,
+        None,
+    )?;
+    let valid = match jet.extended_v_end {
+        Some(extended) => extended == jet.chart_v_end,
+        None => lookup.allow_unextended_mapped && jet.has_scalar_map,
+    };
+    valid.then_some(jet)
+}
+
 fn mapped_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<SurfaceWrapper> {
     if bytes.first() != Some(&0x88) {
         return None;
@@ -1107,7 +1128,7 @@ fn mapped_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<Sur
                     [0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5],
                 ) = bytes.get(at..)
                 {
-                    if zero == [0; 8] && extended_a32(lookup, carrier, true).is_some() {
+                    if zero == [0; 8] && mapped_prev_a32(lookup, carrier).is_some() {
                         return Some(SurfaceWrapper::MappedRolling {
                             target,
                             referenced: false,
@@ -1247,7 +1268,7 @@ pub(in crate::families::freeform) fn parse_surface_wrapper(
                     matches!(
                         (r.family(), r.class()),
                         (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x20)
-                            | (ConsolidatedFamily::B, 0x18)
+                            | (ConsolidatedFamily::B, 0x18 | 0x1a)
                     )
                 });
                 if guide_ok && profile_ok {
@@ -1319,6 +1340,7 @@ pub(super) fn unwrap_surface_alias_record<'a>(
                     sources,
                     resolve: &resolve,
                     prev_contiguous: &prev_contiguous,
+                    allow_unextended_mapped: true,
                 };
                 let wrapper = parse_surface_wrapper(carrier.class(), &payload, &lookup)?;
                 if let SurfaceWrapper::UnverifiedFirstRef { class, .. } = wrapper {

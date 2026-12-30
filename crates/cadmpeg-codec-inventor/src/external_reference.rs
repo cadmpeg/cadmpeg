@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `UFRxDoc` document and external-reference inventory.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -342,7 +344,12 @@ fn parse_stream_with_patterns<'a>(
                 .iter()
                 .flat_map(|state| &state.occurrence_patterns)
                 .any(|pattern| !pattern.sources.is_empty());
-            (occurrences, references + usize::from(names_occurrences))
+            let least_references = references
+                .checked_add(usize::from(names_occurrences))
+                .ok_or_else(|| {
+                    CodecError::malformed("UFRxDoc reference comparison count overflows")
+                })?;
+            (occurrences, least_references)
         }
         Err(error) if stops_the_decode(error) => return counted,
         Err(_) => (0, 0),
@@ -624,7 +631,7 @@ fn parse_header<'a>(
     cursor.u32("header state 0")?;
     cursor.u16("header state 1")?;
     let state_extension = section_versions[2] >= 16
-        || (section_versions[2] == 15 && save_year(save_version[2]) >= 2023);
+        || (section_versions[2] == 15 && save_year(save_version[2])? >= 2023);
     if schema == 15 && state_extension {
         cursor.u32("header state 1 extension")?;
     }
@@ -779,11 +786,15 @@ fn parse_body<'a>(
         source,
         &mut cursor,
         section_versions[3],
-        save_year(save_version[2]),
+        save_year(save_version[2])?,
         schema,
     )?;
+    let tail_start = source
+        .start()
+        .checked_add(cursor.position())
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc tail range overflows".into()))?;
     let unparsed_tail = source
-        .child(source.start() + cursor.position(), source.end())
+        .child(tail_start, source.end())
         .ok_or_else(|| CodecError::Malformed("UFRxDoc tail range is invalid".into()))?;
     Ok(UfrxDocument {
         stream,
@@ -809,11 +820,13 @@ fn parse_body<'a>(
     })
 }
 
-fn save_year(major: u8) -> u16 {
+fn save_year(major: u8) -> Result<u16, CodecError> {
     if major > 11 {
-        u16::from(major) + 1996
-    } else {
         u16::from(major)
+            .checked_add(1996)
+            .ok_or_else(|| CodecError::Malformed("UFRxDoc save year overflows".into()))
+    } else {
+        Ok(u16::from(major))
     }
 }
 
@@ -842,11 +855,18 @@ fn parse_embedded_references<'a>(
         let state = cursor.u16("embedded-reference state")?;
         let display_name = cursor.utf16_max(ctx, "embedded-reference display name", 65_536)?;
         let state_values = cursor.array("embedded-reference state values")?;
-        let record = source
-            .child(source.start() + start, source.start() + cursor.position())
+        let record_start = source.start().checked_add(start).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc embedded-reference range overflows".into())
+        })?;
+        let record_end = source
+            .start()
+            .checked_add(cursor.position())
             .ok_or_else(|| {
-                CodecError::Malformed("UFRxDoc embedded-reference range is invalid".into())
+                CodecError::Malformed("UFRxDoc embedded-reference range overflows".into())
             })?;
+        let record = source.child(record_start, record_end).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc embedded-reference range is invalid".into())
+        })?;
         references.push(InventorEmbeddedReference {
             value_0,
             filetime,
@@ -919,7 +939,9 @@ fn parse_extended_header(
             ));
         }
         cursor.u16("occurrence extended-header padding")?;
-        padding_words += 1;
+        padding_words = padding_words.checked_add(1).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc occurrence extended-header padding overflows".into())
+        })?;
     }
     let marker_offset = cursor.position();
     let marker = cursor.u16("occurrence extended-header marker")?;
@@ -1086,8 +1108,16 @@ fn parse_occurrence_record<'a>(
     let document = stands_for_a_document
         .then(|| parse_occurrence_document(ctx, cursor, reference_id))
         .transpose()?;
+    let record_start = source
+        .start()
+        .checked_add(start)
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range overflows".into()))?;
+    let record_end = source
+        .start()
+        .checked_add(cursor.position())
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range overflows".into()))?;
     let record = source
-        .child(source.start() + start, source.start() + cursor.position())
+        .child(record_start, record_end)
         .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
     Ok(UfrxOccurrence {
         reference_id,
@@ -1289,7 +1319,12 @@ fn parse_occurrence_item_value(cursor: &mut Cursor<'_>, tag: u8) -> Result<(), C
     match tag {
         0x05 | 0x1e => {
             let units = cursor.count("occurrence export item string", 65_536)?;
-            cursor.take(units * 2, "occurrence export item string")?;
+            let byte_len = units.checked_mul(2).ok_or_else(|| {
+                CodecError::Malformed(
+                    "UFRxDoc occurrence export item string length overflows".into(),
+                )
+            })?;
+            cursor.take(byte_len, "occurrence export item string")?;
         }
         0x07 => {
             cursor.u8("occurrence export item byte")?;
@@ -1379,7 +1414,12 @@ fn parse_model_states<'a>(
         cursor.skip(suffix_head::LEN, "model-state suffix")?;
         let occurrence_patterns = if stores_patterns {
             if cursor.peek_u32("occurrence pattern count")? != 0 {
-                pattern_tables.nonzero_counts += 1;
+                pattern_tables.nonzero_counts = pattern_tables
+                    .nonzero_counts
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        CodecError::Malformed("UFRxDoc occurrence pattern count overflows".into())
+                    })?;
             }
             match pattern_tables.form {
                 PatternTableForm::Counted => parse_occurrence_patterns(ctx, cursor)?,
@@ -1392,14 +1432,18 @@ fn parse_model_states<'a>(
             Vec::new()
         };
         cursor.skip(suffix_tail::LEN, "model-state suffix")?;
-        let suffix = source
-            .child(
-                source.start() + suffix_start,
-                source.start() + cursor.position(),
-            )
+        let child_start = source.start().checked_add(suffix_start).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc model-state suffix range overflows".into())
+        })?;
+        let child_end = source
+            .start()
+            .checked_add(cursor.position())
             .ok_or_else(|| {
-                CodecError::Malformed("UFRxDoc model-state suffix range is invalid".into())
+                CodecError::Malformed("UFRxDoc model-state suffix range overflows".into())
             })?;
+        let suffix = source.child(child_start, child_end).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc model-state suffix range is invalid".into())
+        })?;
         states.push(UfrxModelState {
             prefix,
             name,

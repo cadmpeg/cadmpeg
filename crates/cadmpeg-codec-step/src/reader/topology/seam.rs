@@ -6,6 +6,7 @@
 //! parameter space. The part of the loop between the two uses runs from one
 //! image to the other, so its displacement in parameter space states which
 //! image each use has.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -119,7 +120,7 @@ impl SeamReader<'_, '_, '_> {
         let between = displacement(one.end, other.end);
         let onward = self.turns(uses, [first, second], one.end, between)?;
         let back = self.turns(uses, [second, first], one.start, between)?;
-        Ok(match (onward, back.map(|turns| -turns)) {
+        Ok(match (onward, back.and_then(i8::checked_neg)) {
             (Some(onward), Some(back)) if onward != back => None,
             (Some(1), _) | (None, Some(1)) => Some(true),
             (Some(-1), _) | (None, Some(-1)) => Some(false),
@@ -138,7 +139,12 @@ impl SeamReader<'_, '_, '_> {
         let mut turns = 0.0;
         let mut position = from;
         loop {
-            let next = (position + 1) % uses.len();
+            let Some(next) = position
+                .checked_add(1)
+                .and_then(|n| n.checked_rem(uses.len()))
+            else {
+                return Ok(None);
+            };
             let (_, vertex) = uses[position].vertices();
             if uses[next].vertices().0 != vertex || !self.separates(vertex, joint, between)? {
                 return Ok(None);
