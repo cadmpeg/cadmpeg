@@ -68,16 +68,6 @@ pub enum DesignParameterSource {
     Owned(OwnedDesignParameter),
 }
 
-const DOCUMENT_PARAMETER_SOURCE_KINDS: [&str; 3] = [
-    "User Parameter",
-    "Paramètre utilisateur",
-    "Parâmetro do usuário",
-];
-
-pub fn is_document_source_kind(source_kind: &str) -> bool {
-    DOCUMENT_PARAMETER_SOURCE_KINDS.contains(&source_kind)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedDesignParameter {
     source_kind: NonBlankString,
@@ -105,7 +95,9 @@ impl DesignParameterSource {
             return Err("design parameter source_kind is empty".into());
         };
         match (
-            document.unwrap_or_else(|| is_document_source_kind(source_kind.as_str())),
+            // Only a document parameter stands without an owner, whatever the
+            // language of its source kind.
+            document.unwrap_or(owner_record_index.is_none()),
             owner_record_index,
         ) {
             (true, None) => Ok(Self::User {
