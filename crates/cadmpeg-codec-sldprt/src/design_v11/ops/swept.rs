@@ -87,6 +87,12 @@ impl Reader<'_> {
         self.context.read.walked_sweep(self.record)?.options?.thin
     }
 
+    pub(super) fn closed_profile(&self) -> bool {
+        self.profile_sketch()
+            .and_then(|sketch| self.context.stored.get(&sketch))
+            .is_some_and(|stored| !stored.loops.is_empty())
+    }
+
     fn wall(&mut self) -> Option<ThinWall> {
         let sweep = self.thin_sweep();
         let kind = sweep.or_else(|| self.context.read.thin_wall(self.record))?;
@@ -99,7 +105,6 @@ impl Reader<'_> {
         let name = ["Thickness", number]
             .into_iter()
             .find(|name| self.record.parameters.contains_key(*name))?;
-        let sketch = self.profile_sketch();
         let circle = self
             .context
             .read
@@ -108,10 +113,7 @@ impl Reader<'_> {
                 let options = sweep.options;
                 options.is_some_and(|options| options.diameter_m.is_some())
             });
-        let closed = circle
-            || sketch
-                .and_then(|sketch| self.context.stored.get(&sketch))
-                .is_some_and(|stored| !stored.loops.is_empty());
+        let closed = circle || self.closed_profile();
         let side = match (kind, closed) {
             (0, true) => WallSide::Outside,
             (1, true) => WallSide::Inside,
