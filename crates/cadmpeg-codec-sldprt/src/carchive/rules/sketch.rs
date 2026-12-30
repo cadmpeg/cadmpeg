@@ -6491,7 +6491,9 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
                 && w < 4096
                 && (r.pu16(relation)? == 0xffff
                     || r.tagged_class_at(relation).is_some()
-                    || r.class_tag_at(relation).is_some())
+                    || (l2 == 34
+                        && r.class_tag_at(relation)
+                            .is_some_and(|index| !r.known.contains_key(&index))))
             {
                 r.skip(l2);
                 return Ok(V::from(p));

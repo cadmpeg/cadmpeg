@@ -156,6 +156,24 @@ fn pntpntdist_records_a_layout_assumption_when_falling_back_to_34_bytes() {
 }
 
 #[test]
+fn pntpntdist_dimlast_does_not_skip_32_on_undeclared_high_bit_word() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 01 80 00*4 11*32 u16:1 0a 80 11*4");
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(12_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("fallback 34-byte tail");
+        assert_eq!(reader.p, 44);
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
+}
+
+#[test]
 fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
     use super::super::contourchooser;
 
