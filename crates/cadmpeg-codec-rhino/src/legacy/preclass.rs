@@ -88,6 +88,13 @@ fn joined(
     Ok(curve_carrier(join_nurbs_segments(&segments, offset)?))
 }
 
+fn old_positions(keep: &[bool]) -> impl Iterator<Item = usize> + '_ {
+    keep.iter()
+        .enumerate()
+        .filter(|(_, kept)| **kept)
+        .map(|(old_pos, _)| old_pos)
+}
+
 pub(super) fn brep(
     source: &V1NurbsBrep,
     chunk: &Chunk,
@@ -251,14 +258,10 @@ pub(super) fn brep(
         };
         let keep_and_move = |items: &mut Vec<i32>, keep: &[bool], places: &[i32]| {
             items.retain(|index| kept_at(keep, *index));
-            items.iter_mut().for_each(|index| moved(places, index));
+            for index in items.iter_mut() {
+                moved(places, index);
+            }
         };
-        fn old_positions(keep: &[bool]) -> impl Iterator<Item = usize> + '_ {
-            keep.iter()
-                .enumerate()
-                .filter(|(_, kept)| **kept)
-                .map(|(old_pos, _)| old_pos)
-        }
         let update_stated = |stated: &mut i32, old_pos: usize, new_pos: i32| {
             if i32::try_from(old_pos).ok() == Some(*stated) {
                 *stated = new_pos;

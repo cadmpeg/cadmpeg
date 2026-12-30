@@ -2097,6 +2097,7 @@ fn read_rendering_channel_with_offset(
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn read_rendering_channel(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
