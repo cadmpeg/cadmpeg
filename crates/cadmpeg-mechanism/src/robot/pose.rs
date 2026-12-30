@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A place in metres.
 
+use cadmpeg_ir::math::array;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::queries::joint_sides::ROTATION_TOLERANCE;
 use cadmpeg_ir::transform::Transform;
@@ -34,6 +35,48 @@ impl Pose {
             position,
             rotation: turn.map_or(Self::default().rotation, |(turn, _)| turn.quaternion()),
         }
+    }
+
+    /// The place of `inner`, which is in this place.
+    #[must_use]
+    pub fn then(&self, inner: &Self) -> Self {
+        let [real, turn @ ..] = self.rotation;
+        let [inner_real, inner_turn @ ..] = inner.rotation;
+        let [x, y, z] = array::add(
+            array::add(
+                array::scale(inner_turn, real),
+                array::scale(turn, inner_real),
+            ),
+            array::cross(turn, inner_turn),
+        );
+        Self {
+            position: array::add(self.position, self.turned(inner.position)),
+            rotation: [real * inner_real - array::dot(turn, inner_turn), x, y, z],
+        }
+    }
+
+    /// The place of the outside in this place.
+    #[must_use]
+    pub fn inverse(&self) -> Self {
+        let [w, x, y, z] = self.rotation;
+        let back = Self {
+            rotation: [w, -x, -y, -z],
+            ..Self::default()
+        };
+        Self {
+            position: back.turned(self.position).map(|value| 0.0 - value),
+            ..back
+        }
+    }
+
+    /// `direction` as the rotation turns it.
+    fn turned(&self, direction: [f64; 3]) -> [f64; 3] {
+        let [real, turn @ ..] = self.rotation;
+        let across = array::scale(array::cross(turn, direction), 2.0);
+        array::add(
+            array::add(direction, array::scale(across, real)),
+            array::cross(turn, across),
+        )
     }
 
     /// The angles about the fixed axes x, y, and z that turn as `rotation`
