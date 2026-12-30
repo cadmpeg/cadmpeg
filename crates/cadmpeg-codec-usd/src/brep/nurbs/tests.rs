@@ -151,3 +151,16 @@ fn the_nearest_parameter_is_no_farther_than_the_nearest_sample() {
     let point = curve.point_at(nearest).expect("point");
     assert!(super::squared_distance(point, [0.0, 0.0]) <= least);
 }
+
+#[test]
+fn point_at_returns_none_for_short_knots_without_panicking() {
+    let knots = [0.0, 0.0, 0.0, 0.5, 1.0];
+    let points = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ];
+    let weights = [1.0; 4];
+    assert!(super::point_at(3, &knots, &points, &weights, 0.5).is_none());
+}
