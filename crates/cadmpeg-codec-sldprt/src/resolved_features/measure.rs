@@ -10,9 +10,8 @@ use cadmpeg_ir::math::{Point2, Vector3};
 
 use super::transforms::sketch_entity_locus_points;
 use super::SKETCH_POINT_TOLERANCE;
-use crate::design_read::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchGeometryDefinition,
-};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 
 pub(super) fn position(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<Point2> {
     sketch_entity_locus_points(entity)

@@ -276,7 +276,7 @@ fn hop_count_at(r: &Reader<'_>, at: usize) -> bool {
     };
     r.pu16(at).is_ok_and(|n| n != 0 && !tagword(n))
         && r.tagged_class_at(at2)
-            .is_some_and(crate::word::is_id_rep_class)
+            .is_some_and(|c| crate::word::is_id_rep_class(c))
         && id_rep_body_at(r, r.tag_end(at2))
 }
 

@@ -7161,7 +7161,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
                 && q.checked_add(2).is_some_and(|q2| {
                     reader
                         .tagged_class_at(q2)
-                        .is_some_and(crate::word::is_id_rep_class)
+                        .is_some_and(|c| crate::word::is_id_rep_class(c))
                         && id_rep_body_at(reader, reader.tag_end(q2))
                         || declared_id_rep_body_at(reader, q2)
                 })

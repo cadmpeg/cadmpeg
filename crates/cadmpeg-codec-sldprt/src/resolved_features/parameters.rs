@@ -444,7 +444,7 @@ pub(super) fn thin_revolve_scalar_unit(
     }
 }
 
-pub(super) fn value_only_scalar_offset(
+pub(crate) fn value_only_scalar_offset(
     payload: &[u8],
     name: &FeatureInputName,
     padded: bool,

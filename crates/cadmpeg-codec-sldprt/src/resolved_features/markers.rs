@@ -73,7 +73,7 @@ pub(crate) fn spatial_sketches(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     cache: Option<&super::lane_cache::LaneScanCache<'_>>,
-    losses: &mut Vec<cadmpeg_core::LossNote>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> (Vec<SpatialSketch>, Vec<SpatialSketchEntity>) {
     let records = crate::records::HistoryFeatures::new(histories);
     let lane_objects = lanes
@@ -3112,7 +3112,7 @@ fn indexed_profile_vertex(payload: &[u8], offset: usize) -> bool {
 }
 
 fn tagged_point_body(payload: &[u8], offset: usize, shifted: bool) -> bool {
-    let (tag, pair) = if shifted {
+    let (tag, pair): (usize, usize) = if shifted {
         if slice_at(payload, offset, 56, 64) != Some(&[0; 8]) {
             return false;
         }

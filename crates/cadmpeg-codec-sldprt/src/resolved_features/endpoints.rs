@@ -945,7 +945,9 @@ fn legacy_compact_direct_endpoint_markers<'a>(
     {
         return Vec::new();
     }
-    let indices = distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0)?;
+    let Some(indices) = distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0) else {
+        return Vec::new();
+    };
     super::typed_relations::resolve_object_index_endpoints(curve, markers, indices, false)
         .map_or_else(Vec::new, |pair| pair.to_vec())
 }
