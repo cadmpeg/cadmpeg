@@ -898,6 +898,7 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 ### 3.2 Surface prototypes
 
 `srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. The close ends the prototype, not the surface row: the envelope, the row tail and the positional rows after it belong to the enclosing `srf_array`, also when `local_sys` is the last field of the prototype. The last `f9` field ends at the first close whose reference is nonzero, also when the field holds a scalar that has no reading. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
+A twelve-slot named prototype `local_sys` (`f9 04 03`) or a six-slot named prototype `end_tangts` (`f9 02 03`) may also encode all of its slots using the §9.1 `frame_scalar` grouped lattice (`19..4a`, `4b..df`, `a4`, `0f`/`10`/`18`, and `e4..e6` repeat runs); for `local_sys` the upper 3×3 matrix must be strictly right-handed orthonormal. Decoding the exact declared slot count bounds the field past any `e3` mantissa byte, and for `local_sys` a structural `f1 f7 <nonzero_ref>` or `f2 f7 <nonzero_ref>` close terminated by `e3`, `e1`, or end-of-slice (or a bare trailing `e1`) ends the field.
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
@@ -2112,8 +2113,20 @@ surface envelope and its `e3` close:
    optional `f7` entity reference and `e3`.
 2. **Positional `ruled_srf` replay:** A twelve-slot `local_sys` transform
    followed by a finite scalar `height` (with optional `e3` separator) and two
-   `arc_z` curve records (`curve_1` and `curve_2`), with optional `e3`
-   separators after the first curve and at the record boundary.
+   curve records (`curve_1` and `curve_2`), with optional `e3` separators after
+   the first curve and at the record boundary. Each rail is an `arc_z` or a
+   `line`, and at least one rail is an `arc_z`.
+
+The first labelled `ruled_srf` row stores the same fields in the same order:
+`srf_prim_ptr(ruled_srf)` followed by `e3`, `local_sys` with array prefix
+`f9 04 03`, `height`, `curve_1(<family>)`, and `curve_2(<family>)`. Each curve
+label names `line` or `arc_z` and precedes `e3`, optionally prefixed by `f1`.
+The fields within each rail keep their names in the labelled row.
+
+Each `line` record stores compact or referenced `id`, `gen_info`, signed
+`flip`, and distinct finite `end1` and `end2` points. In a positional replay,
+`gen_info` (`e2`) directly follows `id`. Positive `flip` starts at `end1`;
+negative `flip` (`f6`) starts at `end2`. Both points use `local_sys`.
 
 Each `arc_z` record stores compact or referenced `id`, compact `type = 15` (`0f`),
 `gen_info` (`e2` with optional `f7` entity reference and subindex), signed `flip`
@@ -2124,8 +2137,34 @@ scalars), with optional `f8 03` vector prefixes. In local curve space, both
 endpoints lie on the circle of the stored radius about `center`, perpendicular
 to `z_vec`, and rotate from `end1` to `end2` around `+z_vec` by angle `t1 - t0`.
 When `flip` is negative (`f6`), curve traversal starts at `end2` around
-`-z_vec`. Placing both rails into `local_sys` defines a ruled surface between
-the two circular rails.
+`-z_vec`. A bound can store `00 <constant> <byte>`, which replaces the last
+IEEE byte of the named constant. Placing both rails into `local_sys` defines
+the model-space ruled surface.
+
+When a nonzero `t0`, opposite endpoints, and upper-bound token `11` contradict
+the absolute upper bound, the reader assumes `t1 = t0 + pi` if that sweep
+agrees with the endpoints. It reports
+`creo/geometry.ruled-arc-end-bound-assumed` for each such rail. A bound read
+directly from its stored scalar does not charge this assumption.
+
+The native ruled chart uses `u` from zero to one along each rail in traversal
+order and `v` from zero on `curve_1` to one on `curve_2`. On an arc, `u` is
+the fraction of the angle from `t0` to `t1`; on a line it is the fraction of
+the segment length. Equal `u` points on the rails join by straight rulings.
+The neutral ruled carrier keeps each arc's stored interval. A line rail is a
+degree-one curve over the interval of its arc rail. A native chart path maps
+to the neutral chart through `u_neutral = t0 + u_native * (t1 - t0)`. Two arc
+rails require equal stored intervals for this boundary mapping.
+
+A constant-`u` chart path states a straight ruling. A constant-`v` path at
+`v = 0` or `v = 1` states the corresponding rail. Its chart coordinates must
+stay within `[0, 1]`, proceed without retracing, and place both solved edge
+vertices in one unambiguous traversal order. Coordinates within `1e-9` of a
+chart bound snap to that bound. An edge with a contradictory path and vertices
+states no ruled boundary. An endpoint row and a sampled row for the same
+curve and face must state the same oriented curve, interval, and chart ends.
+These boundaries transfer as lines or circles with chart pcurves. They use
+the common face admission and material-shell closure rules.
 
 A repeated `tab_cyl` cubic-curve replay has this structure:
 
@@ -2648,7 +2687,7 @@ fields. Both extents in `f9 <dimensions_ci> <count_ci>` use compact integers.
 The field declares exactly
 `dimensions * count` scalar slots and retains unresolved slots in position.
 `u_params` and `v_params` can instead use `f8 <count>` followed by exactly
-`count` scalar slots; unresolved slots retain their declared positions.
+`count` scalar slots; unresolved slots retain their declared positions. A trailing `f1 f7 <nonzero_ref>` prototype block close ends the field before its scalar slots are read. In `u_params` and `v_params`, `18` immediately before a positive DICT opener (`5b..a3`) encodes literal `0.0`, and `00 <constant_tag> <low_byte>` encodes that base constant (including `12` = π/2) with its final IEEE-754 byte replaced by `<low_byte>`.
 
 In the spline point and derivative fields, `dimensions` is the number of
 three-coordinate vectors and `count` is three. Vectors are serialized

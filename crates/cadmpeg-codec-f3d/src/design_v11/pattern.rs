@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
-use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -22,6 +22,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
 use super::pattern_layouts::{apply_suppressed, check_suppressed_in_run, PatternOptions};
+use super::read::AxisHolder;
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
@@ -395,43 +396,49 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
     ))
 }
 
-fn origin_axis(
+/// The pick of the axis or sketch curve that the selection of `record` names,
+/// unless the pattern's own component holds the entity and its line does not lie
+/// along `direction`.
+fn named_direction(
     record: &DesignRectangularPatternDirection,
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
-) -> Option<PrincipalEntity> {
-    if record.selection_kind != 8 {
-        return None;
-    }
-    let axis = source
-        .read
-        .origin_axis(source.scope, record.selection_identity?.value)?;
-    let (entity, name, unit) = [
-        (PrincipalEntity::XAxis, "X", Vector3::new(1.0, 0.0, 0.0)),
-        (PrincipalEntity::YAxis, "Y", Vector3::new(0.0, 1.0, 0.0)),
-        (PrincipalEntity::ZAxis, "Z", Vector3::new(0.0, 0.0, 1.0)),
-    ]
-    .get(axis)
-    .copied()?;
-    let along = direction.is_some_and(|direction| {
-        crate::design::face_resolve::parallel_vectors(
-            direction.into(),
-            unit,
-            EPS_DIRECTION_AGREEMENT,
-        )
-        .is_some()
-    });
-    if !along {
+) -> Option<Picked> {
+    let named = source.read.direction_entity(
+        source.scope,
+        &record.selection_entity?,
+        source.component,
+        source.feature,
+    )?;
+    let along = |line: &AxisValue| {
+        direction.is_some_and(|direction| {
+            crate::design::face_resolve::parallel_vectors(
+                direction.into(),
+                line.direction.into(),
+                EPS_DIRECTION_AGREEMENT,
+            )
+            .is_some()
+        })
+    };
+    let elsewhere = matches!(named.holder, AxisHolder::Other { .. });
+    let stands = named.line.is_none() || named.present_line().is_some_and(along);
+    if named.straight == Some(false) || !(stands || elsewhere) {
         source.assume(
             F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
             format_args!(
-                "the selection of direction record {} names the origin {name} axis, which does not lie along the direction; the direction pick stays native",
+                "the selection of direction record {} names an axis or a sketch line that does not lie along the direction; the direction pick stays native",
                 record.record_index
             ),
         );
         return None;
     }
-    Some(entity)
+    if !stands {
+        source.assume(
+            F3dLossCode::FeaturePatternAxisComponentAssumed,
+            "the component that holds the entity of the direction is assumed to have stood along the direction when the pattern was made (DR-95)",
+        );
+    }
+    Some(named.pick(record.selection_record_index))
 }
 
 fn run(
@@ -456,21 +463,16 @@ fn run(
     let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {
         Some(record) => {
-            let mut pick = source
+            let pick = source
                 .read
                 .pick(source.scope, record.selection_record_index);
             let native = pick.target == PickTarget::Native { within: None }
                 && pick.witness.is_none()
                 && pick.resolved.is_none();
-            if let Some(entity) = native
-                .then(|| origin_axis(record, direction, source))
-                .flatten()
-            {
-                pick.target = PickTarget::Principal {
-                    entity,
-                    container: None,
-                };
-            }
+            let named = native
+                .then(|| named_direction(record, direction, source))
+                .flatten();
+            let pick = named.unwrap_or(pick);
             Some(source.selection(vec![pick], "a direction"))
         }
         None if stored.active_directions()[axis] && direction.is_none() => {
