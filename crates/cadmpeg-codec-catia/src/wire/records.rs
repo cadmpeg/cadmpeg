@@ -6,6 +6,7 @@
 //! the `05 08 01` vertex-coordinate scanner (`scan_vertex_records`), and the
 //! degree-5 UV jet decoder (`parse_consolidated_pcurve`). Nothing here depends
 //! on a `families` module; the family decoders consume it downward.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -153,8 +154,11 @@ fn parse_consolidated_pcurve(
     let mut sites = Vec::new();
 
     for index in 0..count {
-        let offset = index * 8;
-        let values = lanes.map(|lane| f64_le(data, lane + offset));
+        let offset = index.checked_mul(8)?;
+        let mut values = [None; 7];
+        for (slot, lane) in values.iter_mut().zip(lanes) {
+            *slot = f64_le(data, lane.checked_add(offset)?);
+        }
         let [Some(knot), Some(u), Some(v), Some(du), Some(dv), Some(ddu), Some(ddv)] = values
         else {
             return None;
@@ -207,21 +211,24 @@ fn pcurve_layout(
     let mut wide_extrapolation = None;
     let extrapolation_sites = match *data.get(at)? {
         0x0c => {
-            at += 1;
+            at = at.checked_add(1)?;
             0
         }
         0x08 => {
-            let encoded = *data.get(at + 1)?;
+            let encoded = *data.get(at.checked_add(1)?)?;
             match encoded {
                 0x06 if owned => {
-                    let count = data.get(at + 2).copied().filter(|&count| count >= 0x40)?;
+                    let count = data
+                        .get(at.checked_add(2)?)
+                        .copied()
+                        .filter(|&count| count >= 0x40)?;
                     wide_extrapolation = Some(count);
-                    at += 3;
+                    at = at.checked_add(3)?;
                     u32::from(count)
                 }
                 code if matches!(code % 4, 1 | 3) => {
-                    at += 2;
-                    u32::from((code - 1) / 4)
+                    at = at.checked_add(2)?;
+                    u32::from(code.checked_sub(1)? / 4)
                 }
                 _ => return None,
             }
@@ -233,7 +240,7 @@ fn pcurve_layout(
         return None;
     }
     let knot_at = at;
-    at += knot_bytes;
+    at = at.checked_add(knot_bytes)?;
     if owned && wide_extrapolation.is_none() && data.get(at) == Some(&wide_channel::MARKER_VALUE) {
         if usize::from(View::u16_le_at(
             data.get(at..end)?,
@@ -264,24 +271,26 @@ fn pcurve_layout(
         return None;
     }
     let u_at = at;
-    at += knot_bytes;
+    at = at.checked_add(knot_bytes)?;
     let v_at = at;
-    at += knot_bytes;
+    at = at.checked_add(knot_bytes)?;
     let du_at = at;
-    at += knot_bytes;
+    at = at.checked_add(knot_bytes)?;
     let dv_at = at;
-    at += knot_bytes;
+    at = at.checked_add(knot_bytes)?;
     if data.get(at) != Some(&0x05) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let ddu_at = at;
-    at += knot_bytes;
+    at = at.checked_add(knot_bytes)?;
     let ddv_at = at;
-    at += knot_bytes;
-    let range =
-        IncreasingParameterInterval::new([f64_le(data, at)?.get(), f64_le(data, at + 8)?.get()])?;
-    at += 16;
+    at = at.checked_add(knot_bytes)?;
+    let range = IncreasingParameterInterval::new([
+        f64_le(data, at)?.get(),
+        f64_le(data, at.checked_add(8)?)?.get(),
+    ])?;
+    at = at.checked_add(16)?;
     let lanes = [knot_at, u_at, v_at, du_at, dv_at, ddu_at, ddv_at];
     match data.get(at..end)? {
         [0x07] | [0x07, 0x00] => {}
@@ -313,7 +322,7 @@ fn uncompressed_pcurve_layout(
     }
     let extrapolation_sites = match *data.get(at)? {
         0x04 => {
-            at += 1;
+            at = at.checked_add(1)?;
             0
         }
         0x00 => {
@@ -505,9 +514,11 @@ impl WidthCodedToken {
         let raw = self.value.to_le_bytes();
         let bytes = raw.get(..usize::from(u8::from(self.width)))?;
         if bytes.len() == 4 && bytes[0] == 0x0e {
-            return Some(-(i64::from(u32_le_24(bytes, 1)?) + 1));
+            return i64::from(u32_le_24(bytes, 1)?)
+                .checked_add(1)?
+                .checked_neg();
         }
-        let mut at = 0;
+        let mut at = 0_usize;
         let reference = allocation_reference(bytes, &mut at)?;
         if at != bytes.len() {
             return None;
@@ -518,7 +529,9 @@ impl WidthCodedToken {
             AllocationReferenceEncoding::OwnedChild
             | AllocationReferenceEncoding::TaggedU8
             | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => Some(-(i64::from(reference.value) + 1)),
+            | AllocationReferenceEncoding::TaggedU24 => {
+                i64::from(reference.value).checked_add(1)?.checked_neg()
+            }
             AllocationReferenceEncoding::Selector2 => None,
         }
     }
@@ -547,6 +560,29 @@ struct RawFrameWire<Offset> {
     payload: NativeBytes<Vec<u8>>,
 }
 
+fn token_len_of(width: ConsolidatedFrameWidth, flag: ConsolidatedFrameFlag) -> usize {
+    const W1_S: usize = 1 + FRAME_SUFFIX_LEN;
+    const W2_S: usize = 2 + FRAME_SUFFIX_LEN;
+    const W3_S: usize = 3 + FRAME_SUFFIX_LEN;
+    const W4_S: usize = 4 + FRAME_SUFFIX_LEN;
+    let base = u8::from(width);
+    match flag {
+        ConsolidatedFrameFlag::Flag03
+        | ConsolidatedFrameFlag::Flag13
+        | ConsolidatedFrameFlag::Flag83
+        | ConsolidatedFrameFlag::Flag93 => usize::from(base),
+        ConsolidatedFrameFlag::Flag0B
+        | ConsolidatedFrameFlag::Flag1B
+        | ConsolidatedFrameFlag::Flag8B => match base {
+            1 => W1_S,
+            2 => W2_S,
+            3 => W3_S,
+            4 => W4_S,
+            _ => usize::from(base),
+        },
+    }
+}
+
 impl<Offset> ConsolidatedRawFrame<Offset> {
     pub(crate) fn new(
         pos: Offset,
@@ -569,7 +605,7 @@ impl<Offset> ConsolidatedRawFrame<Offset> {
         self.token.value()
     }
     pub(crate) fn token_len(&self) -> usize {
-        usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
+        token_len_of(self.token.width(), self.flag)
     }
     pub(crate) fn byte_len(&self) -> Option<u64> {
         4u64.checked_add(u64_from_index(self.token_len()))?
@@ -678,7 +714,7 @@ impl ConsolidatedRecord {
         self.token
     }
     pub(crate) fn token_len(&self) -> usize {
-        usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
+        token_len_of(self.token.width(), self.flag)
     }
     pub(crate) fn source_index(&self) -> usize {
         self.source_index
@@ -896,7 +932,9 @@ impl LogicalExtents {
     pub(crate) fn physical(&self, logical: usize) -> Option<usize> {
         let index = self.extent_at(logical);
         let range = self.ranges.get(index)?;
-        let offset = range.start.checked_add(logical - self.starts[index])?;
+        let offset = range
+            .start
+            .checked_add(logical.checked_sub(*self.starts.get(index)?)?)?;
         (offset < range.end).then_some(offset)
     }
 
@@ -906,7 +944,9 @@ impl LogicalExtents {
             .iter()
             .enumerate()
             .find(|(_, range)| range.contains(&physical))?;
-        self.starts[index].checked_add(physical - range.start)
+        self.starts
+            .get(index)?
+            .checked_add(physical.checked_sub(range.start)?)
     }
 
     pub(crate) fn read_all<'a>(&self, data: &'a [u8]) -> Option<Cow<'a, [u8]>> {
@@ -973,14 +1013,17 @@ pub(crate) fn image_ranges(
         .map_while(move |extent| {
             let before = next;
             next = before.checked_add(extent.len())?;
-            (before < range.end).then(|| {
-                let held = range.start.max(before)..range.end.min(next);
-                if held.is_empty() {
-                    held
-                } else {
-                    extent.start + (held.start - before)..extent.start + (held.end - before)
-                }
-            })
+            if before >= range.end {
+                return None;
+            }
+            let held = range.start.max(before)..range.end.min(next);
+            if held.is_empty() {
+                Some(held)
+            } else {
+                let start = extent.start.checked_add(held.start.checked_sub(before)?)?;
+                let end = extent.start.checked_add(held.end.checked_sub(before)?)?;
+                Some(start..end)
+            }
         })
         .filter(|piece| !piece.is_empty())
 }
@@ -1158,17 +1201,43 @@ fn scan_source_records(
     records: &mut Vec<ConsolidatedRecord>,
 ) {
     let mut run_end = None;
-    let mut extent = 0usize;
-    let mut position = 0usize;
+    let mut extent = 0_usize;
+    let mut position = 0_usize;
     while position < source.extents.len() {
-        while source.extents.starts[extent] + source.extents.ranges[extent].len() <= position {
-            extent += 1;
+        while source
+            .extents
+            .starts
+            .get(extent)
+            .zip(source.extents.ranges.get(extent))
+            .and_then(|(start, range)| start.checked_add(range.len()))
+            .is_some_and(|end| end <= position)
+        {
+            let Some(next_extent) = extent.checked_add(1_usize) else {
+                return;
+            };
+            extent = next_extent;
         }
-        let physical =
-            source.extents.ranges[extent].start + (position - source.extents.starts[extent]);
+        let (Some(range), Some(&start)) = (
+            source.extents.ranges.get(extent),
+            source.extents.starts.get(extent),
+        ) else {
+            return;
+        };
+        let Some(physical) = position
+            .checked_sub(start)
+            .and_then(|offset| range.start.checked_add(offset))
+        else {
+            return;
+        };
+        let Some(&lead) = source.data.get(physical) else {
+            return;
+        };
         let continuing_run = run_end == Some(position);
-        if !consolidated_frame_lead(source.data[physical], continuing_run) {
-            position += 1;
+        let Some(next_position) = position.checked_add(1_usize) else {
+            return;
+        };
+        if !consolidated_frame_lead(lead, continuing_run) {
+            position = next_position;
             continue;
         }
         let Some(record) = source
@@ -1180,7 +1249,7 @@ fn scan_source_records(
             })
             .filter(|record| continuing_run || record.range().is_some())
         else {
-            position += 1;
+            position = next_position;
             continue;
         };
         position = record.source_range.end;
@@ -1225,7 +1294,7 @@ impl<'a> LogicalSource<'a> {
         let start = position.checked_sub(extent_start)?;
         let end = start
             .checked_add(length)?
-            .min(self.extents.len() - extent_start);
+            .min(self.extents.len().checked_sub(extent_start)?);
         let extents = self.extents.ranges.get(extent..)?.iter().cloned();
         stream_bytes(self.data, extents, start..end)
     }
@@ -1246,12 +1315,19 @@ impl<'a> LogicalSource<'a> {
         if source_end > self.extents.len() {
             return None;
         }
-        let range = &self.extents.ranges[extent];
-        let physical = range.start + (position - self.extents.starts[extent]);
-        let placement = if source_end <= self.extents.starts[extent] + range.len() {
+        let range = self.extents.ranges.get(extent)?;
+        let extent_start = *self.extents.starts.get(extent)?;
+        let physical = range
+            .start
+            .checked_add(position.checked_sub(extent_start)?)?;
+        let extent_end = extent_start.checked_add(range.len())?;
+        let placement = if source_end <= extent_end {
+            let span_len = source_end.checked_sub(position)?;
+            let frame_end = physical.checked_add(span_len)?;
+            let payload_start = physical.checked_add(header.payload_at)?;
             ConsolidatedPlacement::Contiguous {
-                range: physical..physical + (source_end - position),
-                payload: physical + header.payload_at..physical + (source_end - position),
+                range: physical..frame_end,
+                payload: payload_start..frame_end,
             }
         } else {
             ConsolidatedPlacement::Spanning {
@@ -1286,7 +1362,9 @@ fn stated_journal(
     }
     let head = source.window(0, 0, JOURNAL_PREFACE_WINDOW)?;
     let mut view = View::over_retained(&head);
-    if view.u8()? != 1 || usize::try_from(view.u32_le()?).ok()? != source.extents.len() - 5 {
+    if view.u8()? != 1
+        || usize::try_from(view.u32_le()?).ok()? != source.extents.len().checked_sub(5)?
+    {
         return None;
     }
     for _ in 0..2 {
@@ -1299,16 +1377,16 @@ fn stated_journal(
             return None;
         }
     }
-    let strings_end = head.len() - view.remaining();
-    memchr::memmem::find_iter(&head[strings_end..], &journal_preface::LEAD_VALUE).find_map(
+    let strings_end = head.len().checked_sub(view.remaining())?;
+    memchr::memmem::find_iter(head.get(strings_end..)?, &journal_preface::LEAD_VALUE).find_map(
         |found| {
-            let at = strings_end + found;
+            let at = strings_end.checked_add(found)?;
             let length = usize::try_from(View::u32_le_at(
                 &head,
-                at + journal_preface::JOURNAL_LENGTH,
+                at.checked_add(journal_preface::JOURNAL_LENGTH)?,
             )?)
             .ok()?;
-            let start = at + journal_preface::LEN;
+            let start = at.checked_add(journal_preface::LEN)?;
             let end = start.checked_add(length)?;
             if length == 0 || end > source.extents.len() {
                 return None;
@@ -1382,18 +1460,19 @@ impl FrameHeader {
             return None;
         }
         let token = bytes
-            .get(token_at..token_at + token_len)?
+            .get(token_at..token_at.checked_add(token_len)?)?
             .iter()
             .enumerate()
-            .fold(0u32, |value, (shift, byte)| {
-                value | (u32::from(*byte) << (8 * shift))
-            });
+            .try_fold(0_u32, |value, (shift, byte)| {
+                let bits = u32::try_from(shift).ok()?.checked_mul(8_u32)?;
+                Some(value | u32::from(*byte).checked_shl(bits)?)
+            })?;
         Some(Self {
             family,
             token: WidthCodedToken::new(width, token).ok()?,
             flag,
             class: *bytes.get(a_frame::CLASS)?,
-            payload_at: token_at + usize::from(raw_width),
+            payload_at: token_at.checked_add(usize::from(raw_width))?,
             payload_len,
         })
     }
@@ -1502,10 +1581,10 @@ pub(crate) fn scan_vertex_record_ranges(bytes: &[u8]) -> impl Iterator<Item = Ra
 /// Every `05 08 01` row whose three coordinates are finite, with its byte
 /// range and admitted point.
 fn scan_vertex_rows(bytes: &[u8]) -> impl Iterator<Item = (Range<usize>, FinitePoint3)> + '_ {
-    let mut p = 0usize;
+    let mut p = 0_usize;
     std::iter::from_fn(move || loop {
-        p += memchr::memmem::find(bytes.get(p..)?, &VERTEX_ROW)?;
-        let row = p..p + VERTEX_ROW_BYTES;
+        p = p.checked_add(memchr::memmem::find(bytes.get(p..)?, &VERTEX_ROW)?)?;
+        let row = p..p.checked_add(VERTEX_ROW_BYTES)?;
         let point = vertex_row_point(bytes.get(row.clone())?);
         p = row.end;
         if let Some(point) = point {
@@ -1543,7 +1622,10 @@ pub(crate) fn vertex_table_charged(
     let Some(count) = super::bytes::parse_count(bytes, &mut start) else {
         return VertexTableRead::Rejected;
     };
-    if !budget.charge_by((start - position).max(1)) {
+    let Some(consumed) = start.checked_sub(position) else {
+        return VertexTableRead::Rejected;
+    };
+    if !budget.charge_by(consumed.max(1)) {
         return VertexTableRead::Exhausted;
     }
     let Some(len) = count.checked_mul(VERTEX_ROW_BYTES) else {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved section point coordinates from variables, dimensions, and equations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 use cadmpeg_core::decode::DecodeContext;
@@ -179,7 +180,10 @@ fn append_unique_auxiliary_coordinate_constraints(
             continue;
         }
         appended = true;
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            break;
+        };
+        index = next;
     }
     appended
 }

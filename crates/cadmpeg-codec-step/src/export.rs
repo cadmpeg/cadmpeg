@@ -97,6 +97,7 @@ impl<'a> StyleCacheKey<'a> {
 
 pub(crate) mod charges;
 mod closed_surfaces;
+pub(crate) mod configuration_control;
 pub(crate) mod design_recipe;
 mod drawing;
 mod edge_split;
@@ -182,6 +183,7 @@ pub(crate) fn write_step_outcome_with_workers(
             locally_refined: &[],
             manufacturing_histories: &[],
             design_recipes: &[],
+            configuration_control: &[],
         },
         context,
         WriteRun::new(workers),
@@ -211,6 +213,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             locally_refined: &[],
             manufacturing_histories: &[],
             design_recipes: &[],
+            configuration_control: &[],
         },
         context,
         WriteRun {
@@ -255,6 +258,7 @@ struct OverlayInput<'a> {
     locally_refined: &'a [crate::locally_refined::StepLocallyRefinedSplineRecord],
     manufacturing_histories: &'a [crate::manufacturing::StepManufacturingOperationHistory],
     design_recipes: &'a [crate::design_recipe::StepDesignRecipeRecord],
+    configuration_control: &'a [crate::configuration_control::StepConfigurationControlRecord],
 }
 
 #[cfg(test)]
@@ -279,6 +283,7 @@ pub(crate) fn write_step_outcome(
             locally_refined: &[],
             manufacturing_histories: &[],
             design_recipes: &[],
+            configuration_control: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -303,6 +308,8 @@ pub(crate) struct StepNativeExportData<'a> {
     pub(crate) manufacturing_histories:
         &'a [crate::manufacturing::StepManufacturingOperationHistory],
     pub(crate) design_recipes: &'a [crate::design_recipe::StepDesignRecipeRecord],
+    pub(crate) configuration_control:
+        &'a [crate::configuration_control::StepConfigurationControlRecord],
 }
 
 pub(crate) fn write_step_outcome_overlay_with_native(
@@ -336,6 +343,7 @@ pub(crate) fn write_step_outcome_overlay_sink(
             locally_refined: &[],
             manufacturing_histories: &[],
             design_recipes: &[],
+            configuration_control: &[],
         },
         context,
     )
@@ -369,6 +377,7 @@ pub(crate) fn write_step_outcome_overlay_sink_with_native(
             locally_refined: native.locally_refined,
             manufacturing_histories: native.manufacturing_histories,
             design_recipes: native.design_recipes,
+            configuration_control: native.configuration_control,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -412,6 +421,7 @@ pub(crate) fn write_step_member_with_refs(
             locally_refined: &[],
             manufacturing_histories: &[],
             design_recipes: &[],
+            configuration_control: &[],
         },
         context,
         WriteRun {
@@ -517,6 +527,7 @@ fn write_step_outcome_core(
     }
     b.manufacturing_histories = overlay.manufacturing_histories;
     b.design_recipes = overlay.design_recipes;
+    b.configuration_control = overlay.configuration_control;
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -996,6 +1007,7 @@ pub(crate) struct Builder<'a> {
     locally_refined_volumes: Vec<&'a crate::locally_refined::StepLocallyRefinedSplineRecord>,
     manufacturing_histories: &'a [crate::manufacturing::StepManufacturingOperationHistory],
     design_recipes: &'a [crate::design_recipe::StepDesignRecipeRecord],
+    configuration_control: &'a [crate::configuration_control::StepConfigurationControlRecord],
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1637,6 +1649,7 @@ impl<'a> Builder<'a> {
             locally_refined_volumes: Vec::new(),
             manufacturing_histories: &[],
             design_recipes: &[],
+            configuration_control: &[],
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -1941,6 +1954,12 @@ impl<'a> Builder<'a> {
             let schema = self.schema;
             self.emitter.write_for(None);
             design_recipe::emit_recipes(&mut self.emitter, recipes, schema, None);
+        }
+        if !self.configuration_control.is_empty() {
+            let records = self.configuration_control;
+            let schema = self.schema;
+            self.emitter.write_for(None);
+            configuration_control::emit_records(&mut self.emitter, records, schema);
         }
     }
 

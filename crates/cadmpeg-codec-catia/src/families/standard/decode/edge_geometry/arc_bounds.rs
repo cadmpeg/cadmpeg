@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branch admission from face-local spatial bounds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::edge_range::conic_angle_within;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -47,7 +49,7 @@ pub(in crate::families::standard::decode) fn bounded_circle_branch(
         let circle = SolvedCurveGeometry::Circle(circle);
         let angle = |point| conic_angle_within(&circle, point, ANALYTIC_CURVE_ENDPOINT_TOLERANCE);
         let start = angle(endpoints[0])?;
-        let sweep = (angle(endpoints[1])? - start).rem_euclid(std::f64::consts::TAU);
+        let sweep = f64::rem_euclid(angle(endpoints[1])? - start, std::f64::consts::TAU);
         if sweep <= 0.0 {
             continue;
         }
@@ -119,7 +121,7 @@ pub(in crate::families::standard::decode) fn branch_bounds_gap(
         let mut upper = ends[0].max(ends[1]);
         let phase = sine[i].atan2(cosine[i]);
         for extremum in [phase, phase + std::f64::consts::PI] {
-            if (extremum - range[0]).rem_euclid(std::f64::consts::TAU) <= range[1] - range[0] {
+            if f64::rem_euclid(extremum - range[0], std::f64::consts::TAU) <= range[1] - range[0] {
                 let value = point(extremum);
                 lower = lower.min(value);
                 upper = upper.max(value);
@@ -163,7 +165,7 @@ pub(in crate::families::standard::decode) fn bounded_ellipse_branch(
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(candidate));
         let start = super::standard_analytic_curve_angle(&geometry, endpoints[0])?;
         let end = super::standard_analytic_curve_angle(&geometry, endpoints[1])?;
-        let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+        let sweep = f64::rem_euclid(end - start, std::f64::consts::TAU);
         if sweep <= 0.0 {
             continue;
         }
@@ -208,7 +210,12 @@ pub(super) fn project_witness_to_cylinder_ellipse(
     }
     let origin = cylinder.origin().get();
     let offset = witness.vector_from(origin);
-    let radial = offset - axis.scale(offset.dot(axis));
+    let axial_part = axis.scale(offset.dot(axis));
+    let radial = Vector3::new(
+        offset.x - axial_part.x,
+        offset.y - axial_part.y,
+        offset.z - axial_part.z,
+    );
     let norm = radial.norm();
     if !norm.is_finite() || norm <= min_radial_norm {
         return None;

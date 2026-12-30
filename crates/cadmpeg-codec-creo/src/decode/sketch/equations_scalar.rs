@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section-equation scalar constraints, seeds, and resolved scalar values.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 
@@ -855,7 +856,7 @@ pub(super) fn section_equation_scalar_values_from_coordinates(
         };
         let mut invalid = false;
         let mut candidates = [None; 2];
-        let mut candidate_count = 0;
+        let mut candidate_count = 0_usize;
         for (coordinate, variable) in SectionAxis::ALL.into_iter().zip(constraint.coordinates) {
             let Some(value) = point[coordinate.index()] else {
                 continue;
@@ -865,8 +866,16 @@ pub(super) fn section_equation_scalar_values_from_coordinates(
                 break;
             }
             if !seed_values.contains_key(&variable) {
-                candidates[candidate_count] = Some((variable, value));
-                candidate_count += 1;
+                let Some(slot) = candidates.get_mut(candidate_count) else {
+                    invalid = true;
+                    break;
+                };
+                *slot = Some((variable, value));
+                let Some(next) = candidate_count.checked_add(1_usize) else {
+                    invalid = true;
+                    break;
+                };
+                candidate_count = next;
             }
         }
         if !invalid {
@@ -1272,7 +1281,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                         let derived_angle = delta[1].atan2(delta[0]);
                         if angle_value.is_some_and(|value| {
                             let difference =
-                                (value.get() - derived_angle).rem_euclid(std::f64::consts::TAU);
+                                f64::rem_euclid(value.get() - derived_angle, std::f64::consts::TAU);
                             difference.min(std::f64::consts::TAU - difference) > EPS_RADIAL_ANGLE
                         }) {
                             return None;
@@ -1692,5 +1701,6 @@ pub(super) fn complete_section_equations(
     let equations =
         crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())?;
     let declared_count = usize::try_from(equations.declared_count).ok()?;
-    (declared_count == equations.rows.len() + 1).then_some((variables, equations))
+    (equations.rows.len().checked_add(1_usize) == Some(declared_count))
+        .then_some((variables, equations))
 }

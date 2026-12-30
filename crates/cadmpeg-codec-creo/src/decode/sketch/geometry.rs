@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section geometry conversion from live and saved section entities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 use crate::vecmath::points_agree_within;
@@ -200,7 +201,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
             let next = segment_table
                 .rows
                 .ordinary()
-                .skip(position + 1)
+                .skip(position.checked_add(1_usize)?)
                 .find_map(|candidate| order_table.internal_id(candidate.external_id))?;
             let internal_id = previous.checked_add(1)?;
             (next == internal_id.checked_add(1)?
@@ -392,7 +393,7 @@ fn saved_arc_parameters_agree(
                 return true;
             };
             let angle = (v - center[1]).atan2(u - center[0]);
-            let turn = (parameter - angle).rem_euclid(std::f64::consts::TAU);
+            let turn = f64::rem_euclid(parameter - angle, std::f64::consts::TAU);
             turn.min(std::f64::consts::TAU - turn) <= EPS_ARC_PARAMETER_ANGLE
         })
 }
@@ -745,11 +746,11 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
             endpoints.extend(pair);
         }
     }
-    if endpoints.len() != geometries.len() * 2 {
+    if geometries.len().checked_mul(2_usize) != Some(endpoints.len()) {
         return None;
     }
     let mut open = [None, None];
-    let mut open_count = 0;
+    let mut open_count = 0_usize;
     let ends = saved_end_grid(&endpoints);
     for (index, endpoint) in endpoints.iter().enumerate() {
         let mate_count = coincident_ends(&ends, index)
@@ -762,8 +763,8 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
             if open_count == 2 {
                 return None;
             }
-            open[open_count] = Some(*endpoint);
-            open_count += 1;
+            *open.get_mut(open_count)? = Some(*endpoint);
+            open_count = open_count.checked_add(1_usize)?;
         }
     }
     let [Some(start), Some(end)] = open else {
@@ -828,9 +829,16 @@ pub(in crate::decode) fn saved_profile_chains(
     let ends = rows.iter().flat_map(|(_, ends)| *ends).collect::<Vec<_>>();
     let ends = saved_end_grid(&ends);
     let joint = |end: usize| coincident_ends(&ends, end).min().unwrap_or(end);
-    let joints = (0..rows.len())
-        .map(|row| [joint(2 * row), joint(2 * row + 1)])
-        .collect::<Vec<_>>();
+    let mut joints = Vec::with_capacity(rows.len());
+    for row in 0..rows.len() {
+        let Some(first) = row.checked_mul(2_usize) else {
+            return Vec::new();
+        };
+        let Some(second) = first.checked_add(1_usize) else {
+            return Vec::new();
+        };
+        joints.push([joint(first), joint(second)]);
+    }
     let loops = chains(&joints).into_iter().filter_map(|chain| {
         let Chain::Closed(links) = chain else {
             return None;

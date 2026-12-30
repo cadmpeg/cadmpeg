@@ -131,12 +131,12 @@ fn attribute_row<'a>(index: usize, attribute: &Attribute<'a>) -> Row<'a> {
     Row {
         key: format!("attribute:{index:06}"),
         owner_kind: attribute.owner_type.map(i64::from),
-        owner: attribute.owner.map(|owner| {
+        owner: attribute.owner.and_then(|owner| {
             let owner = i64::from(owner);
             if attribute.negative_owner {
-                -owner
+                owner.checked_neg()
             } else {
-                owner
+                Some(owner)
             }
         }),
         place: None,

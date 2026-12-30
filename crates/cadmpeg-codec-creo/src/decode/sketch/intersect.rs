@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section carrier intersection, trim vertices, and coordinate reconciliation.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 
@@ -277,18 +278,18 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                 .flatten()
                 .map(|value| value.abs())
                 .fold(1.0, f64::max);
-            let matched = if distances[0] <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale
+            let opposite = if distances[0] <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale
                 && distances[1] > EPS_SKETCH_INTERSECTION_GEOMETRY * scale
             {
-                0
+                1_usize
             } else if distances[1] <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale
                 && distances[0] > EPS_SKETCH_INTERSECTION_GEOMETRY * scale
             {
-                1
+                0_usize
             } else {
                 continue;
             };
-            additions.push((trim.vertices[missing_index], stored[1 - matched]));
+            additions.push((trim.vertices[missing_index], stored[opposite]));
         }
         let crate::feature::definitions::ReconciledPoints {
             points: additions,

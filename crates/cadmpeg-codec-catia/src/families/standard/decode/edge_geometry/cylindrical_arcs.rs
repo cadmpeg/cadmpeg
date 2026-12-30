@@ -3,8 +3,11 @@
 //! revolution-surface boundary loops, complementary two-edge circular loops,
 //! and unambiguous face-box evidence.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{analytic_surface_parameters, edge_range::conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::ids::EdgeId;
@@ -947,12 +950,16 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                         }
                     }
                 }
-                dropped_pcurve_uses += 1;
+                dropped_pcurve_uses = dropped_pcurve_uses
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("dropped pcurve count overflow"))?;
                 removed_pcurves.insert(usage.pcurve);
             }
             coedge.pcurves = kept_pcurves;
         }
-        applied += 1;
+        applied = applied
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("repaired winding edge count overflow"))?;
     }
 
     if dropped_pcurve_uses > 0 {
@@ -1124,8 +1131,8 @@ pub(super) fn conic_arcs(
 ) -> Option<([f64; 2], [f64; 2])> {
     let angle = |point| conic_angle_within(conic, point, EDGE_TOLERANCE_LIMIT_MM);
     let [first, last] = [angle(ends[0])?, angle(ends[1])?];
-    let forward = (last - first).rem_euclid(std::f64::consts::TAU);
-    let backward = (first - last).rem_euclid(std::f64::consts::TAU);
+    let forward = f64::rem_euclid(last - first, std::f64::consts::TAU);
+    let backward = f64::rem_euclid(first - last, std::f64::consts::TAU);
     if forward.min(backward) <= EPS_STANDARD_DECODE_GEOMETRY {
         return None;
     }
@@ -1287,7 +1294,7 @@ fn angle_strictly_in_periodic_arc(angle: f64, range: [f64; 2]) -> bool {
     let lo = range[0].min(range[1]);
     let hi = range[0].max(range[1]);
     let span = hi - lo;
-    let delta = (angle - lo).rem_euclid(std::f64::consts::TAU);
+    let delta = f64::rem_euclid(angle - lo, std::f64::consts::TAU);
     delta > AZIMUTH_ENDPOINT_MARGIN_RAD && delta < span - AZIMUTH_ENDPOINT_MARGIN_RAD
 }
 
@@ -1327,7 +1334,12 @@ fn circle_range_from_revolution_witnesses(
     let mut saw_neg = false;
     for &ArcWitness { point, beside } in witnesses {
         let offset = point.vector_from(surf_origin);
-        let radial = offset - surf_axis.scale(offset.dot(surf_axis));
+        let axial_part = surf_axis.scale(offset.dot(surf_axis));
+        let radial = Vector3::new(
+            offset.x - axial_part.x,
+            offset.y - axial_part.y,
+            offset.z - axial_part.z,
+        );
         if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
             continue;
         }
@@ -1434,7 +1446,13 @@ fn facing_angle(known: &CircleCurve, range: [f64; 2], target: &CircleCurve) -> f
     let mid_angle = range[0].midpoint(range[1]);
     let known_ref = *known.frame().reference().as_raw();
     let known_tan = known.frame().axis().as_raw().cross(known_ref);
-    let mid_dir = known_ref.scale(mid_angle.cos()) + known_tan.scale(mid_angle.sin());
+    let cos_part = known_ref.scale(mid_angle.cos());
+    let sin_part = known_tan.scale(mid_angle.sin());
+    let mid_dir = Vector3::new(
+        cos_part.x + sin_part.x,
+        cos_part.y + sin_part.y,
+        cos_part.z + sin_part.z,
+    );
 
     let target_ref = *target.frame().reference().as_raw();
     let target_tan = target.frame().axis().as_raw().cross(target_ref);
@@ -1533,7 +1551,12 @@ fn assign_antipodal_semicircle_pair(
         );
         let offset = center.vector_from(circle.center().get());
         let axis = *circle.frame().axis().as_raw();
-        let radial = offset - axis.scale(offset.dot(axis));
+        let axial_part = axis.scale(offset.dot(axis));
+        let radial = Vector3::new(
+            offset.x - axial_part.x,
+            offset.y - axial_part.y,
+            offset.z - axial_part.z,
+        );
         if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
             return None;
         }
@@ -1613,7 +1636,9 @@ fn translated_range(
         target_radials
             .into_iter()
             .zip(other)
-            .all(|(a, b)| (a - b).norm() <= tolerance)
+            .all(|(a, b): (Vector3, Vector3)| {
+                Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z).norm() <= tolerance
+            })
     };
     if !matches(witness_radials) && !matches([witness_radials[1], witness_radials[0]]) {
         return None;
@@ -1621,7 +1646,13 @@ fn translated_range(
     let witness_reference = *witness.frame().reference().as_raw();
     let witness_tangent = witness.frame().axis().as_raw().cross(witness_reference);
     let midpoint = range[0].midpoint(range[1]);
-    let radial = witness_reference.scale(midpoint.cos()) + witness_tangent.scale(midpoint.sin());
+    let cos_part = witness_reference.scale(midpoint.cos());
+    let sin_part = witness_tangent.scale(midpoint.sin());
+    let radial = Vector3::new(
+        cos_part.x + sin_part.x,
+        cos_part.y + sin_part.y,
+        cos_part.z + sin_part.z,
+    );
     let reference = *target.frame().reference().as_raw();
     let tangent = target.frame().axis().as_raw().cross(reference);
     let angle = |v: Vector3| v.dot(tangent).atan2(v.dot(reference));

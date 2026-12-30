@@ -1,4 +1,5 @@
 //! Compact unsigned value and its exact source encoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use serde::{Deserialize, Serialize};
 
@@ -54,7 +55,7 @@ impl CompactUnsigned {
     pub(crate) fn read(bytes: &[u8], at: &mut usize) -> Option<Self> {
         let start = *at;
         let value = compact_int(bytes, at)?;
-        let encoding = match *at - start {
+        let encoding = match at.checked_sub(start)? {
             1 => CompactUnsignedEncoding::Inline,
             2 => CompactUnsignedEncoding::U8,
             3 => CompactUnsignedEncoding::U16,

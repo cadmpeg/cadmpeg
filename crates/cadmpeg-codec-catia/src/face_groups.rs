@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces that shared edges join, and the body kind that the closed groups give.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -24,10 +26,19 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     whole: &[bool],
 ) -> Result<FaceGroups, CodecError> {
     let labels = disjoint_set::labels(face_count, uses.iter().copied());
-    let count = labels.iter().max().map_or(0, |&label| label + 1);
+    let count = match labels.iter().max() {
+        Some(&label) => label
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("CATIA face group count overflow"))?,
+        None => 0_usize,
+    };
     let mut edges = HashMap::<E, (usize, usize)>::new();
     for &(face, edge) in uses {
-        edges.entry(edge).or_insert((labels[face], 0)).1 += 1;
+        let entry: &mut (usize, usize) = edges.entry(edge).or_insert((labels[face], 0_usize));
+        entry.1 = entry
+            .1
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("CATIA face group edge-use count overflow"))?;
     }
     let mut groups = ctx.alloc_filled(count, (false, true), "catia_face_group_closure")?;
     let mut branched = false;

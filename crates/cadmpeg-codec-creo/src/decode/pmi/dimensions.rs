@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensional annotations from neutral attributes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -172,7 +174,7 @@ pub(super) fn transfer(
     }
 
     let mut projected = Vec::new();
-    let mut length_dimensions = 0usize;
+    let mut length_dimensions = 0_usize;
     let mut assumed_length_kinds = Vec::new();
     let mut surface_targets = Vec::new();
     let mut edge_targets = Vec::new();
@@ -284,7 +286,9 @@ pub(super) fn transfer(
             }
         }
         if quantity == PmiQuantity::Length {
-            length_dimensions += 1;
+            length_dimensions = length_dimensions
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo PMI length dimension count overflow"))?;
         }
         let Some(offset) = fields.offset else {
             unformed.push(record);

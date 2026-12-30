@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-bounded neutral attribute rows.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::psb::{array_header, expect, framing, skip_class_ref, ArrayHeader, ArrayHeaderError};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -73,7 +75,10 @@ pub(crate) fn attributes<'a>(
         )));
     };
     let header = TableUnread::undecoded("the attributes field holds no object-array header");
-    let Some(position) = section.start().checked_add(offset + LABEL.len()) else {
+    let Some(position) = offset
+        .checked_add(LABEL.len())
+        .and_then(|end| section.start().checked_add(end))
+    else {
         return Ok(Err(header));
     };
     if section.seek(position).is_none() {
@@ -216,21 +221,22 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
         0x07 | 0x09..=0x0e => constant(head),
         0x00..=0x02 => {
             let selector = probe.u8()?;
-            let width = usize::from(head) + 1;
+            let width = usize::from(head).checked_add(1)?;
             let tail = probe.take(width)?;
-            constant(selector).map(|value| {
+            constant(selector).and_then(|value| {
                 let mut bits = value.to_bits();
                 for (index, byte) in tail.iter().rev().enumerate() {
-                    let shift = index * 8;
-                    bits = (bits & !(0xff_u64 << shift)) | (u64::from(*byte) << shift);
+                    let shift = u32::try_from(index.checked_mul(8)?).ok()?;
+                    bits = (bits & !(0xff_u64.checked_shl(shift)?))
+                        | (u64::from(*byte).checked_shl(shift)?);
                 }
-                f64::from_bits(bits)
+                Some(f64::from_bits(bits))
             })
         }
         _ => crate::scalar::frame_scalar(head, &mut probe),
     };
     let len = match head {
-        0x00..=0x02 => usize::from(head) + 3,
+        0x00..=0x02 => usize::from(head).checked_add(3)?,
         0x04..=0x10 | 0x18 => 1,
         0x19..=0x4a => match crate::scalar::grouped_ieee_variant(head)?.1 {
             0 => 8,
@@ -291,7 +297,11 @@ pub(crate) fn signed_integer(view: &mut View<'_>) -> Option<StoredInteger> {
             i64::from(value)
         }
     };
-    Some(StoredInteger(Some(if negative { -value } else { value })))
+    Some(StoredInteger(Some(if negative {
+        value.checked_neg()?
+    } else {
+        value
+    })))
 }
 
 pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {

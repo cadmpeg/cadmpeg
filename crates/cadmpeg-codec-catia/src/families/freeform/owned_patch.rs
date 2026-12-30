@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded patches from source-owned faces and their boundaries.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod curve_gauge;
 mod edge_alignment;
 mod extrusion;
@@ -48,7 +50,6 @@ use roster::{Member, RecordKey};
 const GAP_MM: f64 = 0.001;
 // resource-cap: MAX_FIT_CANDIDATES_FLOOR = 4
 const MAX_FIT_CANDIDATES_FLOOR: usize = 512;
-const RECORDS_PER_FIT_CANDIDATE: usize = 8;
 
 struct Side {
     edge: usize,
@@ -323,18 +324,19 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
         increasing: false,
     }; 4];
     let mut sides = BTreeSet::new();
-    for i in 0..4 {
-        let j = (i + 1) % 4;
+    for i in 0..4_usize {
+        let j = i.checked_add(1)?.checked_rem(4)?;
         let a = corner_order[i];
         let b = corner_order[j];
         if !(a.abs_diff(b) == 1 || a.abs_diff(b) == 3) {
             return None;
         }
-        let side = if (a + 1) % 4 == b { a } else { b };
+        let forward_step = a.checked_add(1)?.checked_rem(4)? == b;
+        let side = if forward_step { a } else { b };
         if !sides.insert(side) {
             return None;
         }
-        let increasing = ((a + 1) % 4 == b) == (side < 2);
+        let increasing = forward_step == (side < 2);
         let (start, end) = if increasing { (i, j) } else { (j, i) };
         specs[i] = SideSpec {
             curve: side,
@@ -342,7 +344,10 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
             increasing,
         };
     }
-    Some((specs, (corner_order[0] + 1) % 4 == corner_order[1]))
+    Some((
+        specs,
+        corner_order[0].checked_add(1)?.checked_rem(4)? == corner_order[1],
+    ))
 }
 
 fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
@@ -416,11 +421,18 @@ fn fit(
 /// The middle of the two points that lie farthest apart, when every point is
 /// within the edge gap of it.
 fn midpoint_of_ends(points: &[Point3]) -> Option<Point3> {
-    let (a, b) = points
-        .iter()
-        .enumerate()
-        .flat_map(|(i, a)| points[i + 1..].iter().map(move |b| (a, b)))
-        .max_by(|(a, b), (c, d)| a.distance(**b).total_cmp(&c.distance(**d)))?;
+    let mut best: Option<(&Point3, &Point3, f64)> = None;
+    let mut rest = points;
+    while let Some((a, tail)) = rest.split_first() {
+        for b in tail {
+            let distance = a.distance(*b);
+            if best.is_none_or(|(_, _, max_distance)| distance.total_cmp(&max_distance).is_ge()) {
+                best = Some((a, b, distance));
+            }
+        }
+        rest = tail;
+    }
+    let (a, b, _) = best?;
     let middle = Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z));
     points
         .iter()
@@ -531,7 +543,7 @@ pub(super) fn append(
         .map(|patch| (patch.body, patch.face))
         .collect();
     let members = roster::members(admission.context(), data, sources, records, refusal)?;
-    let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(RECORDS_PER_FIT_CANDIDATE));
+    let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(8));
     let fit_budget = WorkBudget::new(fit_limit);
     for (index, frame) in records.iter().enumerate() {
         let key = (frame.source_index(), frame.source_range().start);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Input edges and stored constant sizes of rounds and chamfers, settled on
 //! the feature records before coverage and the design read them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

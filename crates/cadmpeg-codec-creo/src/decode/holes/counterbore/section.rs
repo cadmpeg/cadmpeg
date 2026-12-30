@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole-local dimensional sections and qualified length inference.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::NonZeroLength;
