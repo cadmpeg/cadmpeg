@@ -85,7 +85,6 @@ impl DecodeContext<'_> {
                     self.scan_diagnostic(source_order, &warning);
                 }
                 self.append_link(source_order, curve.as_str())?;
-                self.geometry_transferred = true;
                 self.pending_details.push(PendingDetail {
                     source_order,
                     key,

@@ -392,7 +392,6 @@ pub(crate) struct DecodeContext<'a> {
     statuses: Vec<Option<GeometryOutcome>>,
     retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
-    geometry_transferred: bool,
     report: ReportBuckets,
     instance_selection: Option<InstanceSelection>,
     instance_display: Option<InstanceDisplay>,
@@ -472,7 +471,6 @@ impl<'a> DecodeContext<'a> {
             statuses: Vec::new(),
             retention: SourceRetention::new(),
             mesh_budget: crate::mesh::MeshBudget::new(),
-            geometry_transferred: false,
             report,
             instance_selection: None,
             instance_display: None,
@@ -1099,7 +1097,6 @@ impl<'a> DecodeContext<'a> {
                 }
                 self.append_links(source_order, &hatch_source_links(loop_ids))?;
                 self.pending_natives.push(native);
-                self.geometry_transferred = true;
                 self.mark_native_retained(source_order, RhinoLossCode::HatchFillNotTransferred);
             }
             Err(CandidateError::Codec(error)) => return Err(error),
@@ -1202,7 +1199,6 @@ impl<'a> DecodeContext<'a> {
             return Ok(false);
         };
         self.pending_natives.push(native);
-        self.geometry_transferred = true;
         match retention_loss {
             Some(loss) => self.mark_native_retained(source_order, loss),
             None => self.mark_decoded(source_order),
@@ -1324,7 +1320,6 @@ impl<'a> DecodeContext<'a> {
                 }
                 self.append_links(source_order, &links)?;
                 self.pending_natives.push(native);
-                self.geometry_transferred = true;
                 self.mark_native_retained(
                     source_order,
                     RhinoLossCode::CurveOnSurfaceBindingNotTransferred,
@@ -1499,7 +1494,6 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Result<T, Option<String>>, cadmpeg_core::CodecError> {
         let original_model = ModelCheckpoint::capture(self.session.document());
         let outer_undo = self.expansion_undo.replace(ExpansionUndo::default());
-        let original_geometry_transferred = self.geometry_transferred;
         let original_natives = self.pending_natives.len();
         let report_checkpoint = self.report.checkpoint();
         let original_selection = self.instance_selection.take();
@@ -1517,8 +1511,6 @@ impl<'a> DecodeContext<'a> {
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
                 {
-                    self.geometry_transferred |= !original_model
-                        .same_state(&ModelCheckpoint::capture(self.session.document()));
                     let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
                     if let (Some(outer), Some(undo)) = (&mut self.expansion_undo, undo) {
                         outer.absorb(undo);
@@ -1541,7 +1533,6 @@ impl<'a> DecodeContext<'a> {
         original_model.discard_appended(self.session.edit_appended_model(&original_model)?)?;
         let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
         self.undo_expansion(undo.unwrap_or_default())?;
-        self.geometry_transferred = original_geometry_transferred;
         self.pending_natives.truncate(original_natives);
         self.report.rollback(report_checkpoint);
         self.instance_display = original_display;
@@ -2173,7 +2164,6 @@ impl<'a> DecodeContext<'a> {
             }
         };
         self.append_link(source_order, &link)?;
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -2478,12 +2468,13 @@ impl<'a> DecodeContext<'a> {
                 attributes,
             },
         )?);
+        let geometry_transferred = ir.has_transferred_geometry();
         Ok(Decoded {
             ir,
             body: {
                 let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                     cadmpeg_core::decode::DecodeDepth::Design,
-                    self.geometry_transferred,
+                    geometry_transferred,
                 ));
                 body.losses = losses;
                 body.notes = notes;
@@ -2923,7 +2914,6 @@ impl<'a> DecodeContext<'a> {
                 }
             }
         }
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -2977,7 +2967,6 @@ impl<'a> DecodeContext<'a> {
             }
         };
         self.append_links(source_order, &links)?;
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -3107,7 +3096,6 @@ impl<'a> DecodeContext<'a> {
             Err(CandidateError::Codec(error)) => return Err(error),
         };
         self.append_links(source_order, &links)?;
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -3327,7 +3315,6 @@ impl<'a> DecodeContext<'a> {
                             ),
                         );
                     }
-                    self.geometry_transferred |= full_topology || emitted_geometry;
                     if full_topology {
                         self.mark_decoded(source_order);
                     } else {
