@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed surface branch references and suffix.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::borrowed_wires::{serialize_feature_header, ReferenceMembersView, ReferenceView};
 use super::FeatureSurfaceConstructionBranch;
 use serde::ser::SerializeMap;
@@ -25,10 +27,15 @@ impl Serialize for FeatureSurfaceConstructionBranch {
                 offsets: || branch.member_offsets(),
             },
         )?;
+        let terminal_ordinal = branch
+            .members()
+            .declared_count()
+            .checked_sub(1)
+            .ok_or_else(|| serde::ser::Error::custom("surface branch declared_count underflow"))?;
         wire.serialize_entry(
             "terminal",
             &ReferenceView {
-                ordinal: u32::from(branch.members().declared_count() - 1),
+                ordinal: u32::from(terminal_ordinal),
                 token: &terminal.0,
                 data_block: terminal.1.as_deref(),
                 source_offset: branch.terminal_offset(),

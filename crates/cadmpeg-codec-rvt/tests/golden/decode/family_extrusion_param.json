@@ -1,0 +1,2415 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [
+        {
+          "active_arrangements": [],
+          "comment": "active family type",
+          "id": "rvt:family:configuration#m-fm1-t0",
+          "materials": [],
+          "name": "Small",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {
+              "rvt:family:parameter#m-p10": {
+                "value": {
+                  "kind": "number",
+                  "value": 609.6
+                }
+              }
+            }
+          },
+          "position": 0,
+          "scope": "rvt:model:product-definition#root"
+        },
+        {
+          "active_arrangements": [],
+          "comment": "inactive family type; geometry reflects active type",
+          "id": "rvt:family:configuration#m-fm1-t1",
+          "materials": [],
+          "name": "Large",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {
+              "rvt:family:parameter#m-p10": {
+                "value": {
+                  "kind": "number",
+                  "value": 1219.2
+                }
+              }
+            }
+          },
+          "position": 1,
+          "scope": "rvt:model:product-definition#root"
+        }
+      ],
+      "contact_sets": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "rvt:form:container#m-fm1",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "rvt:form:feature#m-e21-ft0"
+              },
+              {
+                "kind": "feature",
+                "value": "rvt:form:feature#m-e30-ft0"
+              }
+            ]
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "rvt:form:sketch#m-e21-sk0"
+            }
+          },
+          "id": "rvt:form:feature#m-e21-ft0"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "extrude",
+              "value": {
+                "direction": {
+                  "kind": "profile_normal",
+                  "reversed": {
+                    "kind": "literal",
+                    "value": false
+                  }
+                },
+                "loops": "alternate",
+                "native_options": {
+                  "rvt:always_ref_plane_norm": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  },
+                  "rvt:analytical_bbox_max": {
+                    "kind": "point",
+                    "value": {
+                      "x": 609.6,
+                      "y": 304.8,
+                      "z": 609.6
+                    }
+                  },
+                  "rvt:analytical_bbox_min": {
+                    "kind": "point",
+                    "value": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    }
+                  },
+                  "rvt:analytical_volume_mm3": {
+                    "kind": "real",
+                    "value": {
+                      "kind": "literal",
+                      "value": 113267386.36800002
+                    }
+                  },
+                  "rvt:bound_param_count": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 1
+                    }
+                  },
+                  "rvt:detail_coarse": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  },
+                  "rvt:detail_fine": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  },
+                  "rvt:detail_medium": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  }
+                },
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "rvt:form:sketch#m-e21-sk0"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 609.6
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "id": "rvt:form:feature#m-e30-ft0"
+        }
+      ],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "609.6[mm]"
+              }
+            }
+          },
+          "id": "rvt:family:parameter#m-p10",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Width",
+          "native_options": {},
+          "position": 0,
+          "scope": "rvt:model:product-definition#root",
+          "source_settings": {},
+          "unit": [
+            {
+              "power": 1,
+              "symbol": "mm"
+            }
+          ],
+          "value": {
+            "kind": "number",
+            "value": 609.6
+          }
+        }
+      ],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "active_configuration": "rvt:family:configuration#m-fm1-t0",
+          "current": [],
+          "definition": "rvt:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "rvt:form:container#m-fm1"
+          ],
+          "unproduced": [
+            "rvt:geom:body#m-e30-b0"
+          ]
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 609.6,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "rvt:form:sketch-entity#m-e22",
+          "native_options": {},
+          "roles": [],
+          "sketch": "rvt:form:sketch#m-e21-sk0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 609.6,
+                  "v": 304.8
+                },
+                "start": {
+                  "u": 609.6,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "rvt:form:sketch-entity#m-e23",
+          "native_options": {},
+          "roles": [],
+          "sketch": "rvt:form:sketch#m-e21-sk0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 304.8
+                },
+                "start": {
+                  "u": 609.6,
+                  "v": 304.8
+                }
+              }
+            }
+          },
+          "id": "rvt:form:sketch-entity#m-e24",
+          "native_options": {},
+          "roles": [],
+          "sketch": "rvt:form:sketch#m-e21-sk0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 304.8
+                }
+              }
+            }
+          },
+          "id": "rvt:form:sketch-entity#m-e25",
+          "native_options": {},
+          "roles": [],
+          "sketch": "rvt:form:sketch#m-e21-sk0",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "rvt:form:sketch#m-e21-sk0",
+          "loops": [
+            {
+              "kind": "boundary",
+              "value": [
+                {
+                  "entity": "rvt:form:sketch-entity#m-e22",
+                  "reversed": false
+                },
+                {
+                  "entity": "rvt:form:sketch-entity#m-e23",
+                  "reversed": false
+                },
+                {
+                  "entity": "rvt:form:sketch-entity#m-e24",
+                  "reversed": false
+                },
+                {
+                  "entity": "rvt:form:sketch-entity#m-e25",
+                  "reversed": false
+                }
+              ]
+            }
+          ],
+          "native_options": {},
+          "owner": "rvt:form:feature#m-e21-ft0",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "rvt:geom:body#m-e30-b0",
+          "kind": "solid"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "rvt:geom:edge#m-e30-ed0",
+          "id": "rvt:geom:coedge#m-e30-f0-l0-c0",
+          "owner_loop": "rvt:geom:loop#m-e30-f0-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f0-l0-pc0"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f4-l0-c3",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed1",
+          "id": "rvt:geom:coedge#m-e30-f0-l0-c1",
+          "owner_loop": "rvt:geom:loop#m-e30-f0-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f0-l0-pc1"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f3-l0-c3",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed2",
+          "id": "rvt:geom:coedge#m-e30-f0-l0-c2",
+          "owner_loop": "rvt:geom:loop#m-e30-f0-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f0-l0-pc2"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f5-l0-c0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed3",
+          "id": "rvt:geom:coedge#m-e30-f0-l0-c3",
+          "owner_loop": "rvt:geom:loop#m-e30-f0-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f0-l0-pc3"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f2-l0-c0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed4",
+          "id": "rvt:geom:coedge#m-e30-f1-l0-c0",
+          "owner_loop": "rvt:geom:loop#m-e30-f1-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f1-l0-pc0"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f2-l0-c2",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed5",
+          "id": "rvt:geom:coedge#m-e30-f1-l0-c1",
+          "owner_loop": "rvt:geom:loop#m-e30-f1-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f1-l0-pc1"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f5-l0-c2",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed6",
+          "id": "rvt:geom:coedge#m-e30-f1-l0-c2",
+          "owner_loop": "rvt:geom:loop#m-e30-f1-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f1-l0-pc2"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f3-l0-c1",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed7",
+          "id": "rvt:geom:coedge#m-e30-f1-l0-c3",
+          "owner_loop": "rvt:geom:loop#m-e30-f1-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f1-l0-pc3"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f4-l0-c1",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed3",
+          "id": "rvt:geom:coedge#m-e30-f2-l0-c0",
+          "owner_loop": "rvt:geom:loop#m-e30-f2-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f2-l0-pc0"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f0-l0-c3",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed8",
+          "id": "rvt:geom:coedge#m-e30-f2-l0-c1",
+          "owner_loop": "rvt:geom:loop#m-e30-f2-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f2-l0-pc1"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f5-l0-c3",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed4",
+          "id": "rvt:geom:coedge#m-e30-f2-l0-c2",
+          "owner_loop": "rvt:geom:loop#m-e30-f2-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f2-l0-pc2"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f1-l0-c0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed9",
+          "id": "rvt:geom:coedge#m-e30-f2-l0-c3",
+          "owner_loop": "rvt:geom:loop#m-e30-f2-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f2-l0-pc3"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f4-l0-c0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed10",
+          "id": "rvt:geom:coedge#m-e30-f3-l0-c0",
+          "owner_loop": "rvt:geom:loop#m-e30-f3-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f3-l0-pc0"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f4-l0-c2",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed6",
+          "id": "rvt:geom:coedge#m-e30-f3-l0-c1",
+          "owner_loop": "rvt:geom:loop#m-e30-f3-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f3-l0-pc1"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f1-l0-c2",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed11",
+          "id": "rvt:geom:coedge#m-e30-f3-l0-c2",
+          "owner_loop": "rvt:geom:loop#m-e30-f3-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f3-l0-pc2"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f5-l0-c1",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed1",
+          "id": "rvt:geom:coedge#m-e30-f3-l0-c3",
+          "owner_loop": "rvt:geom:loop#m-e30-f3-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f3-l0-pc3"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f0-l0-c1",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed9",
+          "id": "rvt:geom:coedge#m-e30-f4-l0-c0",
+          "owner_loop": "rvt:geom:loop#m-e30-f4-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f4-l0-pc0"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f2-l0-c3",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed7",
+          "id": "rvt:geom:coedge#m-e30-f4-l0-c1",
+          "owner_loop": "rvt:geom:loop#m-e30-f4-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f4-l0-pc1"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f1-l0-c3",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed10",
+          "id": "rvt:geom:coedge#m-e30-f4-l0-c2",
+          "owner_loop": "rvt:geom:loop#m-e30-f4-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f4-l0-pc2"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f3-l0-c0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed0",
+          "id": "rvt:geom:coedge#m-e30-f4-l0-c3",
+          "owner_loop": "rvt:geom:loop#m-e30-f4-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f4-l0-pc3"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f0-l0-c0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed2",
+          "id": "rvt:geom:coedge#m-e30-f5-l0-c0",
+          "owner_loop": "rvt:geom:loop#m-e30-f5-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f5-l0-pc0"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f0-l0-c2",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed11",
+          "id": "rvt:geom:coedge#m-e30-f5-l0-c1",
+          "owner_loop": "rvt:geom:loop#m-e30-f5-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f5-l0-pc1"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f3-l0-c2",
+          "sense": "forward"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed5",
+          "id": "rvt:geom:coedge#m-e30-f5-l0-c2",
+          "owner_loop": "rvt:geom:loop#m-e30-f5-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f5-l0-pc2"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f1-l0-c1",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rvt:geom:edge#m-e30-ed8",
+          "id": "rvt:geom:coedge#m-e30-f5-l0-c3",
+          "owner_loop": "rvt:geom:loop#m-e30-f5-l0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rvt:geom:pcurve#m-e30-f5-l0-pc3"
+            }
+          ],
+          "radial_next": "rvt:geom:coedge#m-e30-f2-l0-c1",
+          "sense": "reversed"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv0",
+          "parameter_range": [
+            0.0,
+            304.8
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 609.6,
+                "y": 304.8,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv1",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 304.8,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv10",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 609.6,
+                "y": 304.8,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv11",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 609.6,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv2",
+          "parameter_range": [
+            0.0,
+            304.8
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv3",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 609.6
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv4",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 609.6,
+                "y": 0.0,
+                "z": 609.6
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv5",
+          "parameter_range": [
+            0.0,
+            304.8
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 609.6,
+                "y": 304.8,
+                "z": 609.6
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv6",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 609.6
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv7",
+          "parameter_range": [
+            0.0,
+            304.8
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 609.6,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv8",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:curve#m-e30-cv9",
+          "parameter_range": [
+            0.0,
+            609.6
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv0",
+            "param_range": [
+              0.0,
+              304.8
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v1",
+            "start": "rvt:geom:vertex#m-e30-v0"
+          },
+          "id": "rvt:geom:edge#m-e30-ed0"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv1",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v1",
+            "start": "rvt:geom:vertex#m-e30-v2"
+          },
+          "id": "rvt:geom:edge#m-e30-ed1"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv10",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v7",
+            "start": "rvt:geom:vertex#m-e30-v1"
+          },
+          "id": "rvt:geom:edge#m-e30-ed10"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv11",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v6",
+            "start": "rvt:geom:vertex#m-e30-v2"
+          },
+          "id": "rvt:geom:edge#m-e30-ed11"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv2",
+            "param_range": [
+              0.0,
+              304.8
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v2",
+            "start": "rvt:geom:vertex#m-e30-v3"
+          },
+          "id": "rvt:geom:edge#m-e30-ed2"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv3",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v3",
+            "start": "rvt:geom:vertex#m-e30-v0"
+          },
+          "id": "rvt:geom:edge#m-e30-ed3"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv4",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v5",
+            "start": "rvt:geom:vertex#m-e30-v4"
+          },
+          "id": "rvt:geom:edge#m-e30-ed4"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv5",
+            "param_range": [
+              0.0,
+              304.8
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v6",
+            "start": "rvt:geom:vertex#m-e30-v5"
+          },
+          "id": "rvt:geom:edge#m-e30-ed5"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv6",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v7",
+            "start": "rvt:geom:vertex#m-e30-v6"
+          },
+          "id": "rvt:geom:edge#m-e30-ed6"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv7",
+            "param_range": [
+              0.0,
+              304.8
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v7",
+            "start": "rvt:geom:vertex#m-e30-v4"
+          },
+          "id": "rvt:geom:edge#m-e30-ed7"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv8",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v5",
+            "start": "rvt:geom:vertex#m-e30-v3"
+          },
+          "id": "rvt:geom:edge#m-e30-ed8"
+        },
+        {
+          "carrier": {
+            "curve": "rvt:geom:curve#m-e30-cv9",
+            "param_range": [
+              0.0,
+              609.6
+            ]
+          },
+          "ends": {
+            "end": "rvt:geom:vertex#m-e30-v4",
+            "start": "rvt:geom:vertex#m-e30-v0"
+          },
+          "id": "rvt:geom:edge#m-e30-ed9"
+        }
+      ],
+      "faces": [
+        {
+          "id": "rvt:geom:face#m-e30-f0",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rvt:geom:loop#m-e30-f0-l0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rvt:geom:shell#m-e30-s0",
+          "surface": "rvt:geom:surface#m-e30-sf0"
+        },
+        {
+          "id": "rvt:geom:face#m-e30-f1",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rvt:geom:loop#m-e30-f1-l0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rvt:geom:shell#m-e30-s0",
+          "surface": "rvt:geom:surface#m-e30-sf1"
+        },
+        {
+          "id": "rvt:geom:face#m-e30-f2",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rvt:geom:loop#m-e30-f2-l0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rvt:geom:shell#m-e30-s0",
+          "surface": "rvt:geom:surface#m-e30-sf2"
+        },
+        {
+          "id": "rvt:geom:face#m-e30-f3",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rvt:geom:loop#m-e30-f3-l0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rvt:geom:shell#m-e30-s0",
+          "surface": "rvt:geom:surface#m-e30-sf3"
+        },
+        {
+          "id": "rvt:geom:face#m-e30-f4",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rvt:geom:loop#m-e30-f4-l0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rvt:geom:shell#m-e30-s0",
+          "surface": "rvt:geom:surface#m-e30-sf4"
+        },
+        {
+          "id": "rvt:geom:face#m-e30-f5",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rvt:geom:loop#m-e30-f5-l0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rvt:geom:shell#m-e30-s0",
+          "surface": "rvt:geom:surface#m-e30-sf5"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "rvt:geom:coedge#m-e30-f0-l0-c0",
+              "rvt:geom:coedge#m-e30-f0-l0-c1",
+              "rvt:geom:coedge#m-e30-f0-l0-c2",
+              "rvt:geom:coedge#m-e30-f0-l0-c3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rvt:geom:face#m-e30-f0",
+          "id": "rvt:geom:loop#m-e30-f0-l0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "rvt:geom:coedge#m-e30-f1-l0-c0",
+              "rvt:geom:coedge#m-e30-f1-l0-c1",
+              "rvt:geom:coedge#m-e30-f1-l0-c2",
+              "rvt:geom:coedge#m-e30-f1-l0-c3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rvt:geom:face#m-e30-f1",
+          "id": "rvt:geom:loop#m-e30-f1-l0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "rvt:geom:coedge#m-e30-f2-l0-c0",
+              "rvt:geom:coedge#m-e30-f2-l0-c1",
+              "rvt:geom:coedge#m-e30-f2-l0-c2",
+              "rvt:geom:coedge#m-e30-f2-l0-c3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rvt:geom:face#m-e30-f2",
+          "id": "rvt:geom:loop#m-e30-f2-l0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "rvt:geom:coedge#m-e30-f3-l0-c0",
+              "rvt:geom:coedge#m-e30-f3-l0-c1",
+              "rvt:geom:coedge#m-e30-f3-l0-c2",
+              "rvt:geom:coedge#m-e30-f3-l0-c3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rvt:geom:face#m-e30-f3",
+          "id": "rvt:geom:loop#m-e30-f3-l0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "rvt:geom:coedge#m-e30-f4-l0-c0",
+              "rvt:geom:coedge#m-e30-f4-l0-c1",
+              "rvt:geom:coedge#m-e30-f4-l0-c2",
+              "rvt:geom:coedge#m-e30-f4-l0-c3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rvt:geom:face#m-e30-f4",
+          "id": "rvt:geom:loop#m-e30-f4-l0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "rvt:geom:coedge#m-e30-f5-l0-c0",
+              "rvt:geom:coedge#m-e30-f5-l0-c1",
+              "rvt:geom:coedge#m-e30-f5-l0-c2",
+              "rvt:geom:coedge#m-e30-f5-l0-c3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rvt:geom:face#m-e30-f5",
+          "id": "rvt:geom:loop#m-e30-f5-l0"
+        }
+      ],
+      "pcurves": [
+        {
+          "geometry": {
+            "direction": {
+              "u": 304.8,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f0-l0-pc0",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": -609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 304.8,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f0-l0-pc1",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 304.8,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f0-l0-pc2",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f0-l0-pc3",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f1-l0-pc0",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 304.8
+            },
+            "kind": "line",
+            "origin": {
+              "u": 609.6,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f1-l0-pc1",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": -609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 609.6,
+              "v": 304.8
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f1-l0-pc2",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 304.8
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f1-l0-pc3",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f2-l0-pc0",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 609.6,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f2-l0-pc1",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f2-l0-pc2",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f2-l0-pc3",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f3-l0-pc0",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": -609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 609.6,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f3-l0-pc1",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f3-l0-pc2",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": -609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f3-l0-pc3",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f4-l0-pc0",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 304.8
+            },
+            "kind": "line",
+            "origin": {
+              "u": 609.6,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f4-l0-pc1",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 609.6,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 304.8
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f4-l0-pc2",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 304.8
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f4-l0-pc3",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 304.8,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f5-l0-pc0",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 304.8,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f5-l0-pc1",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 304.8,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 609.6
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f5-l0-pc2",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 609.6
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rvt:geom:pcurve#m-e30-f5-l0-pc3",
+          "metadata": {
+            "form": {},
+            "kind": "general"
+          }
+        }
+      ],
+      "points": [
+        {
+          "id": "rvt:geom:point#m-e30-p0",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p1",
+          "position": {
+            "x": 0.0,
+            "y": 304.8,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p2",
+          "position": {
+            "x": 609.6,
+            "y": 304.8,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p3",
+          "position": {
+            "x": 609.6,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p4",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 609.6
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p5",
+          "position": {
+            "x": 609.6,
+            "y": 0.0,
+            "z": 609.6
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p6",
+          "position": {
+            "x": 609.6,
+            "y": 304.8,
+            "z": 609.6
+          }
+        },
+        {
+          "id": "rvt:geom:point#m-e30-p7",
+          "position": {
+            "x": 0.0,
+            "y": 304.8,
+            "z": 609.6
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "rvt:geom:body#m-e30-b0",
+          "id": "rvt:geom:region#m-e30-r0",
+          "shells": [
+            "rvt:geom:shell#m-e30-s0"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "rvt:geom:shell#m-e30-s0",
+          "members": [],
+          "region": "rvt:geom:region#m-e30-r0"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:surface#m-e30-sf0"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 609.6
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:surface#m-e30-sf1"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:surface#m-e30-sf2"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 304.8,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "rvt:geom:surface#m-e30-sf3"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            }
+          },
+          "id": "rvt:geom:surface#m-e30-sf4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 609.6,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "rvt:geom:surface#m-e30-sf5"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "rvt:geom:vertex#m-e30-v0",
+          "point": "rvt:geom:point#m-e30-p0"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v1",
+          "point": "rvt:geom:point#m-e30-p1"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v2",
+          "point": "rvt:geom:point#m-e30-p2"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v3",
+          "point": "rvt:geom:point#m-e30-p3"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v4",
+          "point": "rvt:geom:point#m-e30-p4"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v5",
+          "point": "rvt:geom:point#m-e30-p5"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v6",
+          "point": "rvt:geom:point#m-e30-p6"
+        },
+        {
+          "id": "rvt:geom:vertex#m-e30-v7",
+          "point": "rvt:geom:point#m-e30-p7"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAAAAAAAAAAAAAElFTkSuQmCC",
+            "kind": "embedded"
+          },
+          "id": "rvt:document:asset#preview",
+          "media_type": "image/png",
+          "name": "document preview"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "rvt:param:attribute#m-e0-computed-params",
+          "name": "rvt.computed_not_stored_parameters",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Area (host/computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Volume (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Perimeter (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Length (computed curve/element)"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Top"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Bottom"
+            },
+            {
+              "kind": "string",
+              "value": "Thickness (compound host aggregate)"
+            },
+            {
+              "kind": "string",
+              "value": "Actual Tread Depth / Riser Height (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Unconnected Height (when top-constrained to a level)"
+            },
+            {
+              "kind": "string",
+              "value": "Formula-evaluated outputs (only last cached value is stored)"
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [
+            "rvt:geom:body#m-e30-b0"
+          ],
+          "bom_properties": {},
+          "id": "rvt:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "rvt": {
+        "param_defs": [
+          {
+            "element_id": 10,
+            "group": "Other",
+            "id": "rvt:param:attribute#m-e10-pdef",
+            "is_instance": false,
+            "kind": "family",
+            "name": "Width",
+            "owner_class": "ParamElemFamily",
+            "spec_type_id": "autodesk.spec.aec:length-2.0.0",
+            "storage_type": "Double"
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "rvt.all_local_changes_saved": "false",
+        "rvt.author": "Autodesk Revit",
+        "rvt.basic_file_info_version": "14",
+        "rvt.build": "20230501_1200(x64)",
+        "rvt.category": "Generic Models",
+        "rvt.central_reload_version": "1",
+        "rvt.client_app_name": "RevitApplication",
+        "rvt.dangling_ref_count": "0",
+        "rvt.dimension_count": "0",
+        "rvt.document_guid": "dddf3e0e-b92e-4c55-8121-a336004c953a",
+        "rvt.document_increments": "1",
+        "rvt.document_kind": "family",
+        "rvt.elem_table_stride": "52",
+        "rvt.element_count": "9",
+        "rvt.face_count": "6",
+        "rvt.family.configuration_count": "2",
+        "rvt.family.doc_count": "1",
+        "rvt.family.form_count": "1",
+        "rvt.family.hosting": "unhosted",
+        "rvt.family.parameter_count": "1",
+        "rvt.family.shared": "false",
+        "rvt.family_count": "1",
+        "rvt.family_doc_count": "0",
+        "rvt.family_variation_count": "2",
+        "rvt.format_version": "2024",
+        "rvt.global_stream_count": "4",
+        "rvt.grid_count": "0",
+        "rvt.history_episode_count": "1",
+        "rvt.is_single_user_cloud_model": "false",
+        "rvt.level_count": "0",
+        "rvt.locale": "ENU",
+        "rvt.material_count": "0",
+        "rvt.mesh_count": "0",
+        "rvt.model_identity": "00000000-0000-0000-0000-000000000000",
+        "rvt.open_workset_default": "3",
+        "rvt.partition_count": "1",
+        "rvt.preview_height": "16",
+        "rvt.preview_width": "16",
+        "rvt.product": "Revit",
+        "rvt.product_version": "2024",
+        "rvt.project_guid": "04030201-0605-0807-090a-0b0c0d0e0f10",
+        "rvt.record_err_count": "0",
+        "rvt.record_ok_count": "9",
+        "rvt.record_short_count": "0",
+        "rvt.release_era": "tagged_segments_64",
+        "rvt.revit_lt_or_spark": "false",
+        "rvt.saved_view_count": "0",
+        "rvt.schedule_count": "0",
+        "rvt.schema_class_count": "49",
+        "rvt.sheet_body_count": "0",
+        "rvt.sheet_count": "0",
+        "rvt.solid_body_count": "1",
+        "rvt.tag_count": "0",
+        "rvt.text_note_count": "0",
+        "rvt.title": "BoxFamily",
+        "rvt.type_count": "0",
+        "rvt.unread_class_count": "0",
+        "rvt.updated": "2023-01-15T12:00:00Z",
+        "rvt.view_count": "0",
+        "rvt.viewport_count": "0",
+        "rvt.wire_body_count": "0",
+        "rvt.worksharing": "Not enabled",
+        "rvt.worksharing_role": "not_enabled"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "basic_file_info_version": "14",
+              "format_version": "2024"
+            },
+            "dialect": "rvt:family"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "basic_file_info_version": "14",
+            "format_version": "2024"
+          },
+          "dialect": "rvt:family"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.geometry-pending",
+            "kind": "geometry_not_transferred",
+            "namespace": "rvt"
+          }
+        },
+        "message": "4 standalone model `CurveElem` line(s) are not yet placed into a 3D wireframe carrier",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "965541cab49bee50fcee3a778fba819ff19d896af110c5c07a288ec03b4a8fe7",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

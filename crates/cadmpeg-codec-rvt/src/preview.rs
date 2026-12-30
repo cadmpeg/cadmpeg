@@ -5,7 +5,7 @@
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
 use cadmpeg_ir::CadIr;
 
 // resource-cap: MAX_PREVIEW_BYTES = 2
@@ -154,10 +154,7 @@ pub(crate) fn attach_asset(
     let data = AssetData::new(preview.png_bytes.to_vec())
         .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?;
     let asset = Asset::try_new(
-        AssetId::compose(
-            &cadmpeg_ir::identity_namespace!("rvt", "document", "asset"),
-            cadmpeg_ir::identity_key!("preview"),
-        ),
+        crate::ids::preview_asset_id(),
         Some("document preview".into()),
         Some("image/png".into()),
         AssetContent::Embedded { data },

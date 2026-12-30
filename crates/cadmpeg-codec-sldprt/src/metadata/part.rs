@@ -30,19 +30,30 @@ pub(crate) fn parse(bytes: &[u8]) -> Root {
     if root.schema != 1 {
         return Root::Unsupported;
     }
-    let body = root.body();
-    let Some(first_word) = View::u32_le_at(bytes, body + short::FIRST_WORD) else {
+    let Some(body) = root.body() else {
         return Root::Unsupported;
     };
-    let declares = |at: usize, name: &str| {
-        declaration_at(bytes, at).is_some_and(|found| found.schema == 1 && found.name == name)
+    let Some(first_word) = body
+        .checked_add(short::FIRST_WORD)
+        .and_then(|at| View::u32_le_at(bytes, at))
+    else {
+        return Root::Unsupported;
     };
-    let short = declares(body + short::LEN, "moHeader_c");
-    let long = View::u32_le_at(bytes, body + long::RESERVED) == Some(0)
-        && declares(body + long::LEN, "moNodeName_c");
+    let declares = |at: Option<usize>, name: &str| {
+        at.and_then(|at| declaration_at(bytes, at))
+            .is_some_and(|found| found.schema == 1 && found.name == name)
+    };
+    let short = declares(body.checked_add(short::LEN), "moHeader_c");
+    let long = body
+        .checked_add(long::RESERVED)
+        .and_then(|at| View::u32_le_at(bytes, at))
+        == Some(0)
+        && declares(body.checked_add(long::LEN), "moNodeName_c");
     let trailing_word = match (short, long) {
         (true, false) => None,
-        (false, true) => View::u32_le_at(bytes, body + long::TRAILING_WORD),
+        (false, true) => body
+            .checked_add(long::TRAILING_WORD)
+            .and_then(|at| View::u32_le_at(bytes, at)),
         _ => return Root::Unsupported,
     };
     Root::Supported(Prefix {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact forty-byte datum-plane descriptors.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact::CompactIndexAtom;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,8 +31,9 @@ impl PlaneDescriptor {
             return None;
         }
         let schema = CompactIndexAtom::read(suffix.get(2..)?)?;
-        let label_start = 2 + schema.raw().len() + 3;
-        if suffix.get(2 + schema.raw().len()..label_start) != Some(&[0xff, 0x02, 0x01]) {
+        let schema_end = 2_usize.checked_add(schema.raw().len())?;
+        let label_start = schema_end.checked_add(3_usize)?;
+        if suffix.get(schema_end..label_start) != Some(&[0xff, 0x02, 0x01]) {
             return None;
         }
         let label = suffix.get(label_start..)?;

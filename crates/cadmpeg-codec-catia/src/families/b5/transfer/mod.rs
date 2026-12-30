@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -158,26 +159,42 @@ impl OwnershipPlan {
         components
     }
 
-    fn append(&mut self, other: Self) {
+    fn append(&mut self, other: Self) -> Result<(), cadmpeg_core::CodecError> {
         let faces = self.face_components.len();
-        let components = self.bodies.last().map_or(0, |body| body.components.end);
-        self.bodies
-            .extend(other.bodies.into_iter().map(|body| BodyPlan {
-                components: components + body.components.start..components + body.components.end,
-                ..body
-            }));
-        self.face_components.extend(
-            other
-                .face_components
-                .into_iter()
-                .map(|component| components + component),
-        );
-        self.loop_owners.extend(
-            other
-                .loop_owners
-                .into_iter()
-                .map(|(loop_id, face)| (loop_id, faces + face)),
-        );
+        let components = self
+            .bodies
+            .last()
+            .map_or(0usize, |body| body.components.end);
+        let overflow = || cadmpeg_core::CodecError::malformed("catia b5 ownership plan overflow");
+        let bodies = other
+            .bodies
+            .into_iter()
+            .map(|body| {
+                Ok(BodyPlan {
+                    components: components
+                        .checked_add(body.components.start)
+                        .ok_or_else(overflow)?
+                        ..components
+                            .checked_add(body.components.end)
+                            .ok_or_else(overflow)?,
+                    ..body
+                })
+            })
+            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
+        let face_components = other
+            .face_components
+            .into_iter()
+            .map(|component| components.checked_add(component).ok_or_else(overflow))
+            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
+        let loop_owners = other
+            .loop_owners
+            .into_iter()
+            .map(|(loop_id, face)| Ok((loop_id, faces.checked_add(face).ok_or_else(overflow)?)))
+            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
+        self.bodies.extend(bodies);
+        self.face_components.extend(face_components);
+        self.loop_owners.extend(loop_owners);
+        Ok(())
     }
 }
 
@@ -194,8 +211,16 @@ struct OrientedLoopMember {
 
 impl OrientedLoop {
     fn member_order(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        let n = self.members.len();
-        (0..n).map(move |i| if self.flipped { n - 1 - i } else { i })
+        let indices = 0..self.members.len();
+        let (forward, backward) = if self.flipped {
+            (None, Some(indices.rev()))
+        } else {
+            (Some(indices), None)
+        };
+        forward
+            .into_iter()
+            .flatten()
+            .chain(backward.into_iter().flatten())
     }
 }
 
@@ -215,8 +240,8 @@ struct TransferPlan {
 }
 
 impl TransferPlan {
-    fn append(&mut self, other: Self) {
-        self.ownership.append(other.ownership);
+    fn append(&mut self, other: Self) -> Result<(), cadmpeg_core::CodecError> {
+        self.ownership.append(other.ownership)?;
         self.face_senses.extend(other.face_senses);
         self.surface_plan.extend(other.surface_plan);
         self.pcurve_plan.extend(other.pcurve_plan);
@@ -228,6 +253,7 @@ impl TransferPlan {
         self.exact_support_edges.extend(other.exact_support_edges);
         self.exact_support_curves.extend(other.exact_support_curves);
         self.used_vertices.extend(other.used_vertices);
+        Ok(())
     }
 }
 
@@ -350,7 +376,7 @@ pub(in crate::families) fn transfer_groups(
             }
         }
         match &mut planned {
-            Some(planned) => planned.append(plan),
+            Some(planned) => planned.append(plan)?,
             None => planned = Some(plan),
         }
         outcome.transferred.extend(&group.faces);
@@ -914,9 +940,9 @@ fn build_plan(
             let [start, end] = graph.vertices.edge_points(edge)?;
             let tolerances = vertices.map(|vertex| {
                 endpoint_gate_radius(
-                    gate_residuals
-                        .get(&vertex.combined_index(graph.vertices.raw_points().len()))
-                        .copied(),
+                    vertex
+                        .combined_index(graph.vertices.raw_points().len())
+                        .and_then(|index| gate_residuals.get(&index).copied()),
                 )
             });
             if let Err(error) =
@@ -957,7 +983,7 @@ fn build_plan(
         let mut used_vertices = HashSet::new();
         for edge in &edge_ids {
             for vertex in graph.vertices.edges()[edge] {
-                used_vertices.insert(vertex.combined_index(graph.vertices.raw_points().len()));
+                used_vertices.insert(vertex.combined_index(graph.vertices.raw_points().len())?);
             }
         }
 
@@ -1456,7 +1482,7 @@ fn point3(value: [f64; 3]) -> Point3 {
 }
 
 fn subtract(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    (Vector3::from(left) - Vector3::from(right)).into()
+    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
 }
 
 fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {

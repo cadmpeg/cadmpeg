@@ -2,6 +2,8 @@
 //! What a dimension measures on the points and the lines of a solved sketch,
 //! in the plane or in space, and the search for those that have its value.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
@@ -148,14 +150,13 @@ impl<T: Copy> SketchShapes<T> {
 }
 
 pub(super) fn unordered_pairs<T: Copy>(
-    items: impl Iterator<Item = T> + Clone,
+    mut items: impl Iterator<Item = T> + Clone,
 ) -> impl Iterator<Item = (T, T)> {
-    items.clone().enumerate().flat_map(move |(ordinal, first)| {
-        items
-            .clone()
-            .skip(ordinal + 1)
-            .map(move |second| (first, second))
+    std::iter::from_fn(move || {
+        let first = items.next()?;
+        Some(items.clone().map(move |second| (first, second)))
     })
+    .flatten()
 }
 
 pub(super) fn lines_of_length<T: Copy>(
@@ -200,7 +201,8 @@ fn at_one_place(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool 
     let size = Shape::Point(first)
         .reach()
         .max(Shape::Point(second).reach());
-    (second - first).norm() <= length_tolerance(size, linear_tolerance)
+    Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z).norm()
+        <= length_tolerance(size, linear_tolerance)
 }
 
 pub(super) fn places<T: Copy>(

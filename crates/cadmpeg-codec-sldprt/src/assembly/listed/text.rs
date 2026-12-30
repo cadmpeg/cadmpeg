@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed strings and object tags of the streams that hold component records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -21,7 +22,8 @@ pub(super) fn text(
     payload: &[u8],
     at: usize,
 ) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(range) = text_range(payload, at).filter(|range| range.len() / 2 <= LONGEST_TEXT)
+    const LONGEST_TEXT_BYTES: usize = LONGEST_TEXT * 2;
+    let Some(range) = text_range(payload, at).filter(|range| range.len() <= LONGEST_TEXT_BYTES)
     else {
         return Ok(None);
     };
@@ -63,27 +65,30 @@ impl Tag<'_> {
 
 /// The class tag that ends at `end` and its start.
 pub(super) fn tag_before(payload: &[u8], end: usize) -> Option<(Tag<'_>, usize)> {
+    const LONG_TAG_LEN: usize = size_of::<u16>() + size_of::<u32>();
+    const MIN_DECL_LEN: usize = header::LEN + 1;
+    // resource-cap: MAX_DECL_LEN = N
+    const MAX_DECL_LEN: usize = header::LEN + LONGEST_CLASS_NAME;
     let ends = |start: usize| {
         let (tag, after) = tag(payload, start)?;
         (after == end && !matches!(tag, Tag::Object(_))).then_some((tag, start))
     };
-    let long = size_of::<u16>() + size_of::<u32>();
-    (header::LEN + 1..=header::LEN + LONGEST_CLASS_NAME)
-        .chain([long, size_of::<u16>()])
+    (MIN_DECL_LEN..=MAX_DECL_LEN)
+        .chain([LONG_TAG_LEN, size_of::<u16>()])
         .find_map(|len| ends(end.checked_sub(len)?))
 }
 
 /// The tag at `at` and its end.
 pub(super) fn tag(payload: &[u8], at: usize) -> Option<(Tag<'_>, usize)> {
     let word = View::u16_le_at(payload, at)?;
-    let short = at + size_of::<u16>();
+    let short = at.checked_add(size_of::<u16>())?;
     if word == u16::MAX {
         let declaration = declaration_at(payload, at)?;
-        return Some((Tag::Declaration(declaration.name), declaration.body()));
+        return Some((Tag::Declaration(declaration.name), declaration.body()?));
     }
     if word == LONG_TAG_WORD {
         let long = View::u32_le_at(payload, short)?;
-        let end = short + size_of::<u32>();
+        let end = short.checked_add(size_of::<u32>())?;
         let number = long & !LONG_CLASS_TAG_BIT;
         return Some(if long == number {
             (Tag::Object(number), end)

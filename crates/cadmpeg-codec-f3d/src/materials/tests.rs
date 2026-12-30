@@ -1747,3 +1747,29 @@ fn conflicting_physical_materials_keep_first_and_description_names_material() {
         1
     );
 }
+
+#[test]
+fn generic_connection_delta_rejects_u32_max_length_and_advances_valid_entries() {
+    let mut overflowing = vec![0_u8; 112];
+    overflowing[102] = 1;
+    overflowing[104..108].copy_from_slice(&1_u32.to_le_bytes());
+    overflowing[108..112].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&overflowing, 0), None);
+
+    let mut one_entry = vec![0_u8; 115];
+    one_entry[102] = 1;
+    one_entry[104..108].copy_from_slice(&1_u32.to_le_bytes());
+    one_entry[108..112].copy_from_slice(&3_u32.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&one_entry, 0), Some(12));
+
+    let mut two_entries = vec![0_u8; 123];
+    two_entries[102] = 1;
+    two_entries[104..108].copy_from_slice(&2_u32.to_le_bytes());
+    two_entries[108..112].copy_from_slice(&2_u32.to_le_bytes());
+    two_entries[114..118].copy_from_slice(&5_u32.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&two_entries, 0), Some(20));
+
+    let mut zero_entries = vec![0_u8; 103];
+    zero_entries[102] = 0;
+    assert_eq!(super::generic_connection_delta(&zero_entries, 0), Some(0));
+}

@@ -3,6 +3,8 @@
 //! component node and the browser entries of the Design records the
 //! browser shows (f3d.md §3.1, "Browser segment of a Base Feature design").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
@@ -531,13 +533,18 @@ impl Browser {
                 ],
             )?;
             let mut bytes = record.bytes;
-            let at = |offset: usize| offset..offset + 4;
-            bytes[at(layout::base_feature_browser_entry::POSITION)]
-                .copy_from_slice(&entry.position.to_le_bytes());
-            bytes[at(layout::base_feature_browser_entry::CHILD_COUNT)]
-                .copy_from_slice(&count(children.len())?.to_le_bytes());
-            bytes[at(layout::base_feature_browser_entry::KIND_LENGTH)]
-                .copy_from_slice(&count(entry.kind.len())?.to_le_bytes());
+            let at = |offset: usize| -> Result<std::ops::Range<usize>, CodecError> {
+                let end = offset.checked_add(4).ok_or_else(|| {
+                    CodecError::NotImplemented("Browser record offset overflow".into())
+                })?;
+                Ok(offset..end)
+            };
+            let position_slot = at(layout::base_feature_browser_entry::POSITION)?;
+            let child_count_slot = at(layout::base_feature_browser_entry::CHILD_COUNT)?;
+            let kind_length_slot = at(layout::base_feature_browser_entry::KIND_LENGTH)?;
+            bytes[position_slot].copy_from_slice(&entry.position.to_le_bytes());
+            bytes[child_count_slot].copy_from_slice(&count(children.len())?.to_le_bytes());
+            bytes[kind_length_slot].copy_from_slice(&count(entry.kind.len())?.to_le_bytes());
             let mut tail = bytes.split_off(layout::base_feature_browser_entry::TERMINATOR);
             bytes.extend_from_slice(entry.kind.as_bytes());
             bytes.append(&mut tail);

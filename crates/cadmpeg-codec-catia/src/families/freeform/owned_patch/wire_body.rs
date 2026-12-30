@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode selected native wire bodies (`b2 13 5b` -> `b2 03 5c` -> `b2 03 5e`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -63,19 +65,20 @@ pub(super) fn decode_body(
             return None;
         }
         let wire_bytes = payload(bytes, wire_frame)?;
-        let edge_count = usize::from(wire_bytes.first()?.checked_sub(0x80)?);
+        let marker = *wire_bytes.first()?;
+        let edge_count = usize::from(marker.checked_sub(0x80)?);
         if edge_count == 0 {
             return None;
         }
-        let mut at = 1;
+        let mut at = 1_usize;
         let mut edge_refs = Vec::new();
         for _ in 0..edge_count {
             edge_refs.push(allocation_reference(wire_bytes, &mut at)?);
         }
-        if *wire_bytes.get(at)? != u8::try_from(0x80 + edge_count).ok()? {
+        if *wire_bytes.get(at)? != marker {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1)?;
         let mut tail = View::over_retained(wire_bytes.get(at..)?);
         for _ in 0..edge_count {
             let orient = tail.u16_le()?;

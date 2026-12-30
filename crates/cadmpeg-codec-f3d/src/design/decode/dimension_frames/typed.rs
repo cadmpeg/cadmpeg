@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read dimension frames whose references are 51-byte typed local references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
@@ -103,10 +105,9 @@ enum Source<'a> {
 
 /// Whether the paired part at `paired_byte_offset` ends at or before `limit`.
 fn paired_part_ends_by(paired_byte_offset: u64, limit: u64) -> bool {
+    const PAIRED_CLOSING_END: usize = paired::CONTAINER_CLOSING + TYPED_LOCAL_REFERENCE_LEN;
     paired_byte_offset
-        .checked_add(u64_from_index(
-            paired::CONTAINER_CLOSING + TYPED_LOCAL_REFERENCE_LEN,
-        ))
+        .checked_add(u64_from_index(PAIRED_CLOSING_END))
         .is_some_and(|end| end <= limit)
 }
 
@@ -282,10 +283,15 @@ pub(crate) fn decode_typed_dimension_frames(
             let scan_bytes = &bytes[..end
                 .checked_add(11)
                 .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
-            let offsets = indexed_record_offsets(scan_bytes.get(start..).unwrap_or_default())
-                .map(|header| (start + header.offset, header.record_index))
-                .filter(|(at, _)| *at < end)
-                .collect::<Vec<_>>();
+            let mut offsets = Vec::new();
+            for header in indexed_record_offsets(scan_bytes.get(start..).unwrap_or_default()) {
+                let at = start.checked_add(header.offset).ok_or_else(|| {
+                    CodecError::malformed("F3D typed dimension frame offset overflow")
+                })?;
+                if at < end {
+                    offsets.push((at, header.record_index));
+                }
+            }
             let mut by_index = HashMap::<u32, Vec<usize>>::new();
             for (at, record_index) in &offsets {
                 by_index.entry(*record_index).or_default().push(*at);
@@ -305,9 +311,14 @@ pub(crate) fn decode_typed_dimension_frames(
                 else {
                     continue;
                 };
-                position = usize::try_from(frame.paired_byte_offset()).map_err(|_| {
-                    CodecError::malformed("F3D typed dimension frame offset is not representable")
-                })? + 1;
+                position = usize::try_from(frame.paired_byte_offset())
+                    .ok()
+                    .and_then(|offset| offset.checked_add(1))
+                    .ok_or_else(|| {
+                        CodecError::malformed(
+                            "F3D typed dimension frame offset is not representable",
+                        )
+                    })?;
                 if decoded.insert(frame.byte_offset()) {
                     frame.id = design_record_id(
                         &entry.name,
@@ -319,12 +330,15 @@ pub(crate) fn decode_typed_dimension_frames(
             }
         }
         let mut read = HashSet::new();
-        let mut frames_of = HashMap::<_, usize>::new();
+        let mut frames_of = HashMap::<u32, usize>::new();
         for frame in &out[first..] {
             read.insert(u64::from(frame.record_index));
-            *frames_of
+            let count = frames_of
                 .entry(frame.governing_companion_record_index)
-                .or_default() += 1;
+                .or_default();
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D typed dimension frame count overflow"))?;
         }
         let mut outside = Vec::new();
         for record in registered_dimension_frames(scan, &entry.name)? {
@@ -340,9 +354,12 @@ pub(crate) fn decode_typed_dimension_frames(
                     ":design-dimension-annotation-frame#",
                     frame.byte_offset(),
                 );
-                *frames_of
+                let count = frames_of
                     .entry(frame.governing_companion_record_index)
-                    .or_default() += 1;
+                    .or_default();
+                *count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D typed dimension frame count overflow")
+                })?;
                 outside.push(frame);
             }
         }
@@ -383,14 +400,15 @@ fn parse_typed_dimension_frame(
 ) -> Option<DesignDimensionAnnotationFrame> {
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame_type = context.class_type(bytes, start)?;
-    if bytes.get(start + head::ZERO_RUN..start + head::MARKER) != Some(&head::ZERO_RUN_VALUE)
-        || bytes.get(start + head::MARKER) != Some(&head::MARKER_VALUE)
-        || !context.is_null_locus(bytes, start + head::NULL_LOCUS)
+    let head_bytes = bytes.get(start..)?;
+    if head_bytes.get(head::ZERO_RUN..head::MARKER) != Some(&head::ZERO_RUN_VALUE)
+        || head_bytes.get(head::MARKER) != Some(&head::MARKER_VALUE)
+        || !context.is_null_locus(bytes, start.checked_add(head::NULL_LOCUS)?)
     {
         return None;
     }
     let record_index = View::u32_le_at(bytes, after_tag)?;
-    let count = usize::try_from(View::u32_le_at(bytes, start + head::OPERAND_COUNT)?).ok()?;
+    let count = usize::try_from(View::u32_le_at(head_bytes, head::OPERAND_COUNT)?).ok()?;
     if !(2..=3).contains(&count) {
         return None;
     }
@@ -404,11 +422,12 @@ fn parse_typed_dimension_frame(
         } else {
             Some(context.geometry_reference(bytes, at)?)
         };
+        let role_at = at.checked_add(TYPED_LOCAL_REFERENCE_LEN)?;
         operands.push(DesignDimensionAnnotationOperand {
             geometry_record_index,
-            geometry_reference_offset: u64_from_index(at + 1),
-            role: View::u32_le_at(bytes, at + TYPED_LOCAL_REFERENCE_LEN)?,
-            role_offset: u64_from_index(at + TYPED_LOCAL_REFERENCE_LEN),
+            geometry_reference_offset: u64_from_index(at.checked_add(1)?),
+            role: View::u32_le_at(bytes, role_at)?,
+            role_offset: u64_from_index(role_at),
         });
     }
     let after_operands = start
@@ -432,15 +451,16 @@ fn parse_typed_dimension_frame(
         return None;
     }
 
-    let member_count = count - 1;
+    let member_count = count.checked_sub(1)?;
     let members_at = paired_byte_offset
         .checked_sub(1)?
         .checked_sub(member_count.checked_mul(TYPED_LOCAL_REFERENCE_LEN)?)?;
     let owner_at = members_at
         .checked_sub(4)?
         .checked_sub(TYPED_LOCAL_REFERENCE_LEN)?;
-    if bytes.get(paired_byte_offset - 1) != Some(&0)
-        || View::u32_le_at(bytes, members_at - 4).and_then(|stored| usize::try_from(stored).ok())
+    if bytes.get(paired_byte_offset.checked_sub(1)?) != Some(&0)
+        || View::u32_le_at(bytes, members_at.checked_sub(4)?)
+            .and_then(|stored| usize::try_from(stored).ok())
             != Some(member_count)
     {
         return None;
@@ -465,7 +485,7 @@ fn parse_typed_dimension_frame(
         let at = members_at.checked_add(ordinal.checked_mul(TYPED_LOCAL_REFERENCE_LEN)?)?;
         return_members.push(Located {
             value: context.geometry_reference(bytes, at)?,
-            offset: u64_from_index(at + 1),
+            offset: u64_from_index(at.checked_add(1)?),
         });
     }
 
@@ -487,20 +507,21 @@ fn parse_typed_dimension_frame(
         return None;
     }
     let container = paired_byte_offset.checked_add(paired::CONTAINER)?;
+    let paired_bytes = bytes.get(paired_byte_offset..)?;
     let owner_reference = context.typed_reference(bytes, container)?;
     let flag = *bytes.get(paired_byte_offset.checked_add(paired::FLAG)?)?;
     if !context.sketch_entities.contains(&owner_reference)
         || !context
             .record_type(owner_reference)?
             .eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID)
-        || bytes.get(paired_byte_offset + paired::ZERO_RUN..paired_byte_offset + paired::CONTAINER)
-            != Some(&paired::ZERO_RUN_VALUE)
-        || bytes.get(paired_byte_offset + paired::ZERO_RUN_2..paired_byte_offset + paired::SCALE)
-            != Some(&paired::ZERO_RUN_2_VALUE)
-        || View::f32_le_at(bytes, paired_byte_offset + paired::SCALE) != Some(paired::SCALE_VALUE)
-        || bytes.get(paired_byte_offset + paired::ZERO) != Some(&paired::ZERO_VALUE)
-        || typed_local_reference(bytes, paired_byte_offset + paired::CONTAINER_CLOSING)
-            != typed_local_reference(bytes, container)
+        || paired_bytes.get(paired::ZERO_RUN..paired::CONTAINER) != Some(&paired::ZERO_RUN_VALUE)
+        || paired_bytes.get(paired::ZERO_RUN_2..paired::SCALE) != Some(&paired::ZERO_RUN_2_VALUE)
+        || View::f32_le_at(paired_bytes, paired::SCALE) != Some(paired::SCALE_VALUE)
+        || paired_bytes.get(paired::ZERO) != Some(&paired::ZERO_VALUE)
+        || typed_local_reference(
+            bytes,
+            paired_byte_offset.checked_add(paired::CONTAINER_CLOSING)?,
+        ) != typed_local_reference(bytes, container)
     {
         return None;
     }
@@ -519,13 +540,13 @@ fn parse_typed_dimension_frame(
         annotation_bytes: bytes.get(annotation_byte_offset..owner_at)?.to_vec(),
         annotation_byte_offset: u64_from_index(annotation_byte_offset),
         governing_owner_record_index,
-        governing_owner_reference_offset: u64_from_index(owner_at + 1),
+        governing_owner_reference_offset: u64_from_index(owner_at.checked_add(1)?),
         return_members,
         paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
             .ok()?,
         paired_byte_offset: u64_from_index(paired_byte_offset),
         owner_reference,
-        owner_reference_offset: u64_from_index(container + 1),
+        owner_reference_offset: u64_from_index(container.checked_add(1)?),
     };
     DesignDimensionAnnotationFrame::try_new_typed(draft, flag).ok()
 }

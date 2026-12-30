@@ -6,6 +6,7 @@
 //! primitive values. Unknown and truncated input remains explicit in the token
 //! stream.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::assemble_f64_be;
 use cadmpeg_core::decode::{BoundedCount, View};
@@ -74,7 +75,7 @@ pub(crate) type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
 
 pub(crate) fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
     (payload.get(cursor) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, mut cursor) = compact_int(payload, cursor + 1)?;
+    let (count, mut cursor) = compact_int(payload, cursor.checked_add(1)?)?;
     let entity_ref = if payload.get(cursor) == Some(&token::ENTITY_REF) {
         let start = cursor;
         let (value, next) = entity_ref(payload, cursor)?;
@@ -118,7 +119,11 @@ pub(crate) fn raw_array_header<'a>(
     let count = array_count(view, count)?;
     let stored = view.unread();
     let class = array_class(view, class)?;
-    let class_bytes = stored.get(..stored.len().checked_sub(view.unread().len() + 1)?)?;
+    let class_bytes = stored.get(
+        ..stored
+            .len()
+            .checked_sub(view.unread().len().checked_add(1)?)?,
+    )?;
     Some(RawArrayHeader {
         count,
         class,
@@ -179,7 +184,7 @@ pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usiz
 
 pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
     let first = cadmpeg_core::bytes::find(region, needle)?;
-    cadmpeg_core::bytes::find_from(region, needle, first + 1)
+    cadmpeg_core::bytes::find_from(region, needle, first.checked_add(1)?)
         .is_none()
         .then_some(first)
 }
@@ -224,60 +229,72 @@ pub(crate) enum TokenKind {
 }
 
 pub(crate) fn tokens(data: &[u8]) -> impl Iterator<Item = Token> + '_ {
-    let mut offset = 0;
+    let mut offset = Some(0_usize);
     std::iter::from_fn(move || {
-        let token = token_at(data, offset)?;
-        offset += token.length;
+        let current = offset?;
+        let token = token_at(data, current)?;
+        offset = current.checked_add(token.length);
         Some(token)
     })
 }
 
 pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
     let &head = data.get(offset)?;
+    let remaining = data.len().checked_sub(offset)?;
     let (length, kind) = match head {
-        token::NAMED_RECORD => match data
-            .get(offset + 2..)
+        token::NAMED_RECORD => match offset
+            .checked_add(2)
+            .and_then(|start| data.get(start..))
             .and_then(|rest| rest.iter().position(|&b| b == 0))
         {
-            Some(name_len) => (name_len + 3, TokenKind::NamedRecord),
-            None => (data.len() - offset, TokenKind::Truncated(head)),
+            Some(name_len) => (name_len.checked_add(3)?, TokenKind::NamedRecord),
+            None => (remaining, TokenKind::Truncated(head)),
         },
-        token::ENTITY_REF => match reference_id(data, offset + 1) {
-            Ok((_, end)) => (end - offset, TokenKind::EntityReference),
-            Err(_) => (data.len() - offset, TokenKind::Truncated(head)),
+        token::ENTITY_REF => match offset.checked_add(1).map(|start| reference_id(data, start)) {
+            Some(Ok((_, end))) => (end.checked_sub(offset)?, TokenKind::EntityReference),
+            _ => (remaining, TokenKind::Truncated(head)),
         },
-        token::ARRAY_OPEN => match compact_int(data, offset + 1) {
-            Some((_, end)) => (end - offset, TokenKind::ArrayOpen),
-            None => (data.len() - offset, TokenKind::Truncated(head)),
+        token::ARRAY_OPEN => match offset
+            .checked_add(1)
+            .and_then(|start| compact_int(data, start))
+        {
+            Some((_, end)) => (end.checked_sub(offset)?, TokenKind::ArrayOpen),
+            None => (remaining, TokenKind::Truncated(head)),
         },
         token::SCALAR_BODY => {
-            match compact_int(data, offset + 1).and_then(|(_, end)| compact_int(data, end)) {
-                Some((_, end)) => (end - offset, TokenKind::ScalarBody),
-                None => (data.len() - offset, TokenKind::Truncated(head)),
+            match offset
+                .checked_add(1)
+                .and_then(|start| compact_int(data, start))
+                .and_then(|(_, end)| compact_int(data, end))
+            {
+                Some((_, end)) => (end.checked_sub(offset)?, TokenKind::ScalarBody),
+                None => (remaining, TokenKind::Truncated(head)),
             }
         }
         token::ARRAY_CLOSE => (1, TokenKind::ArrayClose),
         0xe2 => (1, TokenKind::CompoundOpen),
         token::COMPOUND_CLOSE => (1, TokenKind::CompoundClose),
         0x29 | 0x2a | 0x2e | 0x2f | 0x42 | 0x43 | 0x47 | 0x48 => {
-            if offset + 3 <= data.len() {
+            if offset.checked_add(3).is_some_and(|end| end <= data.len()) {
                 (3, TokenKind::ShortFloat)
             } else {
-                (data.len() - offset, TokenKind::Truncated(head))
+                (remaining, TokenKind::Truncated(head))
             }
         }
         0x5e => {
-            if offset + 7 <= data.len() {
+            if offset.checked_add(7).is_some_and(|end| end <= data.len()) {
                 (7, TokenKind::SevenByteFloat)
             } else {
-                (data.len() - offset, TokenKind::Truncated(head))
+                (remaining, TokenKind::Truncated(head))
             }
         }
-        0x46 | 0x2d if offset + 8 <= data.len() => (8, TokenKind::WorldCoordinate),
-        0x46 | 0x2d => (data.len() - offset, TokenKind::Truncated(head)),
+        0x46 | 0x2d if offset.checked_add(8).is_some_and(|end| end <= data.len()) => {
+            (8, TokenKind::WorldCoordinate)
+        }
+        0x46 | 0x2d => (remaining, TokenKind::Truncated(head)),
         0..=0xbf => match compact_int(data, offset) {
-            Some((_, end)) => (end - offset, TokenKind::CompactInt),
-            None => (data.len() - offset, TokenKind::Truncated(head)),
+            Some((_, end)) => (end.checked_sub(offset)?, TokenKind::CompactInt),
+            None => (remaining, TokenKind::Truncated(head)),
         },
         0xe1 | 0xe4 | 0xe5 | 0xe6 | 0xe8 | 0xf1 | 0xf2 | 0xf3 | 0xf5 | 0xf6 => {
             (1, TokenKind::OtherStructural(head))
@@ -301,10 +318,13 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
 pub(crate) fn compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
     let &head = data.get(offset)?;
     match head {
-        0..=0x7f => Some((u32::from(head), offset + 1)),
+        0..=0x7f => Some((u32::from(head), offset.checked_add(1)?)),
         0x80..=0xbf => {
-            let &tail = data.get(offset + 1)?;
-            Some(((u32::from(head - 0x80) << 8) | u32::from(tail), offset + 2))
+            let &tail = data.get(offset.checked_add(1)?)?;
+            Some((
+                (u32::from(head & 0x3f) << 8) | u32::from(tail),
+                offset.checked_add(2)?,
+            ))
         }
         _ => None,
     }
@@ -314,7 +334,7 @@ pub(crate) fn compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
 /// offset after it.
 pub(crate) fn nullable_compact_int(data: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
     if data.get(offset) == Some(&0xf6) {
-        return Some((None, offset + 1));
+        return Some((None, offset.checked_add(1)?));
     }
     let (value, next) = compact_int(data, offset)?;
     Some((Some(value), next))
@@ -329,11 +349,11 @@ pub(crate) fn canonical_packed_int(payload: &[u8], offset: usize) -> Option<(u32
 pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     match *payload.get(offset)? {
         head @ 0xc0..=0xdf => {
-            let high = u32::from(*payload.get(offset + 1)?);
-            let low = u32::from(*payload.get(offset + 2)?);
+            let high = u32::from(*payload.get(offset.checked_add(1)?)?);
+            let low = u32::from(*payload.get(offset.checked_add(2)?)?);
             Some((
-                (u32::from(head - 0xc0) << 16) | (high << 8) | low,
-                offset + 3,
+                (u32::from(head & 0x1f) << 16) | (high << 8) | low,
+                offset.checked_add(3)?,
             ))
         }
         _ => compact_int(payload, offset),
@@ -353,7 +373,7 @@ pub(crate) fn repeat_run(
 ) -> Option<(usize, usize)> {
     let next = offset.checked_add(1)?;
     match *data.get(offset)? {
-        head @ 0xe4..=0xe6 => Some((usize::from(head - 0xe3), next)),
+        head @ 0xe4..=0xe6 => Some((usize::from(head.checked_sub(0xe3)?), next)),
         0xe7 => {
             let (count, end) = read_count(data, next)?;
             (count > 0).then_some((count, end))
@@ -386,7 +406,7 @@ pub(crate) fn int_run(
     while values.len() < count {
         if let Some((repeats, end)) = repeat_run(data, offset, compact_repeat_count) {
             let previous = *values.last()?;
-            (repeats <= count - values.len()).then_some(())?;
+            (repeats <= count.checked_sub(values.len())?).then_some(())?;
             for _ in 0..repeats {
                 values.push(previous);
             }
@@ -501,8 +521,8 @@ pub(crate) fn is_short_form_float(prefix: u8) -> bool {
 /// `29 eb 33 = 0.85`, `48 22 00 = -9.0`).
 pub(crate) fn short_form_float(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let (byte0, repeat) = short_form_spec(*data.get(offset)?)?;
-    let xx = *data.get(offset + 1)?;
-    let yy = *data.get(offset + 2)?;
+    let xx = *data.get(offset.checked_add(1)?)?;
+    let yy = *data.get(offset.checked_add(2)?)?;
     let mut ieee = [0u8; 8];
     ieee[0] = byte0;
     ieee[1] = xx;
@@ -515,7 +535,7 @@ pub(crate) fn short_form_float(data: &[u8], offset: usize) -> Option<(f64, usize
     }
     // Reconstructed IEEE-754 bytes, not a contiguous file window: byte0 comes
     // from the prefix table, then XX and a fill derived from YY.
-    Some((assemble_f64_be(ieee), offset + 3))
+    Some((assemble_f64_be(ieee), offset.checked_add(3)?))
 }
 
 pub(crate) struct Cursor<'a> {
@@ -551,8 +571,12 @@ impl<'a> Cursor<'a> {
             .get(self.pos..)
             .is_some_and(|tail| tail.starts_with(prefix))
         {
-            self.pos += prefix.len();
-            true
+            if let Some(next) = self.pos.checked_add(prefix.len()) {
+                self.pos = next;
+                true
+            } else {
+                false
+            }
         } else {
             false
         }

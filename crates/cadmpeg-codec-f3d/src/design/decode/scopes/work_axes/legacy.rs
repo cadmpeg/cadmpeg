@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{registered_version, scope_member_matches, Reader, WorkAxisRegistrations};
 use crate::design::decode::scopes::shared_frames::exact_indexed_header_at;
 use crate::layout::work_axis_direct_carrier_class_297 as direct_297;
@@ -61,8 +63,11 @@ pub(super) fn decode(
             frame(records, *axis)
                 .filter(|_| !registered(*axis))
                 .filter(|(start, end)| {
-                    end - start == two_point::LEN
-                        && bytes.get(start + two_point::ZERO_RUN..start + two_point::VALUE_COUNT)
+                    end.checked_sub(*start) == Some(two_point::LEN)
+                        && start
+                            .checked_add(two_point::ZERO_RUN)
+                            .zip(start.checked_add(two_point::VALUE_COUNT))
+                            .and_then(|(from, to)| bytes.get(from..to))
                             == Some(&[0; 10])
                 })
         {
@@ -70,9 +75,14 @@ pub(super) fn decode(
                 return Ok(None);
             }
             let mut reader = Reader::new(source, start, end)?;
+            let value_count_at = source
+                .start()
+                .checked_add(start)
+                .and_then(|base| base.checked_add(two_point::VALUE_COUNT))
+                .ok_or_else(|| CodecError::malformed("axis value count offset overflow"))?;
             reader
                 .view
-                .seek(source.start() + start + two_point::VALUE_COUNT)
+                .seek(value_count_at)
                 .ok_or_else(|| CodecError::malformed("axis value count outside frame"))?;
             let value_count = reader.read(View::req_u32_le);
             let mut candidate = DesignWorkAxisCandidate {
@@ -83,9 +93,14 @@ pub(super) fn decode(
                 ..Default::default()
             };
             let reserved = reader.reals();
+            let reference_count_at = source
+                .start()
+                .checked_add(start)
+                .and_then(|base| base.checked_add(two_point::REFERENCE_COUNT))
+                .ok_or_else(|| CodecError::malformed("axis reference count offset overflow"))?;
             reader
                 .view
-                .seek(source.start() + start + two_point::REFERENCE_COUNT)
+                .seek(reference_count_at)
                 .ok_or_else(|| CodecError::malformed("axis reference count outside frame"))?;
             let inputs = reader.references(ctx)?;
             candidate.source = Some(DesignWorkAxisSource::TwoPoint {
@@ -102,14 +117,22 @@ pub(super) fn decode(
                     ..Default::default()
                 };
                 for (start, end) in records.frames(target).filter(|(start, end)| {
-                    end - start == endpoint::LEN
-                        && bytes.get(start + endpoint::ZERO_RUN..start + endpoint::POSITION)
+                    end.checked_sub(*start) == Some(endpoint::LEN)
+                        && start
+                            .checked_add(endpoint::ZERO_RUN)
+                            .zip(start.checked_add(endpoint::POSITION))
+                            .and_then(|(from, to)| bytes.get(from..to))
                             == Some(&[0; 31])
                 }) {
                     let mut reader = Reader::new(source, start, end)?;
+                    let position_at = source
+                        .start()
+                        .checked_add(start)
+                        .and_then(|base| base.checked_add(endpoint::POSITION))
+                        .ok_or_else(|| CodecError::malformed("axis endpoint offset overflow"))?;
                     reader
                         .view
-                        .seek(source.start() + start + endpoint::POSITION)
+                        .seek(position_at)
                         .ok_or_else(|| CodecError::malformed("axis endpoint outside frame"))?;
                     let mut reading = AxisEndpointReading {
                         version: ReadField::Absent,
@@ -143,13 +166,17 @@ pub(super) fn decode(
     ]
     .into_iter()
     .any(|(scope_length, carrier_length)| {
-        scope.frame_length() == u64_from_index(scope_length) && end - start == carrier_length
+        scope.frame_length() == u64_from_index(scope_length)
+            && end.checked_sub(start) == Some(carrier_length)
     }) || exact_indexed_header_at(bytes, start, *carrier).is_none()
         || exact_indexed_header_at(bytes, end, *carrier).is_none()
-        || support_end - support_start != support_layout::LEN
+        || support_end.checked_sub(support_start) != Some(support_layout::LEN)
         || exact_indexed_header_at(bytes, support_start, *support).is_none()
         || exact_indexed_header_at(bytes, support_end, *support).is_none()
-        || bytes.get(start + direct_297::ZERO_RUN..start + direct_297::VALUE_COUNT)
+        || start
+            .checked_add(direct_297::ZERO_RUN)
+            .zip(start.checked_add(direct_297::VALUE_COUNT))
+            .and_then(|(from, to)| bytes.get(from..to))
             != Some(&[0; 10])
     {
         return Ok(None);
@@ -158,9 +185,14 @@ pub(super) fn decode(
         return Ok(None);
     }
     let mut reader = Reader::new(source, start, end)?;
+    let value_count_at = source
+        .start()
+        .checked_add(start)
+        .and_then(|base| base.checked_add(direct_297::VALUE_COUNT))
+        .ok_or_else(|| CodecError::malformed("direct axis value count offset overflow"))?;
     reader
         .view
-        .seek(source.start() + start + direct_297::VALUE_COUNT)
+        .seek(value_count_at)
         .ok_or_else(|| CodecError::malformed("direct axis value count outside frame"))?;
     let value_count = reader.read(View::req_u32_le);
     let mut candidate = DesignWorkAxisCandidate {

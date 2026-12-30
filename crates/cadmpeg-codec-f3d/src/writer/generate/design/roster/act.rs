@@ -4,6 +4,8 @@
 //! aspect entry for each of them and for each body-reference record (f3d.md
 //! §3.1, "ACT segment of a Base Feature design").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
@@ -319,10 +321,13 @@ impl Act {
             out.lp_utf16(&entry.key)?;
         }
         let highest = rows.iter().map(|&(index, _)| index).max().unwrap_or(0);
+        let next_entity = u64::from(highest)
+            .checked_add(2)
+            .ok_or_else(|| CodecError::NotImplemented("ACT entity ID overflow".into()))?;
         Ok(Self {
             table,
             records: out.sorted()?,
-            next_entity: u64::from(highest) + 2,
+            next_entity,
         })
     }
 

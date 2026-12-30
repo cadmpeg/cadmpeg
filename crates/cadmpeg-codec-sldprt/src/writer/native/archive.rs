@@ -8,6 +8,8 @@
 //! The `ResolvedFeatures` stream continues the map its `Config-N` stream ended
 //! with ([`Archive::continuing`]).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::word::{back_ref_bytes, class_tag_bytes};
 use std::collections::BTreeMap;
@@ -79,6 +81,10 @@ impl Archive {
         })
     }
 
+    pub(super) fn record_overflow(&mut self, field: &'static str) {
+        self.overflow.get_or_insert(field);
+    }
+
     pub(super) fn len(&self) -> usize {
         self.bytes.len()
     }
@@ -93,7 +99,11 @@ impl Archive {
         } else {
             let index = self.map.next;
             self.map.classes.insert(class, index);
-            self.map.next += 1;
+            if let Some(next) = self.map.next.checked_add(1) {
+                self.map.next = next;
+            } else {
+                self.record_overflow("object map index");
+            }
             self.u16(u16::MAX);
             self.u16(schema);
             let name = self.count(class.len(), "class name");
@@ -101,7 +111,11 @@ impl Archive {
             self.bytes.extend_from_slice(class.as_bytes());
         }
         let object = self.map.next;
-        self.map.next += 1;
+        if let Some(next) = self.map.next.checked_add(1) {
+            self.map.next = next;
+        } else {
+            self.record_overflow("object map index");
+        }
         object
     }
 
@@ -154,7 +168,11 @@ impl Archive {
     }
 
     pub(super) fn zeros(&mut self, count: usize) {
-        self.bytes.resize(self.bytes.len() + count, 0);
+        if let Some(new_len) = self.bytes.len().checked_add(count) {
+            self.bytes.resize(new_len, 0);
+        } else {
+            self.record_overflow("stream byte length");
+        }
     }
 
     pub(super) fn bytes(&mut self, bytes: &[u8]) {

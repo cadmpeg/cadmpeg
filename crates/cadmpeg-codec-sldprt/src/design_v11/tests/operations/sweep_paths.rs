@@ -11,7 +11,9 @@ use cadmpeg_test_support::bytes::push_fields;
 /// A part with the sketch `Sketch1`, whose curves have the chain identifiers 27,
 /// 24 and 4, and a feature `Last` of `class`. The picks are those of the curves 4
 /// and 27.
-fn with_chained_sketch(class: &str) -> (CadIr, DesignRead, SldprtNative, [PickTarget; 2]) {
+pub(super) fn with_chained_sketch(
+    class: &str,
+) -> (CadIr, DesignRead, SldprtNative, [PickTarget; 2]) {
     let ir = part_with_history(
         br#"<Keywords Name="Part">
             <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>

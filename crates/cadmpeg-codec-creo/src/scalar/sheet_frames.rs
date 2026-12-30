@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete angular-stream rotations for planar wall charts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     complete_frame_origins, fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache,
     EPS_SUPPORT_FRAME_AGREEMENT,
@@ -21,8 +23,11 @@ impl DirectionSlots {
         for mask in 0usize..count {
             let mut candidate = self.values;
             for (index, group) in self.sign_groups.iter().enumerate() {
-                if group.is_some_and(|group| mask & (1 << group) != 0) {
-                    candidate[index] = -candidate[index];
+                if let Some(group) = group {
+                    let bit = 1_usize.checked_shl(u32::try_from(*group).ok()?)?;
+                    if mask & bit != 0 {
+                        candidate[index] = -candidate[index];
+                    }
                 }
             }
             if rotation_plane_axes(&candidate).is_some() && !visit(candidate) {
@@ -54,7 +59,7 @@ fn direction_slots(body: &[u8], cache: &ScalarCache) -> Option<DirectionSlots> {
         (next <= 9).then_some(())?;
         let group = if tag == 0x41 {
             let group = group_count;
-            group_count += 1;
+            group_count = group_count.checked_add(1)?;
             Some(group)
         } else if matches!(tag, 0xe4..=0xe6) {
             slot.checked_sub(1)
@@ -84,15 +89,20 @@ fn directions(
 ) -> Option<([f64; 12], usize)> {
     let slots = direction_slots(body, cache)?;
     let axis_column = |values: &[f64; 12]| {
-        (0..3).any(|column| {
-            [0usize, 2].into_iter().any(|axis| {
-                (0..3).all(|row| {
-                    let value = values[row * 3 + column].abs();
-                    (value - if row == axis { 1.0 } else { 0.0 }).abs()
-                        <= EPS_SUPPORT_FRAME_AGREEMENT
+        [[0_usize, 3, 6], [1, 4, 7], [2, 5, 8]]
+            .into_iter()
+            .any(|column_indices| {
+                [0_usize, 2].into_iter().any(|axis| {
+                    column_indices
+                        .into_iter()
+                        .enumerate()
+                        .all(|(row, slot_index)| {
+                            let value = values[slot_index].abs();
+                            (value - if row == axis { 1.0 } else { 0.0 }).abs()
+                                <= EPS_SUPPORT_FRAME_AGREEMENT
+                        })
                 })
             })
-        })
     };
     let mut valid = None;
     let mut ambiguous = false;
@@ -230,7 +240,7 @@ pub(crate) fn chart_reproduces_envelope(
     first: [f64; 3],
     second: [f64; 3],
 ) -> bool {
-    let [u0, v0, u1, v1, ..] = *envelope;
+    let [u0, v0, u1, v1, min_x, min_y, min_z, max_x, max_y, max_z] = *envelope;
     let corner = |u: f64, v: f64| -> [f64; 3] {
         std::array::from_fn(|axis| origin[axis] + u * first[axis] + v * second[axis])
     };
@@ -240,7 +250,13 @@ pub(crate) fn chart_reproduces_envelope(
         corner(u1, v0),
         corner(u1, v1),
     ];
-    (0..3).all(|axis| {
+    [
+        (0_usize, min_x, max_x),
+        (1, min_y, max_y),
+        (2, min_z, max_z),
+    ]
+    .into_iter()
+    .all(|(axis, stored_low, stored_high)| {
         let low = corners
             .iter()
             .map(|point| point[axis])
@@ -249,7 +265,7 @@ pub(crate) fn chart_reproduces_envelope(
             .iter()
             .map(|point| point[axis])
             .fold(f64::NEG_INFINITY, f64::max);
-        [(low, envelope[4 + axis]), (high, envelope[7 + axis])]
+        [(low, stored_low), (high, stored_high)]
             .into_iter()
             .all(|(chart, stored)| {
                 (chart - stored).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * stored.abs().max(1.0)
@@ -309,7 +325,7 @@ pub(crate) fn pcurve(
             end,
             repeat: count,
         });
-        frame.token_count += 1;
+        frame.token_count = frame.token_count.checked_add(1)?;
         slot = next;
         cursor = end;
     }

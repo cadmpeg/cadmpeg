@@ -6,6 +6,8 @@
 //! and the catalog of §7.3 and the value block of §7.4, so one reader gives the
 //! design of both.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod classes;
 
 use std::borrow::Cow;
@@ -104,16 +106,20 @@ impl<'a> DesignSource<'a> {
             let Some(((stream, unread), run)) = restated else {
                 continue;
             };
-            source.unread_count += unread;
+            source.unread_count = source.unread_count.checked_add(unread).ok_or_else(|| {
+                CodecError::Malformed("CATIA legacy unread count overflow".to_owned())
+            })?;
             let copied = if source.streams.is_empty() {
                 data.len()
             } else {
                 0
             };
-            ctx.retain_bytes(
-                u64_from_index(copied) + u64_from_index(stream.len()),
-                "restate a CATIA legacy design run",
-            )?;
+            let retained = u64_from_index(copied)
+                .checked_add(u64_from_index(stream.len()))
+                .ok_or_else(|| {
+                    CodecError::Malformed("CATIA legacy restated stream length overflow".to_owned())
+                })?;
+            ctx.retain_bytes(retained, "restate a CATIA legacy design run")?;
             source
                 .streams
                 .push((u64_from_index(source.bytes.len()), u64_from_index(run)));
@@ -205,7 +211,7 @@ fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
 
 fn restate_with_unread(design: &DesignRecords<'_>) -> Option<(Vec<u8>, u64)> {
     (!design.records.is_empty()).then_some(())?;
-    let mut names = Names::new();
+    let mut names = Names::new()?;
     let mut locations = Locations::new(&design.records);
     let product_catalog = product_catalog(&design.records);
     let mut entities = Vec::new();
@@ -243,9 +249,9 @@ fn restate_with_unread(design: &DesignRecords<'_>) -> Option<(Vec<u8>, u64)> {
 
 fn restate_proxies(proxies: &[ProxyRecord<'_>]) -> Option<Vec<u8>> {
     (!proxies.is_empty()).then_some(())?;
-    let mut names = Names::new();
-    let class = names.token(PROXY_CLASS);
-    let second = names.token(PROXY_SECOND);
+    let mut names = Names::new()?;
+    let class = names.token(PROXY_CLASS)?;
+    let second = names.token(PROXY_SECOND)?;
     let mut entities = Vec::new();
     let mut objects = Vec::new();
     for proxy in proxies {
@@ -310,21 +316,21 @@ fn length(length: usize) -> Option<[u8; 4]> {
     Some(u32::try_from(length).ok()?.to_le_bytes())
 }
 
-fn identity(value: u32) -> Vec<u8> {
+fn identity(value: u32) -> Option<Vec<u8>> {
     let [low, page, ..] = value.to_le_bytes();
     match value {
-        0..=79 => vec![0x81 + low],
-        80..=5119 => vec![0xd1 + page, low],
+        0..=79 => Some(vec![0x81_u8.checked_add(low)?]),
+        80..=5119 => Some(vec![0xd1_u8.checked_add(page)?, low]),
         _ => {
             let mut token = vec![0x80];
             token.extend(value.to_le_bytes());
-            token
+            Some(token)
         }
     }
 }
 
 fn count(items: usize) -> Option<Vec<u8>> {
-    let mut token = identity(u32::try_from(items).ok()?);
+    let mut token = identity(u32::try_from(items).ok()?)?;
     token.push(ITEMS);
     Some(token)
 }
@@ -336,40 +342,45 @@ struct Names {
 }
 
 impl Names {
-    fn new() -> Self {
+    fn new() -> Option<Self> {
         let mut names = Self {
             entries: Vec::new(),
             places: HashMap::new(),
             last: 0,
         };
         for name in CATALOG_OPENING {
-            names.place(name);
+            names.place(name)?;
         }
-        names
+        Some(names)
     }
 
-    fn place(&mut self, name: &str) -> u32 {
+    fn place(&mut self, name: &str) -> Option<u32> {
         if let Some(place) = self.places.get(name) {
-            return *place;
+            return Some(*place);
         }
+        let next = self.last.checked_add(1)?;
         self.entries.push(name.to_owned());
-        self.last += 1;
-        self.places.insert(name.to_owned(), self.last);
-        self.last
+        self.last = next;
+        self.places.insert(name.to_owned(), next);
+        Some(next)
     }
 
-    fn token(&mut self, name: &str) -> [u8; 5] {
-        let [a, b, c, d] = self.place(name).to_le_bytes();
-        [0x32, a, b, c, d]
+    fn token(&mut self, name: &str) -> Option<[u8; 5]> {
+        let [a, b, c, d] = self.place(name)?.to_le_bytes();
+        Some([0x32, a, b, c, d])
     }
 
     fn catalog(&self) -> Option<Vec<u8>> {
         (self.entries.len() <= CATALOG_ENTRIES).then_some(())?;
-        let mut body = identity(self.last);
+        let mut body = identity(self.last)?;
         for entry in &self.entries {
-            match u8::try_from(entry.len() + 1) {
-                Ok(length) => body.push(length),
-                Err(_) => {
+            match entry
+                .len()
+                .checked_add(1)
+                .and_then(|len| u8::try_from(len).ok())
+            {
+                Some(length) => body.push(length),
+                None => {
                     body.push(0);
                     body.extend(length(entry.len())?);
                 }
@@ -405,8 +416,8 @@ fn entity(
     } else {
         let flags = if record.value_name.is_some() { 0 } else { 0x08 };
         definition.extend([0x00, flags]);
-        definition.extend(names.token(class));
-        definition.extend(names.token(if second.is_empty() { class } else { second }));
+        definition.extend(names.token(class)?);
+        definition.extend(names.token(if second.is_empty() { class } else { second })?);
     }
     definition.push(0xea);
     definition.extend(record.entity_id.to_le_bytes());
@@ -415,7 +426,7 @@ fn entity(
         properties.extend(property(field, names, unread)?);
     }
     if let Some(location) = location {
-        properties.extend(names.token(LABEL));
+        properties.extend(names.token(LABEL)?);
         properties.extend([NO_SELECTOR, 0xe8, LIST, OCTETS_KIND, NO_LAYOUT]);
         properties.extend(count(location.label.len())?);
         properties.extend_from_slice(location.label.as_bytes());
@@ -426,9 +437,9 @@ fn entity(
     body.extend(framed(VALUES, &properties)?);
     if let Some(typed) = record.value_name.and(record.typed()) {
         body.extend([NO_SELECTOR, typed.kind, 0x81]);
-        body.extend(names.token(class));
+        body.extend(names.token(class)?);
         if let Some(value) = typed.value {
-            body.extend(scalar(value, names));
+            body.extend(scalar(value, names)?);
         }
     }
     framed(ENTITY_TABLE, &body)
@@ -451,13 +462,14 @@ fn value_class<'r>(typed: &Typed<'r>) -> &'r str {
     }
 }
 
-fn scalar(value: Scalar<'_>, names: &mut Names) -> Vec<u8> {
+fn scalar(value: Scalar<'_>, names: &mut Names) -> Option<Vec<u8>> {
     match value {
-        Scalar::Real(value) => real(value),
+        Scalar::Real(value) => Some(real(value)),
         Scalar::Integer(value) => identity(value.cast_unsigned()),
-        Scalar::Text(name) => {
-            text(name).map_or_else(|| vec![NULL], |name| names.token(&name).to_vec())
-        }
+        Scalar::Text(name) => match text(name) {
+            Some(name) => Some(names.token(&name)?.to_vec()),
+            None => Some(vec![NULL]),
+        },
     }
 }
 
@@ -472,19 +484,19 @@ fn real(value: f64) -> Vec<u8> {
 
 fn property(field: &Field<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
     let Some(role) = text(field.role) else {
-        *unread += 1;
+        *unread = unread.checked_add(1)?;
         return Some(Vec::new());
     };
     let mut items = Vec::new();
     let (list, length) = match &field.value {
         FieldValue::Integers(values) => {
             for value in values {
-                items.extend(identity(value.cast_unsigned()));
+                items.extend(identity(value.cast_unsigned())?);
             }
             (true, values.len())
         }
         FieldValue::Integer(value) => {
-            items.extend(identity(value.cast_unsigned()));
+            items.extend(identity(value.cast_unsigned())?);
             (false, 1)
         }
         FieldValue::Reals(values) => {
@@ -495,7 +507,7 @@ fn property(field: &Field<'_>, names: &mut Names, unread: &mut u64) -> Option<Ve
         }
         FieldValue::Texts(texts) => {
             for text in texts {
-                items.extend(scalar(Scalar::Text(*text), names));
+                items.extend(scalar(Scalar::Text(*text), names)?);
             }
             (field.is_list(), texts.len())
         }
@@ -516,7 +528,7 @@ fn property(field: &Field<'_>, names: &mut Names, unread: &mut u64) -> Option<Ve
         }
         FieldValue::Other => (false, 0),
     };
-    let mut property = names.token(&role).to_vec();
+    let mut property = names.token(&role)?.to_vec();
     let flags = if list { LIST } else { ONE };
     property.extend([NO_SELECTOR, 0xe8, flags, field.kind, NO_LAYOUT]);
     if list {
@@ -563,25 +575,25 @@ fn object(
     }
     if let Some(Reference::Entity(owner)) = object.and_then(|object| object.owner) {
         lead |= OWNER_SLOT;
-        head.extend(identity(owner));
+        head.extend(identity(owner)?);
     }
     body.push(lead);
     body.extend(head);
     let mut payload = Vec::new();
     if let Some(location) = location {
-        payload.extend(names.token(ENTITIES));
+        payload.extend(names.token(ENTITIES)?);
         payload.extend(count(location.entities.len())?);
         for entity in &location.entities {
-            payload.extend(identity(*entity));
+            payload.extend(identity(*entity)?);
             payload.push(NO_SELECTOR);
         }
     } else {
         for (name, value) in object.map_or(&[][..], |object| &object.fields) {
             if matches!(value, Value::ParallelLists) {
-                *unread += 1;
+                *unread = unread.checked_add(1)?;
                 continue;
             }
-            payload.extend(names.token(&String::from_utf8_lossy(name)));
+            payload.extend(names.token(&String::from_utf8_lossy(name))?);
             payload.extend(self::value(value, names, unread)?);
         }
     }
@@ -609,7 +621,7 @@ fn value(value: &Value<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u
                         }
                         bytes.extend(member(*item, names, unread)?);
                     }
-                    None => bytes.extend(identity(0)),
+                    None => bytes.extend(identity(0)?),
                 }
                 bytes.push(NO_SELECTOR);
             }
@@ -635,22 +647,22 @@ fn identity_item(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
 fn reference_token(reference: Reference<'_>, unread: &mut u64) -> Option<Vec<u8>> {
     let mut token = Vec::new();
     match reference {
-        Reference::Entity(entity) => token.extend(identity(entity)),
+        Reference::Entity(entity) => token.extend(identity(entity)?),
         Reference::Document(link) => {
             token.push(0xe5);
             token.extend(length(link.len())?);
             token.extend_from_slice(link);
-            token.extend(identity(0));
+            token.extend(identity(0)?);
         }
         Reference::Identifier(bytes) if bytes.len() == 16 => {
             token.push(0xf6);
             token.extend_from_slice(bytes);
-            token.extend(identity(0));
+            token.extend(identity(0)?);
         }
         Reference::Identifier(_) => {
-            *unread += 1;
+            *unread = unread.checked_add(1)?;
             token.extend([0xe5, 0, 0, 0, 0]);
-            token.extend(identity(0));
+            token.extend(identity(0)?);
         }
     }
     Some(token)
@@ -660,18 +672,18 @@ fn reference_token(reference: Reference<'_>, unread: &mut u64) -> Option<Vec<u8>
 fn member(item: Item<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
     let mut token = reference_token(item.reference, unread)?;
     if let Some(field) = item.field {
-        token.extend(names.token(&String::from_utf8_lossy(field)));
+        token.extend(names.token(&String::from_utf8_lossy(field))?);
     }
     Some(token)
 }
 
 fn display(properties: &[DisplayProperty<'_>], names: &mut Names) -> Option<Vec<u8>> {
-    let mut group = identity(u32::try_from(properties.len()).ok()?);
+    let mut group = identity(u32::try_from(properties.len()).ok()?)?;
     for property in properties {
-        group.extend(names.token(&String::from_utf8_lossy(property.name)));
+        group.extend(names.token(&String::from_utf8_lossy(property.name))?);
         match property.inline {
             Some(bytes) => {
-                let code = 0xe7 + u8::try_from(bytes.len()).ok()?;
+                let code = 0xe7_u8.checked_add(u8::try_from(bytes.len()).ok()?)?;
                 group.extend([0x8e, code, 0x84]);
                 group.extend_from_slice(bytes);
             }
@@ -732,7 +744,8 @@ impl<'r> Locations<'r> {
         let limit = self.room.min(MAX_LOCATION_NODES);
         let mut room = limit;
         let location = self.opened(record.entity_id, &mut room);
-        self.room -= limit - room;
+        let used = limit.checked_sub(room)?;
+        self.room = self.room.checked_sub(used)?;
         location
     }
 

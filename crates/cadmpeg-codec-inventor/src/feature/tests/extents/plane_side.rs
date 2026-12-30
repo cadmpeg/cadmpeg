@@ -168,3 +168,88 @@ fn plane_side_loss_is_not_emitted_when_extrusion_result_is_missing() {
         "spurious plane-side loss: {losses:?}"
     );
 }
+
+#[test]
+fn extent_to_slanted_plane_uses_selected_profile_curves_when_sketch_is_incomplete() {
+    let check = |selected_y: [f64; 2],
+                 expected_assumed: bool,
+                 expected_normal: Option<bool>,
+                 missing_selected: bool| {
+        let selected = Member::profile(Shape::Line([0.0, selected_y[0]], [10.0, selected_y[1]]));
+        let straddling = Member::profile(Shape::Line([0.0, -100.0], [10.0, 100.0]));
+        let feature = build_extent_extrusion(
+            ASSUMED_SIDE,
+            &[(11, 44)],
+            Vec::new(),
+            IDENTITY_MATRIX,
+            |index| {
+                add_profile_members(index, &[selected, straddling], false);
+                index.incomplete_sketches.insert(("generated", 0));
+            },
+            |source, label, index, projected| {
+                assert!(projected.is_some());
+                let mut operands = crate::feature::extrusion::indexed_operands(
+                    source,
+                    label,
+                    index,
+                    Output::Solid,
+                )
+                .expect("operands");
+                assert!(operands.plane_side_assumed);
+                let sketch_id = index
+                    .neutral_entities
+                    .values()
+                    .next()
+                    .expect("sketch entity")
+                    .sketch
+                    .clone();
+                let entity_id = if missing_selected {
+                    cadmpeg_ir::design::ids::SketchEntityId::mint(
+                        "test:design:sketch-entity#absent",
+                    )
+                    .expect("id")
+                } else {
+                    index
+                        .neutral_entities
+                        .values()
+                        .find(|entity| {
+                            matches!(
+                                entity.curve.planar,
+                                Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+                                    start,
+                                    end,
+                                }) if (start.get().v - selected_y[0]).abs() < 1e-6
+                                    && (end.get().v - selected_y[1]).abs() < 1e-6
+                            )
+                        })
+                        .expect("selected curve")
+                        .id
+                        .clone()
+                };
+                let profile = crate::feature::maps::ProfileRead::Regions {
+                    sketch: sketch_id,
+                    regions: vec![crate::feature::maps::RegionRead::Loops {
+                        outer: vec![entity_id],
+                        holes: Vec::new(),
+                    }],
+                };
+                let assumed = crate::feature::extrusion::refine_plane_side(
+                    source,
+                    label,
+                    &profile,
+                    &operands.extent,
+                    &mut operands.direction,
+                    &mut operands.profile_normal,
+                    index,
+                );
+                assert_eq!(assumed, expected_assumed);
+                assert_eq!(operands.profile_normal, expected_normal);
+            },
+        );
+        assert!(feature.is_some());
+    };
+    check([0.0, 0.0], false, Some(false), false);
+    check([-100.0, -100.0], false, Some(true), false);
+    check([-100.0, 100.0], true, Some(false), false);
+    check([0.0, 0.0], true, Some(false), true);
+}

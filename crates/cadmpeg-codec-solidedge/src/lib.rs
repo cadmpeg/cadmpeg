@@ -17,6 +17,7 @@ mod brep;
 mod carrier;
 mod chart;
 mod collection;
+mod combine;
 mod construction_features;
 mod container;
 mod coord_system;

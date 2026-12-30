@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The identity hops of the reference vectors of a lane
 //! (`docs/formats/sldprt.md` §2.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::sole::sole;
 use crate::word::CLASS_TAG_BIT;
@@ -136,7 +137,9 @@ pub(crate) fn circular_instance(code: u32, words: &[u32]) -> Option<i32> {
         (code::CIRCULAR_PATTERN, &[first]) | (code::CIRCULAR_PATTERN_2, &[first, 0]) => {
             i32::try_from(first).ok()
         }
-        (code::CIRCULAR_PATTERN_2, &[0, second]) => Some(-i32::try_from(second).ok()?),
+        (code::CIRCULAR_PATTERN_2, &[0, second]) => {
+            i32::try_from(second).ok().and_then(i32::checked_neg)
+        }
         _ => None,
     }
 }
@@ -157,7 +160,8 @@ pub(crate) fn wrapper_list(
     }
     let mut list = vec![code, producer, timestamp, 0];
     list.extend_from_slice(&words[..written]);
-    list.resize(list.len() + own - written, 0);
+    let total = list.len().checked_add(own.checked_sub(written)?)?;
+    list.resize(total, 0);
     list.extend_from_slice(inner);
     Some(list)
 }
@@ -245,7 +249,10 @@ pub(crate) fn face_list_prefix(mut values: &[i64]) -> Vec<&[i64]> {
         else {
             break;
         };
-        let Some((list, rest)) = values.split_at_checked(words + 4) else {
+        let Some(len) = words.checked_add(4) else {
+            break;
+        };
+        let Some((list, rest)) = values.split_at_checked(len) else {
             break;
         };
         lists.push(list);
@@ -262,7 +269,12 @@ fn room(hops: &BTreeMap<usize, Hop<'_>>) -> HashMap<u16, usize> {
         };
         let next = hops.range((Bound::Excluded(at), Bound::Unbounded)).next();
         if let Some((&next, _)) = next.filter(|&(&next, _)| next >= hop.own) {
-            let words = (next - hop.own) / 4;
+            let Some(words) = next
+                .checked_sub(hop.own)
+                .and_then(|bytes| bytes.checked_div(4))
+            else {
+                continue;
+            };
             room.entry(tag)
                 .and_modify(|room| *room = (*room).min(words))
                 .or_insert(words);
@@ -362,27 +374,26 @@ impl<'a> Vectors<'a> {
             return None;
         }
         let tag_at = start.checked_add(body::RECORD_TAG)?;
-        let shift = if self
-            .lane
-            .native_payload
-            .get(tag_at..tag_at + INLINE_FR_DECLARATION.len())
+        let shift = if tag_at
+            .checked_add(INLINE_FR_DECLARATION.len())
+            .and_then(|end| self.lane.native_payload.get(tag_at..end))
             == Some(INLINE_FR_DECLARATION.as_slice())
         {
-            INLINE_FR_DECLARATION.len() - 2
+            const { INLINE_FR_DECLARATION.len() - 2 }
         } else if self.record != 0 && self.u16_at(tag_at)? == self.record {
             0
         } else {
             return None;
         };
-        let document = self.u16_at(start.checked_add(body::DOCUMENT + shift)?)?;
+        let document = self.u16_at(start.checked_add(body::DOCUMENT.checked_add(shift)?)?)?;
         if document & CLASS_TAG_BIT != 0 {
             return None;
         }
         Some(Hop {
             class,
-            producer: self.u32_at(start.checked_add(body::PRODUCER + shift)?)?,
-            timestamp: self.u32_at(start.checked_add(body::TIMESTAMP + shift)?)?,
-            own: start.checked_add(body::LEN + shift)?,
+            producer: self.u32_at(start.checked_add(body::PRODUCER.checked_add(shift)?)?)?,
+            timestamp: self.u32_at(start.checked_add(body::TIMESTAMP.checked_add(shift)?)?)?,
+            own: start.checked_add(body::LEN.checked_add(shift)?)?,
         })
     }
 

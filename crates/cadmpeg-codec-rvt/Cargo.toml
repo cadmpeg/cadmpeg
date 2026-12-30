@@ -14,6 +14,10 @@ readme = "README.md"
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
+crc32fast.workspace = true
+flate2.workspace = true
+libm.workspace = true
+memchr.workspace = true
 
 [dev-dependencies]
 cadmpeg-check.workspace = true

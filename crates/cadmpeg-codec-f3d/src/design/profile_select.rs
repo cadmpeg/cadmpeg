@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve extrude profile selections against sketch regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::sweep_loft::spatial_sketch_entity_endpoints;
 use crate::design::profiles::PathCurves;
@@ -145,7 +147,7 @@ struct ExtrudeFastIndex<'a> {
 use std::hash::BuildHasherDefault;
 
 impl<'a> ExtrudeFastIndex<'a> {
-    fn build(inputs: &ExtrudeBindInputs<'a>) -> Self {
+    fn build(inputs: &ExtrudeBindInputs<'a>) -> Result<Self, CodecError> {
         let mut groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignExtrudeSelectionGroup>> =
             FastMap::with_capacity_and_hasher(inputs.groups.len(), BuildHasherDefault::default());
         for group in inputs.groups {
@@ -198,11 +200,14 @@ impl<'a> ExtrudeFastIndex<'a> {
                 (&entity.sketch, entity.id()),
                 entity,
             );
-            *entities_count_by_sketch
+            let count = entities_count_by_sketch
                 .entry(entity.sketch.as_str())
-                .or_default() += 1;
+                .or_default();
+            *count = count
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("sketch entity count overflows usize"))?;
         }
-        Self {
+        Ok(Self {
             groups_by_scope,
             entity_groups_by_key,
             sketches_by_id,
@@ -212,7 +217,7 @@ impl<'a> ExtrudeFastIndex<'a> {
             entities_by_sketch_id,
             entities_count_by_sketch,
             face_points: FacePointsCache::default(),
-        }
+        })
     }
 
     fn sketch_weight(&self, extrusion: &Extrusion<'_>) -> usize {
@@ -326,7 +331,7 @@ pub(crate) fn bind_extrude_profile_selections(
         return Ok(Vec::new());
     }
     let mut losses = Vec::new();
-    let fast = ExtrudeFastIndex::build(inputs);
+    let fast = ExtrudeFastIndex::build(inputs)?;
     let _active_curves = fast.curves.install_active();
     inputs.resolution.profile_work.sharing_arrangements(
         inputs.sketches,
@@ -393,20 +398,23 @@ pub(crate) fn bind_extrude_profile_selections(
             } else {
                 Vec::new()
             };
-            let mut done = 0;
-            let mut ahead: usize = 2;
+            let mut done = 0_usize;
+            let mut ahead: usize = 2_usize;
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
                 let base_workers = cadmpeg_core::parallelism();
-                let workers = base_workers.min(extrusions.len() - done);
+                let remaining = extrusions.len().checked_sub(done).ok_or_else(|| {
+                    CodecError::malformed("extrusion cursor exceeds extrusion count")
+                })?;
+                let workers = base_workers.min(remaining);
                 if workers < 2 {
                     break;
                 }
                 let mut end = done;
                 if let Some(forks) = profile_work.forks(workers) {
                     end = ahead
-                        .min(8)
+                        .min(8_usize)
                         .checked_mul(workers)
                         .map(|window| limit.map_or(window, |limit| window.min(limit)))
                         .and_then(|window| done.checked_add(window))
@@ -456,27 +464,45 @@ pub(crate) fn bind_extrude_profile_selections(
                     });
                     let mut ordered_results: Vec<Option<_>> = (done..end).map(|_| None).collect();
                     for (&idx, result) in order.iter().zip(results) {
-                        ordered_results[idx - done] = Some(result);
+                        let offset = idx.checked_sub(done).ok_or_else(|| {
+                            CodecError::malformed("extrusion index precedes batch start")
+                        })?;
+                        let slot = ordered_results.get_mut(offset).ok_or_else(|| {
+                            CodecError::malformed("extrusion index exceeds batch window")
+                        })?;
+                        *slot = Some(result);
                     }
                     for slot in ordered_results {
                         let Some((extrusion, notes)) = profile_work.commit_fork(ctx, slot) else {
                             break;
                         };
                         extrusions[done] = extrusion;
-                        done += 1;
+                        done = done.checked_add(1_usize).ok_or_else(|| {
+                            CodecError::malformed("extrusion cursor overflows usize")
+                        })?;
                         losses.extend(notes);
                     }
                 }
                 if done > start && done == end {
-                    ahead = (ahead * 2).min(extrusions.len());
-                    limit = limit.and_then(|limit| limit.checked_mul(2));
+                    ahead = ahead
+                        .checked_mul(2_usize)
+                        .map_or(extrusions.len(), |doubled| doubled.min(extrusions.len()));
+                    limit = limit.and_then(|limit| limit.checked_mul(2_usize));
                     continue;
                 }
                 if end > start {
-                    limit = Some((done - start + 1).max(2));
+                    let progressed = done
+                        .checked_sub(start)
+                        .and_then(|count| count.checked_add(1_usize))
+                        .ok_or_else(|| {
+                            CodecError::malformed("extrusion batch progress overflows usize")
+                        })?;
+                    limit = Some(progressed.max(2_usize));
                 }
-                ahead = 2;
-                let end = extrusions.len().min(done + 1);
+                ahead = 2_usize;
+                let end = done
+                    .checked_add(1_usize)
+                    .map_or(extrusions.len(), |next| extrusions.len().min(next));
                 for extrusion in &mut extrusions[done..end] {
                     bind_one_extrude_profile_selection_indexed(
                         extrusion,
@@ -1923,10 +1949,21 @@ fn bind_one_extrude_profile_selection_indexed(
                         };
                         if let Some(shown) = shown {
                             let after = scoped_resolution.profile_work.inferred_counts();
-                            scoped_resolution.profile_work.set_inferred_counts((
-                                inferred_before.0 + usize::from(after.0 > inferred_before.0),
-                                inferred_before.1 + usize::from(after.1 > inferred_before.1),
-                            ));
+                            let holes = inferred_before
+                                .0
+                                .checked_add(usize::from(after.0 > inferred_before.0))
+                                .ok_or_else(|| {
+                                    CodecError::malformed("inferred hole count overflows usize")
+                                })?;
+                            let regions = inferred_before
+                                .1
+                                .checked_add(usize::from(after.1 > inferred_before.1))
+                                .ok_or_else(|| {
+                                    CodecError::malformed("inferred region count overflows usize")
+                                })?;
+                            scoped_resolution
+                                .profile_work
+                                .set_inferred_counts((holes, regions));
                             *profile = shown;
                             break 'feature_edit;
                         }
@@ -2480,7 +2517,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 own_rings::Coincident::Refused,
                 curves(),
             )?;
-            if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
+            if own.is_none_or(|own| !own_rings::states_loops(&own, &whole, sketches)) {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
                         "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
@@ -2997,7 +3034,7 @@ fn historical_face_profile_selection(
                             return None;
                         }
                     }
-                    untyped_members += 1;
+                    untyped_members = untyped_members.checked_add(1_usize)?;
                     matched_faces?
                 }
             };
@@ -3431,7 +3468,7 @@ fn resolve_historical_faces_to_sketch(
     }
 
     let mut best_match: Option<BestSketchMatch<'_>> = None;
-    let mut best_match_inferred_delta = (0, 0);
+    let mut best_match_inferred_delta = (0_usize, 0_usize);
     for candidate_sketch in sketches.iter().rev() {
         let crate::design::sketches::SketchFrame {
             origin: sk_origin,
@@ -3579,20 +3616,26 @@ fn resolve_historical_faces_to_sketch(
                 }
             }
         }
-        let mut candidate_inferred_delta = (0, 0);
+        let mut candidate_inferred_delta = (0_usize, 0_usize);
         if matched_loops.is_empty() {
             let before = resolution.profile_work.inferred_counts();
-            if let Ok(Some(ResolvedProfileSelection::Loops(loops))) = transition_profile_selection(
-                candidate_sketch,
-                resolution,
-                state_id,
-                previous_state_id,
-            ) {
+            let delta = if let Ok(Some(ResolvedProfileSelection::Loops(loops))) =
+                transition_profile_selection(
+                    candidate_sketch,
+                    resolution,
+                    state_id,
+                    previous_state_id,
+                ) {
                 matched_loops = loops;
                 let after = resolution.profile_work.inferred_counts();
-                candidate_inferred_delta = (after.0 - before.0, after.1 - before.1);
-            }
+                Some((after.0.checked_sub(before.0), after.1.checked_sub(before.1)))
+            } else {
+                None
+            };
             resolution.profile_work.set_inferred_counts(before);
+            if let Some((hole_delta, region_delta)) = delta {
+                candidate_inferred_delta = (hole_delta?, region_delta?);
+            }
         }
         if !matched_loops.is_empty() {
             matched_loops.sort_unstable();
@@ -3622,8 +3665,8 @@ fn resolve_historical_faces_to_sketch(
     {
         let cur = resolution.profile_work.inferred_counts();
         resolution.profile_work.set_inferred_counts((
-            cur.0 + best_match_inferred_delta.0,
-            cur.1 + best_match_inferred_delta.1,
+            cur.0.checked_add(best_match_inferred_delta.0)?,
+            cur.1.checked_add(best_match_inferred_delta.1)?,
         ));
         let prof_str = matched_loops
             .iter()
@@ -3714,7 +3757,7 @@ fn state_chain_back<'a>(
                 ChainLimit::MaxSteps(_) => {}
                 ChainLimit::EmptyOnly if !empty => return None,
                 ChainLimit::MaxChangedOrEmpty(max_changed) if !empty => {
-                    changed += 1;
+                    changed = changed.checked_add(1_usize)?;
                     if changed >= max_changed {
                         return None;
                     }
@@ -3887,8 +3930,15 @@ pub(in crate::design) fn transition_profile_selection(
                 },
             )?;
             let after_step = resolution.profile_work.inferred_counts();
-            let step_delta = (after_step.0 - before_step.0, after_step.1 - before_step.1);
             resolution.profile_work.set_inferred_counts(before_step);
+            let step_delta = (
+                after_step.0.checked_sub(before_step.0).ok_or_else(|| {
+                    CodecError::malformed("inferred hole count decreased during transition check")
+                })?,
+                after_step.1.checked_sub(before_step.1).ok_or_else(|| {
+                    CodecError::malformed("inferred region count decreased during transition check")
+                })?,
+            );
             Ok((sel, step_delta))
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
@@ -3923,9 +3973,17 @@ pub(in crate::design) fn transition_profile_selection(
                     .any(|(other_sel, d)| other_sel.as_ref() == Some(sel) && d.1 > 0),
             );
             let cur = resolution.profile_work.inferred_counts();
+            let holes = cur
+                .0
+                .checked_add(hole_inferred)
+                .ok_or_else(|| CodecError::malformed("inferred hole count overflows usize"))?;
+            let regions = cur
+                .1
+                .checked_add(region_inferred)
+                .ok_or_else(|| CodecError::malformed("inferred region count overflows usize"))?;
             resolution
                 .profile_work
-                .set_inferred_counts((cur.0 + hole_inferred, cur.1 + region_inferred));
+                .set_inferred_counts((holes, regions));
             return Ok(Some(sel.clone()));
         }
     }
@@ -3976,7 +4034,10 @@ fn transition_profile_selection_step(
         );
         if let Some(ResolvedProfileSelection::Loops(ref loops)) = selection {
             for &l in loops {
-                *cyl_counts.entry(l).or_insert(0) += 1;
+                let count = cyl_counts.entry(l).or_insert(0_usize);
+                *count = count.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("cylindrical profile count overflows usize")
+                })?;
             }
         }
         cylindrical_selections.push(selection);
@@ -3998,7 +4059,12 @@ fn transition_profile_selection_step(
                     )
                 {
                     for l in loops {
-                        *prev_cyl_counts.entry(l).or_insert(0) += 1;
+                        let count = prev_cyl_counts.entry(l).or_insert(0_usize);
+                        *count = count.checked_add(1_usize).ok_or_else(|| {
+                            CodecError::malformed(
+                                "previous cylindrical profile count overflows usize",
+                            )
+                        })?;
                     }
                 }
             }
@@ -4932,7 +4998,10 @@ fn outside_elliptical_profile(
     let axes = [u_axis, Vector3::from(profile.normal).cross(u_axis)];
     let project =
         |point: Point3| axes.map(|axis| point.vector_from(profile.origin.get()).dot(axis));
-    let mut boxes = Vec::with_capacity(2 * profile.boundary.len());
+    let mut boxes = Vec::new();
+    if let Some(capacity) = profile.boundary.len().checked_mul(2_usize) {
+        boxes.reserve(capacity);
+    }
     let mut elliptical = false;
     for use_ in &profile.boundary {
         let Some(entity) = entities
@@ -5026,10 +5095,12 @@ fn spatial_polyline_profile_containing_points(
             && points.iter().all(|point| {
                 let point = project(*point);
                 encloses(polygon.iter().copied(), point)
-                    || polygon.iter().enumerate().any(|(index, start)| {
-                        let end = polygon[(index + 1) % polygon.len()];
-                        point_chord_distance(point, (*start, end)) <= tolerance
-                    })
+                    || polygon
+                        .iter()
+                        .zip(polygon.iter().cycle().skip(1))
+                        .any(|(start, end)| {
+                            point_chord_distance(point, (*start, *end)) <= tolerance
+                        })
             })
         {
             let Ok(index) = u32::try_from(index) else {
@@ -5452,7 +5523,7 @@ fn region_with_boundary_selection_members(
         Some(ResolvedProfileSelection::Regions(regions)) => Some(regions.as_slice()),
         _ => None,
     });
-    let Some([region]) = regions.next() else {
+    let [region] = regions.next()? else {
         return None;
     };
     let SketchProfileRegion::Loops { loops } = region else {

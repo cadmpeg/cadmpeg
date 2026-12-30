@@ -2,6 +2,8 @@
 //! Read a history into its state headers, ordered changes and revision table.
 //! The writer reads the full child records from the source image on demand.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::state_at;
 use cadmpeg_asm::history::{
     frame_state_records, BulletinBoardItem, DeltaStateHeader, DeltaStateView, SnapshotBinding,
@@ -62,7 +64,15 @@ fn span(
             changes,
             records: Vec::new(),
         },
-        frames: frame_state_records(ctx, bytes, end, offsets.get(ordinal + 1).copied(), width)?,
+        frames: frame_state_records(
+            ctx,
+            bytes,
+            end,
+            ordinal
+                .checked_add(1)
+                .and_then(|next| offsets.get(next).copied()),
+            width,
+        )?,
     }))
 }
 
@@ -75,14 +85,15 @@ pub(super) fn read_states_compact(
     workers: usize,
     bind: bool,
 ) -> Result<Compact, CodecError> {
+    const PREFETCH_MIN_BYTES: usize = 256 << 10;
     let offsets = &framing.delta_offsets;
     let read = |local: &DecodeContext<'_>, &ordinal: &usize| {
         span(local, bytes, stream, width, offsets, ordinal)
     };
     let mut spans = Vec::with_capacity(offsets.len());
-    let mut committed = 0;
+    let mut committed = 0_usize;
     let mut active_prefix = None;
-    if workers > 1 && offsets.len() >= 16 && bytes.len() >= 256 << 10 {
+    if workers > 1 && offsets.len() >= 16 && bytes.len() >= PREFETCH_MIN_BYTES {
         let indices = (0..offsets.len()).collect::<Vec<_>>();
         let active_range = cadmpeg_asm::asm_header::record_stream_start(bytes).map(|start| {
             let limit = cadmpeg_asm::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
@@ -104,7 +115,9 @@ pub(super) fn read_states_compact(
                 break;
             }
             spans.extend(fork.value);
-            committed += 1;
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("compact state count overflow"))?;
         }
         if committed == offsets.len() {
             active_prefix = active_fork;
@@ -169,10 +182,16 @@ pub(super) fn read_states_compact(
     } = census.bind(views.iter().flat_map(|view| view.changes.iter().copied()));
     for (_, revision) in &mut edges {
         if *revision != 0 {
-            *revision = ids
-                .as_ref()
-                .and_then(|ids| u64::try_from(ids.start).ok())
-                .map_or(0, |start| start + (*revision - 1));
+            let Some(start) = ids.as_ref().and_then(|ids| u64::try_from(ids.start).ok()) else {
+                *revision = 0;
+                continue;
+            };
+            let offset = (*revision)
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("edge revision ordinal underflow"))?;
+            *revision = start
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::malformed("edge revision id overflow"))?;
         }
     }
     Ok(Compact {
@@ -215,8 +234,14 @@ impl Compact {
             .and_then(|header| header.metadata.save_format_version);
         let subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&records)
             .with_save_format_version(version);
-        let active_count = i64::try_from(records.len() - self.revisions.len())
-            .map_err(|_| CodecError::malformed("active revision count exceeds i64"))?;
+        let active_count = records
+            .len()
+            .checked_sub(self.revisions.len())
+            .ok_or_else(|| CodecError::malformed("archived revision count exceeds record count"))
+            .and_then(|count| {
+                i64::try_from(count)
+                    .map_err(|_| CodecError::malformed("active revision count exceeds i64"))
+            })?;
         Ok(Some(
             cadmpeg_f3d_native::history_records::CachedRecordArchive {
                 archive:

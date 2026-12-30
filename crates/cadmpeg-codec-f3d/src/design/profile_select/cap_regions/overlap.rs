@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
@@ -133,11 +135,9 @@ fn interior_margin(
             return rings
                 .iter()
                 .flat_map(|ring| {
-                    (0..ring.len()).map(|index| {
-                        let next = ring[(index + 1) % ring.len()];
-                        let point = ring[index];
-                        (next.u - point.u).hypot(next.v - point.v)
-                    })
+                    ring.iter()
+                        .zip(ring.iter().skip(1).chain(ring.first()))
+                        .map(|(point, next)| (next.u - point.u).hypot(next.v - point.v))
                 })
                 .fold(0.0, f64::max)
                 .max(tolerance);
@@ -175,10 +175,12 @@ pub(super) fn interiors_are_disjoint(
                 .total_cmp(&regions[b][0].bounds.min_u)
                 .then_with(|| a.cmp(&b))
         });
-        for (pos, &first_index) in order.iter().enumerate() {
+        let mut remaining = order.as_slice();
+        while let Some((&first_index, rest)) = remaining.split_first() {
+            remaining = rest;
             let first = &regions[first_index];
             let first_max_u = first[0].bounds.max_u;
-            for &second_index in &order[pos + 1..] {
+            for &second_index in rest {
                 let second = &regions[second_index];
                 if second[0].bounds.min_u >= first_max_u {
                     break;
@@ -189,8 +191,10 @@ pub(super) fn interiors_are_disjoint(
             }
         }
     } else {
-        for (first_index, first) in regions.iter().enumerate() {
-            for second in &regions[first_index + 1..] {
+        let mut remaining = regions.as_slice();
+        while let Some((first, rest)) = remaining.split_first() {
+            remaining = rest;
+            for second in rest {
                 if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
                     return false;
                 }
@@ -248,14 +252,21 @@ fn pair_is_disjoint<'a>(
     {
         return false;
     }
-    let total_rings = first.len() + second.len();
     let all_finite = first.iter().chain(second).all(|r| {
         r.vertices
             .iter()
             .all(|p| p.u.is_finite() && p.v.is_finite())
     });
-    if total_rings <= 64 && all_finite {
-        return !pair_scanline_overlap(first, second, overlap, scratch, shared_interior);
+    if first
+        .len()
+        .checked_add(second.len())
+        .is_some_and(|total| total <= 64)
+        && all_finite
+    {
+        if let Some(found) = pair_scanline_overlap(first, second, overlap, scratch, shared_interior)
+        {
+            return !found;
+        }
     }
     scratch.ring_refs.clear();
     scratch.ring_boxes.clear();
@@ -286,13 +297,24 @@ fn pair_is_disjoint<'a>(
 /// disagree with exact `orientation` ray-crossing polarity.
 const SCANLINE_CROSSING_TIE_SLACK: f64 = 1.0e-12;
 
+fn ring_bit(idx: usize) -> Option<u64> {
+    1_u64.checked_shl(u32::try_from(idx).ok()?)
+}
+
+fn low_bits_mask(count: usize) -> u64 {
+    match ring_bit(count) {
+        Some(bit) => bit.abs_diff(1_u64),
+        None => u64::MAX,
+    }
+}
+
 fn pair_scanline_overlap(
     first: &[ScanRing<'_>],
     second: &[ScanRing<'_>],
     overlap: super::Aabb2,
     scratch: &mut PairScratch<'_>,
     shared_interior: impl Fn(Point2) -> bool,
-) -> bool {
+) -> Option<bool> {
     scratch.heights.clear();
     for ring in first.iter().chain(second) {
         scratch
@@ -302,26 +324,21 @@ fn pair_scanline_overlap(
     scratch.heights.sort_by(f64::total_cmp);
     scratch.heights.dedup();
     if scratch.heights.len() < 2 {
-        return false;
+        return Some(false);
     }
     let first_outer_bit = 1_u64;
     let first_holes_mask = if first.len() > 1 {
-        ((1_u64 << first.len()) - 1) & !first_outer_bit
+        low_bits_mask(first.len()) & !first_outer_bit
     } else {
-        0
+        0_u64
     };
     let second_shift = first.len();
-    let second_outer_bit = 1_u64 << second_shift;
+    let second_outer_bit = ring_bit(second_shift)?;
     let second_holes_mask = if second.len() > 1 {
-        let total = first.len() + second.len();
-        let all_bits = if total == 64 {
-            u64::MAX
-        } else {
-            (1_u64 << total) - 1
-        };
-        (all_bits ^ ((1_u64 << second_shift) - 1)) & !second_outer_bit
+        let total = first.len().checked_add(second.len())?;
+        (low_bits_mask(total) ^ low_bits_mask(second_shift)) & !second_outer_bit
     } else {
-        0
+        0_u64
     };
     let max_u_abs = first.iter().chain(second).fold(0.0_f64, |m, r| {
         m.max(r.bounds.min_u.abs()).max(r.bounds.max_u.abs())
@@ -340,7 +357,7 @@ fn pair_scanline_overlap(
             if row < ring.bounds.min_v || row > ring.bounds.max_v {
                 continue;
             }
-            let bit = 1_u64 << idx;
+            let bit = ring_bit(idx)?;
             ring.visit_row(row, |start, end| {
                 if start.v == row || end.v == row {
                     row_exact = true;
@@ -388,9 +405,9 @@ fn pair_scanline_overlap(
                 || (x1 - mid_u).abs() <= eps)
                 && shared_interior(Point2::new(mid_u, row))
             {
-                return true;
+                return Some(true);
             }
         }
     }
-    false
+    Some(false)
 }

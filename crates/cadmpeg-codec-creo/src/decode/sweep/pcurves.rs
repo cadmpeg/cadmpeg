@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion and revolution pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::native::annotate;
 use super::super::sketch::intersect::section_point_in_model;
 use super::nurbs::{oriented_sketch_nurbs_curve, placed_section_nurbs};
@@ -172,7 +174,13 @@ fn is_on_torus(torus: &TorusSurface, point: Point3) -> bool {
     let from_center = point.vector_from(torus.center().get());
     let axis = *torus.frame().axis().as_raw();
     let axial = from_center.dot(axis);
-    let radial = (from_center - axis.scale(axial)).norm();
+    let axial_component = axis.scale(axial);
+    let radial = Vector3::new(
+        from_center.x - axial_component.x,
+        from_center.y - axial_component.y,
+        from_center.z - axial_component.z,
+    )
+    .norm();
     let major = torus.major_radius().get();
     let minor = torus.minor_radius().get();
     let residual = |signed: f64| {

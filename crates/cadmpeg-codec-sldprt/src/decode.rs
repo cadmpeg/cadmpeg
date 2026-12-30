@@ -15,6 +15,7 @@
 //! metadata-only IR and blocking loss notes. `DecodeDepth::Container` reads
 //! the container only: the document states the source metadata, the active
 //! site, and the source image, and no model record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::assembly::root_definition_id;
 use crate::brep::site::append_topology_record_losses;
@@ -477,7 +478,9 @@ fn append_mesh_body_losses(
             .enumerate()
             .filter(|(_, feature)| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
             .any(|(at, feature)| {
-                let next = history.features.get(at + 1);
+                let next = at
+                    .checked_add(1)
+                    .and_then(|next| history.features.get(next));
                 !closes_at_once(Some(&feature.name), next.map(|next| &*next.name))
             })
     });
@@ -661,9 +664,24 @@ fn decode_result(
 fn count_keys<K: Ord>(keys: impl IntoIterator<Item = K>) -> BTreeMap<K, usize> {
     let mut counts = BTreeMap::<K, usize>::new();
     for key in keys {
-        *counts.entry(key).or_default() += 1;
+        let entry = counts.entry(key).or_default();
+        if let Some(next) = entry.checked_add(1) {
+            *entry = next;
+        }
     }
     counts
+}
+
+fn sum_duplicate_counts<K>(counts: &BTreeMap<K, usize>) -> usize {
+    let mut total = 0_usize;
+    for &count in counts.values() {
+        if count > 1 {
+            if let Some(next) = total.checked_add(count) {
+                total = next;
+            }
+        }
+    }
+    total
 }
 
 fn has_incoherent_refs<T: Eq + Hash>(references: &[T], known: &HashSet<&T>) -> bool {
@@ -767,11 +785,7 @@ fn design_losses(
             .iter()
             .filter_map(|configuration| configuration.source_index),
     );
-    let ambiguous_configuration_sources = configuration_source_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
+    let ambiguous_configuration_sources = sum_duplicate_counts(&configuration_source_counts);
     if ambiguous_configuration_sources > 0 {
         report.losses.push(SldprtLossCode::ConfigAmbiguousPartition.note(format!(
                 "{ambiguous_configuration_sources} configuration record(s) share non-unique geometry partition identities."
@@ -793,16 +807,8 @@ fn design_losses(
             .filter_map(|configuration| configuration.name.as_deref())
             .filter(|name| !name.is_empty()),
     );
-    let ambiguous_configuration_names = configuration_name_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
-    let ambiguous_configuration_ordinals = configuration_ordinal_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
+    let ambiguous_configuration_names = sum_duplicate_counts(&configuration_name_counts);
+    let ambiguous_configuration_ordinals = sum_duplicate_counts(&configuration_ordinal_counts);
     if empty_configuration_names > 0
         || ambiguous_configuration_names > 0
         || ambiguous_configuration_ordinals > 0
@@ -817,13 +823,15 @@ fn design_losses(
         .iter()
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
-    let mut incoherent_configuration_bodies = 0;
+    let mut incoherent_configuration_bodies = 0_usize;
     for configuration in &read.configurations {
         if has_incoherent_refs(
             configuration.bodies.as_deref().unwrap_or_default(),
             &model_body_ids,
         ) {
-            incoherent_configuration_bodies += 1;
+            if let Some(next) = incoherent_configuration_bodies.checked_add(1) {
+                incoherent_configuration_bodies = next;
+            }
         }
     }
     let unresolved_configuration_bodies = read
@@ -928,16 +936,8 @@ fn design_losses(
             .iter()
             .map(|parameter| (&parameter.owner, parameter.ordinal)),
     );
-    let duplicate_parameter_names = parameter_name_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
-    let duplicate_parameter_ordinals = parameter_ordinal_counts
-        .values()
-        .filter(|count| **count > 1)
-        .copied()
-        .sum::<usize>();
+    let duplicate_parameter_names = sum_duplicate_counts(&parameter_name_counts);
+    let duplicate_parameter_ordinals = sum_duplicate_counts(&parameter_ordinal_counts);
     if empty_parameter_names > 0
         || duplicate_parameter_names > 0
         || duplicate_parameter_ordinals > 0
@@ -1126,7 +1126,10 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
                         && native_object_class(&class.name).tree_node().is_none()
                 })
                 .filter_map(move |class| {
-                    let name_offset = class.offset + 6 + u64_from_index(class.name.len());
+                    let name_offset = class
+                        .offset
+                        .checked_add(6)
+                        .and_then(|n| n.checked_add(u64_from_index(class.name.len())))?;
                     names.get(&name_offset).map(|&name| (lane, class, name))
                 })
         })
@@ -1207,7 +1210,7 @@ fn unprojected_sketch_relation_records(
         &native.feature_input_lanes,
     );
 
-    let mut total = 0;
+    let mut total: usize = 0;
     for lane in &native.feature_input_lanes {
         let markers_by_id = lane
             .sketch_entities
@@ -1223,6 +1226,10 @@ fn unprojected_sketch_relation_records(
                     && owned_instances.contains_key(&relation.id)
                     && !projected.contains(relation.id.as_str())
                     && !read.row_relations.unapplied.contains(&relation.id)
+                    && !read
+                        .row_relations
+                        .repeated_dimensions
+                        .contains_key(&relation.id)
             })
             .count();
         let bindings = lane
@@ -1239,7 +1246,7 @@ fn unprojected_sketch_relation_records(
                     })
             })
             .count();
-        let mut markers = 0;
+        let mut markers: usize = 0;
         for marker in &lane.sketch_entities {
             if marker
                 .feature_ref
@@ -1253,7 +1260,9 @@ fn unprojected_sketch_relation_records(
                 )
                 && !projected.contains(marker.id())
             {
-                markers += 1;
+                if let Some(next) = markers.checked_add(1) {
+                    markers = next;
+                }
             }
         }
         let lane_key = lane.key();
@@ -1271,7 +1280,10 @@ fn unprojected_sketch_relation_records(
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
             let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
-            row.applied && counts && !constraint_ids.contains(row.id.as_str())
+            row.applied
+                && counts
+                && !constraint_ids.contains(row.id.as_str())
+                && !read.row_relations.repeated_rows.contains(&row.id)
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -1288,7 +1300,11 @@ fn unprojected_sketch_relation_records(
                 .count()
         };
         let table_rows = walked.unwrap_or_else(scanned);
-        total += instances + bindings + markers + table_rows;
+        for count in [instances, bindings, markers, table_rows] {
+            if let Some(next) = total.checked_add(count) {
+                total = next;
+            }
+        }
     }
     total
 }
@@ -1467,7 +1483,7 @@ fn local_body(payload: &[u8], at: usize) -> Option<(usize, u32, usize)> {
 /// The bodies of a `LocalBodies` section, by the offset of their streams.
 fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
-    if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
+    if entry_count > payload.len().checked_div(MIN_LOCAL_BODY_ENTRY_LEN)? {
         return None;
     }
     let mut entries = BTreeMap::new();
@@ -1486,7 +1502,7 @@ fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry
         }
         let bodies = usize::try_from(View::u32_le_at(payload, pos.checked_add(4)?)?).ok()?;
         let listed = View::u32_le_at(payload, pos)? == 0 && bodies != 0;
-        if !listed || bodies > payload.len() / MIN_LOCAL_BODY_LEN {
+        if !listed || bodies > payload.len().checked_div(MIN_LOCAL_BODY_LEN)? {
             return None;
         }
         pos = pos.checked_add(8)?;
@@ -1533,7 +1549,9 @@ fn untouched_local_body_streams<'a>(
             continue;
         }
         let Some(entries) = local_bodies_entries(section.payload()) else {
-            unframed += streams.len();
+            if let Some(next) = unframed.checked_add(streams.len()) {
+                unframed = next;
+            }
             continue;
         };
         for stream in streams {
@@ -1548,7 +1566,11 @@ fn untouched_local_body_streams<'a>(
                     },
                 )),
                 Some(1) => {}
-                Some(_) | None => unresolved += 1,
+                Some(_) | None => {
+                    if let Some(next) = unresolved.checked_add(1) {
+                        unresolved = next;
+                    }
+                }
             }
         }
     }
@@ -1723,7 +1745,10 @@ fn untaken_local_bodies_losses(
     let mut streams = BTreeMap::<usize, usize>::new();
     for (_, stream) in all_local_body_streams(scan) {
         if let Some(index) = configuration_index(stream.section.name().unwrap_or("")) {
-            *streams.entry(index).or_default() += 1;
+            let entry = streams.entry(index).or_default();
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
         }
     }
     streams
@@ -1820,7 +1845,9 @@ fn try_decode_brep(
             let run_end = site_list[pos..]
                 .iter()
                 .position(|(candidate, _)| active_site.as_ref() == Some(*candidate))
-                .map_or(site_list.len(), |len| pos + len);
+                .map_or(site_list.len(), |len| {
+                    pos.checked_add(len).unwrap_or(site_list.len())
+                });
             let run = &site_list[pos..run_end];
             if run.len() >= 2 {
                 let forked = ctx.fork_each(workers, run, |fork_ctx, &(_, indices)| {
@@ -1849,7 +1876,9 @@ fn try_decode_brep(
                         break;
                     }
                     decoded_sites.push(((*site).clone(), indices[0], result.value));
-                    committed += 1;
+                    if let Some(next) = committed.checked_add(1) {
+                        committed = next;
+                    }
                 }
                 for &(site, indices) in &run[committed..] {
                     let first = indices[0];
@@ -1924,7 +1953,10 @@ fn try_decode_brep(
                 given_up.push(ctx.give_up_part(site_part(streams, indices), cause, error)?);
             }
         }
-        pos += 1;
+        let Some(next) = pos.checked_add(1) else {
+            break;
+        };
+        pos = next;
     }
     let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
@@ -2373,7 +2405,11 @@ fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
                 derived_kind,
                 $($count),*
             } = $stats;
-            $(target.stats.$count += $count;)*
+            $(
+                if let Some(next) = target.stats.$count.checked_add($count) {
+                    target.stats.$count = next;
+                }
+            )*
             (surface_solver_capped, synthetic_body_grouping, derived_kind)
         }};
     }
@@ -2794,7 +2830,9 @@ fn push_display_meshes_with_schedule(
                     )
                 });
             }
-            mesh_count += 1;
+            mesh_count = mesh_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("display mesh count overflows"))?;
             ir.model.tessellations.push(tessellation);
         }
         let display_id = UnknownId::compose(
@@ -2893,7 +2931,10 @@ struct OverlappedScanPrefix {
 fn should_overlap_prefix(scan: &ContainerScan<'_>) -> bool {
     let mut section_count = 0_usize;
     for section in scan.sections() {
-        section_count += 1;
+        let Some(next) = section_count.checked_add(1) else {
+            return true;
+        };
+        section_count = next;
         if section_count >= 4 {
             return true;
         }
@@ -3475,6 +3516,7 @@ fn build_ir(
             &mut read.nodes,
             &read.sketches,
             &histories,
+            |name| exact_profiles.reused_profile(sketch_lanes, name),
         );
         let chosen = |name: &str| {
             let mut lanes = sketch_lanes.iter();
@@ -4500,14 +4542,14 @@ fn saved_solids(
     {
         return None;
     }
-    let mut solids = 0;
+    let mut solids = 0_usize;
     for id in current {
         let body = ir.geometry.bodies.iter().find(|body| body.id == *id)?;
         if body.unstated.is_some() {
             return None;
         }
         match body.kind {
-            cadmpeg_ir::topology::BodyKind::Solid => solids += 1,
+            cadmpeg_ir::topology::BodyKind::Solid => solids = solids.checked_add(1)?,
             cadmpeg_ir::topology::BodyKind::Sheet | cadmpeg_ir::topology::BodyKind::Wire => {}
             cadmpeg_ir::topology::BodyKind::General => return None,
         }
@@ -4638,8 +4680,8 @@ fn add_preview_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
 ) {
-    let mut png_index = 0;
-    let mut bmp_index = 0;
+    let mut png_index: usize = 0;
+    let mut bmp_index: usize = 0;
     for section in scan.sections() {
         let payload = section.payload();
         match container::payload_family(payload) {
@@ -4660,7 +4702,9 @@ fn add_preview_metadata(
                 attributes.insert(key("compression"), fields[2].to_string());
                 attributes.insert(key("filter"), fields[3].to_string());
                 attributes.insert(key("interlace"), fields[4].to_string());
-                png_index += 1;
+                if let Some(next) = png_index.checked_add(1) {
+                    png_index = next;
+                }
             }
             container::PayloadFamily::BmpThumbnail => {
                 let (Some(width), Some(height)) =
@@ -4683,7 +4727,9 @@ fn add_preview_metadata(
                 attributes.insert(key("planes"), planes.to_string());
                 attributes.insert(key("bit_count"), bits_per_pixel.to_string());
                 attributes.insert(key("compression"), compression.to_string());
-                bmp_index += 1;
+                if let Some(next) = bmp_index.checked_add(1) {
+                    bmp_index = next;
+                }
             }
             _ => {}
         }
@@ -4785,7 +4831,10 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
             continue;
         }
         if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
-            *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
+            let entry = uses.entry((*shell, &coedge.edge)).or_insert(0usize);
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
         }
     }
     let unpaired = uses.values().filter(|count| **count != 2).count();
@@ -5549,12 +5598,18 @@ fn build_container_report(
         .iter()
         .filter(|b| b.family == container::PayloadFamily::Parasolid)
         .count()
-        + scan
-            .compound_streams
-            .iter()
-            .filter(|stream| !stream.ps_streams.is_empty())
-            .count();
-    let payload_sources = scan.blocks.len() + scan.compound_streams.len();
+        .checked_add(
+            scan.compound_streams
+                .iter()
+                .filter(|stream| !stream.ps_streams.is_empty())
+                .count(),
+        )
+        .ok_or_else(|| CodecError::malformed("Parasolid source count overflows"))?;
+    let payload_sources = scan
+        .blocks
+        .len()
+        .checked_add(scan.compound_streams.len())
+        .ok_or_else(|| CodecError::malformed("payload source count overflows"))?;
 
     let geometry_given_up =
         site_given_up || !container::unread_active_partition_sections(scan).is_empty();

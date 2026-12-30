@@ -636,6 +636,18 @@ fn parse_header<'a>(
         cursor.u32("header state 1 extension")?;
     }
     let invariant = cursor.u16("header invariant")?;
+    let invariant = if invariant == 0
+        && schema == 15
+        && section_versions[2] == 15
+        && save_year(save_version[2])? == 2022
+    {
+        // Some schema-15 section-version-15 2022 saves store a zero u16
+        // between header state 1 and the invariant. A four-byte zero extension
+        // still fails because the next u16 is 0 rather than 1.
+        cursor.u16("header invariant")?
+    } else {
+        invariant
+    };
     if invariant != 1 {
         return Err(CodecError::malformed(format_args!(
             "UFRxDoc header invariant is {invariant}, expected 1"
@@ -1411,27 +1423,44 @@ fn parse_model_states<'a>(
             });
         }
         let suffix_start = cursor.position();
-        cursor.skip(suffix_head::LEN, "model-state suffix")?;
-        let occurrence_patterns = if stores_patterns {
-            if cursor.peek_u32("occurrence pattern count")? != 0 {
-                pattern_tables.nonzero_counts = pattern_tables
-                    .nonzero_counts
-                    .checked_add(1)
-                    .ok_or_else(|| {
-                        CodecError::Malformed("UFRxDoc occurrence pattern count overflows".into())
-                    })?;
-            }
-            match pattern_tables.form {
-                PatternTableForm::Counted => parse_occurrence_patterns(ctx, cursor)?,
-                PatternTableForm::Absent => {
-                    cursor.skip(pattern_table::LEN, "occurrence pattern count")?;
-                    Vec::new()
-                }
-            }
-        } else {
+        let short_legacy_suffix = header_section_version == 15
+            && !assembly
+            && cursor.peek_u32("model-state suffix head")? == 0x80;
+        let occurrence_patterns = if short_legacy_suffix {
+            // Schema-15 section-version-15 part records whose suffix head word
+            // is 0x80 store an 11-byte suffix without the 64-byte
+            // version/FILETIME block and two tail bytes.
+            cursor.skip(
+                crate::native::ufrx::SHORT_LEGACY_SUFFIX_LEN,
+                "model-state suffix",
+            )?;
             Vec::new()
+        } else {
+            cursor.skip(suffix_head::LEN, "model-state suffix")?;
+            let patterns = if stores_patterns {
+                if cursor.peek_u32("occurrence pattern count")? != 0 {
+                    pattern_tables.nonzero_counts = pattern_tables
+                        .nonzero_counts
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::Malformed(
+                                "UFRxDoc occurrence pattern count overflows".into(),
+                            )
+                        })?;
+                }
+                match pattern_tables.form {
+                    PatternTableForm::Counted => parse_occurrence_patterns(ctx, cursor)?,
+                    PatternTableForm::Absent => {
+                        cursor.skip(pattern_table::LEN, "occurrence pattern count")?;
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            cursor.skip(suffix_tail::LEN, "model-state suffix")?;
+            patterns
         };
-        cursor.skip(suffix_tail::LEN, "model-state suffix")?;
         let child_start = source.start().checked_add(suffix_start).ok_or_else(|| {
             CodecError::Malformed("UFRxDoc model-state suffix range overflows".into())
         })?;
@@ -2987,6 +3016,48 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_2022_part_save_with_two_zero_padding_bytes_and_short_0x80_suffix_parses() {
+        let (mut bytes, invariant_offset) = fixture_with_header_version(15, 15, false);
+        bytes[SAVE_MAJOR_OFFSET] = 26;
+        let suffix_start = bytes
+            .windows(77)
+            .position(|window| window == [0x5a; 77])
+            .expect("fixture stores the 77-byte model-state suffix");
+        let mut short_suffix = [0_u8; 11];
+        short_suffix[0] = 0x80;
+        short_suffix[8] = 0x04;
+        bytes.splice(suffix_start..suffix_start + 77, short_suffix);
+        bytes.splice(invariant_offset..invariant_offset, 0_u16.to_le_bytes());
+
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let parsed = parse_stream(&ctx, root, stream_id(), &DocumentKind::Part)
+            .expect("two-byte zero pad and short 0x80 suffix parse in 2022 sec_ver 15 part");
+        assert_eq!(parsed.model_states.len(), 1);
+        assert_eq!(parsed.model_states[0].suffix.window(), short_suffix);
+        assert_eq!(parsed.references.len(), 1);
+        assert_eq!(parsed.references[0].path, "relative/component.ipt");
+
+        // Negative: an assembly does not admit the short 0x80 part suffix.
+        let (mut asm, asm_invariant) = fixture_with_header_version(15, 15, true);
+        asm[SAVE_MAJOR_OFFSET] = 26;
+        let asm_suffix = asm
+            .windows(77)
+            .position(|window| window == [0x5a; 77])
+            .expect("assembly fixture stores the 77-byte model-state suffix");
+        asm.splice(asm_suffix..asm_suffix + 77, short_suffix);
+        asm.splice(asm_invariant..asm_invariant, 0_u16.to_le_bytes());
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&asm, &arena, &DecodePolicy::default())
+            .expect("synthetic assembly UFRxDoc fits policy");
+        assert!(matches!(
+            parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly),
+            Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+        ));
     }
 
     /// The extended header: zero padding, marker `0x2080`, and the state words.

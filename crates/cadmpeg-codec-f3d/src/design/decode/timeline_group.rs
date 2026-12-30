@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Timeline group records (f3d.md §3.1 "A timeline group has type GUID").
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
@@ -35,12 +36,12 @@ fn is_flag(byte: Option<&u8>) -> bool {
 fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
     let ordinal_at = empty_prologue_end(record, 0)?;
     let ordinal = View::u32_le_at(record, ordinal_at)?;
-    let flag_at = ordinal_at + (plain::FLAG - plain::ORDINAL);
-    let count_at = ordinal_at + (plain::MEMBER_COUNT - plain::ORDINAL);
+    let flag_at = ordinal_at.checked_add(plain::FLAG.checked_sub(plain::ORDINAL)?)?;
+    let count_at = ordinal_at.checked_add(plain::MEMBER_COUNT.checked_sub(plain::ORDINAL)?)?;
     if ordinal == 0 || !is_flag(record.get(flag_at)) {
         return None;
     }
-    let mut cursor = count_at + 4;
+    let mut cursor = count_at.checked_add(4)?;
     let count = cadmpeg_core::decode::bounded_len(
         u64::from(View::u32_le_at(record, count_at)?),
         1,
@@ -56,7 +57,7 @@ fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
         if !is_flag(record.get(cursor)) {
             return None;
         }
-        cursor += 1;
+        cursor = cursor.checked_add(1)?;
     }
     let (label, end) =
         cadmpeg_f3d_native::bytes::lp_utf16_bounded(record, cursor, LABEL_CODE_UNITS)?;

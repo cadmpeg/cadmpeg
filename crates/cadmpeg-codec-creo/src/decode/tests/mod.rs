@@ -130,6 +130,7 @@ pub(in crate::decode) fn service_schema_operation(
 
 pub(super) fn opaque(external_id: u32) -> crate::feature::definitions::FeatureOpaqueSegment {
     crate::feature::definitions::FeatureOpaqueSegment {
+        construction: false,
         kind: 25,
         directions: [None; 3],
         point_ids: [None; 2],

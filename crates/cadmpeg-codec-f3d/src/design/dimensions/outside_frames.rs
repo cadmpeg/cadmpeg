@@ -2,6 +2,8 @@
 //! What a typed-reference dimension frame outside the payloads of the dimension
 //! companions adds to the dimensions of a document (DR-1285).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_f3d_native::ids::native_stream;
@@ -247,7 +249,7 @@ pub(super) fn add_relations(
         }
     }
     let mut stated = Vec::new();
-    let mut statements = HashMap::<_, usize>::new();
+    let mut statements = HashMap::<cadmpeg_ir::design::ids::ParameterId, bool>::new();
     for constraint in read {
         let Some(frame) = constraint
             .native_ref
@@ -257,7 +259,10 @@ pub(super) fn add_relations(
             continue;
         };
         for parameter in constraint_parameters(&constraint.definition) {
-            *statements.entry(parameter.clone()).or_default() += 1;
+            statements
+                .entry(parameter.clone())
+                .and_modify(|only| *only = false)
+                .or_insert(true);
         }
         stated.push((frame, constraint));
     }
@@ -277,7 +282,7 @@ pub(super) fn add_relations(
         let settled = own.iter().map(|at| &constraints[*at]).collect::<Vec<_>>();
         let is_only = parameters
             .iter()
-            .all(|parameter| statements.get(parameter) == Some(&1));
+            .all(|parameter| statements.get(*parameter) == Some(&true));
         if !is_only || !admission.admits(&constraint, &settled) {
             let is_stated = settled
                 .iter()
@@ -315,12 +320,8 @@ pub(super) fn add_relations(
         yielding.extend(yields);
         added.push(constraint);
     }
-    let mut at = 0;
-    constraints.retain(|_| {
-        let stays = !yielding.contains(&at);
-        at += 1;
-        stays
-    });
+    let mut indices = 0..constraints.len();
+    constraints.retain(|_| indices.next().is_some_and(|at| !yielding.contains(&at)));
     constraints.extend(added);
     conflicts.kept.sort();
     conflicts.unused_sectors.sort();
