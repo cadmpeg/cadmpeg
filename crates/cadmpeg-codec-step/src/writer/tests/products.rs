@@ -1477,10 +1477,7 @@ fn occurrence_without_placement_charges_loss_naming_its_id() {
         "test:model:product-definition#root",
         &["test:model:occurrence#unplaced"],
     );
-    let part = ProductDefinition::new(
-        ProductDefinitionId::mint("test:model:product-definition#part").expect("part id"),
-        Storage::Inline,
-    );
+    let part = part_definition("test:model:product-definition#part", Vec::new());
     let mut occ = unnamed_occurrence(
         "test:model:occurrence#unplaced",
         "test:model:product-definition#part",
@@ -1491,7 +1488,7 @@ fn occurrence_without_placement_charges_loss_naming_its_id() {
     let (_, report) = crate::test_support::exchange::written_step(&ir, StepSchema::Ap214);
     assert!(
         report.losses.iter().any(|loss| {
-            loss.code.as_str() == "export:value.unwritable"
+            loss.code.to_string() == "export:value.unwritable"
                 && loss.message.contains("test:model:occurrence#unplaced")
         }),
         "{:?}",
@@ -1526,7 +1523,7 @@ fn cyclic_product_definitions_charge_dependency_cycle_loss() {
         report
             .losses
             .iter()
-            .any(|loss| loss.code.as_str() == "export:dependency.cycle-broken"),
+            .any(|loss| loss.code.to_string() == "export:dependency.cycle-broken"),
         "{:?}",
         report.losses
     );

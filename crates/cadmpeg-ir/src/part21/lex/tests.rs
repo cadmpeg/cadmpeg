@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{BinaryValue, LexError, Lexer, Token, TokenKind};
 use crate::part21::strings::{decode, DirectText};
+use crate::unknown::part::Cause;
 
 fn with_service_context<T>(
     bytes: &[u8],

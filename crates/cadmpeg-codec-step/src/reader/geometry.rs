@@ -15,7 +15,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
-use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
@@ -944,10 +943,13 @@ pub(super) fn decode(
                                 reference
                             } else {
                                 inferred_reference = true;
-                                first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS)
+                                cadmpeg_ir::scalar::reference::ReferenceRule::STEP_AXIS
+                                    .direction(axis)
                             }
                         }
-                        None => first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS),
+                        None => {
+                            cadmpeg_ir::scalar::reference::ReferenceRule::STEP_AXIS.direction(axis)
+                        }
                     };
                     (origin, axis, reference)
                 });
@@ -4382,10 +4384,6 @@ fn select_trim_parameter(
         )));
     }
     Ok(other)
-}
-
-fn first_projected_axis(axis: UnitVector3) -> Option<UnitVector3> {
-    Some(cadmpeg_ir::scalar::reference::ReferenceRule::STEP_AXIS.direction(axis))
 }
 
 fn curve_parameter_at_point(
