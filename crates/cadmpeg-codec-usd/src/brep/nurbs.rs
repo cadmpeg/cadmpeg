@@ -263,67 +263,6 @@ fn distance_from_bracket_curve<const N: usize>(
 }
 
 #[inline]
-fn de_boor_blend(
-    degree: usize,
-    knots: &[f64],
-    first: usize,
-    t: f64,
-    stride: usize,
-    work: &mut [f64],
-    mut weights: Option<&mut [f64]>,
-) {
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let Some(index) = first.checked_add(j) else {
-                return;
-            };
-            let Some(hi_index) = index
-                .checked_add(degree)
-                .and_then(|v| v.checked_add(1))
-                .and_then(|v| v.checked_sub(level))
-            else {
-                return;
-            };
-            let denominator = knots[hi_index] - knots[index];
-            let alpha = if denominator == 0.0 {
-                0.0
-            } else {
-                (t - knots[index]) / denominator
-            };
-            let one_minus = 1.0 - alpha;
-            let Some(prev_idx) = j.checked_sub(1) else {
-                return;
-            };
-            let Some(prev_start) = prev_idx.checked_mul(stride) else {
-                return;
-            };
-            let Some(cur_start) = j.checked_mul(stride) else {
-                return;
-            };
-            let Some(prev_end) = prev_start.checked_add(stride) else {
-                return;
-            };
-            if cur_start > work.len() || prev_end > cur_start {
-                return;
-            }
-            let (prev, curr) = work.split_at_mut(cur_start);
-            let Some(prev_row) = prev.get(prev_start..prev_end) else {
-                return;
-            };
-            let Some(curr_row) = curr.get_mut(..stride) else {
-                return;
-            };
-            for (dst, prev_val) in curr_row.iter_mut().zip(prev_row) {
-                *dst = alpha * *dst + one_minus * *prev_val;
-            }
-            if let Some(ww) = weights.as_deref_mut() {
-                ww[j] = alpha * ww[j] + one_minus * ww[prev_idx];
-            }
-        }
-    }
-}
-
-#[inline]
 fn de_boor_fixed<const N: usize>(
     degree: usize,
     knots: &[f64],
@@ -331,16 +270,16 @@ fn de_boor_fixed<const N: usize>(
     t: f64,
     work: &mut [[f64; N]; 4],
     weights: Option<&mut [f64; 4]>,
-) {
-    de_boor_blend(
+) -> Option<()> {
+    cadmpeg_ir::eval::de_boor_blend(
         degree,
         knots,
         first,
         t,
-        N,
-        work.as_flattened_mut(),
+        work.as_mut_slice(),
         weights.map(<[f64; 4]>::as_mut_slice),
-    );
+        0.0,
+    )
 }
 
 #[inline]
@@ -357,7 +296,7 @@ fn de_boor_poly_fixed<const N: usize>(
     for (dst, src) in work[..=degree].iter_mut().zip(pts) {
         *dst = *src;
     }
-    de_boor_fixed(degree, knots, first, t, &mut work, None);
+    de_boor_fixed(degree, knots, first, t, &mut work, None)?;
     Some(work[degree])
 }
 
@@ -459,7 +398,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
         if !active.poly {
             let mut work = active.homog;
             let mut ww = active.homog_w;
-            de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww));
+            de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww))?;
             let weight = ww[degree];
             if weight == 0.0 {
                 return None;
@@ -567,28 +506,28 @@ pub(crate) fn point_at<const N: usize>(
     {
         return de_boor_poly_fixed(degree, knots, points, first, span, t);
     }
-    let width = const { N + 1 };
-    let len = degree.checked_add(1)?.checked_mul(width)?;
-    let mut stack = [0.0; STACK_VALUES];
+    if N > 3 {
+        return None;
+    }
+    let len = degree.checked_add(1)?;
+    let mut stack = [[0.0; 4]; STACK_VALUES / 4];
     let mut heap = Vec::new();
-    let work = if len <= STACK_VALUES {
+    let work = if len <= stack.len() {
         &mut stack[..len]
     } else {
-        heap.resize(len, 0.0);
+        heap.resize(len, [0.0; 4]);
         heap.as_mut_slice()
     };
     for (row, index) in (first..=span).enumerate() {
         let weight = *weights.get(index)?;
-        let row_start = row.checked_mul(width)?;
-        let row_end = row_start.checked_add(width)?;
-        let values = work.get_mut(row_start..row_end)?;
+        let values = work.get_mut(row)?;
         for (value, coordinate) in values.iter_mut().zip(points.get(index)?) {
             *value = coordinate * weight;
         }
         values[N] = weight;
     }
-    de_boor_blend(degree, knots, first, t, width, work, None);
-    let row = work.get(degree.checked_mul(width)?..)?;
+    cadmpeg_ir::eval::de_boor_blend(degree, knots, first, t, work, None, 0.0)?;
+    let row = work.get(degree)?;
     let weight = *row.get(N)?;
     if weight == 0.0 {
         return None;

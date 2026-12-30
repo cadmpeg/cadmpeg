@@ -84,16 +84,7 @@ fn point_at(degree: usize, knots: &[f64], poles: &[[f64; 2]], at: f64) -> [f64; 
     }
     let first = span - degree;
     let mut row = poles[first..=span].to_vec();
-    for level in 1..=degree {
-        for index in (level..=degree).rev() {
-            let (low, high) = (knots[first + index], knots[span + 1 + index - level]);
-            let factor = (at - low) / (high - low);
-            let before = row[index - 1];
-            let own = row[index];
-            row[index] =
-                std::array::from_fn(|axis| (1.0 - factor) * before[axis] + factor * own[axis]);
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(degree, knots, first, at, &mut row, None, 0.0).unwrap();
     row[degree]
 }
 
