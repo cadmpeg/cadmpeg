@@ -260,6 +260,7 @@ mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
 mod sweep_curves;
+mod sweep_spatial;
 mod text_picks;
 mod transition_check;
 mod turned_profile;
@@ -7467,7 +7468,7 @@ pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) profiles: HashMap<(String, u32), crate::design::profiles::PlanarProfileRef>,
     /// The profile of each Loft section and of each Sweep with curve
-    /// selections, by stream, scope record and group record.
+    /// selections or a spatial Sketch, by stream, scope record and group record.
     pub(crate) loft_sections: HashMap<(String, u32, u32), crate::design::profiles::ProfileRef>,
 }
 
@@ -8752,6 +8753,7 @@ pub(crate) fn bind_scope_sketch_profiles(
             ctx,
         };
         sweep_curves::bind(scopes, groups, resolution, scoped, &mut bound)?;
+        sweep_spatial::bind(ctx, scopes, groups, resolution, &mut bound)?;
     }
     Ok(bound)
 }
