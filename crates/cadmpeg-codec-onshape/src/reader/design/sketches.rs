@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -45,17 +47,19 @@ pub(super) fn project(
         let (sketch, entities) =
             sketch_records(source, &owner, support).map_err(CodecError::malformed)?;
         let constraints = constraints::project(ctx, source, &entities)?;
-        ctx.charge_entities(
-            cadmpeg_core::decode::u64_from_index(
-                entities.len() + constraints.points.len() + constraints.relations.len(),
-            ) + 1,
-            "Onshape design sketch",
-        )?;
+        let entities_and_points = entities
+            .len()
+            .checked_add(constraints.points.len())
+            .ok_or_else(|| CodecError::malformed("sketch entity count overflows"))?;
+        let charge = cadmpeg_core::decode::u64_from_index(entities_and_points)
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                constraints.relations.len(),
+            ))
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| CodecError::malformed("sketch entity charge overflows"))?;
+        ctx.charge_entities(charge, "Onshape design sketch")?;
         reserve(&mut ir.design.sketches, 1)?;
-        reserve(
-            &mut ir.design.sketch_entities,
-            entities.len() + constraints.points.len(),
-        )?;
+        reserve(&mut ir.design.sketch_entities, entities_and_points)?;
         reserve(
             &mut ir.design.sketch_constraints,
             constraints.relations.len(),

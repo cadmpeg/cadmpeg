@@ -8,6 +8,8 @@
 //! that has either of them is [`Confidence::Medium`], and any other ZIP is
 //! [`Confidence::Low`], as for every ZIP-based format.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -102,7 +104,11 @@ impl<'a> TopLevel<'a> {
 
     fn skip_whitespace(&mut self) {
         while self.bytes.get(self.at).is_some_and(u8::is_ascii_whitespace) {
-            self.at += 1;
+            let Some(next) = self.at.checked_add(1) else {
+                self.at = self.bytes.len();
+                return;
+            };
+            self.at = next;
         }
     }
 
@@ -110,16 +116,16 @@ impl<'a> TopLevel<'a> {
         if self.bytes.get(self.at) != Some(&b'"') {
             return None;
         }
-        let start = self.at + 1;
+        let start = self.at.checked_add(1)?;
         let mut at = start;
         loop {
             match self.bytes.get(at)? {
-                b'\\' => at += 2,
+                b'\\' => at = at.checked_add(2)?,
                 b'"' => {
-                    self.at = at + 1;
+                    self.at = at.checked_add(1)?;
                     return self.bytes.get(start..at);
                 }
-                _ => at += 1,
+                _ => at = at.checked_add(1)?,
             }
         }
     }
@@ -133,20 +139,20 @@ impl<'a> TopLevel<'a> {
                     self.string()?;
                 }
                 b'{' | b'[' => {
-                    depth += 1;
-                    self.at += 1;
+                    depth = depth.checked_add(1)?;
+                    self.at = self.at.checked_add(1)?;
                 }
                 b'}' | b']' => {
                     depth = depth.checked_sub(1)?;
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                 }
-                b',' | b':' if depth > 0 => self.at += 1,
+                b',' | b':' if depth > 0 => self.at = self.at.checked_add(1)?,
                 b',' | b':' => return None,
                 _ => {
                     while self.bytes.get(self.at).is_some_and(|byte| {
                         !matches!(byte, b',' | b'}' | b']' | b':') && !byte.is_ascii_whitespace()
                     }) {
-                        self.at += 1;
+                        self.at = self.at.checked_add(1)?;
                     }
                 }
             }
@@ -172,7 +178,7 @@ impl<'a> TopLevel<'a> {
         if self.opened {
             match self.bytes.get(self.at)? {
                 b',' => {
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                     self.skip_whitespace();
                 }
                 _ => return None,
@@ -182,7 +188,7 @@ impl<'a> TopLevel<'a> {
                 return None;
             }
             self.opened = true;
-            self.at += 1;
+            self.at = self.at.checked_add(1)?;
             self.skip_whitespace();
         }
         let key = self.string()?;
@@ -190,7 +196,7 @@ impl<'a> TopLevel<'a> {
         if self.bytes.get(self.at) != Some(&b':') {
             return None;
         }
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         self.skip_whitespace();
         if key == b"format" {
             let value = self

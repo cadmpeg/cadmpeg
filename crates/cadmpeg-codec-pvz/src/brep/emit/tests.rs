@@ -1007,3 +1007,15 @@ fn a_non_finite_edge_interval_leaves_the_edge_unbounded() {
         cadmpeg_ir::topology::EdgeCarrier::Curve(_)
     ));
 }
+
+#[test]
+fn sample_step_handles_empty_boundary_and_usize_max() {
+    assert_eq!(super::sample_step(0, 16), 1);
+    assert_eq!(super::sample_step(1, 16), 1);
+    assert_eq!(super::sample_step(16, 16), 1);
+    assert_eq!(super::sample_step(17, 16), 2);
+    assert_eq!(
+        super::sample_step(usize::MAX, 16),
+        (usize::MAX - 1) / 16 + 1
+    );
+}

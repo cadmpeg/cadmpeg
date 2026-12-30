@@ -130,12 +130,74 @@ modules = [
     "src/stream.rs",
 ]
 
+[cadmpeg-codec-edrawings]
+modules = [
+    "src/detect.rs",
+    "src/header.rs",
+    "src/hsf.rs",
+    "src/hsf/annotations.rs",
+    "src/hsf/annotations/attachments.rs",
+    "src/hsf/annotations/views.rs",
+    "src/hsf/appearance.rs",
+    "src/hsf/appearance/materials_xml.rs",
+    "src/hsf/drawings.rs",
+    "src/hsf/drawings/geometry.rs",
+    "src/hsf/drawings/text.rs",
+    "src/hsf/emit.rs",
+    "src/hsf/mesh_decode.rs",
+    "src/hsf/shape.rs",
+    "src/hsf/structure.rs",
+    "src/hsf/tree.rs",
+    "src/hsf/walk.rs",
+    "src/hsf/walk/records.rs",
+    "src/mesh_brep.rs",
+    "src/mesh_brep/adjacency.rs",
+    "src/mesh_brep/emit.rs",
+    "src/mesh_brep/loops.rs",
+    "src/mesh_brep/mesh.rs",
+    "src/mesh_brep/nesting.rs",
+    "src/mesh_brep/regions.rs",
+    "src/mesh_brep/repair.rs",
+    "src/mesh_brep/runs.rs",
+    "src/mesh_brep/simplify.rs",
+    "src/mesh_brep/weld.rs",
+    "src/package.rs",
+    "src/stream.rs",
+]
+
 [cadmpeg-codec-fbx]
 modules = [
     "src/ascii.rs",
     "src/binary.rs",
     "src/decode.rs",
     "src/detect.rs",
+]
+
+[cadmpeg-codec-freecad]
+modules = [
+    "src/application_geometry.rs",
+    "src/brep/pipeline.rs",
+    "src/builder.rs",
+    "src/container.rs",
+    "src/design/bend_wall.rs",
+    "src/design/cell_content.rs",
+    "src/design/cell_content/formula.rs",
+    "src/design/neutral.rs",
+    "src/design/sketch_cache.rs",
+    "src/design/v11/joints/saved.rs",
+    "src/design/v11/operations/combine.rs",
+    "src/design/v11/states/key.rs",
+    "src/drawing_content/svg.rs",
+    "src/element_map.rs",
+    "src/gui/plan.rs",
+    "src/gui/property_value.rs",
+    "src/gui/shape_appearance.rs",
+    "src/gui/shape_index.rs",
+    "src/gui/tip_colors.rs",
+    "src/native/element_map.rs",
+    "src/native/entry_read.rs",
+    "src/process.rs",
+    "src/writer/raw_member.rs",
 ]
 
 [cadmpeg-codec-idf]
@@ -159,6 +221,31 @@ modules = [
     "src/parse.rs",
 ]
 
+[cadmpeg-codec-ironcad]
+modules = [
+    "src/animation.rs",
+    "src/appearance.rs",
+    "src/binding.rs",
+    "src/document_properties.rs",
+    "src/drawing.rs",
+    "src/feature_objects.rs",
+    "src/frame.rs",
+    "src/history.rs",
+    "src/hsf.rs",
+    "src/image_data.rs",
+    "src/legacy.rs",
+    "src/parameter_table.rs",
+    "src/placement.rs",
+    "src/preview.rs",
+    "src/shape_contents.rs",
+    "src/shared_objects.rs",
+    "src/sweep.rs",
+    "src/tree.rs",
+    "src/units.rs",
+    "src/vba.rs",
+    "src/view.rs",
+]
+
 [cadmpeg-codec-jt]
 modules = [
     "src/decode.rs",
@@ -178,6 +265,39 @@ modules = [
 modules = [
     "src/header.rs",
     "src/streams.rs",
+]
+
+[cadmpeg-codec-onshape]
+modules = [
+    "src/archive.rs",
+    "src/reader.rs",
+    "src/reader/assembly.rs",
+    "src/reader/assembly/index.rs",
+    "src/reader/assembly/mates.rs",
+    "src/reader/derived.rs",
+    "src/reader/design.rs",
+    "src/reader/design/assembly.rs",
+    "src/reader/design/operation.rs",
+    "src/reader/design/operation/planes.rs",
+    "src/reader/design/sketches.rs",
+    "src/reader/expression.rs",
+    "src/reader/external.rs",
+    "src/reader/features.rs",
+    "src/reader/query.rs",
+    "src/reader/query/script.rs",
+    "src/reader/regions.rs",
+    "src/reader/snapshot.rs",
+    "src/reader/topology.rs",
+    "src/reader/topology/evaluations.rs",
+    "src/reader/topology/next.rs",
+    "src/reader/variables.rs",
+]
+
+[cadmpeg-codec-openscad]
+modules = [
+    "src/decode.rs",
+    "src/eval.rs",
+    "src/parser.rs",
 ]
 
 [cadmpeg-codec-plasticity]
@@ -201,6 +321,32 @@ modules = [
     "src/decode.rs",
     "src/pdf.rs",
     "src/prc.rs",
+]
+
+[cadmpeg-codec-pvz]
+modules = [
+    "src/brep/emit.rs",
+    "src/brep/eval.rs",
+    "src/brep/frames.rs",
+    "src/brep/records.rs",
+    "src/brep/residue.rs",
+    "src/brep/resolve.rs",
+    "src/brep/topology.rs",
+    "src/decode.rs",
+    "src/model.rs",
+    "src/ol.rs",
+    "src/ol/attributes.rs",
+    "src/ol/edges.rs",
+    "src/ol/surface.rs",
+    "src/package.rs",
+    "src/pvs.rs",
+    "src/pvs/atom.rs",
+    "src/pvs/element.rs",
+    "src/pvs/properties.rs",
+    "src/pvs/structure.rs",
+    "src/pvs/xml.rs",
+    "src/read.rs",
+    "src/tlv.rs",
 ]
 
 [cadmpeg-codec-qif]
@@ -254,6 +400,46 @@ modules = [
     "src/sqlite.rs",
 ]
 
+[cadmpeg-codec-skp]
+modules = [
+    "src/classic/archive/attrs.rs",
+    "src/classic/archive/dispatch.rs",
+    "src/classic/archive/geometry.rs",
+    "src/classic/archive/looks.rs",
+    "src/classic/archive/mod.rs",
+    "src/classic/archive/scene.rs",
+    "src/classic/convert.rs",
+    "src/classic/mod.rs",
+    "src/classic/sections.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/geometry/curves.rs",
+    "src/geometry/face.rs",
+    "src/geometry/mod.rs",
+    "src/looks/materials.rs",
+    "src/looks/mod.rs",
+    "src/looks/styles.rs",
+    "src/mfc.rs",
+    "src/model/mod.rs",
+    "src/model/normalise.rs",
+    "src/notes/annotations.rs",
+    "src/notes/datums.rs",
+    "src/notes/mod.rs",
+    "src/notes/views.rs",
+    "src/structure/attrs.rs",
+    "src/structure/layers.rs",
+    "src/structure/mod.rs",
+    "src/vff/mod.rs",
+    "src/vff/model/attrs.rs",
+    "src/vff/model/geometry.rs",
+    "src/vff/model/looks.rs",
+    "src/vff/model/mod.rs",
+    "src/vff/model/notes.rs",
+    "src/vff/resolve.rs",
+    "src/vff/tlv.rs",
+    "src/vff/xml.rs",
+]
+
 [cadmpeg-codec-sldprt]
 modules = [
     "src/swift.rs",
@@ -263,6 +449,37 @@ modules = [
 modules = [
     "src/decode.rs",
     "src/parser.rs",
+]
+
+[cadmpeg-codec-solidcraft]
+modules = [
+    "src/cache.rs",
+    "src/cache/emit.rs",
+    "src/cache/mesh.rs",
+    "src/cache/value.rs",
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/history.rs",
+    "src/history/assembly.rs",
+    "src/history/bind.rs",
+    "src/history/constraints.rs",
+    "src/history/expr.rs",
+    "src/history/motion.rs",
+    "src/history/names.rs",
+    "src/history/operations.rs",
+    "src/history/routes.rs",
+    "src/history/rules.rs",
+    "src/look.rs",
+    "src/points.rs",
+]
+
+[cadmpeg-codec-svg]
+modules = [
+    "src/decode.rs",
+    "src/parse.rs",
+    "src/path.rs",
+    "src/transform.rs",
+    "src/units.rs",
 ]
 
 [cadmpeg-codec-topsolid]
@@ -279,6 +496,54 @@ modules = [
     "src/decode.rs",
     "src/pdf.rs",
     "src/u3d.rs",
+]
+
+[cadmpeg-codec-usd]
+modules = [
+    "src/brep.rs",
+    "src/brep/convert.rs",
+    "src/brep/convert/sphere_cap.rs",
+    "src/brep/convert/torus_band.rs",
+    "src/brep/lift.rs",
+    "src/brep/nurbs.rs",
+    "src/brep/patch.rs",
+    "src/brep/primitive.rs",
+    "src/brep/scale.rs",
+    "src/brep/solid.rs",
+    "src/brep/solid/exact.rs",
+    "src/color.rs",
+    "src/design.rs",
+    "src/design/record.rs",
+    "src/design/sketch.rs",
+    "src/design/table.rs",
+    "src/inspect.rs",
+    "src/intrinsic.rs",
+    "src/joint.rs",
+    "src/layers.rs",
+    "src/model.rs",
+    "src/model/brep.rs",
+    "src/model/design.rs",
+    "src/model/physics.rs",
+    "src/model/physics/primitive.rs",
+    "src/model/physx.rs",
+    "src/schema/curves.rs",
+    "src/schema/intrinsic.rs",
+    "src/schema/mesh.rs",
+    "src/schema/patch.rs",
+    "src/schema/physics.rs",
+    "src/schema/physx.rs",
+    "src/schema/texture.rs",
+    "src/schema/xform.rs",
+    "src/stage.rs",
+    "src/text/grammar.rs",
+    "src/text/half.rs",
+    "src/text/value.rs",
+    "src/usdc/compression.rs",
+    "src/usdc/integers.rs",
+    "src/usdc/layer.rs",
+    "src/usdc/sections.rs",
+    "src/usdc/value.rs",
+    "src/usdz.rs",
 ]
 
 [cadmpeg-codec-vda]

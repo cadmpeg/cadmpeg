@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value grammars of view-provider properties.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::CodecError;
 
@@ -568,7 +569,11 @@ fn validate_gui_points_transform(
             ))
         })?;
         finite &= value.is_finite();
-        count += 1;
+        count = count.checked_add(1).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} Points transform scalar count overflows"
+            ))
+        })?;
     }
     if count != 16 || !finite {
         return Err(CodecError::malformed(format_args!(
