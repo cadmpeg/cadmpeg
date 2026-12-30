@@ -1802,18 +1802,31 @@ pub(crate) fn is_parameter_support_type(type_id: [u8; 16]) -> bool {
 }
 
 pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
+    use cadmpeg_ir::design::units::UnitSymbol;
     match type_id {
-        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
+        MILLIMETRE_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId("mm", 1.0 / UnitSymbol::Cm.canonical().0),
+        )),
         METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
-        INCH_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("in", 2.54))),
+        INCH_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId(
+                "in",
+                UnitSymbol::In.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
+        )),
         FOOT_TYPE => Some((
             PmDcUnitDimension::Length,
-            BaseUnitScale::TypeId("ft", 30.48),
+            BaseUnitScale::TypeId(
+                "ft",
+                UnitSymbol::Ft.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
         )),
         RADIAN_TYPE => Some((PmDcUnitDimension::Angle, BaseUnitScale::TypeId("rad", 1.0))),
         DEGREE_TYPE | SECOND_DEGREE_TYPE => Some((
             PmDcUnitDimension::Angle,
-            BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0),
+            BaseUnitScale::TypeId("deg", UnitSymbol::Deg.canonical().0),
         )),
         DIMENSIONLESS_TYPE => Some((
             PmDcUnitDimension::Dimensionless,

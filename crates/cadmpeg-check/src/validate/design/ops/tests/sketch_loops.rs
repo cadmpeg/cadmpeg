@@ -240,3 +240,24 @@ fn a_stated_loop_boundary_names_curves_of_its_sketch() {
     assert_finding(&ir, "design.sketch-loop-boundary-use-names-no-non");
     assert_finding(&ir, "design.sketch-loop-boundary-fragment-index-not-below");
 }
+
+#[test]
+fn a_left_handed_sketch_resolved_frame_is_rejected() {
+    let mut ir = sketched();
+    let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+        panic!("expected a placed sketch");
+    };
+    plane.resolved = Some(FrameValue {
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .unwrap(),
+        x_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+            .unwrap(),
+        y_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
+            .unwrap(),
+        z_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+            0.0, 0.0, -1.0,
+        ))
+        .unwrap(),
+    });
+    assert_finding(&ir, "design.sketch-resolved-frame-axes-not-orthonormal");
+}

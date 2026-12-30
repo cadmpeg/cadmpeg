@@ -481,13 +481,7 @@ fn decode_one_item(
     for fact in facts
         .primary
         .iter()
-        .filter(|fact| {
-            !(reported_stop
-                && matches!(
-                    fact,
-                    cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
-                ))
-        })
+        .filter(|fact| !fact.is_reported_by_host(false, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

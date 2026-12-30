@@ -222,13 +222,7 @@ fn transmit(
         facts
             .primary
             .iter()
-            .filter(|fact| {
-                !(stop_loss.is_some()
-                    && matches!(
-                        fact,
-                        cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
-                    ))
-            })
+            .filter(|fact| !fact.is_reported_by_host(false, stop_loss.is_some()))
             .map(ToString::to_string),
     );
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));

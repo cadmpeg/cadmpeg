@@ -560,12 +560,6 @@ impl<'a> PrimaryRecords<'a> {
         }
     }
 
-    /// Formats a partial-stop warning clause without `Option::Debug`.
-    #[must_use]
-    pub fn partial_stop_clause(&self) -> String {
-        self.unread_losses().stop_clause()
-    }
-
     /// Frame the node sequence of `stream`.
     ///
     /// Returns `None` when the transmit header is absent or invalid, its

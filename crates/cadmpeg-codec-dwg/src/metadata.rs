@@ -198,7 +198,7 @@ pub(crate) fn extract_preview(
 
     let image = match best_entry {
         Some((_, code, start_abs, size)) => {
-            extract_preview_payload(ctx, root, code, start_abs, size)
+            extract_preview_payload(ctx, root, code, start_abs, size, losses)
         }
         None => None,
     };
@@ -587,6 +587,7 @@ fn extract_preview_payload(
     code: u8,
     start_abs: u32,
     size: u32,
+    losses: &mut Vec<LossNote>,
 ) -> Option<PreviewImage> {
     let start = index_from_u32(start_abs);
     let len = index_from_u32(size);
@@ -598,23 +599,36 @@ fn extract_preview_payload(
         .and_then(|end| root.window().get(start..end))?;
     let len_u64 = u64_from_index(slice.len());
     if len_u64 > ctx.per_expand_allowance() {
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "AcDb:Preview payload ({len_u64} byte(s)) exceeds the per-expand budget"
+        )));
         return None;
     }
+    let admit = |bytes: u64, label: &'static str, losses: &mut Vec<LossNote>| {
+        if let Err(limit) = ctx.admit_optional(bytes, 1, label) {
+            losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+                "the {} budget cannot hold the DWG preview image",
+                limit.dimension.as_str()
+            )));
+            return false;
+        }
+        true
+    };
     match code {
         6 if slice.get(..4) == Some(PNG_SIGNATURE.as_slice()) => {
-            ctx.admit_optional(len_u64, 1, "dwg preview png").ok()?;
-            Some(("preview.png", "image/png", slice.to_vec()))
+            admit(len_u64, "dwg preview png", losses)
+                .then(|| ("preview.png", "image/png", slice.to_vec()))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
             let out = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES).ok()?;
-            ctx.admit_optional(u64_from_index(out.len()), 1, "dwg preview bmp")
-                .ok()?;
-            Some(("preview.bmp", "image/bmp", out))
+            admit(u64_from_index(out.len()), "dwg preview bmp", losses).then_some((
+                "preview.bmp",
+                "image/bmp",
+                out,
+            ))
         }
-        3 => {
-            ctx.admit_optional(len_u64, 1, "dwg preview wmf").ok()?;
-            Some(("preview.wmf", "image/wmf", slice.to_vec()))
-        }
+        3 => admit(len_u64, "dwg preview wmf", losses)
+            .then(|| ("preview.wmf", "image/wmf", slice.to_vec())),
         _ => None,
     }
 }

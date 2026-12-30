@@ -1024,6 +1024,18 @@ fn node_family_name(kind: u16) -> String {
 }
 
 impl XtLoss {
+    /// Whether this fact duplicates a host-reported nonzero user-field trailer
+    /// warning or early-stop framing loss.
+    #[must_use]
+    pub const fn is_reported_by_host(
+        &self,
+        reported_user_fields: bool,
+        reported_stop: bool,
+    ) -> bool {
+        matches!(self, Self::PrimaryUserFieldsUnread { .. } if reported_user_fields)
+            || matches!(self, Self::PrimaryFramingStopped { .. } if reported_stop)
+    }
+
     /// The ordinal, in the caller's stream list, of the stream that the fact
     /// is about. A fact about the model has none.
     #[must_use]

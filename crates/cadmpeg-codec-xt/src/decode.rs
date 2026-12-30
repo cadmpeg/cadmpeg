@@ -210,15 +210,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     losses.extend(layer_losses);
     if normalized_stream {
         if let Some(unread) = neutral_unread.take() {
-            if let Some(words) = unread.nonzero_user_fields {
-                losses.push(
-                    XtLossCode::SourceUserFieldsNotTransferred
-                        .note(PrimaryReadLosses::user_field_clause(words)),
-                );
-            }
-            if unread.stop_offset.is_some() {
-                losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
-            }
+            push_neutral_unread(&mut losses, unread);
         }
     }
     let streams = [XtStream {
@@ -257,15 +249,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         Ok(decoded) => decoded,
         Err(refused) => {
             if let Some(unread) = neutral_unread {
-                if let Some(words) = unread.nonzero_user_fields {
-                    losses.push(
-                        XtLossCode::SourceUserFieldsNotTransferred
-                            .note(PrimaryReadLosses::user_field_clause(words)),
-                    );
-                }
-                if unread.stop_offset.is_some() {
-                    losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
-                }
+                push_neutral_unread(&mut losses, unread);
             }
             let mut ir = CadIr::decoded(source_meta);
             let mut admitted = 0;
@@ -521,6 +505,18 @@ impl XtHostHooks for XtFileHost<'_> {
             "retain XT transmit stream bytes",
             unknown,
         )
+    }
+}
+
+fn push_neutral_unread(losses: &mut Vec<LossNote>, unread: PrimaryReadLosses) {
+    if let Some(words) = unread.nonzero_user_fields {
+        losses.push(
+            XtLossCode::SourceUserFieldsNotTransferred
+                .note(PrimaryReadLosses::user_field_clause(words)),
+        );
+    }
+    if unread.stop_offset.is_some() {
+        losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
     }
 }
 

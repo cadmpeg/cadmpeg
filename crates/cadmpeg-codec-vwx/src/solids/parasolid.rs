@@ -421,17 +421,7 @@ pub(crate) fn decode_xt_stream(
     for fact in facts
         .primary
         .iter()
-        .filter(|fact| {
-            !matches!(
-                fact,
-                cadmpeg_parasolid::xt::issue::XtLoss::PrimaryUserFieldsUnread { .. }
-                    if reported_user_fields
-            ) && !matches!(
-                fact,
-                cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
-                    if reported_stop
-            )
-        })
+        .filter(|fact| !fact.is_reported_by_host(reported_user_fields, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {
