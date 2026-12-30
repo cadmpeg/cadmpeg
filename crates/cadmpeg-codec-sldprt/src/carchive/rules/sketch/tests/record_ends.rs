@@ -266,11 +266,10 @@ fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
     let mut bytes = Vec::new();
     push_fields(
         &mut bytes,
-        "u16:0 u32:0 u32:1 u32:42 u16:0 05 00 u16:0 05 00 u32:1 01 80",
+        "u16:0 u32:0 u32:1 u32:42 u16:0 05 80 u16:0 u16:0 05 80 u16:0 u32:1 01 80",
     );
-    let classes = HashMap::from([(1, "moRefPlane_c".into())]);
+    let classes = HashMap::from([(1, "moRefPlane_c".into()), (5, "suObArray".into())]);
     read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
-        reader.objs.insert(5, "suObArray".into());
         let parsed = contourchooser(reader).expect("chooser u32-count form");
         assert_eq!(reader.p, bytes.len() - 2);
         assert_eq!(

@@ -71,15 +71,16 @@ fn a_body_selector_with_an_identifier_word_is_recognized() {
 fn patternparam_restores_mate_flag_on_error() {
     let mut bytes = Vec::new();
     // Null count, null spacing, valid first direction (Ref 5), valid non-null second direction
-    // (Ref 5) after u16 0, then a Ref_w class tag (01 80) whose read stops inside the `more` loop.
-    push_fields(&mut bytes, "00 00 00 00 05 00 00 00 05 00 01 80");
-    let classes = HashMap::from([(1, "moLineRef_w".into())]);
+    // (inline empty suObArray: 02 80 00 00) after u16 0, then a Ref_w class tag (01 80) whose read
+    // stops inside the `more` loop.
+    push_fields(&mut bytes, "00 00 00 00 05 00 00 00 02 80 00 00 01 80");
+    let classes = HashMap::from([(1, "moLineRef_w".into()), (2, "suObArray".into())]);
     read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
         reader.objs.insert(5, "moLineRef_w".into());
         reader.st.mate = false;
         let err =
             feature::patternparam(reader).expect_err("truncated pattern `more` ref must stop");
-        assert!(matches!(err, Stop::End(12)), "unexpected error: {err:?}");
+        assert!(matches!(err, Stop::End(14)), "unexpected error: {err:?}");
         assert!(!reader.st.mate, "patternparam leaked st.mate on error");
     });
 }

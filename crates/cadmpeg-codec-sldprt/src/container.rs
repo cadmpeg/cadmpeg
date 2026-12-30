@@ -1369,7 +1369,7 @@ fn decode_wrapped_payload(
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let mut frame_at = WRAPPED_PAYLOAD_MAGIC.len();
     while frame_at < payload.len() {
-        let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) else {
+        let Some(frame) = ZlibFrame::at(payload, frame_at) else {
             if payload
                 .get(frame_at..)
                 .is_some_and(|rest| !rest.iter().all(|&byte| byte == 0))
@@ -1379,6 +1379,15 @@ fn decode_wrapped_payload(
             }
             break;
         };
+        if frame.is_empty() {
+            if payload
+                .get(frame.end()..)
+                .is_some_and(|rest| !rest.iter().all(|&byte| byte == 0))
+            {
+                return Ok(StreamPayload::Unreadable(0..payload.len()));
+            }
+            break;
+        }
         let Some(decoded) = frame.expand(ctx, payload)? else {
             return Ok(StreamPayload::Unreadable(0..frame.end().min(payload.len())));
         };
