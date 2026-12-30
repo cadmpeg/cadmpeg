@@ -1157,7 +1157,7 @@ fn chamfer(
         return Err("the edge slot names no topology proxy".to_owned());
     };
     let mut selections = Vec::new();
-    let mut unread_operands = Vec::new();
+    let unread_operands = Vec::new();
     let mut stated = true;
     for index in 0..count {
         let (edges, read) = edges_of(

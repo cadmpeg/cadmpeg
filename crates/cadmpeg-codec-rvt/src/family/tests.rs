@@ -803,21 +803,10 @@ fn blend_and_swept_blend_keep_unread_section_and_refuse_when_none_reads() {
     use cadmpeg_ir::design::ops::swept::SectionForm;
     use cadmpeg_ir::design::selection::Picks;
 
-    let mut fdoc = FamilyDoc::default();
-    fdoc.planes.insert(
-        1,
-        RefPlaneRecord {
-            id: 1,
-            name: None,
-            frame: xy_frame(0.0, false),
-            is_reference: false,
-        },
-    );
+    let mut fdoc = FamilyDoc::new(DocKey::Main);
     fdoc.sketch_planes.insert(
         1,
         SketchPlaneRecord {
-            id: 1,
-            plane_id: Some(1),
             frame: xy_frame(0.0, false),
         },
     );
