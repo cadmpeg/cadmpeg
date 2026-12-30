@@ -43,7 +43,7 @@ use super::{
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profile_select::ring_names::{Named, NamedSides, RingNames};
+use crate::design::profile_select::ring_names::{Claim, Named, NamedSides, RingNames};
 use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
@@ -1651,6 +1651,9 @@ fn holds_corners(
 enum Idle {
     /// They pick none of them.
     RuledOut,
+    /// They pick none of them, when an edit took each curve that they name on
+    /// these regions alone off its ring.
+    Claimed,
     /// They pick the regions around which they run.
     BySides,
 }
@@ -1663,19 +1666,19 @@ impl Idle {
         selected: &[Picked],
         resolution: ScopedExtrudeProfileResolution<'_>,
     ) -> Self {
-        let claimed = || {
-            let picked = selected.iter().map(|picked| picked.region);
-            names.claim(
-                &curves_around(sampled, idle.iter().copied()),
-                &curves_around(sampled, picked),
-                resolution,
-            )
-        };
-        let tolerance = resolution.linear_tolerance;
-        if rules_out(names, outlines, idle, selected, tolerance) && !claimed() {
-            Self::RuledOut
-        } else {
-            Self::BySides
+        if !rules_out(names, outlines, idle, selected, resolution.linear_tolerance) {
+            return Self::BySides;
+        }
+        let picked = selected.iter().map(|picked| picked.region);
+        let claim = names.claim(
+            &curves_around(sampled, idle.iter().copied()),
+            &curves_around(sampled, picked),
+            resolution,
+        );
+        match claim {
+            Claim::None => Self::RuledOut,
+            Claim::Outline => Self::Claimed,
+            Claim::Inner => Self::BySides,
         }
     }
 }
@@ -1822,6 +1825,9 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
     /// How many regions without work for the step the stored rings run around.
     pub(in crate::design::profile_select) taken: usize,
+    /// Whether a curve of a stored outline lies on a region that is ruled out and
+    /// on no picked one. The profile holds only if an edit took it off its ring.
+    pub(in crate::design::profile_select) is_claimed: bool,
     /// How the outline differs from the stored rings.
     pub(in crate::design::profile_select) edits: OutlineEdits,
 }
@@ -1874,20 +1880,23 @@ pub(in crate::design::profile_select) fn changed_regions(
     };
     let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
     let mut taken = 0;
+    let mut is_claimed = false;
     if !idle.is_empty() {
         let Some(names) = names else {
             return Ok(None);
         };
-        if Idle::of(names, read, &idle, &shown, resolution) == Idle::BySides {
-            let around = names
-                .sides(resolution)
-                .and_then(|sides| {
-                    picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
-                })
-                .filter(|around| !around.is_empty());
+        let decided = Idle::of(names, read, &idle, &shown, resolution);
+        if decided != Idle::RuledOut {
+            let around = names.sides(resolution).and_then(|sides| {
+                picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
+            });
             let Some(around) = around else {
                 return Ok(None);
             };
+            is_claimed = around.is_empty();
+            if is_claimed && decided != Idle::Claimed {
+                return Ok(None);
+            }
             taken = around.len();
             selected.extend(around);
             selected.sort_unstable();
@@ -1917,6 +1926,7 @@ pub(in crate::design::profile_select) fn changed_regions(
             profile,
             ruled_out: idle.len() - taken,
             taken,
+            is_claimed,
             edits: OutlineEdits::default(),
         }))
 }

@@ -642,6 +642,9 @@ fn changed_material_profile(
             | Checked::Refused
             | Checked::Unread => return Ok(None),
         };
+        if shown.is_claimed && !shown.edits.left {
+            return Ok(None);
+        }
         return Ok(Some(ChangedMaterial {
             shown,
             contradicts_rings,
