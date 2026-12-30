@@ -47,7 +47,7 @@ impl Subelement {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Spread {
     Whole,
     Each,

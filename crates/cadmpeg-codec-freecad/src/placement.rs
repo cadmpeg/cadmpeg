@@ -79,13 +79,13 @@ fn placement_value_components(
     if property.type_name != "App::PropertyPlacement" {
         return Err(PlacementIssue::RuntimeType);
     }
-    if property.values().len() != 1 {
-        return Err(PlacementIssue::ValueCount);
-    }
-    let value = &property.values()[0];
-    if value.tag != "PropertyPlacement" {
-        return Err(PlacementIssue::ValueTag);
-    }
+    let Some(value) = property.sole_value("PropertyPlacement") else {
+        return Err(if property.values().len() == 1 {
+            PlacementIssue::ValueTag
+        } else {
+            PlacementIssue::ValueCount
+        });
+    };
     let number = |name: &str| {
         value
             .attributes

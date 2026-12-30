@@ -2578,8 +2578,7 @@ fn sketch_frame(properties: &[&PropertyRecord]) -> Option<ReadFrame> {
         });
     };
     if property.type_name != "App::PropertyPlacement"
-        || property.values().len() != 1
-        || property.values()[0].tag != "PropertyPlacement"
+        || property.sole_value("PropertyPlacement").is_none()
     {
         return None;
     }
