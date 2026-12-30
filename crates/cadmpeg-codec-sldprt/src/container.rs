@@ -1879,7 +1879,7 @@ pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> 
 
 pub(crate) struct DigestPart<'a> {
     pub(crate) stream: &'a cadmpeg_ir::StreamName,
-    pub(crate) stored: usize,
+    pub(crate) stored: &'a [u8],
     pub(crate) kind: &'static str,
     pub(crate) arena: ArenaClass,
 }

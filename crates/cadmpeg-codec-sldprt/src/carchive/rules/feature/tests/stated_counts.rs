@@ -183,7 +183,7 @@ fn framedfeature_propagates_depth_limit_from_sketch_pattern_attempt() {
             body: 0,
             at: 0,
         });
-        reader.depth = crate::carchive::reader::MAX_DEPTH;
+        reader.depth_stopped = true;
         let err = feature::framedfeature(reader).expect_err("depth limit must propagate");
         assert!(matches!(err, Stop::DepthLimit), "unexpected error: {err:?}");
     });

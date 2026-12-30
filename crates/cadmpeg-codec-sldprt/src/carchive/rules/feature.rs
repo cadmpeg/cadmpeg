@@ -5349,7 +5349,7 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
         }
         let k = skip_counted_ptrs(r, u16::MAX, "pmark ref count")?;
         refs = refs
-            .checked_add(usize::from(k))
+            .checked_add(u32::from(k))
             .ok_or_else(|| bad("pmark ref count"))?;
     }
     let second = (0..=PMARK_GROUP_REACH).find(|&z| {
@@ -5371,7 +5371,7 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
         }
         let k = skip_counted_ptrs(r, u16::MAX, "pmark ref count")?;
         refs = refs
-            .checked_add(usize::from(k))
+            .checked_add(u32::from(k))
             .ok_or_else(|| bad("pmark ref count"))?;
     }
     let mut items = Vec::new();

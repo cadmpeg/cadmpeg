@@ -50,7 +50,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::assembly::is_supplemental_config_lane;
-use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
+use super::markers::sketch_marker_offsets;
 use super::measure;
 use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;

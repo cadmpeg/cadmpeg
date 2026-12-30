@@ -1340,7 +1340,7 @@ fn decode_wrapped_payload_rejects_truncated_zero_and_trailing_bytes() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let mut truncated_zero = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     truncated_zero.extend_from_slice(&[0; 4]);
-    let view = cadmpeg_core::decode::View::new(&truncated_zero, 0..truncated_zero.len()).unwrap();
+    let view = cadmpeg_core::decode::View::over_retained(&truncated_zero);
     assert!(matches!(
         super::decode_wrapped_payload(&ctx, view).unwrap(),
         super::StreamPayload::Unreadable(range) if range == (0..truncated_zero.len())

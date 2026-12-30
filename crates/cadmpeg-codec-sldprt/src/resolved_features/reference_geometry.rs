@@ -1268,7 +1268,7 @@ fn coordinate_system_component_path_origin(
     }
     identity(record, trailer.checked_add(cs_path_suf::OBJECT_ID)?)?;
     let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
-    if slice_at(record, handles, 0, 8)? != HANDLES
+    if slice_at(record, handles, 0, 8)? != TWO_HANDLE_SENTINELS
         || slice_at(
             record,
             trailer,
