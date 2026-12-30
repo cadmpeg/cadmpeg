@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Copious point, linear-path, and presentation tuple projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{
     entry_transform, points_coincide, WireProjectionInput, WireProjectionOutcome,
@@ -176,7 +178,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if matches!(entry.form, 20 | 21 | 31..=38) && tuple_count % 2 != 0 {
+        if matches!(entry.form, 20 | 21 | 31..=38) && !tuple_count.is_multiple_of(2) {
             push_copious_loss(
                 &mut losses,
                 entry,
@@ -185,7 +187,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.form == 40 && (tuple_count < 3 || tuple_count % 2 == 0) {
+        if entry.form == 40 && (tuple_count < 3 || tuple_count.is_multiple_of(2)) {
             push_copious_loss(
                 &mut losses,
                 entry,
@@ -277,9 +279,9 @@ pub(super) fn project(
             );
             continue;
         };
-        let definition_points = (0..tuple_count)
-            .map(|index| {
-                let tuple = &values[index * tuple_width..(index + 1) * tuple_width];
+        let definition_points = values
+            .chunks_exact(tuple_width)
+            .map(|tuple| {
                 let z = match common_z {
                     Some(z) => z,
                     None => tuple[2],
@@ -311,12 +313,15 @@ pub(super) fn project(
         }
         if projects_as_points {
             for (index, position) in positions.into_iter().enumerate() {
+                let Some(tail) = index.checked_add(1_usize) else {
+                    return Err(CodecError::malformed("copious-data point index overflow"));
+                };
                 let point = crate::ids::point(
-                    &crate::ids::Stem::directory(entry.sequence).tail_index(index + 1),
+                    &crate::ids::Stem::directory(entry.sequence).tail_index(tail),
                 );
                 sequences.record_point(&point, &crate::ids::Stem::directory(entry.sequence));
                 let vertex = crate::ids::vertex(
-                    &crate::ids::Stem::directory(entry.sequence).tail_index(index + 1),
+                    &crate::ids::Stem::directory(entry.sequence).tail_index(tail),
                 );
 
                 ctx.charge_entities(1, "iges_geometry_copious")?;
@@ -336,7 +341,12 @@ pub(super) fn project(
         }
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
-        if entry.form == 63 && !points_coincide(points[0], points[points.len() - 1], resolution) {
+        if entry.form == 63
+            && points
+                .first()
+                .zip(points.last())
+                .is_some_and(|(&first, &last)| !points_coincide(first, last, resolution))
+        {
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {
@@ -405,8 +415,17 @@ pub(super) fn project(
             None
         };
         let mut knots = vec![0.0, 0.0];
-        let Some(interior) = (1..points.len() - 1)
-            .chain([points.len() - 1, points.len() - 1])
+        let Some(last_index) = points.len().checked_sub(1_usize) else {
+            push_copious_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("copious-data curve has no points"),
+            );
+            continue;
+        };
+        let Some(interior) = (1..last_index)
+            .chain([last_index, last_index])
             .map(cadmpeg_core::convert::f64_from_index)
             .collect::<Option<Vec<_>>>()
         else {
@@ -419,9 +438,24 @@ pub(super) fn project(
             continue;
         };
         knots.extend(interior);
-        let parameter_end = knots[knots.len() - 1];
-        let start = positions[0];
-        let end = positions[positions.len() - 1];
+        let Some(&parameter_end) = knots.last() else {
+            push_copious_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("copious-data curve has no knots"),
+            );
+            continue;
+        };
+        let (Some(&start), Some(&end)) = (positions.first(), positions.last()) else {
+            push_copious_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("copious-data curve has no endpoints"),
+            );
+            continue;
+        };
         let knots = knots
             .into_iter()
             .map(FiniteReal::new)

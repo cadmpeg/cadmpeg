@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Remove standalone topology wrappers from physically dependent construction carriers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::SourceSequences;
 use crate::directory::{DirectoryEntry, Subordinate};
 use cadmpeg_ir::{ids::ShellId, topology::ShellMember, CadIr};

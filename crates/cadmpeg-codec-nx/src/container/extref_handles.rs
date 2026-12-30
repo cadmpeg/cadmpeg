@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered EXTREFSTREAM handle tokens and their derived prefix fields.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 use super::extref_entries::count_token_len;
@@ -45,17 +47,31 @@ impl ExtrefHandles {
     }
 
     pub(super) fn closing_duplicate(&self) -> bool {
-        self.0.len() >= 2 && self.0[self.0.len() - 1] == self.0[self.0.len() - 2]
+        matches!(self.0.as_slice(), [.., a, b] if a == b)
     }
 
     pub(super) fn values(&self) -> &[u32] {
-        &self.0[..self.0.len() - usize::from(self.closing_duplicate())]
+        if self.closing_duplicate() {
+            self.0.split_last().map_or(&self.0, |(_, head)| head)
+        } else {
+            &self.0
+        }
     }
 
     pub(crate) fn prefix_byte_len(&self) -> usize {
         // The second byte of a longer count stands before the handles and behind them.
-        let longer = count_token_len(self.0.len()).map_or(0, |len| 2 * (len - 1));
-        extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1 + longer
+        // ExtrefHandles::new bounds token count to 1..=4095, so the byte sum always fits.
+        let longer: usize = match count_token_len(self.0.len()) {
+            Some(2) => 2,
+            _ => 0,
+        };
+        self.0
+            .len()
+            .checked_mul(5_usize)
+            .and_then(|bytes| bytes.checked_add(extrefstream_handle_set_record::LEN))
+            .and_then(|bytes| bytes.checked_add(1_usize))
+            .and_then(|bytes| bytes.checked_add(longer))
+            .unwrap_or(extrefstream_handle_set_record::LEN)
     }
 }
 
