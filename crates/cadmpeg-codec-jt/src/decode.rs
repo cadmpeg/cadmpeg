@@ -272,9 +272,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         )));
     }
 
-    let mut geometry_transferred = false;
     if !ctx.container_only() {
-        geometry_transferred = decode_document(
+        decode_document(
             ctx,
             root,
             &header,
@@ -291,7 +290,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     Ok(Decoded {
         ir,
         body: {
-            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+            let mut body = DecodeBody::new(DecodeTransfer::at(
+                ctx.depth(),
+                ir.has_transferred_geometry(),
+            ));
             body.losses = losses;
             body
         },
@@ -307,7 +309,7 @@ fn decode_document(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     if header.byte_order == ByteOrder::Big {
         losses.push(JtLossCode::SourceBigEndianPartial.note(format!(
             "JT {}.{} file uses big-endian byte order; header and {} table-of-contents segments were framed, \
@@ -316,7 +318,7 @@ fn decode_document(
             header.version.minor(),
             segments.len()
         )));
-        return Ok(false);
+        return Ok(());
     }
 
     // Report non-LSG, non-shape segments truthfully.
@@ -361,18 +363,18 @@ fn decode_document(
         losses.push(JtLossCode::SceneLsgMissing.note(
             "No readable type-1 logical scene-graph segment was present in the JT table of contents.",
         ));
-        return Ok(false);
+        return Ok(());
     };
 
     let Some(lsg_bytes) = read_segment_payload(ctx, root, header.byte_order, lsg_segment, losses)?
     else {
-        return Ok(false);
+        return Ok(());
     };
     let Some((lsg_elements, lsg_end)) = parse_element_sequence(&lsg_bytes) else {
         losses.push(JtLossCode::SceneLsgMalformed.note(
             "Logical scene-graph segment did not frame a valid end-terminated element sequence.",
         ));
-        return Ok(false);
+        return Ok(());
     };
 
     // Parse property atoms and property table following the LSG end marker.
@@ -651,7 +653,7 @@ fn decode_document(
         )));
     }
 
-    Ok(emitted_tessellations > 0 || !ir.model.occurrences.is_empty())
+    Ok(())
 }
 
 struct SceneWalkContext<'a, 'ctx> {

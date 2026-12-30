@@ -635,7 +635,7 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut additive.losses);
         session.typed_records.append(additive.claims);
-        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
+        if session.ir.has_transferred_geometry() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,

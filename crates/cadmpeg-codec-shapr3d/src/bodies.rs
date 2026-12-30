@@ -125,7 +125,7 @@ pub(crate) fn decode_bodies(
         GivenUpPart::commit_all(sink.given_up, ctx, ir, source_fidelity, losses)?;
     }
 
-    let transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
+    let transferred = ir.has_transferred_geometry();
     Ok(BodyDecodeOutcome {
         transferred,
         scan_capped,

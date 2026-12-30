@@ -843,7 +843,6 @@ impl CodecBackend for FcstdCodec {
                 })
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
-        let mut geometry_transferred = false;
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1060,9 +1059,7 @@ impl CodecBackend for FcstdCodec {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
             shapes_read.install_tables(&mut ir);
-            geometry_transferred =
-                !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
-            geometry_transferred |= application_geometry::transfer(
+            application_geometry::transfer(
                 ctx,
                 &mut ir,
                 &graph.properties,
@@ -1582,7 +1579,7 @@ impl CodecBackend for FcstdCodec {
         let mut body = {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
-                geometry_transferred,
+                ir.has_transferred_geometry(),
             ));
             body.losses = losses;
             body.notes = summary_notes;

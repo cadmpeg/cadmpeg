@@ -168,7 +168,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         DialectLayers::of(classification.matched),
         attributes,
     ));
-    let mut geometry_transferred = false;
     if let Some(body) = model_body {
         let materials_xml = package.materials(ctx, &mut losses)?;
         match crate::hsf::decode_body(
@@ -183,7 +182,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             &mut losses,
             &mut given_up,
         )? {
-            Ok(transferred) => geometry_transferred = transferred,
+            Ok(()) => {}
             Err((cause, error)) => given_up.push(give_up_model(ctx, &package, cause, error)?),
         }
     }
@@ -197,7 +196,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     Ok(Decoded {
         ir,
         body: {
-            let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+            let mut body = DecodeBody::new(DecodeTransfer::at(
+                ctx.depth(),
+                ir.has_transferred_geometry(),
+            ));
             body.losses = losses;
             body
         },

@@ -76,7 +76,6 @@ pub(crate) struct SolidsOutcome {
     pub(crate) emitted_body_count: u64,
     pub(crate) emitted_mesh_count: u64,
     pub(crate) undecoded_parasolid_streams: u64,
-    pub(crate) has_geometry: bool,
 }
 
 /// Version-dependent offsets shared across 3D object records.
@@ -245,15 +244,11 @@ pub(crate) fn decode_solids(
 
     walker.push_summary_losses();
 
-    let has_geometry =
-        walker.ir.has_transferred_geometry() || !walker.ir.geometry.bodies.is_empty();
-
     Ok(SolidsOutcome {
         emitted: walker.emitted,
         emitted_body_count: walker.emitted_body_count,
         emitted_mesh_count: walker.emitted_mesh_count,
         undecoded_parasolid_streams: walker.undecoded_parasolid_streams,
-        has_geometry,
     })
 }
 

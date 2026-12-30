@@ -144,16 +144,18 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     populate_attributes(&parsed, version, &mut attributes);
 
     let mut ir = CadIr::empty();
-    let mut transferred = false;
 
     if !ctx.container_only() {
         let emit_design = ctx.depth() == DecodeDepth::Design;
-        transferred = lower_to_cadir(ctx, &parsed, emit_design, &mut ir)?;
+        lower_to_cadir(ctx, &parsed, emit_design, &mut ir)?;
     }
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -275,9 +277,9 @@ fn lower_to_cadir(
     parsed: &ParsedSvg,
     emit_design: bool,
     ir: &mut CadIr,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     if parsed.root_group.is_empty_recursive() {
-        return Ok(false);
+        return Ok(());
     }
 
     let root_def_id = ProductDefinitionId::mint("svg:model:product-definition#root")
@@ -300,7 +302,7 @@ fn lower_to_cadir(
     let root_members = state.lower_group(&parsed.root_group, true)?;
 
     if state.body_ids.is_empty() && root_members.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
 
     ctx.charge_entities(1, "SVG root product definition")?;
@@ -335,7 +337,7 @@ fn lower_to_cadir(
         state.ir.design.scopes.push(scope);
     }
 
-    Ok(true)
+    Ok(())
 }
 
 impl LowerState<'_> {

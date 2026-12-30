@@ -115,8 +115,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut ir = CadIr::empty();
-    let mut transferred_model = false;
-
     if !ctx.container_only() {
         populate_type_attributes(&parsed, &mut attributes)?;
 
@@ -145,7 +143,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         root_id,
                         ExternalDocument::default(),
                     ));
-                    transferred_model = true;
                 }
             }
             losses.push(SlvsLossCode::LinkUnresolved.note(format!(
@@ -216,7 +213,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred_model));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

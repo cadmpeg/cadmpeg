@@ -219,12 +219,10 @@ fn decode_v5(
     let unit_system = parsed.global.unit_symbol.map(UnitSystem::new);
     let holds_model = ctx.depth().scope().holds(ArenaClass::Model);
     let mut ir = CadIr::empty();
-    let mut geometry_transferred = false;
 
     if holds_model {
         if !parsed.objects.is_empty() {
-            geometry_transferred =
-                lower_v5_model(ctx, parsed, unit_system.as_ref(), &mut ir, &mut losses)?;
+            lower_v5_model(ctx, parsed, unit_system.as_ref(), &mut ir, &mut losses)?;
         }
 
         if !csg_primitives.is_empty() {
@@ -261,7 +259,10 @@ fn decode_v5(
     ));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     if !holds_model && !parsed.objects.is_empty() {
         body.source_holds(ArenaClass::Model);
     }
@@ -280,7 +281,7 @@ fn lower_v5_model(
     unit_system: Option<&UnitSystem>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let root_id = ids::document();
     let mut root_def = ProductDefinition::root(root_id, ExternalDocument::default());
     root_def.kind = Some(if parsed.objects.len() > 1 {
@@ -442,17 +443,14 @@ fn lower_v5_model(
         ir.model.product_definitions.push(def);
     }
 
-    let mut geometry_transferred = false;
     for (obj_idx, obj) in parsed.objects.iter().enumerate() {
         let V5ObjectPayload::Bot(bot) = &obj.payload else {
             continue;
         };
-        if emit_bot_mesh(ctx, obj_idx, obj, bot, ir, losses)? {
-            geometry_transferred = true;
-        }
+        emit_bot_mesh(ctx, obj_idx, obj, bot, ir, losses)?;
     }
 
-    Ok(geometry_transferred)
+    Ok(())
 }
 
 fn emit_bot_mesh(
@@ -462,7 +460,7 @@ fn emit_bot_mesh(
     bot: &ParsedBot,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     if bot.has_plate_thickness {
         losses.push(BrlcadLossCode::BotPlateThicknessUnlowered.note(format!(
             "BRL-CAD ID_BOT `{}` plate-mode face thicknesses are not lowered to CADIR",
@@ -482,7 +480,7 @@ fn emit_bot_mesh(
             bot.vertices.len(),
             bot.faces.len()
         )));
-        return Ok(false);
+        return Ok(());
     }
 
     let mut vertices = Vec::with_capacity(bot.vertices.len());
@@ -492,7 +490,7 @@ fn emit_bot_mesh(
                 "BRL-CAD ID_BOT `{}` contains non-finite vertex coordinate",
                 obj.name
             )));
-            return Ok(false);
+            return Ok(());
         };
         vertices.push(pt);
     }
@@ -532,7 +530,7 @@ fn emit_bot_mesh(
         )));
     }
     if valid_faces.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
 
     let mesh = if let Some(ref raw_cn) = bot.corner_normals {
@@ -618,13 +616,13 @@ fn emit_bot_mesh(
                 "BRL-CAD ID_BOT `{}` failed tessellation admission: {error}",
                 obj.name
             )));
-            return Ok(false);
+            return Ok(());
         }
     };
 
     ctx.charge_entities(1, "BRL-CAD BoT tessellation")?;
     ir.model.tessellations.push(tessellation);
-    Ok(true)
+    Ok(())
 }
 
 fn decode_v4(

@@ -55,14 +55,12 @@ const LOOP_CLOSURE_TOL_MM: f64 = 1.0e-4;
 const MAX_LOWERED_SKETCH_ENTITIES: usize = 500_000;
 
 /// Lower a parsed IDF document into CADIR v11 records.
-///
-/// Returns `true` when at least one neutral model or design record was emitted.
 pub(crate) fn lower(
     ctx: &DecodeContext<'_>,
     parsed: &ParsedIdf,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let mut state = LowerState {
         ctx,
         ir,
@@ -83,7 +81,7 @@ pub(crate) fn lower(
         )));
     }
 
-    Ok(!state.ir.model.product_definitions.is_empty())
+    Ok(())
 }
 
 struct LowerState<'a, 'ctx> {
