@@ -180,7 +180,12 @@ pub(super) fn patch_line_profile(
         Ok::<_, cadmpeg_core::CodecError>(())
     })?;
     let payload = &mut lane.native_payload;
-    let mut splices = Vec::with_capacity(edits.sizes.len() + edits.ranges.len());
+    let cap = edits
+        .sizes
+        .len()
+        .checked_add(edits.ranges.len())
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("SLDPRT sketch edit count overflows"))?;
+    let mut splices = Vec::with_capacity(cap);
     for (at, size) in edits.sizes {
         let end = at.checked_add(4).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("SLDPRT sketch stream size field leaves its lane")

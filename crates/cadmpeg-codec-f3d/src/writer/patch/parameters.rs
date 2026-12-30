@@ -203,7 +203,11 @@ impl Parameters {
 
     pub(super) fn rewrite_bulk(&self, name: &str, bytes: &mut Vec<u8>) -> Result<(), CodecError> {
         if let Some(edits) = self.bulk.get(name) {
-            let mut splices = Vec::with_capacity(edits.len() * 2);
+            let cap = edits
+                .len()
+                .checked_mul(2)
+                .ok_or_else(|| CodecError::malformed("F3D parameter patch count overflows"))?;
+            let mut splices = Vec::with_capacity(cap);
             for edit in edits {
                 edit.push_splices(0, &mut splices).ok_or_else(|| {
                     CodecError::malformed("F3D parameter patch leaves its Design stream")
