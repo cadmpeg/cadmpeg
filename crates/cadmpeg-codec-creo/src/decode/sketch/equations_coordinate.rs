@@ -8,13 +8,14 @@ use crate::feature::definitions::VariableType;
 use crate::linear_system::{uniquely_solved_variables, LinearRow, RowReduction};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::equations_scalar::{
-    active_rows, complete_equation_inputs, equation_scalar_value, next_connected_component,
-    variable_row_at, SectionScalarVariable,
+    active_rows, complete_equation_inputs, equation_scalar_value, variable_row_at,
+    SectionScalarVariable,
 };
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
@@ -605,14 +606,6 @@ fn admitted_coordinate_variables(
     (variables, indices)
 }
 
-fn section_remaining_variables(count: usize) -> BTreeSet<usize> {
-    let mut remaining = BTreeSet::new();
-    for index in 0..count {
-        remaining.insert(index);
-    }
-    remaining
-}
-
 fn insert_solved_coordinate(
     solved: &mut BTreeMap<SectionCoordinateVariable, f64>,
     variable: SectionCoordinateVariable,
@@ -646,44 +639,23 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     }),
             ),
     );
-    let mut adjacency = ctx.alloc_filled(
-        variables.len(),
-        BTreeSet::new(),
-        "creo section equation adjacency",
-    )?;
-    let connect =
-        |members: &[usize], adjacency: &mut [BTreeSet<usize>]| -> Result<(), CodecError> {
-            for &first in members {
-                for &second in members {
-                    if second != first {
-                        adjacency[first].insert(second);
-                    }
-                }
-            }
-            Ok(())
-        };
-    for equation in equations {
-        let mut members = Vec::new();
-        for variable in equation.terms.keys() {
-            if let Some(&index) = indices.get(variable) {
-                members.push(index);
-            }
-        }
-        connect(&members, &mut adjacency)?;
-    }
-    for &(first, second, coordinate, _) in distances {
-        let members = [
-            indices[&(first, coordinate)],
-            indices[&(second, coordinate)],
-        ];
-        connect(&members, &mut adjacency)?;
-    }
-
-    let mut remaining = section_remaining_variables(variables.len());
+    let uses = equations
+        .iter()
+        .enumerate()
+        .flat_map(|(equation, row)| {
+            row.terms
+                .keys()
+                .filter_map(|variable| indices.get(variable))
+                .map(move |&index| (index, (false, equation)))
+        })
+        .chain(distances.iter().enumerate().flat_map(
+            |(distance, &(first, second, coordinate, _))| {
+                [first, second].map(|point| (indices[&(point, coordinate)], (true, distance)))
+            },
+        ));
     let mut resolved = BTreeMap::new();
-    while let Some(component) = next_connected_component(&mut remaining, |variable| {
-        adjacency[*variable].iter().copied()
-    }) {
+    for component in disjoint_set::groups(&disjoint_set::labels(variables.len(), uses)) {
+        let component = component.into_iter().collect::<BTreeSet<_>>();
         let mut component_distances = Vec::new();
         for &(first, second, coordinate, magnitude) in distances {
             if component.contains(&indices[&(first, coordinate)])
@@ -1006,45 +978,30 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
             .iter()
             .flat_map(|equation| equation.terms.keys().copied()),
     );
-    let mut adjacency = ctx.alloc_filled(
-        variables.len(),
-        BTreeSet::new(),
-        "creo section coordinate adjacency",
-    )?;
     let mut variable_equations = ctx.alloc_filled(
         variables.len(),
         BTreeSet::new(),
         "creo section coordinate equation membership",
     )?;
     for (equation_index, equation) in equations.iter().enumerate() {
-        let mut members = Vec::new();
         for variable in equation.terms.keys() {
             if let Some(&index) = indices.get(variable) {
-                members.push(index);
+                variable_equations[index].insert(equation_index);
             }
-        }
-        for &first in &members {
-            for &second in &members {
-                if second != first {
-                    adjacency[first].insert(second);
-                }
-            }
-            variable_equations[first].insert(equation_index);
         }
     }
     let mut solved = BTreeMap::<SectionCoordinateVariable, f64>::new();
-    let mut remaining = section_remaining_variables(variables.len());
-    while let Some(component) = next_connected_component(&mut remaining, |variable| {
-        adjacency[*variable].iter().copied()
-    }) {
-        let mut columns = Vec::new();
-        columns.extend(component.iter().copied());
+    let uses = variable_equations
+        .iter()
+        .enumerate()
+        .flat_map(|(variable, rows)| rows.iter().map(move |&row| (variable, row)));
+    for columns in disjoint_set::groups(&disjoint_set::labels(variables.len(), uses)) {
         let mut local_columns = BTreeMap::new();
         for (local, global) in columns.iter().enumerate() {
             local_columns.insert(*global, local);
         }
         let mut component_equations = BTreeSet::new();
-        for variable in &component {
+        for variable in &columns {
             for &equation_index in &variable_equations[*variable] {
                 component_equations.insert(equation_index);
             }

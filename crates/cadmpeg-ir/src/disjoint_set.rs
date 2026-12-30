@@ -97,6 +97,18 @@ pub struct Flips {
     pub conflicts: Vec<usize>,
 }
 
+/// The pair that an edge with exactly two uses asks of their users for
+/// [`flips`]: two uses that run the same way need one of the users flipped.
+pub fn opposed_pair(uses: impl IntoIterator<Item = (usize, bool)>) -> Option<(usize, usize, bool)> {
+    let mut uses = uses.into_iter();
+    match (uses.next(), uses.next(), uses.next()) {
+        (Some((first, along)), Some((second, other)), None) => {
+            Some((first, second, along == other))
+        }
+        _ => None,
+    }
+}
+
 /// The [`Flips`] of the items `0..seeds.len()`. A pair `(first, second, apart)`
 /// asks that one of the two flips where `apart` holds, and that both or neither
 /// flip where it does not. The first seed of a group fixes the group, and the
@@ -169,7 +181,7 @@ fn root_and_side(parents: &mut [usize], apart: &mut [bool], item: usize) -> (usi
 
 #[cfg(test)]
 mod tests {
-    use super::{flips, groups, labels, Flips};
+    use super::{flips, groups, labels, opposed_pair, Flips};
 
     #[test]
     fn pairs_flip_their_items_together_or_apart_from_the_first() {
@@ -182,6 +194,14 @@ mod tests {
         assert_eq!(flipped, [false, false, false, true, false, true, false]);
         assert_eq!(groups, [0, 1, 0, 0, 4, 4, 6]);
         assert!(conflicts.is_empty());
+    }
+
+    #[test]
+    fn only_an_edge_with_two_uses_binds_its_users() {
+        assert_eq!(opposed_pair([(3, true), (1, true)]), Some((3, 1, true)));
+        assert_eq!(opposed_pair([(3, true), (1, false)]), Some((3, 1, false)));
+        assert_eq!(opposed_pair([(3, true)]), None);
+        assert_eq!(opposed_pair([(0, true), (1, true), (2, true)]), None);
     }
 
     #[test]

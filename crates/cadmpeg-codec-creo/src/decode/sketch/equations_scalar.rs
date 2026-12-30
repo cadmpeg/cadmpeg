@@ -5,6 +5,7 @@
 use super::axis::SectionAxis;
 
 use crate::feature::definitions::VariableType;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,26 +38,26 @@ pub(super) fn active_rows<T>(rows: Vec<T>, active: impl Fn(&T) -> Option<bool>) 
         .collect()
 }
 
-pub(super) fn next_connected_component<N, I>(
-    remaining: &mut BTreeSet<N>,
-    mut neighbors: impl FnMut(&N) -> I,
-) -> Option<BTreeSet<N>>
-where
-    N: Ord + Copy,
-    I: IntoIterator<Item = N>,
-{
-    let seed = remaining.pop_first()?;
-    let mut component = BTreeSet::from([seed]);
-    let mut pending = std::collections::VecDeque::from([seed]);
-    while let Some(node) = pending.pop_front() {
-        for neighbor in neighbors(&node) {
-            if component.insert(neighbor) {
-                remaining.remove(&neighbor);
-                pending.push_back(neighbor);
-            }
-        }
-    }
-    Some(component)
+/// The groups that chains of `links` join, over `nodes` and the linked nodes,
+/// in the order of their least members.
+pub(super) fn linked_groups<N: Ord + Copy>(
+    nodes: impl IntoIterator<Item = N>,
+    links: &[(N, N)],
+) -> Vec<BTreeSet<N>> {
+    let mut nodes = nodes.into_iter().collect::<BTreeSet<_>>();
+    nodes.extend(links.iter().flat_map(|&(first, second)| [first, second]));
+    let nodes = nodes.into_iter().collect::<Vec<_>>();
+    let uses = links
+        .iter()
+        .enumerate()
+        .flat_map(|(link, &(first, second))| {
+            let nodes = &nodes;
+            [first, second].map(|node| (nodes.binary_search(&node).unwrap_or_else(|at| at), link))
+        });
+    disjoint_set::groups(&disjoint_set::labels(nodes.len(), uses))
+        .into_iter()
+        .map(|group| group.into_iter().map(|item| nodes[item]).collect())
+        .collect()
 }
 
 pub(super) type EquationInputs<'a> = (
@@ -960,7 +961,7 @@ pub(super) fn section_equation_scalar_equality_components(
         return Vec::new();
     };
 
-    let mut adjacency = BTreeMap::<SectionScalarVariable, BTreeSet<SectionScalarVariable>>::new();
+    let mut links = Vec::new();
     let mut deferred_function_five = Vec::<(
         SectionScalarVariable,
         SectionScalarVariable,
@@ -999,11 +1000,10 @@ pub(super) fn section_equation_scalar_equality_components(
         }
         let first = (first.variable_type, first.key);
         let second = (second.variable_type, second.key);
-        insert_scalar_adjacency(&mut adjacency, first, second);
-        insert_scalar_adjacency(&mut adjacency, second, first);
+        links.push((first, second));
     }
 
-    let base_components = scalar_equality_components(&adjacency);
+    let base_components = linked_groups([], &links);
     let base_values = scalar_equality_values_for_components(&variables.rows, &base_components);
     for (first, second, selector) in deferred_function_five {
         if !matches!(
@@ -1012,36 +1012,9 @@ pub(super) fn section_equation_scalar_equality_components(
         ) {
             continue;
         }
-        insert_scalar_adjacency(&mut adjacency, first, second);
-        insert_scalar_adjacency(&mut adjacency, second, first);
+        links.push((first, second));
     }
-    scalar_equality_components(&adjacency)
-}
-
-fn insert_scalar_adjacency(
-    adjacency: &mut BTreeMap<SectionScalarVariable, BTreeSet<SectionScalarVariable>>,
-    first: SectionScalarVariable,
-    second: SectionScalarVariable,
-) {
-    let neighbors = adjacency.entry(first).or_default();
-    neighbors.insert(second);
-}
-
-fn scalar_equality_components(
-    adjacency: &BTreeMap<SectionScalarVariable, BTreeSet<SectionScalarVariable>>,
-) -> Vec<BTreeSet<SectionScalarVariable>> {
-    let mut remaining = adjacency.keys().copied().collect::<BTreeSet<_>>();
-    let mut components = Vec::new();
-    while let Some(component) = next_connected_component(&mut remaining, |variable| {
-        adjacency
-            .get(variable)
-            .into_iter()
-            .flat_map(|neighbors| neighbors.iter())
-            .copied()
-    }) {
-        components.push(component);
-    }
-    components
+    linked_groups([], &links)
 }
 
 fn scalar_equality_values_for_components(

@@ -178,11 +178,10 @@ pub(super) fn orient_loop_members(
         }
     }
     let mut pairs = Vec::new();
-    for occurrences in uses.values() {
-        if let [(left, left_reversed), (right, right_reversed)] = occurrences.as_slice() {
-            pairs.push((*left, *right, left_reversed == right_reversed));
-        }
-    }
+    pairs.extend(
+        uses.values()
+            .filter_map(|occurrences| disjoint_set::opposed_pair(occurrences.iter().copied())),
+    );
     let clockwise = |node: usize| {
         graph.loops[&loop_ids[node]].metadata.framing_controls[0] == B5FramingControl::Control03
     };

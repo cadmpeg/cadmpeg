@@ -663,10 +663,9 @@ fn orient(
 ) -> Result<(), CodecError> {
     let singular = &topology.singular_edges;
     let uses = edge_uses(model, faces);
-    let shared = uses.iter().filter_map(|list| match list.as_slice() {
-        [(a, along_a), (b, along_b)] => Some((*a, *b, along_a == along_b)),
-        _ => None,
-    });
+    let shared = uses
+        .iter()
+        .filter_map(|list| disjoint_set::opposed_pair(list.iter().copied()));
     let stated: Vec<Option<bool>> = faces.iter().map(|face| Some(face.reversed)).collect();
     let components = disjoint_set::flips(&stated, shared);
     let (partners, contested) = coincident_partners(model, &uses, singular, budget);

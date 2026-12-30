@@ -3,7 +3,7 @@
 
 use super::super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::{
-    indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, welded, Construct,
+    indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, Construct,
     EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
 };
 use crate::history::{pattern_keys, rounded_turn, COUNT_EXTENT, RUN_FIELDS};
@@ -15,6 +15,7 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, SketchPattern, SketchPatternDirection, SketchPatternLayout,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::disjoint_set::root;
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -277,13 +278,13 @@ pub(super) fn join_copies(
     patterns: &[&SketchPattern<Planar>],
     map: &SketchEntityMap,
     points: &[[f64; 2]],
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
 ) {
     let roles = |id: &SketchEntityId| {
         let entity = map.0.get(id);
         entity.map_or([None; 4], |of| [of.point, of.start, of.end, of.center])
     };
-    let join = |welds: &mut BTreeMap<usize, usize>, a: usize, b: usize| {
+    let join = |welds: &mut [usize], a: usize, b: usize| {
         let ([x, y], [u, v]) = (points[a], points[b]);
         (x - u).hypot(y - v) <= POINT_AGREEMENT_MM && weld(welds, a, b)
     };
@@ -298,9 +299,9 @@ pub(super) fn join_copies(
                     .flat_map(|(seed, copy)| roles(seed).into_iter().zip(roles(copy)))
                     .filter_map(|(p, q)| p.zip(q))
                 {
-                    let kept = *copies.entry(welded(welds, p)).or_insert(q);
+                    let kept = *copies.entry(root(welds, p)).or_insert(q);
                     changed |= join(welds, kept, q);
-                    let kept = *seeds.entry(welded(welds, q)).or_insert(p);
+                    let kept = *seeds.entry(root(welds, q)).or_insert(p);
                     changed |= join(welds, kept, p);
                 }
             }

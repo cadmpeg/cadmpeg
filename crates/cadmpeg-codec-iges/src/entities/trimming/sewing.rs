@@ -1635,11 +1635,10 @@ fn orient_component(
         .map(|(place, &face)| (face, place))
         .collect();
     let pairs = coedges_by_edge.values().filter_map(|uses| {
-        let [(first, first_use), (second, second_use)] = uses.as_slice() else {
-            return None;
-        };
-        let apart = ws.coedges[first_use].sense == ws.coedges[second_use].sense;
-        Some((place[first], place[second], apart))
+        disjoint_set::opposed_pair(
+            uses.iter()
+                .map(|(face, coedge)| (place[face], ws.coedges[coedge].sense == Sense::Reversed)),
+        )
     });
     let flips = disjoint_set::flips(&vec![None; component.len()], pairs);
     for (&face, flipped) in component.iter().zip(flips.flipped) {

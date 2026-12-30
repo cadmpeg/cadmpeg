@@ -15,6 +15,7 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{
@@ -113,51 +114,6 @@ pub(crate) fn emit(
     }
 
     Ok(out)
-}
-
-struct DisjointSet {
-    parent: Vec<usize>,
-    rank: Vec<u8>,
-}
-
-impl DisjointSet {
-    fn new(ctx: &DecodeContext<'_>, len: usize) -> Result<Self, CodecError> {
-        let mut parent = ctx.alloc_filled(len, 0usize, "skp geometry dsu parents")?;
-        for (i, slot) in parent.iter_mut().enumerate() {
-            *slot = i;
-        }
-        Ok(Self {
-            parent,
-            rank: ctx.alloc_filled(len, 0u8, "skp geometry dsu ranks")?,
-        })
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            let grand = self.parent[self.parent[x]];
-            self.parent[x] = grand;
-            x = grand;
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra == rb {
-            return;
-        }
-        match self.rank[ra].cmp(&self.rank[rb]) {
-            std::cmp::Ordering::Less => self.parent[ra] = rb,
-            std::cmp::Ordering::Greater => self.parent[rb] = ra,
-            std::cmp::Ordering::Equal => {
-                self.parent[rb] = ra;
-                if let Some(next) = self.rank[ra].checked_add(1) {
-                    self.rank[ra] = next;
-                }
-            }
-        }
-    }
 }
 
 /// Compact CSR adjacency table mapping each edge index to its face uses.
@@ -436,23 +392,11 @@ fn emit_definition(
     }
 
     let csr = EdgeFaceCsr::build(ctx, def.edges.len(), &prepared_faces)?;
-    let mut dsu = DisjointSet::new(ctx, prepared_faces.len())?;
-    for ei in 0..def.edges.len() {
-        let uses = csr.uses(ei);
-        if uses.len() >= 2 {
-            let first = uses[0].0;
-            for &(other, _) in &uses[1..] {
-                dsu.union(first, other);
-            }
-        }
-    }
-
-    let mut comp_map: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for fi in 0..prepared_faces.len() {
-        comp_map.entry(dsu.find(fi)).or_default().push(fi);
-    }
-    let mut components: Vec<(u64, usize, Vec<usize>)> = comp_map
-        .into_values()
+    let uses = (0..def.edges.len())
+        .flat_map(|edge| csr.uses(edge).iter().map(move |&(face, _)| (face, edge)));
+    let parts = disjoint_set::groups(&disjoint_set::labels(prepared_faces.len(), uses));
+    let mut components: Vec<(u64, usize, Vec<usize>)> = parts
+        .into_iter()
         .map(|indices| {
             let part_key = indices
                 .iter()

@@ -110,7 +110,7 @@ enum Support {
 fn join_centers(
     ctx: &Construct<'_>,
     centers: [Option<usize>; 2],
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
 ) -> Result<Point2, CodecError> {
     let [Some(a), Some(b)] = centers else {
         return Err(refuse("offset needs a center"));
@@ -143,7 +143,7 @@ fn piece(
     source: &EntityIndices,
     output: &EntityIndices,
     distance: f64,
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
 ) -> Result<Piece, CodecError> {
     let missing = || refuse("offset needs a line or arc");
     let point = |index: usize| {
@@ -272,11 +272,7 @@ fn intersections(first: Support, second: Support) -> Vec<Point2> {
     }
 }
 
-fn joint(
-    first: &Piece,
-    second: &Piece,
-    welds: &mut BTreeMap<usize, usize>,
-) -> Result<Point2, CodecError> {
+fn joint(first: &Piece, second: &Piece, welds: &mut [usize]) -> Result<Point2, CodecError> {
     let a = first.endpoints[1];
     let b = second.endpoints[0];
     if first.actual[1].distance(second.actual[0]) > OFFSET_AGREEMENT_MM {
@@ -337,7 +333,7 @@ pub(super) fn lower_all(
     ctx: &Construct<'_>,
     offsets: &[&SketchOffset<Planar>],
     drivers: &BTreeMap<&SketchEntityId, Driver>,
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
     constraints: &mut Vec<Value>,
 ) -> Result<Vec<Value>, CodecError> {
     let sources = |index: usize| {
@@ -384,7 +380,7 @@ pub(super) fn lower_all(
 fn lower(
     ctx: &Construct<'_>,
     offset: &SketchOffset<Planar>,
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
     constraints: &mut Vec<Value>,
 ) -> Result<Value, CodecError> {
     let (value, param, reverse) = match &offset.distance {
