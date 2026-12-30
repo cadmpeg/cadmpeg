@@ -1299,7 +1299,7 @@ fn validate_native_skips_am_dc_constraints_outside_epoch() -> TestResult {
         meta.kind = "am_dc".to_owned();
         if let Some(major) = saved_major {
             let db = crate::native::DatabaseRecord {
-                id: "inventor:database#0".into(),
+                id: "inventor:rse:database#v0".into(),
                 band: 0,
                 database_id: "0".repeat(32),
                 schema: 0,
@@ -1328,7 +1328,7 @@ fn validate_native_skips_am_dc_constraints_outside_epoch() -> TestResult {
             .set_arena(&ctx, "segment_meta", &[meta])?;
         ir.native
             .own_mut(token)
-            .set_arena(&ctx, "rse_records", &[record.clone()])?;
+            .set_arena(&ctx, "rse_records", std::slice::from_ref(&record))?;
         let findings = super::validate_native(&ctx, token, &ir)?;
         assert!(
             findings
