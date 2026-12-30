@@ -14,7 +14,7 @@ use cadmpeg_ir::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget
 use cadmpeg_ir::design::ids::ToolId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use cadmpeg_ir::process::limits::{HeightFrom, HeightRole, RadialLimit, RadiusFrom, RadiusRole};
 use cadmpeg_ir::process::operation::{
@@ -823,13 +823,6 @@ fn check_cycle(
     }
 }
 
-fn named_picks(selection: &Selection<Ordered>) -> Option<usize> {
-    match &selection.picks {
-        Picks::Named(members) => Some(members.as_slice().len()),
-        Picks::Unread | Picks::Rule { .. } => None,
-    }
-}
-
 fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
     let id = operation.id.as_str();
     let admits: fn(Class) -> bool;
@@ -862,7 +855,7 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
             ),
         );
     }
-    let Some(count) = named_picks(&selection.selection) else {
+    let Some(count) = picks::count(&selection.selection) else {
         return;
     };
     if one && count != 1 {

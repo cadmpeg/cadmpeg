@@ -22,12 +22,12 @@ impl ControlLeadingValue {
     }
 
     pub(crate) fn from_wire(width: u8, value: u32) -> Result<Self, &'static str> {
-        let result = Self::read(usize::from(width), value.to_le_bytes().into_iter())
-            .ok_or("leading_value_width: must be 1, 2, or 3")?;
-        if result.value() != value {
-            return Err("leading_value: exceeds leading_value_width");
-        }
-        Ok(result)
+        super::check_wire(
+            Self::read(usize::from(width), value.to_le_bytes().into_iter()),
+            |result| result.value() == value,
+            "leading_value_width: must be 1, 2, or 3",
+            "leading_value: exceeds leading_value_width",
+        )
     }
 
     pub(crate) fn width(self) -> u8 {

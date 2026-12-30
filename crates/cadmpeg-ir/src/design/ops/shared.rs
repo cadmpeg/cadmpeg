@@ -29,7 +29,7 @@ use crate::scalar::{
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize, P: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName, P: Serialize",
         deserialize = "Q: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
     )
 )]
@@ -51,7 +51,7 @@ pub enum RadialDimension<Q, P = ParameterId> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -165,7 +165,7 @@ impl<Q> Span<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -249,7 +249,7 @@ impl<Q> Span<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -602,7 +602,7 @@ pub struct LinearRun {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -655,7 +655,7 @@ impl<Q> PatternRun<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -700,7 +700,7 @@ pub enum RunSides<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -810,7 +810,7 @@ pub enum Spacing<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -1401,7 +1401,7 @@ pub enum AxisLimits {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]

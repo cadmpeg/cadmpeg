@@ -419,10 +419,34 @@ impl Parents {
     }
 }
 
-fn attach_parent(reverse: &mut FastMap<i64, Parents>, child: i64, parent: i64) {
+#[inline]
+fn set_kind_bit(kinds: &mut FastMap<i64, u16>, entity: i64, bit: u16) {
+    *kinds.entry(entity).or_default() |= bit;
+}
+
+#[inline]
+fn clear_kind_bit(kinds: &mut FastMap<i64, u16>, entity: i64, bit: u16) {
+    if let std::collections::hash_map::Entry::Occupied(mut entry) = kinds.entry(entity) {
+        let next = *entry.get() & !bit;
+        if next == 0 {
+            entry.remove();
+        } else {
+            *entry.get_mut() = next;
+        }
+    }
+}
+
+fn attach_parent(
+    reverse: &mut FastMap<i64, Parents>,
+    kinds: &mut FastMap<i64, u16>,
+    bit: u16,
+    child: i64,
+    parent: i64,
+) {
     match reverse.entry(child) {
         std::collections::hash_map::Entry::Vacant(slot) => {
             slot.insert(Parents::One(parent));
+            set_kind_bit(kinds, child, bit);
         }
         std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
             Parents::One(existing) => {
@@ -440,7 +464,13 @@ fn attach_parent(reverse: &mut FastMap<i64, Parents>, child: i64, parent: i64) {
     }
 }
 
-fn detach_parent(reverse: &mut FastMap<i64, Parents>, child: i64, parent: i64) {
+fn detach_parent(
+    reverse: &mut FastMap<i64, Parents>,
+    kinds: &mut FastMap<i64, u16>,
+    bit: u16,
+    child: i64,
+    parent: i64,
+) {
     let remove = match reverse.get_mut(&child) {
         Some(Parents::One(existing)) => *existing == parent,
         Some(Parents::Many(parents)) => {
@@ -457,6 +487,7 @@ fn detach_parent(reverse: &mut FastMap<i64, Parents>, child: i64, parent: i64) {
     };
     if remove {
         reverse.remove(&child);
+        clear_kind_bit(kinds, child, bit);
     }
 }
 
@@ -466,19 +497,30 @@ fn record_undo<V>(undo: &mut Option<&mut FastMap<i64, Option<V>>>, key: i64, old
     }
 }
 
+struct ReverseTarget<'a> {
+    map: &'a mut FastMap<i64, Parents>,
+    kinds: &'a mut FastMap<i64, u16>,
+    bit: u16,
+}
+
 fn apply_relation_delta(
     forward: &mut FastMap<i64, Vec<i64>>,
-    reverse: &mut FastMap<i64, Parents>,
+    reverse: ReverseTarget<'_>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalRelation>,
     touched_owners: &mut FastSet<i64>,
     touched_members: &mut FastSet<i64>,
     mut undo: Option<&mut FastMap<i64, Option<Vec<i64>>>>,
 ) {
+    let ReverseTarget {
+        map: reverse,
+        kinds,
+        bit,
+    } = reverse;
     for &removed in &delta.removed {
         let old = forward.remove(&removed);
         if let Some(old_members) = &old {
             for &member in old_members {
-                detach_parent(reverse, member, removed);
+                detach_parent(reverse, kinds, bit, member, removed);
             }
         }
         record_undo(&mut undo, removed, old);
@@ -488,12 +530,12 @@ fn apply_relation_delta(
         let old = forward.insert(row.owner_ref, row.member_refs.clone());
         if let Some(old_members) = &old {
             for &member in old_members {
-                detach_parent(reverse, member, row.owner_ref);
+                detach_parent(reverse, kinds, bit, member, row.owner_ref);
             }
         }
         record_undo(&mut undo, row.owner_ref, old);
         for &member in &row.member_refs {
-            attach_parent(reverse, member, row.owner_ref);
+            attach_parent(reverse, kinds, bit, member, row.owner_ref);
             touched_members.insert(member);
         }
         touched_owners.insert(row.owner_ref);
@@ -502,7 +544,7 @@ fn apply_relation_delta(
 
 fn apply_scalar_delta<T, F>(
     forward: &mut FastMap<i64, T>,
-    reverse: &mut FastMap<i64, Parents>,
+    reverse: ReverseTarget<'_>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalCarrierBinding>,
     extract: F,
     touched_entities: &mut FastSet<i64>,
@@ -511,10 +553,15 @@ fn apply_scalar_delta<T, F>(
     F: Fn(&AsmHistoricalCarrierBinding) -> T,
     T: Into<i64> + Copy,
 {
+    let ReverseTarget {
+        map: reverse,
+        kinds,
+        bit,
+    } = reverse;
     for &removed in &delta.removed {
         let old = forward.remove(&removed);
         if let Some(old_val) = old {
-            detach_parent(reverse, old_val.into(), removed);
+            detach_parent(reverse, kinds, bit, old_val.into(), removed);
         }
         record_undo(&mut undo, removed, old);
         touched_entities.insert(removed);
@@ -523,35 +570,40 @@ fn apply_scalar_delta<T, F>(
         let next = extract(row);
         let old = forward.insert(row.entity, next);
         if let Some(old_val) = old {
-            detach_parent(reverse, old_val.into(), row.entity);
+            detach_parent(reverse, kinds, bit, old_val.into(), row.entity);
         }
         record_undo(&mut undo, row.entity, old);
-        attach_parent(reverse, next.into(), row.entity);
+        attach_parent(reverse, kinds, bit, next.into(), row.entity);
         touched_entities.insert(row.entity);
     }
 }
 
 fn apply_optional_carrier_delta(
     forward: &mut FastMap<i64, Option<i64>>,
-    reverse: &mut FastMap<i64, Parents>,
+    reverse: ReverseTarget<'_>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalOptionalCarrierBinding>,
     mut undo: Option<&mut FastMap<i64, Option<i64>>>,
 ) {
+    let ReverseTarget {
+        map: reverse,
+        kinds,
+        bit,
+    } = reverse;
     for &removed in &delta.removed {
         let old = forward.remove(&removed);
         if let Some(Some(old_val)) = old {
-            detach_parent(reverse, old_val, removed);
+            detach_parent(reverse, kinds, bit, old_val, removed);
         }
         record_undo(&mut undo, removed, old.flatten());
     }
     for row in &delta.set {
         let old = forward.insert(row.entity, row.carrier);
         if let Some(Some(old_val)) = old {
-            detach_parent(reverse, old_val, row.entity);
+            detach_parent(reverse, kinds, bit, old_val, row.entity);
         }
         record_undo(&mut undo, row.entity, old.flatten());
         if let Some(carrier) = row.carrier {
-            attach_parent(reverse, carrier, row.entity);
+            attach_parent(reverse, kinds, bit, carrier, row.entity);
         }
     }
 }
@@ -934,9 +986,25 @@ impl WalkedClosures {
     }
 }
 
+const K_BODY: u16 = 1 << 0;
+const K_REGION: u16 = 1 << 1;
+const K_SHELL: u16 = 1 << 2;
+const K_FACE: u16 = 1 << 3;
+const K_LOOP: u16 = 1 << 4;
+const K_COEDGE: u16 = 1 << 5;
+const K_EDGE_SHELL: u16 = 1 << 6;
+const K_EDGE_COEDGE: u16 = 1 << 7;
+const K_VERTEX_SHELL: u16 = 1 << 8;
+const K_VERTEX_EDGE: u16 = 1 << 9;
+const K_SURFACE: u16 = 1 << 10;
+const K_CURVE: u16 = 1 << 11;
+const K_PCURVE: u16 = 1 << 12;
+const K_POINT: u16 = 1 << 13;
+
 pub(super) struct EntityBodyCache {
     bodies: FastSet<i64>,
     forward: TopologyForwardMaps,
+    kind_by_entity: FastMap<i64, u16>,
     region_to_bodies: FastMap<i64, Parents>,
     shell_to_regions: FastMap<i64, Parents>,
     face_to_shells: FastMap<i64, Parents>,
@@ -968,9 +1036,11 @@ impl EntityBodyCache {
     pub(super) fn from_topology(topology: &AsmHistoricalTopology) -> Self {
         let mut forward = TopologyForwardMaps::with_capacity_for(topology);
         forward.seed_core(topology);
+        let bodies: FastSet<i64> = topology.bodies.iter().copied().collect();
         let mut cache = Self {
-            bodies: topology.bodies.iter().copied().collect(),
+            bodies,
             forward,
+            kind_by_entity: FastMap::default(),
             region_to_bodies: FastMap::default(),
             shell_to_regions: FastMap::default(),
             face_to_shells: FastMap::default(),
@@ -990,79 +1060,157 @@ impl EntityBodyCache {
             return cache;
         }
         cache.complete = true;
-        let seed_rev =
-            |fw: &FastMap<i64, Vec<i64>>, rev: &mut FastMap<i64, Parents>, hint: usize| {
-                rev.reserve(hint);
-                for (&owner, members) in fw {
-                    for &member in members {
-                        attach_parent(rev, member, owner);
-                    }
+        let kind_cap = topology
+            .bodies
+            .len()
+            .checked_add(topology.regions.len())
+            .and_then(|n| n.checked_add(topology.shells.len()))
+            .and_then(|n| n.checked_add(topology.faces.len()))
+            .and_then(|n| n.checked_add(topology.loops.len()))
+            .and_then(|n| n.checked_add(topology.coedges.len()))
+            .and_then(|n| n.checked_add(topology.edges.len()))
+            .and_then(|n| n.checked_add(topology.vertices.len()))
+            .and_then(|n| n.checked_add(topology.surfaces.len()))
+            .and_then(|n| n.checked_add(topology.curves.len()))
+            .and_then(|n| n.checked_add(topology.pcurves.len()))
+            .and_then(|n| n.checked_add(topology.points.len()))
+            .unwrap_or(0);
+        cache.kind_by_entity.reserve(kind_cap);
+        for &body in &cache.bodies {
+            set_kind_bit(&mut cache.kind_by_entity, body, K_BODY);
+        }
+        let seed_rev = |fw: &FastMap<i64, Vec<i64>>,
+                        rev: &mut FastMap<i64, Parents>,
+                        kinds: &mut FastMap<i64, u16>,
+                        bit: u16,
+                        hint: usize| {
+            rev.reserve(hint);
+            for (&owner, members) in fw {
+                for &member in members {
+                    attach_parent(rev, kinds, bit, member, owner);
                 }
-            };
+            }
+        };
         seed_rev(
             &cache.forward.body_regions,
             &mut cache.region_to_bodies,
+            &mut cache.kind_by_entity,
+            K_REGION,
             topology.regions.len(),
         );
         seed_rev(
             &cache.forward.region_shells,
             &mut cache.shell_to_regions,
+            &mut cache.kind_by_entity,
+            K_SHELL,
             topology.shells.len(),
         );
         seed_rev(
             &cache.forward.shell_faces,
             &mut cache.face_to_shells,
+            &mut cache.kind_by_entity,
+            K_FACE,
             topology.faces.len(),
         );
         seed_rev(
             &cache.forward.shell_wire_edges,
             &mut cache.edge_to_shells,
+            &mut cache.kind_by_entity,
+            K_EDGE_SHELL,
             0,
         );
         seed_rev(
             &cache.forward.shell_free_vertices,
             &mut cache.vertex_to_shells,
+            &mut cache.kind_by_entity,
+            K_VERTEX_SHELL,
             0,
         );
         seed_rev(
             &cache.forward.face_loops,
             &mut cache.loop_to_faces,
+            &mut cache.kind_by_entity,
+            K_LOOP,
             topology.loops.len(),
         );
         seed_rev(
             &cache.forward.loop_coedges,
             &mut cache.coedge_to_loops,
+            &mut cache.kind_by_entity,
+            K_COEDGE,
             topology.coedges.len(),
         );
         cache.edge_to_coedges.reserve(topology.edges.len());
         for (&coedge, &edge) in &cache.forward.coedges {
-            attach_parent(&mut cache.edge_to_coedges, edge, coedge);
+            attach_parent(
+                &mut cache.edge_to_coedges,
+                &mut cache.kind_by_entity,
+                K_EDGE_COEDGE,
+                edge,
+                coedge,
+            );
         }
         cache.vertex_to_edges.reserve(topology.vertices.len());
         for (&edge, &[start, end]) in &cache.forward.edges {
-            attach_parent(&mut cache.vertex_to_edges, start, edge);
-            attach_parent(&mut cache.vertex_to_edges, end, edge);
+            attach_parent(
+                &mut cache.vertex_to_edges,
+                &mut cache.kind_by_entity,
+                K_VERTEX_EDGE,
+                start,
+                edge,
+            );
+            attach_parent(
+                &mut cache.vertex_to_edges,
+                &mut cache.kind_by_entity,
+                K_VERTEX_EDGE,
+                end,
+                edge,
+            );
         }
         cache.surface_to_faces.reserve(topology.surfaces.len());
         for (&entity, &carrier) in &cache.forward.face_surfaces {
-            attach_parent(&mut cache.surface_to_faces, carrier, entity);
+            attach_parent(
+                &mut cache.surface_to_faces,
+                &mut cache.kind_by_entity,
+                K_SURFACE,
+                carrier,
+                entity,
+            );
         }
         cache.forward.seed_optional_carriers(topology);
         cache.curve_to_edges.reserve(topology.curves.len());
         for (&entity, &carrier) in &cache.forward.edge_curves {
             if let Some(carrier) = carrier {
-                attach_parent(&mut cache.curve_to_edges, carrier, entity);
+                attach_parent(
+                    &mut cache.curve_to_edges,
+                    &mut cache.kind_by_entity,
+                    K_CURVE,
+                    carrier,
+                    entity,
+                );
             }
         }
         cache.pcurve_to_coedges.reserve(topology.pcurves.len());
         for (&entity, &carrier) in &cache.forward.coedge_pcurves {
             if let Some(carrier) = carrier {
-                attach_parent(&mut cache.pcurve_to_coedges, carrier, entity);
+                attach_parent(
+                    &mut cache.pcurve_to_coedges,
+                    &mut cache.kind_by_entity,
+                    K_PCURVE,
+                    carrier,
+                    entity,
+                );
             }
         }
         cache.point_to_vertices.reserve(topology.points.len());
         for (&entity, &carrier) in &cache.forward.vertex_points {
-            attach_parent(&mut cache.point_to_vertices, carrier, entity);
+            attach_parent(
+                &mut cache.point_to_vertices,
+                &mut cache.kind_by_entity,
+                K_POINT,
+                carrier,
+                entity,
+            );
         }
         cache
     }
@@ -1080,10 +1228,14 @@ impl EntityBodyCache {
         let mut undo = record_undo.then(ClosureUndo::default);
         let mut touched_bodies = FastSet::default();
         for &deleted in &transition.topology.bodies.deleted {
-            self.bodies.remove(&deleted);
+            if self.bodies.remove(&deleted) {
+                clear_kind_bit(&mut self.kind_by_entity, deleted, K_BODY);
+            }
         }
         for &inserted in &transition.topology.bodies.inserted {
-            self.bodies.insert(inserted);
+            if self.bodies.insert(inserted) {
+                set_kind_bit(&mut self.kind_by_entity, inserted, K_BODY);
+            }
             touched_bodies.insert(inserted);
         }
         for &updated in &transition.topology.bodies.updated {
@@ -1103,7 +1255,11 @@ impl EntityBodyCache {
         let rows = &transition.rows;
         apply_relation_delta(
             &mut self.forward.body_regions,
-            &mut self.region_to_bodies,
+            ReverseTarget {
+                map: &mut self.region_to_bodies,
+                kinds: &mut self.kind_by_entity,
+                bit: K_REGION,
+            },
             &rows.body_regions,
             &mut touched_bodies,
             &mut touched_regions,
@@ -1111,7 +1267,11 @@ impl EntityBodyCache {
         );
         apply_relation_delta(
             &mut self.forward.region_shells,
-            &mut self.shell_to_regions,
+            ReverseTarget {
+                map: &mut self.shell_to_regions,
+                kinds: &mut self.kind_by_entity,
+                bit: K_SHELL,
+            },
             &rows.region_shells,
             &mut touched_regions,
             &mut touched_shells,
@@ -1119,7 +1279,11 @@ impl EntityBodyCache {
         );
         apply_relation_delta(
             &mut self.forward.shell_faces,
-            &mut self.face_to_shells,
+            ReverseTarget {
+                map: &mut self.face_to_shells,
+                kinds: &mut self.kind_by_entity,
+                bit: K_FACE,
+            },
             &rows.shell_faces,
             &mut touched_shells,
             &mut touched_faces,
@@ -1127,7 +1291,11 @@ impl EntityBodyCache {
         );
         apply_relation_delta(
             &mut self.forward.shell_wire_edges,
-            &mut self.edge_to_shells,
+            ReverseTarget {
+                map: &mut self.edge_to_shells,
+                kinds: &mut self.kind_by_entity,
+                bit: K_EDGE_SHELL,
+            },
             &rows.shell_wire_edges,
             &mut touched_shells,
             &mut touched_edges,
@@ -1135,7 +1303,11 @@ impl EntityBodyCache {
         );
         apply_relation_delta(
             &mut self.forward.shell_free_vertices,
-            &mut self.vertex_to_shells,
+            ReverseTarget {
+                map: &mut self.vertex_to_shells,
+                kinds: &mut self.kind_by_entity,
+                bit: K_VERTEX_SHELL,
+            },
             &rows.shell_free_vertices,
             &mut touched_shells,
             &mut touched_vertices,
@@ -1143,7 +1315,11 @@ impl EntityBodyCache {
         );
         apply_relation_delta(
             &mut self.forward.face_loops,
-            &mut self.loop_to_faces,
+            ReverseTarget {
+                map: &mut self.loop_to_faces,
+                kinds: &mut self.kind_by_entity,
+                bit: K_LOOP,
+            },
             &rows.face_loops,
             &mut touched_faces,
             &mut touched_loops,
@@ -1151,7 +1327,11 @@ impl EntityBodyCache {
         );
         apply_relation_delta(
             &mut self.forward.loop_coedges,
-            &mut self.coedge_to_loops,
+            ReverseTarget {
+                map: &mut self.coedge_to_loops,
+                kinds: &mut self.kind_by_entity,
+                bit: K_COEDGE,
+            },
             &rows.loop_coedges,
             &mut touched_loops,
             &mut touched_coedges,
@@ -1161,7 +1341,13 @@ impl EntityBodyCache {
         for &removed in &rows.coedge_topology.removed {
             let old = self.forward.coedges.remove(&removed);
             if let Some(old_edge) = old {
-                detach_parent(&mut self.edge_to_coedges, old_edge, removed);
+                detach_parent(
+                    &mut self.edge_to_coedges,
+                    &mut self.kind_by_entity,
+                    K_EDGE_COEDGE,
+                    old_edge,
+                    removed,
+                );
             }
             if let Some(u) = undo.as_mut() {
                 u.coedges.entry(removed).or_insert(old);
@@ -1171,12 +1357,24 @@ impl EntityBodyCache {
         for row in &rows.coedge_topology.set {
             let old = self.forward.coedges.insert(row.coedge, row.edge);
             if let Some(old_edge) = old {
-                detach_parent(&mut self.edge_to_coedges, old_edge, row.coedge);
+                detach_parent(
+                    &mut self.edge_to_coedges,
+                    &mut self.kind_by_entity,
+                    K_EDGE_COEDGE,
+                    old_edge,
+                    row.coedge,
+                );
             }
             if let Some(u) = undo.as_mut() {
                 u.coedges.entry(row.coedge).or_insert(old);
             }
-            attach_parent(&mut self.edge_to_coedges, row.edge, row.coedge);
+            attach_parent(
+                &mut self.edge_to_coedges,
+                &mut self.kind_by_entity,
+                K_EDGE_COEDGE,
+                row.edge,
+                row.coedge,
+            );
             touched_coedges.insert(row.coedge);
             touched_edges.insert(row.edge);
         }
@@ -1184,8 +1382,20 @@ impl EntityBodyCache {
         for &removed in &rows.edge_vertices.removed {
             let old = self.forward.edges.remove(&removed);
             if let Some([s, e]) = old {
-                detach_parent(&mut self.vertex_to_edges, s, removed);
-                detach_parent(&mut self.vertex_to_edges, e, removed);
+                detach_parent(
+                    &mut self.vertex_to_edges,
+                    &mut self.kind_by_entity,
+                    K_VERTEX_EDGE,
+                    s,
+                    removed,
+                );
+                detach_parent(
+                    &mut self.vertex_to_edges,
+                    &mut self.kind_by_entity,
+                    K_VERTEX_EDGE,
+                    e,
+                    removed,
+                );
             }
             if let Some(u) = undo.as_mut() {
                 u.edges.entry(removed).or_insert(old);
@@ -1196,14 +1406,38 @@ impl EntityBodyCache {
             let next = [row.start_vertex, row.end_vertex];
             let old = self.forward.edges.insert(row.edge, next);
             if let Some([s, e]) = old {
-                detach_parent(&mut self.vertex_to_edges, s, row.edge);
-                detach_parent(&mut self.vertex_to_edges, e, row.edge);
+                detach_parent(
+                    &mut self.vertex_to_edges,
+                    &mut self.kind_by_entity,
+                    K_VERTEX_EDGE,
+                    s,
+                    row.edge,
+                );
+                detach_parent(
+                    &mut self.vertex_to_edges,
+                    &mut self.kind_by_entity,
+                    K_VERTEX_EDGE,
+                    e,
+                    row.edge,
+                );
             }
             if let Some(u) = undo.as_mut() {
                 u.edges.entry(row.edge).or_insert(old);
             }
-            attach_parent(&mut self.vertex_to_edges, row.start_vertex, row.edge);
-            attach_parent(&mut self.vertex_to_edges, row.end_vertex, row.edge);
+            attach_parent(
+                &mut self.vertex_to_edges,
+                &mut self.kind_by_entity,
+                K_VERTEX_EDGE,
+                row.start_vertex,
+                row.edge,
+            );
+            attach_parent(
+                &mut self.vertex_to_edges,
+                &mut self.kind_by_entity,
+                K_VERTEX_EDGE,
+                row.end_vertex,
+                row.edge,
+            );
             touched_edges.insert(row.edge);
             touched_vertices.insert(row.start_vertex);
             touched_vertices.insert(row.end_vertex);
@@ -1211,7 +1445,11 @@ impl EntityBodyCache {
 
         apply_scalar_delta(
             &mut self.forward.face_surfaces,
-            &mut self.surface_to_faces,
+            ReverseTarget {
+                map: &mut self.surface_to_faces,
+                kinds: &mut self.kind_by_entity,
+                bit: K_SURFACE,
+            },
             &rows.face_surfaces,
             |row| row.carrier,
             &mut touched_faces,
@@ -1219,19 +1457,31 @@ impl EntityBodyCache {
         );
         apply_optional_carrier_delta(
             &mut self.forward.edge_curves,
-            &mut self.curve_to_edges,
+            ReverseTarget {
+                map: &mut self.curve_to_edges,
+                kinds: &mut self.kind_by_entity,
+                bit: K_CURVE,
+            },
             &rows.edge_curves,
             undo.as_mut().map(|u| &mut u.edge_curves),
         );
         apply_optional_carrier_delta(
             &mut self.forward.coedge_pcurves,
-            &mut self.pcurve_to_coedges,
+            ReverseTarget {
+                map: &mut self.pcurve_to_coedges,
+                kinds: &mut self.kind_by_entity,
+                bit: K_PCURVE,
+            },
             &rows.coedge_pcurves,
             undo.as_mut().map(|u| &mut u.coedge_pcurves),
         );
         apply_scalar_delta(
             &mut self.forward.vertex_points,
-            &mut self.point_to_vertices,
+            ReverseTarget {
+                map: &mut self.point_to_vertices,
+                kinds: &mut self.kind_by_entity,
+                bit: K_POINT,
+            },
             &rows.vertex_points,
             |row| row.carrier,
             &mut touched_vertices,
@@ -1331,41 +1581,130 @@ impl EntityBodyCache {
 
     fn visit_body_owners(
         &self,
-        kind: OwnerKind,
-        entity: i64,
-        on_body: &mut dyn FnMut(i64) -> bool,
+        start_kind: OwnerKind,
+        start_entity: i64,
+        mut on_body: impl FnMut(i64) -> bool,
     ) -> bool {
-        let visit_map = |map: &FastMap<i64, Parents>,
-                         next_kind: OwnerKind,
-                         on_body: &mut dyn FnMut(i64) -> bool|
-         -> bool {
-            map.get(&entity).is_some_and(|parents| {
-                parents
-                    .as_slice()
-                    .iter()
-                    .any(|&p| self.visit_body_owners(next_kind, p, on_body))
-            })
-        };
-        match kind {
-            OwnerKind::Region => self.region_to_bodies.get(&entity).is_some_and(|owners| {
-                owners
-                    .as_slice()
-                    .iter()
-                    .any(|&b| self.bodies.contains(&b) && on_body(b))
-            }),
-            OwnerKind::Shell => visit_map(&self.shell_to_regions, OwnerKind::Region, on_body),
-            OwnerKind::Face => visit_map(&self.face_to_shells, OwnerKind::Shell, on_body),
-            OwnerKind::Loop => visit_map(&self.loop_to_faces, OwnerKind::Face, on_body),
-            OwnerKind::Coedge => visit_map(&self.coedge_to_loops, OwnerKind::Loop, on_body),
-            OwnerKind::Edge => {
-                visit_map(&self.edge_to_shells, OwnerKind::Shell, on_body)
-                    || visit_map(&self.edge_to_coedges, OwnerKind::Coedge, on_body)
+        const INLINE_CAP: usize = 16;
+        let mut inline: [(OwnerKind, i64); INLINE_CAP] = [(start_kind, start_entity); INLINE_CAP];
+        let mut inline_len = 1_usize;
+        let mut spill: Vec<(OwnerKind, i64)> = Vec::new();
+        let push_parents = |map: &FastMap<i64, Parents>,
+                            entity: i64,
+                            next_kind: OwnerKind,
+                            inline: &mut [(OwnerKind, i64); INLINE_CAP],
+                            inline_len: &mut usize,
+                            spill: &mut Vec<(OwnerKind, i64)>| {
+            if let Some(parents) = map.get(&entity) {
+                for &p in parents.as_slice() {
+                    if let Some(slot) = inline.get_mut(*inline_len) {
+                        *slot = (next_kind, p);
+                        if let Some(next) = inline_len.checked_add(1) {
+                            *inline_len = next;
+                        }
+                    } else {
+                        spill.push((next_kind, p));
+                    }
+                }
             }
-            OwnerKind::Vertex => {
-                visit_map(&self.vertex_to_shells, OwnerKind::Shell, on_body)
-                    || visit_map(&self.vertex_to_edges, OwnerKind::Edge, on_body)
+        };
+        while let Some((kind, entity)) = if let Some(item) = spill.pop() {
+            Some(item)
+        } else if let Some(next) = inline_len.checked_sub(1) {
+            inline_len = next;
+            Some(inline[next])
+        } else {
+            None
+        } {
+            match kind {
+                OwnerKind::Region => {
+                    if let Some(owners) = self.region_to_bodies.get(&entity) {
+                        for &b in owners.as_slice() {
+                            if self.bodies.contains(&b) && on_body(b) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                OwnerKind::Shell => {
+                    push_parents(
+                        &self.shell_to_regions,
+                        entity,
+                        OwnerKind::Region,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                }
+                OwnerKind::Face => {
+                    push_parents(
+                        &self.face_to_shells,
+                        entity,
+                        OwnerKind::Shell,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                }
+                OwnerKind::Loop => {
+                    push_parents(
+                        &self.loop_to_faces,
+                        entity,
+                        OwnerKind::Face,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                }
+                OwnerKind::Coedge => {
+                    push_parents(
+                        &self.coedge_to_loops,
+                        entity,
+                        OwnerKind::Loop,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                }
+                OwnerKind::Edge => {
+                    push_parents(
+                        &self.edge_to_shells,
+                        entity,
+                        OwnerKind::Shell,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                    push_parents(
+                        &self.edge_to_coedges,
+                        entity,
+                        OwnerKind::Coedge,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                }
+                OwnerKind::Vertex => {
+                    push_parents(
+                        &self.vertex_to_shells,
+                        entity,
+                        OwnerKind::Shell,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                    push_parents(
+                        &self.vertex_to_edges,
+                        entity,
+                        OwnerKind::Edge,
+                        &mut inline,
+                        &mut inline_len,
+                        &mut spill,
+                    );
+                }
             }
         }
+        false
     }
 
     pub(super) fn bodies_touching(&self, queries: &[&[i64]]) -> Option<Vec<Vec<i64>>> {
@@ -1380,29 +1719,80 @@ impl EntityBodyCache {
                 false
             };
             for &entity in *query {
-                if self.bodies.contains(&entity) {
+                let Some(&mask) = self.kind_by_entity.get(&entity) else {
+                    continue;
+                };
+                if mask & K_BODY != 0 {
                     push(entity);
                 }
-                for kind in [
-                    OwnerKind::Region,
-                    OwnerKind::Shell,
-                    OwnerKind::Face,
-                    OwnerKind::Loop,
-                    OwnerKind::Coedge,
-                    OwnerKind::Edge,
-                    OwnerKind::Vertex,
-                ] {
-                    self.visit_body_owners(kind, entity, &mut push);
+                if mask & K_REGION != 0 {
+                    self.visit_body_owners(OwnerKind::Region, entity, &mut push);
                 }
-                for (map, kind) in [
-                    (&self.surface_to_faces, OwnerKind::Face),
-                    (&self.curve_to_edges, OwnerKind::Edge),
-                    (&self.pcurve_to_coedges, OwnerKind::Coedge),
-                    (&self.point_to_vertices, OwnerKind::Vertex),
-                ] {
-                    if let Some(children) = map.get(&entity) {
+                if mask & K_SHELL != 0 {
+                    self.visit_body_owners(OwnerKind::Shell, entity, &mut push);
+                }
+                if mask & K_FACE != 0 {
+                    self.visit_body_owners(OwnerKind::Face, entity, &mut push);
+                }
+                if mask & K_LOOP != 0 {
+                    self.visit_body_owners(OwnerKind::Loop, entity, &mut push);
+                }
+                if mask & K_COEDGE != 0 {
+                    self.visit_body_owners(OwnerKind::Coedge, entity, &mut push);
+                }
+                if mask & K_EDGE_SHELL != 0 {
+                    if let Some(parents) = self.edge_to_shells.get(&entity) {
+                        for &parent in parents.as_slice() {
+                            self.visit_body_owners(OwnerKind::Shell, parent, &mut push);
+                        }
+                    }
+                }
+                if mask & K_EDGE_COEDGE != 0 {
+                    if let Some(parents) = self.edge_to_coedges.get(&entity) {
+                        for &parent in parents.as_slice() {
+                            self.visit_body_owners(OwnerKind::Coedge, parent, &mut push);
+                        }
+                    }
+                }
+                if mask & K_VERTEX_SHELL != 0 {
+                    if let Some(parents) = self.vertex_to_shells.get(&entity) {
+                        for &parent in parents.as_slice() {
+                            self.visit_body_owners(OwnerKind::Shell, parent, &mut push);
+                        }
+                    }
+                }
+                if mask & K_VERTEX_EDGE != 0 {
+                    if let Some(parents) = self.vertex_to_edges.get(&entity) {
+                        for &parent in parents.as_slice() {
+                            self.visit_body_owners(OwnerKind::Edge, parent, &mut push);
+                        }
+                    }
+                }
+                if mask & K_SURFACE != 0 {
+                    if let Some(children) = self.surface_to_faces.get(&entity) {
                         for &child in children.as_slice() {
-                            self.visit_body_owners(kind, child, &mut push);
+                            self.visit_body_owners(OwnerKind::Face, child, &mut push);
+                        }
+                    }
+                }
+                if mask & K_CURVE != 0 {
+                    if let Some(children) = self.curve_to_edges.get(&entity) {
+                        for &child in children.as_slice() {
+                            self.visit_body_owners(OwnerKind::Edge, child, &mut push);
+                        }
+                    }
+                }
+                if mask & K_PCURVE != 0 {
+                    if let Some(children) = self.pcurve_to_coedges.get(&entity) {
+                        for &child in children.as_slice() {
+                            self.visit_body_owners(OwnerKind::Coedge, child, &mut push);
+                        }
+                    }
+                }
+                if mask & K_POINT != 0 {
+                    if let Some(children) = self.point_to_vertices.get(&entity) {
+                        for &child in children.as_slice() {
+                            self.visit_body_owners(OwnerKind::Vertex, child, &mut push);
                         }
                     }
                 }
