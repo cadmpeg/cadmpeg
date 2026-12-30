@@ -92,4 +92,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_later_signature_is_read_unverified_with_the_latest_grammar() {
+        for (member, key, declared) in [
+            (&b"PV-PVS0306\0body"[..], "pvs_signature", "PV-PVS0306"),
+            (
+                b"<PV_FILE type=\"PVS\" version=\"0306\"></PV_FILE>",
+                "pvs_xml_version",
+                "0306",
+            ),
+        ] {
+            let (matched, loss) = classify(View::over_retained(member));
+            assert!(loss.is_some());
+            assert!(matches!(matched.admission(), Admission::Unverified { .. }));
+            assert_eq!(
+                matched
+                    .declared()
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect::<Vec<_>>(),
+                [(key, declared)]
+            );
+        }
+    }
 }

@@ -120,3 +120,39 @@ fn stated_mapping_values_are_marked_inferred() {
         )]
     );
 }
+
+#[test]
+fn a_texture_keeps_its_readable_values_when_one_distance_unit_is_unknown() {
+    let mut texture = distance_record(0x0002_1008, 7.0);
+    texture.schema = "UnifiedBitmapSchema".into();
+    texture.guid = "texture".into();
+    let distance = texture.properties.remove("test_Depth").unwrap();
+    texture
+        .properties
+        .insert("texture_RealWorldOffsetX".into(), distance);
+    let mut asset = float_record("GenericSchema", "Glossiness", 0.5);
+    asset.guid = "asset".into();
+    asset.properties.insert(
+        "generic_diffuse".into(),
+        crate::property::DecodedProperty {
+            value_offset: 0,
+            content: crate::property::PropertyContent::Value {
+                value: crate::property::PropertyValue::Float(
+                    cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+                ),
+                connections: vec!["texture".into()],
+            },
+        },
+    );
+    let records = [texture, asset];
+    let catalog =
+        super::appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
+            Ok(cadmpeg_ir::ids::AppearanceId::compose(
+                &cadmpeg_ir::identity_namespace!("test", "protein", "appearance"),
+                record.guid.as_str(),
+            ))
+        })
+        .unwrap();
+    assert_eq!(catalog.untyped_distances, 1);
+    assert_eq!(catalog.appearances[0].textures.len(), 1);
+}

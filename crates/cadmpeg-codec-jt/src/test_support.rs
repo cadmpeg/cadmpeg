@@ -551,6 +551,11 @@ pub(crate) fn minimal_jt10_document(
 /// Complete JT 9 document with a translated, colored tetrahedron mesh behind a
 /// Range-LOD node (with one coarser LOD child) and an external child partition.
 pub(crate) fn rich_jt9_mesh_document() -> Vec<u8> {
+    jt9_mesh_document(&[1, 4])
+}
+
+/// The rich document with `root_children` below its root partition.
+pub(crate) fn jt9_mesh_document(root_children: &[u32]) -> Vec<u8> {
     let mut lsg = Vec::new();
     // Root partition (id 0) -> children [1 (range LOD), 4 (instance of external part 5)]
     push_element(
@@ -558,7 +563,7 @@ pub(crate) fn rich_jt9_mesh_document() -> Vec<u8> {
         PARTITION_NODE_TYPE,
         1,
         0,
-        &jt9_partition_node(0, &[], &[1, 4], "root.jt"),
+        &jt9_partition_node(0, &[], root_children, "root.jt"),
     );
     // Range-LOD node (id 1) -> children [2 (finest shape), 3 (coarser group)]
     push_element(

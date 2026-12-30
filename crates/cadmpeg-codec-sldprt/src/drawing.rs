@@ -788,6 +788,22 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_image_that_is_not_a_png_is_reported() {
+        let mut bytes = synthetic_slddrw();
+        bytes.extend(make_block(0x01, "Images/Sheet_1", b"not a png"));
+        let decoded = crate::SldprtCodec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("slddrw decodes");
+        let found = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "drawing.sheet-image-unreadable")
+            .count();
+        assert_eq!(found, 1);
+    }
+
+    #[test]
     fn synthetic_slddrw_decodes_sheets_template_previews_and_refs_without_part_errors() {
         let bytes = synthetic_slddrw();
         let decoded = crate::SldprtCodec

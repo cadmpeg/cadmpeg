@@ -723,3 +723,47 @@ fn inspect_lists_other_members_when_one_exceeds_per_expand_limit() {
     );
     assert!(large_entry.attributes.contains_key("open_error"));
 }
+
+fn xml_decode(occurrence: &str, source: &str) -> DecodeResult {
+    let structure = format!(
+        "<PV_FILE type=\"PVS\" version=\"0302\"><section_structure>\
+         <component name=\"TOP.ASM\">{source}<component_instance index=\"1\" {occurrence}/></component>\
+         <component name=\"BRACKET.PRT\"/>\
+         </section_structure></PV_FILE>"
+    );
+    decode(&stored_archive(&[("model.pvs", structure.as_bytes())]))
+}
+
+#[test]
+fn an_xml_translation_that_is_not_finite_costs_only_the_placement() {
+    let result = xml_decode("translation=\"nan,0,0\"", "");
+    assert_eq!(result.ir().model.occurrences.len(), 1);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "structure.placement-invalid")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_xml_component_with_an_illustration_source_is_a_group() {
+    let result = xml_decode(
+        "",
+        "<illustration3d_source file_name=\"a.pvi\" name=\"View\"/>",
+    );
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.name.as_deref() == Some("TOP.ASM"))
+        .unwrap();
+    assert!(matches!(
+        root.kind,
+        Some(cadmpeg_ir::products::ProductDefinitionKind::Group)
+    ));
+}

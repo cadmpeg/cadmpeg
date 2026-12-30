@@ -1121,3 +1121,15 @@ fn off_contract_support_pcurve_is_cleared_and_reported() {
             && loss.message.starts_with("1 intersection support pcurve(s)")
     }));
 }
+
+#[test]
+fn a_hidden_body_without_a_name_is_reported_by_the_writer() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.bodies[0].name = None;
+    ir.geometry.bodies[0].visible = Some(false);
+    let (_, report) = write(&ir).expect("the cube writes");
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "writer.names-omitted"));
+}

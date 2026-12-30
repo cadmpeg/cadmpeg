@@ -272,6 +272,19 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_record_costs_only_itself() {
+        let mut bytes = Vec::new();
+        for text in ["#1{512,0,1,0,3,FF}", "x", "#3{512,0,1,0,3,BF}"] {
+            bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        bytes.extend_from_slice(&[99, 0, 0, 0, b'#']);
+        let parsed = Autograph::parse(View::over_retained(&bytes)).expect("the sound records");
+        assert!(parsed.face(1).is_some());
+        assert!(parsed.face(3).is_some());
+    }
+
+    #[test]
     fn a_stream_that_is_not_framed_does_not_parse() {
         let parse = |bytes: &[u8]| Autograph::parse(View::over_retained(bytes));
         assert_eq!(parse(&[9, 0, 0, 0, b'#']), None);

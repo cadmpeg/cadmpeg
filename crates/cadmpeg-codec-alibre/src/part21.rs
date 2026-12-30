@@ -775,6 +775,35 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_breaks_off_keeps_the_statements_before_the_break() {
+        with_ctx(|ctx| {
+            for text in [
+                &b"DATA;#1=A();"[..],
+                b"DATA;#1=A();#2=B('x);ENDSEC;",
+                b"DATA;#1=A();/* #2=C();ENDSEC;",
+            ] {
+                let part = parse(ctx, text).unwrap();
+                assert!(part.of(1, "A").is_some(), "{text:?}");
+                assert!(part.unread.message().is_some(), "{text:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn every_repeated_instance_is_named_with_its_span() {
+        with_ctx(|ctx| {
+            let text = format!("DATA;{}ENDSEC;", "#1=A();".repeat(MAX_UNREAD_EXAMPLES + 3));
+            let message = parse(ctx, text.as_bytes())
+                .unwrap()
+                .unread
+                .message()
+                .unwrap();
+            assert_eq!(message.matches("#1 ").count(), MAX_UNREAD_EXAMPLES + 2);
+            assert!(message.contains("bytes 12..19"), "{message}");
+        });
+    }
+
+    #[test]
     fn refuses_a_section_without_endsec() {
         with_ctx(|ctx| {
             assert!(parse(ctx, b"DATA;#1=A();").is_err());
