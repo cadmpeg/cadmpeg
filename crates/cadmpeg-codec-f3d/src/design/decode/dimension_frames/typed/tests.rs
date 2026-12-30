@@ -334,7 +334,9 @@ fn dimension_class_tag_and_frame_parsers_require_three_digits_without_leading_ze
         let refs = super::super::FrameReferences {
             geometry_indices: &empty,
             sketch_entities: &empty,
-            null_locus: super::super::NullLocus(super::super::AssetSettingsRegistration::Absent),
+            null_locus: super::super::NullLocus(
+                super::super::AssetSettingsRegistration::Unregistered,
+            ),
         };
         assert!(
             super::super::parse_dimension_annotation_frame(

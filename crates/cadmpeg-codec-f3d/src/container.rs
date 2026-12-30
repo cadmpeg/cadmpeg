@@ -1333,7 +1333,7 @@ fn inspect_history_retention(
     (facts, keep)
 }
 
-fn store_retained_history<'a, 'h>(
+fn store_retained_history<'a, 'h: 'a>(
     (archive, history_pool, pool_scope): (
         &Arc<ArchiveSnapshot<'a>>,
         &Arc<crate::archive_pool::HistoryArchivePool>,

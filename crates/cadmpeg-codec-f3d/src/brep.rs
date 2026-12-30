@@ -590,7 +590,7 @@ fn parse_persistent_subentity_tags(
     let mut groups = Vec::new();
     for ordinal in 0..group_count {
         let Some(reference_start) = position.checked_add(4) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Some(
             [Some(AttributeValue::Integer(selector)), Some(AttributeValue::String(token)), Some(AttributeValue::Integer(token_integer)), Some(AttributeValue::Integer(reference_count))],
@@ -631,7 +631,7 @@ fn parse_persistent_subentity_tags(
                 return Ok((Vec::new(), true));
             };
             let Some(next_position) = reference_end.checked_add(1) else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
             position = next_position;
             word

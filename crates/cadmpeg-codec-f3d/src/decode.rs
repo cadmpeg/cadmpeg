@@ -2877,7 +2877,7 @@ impl<'a> F3dDecodeSession<'a> {
                 }
                 Some(index)
             }
-            FinalizePath::Bodyless(inputs) => {
+            FinalizePath::Bodyless(mut inputs) => {
                 let unresolved_companions = match &design {
                     _ if !history => NamedRecords::default(),
                     DesignState::Projected(design) => unresolved_dimension_companions(

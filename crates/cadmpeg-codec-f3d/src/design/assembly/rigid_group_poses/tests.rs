@@ -1512,7 +1512,8 @@ fn majority_targets_counts_conflicting_poses_for_one_carrier() {
         &BTreeMap::new(),
         &BTreeSet::new(),
         |_| false,
-    );
+    )
+    .unwrap();
     assert!(targets.is_empty());
     assert_eq!(unposed, 1);
 }

@@ -5,7 +5,9 @@ use super::{
     project_sketch_constraints, scalar_close, spatial_fixed_point_constraints,
     translated_sketch_geometry_matches, RectangularPatternDistanceForm,
 };
-use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
+use crate::design::sketches::{
+    CircularStep, SketchCircularPattern, SketchConstraintDefinition, SketchGeometry,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{

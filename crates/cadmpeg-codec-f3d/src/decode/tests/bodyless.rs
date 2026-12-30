@@ -454,14 +454,18 @@ fn only_a_pair_or_a_member_of_the_current_model_leaves_the_body_set_open() {
 fn bodyless_material_losses_survive_appearance_reconciliation() {
     use crate::loss::F3dLossCode;
     use cadmpeg_ir::appearance::Appearance;
-    use cadmpeg_ir::codec::{DecodeBody, DecodeTransfer};
+    use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::ids::AppearanceId;
+    use cadmpeg_ir::report::decode::DecodeTransfer;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.appearances.push(Appearance::new(
         AppearanceId::mint("f3d:appearance:test#1").unwrap(),
     ));
-    let mut report = DecodeBody::new(DecodeTransfer::None);
+    let mut report = DecodeBody::new(DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        false,
+    ));
     let note = F3dLossCode::MaterialNotTransferred.note("bodyless material loss");
     let mut inputs = super::super::DeferredBodylessInputs {
         model_body_maps_empty: false,
@@ -491,24 +495,28 @@ fn release_projection_inputs_prunes_annotations_of_dropped_records() {
         DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, NativeDemand,
     };
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
-    use cadmpeg_ir::ids::{AppearanceId, Identity};
+    use cadmpeg_ir::annotations::AnnotationKey;
+    use cadmpeg_ir::assets::{Asset, AssetContent};
+    use cadmpeg_ir::ids::{AssetId, Identity};
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::Exactness;
 
     let demand = DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::for_loaded_input_with_demand(&arena, &policy, 0, demand).unwrap();
+    let ctx = DecodeContext::for_loaded_input_with_demand(&arena, &policy, 0, demand).unwrap();
     assert!(!ctx.wants_native("f3d"));
     assert!(!ctx.wants(cadmpeg_core::decode::Product::ModelingHistory));
 
     let token = cadmpeg_ir::Codec::native_token(&crate::F3dCodec);
     let mut ir = cadmpeg_ir::CadIr::empty();
     let make_rec = |id: &str| {
-        let mut fields = cadmpeg_core::serde_erase::json::Map::new();
-        fields.insert("id".to_owned(), cadmpeg_core::json!(id));
-        NativeRecord::new(Identity::mint(id).unwrap(), fields).unwrap()
+        let mut fields = cadmpeg_core::serde_erase::json::Value::Object(Default::default());
+        fields["id"] = cadmpeg_core::json!(id);
+        let cadmpeg_core::serde_erase::json::Value::Object(map) = fields else {
+            unreachable!();
+        };
+        NativeRecord::new(Identity::new(id).unwrap(), map).unwrap()
     };
     let delta_id = "f3d:native:delta#1";
     let other_id = "f3d:native:other#2";
@@ -533,26 +541,33 @@ fn release_projection_inputs_prunes_annotations_of_dropped_records() {
             vec![make_rec(unknown_id)],
         );
     }
-    let mut appearance =
-        cadmpeg_ir::appearance::Appearance::new(AppearanceId::mint("f3d:appearance:a#1").unwrap());
-    appearance.native_ref = Some(Identity::mint(linked_id).unwrap());
-    ir.model.appearances.push(appearance);
+    let asset = Asset::try_new(
+        AssetId::mint("f3d:asset:a#1").unwrap(),
+        None,
+        None,
+        AssetContent::External {
+            uri: NonBlankString::new("external:a").unwrap(),
+        },
+        Some(Identity::new(linked_id).unwrap()),
+    )
+    .unwrap();
+    ir.model.assets.push(asset);
 
     let mut builder = cadmpeg_ir::annotations::AnnotationBuilder::new();
     for id in [delta_id, other_id, linked_id, unknown_id] {
         builder.exactness(
-            AnnotationKey::from(Identity::mint(id).unwrap()),
-            Exactness::Stored,
+            AnnotationKey::from(Identity::new(id).unwrap()),
+            Exactness::Derived,
         );
     }
     let mut annotations = builder.build();
     super::super::release_projection_inputs(&ctx, token, &mut ir, &mut annotations);
     for dropped in [delta_id, other_id] {
-        let key = AnnotationKey::from(Identity::mint(dropped).unwrap());
+        let key = AnnotationKey::from(Identity::new(dropped).unwrap());
         assert!(!annotations.exactness().contains_key(&key), "{dropped}");
     }
     for kept in [linked_id, unknown_id] {
-        let key = AnnotationKey::from(Identity::mint(kept).unwrap());
+        let key = AnnotationKey::from(Identity::new(kept).unwrap());
         assert!(annotations.exactness().contains_key(&key), "{kept}");
     }
 }
