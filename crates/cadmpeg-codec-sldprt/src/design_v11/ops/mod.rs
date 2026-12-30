@@ -46,7 +46,7 @@ use super::swept::{changes_body, Context};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
-pub(super) use swept::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
+pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
 pub(super) struct Foreign {
