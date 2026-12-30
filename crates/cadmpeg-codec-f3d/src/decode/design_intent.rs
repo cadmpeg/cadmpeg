@@ -383,13 +383,15 @@ pub(super) fn decode_scope_images(
     }
     let decals =
         crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
+    let canvas =
+        crate::design::decode::canvas::decode_canvas_images_with_losses(scan, scopes, &mut losses)?;
     project_scope_images(
         &ScopeImages {
             ctx,
             scan,
             scopes,
             timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
-            canvas: &crate::design::decode::canvas::decode_canvas_images(scan, scopes)?,
+            canvas: &canvas,
             decal: &decals,
             geometry_assets,
         },

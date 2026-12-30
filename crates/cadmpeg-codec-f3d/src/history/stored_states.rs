@@ -911,21 +911,17 @@ impl StateReader {
                 continue;
             };
             for read in head.wants(wanted, state_id) {
-                let at = (StepVersions::Live(versions), &ambiguous);
-                let records = decoder.step(ctx, sink, (head, at, read), &mut refusals, None)?;
-                if let Some(changed) = delta_changed.take() {
+                let delta = delta_changed.take().map(|changed| {
                     let tree = ensure_tree(&mut rev_tree);
-                    sink.state_snapshot_with_delta(
-                        read.want,
-                        records,
-                        &changed,
-                        tree,
-                        versions,
-                        active_count,
-                    );
-                } else {
-                    sink.state_snapshot(read.want, records);
-                }
+                    (changed, tree, versions, active_count)
+                });
+                decoder.run_serial_want(
+                    ctx,
+                    sink,
+                    (head, (StepVersions::Live(versions), &ambiguous), read),
+                    &mut refusals,
+                    delta,
+                )?;
             }
             if hands_over {
                 let walked = Some(state_id);
@@ -965,18 +961,6 @@ impl StateReader {
         sink: &mut dyn Sink,
         wave_width: usize,
     ) -> Result<Result<Read, String>, CodecError> {
-        struct PlannedPhysicalState {
-            state_id: i64,
-            active_slot_count: usize,
-            delta_slots: Vec<i64>,
-            delta_changes: std::sync::Arc<[cadmpeg_asm::brep::incremental::AsmSlotChange]>,
-            step_pairs: Vec<(i64, Option<i64>)>,
-            rev_tree: row_snapshot::SlotRevisionTree,
-            ambiguous: Ambiguous,
-            save_revs: bool,
-            wants: Vec<Want>,
-            roles: Vec<RequestRole>,
-        }
         struct PlannedWave {
             items: Vec<PlannedPhysicalState>,
             reservations: Vec<cadmpeg_asm::history::MemoryReservation>,
@@ -1841,40 +1825,14 @@ impl StateReader {
                                             std::mem::take(&mut pending_unapplied),
                                         );
                                     }
-                                    decoder.push_delta_slots(&item.delta_slots);
-                                    for (wi, (want, role)) in item
-                                        .wants
-                                        .iter()
-                                        .zip(&item.roles)
-                                        .enumerate()
-                                        .skip(want_start)
-                                    {
-                                        let read = WantRead { want, role: *role };
-                                        let step_versions = if wi == 0 {
-                                            StepVersions::Planned {
-                                                active_slot_count: item.active_slot_count,
-                                                delta_slots: &item.delta_slots,
-                                                delta_changes: &item.delta_changes,
-                                                rev_tree: &item.rev_tree,
-                                            }
-                                        } else {
-                                            StepVersions::Planned {
-                                                active_slot_count: item.active_slot_count,
-                                                delta_slots: &[],
-                                                delta_changes: &[],
-                                                rev_tree: &item.rev_tree,
-                                            }
-                                        };
-                                        let at = (step_versions, &item.ambiguous);
-                                        let records = decoder.step(
-                                            ctx,
-                                            sink,
-                                            (&head, at, read),
-                                            &mut refusals,
-                                            None,
-                                        )?;
-                                        sink.state_snapshot(want, records);
-                                    }
+                                    decoder.run_planned_serial_wants(
+                                        ctx,
+                                        sink,
+                                        &head,
+                                        &item,
+                                        want_start,
+                                        &mut refusals,
+                                    )?;
                                     wave_refusals_stopped = refusals.stopped.is_some();
                                 }
                                 if let Some(cp) = last_committed_cp.take() {
@@ -1965,29 +1923,7 @@ impl StateReader {
                         .borrow_mut()
                         .rewind_asm(&cp, std::mem::take(&mut pending_unapplied));
                 }
-                decoder.push_delta_slots(&item.delta_slots);
-                for (want_idx, (want, role)) in item.wants.iter().zip(&item.roles).enumerate() {
-                    let read = WantRead { want, role: *role };
-                    let step_versions = if want_idx == 0 {
-                        StepVersions::Planned {
-                            active_slot_count: item.active_slot_count,
-                            delta_slots: &item.delta_slots,
-                            delta_changes: &item.delta_changes,
-                            rev_tree: &item.rev_tree,
-                        }
-                    } else {
-                        StepVersions::Planned {
-                            active_slot_count: item.active_slot_count,
-                            delta_slots: &[],
-                            delta_changes: &[],
-                            rev_tree: &item.rev_tree,
-                        }
-                    };
-                    let at = (step_versions, &item.ambiguous);
-                    let records =
-                        decoder.step(ctx, sink, (&head, at, read), &mut refusals, None)?;
-                    sink.state_snapshot(want, records);
-                }
+                decoder.run_planned_serial_wants(ctx, sink, &head, &item, 0, &mut refusals)?;
                 wave_refusals_stopped = refusals.stopped.is_some();
             }
             if !pending_unapplied.is_empty() {
@@ -2009,6 +1945,19 @@ impl StateReader {
 }
 
 const WORK_BOUND: &str = "the state work bound is reached";
+
+struct PlannedPhysicalState {
+    state_id: i64,
+    active_slot_count: usize,
+    delta_slots: Vec<i64>,
+    delta_changes: std::sync::Arc<[cadmpeg_asm::brep::incremental::AsmSlotChange]>,
+    step_pairs: Vec<(i64, Option<i64>)>,
+    rev_tree: row_snapshot::SlotRevisionTree,
+    ambiguous: Ambiguous,
+    save_revs: bool,
+    wants: Vec<Want>,
+    roles: Vec<RequestRole>,
+}
 
 struct ParallelInput<'a, 'b> {
     states: &'b [DeltaStateView<'a>],
@@ -2158,6 +2107,64 @@ impl StateDecoder<'_> {
         if let Some(pending) = self.pending_delta_slots.borrow_mut().as_mut() {
             pending.extend_from_slice(slots);
         }
+    }
+
+    fn run_serial_want(
+        &self,
+        ctx: &DecodeContext<'_>,
+        sink: &mut dyn Sink,
+        request: (&HeadState<'_>, (StepVersions<'_>, &Ambiguous), WantRead<'_>),
+        refusals: &mut Refusals,
+        delta: Option<(Slots, row_snapshot::SlotRevisionTree, &SlotVersions, i64)>,
+    ) -> Result<(), CodecError> {
+        let want = request.2.want;
+        let records = self.step(ctx, sink, request, refusals, None)?;
+        if let Some((changed, tree, versions, active_count)) = delta {
+            sink.state_snapshot_with_delta(want, records, &changed, tree, versions, active_count);
+        } else {
+            sink.state_snapshot(want, records);
+        }
+        Ok(())
+    }
+
+    fn run_planned_serial_wants(
+        &self,
+        ctx: &DecodeContext<'_>,
+        sink: &mut dyn Sink,
+        head: &HeadState<'_>,
+        item: &PlannedPhysicalState,
+        want_start: usize,
+        refusals: &mut Refusals,
+    ) -> Result<(), CodecError> {
+        self.push_delta_slots(&item.delta_slots);
+        for (wi, (want, role)) in item
+            .wants
+            .iter()
+            .zip(&item.roles)
+            .enumerate()
+            .skip(want_start)
+        {
+            let read = WantRead { want, role: *role };
+            let (delta_slots, delta_changes) = if wi == 0 {
+                (item.delta_slots.as_slice(), item.delta_changes.as_slice())
+            } else {
+                (&[][..], &[][..])
+            };
+            let step_versions = StepVersions::Planned {
+                active_slot_count: item.active_slot_count,
+                delta_slots,
+                delta_changes,
+                rev_tree: &item.rev_tree,
+            };
+            self.run_serial_want(
+                ctx,
+                sink,
+                (head, (step_versions, &item.ambiguous), read),
+                refusals,
+                None,
+            )?;
+        }
+        Ok(())
     }
 
     fn classify_head<'a>(

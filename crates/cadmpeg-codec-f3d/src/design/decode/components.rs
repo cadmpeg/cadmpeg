@@ -1826,6 +1826,7 @@ pub(crate) struct StreamComponents {
     pub(crate) occurrence_numbers: std::collections::BTreeMap<u32, u64>,
     pub(crate) revised_definitions: Vec<u64>,
     pub(crate) unbound_root_instances: Vec<u64>,
+    pub(crate) ambiguous_root_components: Vec<u64>,
     pub(crate) unadmitted_paths: usize,
     pub(crate) stored_paths: usize,
     pub(crate) properties:
@@ -1855,7 +1856,11 @@ impl StreamComponents {
             .chain(self.roots.values().map(|root| root.root_entity))
             .filter(|start| *start <= entity)
             .max()?;
-        self.roots.values().find(|root| root.root_entity == start)
+        let mut matches = self.roots.values().filter(|root| root.root_entity == start);
+        match (matches.next(), matches.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
     }
 
     fn bind_roots(&mut self, bytes: &[u8], frames: impl IntoIterator<Item = (usize, usize)>) {
@@ -1875,11 +1880,13 @@ impl StreamComponents {
                     .push(record.map_or(0, u64::from));
             }
         }
-        self.root_component = if roots.len() == 1 {
-            roots.into_iter().next()
+        if roots.len() > 1 {
+            self.ambiguous_root_components = roots.into_iter().collect();
+            self.root_component = None;
         } else {
-            None
-        };
+            self.ambiguous_root_components.clear();
+            self.root_component = roots.into_iter().next();
+        }
         self.root_instances = instances
             .into_iter()
             .filter(|(_, component)| Some(*component) == self.root_component)
@@ -2003,6 +2010,35 @@ pub(crate) fn unbound_roots_loss(
         |components| &components.unbound_root_instances,
         crate::loss::F3dLossCode::RootInstanceDefinitionUnbound,
         "named root-instance record(s) have empty paths without a decoded component-definition reference; these records do not bind a root definition.",
+    )
+}
+
+pub(crate) fn ambiguous_roots_loss(
+    components: &std::collections::BTreeMap<String, StreamComponents>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    stream_records_loss(
+        components,
+        |components| &components.ambiguous_root_components,
+        crate::loss::F3dLossCode::RootComponentAmbiguous,
+        "root-instance records name more than one root component definition; no root component is bound.",
+    )
+}
+
+pub(crate) fn ambiguous_cluster_roots_loss(
+    components: &std::collections::BTreeMap<String, StreamComponents>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let mut records = NamedRecords::default();
+    for (scope, stream) in components {
+        let mut seen = std::collections::BTreeSet::new();
+        for root in stream.roots.values() {
+            if !seen.insert(root.root_entity) {
+                records.push(&record_name(scope, root.root_entity));
+            }
+        }
+    }
+    crate::loss::F3dLossCode::ComponentClusterOwnerAmbiguous.note_records_if_any(
+        &records,
+        "component cluster root entity ID(s) are claimed by more than one definition; cluster_owner returns none.",
     )
 }
 
@@ -3217,5 +3253,47 @@ mod tests {
         );
         assert!(unique.is_empty());
         assert!(super::superseded_occurrences_loss(&super::NamedRecords::default()).is_none());
+    }
+
+    #[test]
+    fn bind_roots_and_cluster_owner_report_ambiguity() {
+        let mut stream = super::StreamComponents::default();
+        stream.roots.insert(
+            1,
+            super::ComponentDefinition {
+                root_entity: 50,
+                context_uuid: "11111111-1111-4111-8111-111111111111"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: Some("A".to_owned()),
+            },
+        );
+        stream.roots.insert(
+            2,
+            super::ComponentDefinition {
+                root_entity: 50,
+                context_uuid: "22222222-2222-4222-8222-222222222222"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: Some("B".to_owned()),
+            },
+        );
+        assert!(stream.cluster_owner(60).is_none());
+        stream.ambiguous_root_components = vec![1, 2];
+        let streams = std::collections::BTreeMap::from([("s".to_owned(), stream)]);
+        assert_eq!(
+            super::ambiguous_cluster_roots_loss(&streams)
+                .expect("cluster ambiguity loss")
+                .code,
+            crate::loss::F3dLossCode::ComponentClusterOwnerAmbiguous.kind()
+        );
+        assert_eq!(
+            super::ambiguous_roots_loss(&streams)
+                .expect("root ambiguity loss")
+                .code,
+            crate::loss::F3dLossCode::RootComponentAmbiguous.kind()
+        );
     }
 }

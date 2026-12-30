@@ -261,26 +261,32 @@ macro_rules! arena_counts {
     };
 }
 
+/// Charges `total` entities against `ctx` using the shared ASM admission label.
+pub fn charge_entity_count(ctx: &DecodeContext<'_>, total: u64) -> Result<(), CodecError> {
+    ctx.charge_entities(total, "admit ASM entities")
+}
+
 fn charge_counts(
     ctx: &DecodeContext<'_>,
     arenas: [usize; 12],
+    subds: usize,
     surfaces: usize,
     curves: usize,
     attributes: usize,
 ) -> Result<(), CodecError> {
     let total = arenas
         .into_iter()
-        .chain([surfaces, curves, attributes])
+        .chain([subds, surfaces, curves, attributes])
         .try_fold(0_u64, |total, count| {
             total
                 .checked_add(u64_from_index(count))
                 .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
         })?;
-    ctx.charge_entities(total, "admit ASM entities")
+    charge_entity_count(ctx, total)
 }
 
-/// Charges the 12 topology/carrier arenas, 2 procedural lists, and `attributes`
-/// of `topology` against `ctx`.
+/// Charges the topology/carrier arenas, subdivision cages, procedural lists,
+/// and `attributes` of `topology` against `ctx`.
 pub fn charge_topology(
     ctx: &DecodeContext<'_>,
     topology: &Topology,
@@ -289,6 +295,7 @@ pub fn charge_topology(
     charge_counts(
         ctx,
         arena_counts!(topology),
+        topology.subds.len(),
         topology.procedural_surfaces.len(),
         topology.procedural_curves.len(),
         attributes,
@@ -374,7 +381,12 @@ fn transfer_prepared(
         ),
     };
     super::subsets::localize_subsets(dst_curves, dst_edges, dst_coedges, &curves)?;
-    charge_counts(ctx, arenas, surfaces.len(), curves.len(), attributes)?;
+    let subds = if from.is_none() {
+        geometry.subds.len()
+    } else {
+        0
+    };
+    charge_counts(ctx, arenas, subds, surfaces.len(), curves.len(), attributes)?;
     if let Some(brep) = from {
         move_arena(&mut geometry.bodies, &mut brep.bodies);
         move_arena(&mut geometry.regions, &mut brep.regions);

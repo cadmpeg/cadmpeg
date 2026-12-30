@@ -2550,6 +2550,14 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(crate::design::decode::components::unbound_roots_loss(
                 &local_components,
             ));
+        self.report
+            .losses
+            .extend(crate::design::decode::components::ambiguous_roots_loss(
+                &local_components,
+            ));
+        self.report.losses.extend(
+            crate::design::decode::components::ambiguous_cluster_roots_loss(&local_components),
+        );
         crate::design::components::paths::mark_superseded(
             &mut prereqs.design_component_occurrences,
             &prereqs.design_component_paths,

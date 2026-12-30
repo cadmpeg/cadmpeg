@@ -28,16 +28,52 @@ pub(crate) fn decode_canvas_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
 ) -> Result<Vec<DesignCanvasImage>, CodecError> {
-    super::image::decode_scoped_images(
+    let mut ignored = Vec::new();
+    decode_canvas_images_with_losses(scan, scopes, &mut ignored)
+}
+
+pub(crate) fn decode_canvas_images_with_losses(
+    scan: &ContainerScan,
+    scopes: &[DesignParameterScope],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<DesignCanvasImage>, CodecError> {
+    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    let images = super::image::decode_scoped_images(
         scan,
         scopes,
         &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas,
         |bytes, stream, scope| {
             let offsets = scan.design_record_offsets(stream)?;
-            Ok(parse_canvas_image(bytes, &offsets, stream, scope))
+            Ok(admit_canvas_image(
+                parse_canvas_image_checked(bytes, &offsets, stream, scope),
+                &scope.id,
+                &mut ambiguous,
+            ))
         },
         |image| image.id.as_str(),
-    )
+    )?;
+    losses.extend(
+        crate::loss::F3dLossCode::CanvasLayoutAmbiguous.note_records_if_any(
+            &ambiguous,
+            "canvas scope(s) match more than one geometry layout; the image binding is omitted.",
+        ),
+    );
+    Ok(images)
+}
+
+fn admit_canvas_image(
+    parsed: CanvasImageParse,
+    scope_id: &str,
+    ambiguous: &mut crate::loss::named_records::NamedRecords,
+) -> Option<DesignCanvasImage> {
+    match parsed {
+        CanvasImageParse::One(image) => Some(image),
+        CanvasImageParse::Absent => None,
+        CanvasImageParse::Ambiguous => {
+            ambiguous.push(scope_id);
+            None
+        }
+    }
 }
 
 pub(crate) fn project_canvas_images(
@@ -70,20 +106,38 @@ pub(crate) fn project_canvas_images(
     Ok(assets)
 }
 
+enum CanvasImageParse {
+    Absent,
+    One(DesignCanvasImage),
+    Ambiguous,
+}
+
+fn parse_canvas_image_checked(
+    bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
+    stream: &str,
+    scope: &DesignParameterScope,
+) -> CanvasImageParse {
+    let mut matches = DesignCanvasGeometryLayout::ALL
+        .into_iter()
+        .filter_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout));
+    match (matches.next(), matches.next()) {
+        (Some(image), None) => CanvasImageParse::One(image),
+        (None, _) => CanvasImageParse::Absent,
+        (Some(_), Some(_)) => CanvasImageParse::Ambiguous,
+    }
+}
+
+#[cfg(test)]
 fn parse_canvas_image(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
     stream: &str,
     scope: &DesignParameterScope,
 ) -> Option<DesignCanvasImage> {
-    let mut matches = DesignCanvasGeometryLayout::ALL
-        .into_iter()
-        .filter_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout));
-    let image = matches.next();
-    if matches.next().is_none() {
-        image
-    } else {
-        None
+    match parse_canvas_image_checked(bytes, offsets, stream, scope) {
+        CanvasImageParse::One(image) => Some(image),
+        CanvasImageParse::Absent | CanvasImageParse::Ambiguous => None,
     }
 }
 
@@ -557,5 +611,30 @@ pub(crate) mod tests {
                 .is_none());
             }
         }
+    }
+
+    #[test]
+    fn ambiguous_canvas_layout_is_recorded_and_absent_is_not() {
+        let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+        assert!(super::admit_canvas_image(
+            super::CanvasImageParse::Absent,
+            "f3d:Design/BulkStream.dat:scope#1",
+            &mut ambiguous,
+        )
+        .is_none());
+        assert!(ambiguous.is_empty());
+        assert!(super::admit_canvas_image(
+            super::CanvasImageParse::Ambiguous,
+            "f3d:Design/BulkStream.dat:scope#2",
+            &mut ambiguous,
+        )
+        .is_none());
+        let loss = crate::loss::F3dLossCode::CanvasLayoutAmbiguous
+            .note_records_if_any(&ambiguous, "ambiguous canvas")
+            .expect("ambiguous canvas records a loss");
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::CanvasLayoutAmbiguous.kind()
+        );
     }
 }
