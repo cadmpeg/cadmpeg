@@ -17,8 +17,8 @@ pub(crate) mod walls;
 use super::legacy_class_397;
 use super::legacy_class_415;
 use super::prologue_fields::{
-    all_members, flag_byte_at, member_slots_end, nullable_slots, reference_slots_end, u32_pair_at,
-    unit_normal_at, CurrentParts, Fields,
+    all_members, flag_byte_at, member_slots_end, nullable_member, nullable_slots,
+    reference_slots_end, u32_pair_at, unit_normal_at, CurrentParts, Fields,
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -1176,25 +1176,8 @@ fn measurement_word_offset(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<usize> {
-    let mut at = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
-    match bytes.get(at)? {
-        0 => at = at.checked_add(1)?,
-        1 => {
-            let (record_index, width) = if typed {
-                (
-                    cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, at)?,
-                    cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
-                )
-            } else {
-                (marked_record_reference(bytes, at)?, 11)
-            };
-            if !reference_members.contains(&record_index) {
-                return None;
-            }
-            at = at.checked_add(width)?;
-        }
-        _ => return None,
-    }
+    let second_fields_end = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
+    let (_, at) = nullable_member(bytes, second_fields_end, typed, reference_members)?;
     if bytes.get(at) != Some(&0) {
         return None;
     }

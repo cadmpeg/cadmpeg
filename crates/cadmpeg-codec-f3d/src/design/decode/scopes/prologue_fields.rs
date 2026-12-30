@@ -51,22 +51,42 @@ pub(super) fn nullable_slots(
     at: usize,
     typed: bool,
 ) -> Option<([Option<u32>; 7], usize)> {
+    let mut cursor = at;
+    let mut slots = [None; 7];
+    for slot in &mut slots {
+        (*slot, cursor) = nullable_reference(bytes, cursor, typed)?;
+    }
+    Some((slots, cursor))
+}
+
+/// The target of the reference that may stand at `at`, and the position after
+/// it: the byte 0, or a local reference in the spelling `typed` names.
+pub(super) fn nullable_reference(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+) -> Option<(Option<u32>, usize)> {
+    if !flag_byte_at(bytes, at)? {
+        return Some((None, at.checked_add(1)?));
+    }
     let width = if typed {
         TYPED_LOCAL_REFERENCE_LEN
     } else {
         MARKED_REFERENCE_LEN
     };
-    let mut cursor = at;
-    let mut slots = [None; 7];
-    for slot in &mut slots {
-        if flag_byte_at(bytes, cursor)? {
-            *slot = Some(local_reference_target(bytes, cursor, typed)?);
-            cursor = cursor.checked_add(width)?;
-        } else {
-            cursor = cursor.checked_add(1)?;
-        }
-    }
-    Some((slots, cursor))
+    let target = local_reference_target(bytes, at, typed)?;
+    Some((Some(target), at.checked_add(width)?))
+}
+
+/// [`nullable_reference`] whose target, where it names one, is in `members`.
+pub(super) fn nullable_member(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+    members: &[u32],
+) -> Option<(Option<u32>, usize)> {
+    nullable_reference(bytes, at, typed)
+        .filter(|(target, _)| target.is_none_or(|target| members.contains(&target)))
 }
 
 pub(super) fn reference_slots_end(
