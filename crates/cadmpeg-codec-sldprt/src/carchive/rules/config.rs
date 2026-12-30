@@ -1272,11 +1272,13 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
             return Ok(());
         }
     }
-    r.cstring()?;
-    if r.eq(r.p, &STRING_MARKER) {
+    // A variable's value string stands before its name.
+    if crate::framed_string::text_range(r.b, r.p)
+        .is_some_and(|value| r.eq(value.end, &STRING_MARKER))
+    {
         r.cstring()?;
     }
-    r.skip(crate::layout::equation_token_words::LEN);
+    wordtoken(r)?;
     Ok(())
 }
 

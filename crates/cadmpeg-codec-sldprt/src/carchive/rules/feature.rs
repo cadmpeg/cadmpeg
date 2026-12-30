@@ -2099,6 +2099,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 }
                 found
             } {
+                reader.layout_assumptions.push(format!(
+                    "{class}: assume the block tail is the first one found by a byte scan"
+                ));
                 reader.p = at
                     .checked_sub(fixed(class))
                     .ok_or_else(|| bad("block tail offset"))?;
@@ -7477,6 +7480,10 @@ const SHELL_LIST_MAX: usize = 400;
 
 const SHELL_LIST_NONZERO_MAX: usize = 8;
 
+/// The reading of the bytes that `shell` frames but does not read (EV-53).
+const SHELL_SELECTION_ASSUMED: &str =
+    "moShell_c: assume the selection data around the thickness states no further thickness (EV-53)";
+
 /// `moShell_c`: the feature, the 58 bytes and the mark record of a fillet (its `suObList` of faces included),
 /// then a block whose fields are open (EV-53) and the thickness, a `moLengthParameter_c` shown as a feature
 /// dimension. The block is framed by the thickness, the next named object.
@@ -7520,6 +7527,8 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     r.jump(list)?;
     r.ptr(Some(SUOBLIST))?;
     r.expect_bytes(&[0, 0], "shell list zero")?;
+    r.layout_assumptions
+        .push(SHELL_SELECTION_ASSUMED.to_owned());
     Ok(n)
 }
 
