@@ -2,7 +2,6 @@
 //! Hole forms, center selections, and extent projection.
 
 use crate::design::{ParameterValue, ReadParameter};
-use crate::feature::hole;
 use crate::feature::operation::{operands::Hole, Operation};
 use crate::feature::tests::{
     neutral_parameter, raw_parameter, reference, reference_list, segment, test_feature,

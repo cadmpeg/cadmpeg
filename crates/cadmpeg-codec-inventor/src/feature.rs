@@ -4,9 +4,10 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::pmdc::class_offsets::{
     AUXILIARY_ENUM_TYPE, BOUNDARY_PATCH_TYPE, CHAMFER_TYPE, EDGE_ITEM_TYPE, END_OF_FEATURES_TYPE,
-    EXTENT_TYPE, FACE_ITEM_TYPE, FEATURE_DIMENSIONS_TYPE, FILLET_EDGE_SELECTION_TYPE,
-    FILLET_EDGE_SETS_TYPE, FILLET_TYPE, HOLE_TYPE, KERNEL_ENTITY_LINK_TYPE, PART_OPERATION_TYPE,
-    PLACEMENT_TYPE, PROFILE_SELECTION_TYPE, RDX_VARIABLE_TYPE, WORK_AXIS_TYPE,
+    EXTENT_TYPE, FACE_ITEM_TYPE, FEATURE_DIMENSIONS_TYPE, FEATURE_LABEL_TYPE,
+    FILLET_EDGE_SELECTION_TYPE, FILLET_EDGE_SETS_TYPE, FILLET_EDGE_SET_TYPE, FILLET_TYPE,
+    HOLE_TYPE, KERNEL_ENTITY_LINK_TYPE, PART_OPERATION_TYPE, PLACEMENT_TYPE,
+    PROFILE_SELECTION_TYPE, RDX_VARIABLE_TYPE, WORK_AXIS_TYPE,
 };
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -26,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use crate::label::{linked_header, parse_label, ClassId, PmDcFeatureLabel, PmDcLinkedHeader};
 use crate::layout::pm_dc_work_point_fields as work_point;
 use crate::loss::InventorLossCode;
-use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
 use crate::pmdc::{
     content_header, frame_marker, inventor_id, reference_list, state_content_header,
     type_id_string, u32_list, PmDcContentHeader, PmDcReferenceList, PmDcU32List,

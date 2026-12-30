@@ -22,7 +22,7 @@ use super::{
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
 use crate::pmdc::class_offsets::{
-    AUXILIARY_ENUM_TYPE, BOUNDARY_PATCH_TYPE, DIMENSION_TYPE, EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE,
+    AUXILIARY_ENUM_TYPE, BOUNDARY_PATCH_TYPE, EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE,
     PART_OPERATION_TYPE, SPLIT_BOOLEAN_TYPE, WORK_AXIS_TYPE,
 };
 use crate::pmdc::{type_id_string, PmDcListMetadata, PmDcReference};
