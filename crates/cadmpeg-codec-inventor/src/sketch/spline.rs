@@ -294,7 +294,7 @@ pub(super) fn verify_endpoint_points(
         return Err(CurveRefusal::EndpointJoin);
     }
     for (reference, pole) in ends.into_iter().zip(poles) {
-        let (endpoint, position) = super::sketch_point(
+        let (endpoint, position) = super::point_record(
             entity.identity.segment_token.as_str(),
             reference.index(),
             entities,

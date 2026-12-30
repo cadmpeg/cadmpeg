@@ -537,12 +537,12 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             )
         })
         .collect::<HashMap<_, _>>();
-    let issue_keys = |issues: &[RecordIssue]| {
+    fn issue_keys(issues: &[RecordIssue]) -> HashSet<(&str, u32)> {
         issues
             .iter()
             .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
-            .collect::<HashSet<_>>()
-    };
+            .collect()
+    }
     let feature_issues = issue_keys(&data.feature_record_issues);
     let sketch_issues = issue_keys(&data.sketch_record_issues);
     let design_issues = issue_keys(&data.design_record_issues);

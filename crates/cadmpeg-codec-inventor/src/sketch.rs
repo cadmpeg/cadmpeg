@@ -3948,7 +3948,7 @@ fn line_carrier_matches(
         .is_some_and(|error| error.get() <= EPS_SKETCH_LINE_CARRIER_MATCHES_E10)
 }
 
-pub(crate) fn sketch_point<'a>(
+pub(crate) fn point_record<'a>(
     token: &str,
     reference: u32,
     entities: &HashMap<(&str, u32), Option<&'a PmDcSketchEntity>>,
@@ -3965,7 +3965,7 @@ pub(super) fn resolve_point(
     reference: u32,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[FiniteReal; 2]> {
-    sketch_point(token, reference, entities).map(|(_, position)| position)
+    point_record(token, reference, entities).map(|(_, position)| position)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
