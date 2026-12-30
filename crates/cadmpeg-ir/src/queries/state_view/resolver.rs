@@ -10,8 +10,8 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::super::EditError;
-use super::chains::StateChains;
-use super::{ResolvedState, StateResolutionError};
+use super::chains::{may_stand, StateChains};
+use super::{ResolvedState, StateResolutionError, UsableState};
 use crate::brep::Topology;
 use crate::design::evaluation::{Evaluation, EvaluationStatus, StateDelta};
 use crate::design::ids::{ConfigurationId, EvaluationId};
@@ -911,44 +911,70 @@ impl<'a> EvaluationResolver<'a> {
         positions: impl IntoIterator<Item = &'p Position>,
         limits: &ResourceLimits,
     ) -> Result<Option<(&'a Evaluation, ResolvedState)>, ResourceLimit> {
-        let refused = |error: StateResolutionError| error.resource_limit().map_or(Ok(()), Err);
+        Ok(
+            match self.usable_state_or_error(scope, configuration, positions, limits)? {
+                UsableState::Found(evaluation, state) => Some((evaluation, *state)),
+                UsableState::Failed(..) | UsableState::Absent => None,
+            },
+        )
+    }
+
+    /// Like [`Self::usable_state_at`], also returning the first non-limit
+    /// resolution error.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::usable_state_at`].
+    pub(super) fn usable_state_or_error<'p>(
+        &mut self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<UsableState<'a>, ResourceLimit> {
         let design = &self.ir.design;
-        let holds = |evaluation: &Evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == configuration
-                && evaluation.status == EvaluationStatus::Current
+        let mut first_error = None;
+        let mut failed = |evaluation: &'a Evaluation, error: StateResolutionError| {
+            if let Some(limit) = error.resource_limit() {
+                return Err(limit);
+            }
+            first_error.get_or_insert((evaluation, error));
+            Ok(())
         };
         for position in positions {
             let Some(index) = design.evaluations.iter().position(|evaluation| {
                 matches!(&evaluation.of, Evaluated::State(at) if at == position)
-                    && holds(evaluation)
+                    && evaluation.scope == *scope
+                    && evaluation.configuration.as_ref() == configuration
+                    && evaluation.status == EvaluationStatus::Current
             }) else {
                 continue;
             };
-            let chain = match self.chains.chain(index, limits) {
-                Ok(chain) => chain,
+            let evaluation = &design.evaluations[index];
+            let root = match self.chains.root(index, limits) {
+                Ok((_, root)) => root,
                 Err(error) => {
-                    refused(error)?;
+                    failed(evaluation, error)?;
                     continue;
                 }
             };
-            let current = chain.root.is_none_or(|(scope_idx, current_idx)| {
-                design.scopes[scope_idx].current[current_idx].status == EvaluationStatus::Current
-                    && design.scopes.iter().any(|held| {
-                        held.definition == *scope
-                            && held.active_configuration.as_ref() == configuration
-                    })
+            let standing = root.is_none_or(|(scope_idx, current_idx)| {
+                let held = &design.scopes[scope_idx];
+                may_stand(held, &held.current[current_idx], configuration)
             });
-            if !current || !chain.evaluations.iter().copied().all(holds) {
+            if !standing || !self.chains.is_current(index) {
                 continue;
             }
-            let evaluation = &design.evaluations[index];
             match self.resolve(&evaluation.id, limits) {
-                Ok(state) => return Ok(Some((evaluation, state))),
-                Err(error) => refused(error)?,
+                Ok(state) => return Ok(UsableState::Found(evaluation, Box::new(state))),
+                Err(error) => failed(evaluation, error)?,
             }
         }
-        Ok(None)
+        Ok(
+            first_error.map_or(UsableState::Absent, |(evaluation, error)| {
+                UsableState::Failed(evaluation, error)
+            }),
+        )
     }
 
     /// Resolves each evaluation for which `wanted` holds, once and after its
@@ -1194,10 +1220,7 @@ impl<'a> EvaluationResolver<'a> {
         at: &Position,
     ) -> Option<(usize, usize)> {
         let &scope_idx = self.scope_by_id.get(scope.as_str())?;
-        let current_idx = self.ir.design.scopes[scope_idx]
-            .current
-            .iter()
-            .position(|current| &current.at == at)?;
+        let current_idx = self.ir.design.scopes[scope_idx].current_place(at).ok()??;
         Some((scope_idx, current_idx))
     }
 

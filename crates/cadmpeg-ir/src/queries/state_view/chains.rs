@@ -9,7 +9,9 @@ use super::StateResolutionError;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
+use crate::design::ids::ConfigurationId;
 use crate::design::refs::{Position, RecordRef};
+use crate::design::scope::{at_most_one, DesignScope};
 use crate::design::state_chain::{Chain, ChainWalk, StateLink};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
@@ -37,6 +39,18 @@ impl<'a, C> StateChain<'a, C> {
             .iter()
             .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta))
     }
+}
+
+/// Whether the current state `current` of `scope` may stand for a result in
+/// `configuration` (§3.4): it is `Current`, and `configuration` is the active
+/// one, whose geometry it holds (§5.5).
+pub(crate) fn may_stand(
+    scope: &DesignScope,
+    current: &CurrentState,
+    configuration: Option<&ConfigurationId>,
+) -> bool {
+    current.status == EvaluationStatus::Current
+        && scope.active_configuration.as_ref() == configuration
 }
 
 /// The base chains of a set of evaluations, each walked once.
@@ -182,9 +196,9 @@ impl<'a, C: Copy> StateChains<'a, C> {
     }
 
     /// Whether the evaluation at `index` and every evaluation that its base
-    /// chain names are [`EvaluationStatus::Current`]. False where the chain
-    /// returns to itself. The status of a current state at its start is not
-    /// read.
+    /// chain names are [`EvaluationStatus::Current`] states of one scope and
+    /// configuration. False where the chain returns to itself. A current
+    /// state at its start is not read: see [`may_stand`].
     pub fn is_current(&mut self, index: usize) -> bool {
         if self.walk(index).returns {
             return false;
@@ -197,10 +211,15 @@ impl<'a, C: Copy> StateChains<'a, C> {
                 break known;
             }
             path.push(at);
-            if self.evaluations[at].status != EvaluationStatus::Current {
+            let evaluation = self.evaluations[at];
+            next = self.walk(at).base;
+            let mixed = next.is_some_and(|base| {
+                let base = self.evaluations[base];
+                base.scope != evaluation.scope || base.configuration != evaluation.configuration
+            });
+            if evaluation.status != EvaluationStatus::Current || mixed {
                 break false;
             }
-            next = self.walk(at).base;
         };
         for at in path {
             self.up_to_date[at] = Some(current);
@@ -278,11 +297,9 @@ impl<'a, C: Copy> StateChains<'a, C> {
     }
 
     fn current_at(&self, scope: &ProductDefinitionId, at: &Position) -> Option<C> {
-        self.current
-            .get(scope.as_str())?
-            .iter()
-            .find(|(position, _)| *position == at)
-            .map(|(_, state)| *state)
+        let states = self.current.get(scope.as_str())?.iter();
+        let state = at_most_one(states.filter(|(position, _)| *position == at));
+        state.ok()?.map(|(_, state)| *state)
     }
 }
 

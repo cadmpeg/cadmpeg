@@ -1873,11 +1873,9 @@ impl CadIr {
         scope: &ProductDefinitionId,
         at: &Position,
     ) -> Option<&CurrentState> {
-        self.design
-            .design_scope(scope)?
-            .current
-            .iter()
-            .find(|current| &current.at == at)
+        let scope = self.design.design_scope(scope)?;
+        let place = scope.current_place(at).ok()??;
+        Some(&scope.current[place])
     }
 
     pub(crate) fn base_state(

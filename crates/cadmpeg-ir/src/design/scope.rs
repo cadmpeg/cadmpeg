@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::configuration::{ArrangementRef, Overrides, ParameterOverride};
 use super::evaluation::CurrentState;
 use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
-use super::refs::ConfigurationRef;
+use super::refs::{ConfigurationRef, Position};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
@@ -62,7 +62,33 @@ pub struct DesignScope {
 
 arena_record!(DesignScope, DesignScope, definition);
 
+/// Two current states of a scope stand at one position.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SharedPosition;
+
+/// The one item of `items`, or `None` where there is none.
+pub(crate) fn at_most_one<T>(
+    mut items: impl Iterator<Item = T>,
+) -> Result<Option<T>, SharedPosition> {
+    let first = items.next();
+    if items.next().is_some() {
+        return Err(SharedPosition);
+    }
+    Ok(first)
+}
+
 impl DesignScope {
+    /// The place in `current` of the one state at `at`, or `None` where no
+    /// state stands there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SharedPosition`] where two stand there, which name none.
+    pub(crate) fn current_place(&self, at: &Position) -> Result<Option<usize>, SharedPosition> {
+        let states = self.current.iter().enumerate();
+        at_most_one(states.filter_map(|(place, state)| (&state.at == at).then_some(place)))
+    }
+
     /// The configuration of its prototype that `occurrence` uses under
     /// `levels`, nearest first: what the nearest of them states, else its
     /// `OccurrenceDesign.configuration` (§5.11).
