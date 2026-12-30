@@ -29,6 +29,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::frames::values_frame;
 use super::index::DesignIndex;
+use super::ops::picks;
 use super::sketch_shape::EntityShape;
 use super::{Held, Holder};
 use cadmpeg_ir::queries::design::MemberKey;
@@ -291,8 +292,7 @@ fn check_construction(
         );
         match &input.reference {
             Some(InputReference::Picks(selection)) => {
-                if let Picks::Named(picks) = &selection.picks {
-                    let picks = picks.as_slice();
+                if let Some(picks) = picks::named(selection) {
                     if !pick_count_admitted(relation, picks.len()) {
                         error(cadmpeg_ir::rule!(
                             "design.input-reference-holds-picks",
@@ -490,10 +490,10 @@ fn check_ratio_spelling(
     let Some(InputReference::Picks(selection)) = reference else {
         return;
     };
-    let Picks::Named(picks) = &selection.picks else {
+    let Some(picks) = picks::named(selection) else {
         return;
     };
-    for pick in picks.as_slice() {
+    for pick in picks {
         match stated_curve(index, pick) {
             StatedCurve::Endless => error(cadmpeg_ir::rule!("design.ratio-on-endless-line",
                 "a Ratio or ParameterRatio value picks a datum axis, a principal axis, or an infinite line, which has no ends"
@@ -845,10 +845,8 @@ fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return None;
     };
-    let Picks::Named(picks) = &selection.picks else {
-        return None;
-    };
-    match picks.as_slice() {
+    let picks = picks::named(selection)?;
+    match picks {
         [Picked {
             target: PickTarget::Principal { entity, container },
             context: None,

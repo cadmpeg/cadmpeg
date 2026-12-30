@@ -338,3 +338,116 @@ fn a_support_that_names_an_undecoded_construction_keeps_its_pcurve() {
         assert!(selected(2).is_none(), "{name}");
     }
 }
+
+#[test]
+fn a_cacheless_revision_extrusion_support_resolves_with_canonical_chart() {
+    use crate::nurbs::proc_curve::SupportSlot;
+    use crate::nurbs::support_chart::SupportChart;
+    use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
+
+    let cacheless_cyl = |profile: &str, reversed_directrix: bool| {
+        let mut out = vec![
+            Token::SubtypeOpen,
+            Token::Ident("cyl_spl_sur".into()),
+            Token::Long(22_800),
+            Token::Ident(profile.into()),
+        ];
+        if profile == "ellipse" {
+            out.extend([
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::Double(0.5),
+            ]);
+        } else {
+            out.extend([
+                if reversed_directrix {
+                    Token::True
+                } else {
+                    Token::False
+                },
+                Token::SubtypeOpen,
+                Token::Ident("exact_int_cur".into()),
+                Token::Ident("nubs".into()),
+                Token::Long(1),
+                Token::Enum(0),
+                Token::Long(2),
+                Token::Double(0.0),
+                Token::Long(1),
+                Token::Double(1.0),
+                Token::Long(1),
+                Token::Double(0.0),
+                Token::Double(0.0),
+                Token::Double(0.0),
+                Token::Double(1.0),
+                Token::Double(0.0),
+                Token::Double(0.0),
+                Token::Double(0.0),
+                Token::SubtypeClose,
+            ]);
+        }
+        out.extend([
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(1.0),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Position([0.5, 0.0, 0.0]),
+            Token::Enum(2),
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(1.0),
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(2.0),
+        ]);
+        out.extend(std::iter::repeat_n(Token::Enum(0), 4));
+        out.extend(std::iter::repeat_n(Token::Long(0), 6));
+        out.push(Token::False);
+        out.push(Token::SubtypeClose);
+        out
+    };
+
+    for reversed_directrix in [false, true] {
+        let table = SubtypeTable::from_definitions(vec![(
+            cacheless_cyl("intcurve", reversed_directrix).into(),
+            0,
+        )]);
+        let slot_tokens = tokens("spline F { ref L0 } F F F F");
+        let mut cur = Cur::at(&slot_tokens, 0);
+        let support = with_service_context(&[], |ctx| {
+            optional_embedded_surface_with_bounds(ctx, &mut cur, &table)
+                .expect("support parsed")
+                .expect("within limits")
+        })
+        .expect("context");
+        assert_eq!(support.chart, Some(SupportChart::Canonical));
+        let SupportSlot::Extrusion(ext) = support.surface else {
+            panic!("expected SupportSlot::Extrusion");
+        };
+        assert_eq!(ext.revision_form.flags, vec![reversed_directrix]);
+        assert!(matches!(
+            ext.revision_form.cache,
+            RevisionCacheForm::Parameterization(_)
+        ));
+    }
+
+    // An ellipse-profile revision-gated extrusion has a reparameterized cache
+    // chart and stays DeclaredOnly when paired with a pcurve.
+    let table = SubtypeTable::from_definitions(vec![(cacheless_cyl("ellipse", false).into(), 0)]);
+    let slot_tokens = tokens("spline F { ref L0 } F F F F");
+    let mut cur = Cur::at(&slot_tokens, 0);
+    let support = with_service_context(&[], |ctx| {
+        optional_embedded_surface_with_bounds(ctx, &mut cur, &table)
+            .expect("support parsed")
+            .expect("within limits")
+    })
+    .expect("context");
+    assert_eq!(support.chart, None);
+    assert!(matches!(
+        support.into_curve_support(true),
+        SupportSlot::DeclaredOnly
+    ));
+}

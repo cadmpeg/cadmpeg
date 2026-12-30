@@ -23,11 +23,12 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::super::physx::joint_placeholder;
-use super::super::text::{real, unsigned_zero, Names};
+use super::super::text::{real, Names};
 use super::super::Writer;
 use super::{finite_float, joint_type};
 use crate::joint::Beside;
 use crate::schema::physics::STILL;
+use cadmpeg_ir::math::normalize_zero;
 
 pub(super) const GEAR: &str = "PhysxPhysicsGearJoint";
 pub(super) const RACK: &str = "PhysxPhysicsRackAndPinionJoint";
@@ -456,7 +457,7 @@ impl Writer<'_, '_> {
                 .line(&format!("rel mjc:path = [<{follower}>, <{leader}>]"));
             self.out.line(&format!(
                 "uniform double[] mjc:path:coef = [1, {}]",
-                real(unsigned_zero(-tendon.rate))
+                real(normalize_zero(-tendon.rate))
             ));
             self.out.line("uniform token mjc:limited = \"true\"");
             for (bound, value) in [

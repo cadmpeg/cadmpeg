@@ -155,14 +155,6 @@ pub(in crate::validate) fn check_resulting_position(
     !resultless
 }
 
-fn after_ordered_container(index: &DesignRecords<'_>, position: PositionKey<'_>) -> bool {
-    matches!(
-        position,
-        PositionKey::After(MemberKey::Container(id))
-            if matches!(index.containers.get(id), Some(Container::Ordered { .. }))
-    )
-}
-
 fn current_positions<'a>(index: &DesignRecords<'a>, scope: &str) -> BTreeSet<PositionKey<'a>> {
     index
         .scopes
@@ -241,8 +233,13 @@ pub(super) fn check_evaluations(
         let feature = match of {
             OfKey::State(position) => {
                 check_position(index, position, id, findings);
-                if after_ordered_container(index, position) && !index.at_unstated_rollback(position)
-                {
+                if matches!(
+                    index.container_after(position),
+                    Some(Container::Ordered {
+                        rollback: Some(_),
+                        ..
+                    })
+                ) {
                     super::error(
                         findings,
                         id,

@@ -1341,7 +1341,13 @@ pub(crate) struct WalkedRadius {
 
 /// The size of a variable fillet on one of its edges.
 const EDGE_DIMENSION: &str = "moEdgeDim_c";
-const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
+const LIST_OWNERS: &[&str] = &[
+    "Chamfer_c",
+    "Fillet_c",
+    "VarFillet_c",
+    "moShell_c",
+    "moDome_c",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -1486,6 +1492,8 @@ pub(crate) struct Reader<'b> {
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<HelixWords>,
     pub(crate) point_references: Vec<WalkedPoint>,
+    /// The number of the feature of each dome read whose closing option bytes are zero.
+    pub(crate) plain_domes: Vec<u32>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// The fill patterns, in stream order.
     pub(crate) fills: Vec<WalkedFill>,
@@ -1742,6 +1750,7 @@ snapshot_fields! {
         reused_profiles,
         profile_names,
         member_parts,
+        plain_domes,
         slots,
         selections,
         contour_holders,
@@ -1890,6 +1899,7 @@ impl<'b> Reader<'b> {
             plane_references: Vec::new(),
             helices: Vec::new(),
             point_references: Vec::new(),
+            plain_domes: Vec::new(),
             mirrors: Vec::new(),
             fills: Vec::new(),
             combine_words: Vec::new(),
@@ -3066,7 +3076,7 @@ impl<'b> Reader<'b> {
         owners.find(|class| *class != "moPMarkRecord_c")
     }
 
-    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its
+    /// Whether the object list being read belongs to a fillet, a chamfer, a shell or a dome. Its
     /// members are then kept.
     pub(crate) fn starts_fillet_list(&mut self) -> bool {
         let fillet = self
@@ -3783,11 +3793,22 @@ impl<'b> Reader<'b> {
 
     /// The lists of the hops read in `span` that name a face and have a list, in stream order.
     pub(crate) fn faces_in(&self, span: std::ops::Range<usize>) -> Vec<Vec<u32>> {
+        self.face_hops(span)
+            .filter_map(WalkedFaceHop::list)
+            .collect()
+    }
+
+    /// The hops read in `span` that name a face and have no list, in stream order.
+    pub(crate) fn unlisted_faces_in(&self, span: std::ops::Range<usize>) -> Vec<WalkedFaceHop> {
+        let hops = self.face_hops(span).filter(|hop| hop.list().is_none());
+        hops.cloned().collect()
+    }
+
+    fn face_hops(&self, span: std::ops::Range<usize>) -> impl Iterator<Item = &WalkedFaceHop> {
         let [first, last] =
             [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
         let hops = self.hop_reads.get(first..last).unwrap_or_default().iter();
-        let faces = hops.filter(|(_, hop)| !hop.names_edge());
-        faces.filter_map(|(_, hop)| hop.list()).collect()
+        hops.map(|(_, hop)| &**hop).filter(|hop| !hop.names_edge())
     }
 
     pub(crate) fn note_edge_ref(&mut self, marker: usize, entries: u32, from: usize) {

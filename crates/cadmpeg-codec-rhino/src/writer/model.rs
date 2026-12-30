@@ -971,6 +971,7 @@ impl<'a> WritableModel<'a> {
                         });
                         Some(admit_pcurve(
                             edge_domain,
+                            use_,
                             pcurve,
                             against_coedge != face_reversed,
                         )?)
@@ -1039,6 +1040,7 @@ impl<'a> WritableModel<'a> {
                     } else {
                         (edges[edge].start, edges[edge].end)
                     };
+                    let ends = [from, to].map(|vertex| vertices[vertex].trim_end(face_tolerance));
                     let finding = trims.check(coedge, || {
                         validate_trim(
                             ctx,
@@ -1046,26 +1048,93 @@ impl<'a> WritableModel<'a> {
                             face_tolerance,
                             &edges[edge],
                             &edge_samples[edge],
-                            [from, to].map(|vertex| vertices[vertex].trim_end(face_tolerance)),
+                            ends,
                             &pcurve,
                         )
                     })?;
                     if let Some(finding) = finding {
-                        trim_misses.extend(trims.miss(face.source, coedge, &finding));
-                        findings.push(record_invalid(EntityKind::Pcurve, finding));
-                    }
-                    let uv_samples = if need_uv {
-                        sample_pcurve_uv(ctx, &pcurve)?
+                        let target = super::trims::RecomputeTarget {
+                            ctx,
+                            face_tolerance,
+                            edge: &edges[edge],
+                            edge_samples: &edge_samples[edge],
+                            ends,
+                            reversed,
+                            pcurve_id: &pcurve.source.id,
+                            need_uv,
+                        };
+                        let recomputed = match surfaces[face.surface] {
+                            WritableFaceSurface::Plane {
+                                origin,
+                                normal,
+                                u_axis,
+                            } => {
+                                let allowance = cadmpeg_ir::units::binding_allowance(
+                                    ir.tolerances.linear,
+                                    &[
+                                        face.source
+                                            .tolerance
+                                            .map(cadmpeg_ir::scalar::PositiveLength::get),
+                                        edges[edge]
+                                            .source
+                                            .tolerance
+                                            .map(cadmpeg_ir::scalar::PositiveLength::get),
+                                    ],
+                                );
+                                super::trims::recompute_plane_trim(
+                                    &target,
+                                    &vertices,
+                                    super::trims::PlaneFrame {
+                                        origin,
+                                        normal,
+                                        u_axis,
+                                        allowance,
+                                    },
+                                )?
+                            }
+                            WritableFaceSurface::Nurbs {
+                                surface,
+                                pole_count,
+                            } => super::trims::recompute_nurbs_trim(&target, surface, pole_count)?,
+                        };
+                        if let Some(recomputed) = recomputed {
+                            (recomputed.payload, recomputed.domain, recomputed.uv_samples)
+                        } else {
+                            trim_misses.extend(trims.miss(face.source, coedge, &finding));
+                            findings.push(record_invalid(EntityKind::Pcurve, finding));
+                            let uv_samples = if need_uv {
+                                sample_pcurve_uv(ctx, &pcurve)?
+                            } else {
+                                None
+                            };
+                            (pcurve.payload, pcurve.domain, uv_samples)
+                        }
                     } else {
-                        None
-                    };
-                    (pcurve.payload, pcurve.domain, uv_samples)
+                        let uv_samples = if need_uv {
+                            sample_pcurve_uv(ctx, &pcurve)?
+                        } else {
+                            None
+                        };
+                        (pcurve.payload, pcurve.domain, uv_samples)
+                    }
                 } else if let WritableFaceSurface::Plane {
                     origin,
                     normal,
                     u_axis,
                 } = surfaces[face.surface]
                 {
+                    let plane_allowance = cadmpeg_ir::units::binding_allowance(
+                        ir.tolerances.linear,
+                        &[
+                            face.source
+                                .tolerance
+                                .map(cadmpeg_ir::scalar::PositiveLength::get),
+                            edges[edge]
+                                .source
+                                .tolerance
+                                .map(cadmpeg_ir::scalar::PositiveLength::get),
+                        ],
+                    );
                     let projected = generated_projected_brep_c2_curve(
                         &vertices,
                         &edges[edge],
@@ -1073,6 +1142,7 @@ impl<'a> WritableModel<'a> {
                         origin,
                         normal,
                         u_axis,
+                        plane_allowance,
                     )?;
                     let uv_samples = if need_uv {
                         sample_plane_edge_uv(ctx, &edges[edge], reversed, origin, normal, u_axis)?
@@ -1376,7 +1446,7 @@ fn sample_pcurve_uv(
     Ok(Some(points))
 }
 
-fn sample_plane_edge_uv(
+pub(super) fn sample_plane_edge_uv(
     ctx: &DecodeContext<'_>,
     edge: &WritableEdge<'_>,
     reversed: bool,

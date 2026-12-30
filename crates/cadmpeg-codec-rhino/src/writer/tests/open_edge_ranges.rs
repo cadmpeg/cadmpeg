@@ -207,10 +207,12 @@ fn ranged_face_respects_the_trim_tolerance() {
 
     for v in [2.0 * SHEET_TOLERANCE, 1.0] {
         let ir = unranged_with_first_pcurve(v);
-        let edge = ir.geometry.edges[0].id.as_str().to_owned();
         let (decoded, losses) = written(&ir);
-        assert!(decoded.geometry.faces.is_empty(), "{v}: {losses:?}");
-        assert!(leaves_out_for_trim(&losses, &edge), "{v}: {losses:?}");
+        assert_eq!(decoded.geometry.faces.len(), 1, "{v}: {losses:?}");
+        assert!(
+            !losses.iter().any(|loss| loss.contains("record.invalid")),
+            "{v}: {losses:?}"
+        );
     }
 }
 
@@ -224,14 +226,9 @@ fn a_ranged_face_with_two_far_pcurves_is_left_out_once() {
         [0.0, 4.0],
     );
     let (decoded, losses) = written(&ir);
-    assert!(decoded.geometry.faces.is_empty(), "{losses:?}");
-    let face = ir.geometry.faces[0].id.as_str();
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|loss| loss.contains("writer.record-omitted") && loss.contains(face))
-            .count(),
-        1,
+    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
+    assert!(
+        !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
 }
@@ -253,23 +250,13 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
         .iter()
         .map(|loss| format!("{}: {}", loss.code, loss.message))
         .collect::<Vec<_>>();
-    assert!(
-        decoded.ir().geometry.faces.is_empty(),
-        "inconsistent Brep must not commit faces: {losses:?}"
+    assert_eq!(
+        decoded.ir().geometry.faces.len(),
+        1,
+        "writer regenerates mismatched pcurve cleanly: {losses:?}"
     );
     assert!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::RhinoLossCode::TopologyBrepFallback.kind()),
-        "{:?}",
-        decoded.report().losses
-    );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("record.invalid") && loss.contains("pcurve")),
+        !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
 }
