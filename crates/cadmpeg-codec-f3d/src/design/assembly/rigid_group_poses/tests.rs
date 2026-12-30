@@ -73,6 +73,7 @@ fn connector(operand: Operand, frame: Transform) -> Connector {
         frame,
         member_root: None,
         origin: None,
+        joint_origin: None,
     }
 }
 

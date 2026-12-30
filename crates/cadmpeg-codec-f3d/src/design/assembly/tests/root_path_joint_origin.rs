@@ -112,6 +112,12 @@ fn origin_scope(id: u32, x: f64) -> DesignParameterScope {
     scope
 }
 
+fn feature(scope: &DesignParameterScope) -> String {
+    crate::record_ids::neutral_feature_id(scope)
+        .as_str()
+        .to_owned()
+}
+
 fn connectors(scopes: &[DesignParameterScope]) -> [Connector; 2] {
     let projection = crate::design::assembly::project_assembly_joints(
         scopes,
@@ -130,11 +136,9 @@ fn a_root_side_names_the_joint_origin_of_its_connector_reference() {
     let origin = origin_scope(1, 2.0);
     let [root, part] = connectors(&[origin.clone(), joint_scope([ORIGIN, PLACEMENT], 2.0)]);
     assert_eq!(root.operand.container, OperandContainer::Root);
-    assert_eq!(
-        root.operand.object,
-        crate::record_ids::neutral_feature_id(&origin).as_str()
-    );
+    assert_eq!(root.joint_origin, Some(feature(&origin)));
     assert!(root.operand.subelements.is_empty());
+    assert_eq!(part.joint_origin, None);
     assert!(matches!(
         part.operand.container,
         OperandContainer::External { .. }
@@ -147,6 +151,7 @@ fn a_side_with_a_part_path_keeps_its_path_when_it_names_a_joint_origin() {
     let origin = origin_scope(1, 2.0);
     let [root, part] = connectors(&[origin, joint_scope([PLACEMENT, ORIGIN], 2.0)]);
     assert_eq!(root.operand.object, ROOT_KEY);
+    assert_eq!((root.joint_origin, part.joint_origin), (None, None));
     assert!(matches!(
         part.operand.container,
         OperandContainer::External { .. }
@@ -163,15 +168,26 @@ fn a_root_side_with_two_joint_origins_at_its_reference_stays_native() {
     ]);
     assert_eq!(root.operand.container, OperandContainer::Root);
     assert_eq!(root.operand.object, ROOT_KEY);
+    assert_eq!(root.joint_origin, None);
+}
+
+#[test]
+fn a_root_side_of_a_joint_origin_without_a_read_frame_stays_native() {
+    let origin = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:joint-origin#1",
+        DesignFeatureKind::JointOrigin,
+        ORIGIN,
+    )
+    .unwrap();
+    let [root, _] = connectors(&[origin, joint_scope([ORIGIN, PLACEMENT], 2.0)]);
+    assert_eq!(root.operand.object, ROOT_KEY);
+    assert_eq!(root.joint_origin, None);
 }
 
 #[test]
 fn a_root_side_keeps_the_frame_of_its_own_state_when_the_joint_origin_moved_later() {
     let origin = origin_scope(1, 5.0);
     let [root, _] = connectors(&[origin.clone(), joint_scope([ORIGIN, PLACEMENT], 2.0)]);
-    assert_eq!(
-        root.operand.object,
-        crate::record_ids::neutral_feature_id(&origin).as_str()
-    );
+    assert_eq!(root.joint_origin, Some(feature(&origin)));
     assert!((root.frame.rows()[0][3] - 20.0).abs() < 1e-12);
 }
