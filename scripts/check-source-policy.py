@@ -190,7 +190,7 @@ def is_production_rs(path: Path) -> bool:
     if path.is_absolute():
         path = Path(relative_path(path))
     parts = path.parts
-    if any(part in {"tests", "test_support", "golden_tests", "integration_tests", "benches"} for part in parts):
+    if any(part in {"tests", "test_support", "benches"} or part.endswith("_tests") for part in parts):
         return False
     name = path.name
     if name == "tests.rs" or re.search(r"test", name, re.IGNORECASE):
@@ -788,6 +788,95 @@ def matching_close(code: str, open_index: int) -> int | None:
     return None
 
 
+_MESSAGE_VIEW = (
+    r"(?:\s*\.\s*(?:as_str|as_ref|as_bytes|clone|to_owned|to_string|trim|trim_start|trim_end"
+    r"|to_lowercase|to_ascii_lowercase|lines|chars)\s*\(\s*\))*"
+)
+_MESSAGE_OWNER = r"(?<![\w.])(?!self\s*\.\s*message\b)[A-Za-z_]\w*(?:\s*\.\s*\w+|\s*\[[^\[\]]*\])*?"
+MESSAGE_FIELD = _MESSAGE_OWNER + r"\s*\.\s*message\b(?!\s*\()"
+# A question about the words of a message: its content, or its equality.
+MESSAGE_CONTENT_TEST = re.compile(
+    MESSAGE_FIELD + _MESSAGE_VIEW
+    + r"\s*(?:\.\s*(?:contains|starts_with|ends_with|strip_prefix|strip_suffix|r?split\w*|r?find"
+      r"|r?matches|r?match_indices|parse|eq|ne|eq_ignore_ascii_case)\b|[=!]=)"
+    + r"|[=!]=\s*[&*]*\s*" + MESSAGE_FIELD + _MESSAGE_VIEW + r"(?!\s*[.(\w])"
+)
+# A message that another function reads.
+MESSAGE_ARGUMENT = re.compile(
+    r"\b[a-z_]\w*(?:\s*::\s*\w+)*\s*\([^(){};]*?&\s*(?:mut\s+)?" + MESSAGE_FIELD
+)
+MESSAGE_CONDITION = re.compile(
+    r"\b(?:if|while)\b(?!\s+let\b)"
+    r"|\.\s*(?:retain|retain_mut|any|all|filter|find|position|rposition|partition|take_while|skip_while|is_some_and|is_none_or)\s*(?=\()"
+)
+MESSAGE_REWRITE = re.compile(
+    r"\.\s*message\s*(?:=(?!=)|\.\s*(?:truncate|push|push_str|insert|insert_str|replace_range|clear)\s*\()"
+)
+
+
+def _statement(code: str, start: int) -> str:
+    """The statement of masked Rust that holds ``start``, with its blocks."""
+    depth = 0
+    first = start
+    while first > 0:
+        char = code[first - 1]
+        if char in ")]":
+            depth += 1
+        elif char in "([":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and char in ";{}":
+            break
+        first -= 1
+    index = start
+    while index < len(code):
+        char = code[index]
+        if char in _OPENERS:
+            close = matching_close(code, index)
+            if close is None:
+                break
+            index = close + 1
+            if char == "{" and not re.match(r"\s*(?:else\b|[.?;,)])", code[index:index + 32]):
+                break
+            continue
+        if char in ";)]}":
+            break
+        index += 1
+    return code[first:index]
+
+
+def _in_condition(code: str, start: int) -> bool:
+    """True when ``start`` is in the condition of a branch or in a predicate."""
+    for opener in MESSAGE_CONDITION.finditer(code, max(0, start - 2_000), start):
+        if code[opener.start()] == ".":
+            close = matching_close(code, code.index("(", opener.start()))
+            if close is not None and start < close:
+                return True
+            continue
+        index = opener.end()
+        while index < start and code[index] != "{":
+            index = (matching_close(code, index) or start) + 1 if code[index] in "([" else index + 1
+        if index >= start:
+            return True
+    return False
+
+
+def scan_message_decisions(path: Path, code: str) -> list[Finding]:
+    """Reject a decision that reads the words of a loss, a finding or a note."""
+    rel = relative_path(path)
+    read = list(MESSAGE_CONTENT_TEST.finditer(code))
+    read.extend(match for match in MESSAGE_ARGUMENT.finditer(code) if _in_condition(code, match.start()))
+    sites = sorted({match.start() + match[0].rindex("message") for match in read})
+    return [
+        Finding("message_decision", rel, code.count("\n", 0, site) + 1,
+                "The words of a loss or a finding are for its reader. Decide from its code, its entity, "
+                "its subjects (LossNote::about) or its fields, or before the note is written.")
+        for site in sites
+        if MESSAGE_REWRITE.search(_statement(code, site)) is None
+    ]
+
+
 def scan_saturating_arithmetic(path: Path, code: str) -> list[Finding]:
     """Require checked arithmetic with an explicit overflow branch."""
     if "saturating_" not in code:
@@ -1083,6 +1172,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
         ("1e-" in source or "1E-" in source or "0e-" in source or "0E-" in source)
         and BARE_TOLERANCE.search(source) is not None
     )
+    need_message = ".message" in source and not rel.startswith("crates/cadmpeg-test-support/")
     need_vec = False
     if "vec!" in source:
         if "/*" in source or '"' in source or "'" in source or "//" in source:
@@ -1100,7 +1190,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
     if not (
         need_saturating or need_wrapping or need_lint or need_libm or need_writer
         or need_namespace or need_measure or need_size or need_endian or need_discard
-        or need_clamp or need_tolerance or need_vec
+        or need_clamp or need_tolerance or need_vec or need_message
     ):
         return []
     code, size = production_source(source)
@@ -1183,6 +1273,8 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
 
     if need_clamp:
         findings.extend(scan_integer_clamps(path, code))
+    if need_message and ".message" in code:
+        findings.extend(scan_message_decisions(path, code))
     if need_tolerance and ("1e-" in code or "1E-" in code or "0e-" in code or "0E-" in code):
         matches = list(BARE_TOLERANCE.finditer(code))
         if matches:
