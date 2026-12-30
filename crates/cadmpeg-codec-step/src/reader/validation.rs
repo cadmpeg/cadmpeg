@@ -709,7 +709,7 @@ fn measure_unit(record: &RawRecord) -> Option<u64> {
 mod materials;
 
 #[cfg(test)]
-mod ap242_rules;
+pub(crate) mod ap242_rules;
 #[cfg(test)]
 mod ap242_rules_tests;
 mod quality_reports;
