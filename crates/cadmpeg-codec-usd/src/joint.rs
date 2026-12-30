@@ -293,7 +293,7 @@ pub(crate) fn from_source(
                     } else {
                         ratio.to_radians() / scale
                     };
-                    FiniteReal::new(crate::text::value::unsigned_zero(value))
+                    FiniteReal::new(cadmpeg_ir::math::normalize_zero(value))
                 })
                 .map(Dimension::Literal);
             let coupling = if data.kind == JointType::Gear {

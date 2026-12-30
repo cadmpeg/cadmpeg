@@ -241,13 +241,14 @@ fn distance_from_bracket_curve<const N: usize>(
 }
 
 #[inline]
-fn de_boor_fixed<const N: usize>(
+fn de_boor_blend(
     degree: usize,
     knots: &[f64],
     first: usize,
     t: f64,
-    work: &mut [[f64; N]; 4],
-    mut weights: Option<&mut [f64; 4]>,
+    stride: usize,
+    work: &mut [f64],
+    mut weights: Option<&mut [f64]>,
 ) {
     for level in 1..=degree {
         for j in (level..=degree).rev() {
@@ -259,15 +260,37 @@ fn de_boor_fixed<const N: usize>(
                 (t - knots[index]) / denominator
             };
             let one_minus = 1.0 - alpha;
-            let prev = work[j - 1];
-            for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                *dst = alpha * *dst + one_minus * prev_val;
+            let (prev, curr) = work.split_at_mut(j * stride);
+            let prev_row = &prev[(j - 1) * stride..j * stride];
+            let curr_row = &mut curr[..stride];
+            for (dst, prev_val) in curr_row.iter_mut().zip(prev_row) {
+                *dst = alpha * *dst + one_minus * *prev_val;
             }
             if let Some(ww) = weights.as_deref_mut() {
                 ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
             }
         }
     }
+}
+
+#[inline]
+fn de_boor_fixed<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    first: usize,
+    t: f64,
+    work: &mut [[f64; N]; 4],
+    weights: Option<&mut [f64; 4]>,
+) {
+    de_boor_blend(
+        degree,
+        knots,
+        first,
+        t,
+        N,
+        work.as_flattened_mut(),
+        weights.map(|ww| ww.as_mut_slice()),
+    );
 }
 
 #[inline]
@@ -508,22 +531,7 @@ pub(crate) fn point_at<const N: usize>(
         }
         values[N] = weight;
     }
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let index = first + j;
-            let denominator = knots[index + degree + 1 - level] - knots[index];
-            let alpha = if denominator == 0.0 {
-                0.0
-            } else {
-                (t - knots[index]) / denominator
-            };
-            for axis in 0..width {
-                let before = work[(j - 1) * width + axis];
-                let value = &mut work[j * width + axis];
-                *value = alpha * *value + (1.0 - alpha) * before;
-            }
-        }
-    }
+    de_boor_blend(degree, knots, first, t, width, work, None);
     let row = work.get(degree * width..)?;
     let weight = *row.get(N)?;
     if weight == 0.0 {

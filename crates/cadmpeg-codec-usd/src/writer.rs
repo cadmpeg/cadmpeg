@@ -32,6 +32,7 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
+use cadmpeg_ir::math::normalize_zero;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -75,8 +76,8 @@ use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, unsigned_zero, Constant,
-    Emitter, Integers, Names, API_SCHEMAS_PREFIX,
+    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    Integers, Names, API_SCHEMAS_PREFIX,
 };
 
 const AHEAD_FACES: usize = 16384;
@@ -1932,9 +1933,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(unsigned_zero)),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(normalize_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(normalize_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(normalize_zero)),
                     tuple(
                         &[
                             r0[3] / self.millimetres_per_unit,
@@ -1942,7 +1943,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                             r2[3] / self.millimetres_per_unit,
                             1.0
                         ]
-                        .map(unsigned_zero)
+                        .map(normalize_zero)
                     ),
                 );
                 self.out
@@ -1953,7 +1954,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         if placement.scale != [1.0; 3] {
             self.out.line(&format!(
                 "double3 xformOp:scale = {}",
-                tuple(&placement.scale)
+                tuple(&placement.scale.map(normalize_zero))
             ));
             order.push("\"xformOp:scale\"".to_owned());
         }
