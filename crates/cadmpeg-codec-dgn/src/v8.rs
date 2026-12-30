@@ -667,52 +667,7 @@ fn extract_dib_as_bmp(format: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
         ));
     }
     let dib = &payload[4..];
-    let Some(header_size) = View::u32_le_at(dib, 0).and_then(|v| usize::try_from(v).ok()) else {
-        return Err("OLE CF_DIB thumbnail is shorter than BITMAPINFOHEADER".to_owned());
-    };
-    if header_size < 40 || header_size > dib.len() {
-        return Err(format!(
-            "OLE CF_DIB thumbnail declares invalid BITMAPINFOHEADER size ({header_size})"
-        ));
-    }
-    let Some(bpp) = View::u16_le_at(dib, 14) else {
-        return Err("OLE CF_DIB thumbnail omits bit depth".to_owned());
-    };
-    let clr_used = View::u32_le_at(dib, 32).unwrap_or(0);
-    let palette_entries = if clr_used != 0 {
-        usize::try_from(clr_used).map_err(|_| "CF_DIB palette count overflow".to_owned())?
-    } else if bpp <= 8 {
-        1_usize << bpp
-    } else {
-        0
-    };
-    let palette_bytes = palette_entries
-        .checked_mul(4)
-        .ok_or_else(|| "CF_DIB palette byte length overflow".to_owned())?;
-    let pixel_offset = 14_usize
-        .checked_add(header_size)
-        .and_then(|v| v.checked_add(palette_bytes))
-        .ok_or_else(|| "BMP pixel offset overflow".to_owned())?;
-    let total_size = 14_usize
-        .checked_add(dib.len())
-        .ok_or_else(|| "BMP file size overflow".to_owned())?;
-    if pixel_offset > total_size || total_size > MAX_PREVIEW_BYTES {
-        return Err(format!(
-            "BMP preview size ({total_size} bytes) exceeds bounds or pixel offset ({pixel_offset})"
-        ));
-    }
-    let total_u32 =
-        u32::try_from(total_size).map_err(|_| "BMP file size exceeds u32".to_owned())?;
-    let offset_u32 =
-        u32::try_from(pixel_offset).map_err(|_| "BMP pixel offset exceeds u32".to_owned())?;
-
-    let mut bmp = Vec::with_capacity(total_size);
-    bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&total_u32.to_le_bytes());
-    bmp.extend_from_slice(&0_u32.to_le_bytes());
-    bmp.extend_from_slice(&offset_u32.to_le_bytes());
-    bmp.extend_from_slice(dib);
-    Ok(bmp)
+    cadmpeg_ir::assets::wrap_dib_as_bmp(dib, MAX_PREVIEW_BYTES).map_err(str::to_owned)
 }
 
 fn attach_preview_asset(

@@ -3,6 +3,14 @@
 //! OPC core properties, UTF-8 / UTF-16LE text metadata records, and OLE2
 //! `\x05SummaryInformation` / `\x05DocumentSummaryInformation` streams.
 
+use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
+use cadmpeg_container::property_set::value::{
+    Value, ValueHeader, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
+};
+use cadmpeg_container::property_set::{
+    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS,
+    PID_COMPANY, PID_KEYWORDS, PID_LAST_AUTHOR, PID_SUBJECT, PID_TITLE, SUMMARY_INFORMATION,
+};
 use cadmpeg_core::bytes;
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -605,140 +613,79 @@ fn set_if_absent(slot: &mut Option<String>, val: &str) {
 
 /// Bounded OLE2 `\x05SummaryInformation` property-set reader for `TopSolid` 6
 /// CFB containers.
-///
-/// Extracts standard `PID_TITLE` (2), `PID_SUBJECT` (3), `PID_AUTHOR` (4),
-/// `PID_KEYWORDS` (5), `PID_COMMENTS` (6), `PID_LASTAUTHOR` (8), and
-/// `PID_APPNAME` (18) `VT_LPSTR` (30) / `VT_LPWSTR` (31) values.
 pub(crate) fn parse_ole_summary_information(bytes: &[u8], meta: &mut TopSolidMetadata) {
-    if bytes.len() < 48 || bytes[0] != 0xfe || bytes[1] != 0xff {
-        return;
-    }
-    let section_count = View::u32_le_at(bytes, 24).unwrap_or(0);
-    if section_count == 0 {
-        return;
-    }
-    let Some(section_offset) = View::u32_le_at(bytes, 44).and_then(|v| usize::try_from(v).ok())
-    else {
-        return;
-    };
-    let Some(section) = bytes.get(section_offset..) else {
-        return;
-    };
-    if section.len() < 8 {
-        return;
-    }
-    let prop_count = View::u32_le_at(section, 4)
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(0)
-        .min(MAX_OLE_PROPERTIES);
-
-    for idx in 0..prop_count {
-        let Some(entry_pos) = idx.checked_mul(8).and_then(|o| 8usize.checked_add(o)) else {
-            break;
-        };
-        let Some(pid) = View::u32_le_at(section, entry_pos) else {
-            break;
-        };
-        let Some(val_offset) =
-            View::u32_le_at(section, entry_pos + 4).and_then(|v| usize::try_from(v).ok())
-        else {
-            continue;
-        };
-        let Some(value) = read_ole_string_value(section, val_offset) else {
-            continue;
-        };
-        match pid {
-            2 => set_if_absent(&mut meta.title, &value),
-            3 => set_if_absent(&mut meta.subject, &value),
-            4 | 8 => set_if_absent(&mut meta.author, &value),
-            5 => set_if_absent(&mut meta.keywords, &value),
-            6 => set_if_absent(&mut meta.comments, &value),
-            18 => set_if_absent(&mut meta.application, &value),
-            _ => {}
-        }
-    }
+    parse_ole_property_set(bytes, SUMMARY_INFORMATION, |pid, value| match pid {
+        PID_TITLE => set_if_absent(&mut meta.title, value),
+        PID_SUBJECT => set_if_absent(&mut meta.subject, value),
+        PID_AUTHOR | PID_LAST_AUTHOR => set_if_absent(&mut meta.author, value),
+        PID_KEYWORDS => set_if_absent(&mut meta.keywords, value),
+        PID_COMMENTS => set_if_absent(&mut meta.comments, value),
+        PID_APP_NAME => set_if_absent(&mut meta.application, value),
+        _ => {}
+    });
 }
 
-/// Bounded OLE2 `\x05DocumentSummaryInformation` reader extracting `PID_COMPANY` (15).
+/// Bounded OLE2 `\x05DocumentSummaryInformation` reader extracting `PID_COMPANY`.
 pub(crate) fn parse_ole_doc_summary_information(bytes: &[u8], meta: &mut TopSolidMetadata) {
-    if bytes.len() < 48 || bytes[0] != 0xfe || bytes[1] != 0xff {
+    parse_ole_property_set(bytes, DOCUMENT_SUMMARY_INFORMATION, |pid, value| {
+        if pid == PID_COMPANY {
+            set_if_absent(&mut meta.company, value);
+        }
+    });
+}
+
+fn parse_ole_property_set(
+    bytes: &[u8],
+    wanted_fmtid: [u8; 16],
+    mut on_value: impl FnMut(u32, &str),
+) {
+    let view = View::over_retained(bytes);
+    let Ok(header) = PropertySetStream::read(view) else {
         return;
-    }
-    let section_count = View::u32_le_at(bytes, 24).unwrap_or(0);
-    if section_count == 0 {
-        return;
-    }
-    let Some(section_offset) = View::u32_le_at(bytes, 44).and_then(|v| usize::try_from(v).ok())
+    };
+    let Some(entry) = header
+        .sections()
+        .find(|entry| entry.fmtid == wanted_fmtid)
+        .or_else(|| header.sections().next())
     else {
         return;
     };
-    let Some(section) = bytes.get(section_offset..) else {
+    let Ok(section) = Section::read(view, entry.offset) else {
         return;
     };
-    if section.len() < 8 {
-        return;
-    }
-    let prop_count = View::u32_le_at(section, 4)
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(0)
-        .min(MAX_OLE_PROPERTIES);
-
-    for idx in 0..prop_count {
-        let Some(entry_pos) = idx.checked_mul(8).and_then(|o| 8usize.checked_add(o)) else {
-            break;
+    let code_page = section
+        .properties()
+        .take(MAX_OLE_PROPERTIES)
+        .find(|prop| prop.id == PID_CODE_PAGE)
+        .and_then(|prop| {
+            let mut cursor = section.value_at(prop.offset).ok()?;
+            let header = ValueHeader::read(&mut cursor).ok()?;
+            match Value::read(&mut cursor, header.type_code, CODE_PAGE_WIN1252).ok()? {
+                Value::Signed(cp) => i16::try_from(cp).ok().map(i16::cast_unsigned),
+                _ => None,
+            }
+        })
+        .unwrap_or(CODE_PAGE_WIN1252);
+    for prop in section.properties().take(MAX_OLE_PROPERTIES) {
+        let Ok(mut cursor) = section.value_at(prop.offset) else {
+            continue;
         };
-        let Some(pid) = View::u32_le_at(section, entry_pos) else {
-            break;
+        let Ok(value_header) = ValueHeader::read(&mut cursor) else {
+            continue;
         };
-        let Some(val_offset) =
-            View::u32_le_at(section, entry_pos + 4).and_then(|v| usize::try_from(v).ok())
+        if value_header.type_code != VT_LPSTR && value_header.type_code != VT_LPWSTR {
+            continue;
+        }
+        let Ok(Value::Text(stored)) = Value::read(&mut cursor, value_header.type_code, code_page)
         else {
             continue;
         };
-        if pid == 15 {
-            if let Some(value) = read_ole_string_value(section, val_offset) {
-                set_if_absent(&mut meta.company, &value);
-            }
+        let Ok(decoded) = stored.decode() else {
+            continue;
+        };
+        let clean = sanitize_value(&decoded);
+        if !clean.is_empty() {
+            on_value(prop.id, &clean);
         }
-    }
-}
-
-fn read_ole_string_value(section: &[u8], val_offset: usize) -> Option<String> {
-    let vt = View::u32_le_at(section, val_offset)?;
-    let count = View::u32_le_at(section, val_offset.checked_add(4)?)
-        .and_then(|v| usize::try_from(v).ok())?;
-    let start = val_offset.checked_add(8)?;
-    match vt {
-        30 => {
-            // VT_LPSTR
-            let byte_len = count.min(MAX_METADATA_VALUE_CHARS + 1);
-            let raw = section.get(start..start.checked_add(byte_len)?)?;
-            let nul_trimmed = raw.split(|&b| b == 0).next().unwrap_or(raw);
-            let text = std::str::from_utf8(nul_trimmed).ok()?;
-            let clean = sanitize_value(text);
-            (!clean.is_empty()).then_some(clean)
-        }
-        31 => {
-            // VT_LPWSTR
-            let char_count = count.min(MAX_METADATA_VALUE_CHARS + 1);
-            let byte_len = char_count.checked_mul(2)?;
-            let raw = section.get(start..start.checked_add(byte_len)?)?;
-            let mut units = Vec::with_capacity(char_count);
-            let mut offset = 0usize;
-            while let Some(u) = View::u16_le_at(raw, offset) {
-                if u == 0 {
-                    break;
-                }
-                units.push(u);
-                let Some(next) = offset.checked_add(2) else {
-                    break;
-                };
-                offset = next;
-            }
-            let text = String::from_utf16(&units).ok()?;
-            let clean = sanitize_value(&text);
-            (!clean.is_empty()).then_some(clean)
-        }
-        _ => None,
     }
 }

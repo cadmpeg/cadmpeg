@@ -4,6 +4,12 @@
 //! protection/expiry flag reporting.
 
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
+use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
+use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_WIN1252, VT_LPSTR};
+use cadmpeg_container::property_set::{
+    PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
+    SUMMARY_INFORMATION,
+};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -582,83 +588,57 @@ fn parse_bool_flag(val: &str) -> Option<bool> {
 }
 
 /// Bounded OLE2 `\x05SummaryInformation` property-set reader for CFB wrappers.
-///
-/// Extracts standard `PID_TITLE` (2), `PID_SUBJECT` (3), `PID_AUTHOR` (4),
-/// `PID_KEYWORDS` (5), and `PID_COMMENTS` (6) LPSTR (`VT_LPSTR = 30`) values.
 fn parse_ole_summary_information(bytes: &[u8], meta: &mut PublishMetadata) {
-    // PropertySetStream header is at least 48 bytes; byte_order 0xFFFE at 0..2.
-    if bytes.len() < 48 || bytes[0] != 0xfe || bytes[1] != 0xff {
+    let view = View::over_retained(bytes);
+    let Ok(header) = PropertySetStream::read(view) else {
         return;
-    }
-    let section_count = View::u32_le_at(bytes, 24).unwrap_or(0);
-    if section_count == 0 {
-        return;
-    }
-    let Some(section_offset) = View::u32_le_at(bytes, 44).and_then(|v| usize::try_from(v).ok())
+    };
+    let Some(entry) = header
+        .sections()
+        .find(|entry| entry.fmtid == SUMMARY_INFORMATION)
+        .or_else(|| header.sections().next())
     else {
         return;
     };
-    let Some(section) = bytes.get(section_offset..) else {
+    let Ok(section) = Section::read(view, entry.offset) else {
         return;
     };
-    let Some(prop_count_raw) = View::u32_le_at(section, 4).and_then(|v| usize::try_from(v).ok())
-    else {
-        return;
-    };
-    let prop_count = prop_count_raw.min(MAX_OLE_PROPERTIES);
-
-    for idx in 0..prop_count {
-        let Some(offset_delta) = idx.checked_mul(8) else {
-            break;
-        };
-        let Some(entry_off) = 8usize.checked_add(offset_delta) else {
-            break;
-        };
-        let Some(pid) = View::u32_le_at(section, entry_off) else {
-            break;
-        };
-        let Some(rel_off) = entry_off
-            .checked_add(4)
-            .and_then(|off| View::u32_le_at(section, off))
-            .and_then(|v| usize::try_from(v).ok())
-        else {
+    let code_page = section
+        .properties()
+        .take(MAX_OLE_PROPERTIES)
+        .find(|prop| prop.id == PID_CODE_PAGE)
+        .and_then(|prop| {
+            let mut cursor = section.value_at(prop.offset).ok()?;
+            let header = ValueHeader::read(&mut cursor).ok()?;
+            match Value::read(&mut cursor, header.type_code, CODE_PAGE_WIN1252).ok()? {
+                Value::Signed(cp) => i16::try_from(cp).ok().map(i16::cast_unsigned),
+                _ => None,
+            }
+        })
+        .unwrap_or(CODE_PAGE_WIN1252);
+    for prop in section.properties().take(MAX_OLE_PROPERTIES) {
+        let Ok(mut cursor) = section.value_at(prop.offset) else {
             continue;
         };
-        let Some(vt) = View::u32_le_at(section, rel_off) else {
+        let Ok(value_header) = ValueHeader::read(&mut cursor) else {
             continue;
         };
-        // VT_LPSTR (30)
-        if vt != 30 {
+        if value_header.type_code != VT_LPSTR {
             continue;
         }
-        let Some(str_len) = rel_off
-            .checked_add(4)
-            .and_then(|off| View::u32_le_at(section, off))
-            .and_then(|v| usize::try_from(v).ok())
-        else {
+        let Ok(Value::Text(stored)) = Value::read(&mut cursor, VT_LPSTR, code_page) else {
             continue;
         };
-        let bounded_len = str_len.min(MAX_METADATA_VALUE_CHARS + 1);
-        let Some(str_start) = rel_off.checked_add(8) else {
+        let Ok(decoded) = stored.decode() else {
             continue;
         };
-        let Some(str_end) = str_start.checked_add(bounded_len) else {
-            continue;
-        };
-        let Some(raw_str) = section.get(str_start..str_end) else {
-            continue;
-        };
-        let trimmed = raw_str.split(|&b| b == 0).next().unwrap_or(&[]);
-        let Ok(text) = std::str::from_utf8(trimmed) else {
-            continue;
-        };
-        let clean = sanitize_value(text);
-        match pid {
-            2 => set_if_absent(&mut meta.title, clean),
-            3 => set_if_absent(&mut meta.subject, clean),
-            4 => set_if_absent(&mut meta.author, clean),
-            5 => set_if_absent(&mut meta.keywords, clean),
-            6 => set_if_absent(&mut meta.comments, clean),
+        let clean = sanitize_value(&decoded);
+        match prop.id {
+            PID_TITLE => set_if_absent(&mut meta.title, clean),
+            PID_SUBJECT => set_if_absent(&mut meta.subject, clean),
+            PID_AUTHOR => set_if_absent(&mut meta.author, clean),
+            PID_KEYWORDS => set_if_absent(&mut meta.keywords, clean),
+            PID_COMMENTS => set_if_absent(&mut meta.comments, clean),
             _ => {}
         }
     }

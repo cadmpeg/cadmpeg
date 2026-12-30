@@ -138,6 +138,66 @@ struct AssetWire {
     native_ref: Option<Identity>,
 }
 
+/// Wraps a Windows device-independent bitmap (`CF_DIB` payload starting at its
+/// `BITMAPINFOHEADER`) in a 14-byte `BM` file header up to `max_bytes`.
+///
+/// # Errors
+///
+/// Returns a short static reason when the header is truncated or inconsistent,
+/// arithmetic overflows, or the wrapped bitmap exceeds `max_bytes`.
+pub fn wrap_dib_as_bmp(dib: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+    let header_size = dib
+        .get(..4)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u32::from_le_bytes)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or("CF_DIB payload is shorter than BITMAPINFOHEADER")?;
+    if header_size < 40 || header_size > dib.len() {
+        return Err("CF_DIB payload declares an invalid BITMAPINFOHEADER size");
+    }
+    let bit_count = dib
+        .get(14..16)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u16::from_le_bytes)
+        .ok_or("CF_DIB payload omits bit depth")?;
+    let colors_used = dib
+        .get(32..36)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map_or(0, u32::from_le_bytes);
+    let palette_entries = if colors_used != 0 {
+        usize::try_from(colors_used).map_err(|_| "CF_DIB palette count overflow")?
+    } else if bit_count > 0 && bit_count <= 8 {
+        1_usize << bit_count
+    } else {
+        0
+    };
+    let palette_bytes = palette_entries
+        .checked_mul(4)
+        .ok_or("CF_DIB palette byte length overflow")?;
+    let pixel_offset = 14_usize
+        .checked_add(header_size)
+        .and_then(|value| value.checked_add(palette_bytes))
+        .ok_or("BMP pixel offset overflow")?;
+    let total_size = 14_usize
+        .checked_add(dib.len())
+        .ok_or("BMP file size overflow")?;
+    if pixel_offset > total_size || total_size > max_bytes {
+        return Err("BMP preview size exceeds bounds or pixel offset");
+    }
+    let total_u32 = u32::try_from(total_size).map_err(|_| "BMP file size exceeds u32")?;
+    let offset_u32 = u32::try_from(pixel_offset).map_err(|_| "BMP pixel offset exceeds u32")?;
+
+    let mut bmp = Vec::new();
+    bmp.try_reserve_exact(total_size)
+        .map_err(|_| "BMP preview allocation failed")?;
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&total_u32.to_le_bytes());
+    bmp.extend_from_slice(&0_u32.to_le_bytes());
+    bmp.extend_from_slice(&offset_u32.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Ok(bmp)
+}
+
 /// Leading signature of a PNG image payload.
 pub const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, 0x0a];
 

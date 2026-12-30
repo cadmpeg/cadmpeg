@@ -607,49 +607,11 @@ fn extract_preview_payload(
             Ok(Some(("preview.png", "image/png", out)))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
-            let Some(total_len) = 14_usize.checked_add(slice.len()) else {
+            let Ok(out) = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES)
+            else {
                 return Ok(None);
             };
-            let Ok(file_size) = u32::try_from(total_len) else {
-                return Ok(None);
-            };
-            // endian-exception: reconstructed-scalar
-            let hdr_size = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
-            let bit_count = if slice.len() >= 16 {
-                // endian-exception: reconstructed-scalar
-                u16::from_le_bytes([slice[14], slice[15]])
-            } else {
-                0
-            };
-            let colors_used = if slice.len() >= 36 {
-                // endian-exception: reconstructed-scalar
-                u32::from_le_bytes([slice[32], slice[33], slice[34], slice[35]])
-            } else {
-                0
-            };
-            let palette_entries = if colors_used != 0 {
-                colors_used
-            } else if bit_count > 0 && bit_count <= 8 {
-                1_u32 << u32::from(bit_count)
-            } else {
-                0
-            };
-            let Some(pix_off) = 14_u32.checked_add(hdr_size).and_then(|v| {
-                palette_entries
-                    .checked_mul(4)
-                    .and_then(|p| v.checked_add(p))
-            }) else {
-                return Ok(None);
-            };
-            ctx.retain_bytes(u64_from_index(total_len), "dwg preview bmp")?;
-            let mut out = Vec::new();
-            out.try_reserve_exact(total_len)
-                .map_err(|_| CodecError::Malformed("preview bmp allocation failed".into()))?;
-            out.extend_from_slice(b"BM");
-            out.extend_from_slice(&file_size.to_le_bytes());
-            out.extend_from_slice(&0_u32.to_le_bytes());
-            out.extend_from_slice(&pix_off.to_le_bytes());
-            out.extend_from_slice(slice);
+            ctx.retain_bytes(u64_from_index(out.len()), "dwg preview bmp")?;
             Ok(Some(("preview.bmp", "image/bmp", out)))
         }
         3 => {
