@@ -330,6 +330,69 @@ fn consecutive_mirror_groups_chain_their_result_parts() {
 }
 
 #[test]
+fn mirror_copy_list_with_construction_and_part_is_not_unlisted() {
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    let put = |body: &mut Vec<u8>, at: usize, value: u32| {
+        body[at - 8..at - 4].copy_from_slice(&value.to_le_bytes());
+    };
+    let mut mirror = vec![0; 320];
+    put(&mut mirror, 92, 2);
+    put(&mut mirror, 96, 10);
+    put(&mut mirror, 100, 11);
+    put(&mut mirror, 114, 40);
+    put(&mut mirror, 240, 21);
+    mirror[236..257].copy_from_slice(b"JMMirrorCopyFunction\0");
+    let construction_chained = |name: &str, prev: u32| {
+        let name = format!("{name}\0");
+        let len = u32::try_from(name.len()).unwrap();
+        let mut body = vec![0; 140 + name.len() + 48];
+        body[128..132].copy_from_slice(&len.to_le_bytes());
+        body[132..132 + name.len()].copy_from_slice(name.as_bytes());
+        let prev_at = 132 + name.len() + 40;
+        body[prev_at..prev_at + 4].copy_from_slice(&prev.to_le_bytes());
+        body
+    };
+    let copy_group = crate::test_support::mirror_copy_list_body(&[(10, 30), (11, 31)]);
+    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
+    objects.push(object(
+        10,
+        4,
+        construction_chained("SEDerivedCurveAssocFunction", 0),
+    ));
+    objects.push(object(11, 1, chained("JMCutoutFunction", 0)));
+    objects.push(object(20, 2, mirror));
+    objects.push(object(
+        30,
+        4,
+        construction_chained("SEPatternConstructionAssocFunc", 11),
+    ));
+    objects.push(object(31, 1, chained("JMCutoutFunction", 30)));
+    objects.push(object(40, 2, copy_group));
+    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 11, 20])));
+    objects.sort_by_key(|object| object.id);
+    let (cluster, map) = cluster_and_map(&objects);
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+        "CLSID_JMConstruction",
+    ];
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    assert!(messages(&result, "feature.unlisted").is_empty());
+}
+
+#[test]
 fn an_unowned_part_beside_a_smart_pattern_is_still_charged_unlisted() {
     let result = decode_smart_pattern_fixture(
         &[

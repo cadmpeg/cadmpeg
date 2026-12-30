@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolve projection and revolve axis binding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::feature_project::unique_feature_match;
 use crate::design::geometry::line_or_arc_point;
@@ -256,8 +257,8 @@ pub(crate) fn leans_against<'a>(
     for curve in curves {
         let side = curve_side(form, &curve.geometry, None, linear_tolerance);
         match side.and_then(|side| turns_against(side, reversed)) {
-            Some(true) => against += 1,
-            Some(false) => along += 1,
+            Some(true) => against = against.checked_add(1_usize)?,
+            Some(false) => along = along.checked_add(1_usize)?,
             None => {}
         }
     }

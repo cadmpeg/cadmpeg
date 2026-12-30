@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display names and display properties of the records of an object graph
 //! (`catia.md` §7.3.2 and §7.4).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap};
@@ -343,8 +344,8 @@ fn component_color(attributes: &[u8]) -> (Option<ComponentColor>, bool) {
 
 fn passed_attributes(attributes: &[u8]) -> Option<u8> {
     let (flags, stored) = attributes.split_first()?;
-    let color = if flags & COLOR != 0 { 3 } else { 0 };
-    let length = color + (flags & !COLOR).count_ones();
+    let color = if flags & COLOR != 0 { 3_u32 } else { 0_u32 };
+    let length = color.checked_add((flags & !COLOR).count_ones())?;
     let (mask, _) = stored.split_last()?;
     (u32::try_from(stored.len()) == Ok(length) && mask & !flags == 0).then_some(*mask)
 }

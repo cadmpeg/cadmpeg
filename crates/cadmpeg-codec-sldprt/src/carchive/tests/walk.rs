@@ -226,6 +226,25 @@ fn a_jump_counts_a_reference_only_before_a_component() {
     assert_eq!(count(NODE_NAME), 0);
 }
 
+/// `docs/formats/sldprt.md` §2.3: a reuse names the profile feature whose sketch it takes.
+#[test]
+fn a_reused_profile_is_the_feature_that_the_object_pointer_names() {
+    use crate::carchive::reader::{Ptr, V};
+    const PROFILE: u32 = 7;
+    read_with(&[0; 8], None, |reader| {
+        reader.open.push(("moProfileFeature_c".into(), 3));
+        reader.note_profile(&V::Str("Base".into()));
+        reader.open.pop();
+        reader.positions.insert(PROFILE, 3);
+        for index in [PROFILE, PROFILE + 1] {
+            let base = Ptr::Ref { index, class: None };
+            reader.note_reused_profile(&V::Str("Reuse<2>".into()), &base);
+        }
+        let stated = [("Reuse<2>".to_owned(), "Base".to_owned())];
+        assert_eq!(reader.reused_profiles, stated);
+    });
+}
+
 #[test]
 fn a_snapshot_restores_whether_the_walk_passed_over_objects() {
     let mut bytes = declaration("mxAhead_c");
@@ -407,4 +426,32 @@ fn a_walk_keeps_the_references_to_objects_of_an_earlier_stream() {
     let walk = super::super::walk_configuration(&ctx, &known(), &bytes, opening, Some(17_000), &[])
         .unwrap();
     assert_eq!(walk.top_references, [(start, 3), (start + 2, 2)]);
+}
+
+#[test]
+fn a_two_plane_mirror_pattern_identity_hop_walks_with_one_own_word() {
+    use crate::classification::{native_object_class, NativeClassKind};
+
+    assert_eq!(
+        native_object_class("moMirPatternSurfIdRep2_c"),
+        NativeClassKind::Auxiliary
+    );
+    assert!(super::super::rules::rule("moMirPatternSurfIdRep2_c").is_some());
+    let mut bytes = Vec::new();
+    bytes.extend(declaration("moMirPatternSurfIdRep2_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes()); // fid
+    bytes.extend_from_slice(&2_u32.to_le_bytes()); // ts
+    bytes.extend(declaration("moSurfaceIdRep_c"));
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&(0x8000_u16 | 4).to_le_bytes()); // moFR_c class tag
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&0x1122_3344_u32.to_le_bytes()); // one own word
+    let framed = stream(2, &bytes);
+    let walk = walk_with_known(&framed, &known(), 17_000);
+    assert_eq!(walk.status, Status::End, "{:?}", walk.stop_description());
 }

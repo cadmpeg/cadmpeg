@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constructive-solid primitive validation and native semantic ownership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::{
     declared_orthogonal_vectors, declared_unit_vector, entry_transform, ProjectionOutcome,
 };
@@ -117,8 +119,8 @@ pub(crate) const fn primitive_layout(entity_type: i64) -> Option<PrimitiveLayout
 fn vector_or(record: &ParameterRecord, start: usize, default: Vector3) -> Option<Vector3> {
     Some(Vector3::new(
         record.number_or(start, default.x)?,
-        record.number_or(start + 1, default.y)?,
-        record.number_or(start + 2, default.z)?,
+        record.number_or(start.checked_add(1_usize)?, default.y)?,
+        record.number_or(start.checked_add(2_usize)?, default.z)?,
     ))
 }
 
@@ -297,11 +299,13 @@ pub(super) fn project(
         let mut dimensions = [0.0; 4];
         let mut dimensions_present = true;
         for (index, dimension) in dimensions.iter_mut().enumerate().take(dimension_count) {
+            let Some(field) = index.checked_add(1_usize) else {
+                dimensions_present = false;
+                break;
+            };
             let value = match layout.last_dimension_default {
-                Some(default) if index + 1 == dimension_count => {
-                    record.number_or(index + 1, default)
-                }
-                _ => record.number(index + 1),
+                Some(default) if field == dimension_count => record.number_or(field, default),
+                _ => record.number(field),
             };
             if let Some(value) = value {
                 *dimension = value;
@@ -538,7 +542,7 @@ pub(super) fn project(
         let mut terms_valid = true;
         for index in 0..count {
             let term = (|| {
-                let value = record.integer(2 + index)?;
+                let value = record.integer(index.checked_add(2_usize)?)?;
                 if value < 0 {
                     negated_sequence(value).map(BooleanTerm::Operand)
                 } else if matches!(value, 1..=3) {
@@ -565,11 +569,17 @@ pub(super) fn project(
         let mut depth = 0_usize;
         let valid_stack = terms.iter().all(|term| match term {
             BooleanTerm::Operand(_) => {
-                depth += 1;
+                let Some(next) = depth.checked_add(1_usize) else {
+                    return false;
+                };
+                depth = next;
                 true
             }
             BooleanTerm::Operation if depth >= 2 => {
-                depth -= 1;
+                let Some(next) = depth.checked_sub(1_usize) else {
+                    return false;
+                };
+                depth = next;
                 true
             }
             BooleanTerm::Operation => false,

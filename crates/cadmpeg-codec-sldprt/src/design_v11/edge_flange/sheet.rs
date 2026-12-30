@@ -86,13 +86,14 @@ impl Sheet {
         ];
         let mut edges = Vec::new();
         for (at, &start) in ring.iter().enumerate() {
-            let end = ring[(at + 1) % count];
+            let next_at = at.checked_add(1)?.checked_rem(count)?;
+            let end = *ring.get(next_at)?;
             let side = unit(cross(sub(end, start), normal))?;
             planes.push(Plane {
                 point: start,
                 normal: side,
             });
-            let side_at = planes.len() - 1;
+            let side_at = planes.len().checked_sub(1)?;
             edges.push(SheetEdge {
                 start,
                 end,
@@ -105,10 +106,16 @@ impl Sheet {
                 planes: [1, side_at],
                 vertical: false,
             });
+            let prev_at = if let Some(prev) = at.checked_sub(1) {
+                prev
+            } else {
+                count.checked_sub(1)?
+            };
+            let prev_plane = 2_usize.checked_add(prev_at)?;
             edges.push(SheetEdge {
                 start,
                 end: add(start, thickness),
-                planes: [side_at, 2 + (at + count - 1) % count],
+                planes: [side_at, prev_plane],
                 vertical: true,
             });
         }

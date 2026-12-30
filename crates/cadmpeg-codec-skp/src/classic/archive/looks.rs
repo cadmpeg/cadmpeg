@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Image, material, layer, layer-folder, line-style, style, and watermark readers for classic `CArchive`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le};
 
 use crate::classic::objects::{RawDib, RawObject, RawSlot, RawTextureBlock};
@@ -45,7 +47,9 @@ impl Archive<'_, '_> {
         if tag == 0xFFFF {
             if unread.len() >= 6 {
                 let nlen = usize::from(assemble_u16_le([unread[4], unread[5]]));
-                return unread.len() >= 6 + nlen && &unread[6..6 + nlen] == b"CCustomLineStyle";
+                return 6_usize
+                    .checked_add(nlen)
+                    .is_some_and(|end| unread.get(6..end) == Some(b"CCustomLineStyle"));
             }
             return false;
         }
@@ -118,7 +122,7 @@ impl Archive<'_, '_> {
                 if let Some(RawObject::Layer { color, .. }) = self.obj_mut(slot) {
                     *color = Some(rgba);
                 }
-                self.skipped.layer_textures += 1;
+                self.add_skipped(|s| &mut s.layer_textures, 1)?;
                 self.maybe_push_layer_line_style(slot)
             }
             ObjFrame::MaterialAfterTexPreamble { slot } => {
@@ -199,10 +203,12 @@ impl Archive<'_, '_> {
             }
             ObjFrame::StyleDibs { slot, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::StyleDibs {
-                        slot,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::StyleDibs {
+                            slot,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 self.push_frame(ObjFrame::WaitObject {
                     expect: Some("CDib"),
@@ -238,10 +244,12 @@ impl Archive<'_, '_> {
             }
             ObjFrame::LayerGroupSubs { dest, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::LayerGroupSubs {
-                        dest,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::LayerGroupSubs {
+                            dest,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 let target = match dest {
                     LayerGroupDest::Slot(s) => SlotTarget::LayerGroupChild(s),
@@ -300,9 +308,12 @@ impl Archive<'_, '_> {
                         "CSkpStyle nvals {nvals} exceeds limit {MAX_STYLE_ITEM_VALUES} for id {oid}"
                     ));
                 }
+                let Some(next_remaining) = remaining.checked_sub(1) else {
+                    return Ok(());
+                };
                 self.push_frame(ObjFrame::StyleItems {
                     slot,
-                    remaining: remaining - 1,
+                    remaining: next_remaining,
                 })?;
                 if oid == 5001 {
                     if let Some(RawObject::Style {
@@ -323,7 +334,7 @@ impl Archive<'_, '_> {
                     return Ok(());
                 }
                 if oid == 1013 {
-                    self.skipped.style_sketchy += 1;
+                    self.add_skipped(|s| &mut s.style_sketchy, 1)?;
                     self.skip(16 + 4 + 1 + 4 + 4)?;
                     let nw = self.u32()?;
                     let wlen = self.check_count(nw, 4, "CSkpStyle sketchy widths")?;
@@ -377,10 +388,12 @@ impl Archive<'_, '_> {
             }
             ObjFrame::StyleWatermarks { slot, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::StyleWatermarks {
-                        slot,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::StyleWatermarks {
+                            slot,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 self.push_frame(ObjFrame::WaitObject {
                     expect: Some("CWatermark"),
@@ -447,7 +460,7 @@ impl Archive<'_, '_> {
                         *h = hidden;
                         *color = Some(rgba);
                     }
-                    self.skipped.layer_textures += 1;
+                    self.add_skipped(|s| &mut s.layer_textures, 1)?;
                 } else {
                     let rgba = self.array::<4>()?;
                     self.cstring()?; // empty texture path

@@ -141,11 +141,11 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 ### DR-1281. Side value 6
 
-**Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
+**Question.** How does the side value `6` differ from the side value `3`?
 
-**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. Holes can store value `3`, which the decoder reads as both sides with `feature.hole-side-assumed` (§7.2). A hole of finite depth with side `3` keeps its stored depth on the side against the profile normal.
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. A finite hole with a plain head and side `3` uses its depth on each side (§7.2).
 
-**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives. One hole of finite depth to both sides, with its profile plane inside the material, and a copy with only the depth changed.
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
 
 ### DR-1027. Tapped hole with counterbore
 
@@ -815,7 +815,7 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
 embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
-`0x02 vv 43 02`, `0x02 vv 47 02`, or `0x04 vv 49 02` resolve to derived sketch
+`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, or `0x04 vv 41 06` resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
 distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
@@ -832,7 +832,12 @@ at offset `16` or `20` with duplicated source-plane slots near
 its end) referencing a principal plane or earlier listed datum plane also
 resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
-`CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries
+`CLSID_JDim` when geometrically confirmed. Projected profile-set point proxies
+(`0x06 vv C0 02`, selector `0x40`, standard offset `16` or extended offset
+`20`, naming a `CLSID_JProfileSet` after the tag and duplicated
+`CLSID_JProfile` typed slots near the end, with a unique embedded 2D point
+marker) resolve to `Operand::Model` with a point witness in the sketch plane.
+The neutral IR `Operand::Model` carries
 no endpoint or keypoint selector, and edge monikers carry no structured
 `TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
 conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR
@@ -1030,6 +1035,23 @@ versions and compare the feature records.
 **Known.** Section 8.2 states the two readings selected by the copied carrier seed list. A second pattern of the original seeds has reflected linear directions or reversed circular pitch. This reading requires the plane to contain the profile normal and the circular axis. A mirror image of a circular pattern, or of a pattern whose profile normal is outside the plane, uses `feature.mirror-layout-assumed`.
 
 **Need.** Save a circular fast pattern and a mirror of only the pattern about a plane parallel to its axis at a distance from it. Save a rectangular fast pattern and a mirror about an oblique plane. Save each again with the original seed also selected. Compare the copy seed lists, occurrence positions, and STEP geometry.
+
+### DR-5493. Second protrusion extent and headed hole side
+
+**Question.** Do protrusions use the second extent slots of cutouts, and what
+solid does a headed hole with side `3` remove?
+
+**Known.** A cutout stores a second extent kind, opposite side and finite
+depth at name-end +352, +380 and +408, with the profile shift of §6.1.
+A hole stores its side at name-end +236. The decoder reads a protrusion with
+these second-extent slots with `feature.second-extent-assumed`. It keeps the
+stored extent of a headed side-3 hole against the normal with
+`feature.hole-side-assumed`.
+
+**Need.** Save a protrusion with a finite depth on each side, then change only
+the second depth. Compare the three second-extent slots. Save a counterbore
+and a countersink with their profile plane inside material and each available
+side control. Compare the side slots and the removed material.
 
 ### DR-5237. Edge sets of a chamfer with two sizes
 

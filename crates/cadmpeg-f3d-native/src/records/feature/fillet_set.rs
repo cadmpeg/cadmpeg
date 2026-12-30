@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set records that a parameter-owned `Fillet` scope names in its prefix.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::fixed_parameters::DesignFixedFilletParameters;
 use super::full_round::DesignFullRoundList;
 use crate::layout::fillet_set_compact_constant as compact;
@@ -271,14 +273,22 @@ impl EarlierConstantLayout {
     }
 
     /// The frame length when `typed` references carry an inline type.
-    pub fn frame_length(&self, typed: usize) -> usize {
+    pub fn frame_length(&self, typed: usize) -> Option<usize> {
         const REFERENCE: usize = crate::bytes::PLAIN_LOCAL_REFERENCE_LEN;
         const INLINE_TYPE: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - REFERENCE;
         const WORD: usize = 4;
+        let refs = 1_usize
+            .checked_add(usize::from(self.weight))?
+            .checked_mul(REFERENCE)?;
+        let words = 2_usize
+            .checked_mul(usize::from(self.unset_fields))?
+            .checked_add(1)?
+            .checked_mul(WORD)?;
+        let inline = INLINE_TYPE.checked_mul(typed)?;
         self.radius_owner
-            + REFERENCE * (1 + usize::from(self.weight))
-            + WORD * (1 + 2 * usize::from(self.unset_fields))
-            + INLINE_TYPE * typed
+            .checked_add(refs)?
+            .checked_add(words)?
+            .checked_add(inline)
     }
 }
 
@@ -307,12 +317,16 @@ impl DesignFilletSet {
         let expected = match &self.law {
             DesignFilletSetLaw::Constant { .. } if self.curvature_continuity.is_none() => {
                 let weight = self.tangency_weight_owner_record_index.is_some();
+                let max_typed = if weight { 3_usize } else { 2_usize };
                 return EarlierConstantLayout::ALL
                     .iter()
                     .filter(|layout| layout.weight == weight)
                     .any(|layout| {
-                        (0..=2 + usize::from(weight))
-                            .any(|typed| length == Some(layout.frame_length(typed)))
+                        (0..=max_typed).any(|typed| {
+                            layout
+                                .frame_length(typed)
+                                .is_some_and(|expected| length == Some(expected))
+                        })
                     });
             }
             _ if self.curvature_continuity.is_none() && !self.has_implicit_ordinal() => {
@@ -323,7 +337,16 @@ impl DesignFilletSet {
                 crate::layout::fillet_set_asymmetric::LEN
             }
             DesignFilletSetLaw::Asymmetric { .. } => TWO_OFFSETS,
-            DesignFilletSetLaw::Variable { middle, .. } => VARIABLE + MIDPOINT * middle.len(),
+            DesignFilletSetLaw::Variable { middle, .. } => {
+                let Some(expected) = middle
+                    .len()
+                    .checked_mul(MIDPOINT)
+                    .and_then(|extra| VARIABLE.checked_add(extra))
+                else {
+                    return false;
+                };
+                expected
+            }
         };
         length == Some(expected)
     }

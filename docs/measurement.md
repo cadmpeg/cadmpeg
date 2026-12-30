@@ -2,7 +2,7 @@
 
 `cadmpeg-measure` measures decoded models in model space (or occurrence space). This document specifies the output contract: value objects, body visibility, units, methods, exactness, categories, pinned reason/caveat/comparison vocabularies, region rules, work allowances, and reader obligations. Algorithm details are documented in the crate rustdoc.
 
-Measurement acts as an independent oracle on decoded output. Decoders and encoders never branch on measured geometry; outside `[dev-dependencies]`, only `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively `body_boxes` in `crates/cadmpeg-codec-f3d/src/writer/`) may depend on `cadmpeg-measure`.
+Measurement acts as an independent oracle on decoded output. Decoders and encoders never branch on measured geometry; outside `[dev-dependencies]`, only `cadmpeg`, `cadmpeg-mechanism`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively `body_boxes` in `crates/cadmpeg-codec-f3d/src/writer/`) may depend on `cadmpeg-measure`.
 
 ## Selected state
 

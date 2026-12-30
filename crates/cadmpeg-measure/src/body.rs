@@ -119,7 +119,7 @@ impl<'a> BodyInput<'a, '_> {
                     .map(|member| member.result.reading_boxes().copied().reduce(Aabb::union))
                     .collect::<Option<Vec<_>>>()
                     .and_then(|boxes| boxes.into_iter().reduce(Aabb::union))
-                    .map(|union| union.diagonal())
+                    .map(Aabb::diagonal)
                     .ok_or_else(|| {
                         Unavailable::aggregate(
                             unavailable.category(),

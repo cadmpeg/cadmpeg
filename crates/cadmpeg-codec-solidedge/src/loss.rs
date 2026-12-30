@@ -60,6 +60,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterExpressionUnread,
     ParameterLinkMismatch,
     ParameterDiameterAssumed,
+    ObjectReadsCapped,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -257,6 +258,9 @@ pub(crate) enum SolidEdgeLossCode {
     BodyConstruction,
     FeatureHoleExtentAssumed,
     FeatureHoleSideAssumed,
+    FeatureHolePositionsResolved,
+    FeatureSecondExtentAssumed,
+    FeatureHoleThreadAssumed,
     ScaleBodyUnread,
     ScaleOriginUnread,
     ScaleFactorInvalid,
@@ -461,6 +465,9 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureChainAssumed => ("feature.chain-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::ObjectReadsCapped => {
+                ("storage.object-reads-capped", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -652,6 +659,18 @@ impl SolidEdgeLossCode {
             Self::FeatureThreadAssumed => {
                 ("feature.thread-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureHolePositionsResolved => (
+                "feature.hole-positions-resolved",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureSecondExtentAssumed => (
+                "feature.second-extent-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureHoleThreadAssumed => (
+                "feature.hole-thread-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureHoleSideAssumed => {
                 ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
             }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent member decoding and deterministic archive composition.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -412,7 +414,10 @@ impl<'a> F3zSession<'a> {
             reachable.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: workers.checked_mul(2).unwrap_or(reachable.len()),
+                items: match workers.checked_mul(2) {
+                    Some(double) => double.min(reachable.len()),
+                    None => reachable.len(),
+                },
                 weight: MEMBER_INFLIGHT_WEIGHT_WINDOW,
             },
             |at| {

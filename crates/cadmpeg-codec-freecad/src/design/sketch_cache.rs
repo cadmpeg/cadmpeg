@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Atomic projection of optional cached external sketch geometry.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::sketch_curve::{ReadEntity, ReadGeometry};
 use super::{
@@ -49,8 +50,11 @@ pub(super) fn project(
                 .skip(EXTERNAL_GEO_AXIS_COUNT)
                 .enumerate()
             {
+                let geometry_index = external_index.checked_add(3).ok_or_else(|| {
+                    CodecError::Malformed("sketch external geometry index overflows".into())
+                })?;
                 let (cache_reference, persisted_index, flags) =
-                    external_geometry_metadata(node, external_index + 3)?;
+                    external_geometry_metadata(node, geometry_index)?;
                 let missing =
                     flags.is_some_and(|flags| flags & EXTERNAL_GEOMETRY_MISSING_FLAG != 0);
                 let reference_index = match persisted_index {
@@ -72,12 +76,12 @@ pub(super) fn project(
                     };
                     losses.push(crate::loss::FreecadLossCode::SketchExternalReferenceUnresolved.note(
                     format!("sketch {} cached external geometry {} reference {selector} has no unambiguous matching live link; cached geometry retained without a dependency",
-                    object.name(), external_index + 3)));
+                    object.name(), geometry_index)));
                 }
                 if let Some(reference_index) = reference_index {
                     matched_references.insert(reference_index);
                 }
-                let curve = super::read_sketch_geometry(node, external_index + 3, &mut losses)?;
+                let curve = super::read_sketch_geometry(node, geometry_index, &mut losses)?;
                 let link = reference_index
                     .and_then(|index| references.and_then(|property| property.links().get(index)))
                     .and_then(Option::as_ref);

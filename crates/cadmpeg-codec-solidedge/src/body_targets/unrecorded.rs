@@ -2,6 +2,8 @@
 //! Targets of an older document that stores no body record
 //! (`docs/formats/solidedge.md` §12.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::body_count::BodyEffect;
 use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::Picks;
@@ -9,7 +11,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{effects_after_first, targets_of};
-use crate::feature_list::{feature_id, Listed};
+use crate::feature_list::{feature_id, feature_indices, Listed};
 use crate::loss::SolidEdgeLossCode;
 
 fn unread(targets: &Targets) -> bool {
@@ -24,24 +26,22 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr, losses: &mut Vec<LossNo
     if effects.contains(&BodyEffect::Unknown) {
         return;
     }
-    let mut assumed = 0_usize;
-    for entry in listed
+    let Some(rest) = first.checked_add(1).and_then(|start| listed.get(start..)) else {
+        return;
+    };
+    let features = feature_indices(&ir.design.features);
+    let assumed = rest
         .iter()
-        .skip(first + 1)
         .filter(|entry| entry.suppressed == Some(false))
-    {
-        let targets = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|feature| feature.id == feature_id(entry.object))
-            .and_then(|feature| targets_of(&mut feature.definition.operation))
-            .filter(|targets| targets.as_ref().is_none_or(unread));
-        if let Some(targets) = targets {
+        .filter_map(|entry| {
+            let targets = features
+                .get(&feature_id(entry.object))
+                .and_then(|&index| targets_of(&mut ir.design.features[index].definition.operation))
+                .filter(|targets| targets.as_ref().is_none_or(unread))?;
             *targets = Some(Targets::All);
-            assumed += 1;
-        }
-    }
+            Some(())
+        })
+        .count();
     if assumed > 0 {
         losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(format!(
             "{assumed} feature(s) take the one design body of a document that stores no body \

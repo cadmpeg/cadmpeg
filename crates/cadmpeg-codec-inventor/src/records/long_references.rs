@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Long metadata section-7 entries.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -29,6 +30,8 @@ pub(crate) fn admitted<'a>(
     )?))
 }
 
+const ENTRY_MIN_LEN: usize = prefix::LEN + 28;
+
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     section: &MetaSection<'_>,
@@ -41,7 +44,7 @@ pub(crate) fn read(
     }
     let mut view = section.payload;
     let count = view
-        .counted(u64::from(section.discriminator), prefix::LEN + 28)
+        .counted(u64::from(section.discriminator), ENTRY_MIN_LEN)
         .ok_or_else(|| {
             CodecError::malformed("long metadata reference count exceeds the payload")
         })?;

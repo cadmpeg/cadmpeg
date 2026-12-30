@@ -6,6 +6,7 @@
 //! parameterization in the carrier's own frame. [`SupportChart`] adds the
 //! frame the decoder gives the neutral surface and converts a decoded pcurve to
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::analytic::cone_axis_reversed;
 use crate::nurbs::toks::Cur;

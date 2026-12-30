@@ -636,6 +636,56 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
     }
 }
 
+#[inline(never)]
+fn cox_de_boor_step_runtime<const N: usize, const M: usize>(
+    values: &mut [f64; N],
+    right_d: &[f64; M],
+    left_d: &[f64; M],
+    runtime_j: usize,
+) -> Option<()> {
+    const MIN_POS_BITS: u64 = f64::MIN_POSITIVE.to_bits();
+    const INF_BITS: u64 = f64::INFINITY.to_bits();
+    let mut saved = 0.0;
+    for r in 0..runtime_j {
+        let value = values[r];
+        let right = right_d[r];
+        let left = left_d[runtime_j - 1 - r];
+        let denominator = right + left;
+        if (denominator.to_bits() & 0x7fff_ffff_ffff_ffff) >= INF_BITS {
+            return None;
+        }
+        let [right_term, left_term] = if value == 0.0 || denominator == 0.0 {
+            [0.0; 2]
+        } else {
+            let ratio = value / denominator;
+            let rb = ratio.to_bits() & 0x7fff_ffff_ffff_ffff;
+            if rb <= MIN_POS_BITS || rb >= INF_BITS {
+                return None;
+            }
+            let right_prod = ratio * right;
+            let left_prod = ratio * left;
+            let right_zero = right == 0.0;
+            let left_zero = left == 0.0;
+            let rp_bits = right_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
+            let lp_bits = left_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
+            if (!right_zero && !(MIN_POS_BITS..INF_BITS).contains(&rp_bits))
+                || (!left_zero && !(MIN_POS_BITS..INF_BITS).contains(&lp_bits))
+            {
+                return None;
+            }
+            [
+                if right_zero { 0.0 } else { right_prod },
+                if left_zero { 0.0 } else { left_prod },
+            ]
+        };
+        values[r] = saved + right_term;
+        saved = left_term;
+    }
+    values[runtime_j] = saved;
+    Some(())
+}
+
+#[inline]
 fn cox_de_boor_step<const J_CONST: usize, const N: usize, const M: usize>(
     values: &mut [f64; N],
     right_d: &[f64; M],
@@ -645,44 +695,7 @@ fn cox_de_boor_step<const J_CONST: usize, const N: usize, const M: usize>(
     const MIN_POS_BITS: u64 = f64::MIN_POSITIVE.to_bits();
     const INF_BITS: u64 = f64::INFINITY.to_bits();
     if J_CONST == 0 {
-        let mut saved = 0.0;
-        for r in 0..runtime_j {
-            let value = values[r];
-            let right = right_d[r];
-            let left = left_d[runtime_j - 1 - r];
-            let denominator = right + left;
-            if (denominator.to_bits() & 0x7fff_ffff_ffff_ffff) >= INF_BITS {
-                return None;
-            }
-            let [right_term, left_term] = if value == 0.0 || denominator == 0.0 {
-                [0.0; 2]
-            } else {
-                let ratio = value / denominator;
-                let rb = ratio.to_bits() & 0x7fff_ffff_ffff_ffff;
-                if rb <= MIN_POS_BITS || rb >= INF_BITS {
-                    return None;
-                }
-                let right_prod = ratio * right;
-                let left_prod = ratio * left;
-                let right_zero = right == 0.0;
-                let left_zero = left == 0.0;
-                let rp_bits = right_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
-                let lp_bits = left_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
-                if (!right_zero && !(MIN_POS_BITS..INF_BITS).contains(&rp_bits))
-                    || (!left_zero && !(MIN_POS_BITS..INF_BITS).contains(&lp_bits))
-                {
-                    return None;
-                }
-                [
-                    if right_zero { 0.0 } else { right_prod },
-                    if left_zero { 0.0 } else { left_prod },
-                ]
-            };
-            values[r] = saved + right_term;
-            saved = left_term;
-        }
-        values[runtime_j] = saved;
-        return Some(());
+        return cox_de_boor_step_runtime(values, right_d, left_d, runtime_j);
     }
     if J_CONST >= N || J_CONST > M {
         return None;
@@ -901,6 +914,7 @@ fn contract_kernel<
     const CHECK: bool,
     const ABS: bool,
     const UNROLL_POLY: bool,
+    const SKIP_SECOND_MAG: bool,
     const RATIONAL: bool,
     const S: usize,
     const L: usize,
@@ -1064,9 +1078,11 @@ fn contract_kernel<
                         along_sum[level][0] += blend * dx;
                         along_sum[level][1] += blend * dy;
                         along_sum[level][2] += blend * dz;
-                        along_mag[level][0] += mag * adx;
-                        along_mag[level][1] += mag * ady;
-                        along_mag[level][2] += mag * adz;
+                        if !(SKIP_SECOND_MAG && level == 2) {
+                            along_mag[level][0] += mag * adx;
+                            along_mag[level][1] += mag * ady;
+                            along_mag[level][2] += mag * adz;
+                        }
                     }
                 }
             }
@@ -1086,22 +1102,55 @@ fn contract_kernel<
                 let au0 = u0.abs();
                 let au1 = u1.abs();
                 let au2 = u2.abs();
-                for (sum, (blend, mag, v_level)) in sums.iter_mut().zip([
-                    (u0, au0, 0),
-                    (u1, au1, 0),
-                    (u0, au0, 1),
-                    (u2, au2, 0),
-                    (u1, au1, 1),
-                    (u0, au0, 2),
-                ]) {
-                    sum.add_polynomial(
-                        blend,
-                        mag,
-                        &along_sum[v_level],
-                        &along_mag[v_level],
-                        unit_sum[v_level],
-                        unit_mag[v_level],
+                if SKIP_SECOND_MAG {
+                    sums[0].add_polynomial(
+                        u0,
+                        au0,
+                        &along_sum[0],
+                        &along_mag[0],
+                        unit_sum[0],
+                        unit_mag[0],
                     );
+                    sums[1].add_polynomial(
+                        u1,
+                        au1,
+                        &along_sum[0],
+                        &along_mag[0],
+                        unit_sum[0],
+                        unit_mag[0],
+                    );
+                    sums[2].add_polynomial(
+                        u0,
+                        au0,
+                        &along_sum[1],
+                        &along_mag[1],
+                        unit_sum[1],
+                        unit_mag[1],
+                    );
+                    for (sum, (blend, v_level)) in [(3, (u2, 0)), (4, (u1, 1)), (5, (u0, 2))] {
+                        sums[sum].sum[0] += blend * along_sum[v_level][0];
+                        sums[sum].sum[1] += blend * along_sum[v_level][1];
+                        sums[sum].sum[2] += blend * along_sum[v_level][2];
+                        sums[sum].sum[3] += blend * unit_sum[v_level];
+                    }
+                } else {
+                    for (sum, (blend, mag, v_level)) in sums.iter_mut().zip([
+                        (u0, au0, 0),
+                        (u1, au1, 0),
+                        (u0, au0, 1),
+                        (u2, au2, 0),
+                        (u1, au1, 1),
+                        (u0, au0, 2),
+                    ]) {
+                        sum.add_polynomial(
+                            blend,
+                            mag,
+                            &along_sum[v_level],
+                            &along_mag[v_level],
+                            unit_sum[v_level],
+                            unit_mag[v_level],
+                        );
+                    }
                 }
             } else {
                 let mut u_lv = [0.0_f64; L];
@@ -1161,7 +1210,7 @@ fn contract_fixed<
             return None;
         }
     }
-    contract_kernel::<true, false, false, RATIONAL, S, L, N, M, V_SUP>(
+    contract_kernel::<true, false, false, false, RATIONAL, S, L, N, M, V_SUP>(
         u_basis,
         v_basis,
         U_SUP,
@@ -1171,11 +1220,18 @@ fn contract_fixed<
     )
 }
 
-/// Stack-allocated local control net for a single `(u_span, v_span)` on
-/// degree `<= 3` surfaces, reused across Newton iterates and line-search
-/// trials so row-pointer fetches and coordinate/weight range checks run once
-/// per span instead of once per iterate.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
+struct QuinticSpanPatch {
+    poles: [[[f64; 3]; QUINTIC_SUPPORT]; QUINTIC_SUPPORT],
+    weights: [[f64; QUINTIC_SUPPORT]; QUINTIC_SUPPORT],
+}
+
+/// Local control net for a single `(u_span, v_span)` on degree `<= 5`
+/// surfaces (inline stack storage for `<= 3`, lazily boxed for `4..=5`),
+/// reused across Newton iterates and line-search trials so row-pointer fetches
+/// and coordinate/weight range checks run once per span instead of once per
+/// iterate.
+#[derive(Clone)]
 pub(super) struct LocalSpanPatch {
     spans: [usize; 2],
     degrees: [usize; 2],
@@ -1183,9 +1239,20 @@ pub(super) struct LocalSpanPatch {
     valid: bool,
     poles: [[[f64; 3]; CUBIC_SUPPORT]; CUBIC_SUPPORT],
     weights: [[f64; CUBIC_SUPPORT]; CUBIC_SUPPORT],
+    quintic: Option<Box<QuinticSpanPatch>>,
 }
 
 impl LocalSpanPatch {
+    const EMPTY: Self = Self {
+        spans: [0; 2],
+        degrees: [0; 2],
+        rational: false,
+        valid: false,
+        poles: [[[0.0; 3]; CUBIC_SUPPORT]; CUBIC_SUPPORT],
+        weights: [[1.0; CUBIC_SUPPORT]; CUBIC_SUPPORT],
+        quintic: None,
+    };
+
     #[inline]
     fn matches(&self, spans: [usize; 2], degrees: [usize; 2], rational: bool) -> bool {
         self.spans == spans && self.degrees == degrees && self.rational == rational
@@ -1198,7 +1265,7 @@ impl LocalSpanPatch {
         degrees: [usize; 2],
     ) -> Option<Self> {
         let mut slot = None;
-        Self::populate_into::<P, RATIONAL>(&mut slot, rows, spans, degrees).copied()
+        Self::populate_into::<P, RATIONAL>(&mut slot, rows, spans, degrees).cloned()
     }
 
     fn populate_into<'a, P: GridPole, const RATIONAL: bool>(
@@ -1211,7 +1278,7 @@ impl LocalSpanPatch {
         let v_first = spans[1].checked_sub(degrees[1])?;
         let u_sup = degrees[0] + 1;
         let v_sup = degrees[1] + 1;
-        if u_sup > CUBIC_SUPPORT || v_sup > CUBIC_SUPPORT {
+        if u_sup > QUINTIC_SUPPORT || v_sup > QUINTIC_SUPPORT {
             return None;
         }
         let rows = rows.get(u_first..u_first + u_sup)?;
@@ -1220,30 +1287,51 @@ impl LocalSpanPatch {
                 return None;
             }
         }
-        let patch = slot.get_or_insert(Self {
-            spans,
-            degrees,
-            rational: RATIONAL,
-            valid: false,
-            poles: [[[0.0; 3]; CUBIC_SUPPORT]; CUBIC_SUPPORT],
-            weights: [[1.0; CUBIC_SUPPORT]; CUBIC_SUPPORT],
-        });
+        let is_cubic = u_sup <= CUBIC_SUPPORT && v_sup <= CUBIC_SUPPORT;
+        if slot.is_none() {
+            *slot = Some(Self::EMPTY);
+        }
+        let patch = slot.as_mut()?;
         patch.spans = spans;
         patch.degrees = degrees;
         patch.rational = RATIONAL;
         let mut valid = true;
-        for (a, row) in rows.iter().enumerate() {
-            let cols = &row[v_first..v_first + v_sup];
-            for (b, pole) in cols.iter().enumerate() {
-                let point = pole.point();
-                patch.poles[a][b] = [point.x, point.y, point.z];
-                valid &= in_coord_range_or_zero(point.x)
-                    & in_coord_range_or_zero(point.y)
-                    & in_coord_range_or_zero(point.z);
-                if RATIONAL {
-                    let weight = pole.weight();
-                    patch.weights[a][b] = weight;
-                    valid &= in_weight_range(weight);
+        if is_cubic {
+            for (a, row) in rows.iter().enumerate() {
+                let cols = &row[v_first..v_first + v_sup];
+                for (b, pole) in cols.iter().enumerate() {
+                    let point = pole.point();
+                    patch.poles[a][b] = [point.x, point.y, point.z];
+                    valid &= in_coord_range_or_zero(point.x)
+                        & in_coord_range_or_zero(point.y)
+                        & in_coord_range_or_zero(point.z);
+                    if RATIONAL {
+                        let weight = pole.weight();
+                        patch.weights[a][b] = weight;
+                        valid &= in_weight_range(weight);
+                    }
+                }
+            }
+        } else {
+            let q = patch.quintic.get_or_insert_with(|| {
+                Box::new(QuinticSpanPatch {
+                    poles: [[[0.0; 3]; QUINTIC_SUPPORT]; QUINTIC_SUPPORT],
+                    weights: [[1.0; QUINTIC_SUPPORT]; QUINTIC_SUPPORT],
+                })
+            });
+            for (a, row) in rows.iter().enumerate() {
+                let cols = &row[v_first..v_first + v_sup];
+                for (b, pole) in cols.iter().enumerate() {
+                    let point = pole.point();
+                    q.poles[a][b] = [point.x, point.y, point.z];
+                    valid &= in_coord_range_or_zero(point.x)
+                        & in_coord_range_or_zero(point.y)
+                        & in_coord_range_or_zero(point.z);
+                    if RATIONAL {
+                        let weight = pole.weight();
+                        q.weights[a][b] = weight;
+                        valid &= in_weight_range(weight);
+                    }
                 }
             }
         }
@@ -1255,11 +1343,68 @@ impl LocalSpanPatch {
 #[inline]
 fn contract_from_patch_fixed<
     const RATIONAL: bool,
+    const RELAXED_SECOND: bool,
     const S: usize,
     const L: usize,
+    const N: usize,
     const M: usize,
     const U_SUP: usize,
     const V_SUP: usize,
+>(
+    poles: &[[[f64; 3]; N]; N],
+    weights: &[[f64; N]; N],
+    bases: &[AxisBasis<N, M>; 2],
+) -> Option<([Lanes; S], [f64; 3])> {
+    let [u_basis, v_basis] = bases;
+    // A const-generic argument has to be one parameter, not an expression of several.
+    // Each arm builds its own closure: one closure passed to two monomorphizations
+    // does not infer.
+    if !RATIONAL && RELAXED_SECOND && S == 6 && L == 3 {
+        contract_kernel::<false, false, true, true, RATIONAL, S, L, N, M, V_SUP>(
+            u_basis,
+            v_basis,
+            U_SUP,
+            V_SUP,
+            None,
+            |a, b| {
+                let weight = if RATIONAL { weights[a][b] } else { 1.0 };
+                (poles[a][b], weight)
+            },
+        )
+    } else if !RATIONAL && S == 6 && L == 3 {
+        contract_kernel::<false, false, true, false, RATIONAL, S, L, N, M, V_SUP>(
+            u_basis,
+            v_basis,
+            U_SUP,
+            V_SUP,
+            None,
+            |a, b| {
+                let weight = if RATIONAL { weights[a][b] } else { 1.0 };
+                (poles[a][b], weight)
+            },
+        )
+    } else {
+        contract_kernel::<false, false, false, false, RATIONAL, S, L, N, M, V_SUP>(
+            u_basis,
+            v_basis,
+            U_SUP,
+            V_SUP,
+            None,
+            |a, b| {
+                let weight = if RATIONAL { weights[a][b] } else { 1.0 };
+                (poles[a][b], weight)
+            },
+        )
+    }
+}
+
+#[inline]
+fn contract_from_patch_cubic<
+    const RATIONAL: bool,
+    const RELAXED_SECOND: bool,
+    const S: usize,
+    const L: usize,
+    const M: usize,
 >(
     patch: &LocalSpanPatch,
     bases: &[AxisBasis<CUBIC_SUPPORT, M>; 2],
@@ -1267,53 +1412,123 @@ fn contract_from_patch_fixed<
     if !patch.valid {
         return None;
     }
+    let (poles, weights) = (&patch.poles, &patch.weights);
     let [u_basis, v_basis] = bases;
-    // A const-generic argument has to be one parameter, not an expression of several.
-    // Each arm builds its own closure: one closure passed to two monomorphizations
-    // does not infer.
-    if !RATIONAL && S == 6 && L == 3 {
-        contract_kernel::<false, false, true, RATIONAL, S, L, CUBIC_SUPPORT, M, V_SUP>(
-            u_basis,
-            v_basis,
-            U_SUP,
-            V_SUP,
-            None,
-            |a, b| {
-                let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
-                (patch.poles[a][b], weight)
-            },
-        )
-    } else {
-        contract_kernel::<false, false, false, RATIONAL, S, L, CUBIC_SUPPORT, M, V_SUP>(
-            u_basis,
-            v_basis,
-            U_SUP,
-            V_SUP,
-            None,
-            |a, b| {
-                let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
-                (patch.poles[a][b], weight)
-            },
-        )
+    match (u_basis.degree, v_basis.degree) {
+        (3, 3) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 4, 4>(
+                poles, weights, bases,
+            )
+        }
+        (3, 2) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 4, 3>(
+                poles, weights, bases,
+            )
+        }
+        (2, 3) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 3, 4>(
+                poles, weights, bases,
+            )
+        }
+        (2, 2) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 3, 3>(
+                poles, weights, bases,
+            )
+        }
+        (3, 1) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 4, 2>(
+                poles, weights, bases,
+            )
+        }
+        (1, 3) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 2, 4>(
+                poles, weights, bases,
+            )
+        }
+        (2, 1) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 3, 2>(
+                poles, weights, bases,
+            )
+        }
+        (1, 2) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 2, 3>(
+                poles, weights, bases,
+            )
+        }
+        (1, 1) => {
+            contract_from_patch_fixed::<RATIONAL, RELAXED_SECOND, S, L, CUBIC_SUPPORT, M, 2, 2>(
+                poles, weights, bases,
+            )
+        }
+        _ => None,
     }
 }
 
 #[inline]
-fn contract_from_patch<const RATIONAL: bool, const S: usize, const L: usize, const M: usize>(
+fn contract_from_patch_quintic<
+    const RATIONAL: bool,
+    const S: usize,
+    const L: usize,
+    const M: usize,
+>(
     patch: &LocalSpanPatch,
-    bases: &[AxisBasis<CUBIC_SUPPORT, M>; 2],
+    bases: &[AxisBasis<QUINTIC_SUPPORT, M>; 2],
 ) -> Option<([Lanes; S], [f64; 3])> {
+    if !patch.valid {
+        return None;
+    }
+    let q = patch.quintic.as_deref()?;
+    let (poles, weights) = (&q.poles, &q.weights);
     let [u_basis, v_basis] = bases;
     match (u_basis.degree, v_basis.degree) {
-        (3, 3) => contract_from_patch_fixed::<RATIONAL, S, L, M, 4, 4>(patch, bases),
-        (3, 2) => contract_from_patch_fixed::<RATIONAL, S, L, M, 4, 3>(patch, bases),
-        (2, 3) => contract_from_patch_fixed::<RATIONAL, S, L, M, 3, 4>(patch, bases),
-        (2, 2) => contract_from_patch_fixed::<RATIONAL, S, L, M, 3, 3>(patch, bases),
-        (3, 1) => contract_from_patch_fixed::<RATIONAL, S, L, M, 4, 2>(patch, bases),
-        (1, 3) => contract_from_patch_fixed::<RATIONAL, S, L, M, 2, 4>(patch, bases),
-        (2, 1) => contract_from_patch_fixed::<RATIONAL, S, L, M, 3, 2>(patch, bases),
-        (1, 2) => contract_from_patch_fixed::<RATIONAL, S, L, M, 2, 3>(patch, bases),
-        (1, 1) => contract_from_patch_fixed::<RATIONAL, S, L, M, 2, 2>(patch, bases),
+        (4, 3) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 5, 4>(
+            poles, weights, bases,
+        ),
+        (3, 4) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 4, 5>(
+            poles, weights, bases,
+        ),
+        (4, 4) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 5, 5>(
+            poles, weights, bases,
+        ),
+        (4, 2) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 5, 3>(
+            poles, weights, bases,
+        ),
+        (2, 4) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 3, 5>(
+            poles, weights, bases,
+        ),
+        (4, 1) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 5, 2>(
+            poles, weights, bases,
+        ),
+        (1, 4) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 2, 5>(
+            poles, weights, bases,
+        ),
+        (5, 5) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 6, 6>(
+            poles, weights, bases,
+        ),
+        (5, 4) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 6, 5>(
+            poles, weights, bases,
+        ),
+        (4, 5) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 5, 6>(
+            poles, weights, bases,
+        ),
+        (5, 3) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 6, 4>(
+            poles, weights, bases,
+        ),
+        (3, 5) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 4, 6>(
+            poles, weights, bases,
+        ),
+        (5, 2) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 6, 3>(
+            poles, weights, bases,
+        ),
+        (2, 5) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 3, 6>(
+            poles, weights, bases,
+        ),
+        (5, 1) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 6, 2>(
+            poles, weights, bases,
+        ),
+        (1, 5) => contract_from_patch_fixed::<RATIONAL, false, S, L, QUINTIC_SUPPORT, M, 2, 6>(
+            poles, weights, bases,
+        ),
         _ => None,
     }
 }
@@ -1410,7 +1625,7 @@ fn contract_generic<
             return None;
         }
     }
-    contract_kernel::<true, true, false, RATIONAL, S, L, N, M, N>(
+    contract_kernel::<true, true, false, false, RATIONAL, S, L, N, M, N>(
         u_basis,
         v_basis,
         u_sup,
@@ -1437,10 +1652,10 @@ pub(super) fn surface_eval_hinted<
     basis_out: Option<&mut Option<FastBasisPair>>,
 ) -> Option<SurfaceLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        if ORDER >= 1 {
+        if !WANT_CACHE {
             if let Some(patch_slot) = patch {
                 return surface_cubic_patched::<ORDER, S, L, RELAXED_SECOND>(
-                    surface, at, span_hints, patch_slot, charged,
+                    surface, at, span_hints, patch_slot, charged, basis_out,
                 );
             }
         }
@@ -1448,6 +1663,13 @@ pub(super) fn surface_eval_hinted<
             surface, at, span_hints, charged, basis_out,
         )
     } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
+        if !WANT_CACHE {
+            if let Some(patch_slot) = patch {
+                return surface_quintic_patched::<ORDER, S, L, RELAXED_SECOND>(
+                    surface, at, span_hints, patch_slot, charged, basis_out,
+                );
+            }
+        }
         surface_eval_with_support::<ORDER, S, L, QUINTIC_SUPPORT, LEVELS, WANT_CACHE, RELAXED_SECOND>(
             surface, at, span_hints, charged, basis_out,
         )
@@ -1469,6 +1691,7 @@ fn surface_cubic_patched<
     span_hints: Option<[usize; 2]>,
     patch_slot: &mut Option<LocalSpanPatch>,
     charged: bool,
+    basis_out: Option<&mut Option<FastBasisPair>>,
 ) -> Option<SurfaceLanes> {
     let mut bases = [AxisBasis::<CUBIC_SUPPORT, L>::EMPTY; 2];
     surface_bases_fast::<ORDER, CUBIC_SUPPORT, L, false>(
@@ -1480,12 +1703,12 @@ fn surface_cubic_patched<
         return match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
                 grid_lanes_with::<_, false, ORDER, S, L, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
-                    rows, &bases, charged, None,
+                    rows, &bases, charged, basis_out,
                 )
             }
             NurbsPoleGrid::Rational { rows } => {
                 grid_lanes_with::<_, true, ORDER, S, L, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
-                    rows, &bases, charged, None,
+                    rows, &bases, charged, basis_out,
                 )
             }
         };
@@ -1500,13 +1723,14 @@ fn surface_cubic_patched<
             } else {
                 LocalSpanPatch::populate_into::<_, false>(patch_slot, rows, spans, degrees)?
             };
-            let (sums, reference) = contract_from_patch::<false, S, L, L>(patch, &bases)?;
+            let (sums, reference) =
+                contract_from_patch_cubic::<false, RELAXED_SECOND, S, L, L>(patch, &bases)?;
             finish_surface_lanes::<false, ORDER, S, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
                 sums,
                 reference,
                 &bases,
                 charged,
-                None,
+                basis_out,
                 || {
                     quad_twist_is_zero(
                         patch.poles[0][0],
@@ -1526,13 +1750,89 @@ fn surface_cubic_patched<
             } else {
                 LocalSpanPatch::populate_into::<_, true>(patch_slot, rows, spans, degrees)?
             };
-            let (sums, reference) = contract_from_patch::<true, S, L, L>(patch, &bases)?;
+            let (sums, reference) =
+                contract_from_patch_cubic::<true, RELAXED_SECOND, S, L, L>(patch, &bases)?;
             finish_surface_lanes::<true, ORDER, S, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
                 sums,
                 reference,
                 &bases,
                 charged,
-                None,
+                basis_out,
+                || false,
+            )
+        }
+    }
+}
+
+fn surface_quintic_patched<
+    const ORDER: usize,
+    const S: usize,
+    const L: usize,
+    const RELAXED_SECOND: bool,
+>(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    patch_slot: &mut Option<LocalSpanPatch>,
+    charged: bool,
+    basis_out: Option<&mut Option<FastBasisPair>>,
+) -> Option<SurfaceLanes> {
+    let mut bases = [AxisBasis::<QUINTIC_SUPPORT, L>::EMPTY; 2];
+    surface_bases_fast::<ORDER, QUINTIC_SUPPORT, L, false>(
+        surface, at, &mut bases, span_hints, charged,
+    )?;
+    let spans = [bases[0].span, bases[1].span];
+    let degrees = [bases[0].degree, bases[1].degree];
+    if degrees[0] == 0 || degrees[1] == 0 {
+        return match surface.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                grid_lanes_with::<_, false, ORDER, S, L, QUINTIC_SUPPORT, L, false, RELAXED_SECOND>(
+                    rows, &bases, charged, basis_out,
+                )
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                grid_lanes_with::<_, true, ORDER, S, L, QUINTIC_SUPPORT, L, false, RELAXED_SECOND>(
+                    rows, &bases, charged, basis_out,
+                )
+            }
+        };
+    }
+    match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            let patch = if patch_slot
+                .as_ref()
+                .is_some_and(|p| p.matches(spans, degrees, false))
+            {
+                patch_slot.as_ref()?
+            } else {
+                LocalSpanPatch::populate_into::<_, false>(patch_slot, rows, spans, degrees)?
+            };
+            let (sums, reference) = contract_from_patch_quintic::<false, S, L, L>(patch, &bases)?;
+            finish_surface_lanes::<false, ORDER, S, QUINTIC_SUPPORT, L, false, RELAXED_SECOND>(
+                sums,
+                reference,
+                &bases,
+                charged,
+                basis_out,
+                || false,
+            )
+        }
+        NurbsPoleGrid::Rational { rows } => {
+            let patch = if patch_slot
+                .as_ref()
+                .is_some_and(|p| p.matches(spans, degrees, true))
+            {
+                patch_slot.as_ref()?
+            } else {
+                LocalSpanPatch::populate_into::<_, true>(patch_slot, rows, spans, degrees)?
+            };
+            let (sums, reference) = contract_from_patch_quintic::<true, S, L, L>(patch, &bases)?;
+            finish_surface_lanes::<true, ORDER, S, QUINTIC_SUPPORT, L, false, RELAXED_SECOND>(
+                sums,
+                reference,
+                &bases,
+                charged,
+                basis_out,
                 || false,
             )
         }
@@ -1639,17 +1939,23 @@ impl<const S: usize> Partials<S> {
     #[inline]
     fn quotient(
         &mut self,
-        denom: (bool, f64, f64, f64),
+        denom: (bool, f64, f64, f64, f64),
         sum: usize,
         axis: usize,
         numerator: f64,
         scale: f64,
     ) -> (f64, f64) {
-        let (unit, weight, abs_weight, w0_scale) = denom;
+        let (unit, weight, abs_weight, inv_abs_w, w0_scale) = denom;
         let value = if unit { numerator } else { numerator / weight };
         self.values[sum][axis] = value;
         let bound = scale + value.abs() * w0_scale;
-        let out_scale = if unit { bound } else { bound / abs_weight };
+        let out_scale = if unit {
+            bound
+        } else if inv_abs_w != 0.0 {
+            bound * inv_abs_w * (1.0 + 4.0 * f64::EPSILON)
+        } else {
+            bound / abs_weight
+        };
         self.scales[sum][axis] = out_scale;
         (value, out_scale)
     }
@@ -1659,7 +1965,18 @@ impl<const S: usize> Partials<S> {
         let weight = sums[POINT].sum[3];
         let w0_scale = sums[POINT].magnitude[3];
         let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
-        let denom = (unit, weight, weight.abs(), w0_scale);
+        let abs_weight = weight.abs();
+        let inv_abs_w = if !unit && abs_weight.is_normal() {
+            let inv = 1.0 / abs_weight;
+            if inv.is_normal() {
+                inv
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        let denom = (unit, weight, abs_weight, inv_abs_w, w0_scale);
         let mut out = Self {
             values: [[0.0; 3]; S],
             scales: [[0.0; 3]; S],
@@ -1811,7 +2128,18 @@ impl<const S: usize> Partials<S> {
         } else {
             !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0)
         };
-        let denom = (unit, weight, weight.abs(), w0_scale);
+        let abs_weight = weight.abs();
+        let inv_abs_w = if !unit && abs_weight.is_normal() {
+            let inv = 1.0 / abs_weight;
+            if inv.is_normal() {
+                inv
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        let denom = (unit, weight, abs_weight, inv_abs_w, w0_scale);
         let mut out = Self {
             values: [[0.0; 3]; S],
             scales: [[0.0; 3]; S],
@@ -2257,15 +2585,25 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
         steps: 0,
         levels: [cache.v_values, *v_slopes],
     };
-    let ([du_sum, dv_sum], _) =
-        contract_kernel::<false, true, false, RATIONAL, 2, 2, CUBIC_SUPPORT, 2, CUBIC_SUPPORT>(
-            &u_basis,
-            &v_basis,
-            u_sup,
-            v_sup,
-            Some(cache.reference),
-            |a, b| read_pole::<P, RATIONAL>(support_rows[a][v_first + b]),
-        )?;
+    let ([du_sum, dv_sum], _) = contract_kernel::<
+        false,
+        true,
+        false,
+        false,
+        RATIONAL,
+        2,
+        2,
+        CUBIC_SUPPORT,
+        2,
+        CUBIC_SUPPORT,
+    >(
+        &u_basis,
+        &v_basis,
+        u_sup,
+        v_sup,
+        Some(cache.reference),
+        |a, b| read_pole::<P, RATIONAL>(support_rows[a][v_first + b]),
+    )?;
     let sums = [cache.point_sum, du_sum, dv_sum];
     let acceptance = acceptance_for(u_deg, v_deg)?;
     let partials = Partials::of::<RATIONAL, 1>(&sums);
@@ -3116,9 +3454,15 @@ mod h15c_tests {
                             }
                             .unwrap();
                             let got = if rational {
-                                contract_from_patch::<true, 1, 1, 1>(&local_patch, &bases0)
+                                contract_from_patch_cubic::<true, false, 1, 1, 1>(
+                                    &local_patch,
+                                    &bases0,
+                                )
                             } else {
-                                contract_from_patch::<false, 1, 1, 1>(&local_patch, &bases0)
+                                contract_from_patch_cubic::<false, false, 1, 1, 1>(
+                                    &local_patch,
+                                    &bases0,
+                                )
                             };
                             match (want, got) {
                                 (None, None) => {}
@@ -3136,8 +3480,11 @@ mod h15c_tests {
                                 _ => panic!("admission mismatch"),
                             }
                             local_patch.valid = false;
-                            assert!(contract_from_patch::<false, 1, 1, 1>(&local_patch, &bases0)
-                                .is_none());
+                            assert!(contract_from_patch_cubic::<false, false, 1, 1, 1>(
+                                &local_patch,
+                                &bases0
+                            )
+                            .is_none());
                         }
                         if surface_bases_fast::<1, CUBIC_SUPPORT, 2, false>(
                             &surface,
@@ -3174,9 +3521,15 @@ mod h15c_tests {
                                 }
                             };
                             let got = if rational {
-                                contract_from_patch::<true, 3, 2, 2>(&local_patch, &bases1)
+                                contract_from_patch_cubic::<true, false, 3, 2, 2>(
+                                    &local_patch,
+                                    &bases1,
+                                )
                             } else {
-                                contract_from_patch::<false, 3, 2, 2>(&local_patch, &bases1)
+                                contract_from_patch_cubic::<false, false, 3, 2, 2>(
+                                    &local_patch,
+                                    &bases1,
+                                )
                             };
                             match (want, got) {
                                 (None, None) => {}

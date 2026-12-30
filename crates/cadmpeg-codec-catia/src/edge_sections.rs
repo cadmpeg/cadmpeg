@@ -9,6 +9,8 @@
 //! Without display points, the edge is the line, the arc nearest to its chord,
 //! or the border of an adjacent NURBS surface.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
@@ -48,7 +50,7 @@ use trace::{Outlines, Trace};
 
 const LARGEST_TOLERANCE_MM: f64 = 0.1;
 const UNDISPLAYED_MM: f64 = 0.2;
-const VERTEX_MM: f64 = 2.0e-3;
+const VERTEX_MM: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
 const TOLERANCE_STEP_MM: f64 = 1.0e-9;
 const PARAMETER_CURVE_MM: f64 = 1.0e-2;
 const EXACT_POINTS: usize = 5;
@@ -173,7 +175,9 @@ fn complete_curves(
         .count();
     let sampled = u64_from_index(sampled);
     let assumed = u64_from_index(completed.iter().filter(|found| found.assumed).count());
-    let left = u64_from_index(missing.len() - completed.len());
+    let left = u64_from_index(missing.len().checked_sub(completed.len()).ok_or_else(|| {
+        CodecError::malformed("CATIA edge section completed count exceeds missing edges")
+    })?);
     let constructions = first_by_id(
         ir.geometry
             .procedural_curves
@@ -393,12 +397,12 @@ fn sampled_edges_touching(ir: &CadIr, cached: &HashSet<SurfaceId>) -> Vec<(usize
             if count < 2 {
                 return None;
             }
-            let interior = polyline
+            let mut interior = polyline
                 .points()
                 .skip(1)
-                .take(count - 2)
                 .map(FinitePoint3::get)
                 .collect::<Vec<_>>();
+            interior.pop();
             Some((edge_index, interior))
         })
         .collect()
@@ -496,7 +500,7 @@ fn curves(
     let index = ModelIndex::new_model_only(ir);
     let records = TopologyRecords::new(geometry);
     let supports = build_supports(&index, &records, &targets);
-    let outlines = Outlines::new(ir);
+    let outlines = Outlines::new(ir)?;
     let lookup = Lookup {
         ctx,
         ir,
@@ -624,7 +628,10 @@ fn pairs(count: usize) -> (Vec<Vec<usize>>, bool) {
         _ => {
             let mut result = Vec::new();
             for first in 0..count {
-                for second in first + 1..count {
+                let Some(start) = first.checked_add(1) else {
+                    break;
+                };
+                for second in start..count {
                     if result.len() == MAX_SURFACE_PAIRS {
                         return (result, true);
                     }
@@ -868,7 +875,13 @@ fn lift(
             let fraction = f64::from(step) / f64::from(LIFT_STEPS);
             points.extend(at_raw(start_param + (end_param - start_param) * fraction)?);
         }
-        if points.len() != usize::try_from(LIFT_STEPS).map_or(0, |steps| steps + 1) {
+        let Some(expected_points) = usize::try_from(LIFT_STEPS)
+            .ok()
+            .and_then(|steps| steps.checked_add(1))
+        else {
+            continue;
+        };
+        if points.len() != expected_points {
             continue;
         }
         let miss = |points: &[Point3]| {

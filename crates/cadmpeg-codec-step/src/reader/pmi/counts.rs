@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source control counts compared with decoded products and PMI.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -245,11 +246,7 @@ pub(in crate::reader) fn decode(
 }
 
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    record
-        .partial("REPRESENTATION_ITEM")
-        .or_else(|| record.partial("INTEGER_REPRESENTATION_ITEM"))?
-        .parameters
-        .first()
+    super::super::item_name_value(record, &["INTEGER_REPRESENTATION_ITEM"])
 }
 
 enum Whole {
@@ -498,24 +495,31 @@ fn decoded_counts(
         for owner in owners.get(&source).into_iter().flatten() {
             let count = counts.entry(owner.clone()).or_default();
             match &annotation.definition {
-                PmiDefinition::Presentation(_) => count.annotations += 1,
-                PmiDefinition::Datum { .. } if feature_datums.contains(&source) => {
-                    count.datums += 1;
+                PmiDefinition::Presentation(_) => {
+                    count.annotations = count
+                        .annotations
+                        .checked_add(1)
+                        .unwrap_or(count.annotations);
                 }
-                PmiDefinition::DatumTarget { .. } => count.targets += 1,
+                PmiDefinition::Datum { .. } if feature_datums.contains(&source) => {
+                    count.datums = count.datums.checked_add(1).unwrap_or(count.datums);
+                }
+                PmiDefinition::DatumTarget { .. } => {
+                    count.targets = count.targets.checked_add(1).unwrap_or(count.targets);
+                }
                 PmiDefinition::Dimension(_) => {
                     let location = record
                         .partials
                         .iter()
                         .any(|part| part.name.contains("LOCATION"));
                     if location {
-                        count.locations += 1;
+                        count.locations = count.locations.checked_add(1).unwrap_or(count.locations);
                     } else {
-                        count.sizes += 1;
+                        count.sizes = count.sizes.checked_add(1).unwrap_or(count.sizes);
                     }
                 }
                 PmiDefinition::GeometricTolerance { composite_of, .. } => {
-                    count.tolerances += 1;
+                    count.tolerances = count.tolerances.checked_add(1).unwrap_or(count.tolerances);
                     if let Some(upper) = composite_of {
                         if let Some(upper) = upper
                             .as_str()

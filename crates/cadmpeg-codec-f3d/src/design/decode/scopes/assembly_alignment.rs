@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact assembly alignment scopes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::assembly_operand_frames::exact_as_built_operand_frames;
 use super::assembly_operand_frames::exact_assembly_operand_frames;
@@ -61,9 +62,12 @@ pub(super) fn trailing_reference_members_match(
 }
 
 fn members_match_at(scope: &DesignParameterScope, start: usize, owners: &[Located<u32>]) -> bool {
+    let Some(end) = start.checked_add(owners.len()) else {
+        return false;
+    };
     scope
         .reference_members()
-        .values_in(start..start + owners.len())
+        .values_in(start..end)
         .is_some_and(|values| values.eq(owners.iter().map(|owner| &owner.value)))
 }
 
@@ -83,7 +87,7 @@ pub(super) fn read_owner_run(
     let offset = u64_from_index(view.position());
     let mut references = located_references(view, typed)?;
     for reference in &mut references {
-        reference.offset -= 1;
+        reference.offset = reference.offset.checked_sub(1)?;
     }
     Some(assembly::DesignAssemblyOwnerRun {
         count: Located {
@@ -118,11 +122,16 @@ fn placement_ordered_owner_run(
             crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)
         })
         .unwrap_or_default();
-    let stored = located_references_at(
-        bytes,
-        start + as_built::ADDITIONAL_OWNER_COUNT + shift,
-        false,
-    );
+    let Some(stored_at) = start
+        .checked_add(as_built::ADDITIONAL_OWNER_COUNT)
+        .and_then(|at| at.checked_add(shift))
+    else {
+        return false;
+    };
+    let Some(expected_table_len) = 9_usize.checked_add(count) else {
+        return false;
+    };
+    let stored = located_references_at(bytes, stored_at, false);
     let additional_owners = lanes.get(4..).unwrap_or_default();
     let table = scope.reference_members();
     let compact = compact_shift.is_some();
@@ -135,7 +144,7 @@ fn placement_ordered_owner_run(
                 .map(|owner| owner.value)
                 .eq(additional_owners.iter().map(|owner| owner.record_index()))
         })
-        && (compact || table.len() == 9 + count)
+        && (compact || table.len() == expected_table_len)
         && additional_owners
             .iter()
             .all(|owner| scope.names_record(owner.record_index()))
@@ -241,26 +250,35 @@ fn legacy_assembly_alignment(
             .is_some_and(|(guid, version)| {
                 version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
             })
-            || bytes.get(start + 11..start + layout::FIRST_LEADING_REFERENCE) != Some(&[0; 10])
+            || bytes
+                .get(start.checked_add(11)?..start.checked_add(layout::FIRST_LEADING_REFERENCE)?)
+                != Some(&[0; 10])
             || [
                 layout::FIRST_LEADING_REFERENCE,
                 layout::SECOND_LEADING_REFERENCE,
             ]
             .into_iter()
             .any(|offset| {
-                super::shared_frames::marked_record_reference(bytes, start + offset)
+                start
+                    .checked_add(offset)
+                    .and_then(|at| super::shared_frames::marked_record_reference(bytes, at))
                     .is_none_or(|target| target == 0)
             })
             || super::shared_frames::marked_record_reference(
                 bytes,
-                start + layout::JOINT_REFERENCE + 11 * count,
+                start
+                    .checked_add(layout::JOINT_REFERENCE)?
+                    .checked_add(11_usize.checked_mul(count)?)?,
             ) != scope.record_index.checked_sub(1)
         {
             return None;
         }
-        let (owners, _) =
-            located_references_at(bytes, start + layout::ADDITIONAL_OWNER_COUNT, false)
-                .filter(|(owners, _)| owners.len() == count)?;
+        let (owners, _) = located_references_at(
+            bytes,
+            start.checked_add(layout::ADDITIONAL_OWNER_COUNT)?,
+            false,
+        )
+        .filter(|(owners, _)| owners.len() == count)?;
         for (ordinal, index) in owners.iter().map(|owner| owner.value).enumerate() {
             if scope
                 .reference_members()
@@ -281,13 +299,18 @@ fn legacy_assembly_alignment(
         use crate::layout::assembly_ownerless_as_built_scope as prefix;
         let start = usize::try_from(scope.byte_offset()).ok()?;
         if (shift != 0
-            && (bytes.get(start + property::PROPERTY_PRESENCE).copied()
+            && (bytes
+                .get(start.checked_add(property::PROPERTY_PRESENCE)?)
+                .copied()
                 != Some(property::PROPERTY_PRESENCE_VALUE)
-                || View::u32_le_at(bytes, start + property::PROPERTY_COUNT)
+                || View::u32_le_at(bytes, start.checked_add(property::PROPERTY_COUNT)?)
                     != Some(property::PROPERTY_COUNT_VALUE)))
             || super::shared_frames::marked_record_reference(
                 bytes,
-                start + prefix::JOINT_REFERENCE + 11 * count + shift,
+                start
+                    .checked_add(prefix::JOINT_REFERENCE)?
+                    .checked_add(11_usize.checked_mul(count)?)?
+                    .checked_add(shift)?,
             ) != scope.record_index.checked_sub(1)
         {
             return None;
@@ -301,8 +324,10 @@ fn legacy_assembly_alignment(
             use crate::layout::assembly_operand_path_locator_reference_run as locators;
             let start = usize::try_from(scope.byte_offset()).ok()?;
             let joint = scope.record_index.checked_sub(1)?;
-            let joint_reference =
-                start.checked_add(frame::LOCATOR_COUNT + locators::LEN + shift)?;
+            let joint_reference = start
+                .checked_add(frame::LOCATOR_COUNT)?
+                .checked_add(locators::LEN)?
+                .checked_add(shift)?;
             if shift != 0 {
                 let mut property = View::over_retained(bytes);
                 property.seek(start.checked_add(shifted::PROPERTY_PRESENCE)?)?;
@@ -522,9 +547,10 @@ fn legacy_assembly_alignment(
                 })
                 .unwrap_or_default();
             Some(
-                usize::try_from(scope.byte_offset()).ok()?
-                    + as_built::ADDITIONAL_OWNER_COUNT
-                    + shift,
+                usize::try_from(scope.byte_offset())
+                    .ok()?
+                    .checked_add(as_built::ADDITIONAL_OWNER_COUNT)?
+                    .checked_add(shift)?,
             )
         } else {
             None

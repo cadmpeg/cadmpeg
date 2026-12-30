@@ -1,5 +1,7 @@
 //! `e5` family record decoders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod conics;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};

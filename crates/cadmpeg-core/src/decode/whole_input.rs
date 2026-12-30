@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A detection prefix proven to hold every byte of its source.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::io::SeekFrom;
 

@@ -853,6 +853,54 @@ fn unix_xmt_preamble(format: &str, filename: &str, newline: &str) -> Vec<u8> {
 }
 
 #[test]
+fn non_transmit_journal_and_schema_guises_report_source_guise_loss() {
+    let pad = |head: &str| format!("{head}{}", "*".repeat(80 - head.len()));
+    let preamble = |format: &str, guise: &str| {
+        let mut out = Vec::new();
+        for line in [
+            pad("**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"),
+            pad("**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789"),
+            format!("**PART1;MC=x86_64;OS=Linux;FORMAT={format};GUISE={guise};"),
+            "**PART2;SCH=SCH_999_13006;USFLD_SIZE=0;".to_owned(),
+            "**PART3;".to_owned(),
+            pad("**END_OF_HEADER"),
+        ] {
+            out.extend_from_slice(line.as_bytes());
+            out.push(b'\n');
+        }
+        out
+    };
+
+    let mut journal = preamble("text", "journal");
+    journal.extend_from_slice(
+        b": JOURNAL FILE created by modeller version 1\n<STAMOD %1 3 \"kid\" 0\n",
+    );
+    let decoded = decode(&journal).expect("journal decodes as non-transmit");
+    assert!(!decoded.report().geometry_transferred());
+    let losses = &decoded.report().losses;
+    assert!(losses.iter().any(|loss| {
+        loss.code == XtLossCode::SourceNonTransmitGuise.kind()
+            && loss.message.contains("GUISE=journal")
+    }));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != XtLossCode::SourceTextStreamStopped.kind()));
+
+    let mut schema = preamble("binary", "schema");
+    schema.extend_from_slice(b"B\x00\x00\x00\x00");
+    let decoded = decode(&schema).expect("schema decodes as non-transmit");
+    assert!(!decoded.report().geometry_transferred());
+    let losses = &decoded.report().losses;
+    assert!(losses.iter().any(|loss| {
+        loss.code == XtLossCode::SourceNonTransmitGuise.kind()
+            && loss.message.contains("GUISE=schema")
+    }));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
+}
+
+#[test]
 fn xmt_bin_companion_stream_detects_inspects_decodes_and_writes_like_x_b() {
     use cadmpeg_core::container::ContainerRole;
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};

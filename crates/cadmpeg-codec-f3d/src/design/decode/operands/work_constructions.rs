@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Work point, hole location, work plane, and vertex recipe bindings.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::entity_selections::{
     parse_entity_selection_frame, parse_work_point_sketch_point_frame, WorkPointSketchPointFrame,
@@ -543,7 +544,7 @@ pub(in crate::design::decode) fn work_plane_input_selection(
     )
 }
 
-const PATH_CURVE_IDENTITY_TYPE_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+pub(crate) const PATH_CURVE_IDENTITY_TYPE_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
 
 /// Whether `registrations` lists `record` only as an entity selection of
 /// version 1 and its fourth record only as a sketch-curve identity of version 0.
@@ -918,24 +919,25 @@ fn work_plane_sketch_profile_input(
         return None;
     }
     let n1_at = nested.offset;
-    let next_at = crate::metastream::next_indexed_record_offset(bytes, n1_at + 11)?;
+    let body_at = n1_at.checked_add(11_usize)?;
+    let next_at = crate::metastream::next_indexed_record_offset(bytes, body_at)?;
     if next_at.checked_sub(n1_at) != Some(77)
-        || bytes.get(n1_at + 11..n1_at + 31) != Some(&PREFIX)
-        || bytes.get(n1_at + 69..n1_at + 77) != Some(&[0; 8])
+        || bytes.get(body_at..n1_at.checked_add(31_usize)?) != Some(&PREFIX)
+        || bytes.get(n1_at.checked_add(69_usize)?..n1_at.checked_add(77_usize)?) != Some(&[0; 8])
     {
         return None;
     }
-    let mut cursor = n1_at + 31;
+    let mut cursor = n1_at.checked_add(31_usize)?;
     let (sketch_target, sketch_guid) =
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
-    if sketch_guid.is_some() || cursor != n1_at + 42 {
+    if sketch_guid.is_some() || cursor != n1_at.checked_add(42_usize)? {
         return None;
     }
-    let mut backlink_cursor = n1_at + 50;
+    let mut backlink_cursor = n1_at.checked_add(50_usize)?;
     let (backlink_target, backlink_guid) =
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut backlink_cursor)?.into_local()?;
     if backlink_guid.is_some()
-        || backlink_cursor != n1_at + 61
+        || backlink_cursor != n1_at.checked_add(61_usize)?
         || backlink_target != u64::from(record_index)
     {
         return None;
@@ -945,7 +947,7 @@ fn work_plane_sketch_profile_input(
         cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchProfileInput {
             record_index,
             sketch_record_index,
-            sketch_record_offset: u64::try_from(n1_at + 32).ok()?,
+            sketch_record_offset: u64::try_from(n1_at.checked_add(32_usize)?).ok()?,
         },
     )
 }

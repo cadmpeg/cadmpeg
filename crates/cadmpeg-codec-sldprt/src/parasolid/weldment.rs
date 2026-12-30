@@ -16,12 +16,19 @@ pub(super) fn extract(
         .checked_add(prefix::LEN)
         .filter(|end| *end <= payload.len())
     {
-        let word = View::u32_le_at(payload, cursor + prefix::LEADING_WORD);
+        let word = cursor
+            .checked_add(prefix::LEADING_WORD)
+            .and_then(|at| View::u32_le_at(payload, at));
         if word != Some(prefix::LEADING_WORD_VALUE) || !payload[start..].starts_with(b"PS\0\0") {
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1) else {
+                break;
+            };
+            cursor = next;
             continue;
         }
-        let length = View::u32_le_at(payload, cursor + prefix::STREAM_LEN)
+        let length = cursor
+            .checked_add(prefix::STREAM_LEN)
+            .and_then(|at| View::u32_le_at(payload, at))
             .and_then(|length| usize::try_from(length).ok())
             .filter(|length| *length > 0)
             .ok_or_else(|| CodecError::malformed("SLDPRT weldment XT length is not positive"))?;
@@ -39,9 +46,13 @@ pub(super) fn extract(
             .checked_sub(terminal::LEN)
             .filter(|offset| *offset >= header.body_offset)
             .ok_or_else(|| CodecError::malformed("SLDPRT weldment XT extent cuts its header"))?;
-        if View::u16_be_at(bytes, terminal_at + terminal::NODE_TYPE)
+        if terminal_at
+            .checked_add(terminal::NODE_TYPE)
+            .and_then(|at| View::u16_be_at(bytes, at))
             != Some(terminal::NODE_TYPE_VALUE)
-            || View::u16_be_at(bytes, terminal_at + terminal::NULL_INDEX_WIRE)
+            || terminal_at
+                .checked_add(terminal::NULL_INDEX_WIRE)
+                .and_then(|at| View::u16_be_at(bytes, at))
                 != Some(terminal::NULL_INDEX_WIRE_VALUE)
         {
             return Err(CodecError::malformed(

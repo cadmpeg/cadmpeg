@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The root of an assembly's configuration stream and the entries that it
 //! lists, of which the components are the ones with a placement.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -101,29 +102,43 @@ pub(super) fn root(
             short_root_tail::LEN,
         )
     };
-    if !is_named(payload, end + form) {
+    let Some(form_at) = end.checked_add(form) else {
+        return Ok(None);
+    };
+    if !is_named(payload, form_at) {
         return Ok(None);
     }
-    let stated = match View::u32_le_at(payload, end + group) {
+    let Some(group_at) = end.checked_add(group) else {
+        return Ok(None);
+    };
+    let stated = match View::u32_le_at(payload, group_at) {
         Some(lists) if lists == u32::from(ABSENT) => 0,
         Some(lists) if lists == u32::from(PRESENT) => {
-            let Some(stated) = View::u16_le_at(payload, end + count) else {
+            let Some(count_at) = end.checked_add(count) else {
+                return Ok(None);
+            };
+            let Some(stated) = View::u16_le_at(payload, count_at) else {
                 return Ok(None);
             };
             usize::from(stated)
         }
         _ => return Ok(None),
     };
+    let Some(first_at) = end.checked_add(first) else {
+        return Ok(None);
+    };
     Ok(Some(Root {
         name,
         stated,
-        first: end + first,
+        first: first_at,
     }))
 }
 
 /// Where the first declaration of `class` from `from` on starts and ends.
 pub(super) fn declared(payload: &[u8], from: usize, class: &str) -> Option<(usize, usize)> {
-    let start = (from + find(payload.get(from..)?, class.as_bytes())?).checked_sub(header::LEN)?;
+    let start = from
+        .checked_add(find(payload.get(from..)?, class.as_bytes())?)?
+        .checked_sub(header::LEN)?;
     let (tag, end) = tag(payload, start)?;
     (tag == Tag::Declaration(class)).then_some((start, end))
 }
@@ -152,8 +167,13 @@ pub(super) fn entries(
     let mut found = Vec::new();
     let mut classes = Classes::default();
     while let Some(marker) = payload.get(at..).and_then(|rest| find(rest, &MARKER)) {
-        let name = at + marker;
-        at = name + 1;
+        let Some(name) = at.checked_add(marker) else {
+            break;
+        };
+        let Some(next) = name.checked_add(1) else {
+            break;
+        };
+        at = next;
         if let Some((opener, entry, end)) = entry(ctx, payload, name, version)? {
             ctx.charge_entities(1, "read SolidWorks listed component")?;
             found.push((classes.opened(opener, entry.placed.is_some()), entry));
@@ -198,23 +218,33 @@ fn entry(
             short_name_tail::LEN,
         )
     };
-    if !has(payload, name_end + zeros, &name_tail::ZEROS_VALUE)
-        || !is_named(payload, name_end + form)
-    {
-        return Ok(None);
-    }
-    let Some(id) = View::u32_le_at(payload, name_end + id) else {
+    let (Some(zeros_at), Some(form_at), Some(id_at), Some(message_at), Some(tail_at)) = (
+        name_end.checked_add(zeros),
+        name_end.checked_add(form),
+        name_end.checked_add(id),
+        name_end.checked_add(message),
+        name_end.checked_add(tail),
+    ) else {
         return Ok(None);
     };
-    let message = match payload.get(name_end + message).copied() {
-        Some(ABSENT) => name_end + tail,
-        Some(PRESENT) => match text(ctx, payload, name_end + tail)? {
+    if !has(payload, zeros_at, &name_tail::ZEROS_VALUE) || !is_named(payload, form_at) {
+        return Ok(None);
+    }
+    let Some(id) = View::u32_le_at(payload, id_at) else {
+        return Ok(None);
+    };
+    let message = match payload.get(message_at).copied() {
+        Some(ABSENT) => tail_at,
+        Some(PRESENT) => match text(ctx, payload, tail_at)? {
             Some((_, end)) => end,
             None => return Ok(None),
         },
         _ => return Ok(None),
     };
-    let Some((_, comment)) = text(ctx, payload, message + message_tail::COMMENT)? else {
+    let Some(comment_at) = message.checked_add(message_tail::COMMENT) else {
+        return Ok(None);
+    };
+    let Some((_, comment)) = text(ctx, payload, comment_at)? else {
         return Ok(None);
     };
     let Some((name, _)) = text(ctx, payload, at)? else {
@@ -262,18 +292,23 @@ fn document_configuration(name: &str) -> (&str, bool) {
 /// Where the placement starts behind a comment that ends at `end`, for each
 /// layout of the comment tail that the bytes have.
 fn placement_starts(payload: &[u8], end: usize) -> [Option<usize>; 2] {
-    let byte = |offset: usize| payload.get(end + offset).copied();
+    let byte = |offset: usize| {
+        end.checked_add(offset)
+            .and_then(|at| payload.get(at))
+            .copied()
+    };
     let long = byte(comment_tail::MARK).is_some_and(|mark| PLACEMENT_MARKS.contains(&mark))
         && byte(comment_tail::ZERO) == Some(comment_tail::ZERO_VALUE)
         && byte(comment_tail::ONE) == Some(comment_tail::ONE_VALUE);
-    let short = has(
-        payload,
-        end + short_comment_tail::MARK,
-        &short_comment_tail::MARK_VALUE,
-    ) && byte(short_comment_tail::ONE) == Some(short_comment_tail::ONE_VALUE);
+    let short = end
+        .checked_add(short_comment_tail::MARK)
+        .is_some_and(|at| has(payload, at, &short_comment_tail::MARK_VALUE))
+        && byte(short_comment_tail::ONE) == Some(short_comment_tail::ONE_VALUE);
     [
-        long.then_some(end + comment_tail::LEN),
-        short.then_some(end + short_comment_tail::LEN),
+        long.then(|| end.checked_add(comment_tail::LEN)).flatten(),
+        short
+            .then(|| end.checked_add(short_comment_tail::LEN))
+            .flatten(),
     ]
 }
 
@@ -287,18 +322,23 @@ fn placed(
     let Some((Some(transform), after)) = placement(payload, at) else {
         return Ok(None);
     };
-    let document = after
-        + if has(payload, after, &box_absent::FLAG_VALUE) {
-            box_absent::LEN
-        } else if has(payload, after, &stored_box::FLAG_VALUE) {
-            stored_box::LEN
-        } else {
-            return Ok(None);
-        };
+    let box_len = if has(payload, after, &box_absent::FLAG_VALUE) {
+        box_absent::LEN
+    } else if has(payload, after, &stored_box::FLAG_VALUE) {
+        stored_box::LEN
+    } else {
+        return Ok(None);
+    };
+    let Some(document) = after.checked_add(box_len) else {
+        return Ok(None);
+    };
     let Some((document, end)) = tag(payload, document) else {
         return Ok(None);
     };
-    let Some((configuration, end)) = text(ctx, payload, end + document_tail::CONFIGURATION)? else {
+    let Some(config_at) = end.checked_add(document_tail::CONFIGURATION) else {
+        return Ok(None);
+    };
+    let Some((configuration, end)) = text(ctx, payload, config_at)? else {
         return Ok(None);
     };
     let (name, flexible) = document_configuration(&configuration);
@@ -311,7 +351,9 @@ fn placed(
             },
             configuration: name.to_owned(),
             flexible,
-            stamp: View::u32_le_at(payload, end + configuration_tail::STAMP),
+            stamp: end
+                .checked_add(configuration_tail::STAMP)
+                .and_then(|at| View::u32_le_at(payload, at)),
         },
         end,
     )))
@@ -329,19 +371,20 @@ fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
             straight::LEN,
         ),
         turned::TURNED_VALUE => (
-            View::f64s_le_at(payload, at + turned::ROTATION)?,
+            View::f64s_le_at(payload, at.checked_add(turned::ROTATION)?)?,
             turned::TRANSLATION,
             turned::SCALE,
             turned::LEN,
         ),
         _ => return None,
     };
-    let translation = View::f64s_le_at::<3>(payload, at + translation)?;
-    let [scale] = View::f64s_le_at(payload, at + scale)?;
+    let translation = View::f64s_le_at::<3>(payload, at.checked_add(translation)?)?;
+    let [scale] = View::f64s_le_at(payload, at.checked_add(scale)?)?;
     let mut rows = [[0.0_f64; 4]; 3];
     for (i, row) in rows.iter_mut().enumerate() {
         for (j, cell) in row.iter_mut().take(3).enumerate() {
-            *cell = rotation[j * 3 + i];
+            let index = j.checked_mul(3)?.checked_add(i)?;
+            *cell = *rotation.get(index)?;
         }
         row[3] = translation[i] * NATIVE_TO_IR;
     }
@@ -349,5 +392,5 @@ fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
     let placed = Transform::affine(rows)
         .filter(|_| one)
         .and_then(|transform| transform.component_placement(EPS_PLACEMENT_SIMILARITY));
-    Some((placed, at + len))
+    Some((placed, at.checked_add(len)?))
 }

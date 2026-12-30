@@ -3,6 +3,7 @@
 //! Source face counts use FBB rows, surface rosters, census face identities,
 //! and non-datum consolidated class-`5f` records outside axis-system groups.
 //! Consolidated plane carriers supply support geometry without face ownership.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(in crate::families) mod owner_pcurves;
 pub(in crate::families) mod standard_carriers;
@@ -237,20 +238,28 @@ pub(super) fn append_consolidated_revolutions(
 fn typed_face_counts(
     records: &std::collections::BTreeMap<u32, crate::families::b5::graph::B5FaceRecord>,
     resolved_faces: &[crate::families::b5::graph::B5Face],
-) -> [usize; 4] {
+) -> Result<[usize; 4], cadmpeg_core::CodecError> {
     let resolved_ids = resolved_faces
         .iter()
         .map(|face| face.object_id)
         .collect::<std::collections::HashSet<_>>();
-    records.values().fold([0usize; 4], |mut counts, face| {
-        match face.terminal_control {
-            Some(B5FramingControl::Control03) => counts[0] += 1,
-            Some(B5FramingControl::Control05) => counts[1] += 1,
-            None => counts[2] += 1,
+    let mut counts = [0_usize; 4];
+    for face in records.values() {
+        let slot = match face.terminal_control {
+            Some(B5FramingControl::Control03) => 0,
+            Some(B5FramingControl::Control05) => 1,
+            None => 2,
+        };
+        counts[slot] = counts[slot].checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("typed face control count overflow")
+        })?;
+        if !resolved_ids.contains(&face.object_id) {
+            counts[3] = counts[3].checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("unresolved typed face count overflow")
+            })?;
         }
-        counts[3] += usize::from(!resolved_ids.contains(&face.object_id));
-        counts
-    })
+    }
+    Ok(counts)
 }
 
 fn typed_multi_surface_face_count(graph: &crate::families::b5::graph::B5Graph) -> usize {
@@ -280,18 +289,25 @@ fn typed_multi_surface_face_count(graph: &crate::families::b5::graph::B5Graph) -
 
 fn loop_metadata_counts<'a>(
     records: impl Iterator<Item = &'a crate::families::b5::graph::B5Loop>,
-) -> [usize; 5] {
-    records.fold([0usize; 5], |mut counts, loop_| {
+) -> Result<[usize; 5], cadmpeg_core::CodecError> {
+    let mut counts = [0_usize; 5];
+    for loop_ in records {
         let index = match loop_.metadata.framing_controls {
             [B5FramingControl::Control03, B5FramingControl::Control03] => 0,
             [B5FramingControl::Control03, B5FramingControl::Control05] => 1,
             [B5FramingControl::Control05, B5FramingControl::Control03] => 2,
             [B5FramingControl::Control05, B5FramingControl::Control05] => 3,
         };
-        counts[index] += 1;
-        counts[4] += usize::from(loop_.metadata.extension.is_some());
-        counts
-    })
+        counts[index] = counts[index].checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("loop framing control count overflow")
+        })?;
+        if loop_.metadata.extension.is_some() {
+            counts[4] = counts[4].checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("loop extension count overflow")
+            })?;
+        }
+    }
+    Ok(counts)
 }
 
 /// One give-up for each distinct class-`5f` face of a graph that does not close.
@@ -518,24 +534,40 @@ pub(crate) fn try_decode_freeform_surfaces(
             Ok(graph) => graph,
             Err(error) => return Some(Err(error)),
         };
-        let face_terminal_controls = b5_graph.as_ref().map(|graph| {
-            graph.faces.iter().fold([0usize; 3], |mut counts, face| {
-                match face.terminal_control {
-                    Some(B5FramingControl::Control03) => counts[0] += 1,
-                    Some(B5FramingControl::Control05) => counts[1] += 1,
-                    None => counts[2] += 1,
-                }
-                counts
-            })
-        });
+        let face_terminal_controls = match b5_graph.as_ref() {
+            Some(graph) => match graph
+                .faces
+                .iter()
+                .try_fold([0_usize; 3], |mut counts, face| {
+                    let slot = match face.terminal_control {
+                        Some(B5FramingControl::Control03) => 0,
+                        Some(B5FramingControl::Control05) => 1,
+                        None => 2,
+                    };
+                    counts[slot] = counts[slot].checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("face terminal control count overflow")
+                    })?;
+                    Ok(counts)
+                }) {
+                Ok(counts) => Some(counts),
+                Err(error) => return Some(Err(error)),
+            },
+            None => None,
+        };
         let typed_face_counts = if let Some(graph) = &b5_graph {
-            Some(typed_face_counts(&graph.face_records, &graph.faces))
+            match typed_face_counts(&graph.face_records, &graph.faces) {
+                Ok(counts) => Some(counts),
+                Err(error) => return Some(Err(error)),
+            }
         } else {
             let records = typed_records(&census_object_records, parse_face_record);
             if records.is_empty() {
                 None
             } else {
-                Some(typed_face_counts(&records, &[]))
+                match typed_face_counts(&records, &[]) {
+                    Ok(counts) => Some(counts),
+                    Err(error) => return Some(Err(error)),
+                }
             }
         };
         let typed_multi_surface_face_count = b5_graph
@@ -543,10 +575,12 @@ pub(crate) fn try_decode_freeform_surfaces(
             .map(typed_multi_surface_face_count)
             .unwrap_or_default();
         let typed_edge_records = typed_records(&census_object_records, parse_edge);
-        let edge_terminal_controls = (!typed_edge_records.is_empty()).then(|| {
-            typed_edge_records
+        let edge_terminal_controls = if typed_edge_records.is_empty() {
+            None
+        } else {
+            match typed_edge_records
                 .values()
-                .fold([0usize; 8], |mut counts, edge| {
+                .try_fold([0_usize; 8], |mut counts, edge| {
                     let index = match edge.terminal_control {
                         B5EdgeTerminalControl::Control01 => 0,
                         B5EdgeTerminalControl::Control02 => 1,
@@ -557,31 +591,56 @@ pub(crate) fn try_decode_freeform_surfaces(
                         B5EdgeTerminalControl::Control29 => 6,
                         B5EdgeTerminalControl::Control2A => 7,
                     };
-                    counts[index] += 1;
-                    counts
-                })
-        });
+                    counts[index] = counts[index].checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("edge terminal control count overflow")
+                    })?;
+                    Ok(counts)
+                }) {
+                Ok(counts) => Some(counts),
+                Err(error) => return Some(Err(error)),
+            }
+        };
         let typed_vertex_incidence_links =
             typed_records(&census_object_records, parse_vertex_incidence_link);
-        let vertex_incidence_terminal_controls =
-            (!typed_vertex_incidence_links.is_empty()).then(|| {
-                typed_vertex_incidence_links
-                    .values()
-                    .fold([0usize; 2], |mut counts, link| {
-                        match link.terminal_control {
-                            B5VertexIncidenceControl::Control00 => counts[0] += 1,
-                            B5VertexIncidenceControl::Control04 => counts[1] += 1,
-                        }
-                        counts
-                    })
-            });
-        let resolved_loop_metadata_counts = b5_graph
-            .as_ref()
-            .map(|graph| loop_metadata_counts(graph.loops.values()));
+        let vertex_incidence_terminal_controls = if typed_vertex_incidence_links.is_empty() {
+            None
+        } else {
+            match typed_vertex_incidence_links.values().try_fold(
+                [0_usize; 2],
+                |mut counts, link| {
+                    let slot = match link.terminal_control {
+                        B5VertexIncidenceControl::Control00 => 0,
+                        B5VertexIncidenceControl::Control04 => 1,
+                    };
+                    counts[slot] = counts[slot].checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "vertex incidence control count overflow",
+                        )
+                    })?;
+                    Ok(counts)
+                },
+            ) {
+                Ok(counts) => Some(counts),
+                Err(error) => return Some(Err(error)),
+            }
+        };
+        let resolved_loop_metadata_counts = match b5_graph.as_ref() {
+            Some(graph) => match loop_metadata_counts(graph.loops.values()) {
+                Ok(counts) => Some(counts),
+                Err(error) => return Some(Err(error)),
+            },
+            None => None,
+        };
         let typed_loop_records = typed_records(&census_object_records, parse_loop_record);
-        let typed_loop_metadata_counts = (!typed_loop_records.is_empty()).then(|| {
-            (
-                loop_metadata_counts(typed_loop_records.values()),
+        let typed_loop_metadata_counts = if typed_loop_records.is_empty() {
+            None
+        } else {
+            let counts = match loop_metadata_counts(typed_loop_records.values()) {
+                Ok(counts) => counts,
+                Err(error) => return Some(Err(error)),
+            };
+            Some((
+                counts,
                 typed_loop_records
                     .keys()
                     .filter(|id| {
@@ -590,8 +649,8 @@ pub(crate) fn try_decode_freeform_surfaces(
                             .is_none_or(|graph| !graph.loops.contains_key(id))
                     })
                     .count(),
-            )
-        });
+            ))
+        };
         let class_21_suffix_scalar_count = b5_graph.as_ref().map(|graph| {
             graph
                 .pcurves
@@ -1339,9 +1398,16 @@ pub(crate) fn try_decode_freeform_surfaces(
             crate::coverage::SELECTED_OBJECT_STREAM_RUN_COUNT,
             selected_object_stream_run_count,
         );
+        let Some(unselected_object_stream_run_count) =
+            object_stream_run_count.checked_sub(selected_object_stream_run_count)
+        else {
+            return Some(Err(cadmpeg_core::CodecError::malformed(
+                "selected object stream run count exceeds decoded runs",
+            )));
+        };
         coverage.record(
             crate::coverage::UNSELECTED_OBJECT_STREAM_RUN_COUNT,
-            object_stream_run_count - selected_object_stream_run_count,
+            unselected_object_stream_run_count,
         );
         coverage.record(
             crate::coverage::EXHAUSTED_OBJECT_STREAM_SELECTION_COUNT,
@@ -1376,7 +1442,11 @@ pub(crate) fn try_decode_freeform_surfaces(
         );
         coverage.record(
             crate::coverage::ATTACHED_STANDALONE_WIRE_EDGE_COUNT,
-            usize::from(wire_topology_transferred) * standalone_wires.len(),
+            if wire_topology_transferred {
+                standalone_wires.len()
+            } else {
+                0
+            },
         );
         if let Some([control_03, control_05, uncounted]) = face_terminal_controls {
             coverage.record(
@@ -2135,8 +2205,11 @@ fn append_a5_rolling_ball_pools(
                 let source = construction.source_index;
                 let &owner = face_construction_positions.get(&(source, construction.pos))?;
                 let start = records.partition_point(|record| record.source_index() < source);
-                let end = start
-                    + records[start..].partition_point(|record| record.source_index() == source);
+                let end = start.checked_add(
+                    records
+                        .get(start..)?
+                        .partition_point(|record| record.source_index() == source),
+                )?;
                 Some((construction.carrier_pos, (source, owner, start..end)))
             })
             .collect::<HashMap<_, _>>();
@@ -2170,7 +2243,7 @@ fn append_a5_rolling_ball_pools(
                 &id,
                 "consolidated_a5_03_32",
                 u64_from_index(jet.pos),
-                format_args!("limit_{}", side + 1),
+                format_args!("limit_{}", if second_limit { 2 } else { 1 }),
                 Exactness::Derived,
             )?;
             admission.charge()?;
@@ -2890,6 +2963,36 @@ impl ConsolidatedCarrierChart {
     }
 }
 
+// Exactness bounds for matching two plane carrier frames (matches the `f32`
+// coordinate precision used by consolidated plane records).
+const PLANE_OFFSET_TOLERANCE: f64 = 2.0e-3;
+const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
+
+fn plane_rigid_chart(
+    source_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+    face_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+) -> Option<ConsolidatedCarrierChart> {
+    let source_u = *source_plane.frame().reference().as_raw();
+    let source_v = source_plane.frame().axis().as_raw().cross(source_u);
+    let face_u = *face_plane.frame().reference().as_raw();
+    let face_v = face_plane.frame().axis().as_raw().cross(face_u);
+    let offset = source_plane
+        .origin()
+        .get()
+        .vector_from(face_plane.origin().get());
+    let face_axis = *face_plane.frame().axis().as_raw();
+    let source_axis = *source_plane.frame().axis().as_raw();
+    let compatible = source_axis.cross(face_axis).norm() <= PLANE_NORMAL_TOLERANCE
+        && source_axis.dot(offset).abs() <= PLANE_OFFSET_TOLERANCE;
+    compatible.then_some(ConsolidatedCarrierChart::Rigid {
+        linear: [
+            [source_u.dot(face_u), source_v.dot(face_u)],
+            [source_u.dot(face_v), source_v.dot(face_v)],
+        ],
+        offset: [offset.dot(face_u), offset.dot(face_v)],
+    })
+}
+
 fn consolidated_jet_pcurve(
     pcurve: &crate::wire::records::ConsolidatedPcurve,
     chart: &ConsolidatedCarrierChart,
@@ -3339,7 +3442,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
             _ => None,
         };
         let inferred_partner = if let Some(resolved_side) = resolved_side {
-            let partner = 1 - resolved_side;
+            let partner = usize::from(resolved_side == 0);
             let resolved_geometry = ir
                 .geometry
                 .surfaces
@@ -3488,9 +3591,10 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         _ => None,
                     };
                     if let Some(standard_resolved_side) = standard_resolved_side {
-                        let partner = 1 - resolved_side;
+                        let partner = usize::from(resolved_side == 0);
+                        let standard_partner_side = usize::from(standard_resolved_side == 0);
                         if let Some((_, carrier)) = inferred_partner {
-                            let standard_partner = &standard_surfaces[1 - standard_resolved_side];
+                            let standard_partner = &standard_surfaces[standard_partner_side];
                             let standard_partner_geometry = &option_or_none!(ir
                                 .geometry
                                 .surfaces
@@ -3510,7 +3614,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         }
                         let standard_partner_geometry =
                             &option_or_none!(ir.geometry.surfaces.iter().find(|surface| {
-                                surface.id == standard_surfaces[1 - standard_resolved_side]
+                                surface.id == standard_surfaces[standard_partner_side]
                             }))
                             .geometry;
                         let partner_pcurve = match &sides[partner].pcurve {
@@ -3570,7 +3674,14 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                             Ok(Some(pcurve)) => pcurve,
                             Ok(None) => return Ok(None),
                             Err(RechartFailure) => {
-                                binding_counts.rechart_numeric_failures += 1;
+                                binding_counts.rechart_numeric_failures = binding_counts
+                                    .rechart_numeric_failures
+                                    .checked_add(1)
+                                    .ok_or_else(|| {
+                                        cadmpeg_core::CodecError::malformed(
+                                            "rechart numeric failure count overflow",
+                                        )
+                                    })?;
                                 return Ok(None);
                             }
                         };
@@ -3677,7 +3788,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                                 ],
                                 edge_pcurves: standard_geometries,
                                 inferred_partner: inferred_partner
-                                    .map(|(_, carrier)| (1 - standard_resolved_side, carrier)),
+                                    .map(|(_, carrier)| (standard_partner_side, carrier)),
                             })
                         }
                     } else {
@@ -3708,7 +3819,14 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                             freeform_surfaces[carrier].geometry.clone(),
                         ));
                         annotations.derived(&surface.id, "geometry")?;
-                        binding_counts.standard_face_surfaces += 1;
+                        binding_counts.standard_face_surfaces = binding_counts
+                            .standard_face_surfaces
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "standard face surface count overflow",
+                                )
+                            })?;
                         bound_new_standard_surface = true;
                     }
                     let copy_side = |side: usize| IntcurveSupportSide {
@@ -3744,12 +3862,29 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
         if let Some(((edge_index, procedure_index, curve_id, _), partner_pcurves)) = attachment {
             let attached_id = curve_id.clone();
             attached_curves.insert(attached_id);
-            binding_counts.standard_edges += 1;
+            binding_counts.standard_edges = binding_counts
+                .standard_edges
+                .checked_add(1)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("standard edge count overflow")
+                })?;
             if let Some(partner_pcurves) = partner_pcurves {
                 if partner_pcurves.coedges.len() == 2 {
-                    binding_counts.partner_face_pcurve_pairs += 1;
+                    binding_counts.partner_face_pcurve_pairs = binding_counts
+                        .partner_face_pcurve_pairs
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed(
+                                "partner face pcurve pair count overflow",
+                            )
+                        })?;
                 }
-                binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
+                binding_counts.standard_face_pcurves = binding_counts
+                    .standard_face_pcurves
+                    .checked_add(partner_pcurves.coedges.len())
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("standard face pcurve count overflow")
+                    })?;
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -4041,7 +4176,7 @@ fn unique_endpoint_pair_match<T>(
     loci: [Point3; 2],
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
-    const TOLERANCE: f64 = 2e-3;
+    const TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
         let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
         Some((identity, sense == Sense::Reversed))
@@ -4131,14 +4266,21 @@ fn unique_paired_surface_lift_match<'a, T>(
 
 /// The chart translation from `source` to `target` when both are the same locus.
 fn same_locus_chart_shift(source: &SurfaceGeometry, target: &SurfaceGeometry) -> Option<[f64; 2]> {
-    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
-    if source == target {
-        return Some([0.0; 2]);
-    }
     let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
     else {
         return None;
     };
+    same_locus_solved_shift(source, target)
+}
+
+fn same_locus_solved_shift(
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Option<[f64; 2]> {
+    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
+    if source == target {
+        return Some([0.0; 2]);
+    }
     let ([left, right], frames, apex_offset) = match (source, target) {
         (Plane(left), Plane(right)) => (
             [left.origin(), right.origin()],
@@ -4200,7 +4342,19 @@ fn rechart_equivalent_surface_pcurve(
     source: &SurfaceGeometry,
     target: &SurfaceGeometry,
 ) -> Result<Option<PcurveGeometry>, RechartFailure> {
-    let Some(shift) = same_locus_chart_shift(source, target) else {
+    let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
+    else {
+        return Ok(None);
+    };
+    rechart_solved_surface_pcurve(pcurve, source, target)
+}
+
+fn rechart_solved_surface_pcurve(
+    pcurve: &PcurveGeometry,
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    let Some(shift) = same_locus_solved_shift(source, target) else {
         return Ok(None);
     };
     if shift == [0.0; 2] {

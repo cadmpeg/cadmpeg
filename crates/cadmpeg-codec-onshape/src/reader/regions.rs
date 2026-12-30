@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -281,8 +283,12 @@ fn face_region(
             }
         }
         let clockwise = solved_entity.conic.is_some_and(|frame| frame.clockwise);
-        resolved.side =
-            side.as_i64().ok_or("boundary side is missing")? * if clockwise { -1 } else { 1 };
+        let side = side.as_i64().ok_or("boundary side is missing")?;
+        resolved.side = if clockwise {
+            side.checked_neg().ok_or("boundary side overflows")?
+        } else {
+            side
+        };
         outside &= resolved.side == -1;
         let key = (entity_id, resolved.range.map(f64::to_bits));
         if !selected.insert(key) {
@@ -885,11 +891,10 @@ fn same_ring(a: &[RingUse], b: &[RingUse], conic: &BTreeSet<SketchEntityId>) -> 
     a.iter().enumerate().any(|(shift, candidate)| {
         (candidate.entity.as_str(), candidate.reversed) == b_key
             && (0..a.len()).all(|i| {
-                ring_use_close(
-                    &a[(i + shift) % a.len()],
-                    &b[i],
-                    conic.contains(&b[i].entity),
-                )
+                i.checked_add(shift)
+                    .and_then(|sum| sum.checked_rem(a.len()))
+                    .and_then(|idx| a.get(idx).zip(b.get(i)))
+                    .is_some_and(|(lhs, rhs)| ring_use_close(lhs, rhs, conic.contains(&rhs.entity)))
             })
     })
 }
@@ -918,12 +923,22 @@ fn same_region(a: &TrimmedRegion, b: &TrimmedRegion, conic: &BTreeSet<SketchEnti
             .take_while(|hb| hole_key(hb) == ka)
             .enumerate()
             .position(|(offset, hole_b)| {
-                !matched[start + offset] && same_ring(hole_a, hole_b, conic)
+                start
+                    .checked_add(offset)
+                    .and_then(|idx| matched.get(idx))
+                    .is_some_and(|&seen| !seen)
+                    && same_ring(hole_a, hole_b, conic)
             })
         else {
             return false;
         };
-        matched[start + offset] = true;
+        let Some(slot) = start
+            .checked_add(offset)
+            .and_then(|idx| matched.get_mut(idx))
+        else {
+            return false;
+        };
+        *slot = true;
     }
     true
 }
@@ -1285,7 +1300,7 @@ fn conic_enters(
         };
         for [x, y] in points {
             let [u, v] = conic.normalize([x - conic.center[0], y - conic.center[1]]);
-            let offset = (v.atan2(u) - from).rem_euclid(std::f64::consts::TAU);
+            let offset = f64::rem_euclid(v.atan2(u) - from, std::f64::consts::TAU);
             if offset < span {
                 cuts.push(offset);
             }
@@ -1425,7 +1440,11 @@ fn line_interval(
         if names.iter().filter(|name| **name == source).count() != 1 {
             return Err(refused.into());
         }
-        let mut partners = Vec::with_capacity(names.len() - 1);
+        let partner_cap = names
+            .len()
+            .checked_sub(1)
+            .ok_or("the sketch-region intersection vertex has no partner curve")?;
+        let mut partners = Vec::with_capacity(partner_cap);
         for name in names.iter().filter(|name| **name != source) {
             if partners.iter().any(|(seen, _)| seen == name) {
                 return Err("the sketch-region intersection vertex repeats a curve".into());
@@ -1766,7 +1785,7 @@ fn conic_interval(
         let mut params = Vec::with_capacity(pts.len());
         for point in pts.drain(..) {
             let (norm_u, norm_v) = project_ellipse(point)?;
-            let angle_param = (sign * norm_v.atan2(norm_u)).rem_euclid(std::f64::consts::TAU);
+            let angle_param = f64::rem_euclid(sign * norm_v.atan2(norm_u), std::f64::consts::TAU);
             if params.iter().all(|prev: &f64| {
                 let gap = (angle_param - prev)
                     .abs()
@@ -1815,7 +1834,7 @@ fn conic_interval(
     let (start, end) = (start.ok_or(refused)?, end.ok_or(refused)?);
     if !is_ellipse {
         let tau = std::f64::consts::TAU;
-        let world = |native_p: f64| (angle + sign * native_p).rem_euclid(tau);
+        let world = |native_p: f64| f64::rem_euclid(angle + sign * native_p, tau);
         let (ws, we) = (world(start), world(end));
         let (mut from, mut to) = if clockwise { (we, ws) } else { (ws, we) };
         if (to - from).abs() <= angular_tol || (tau - (to - from).abs()).abs() <= angular_tol {
@@ -2264,7 +2283,7 @@ fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
     let tolerance = ROUNDOFF * from.abs().max(to.abs()).max(std::f64::consts::TAU);
     let phase = s.atan2(c);
     for (angle, maximum) in [(phase, true), (phase + std::f64::consts::PI, false)] {
-        let offset = (angle - from).rem_euclid(std::f64::consts::TAU);
+        let offset = f64::rem_euclid(angle - from, std::f64::consts::TAU);
         if offset <= span + tolerance || std::f64::consts::TAU - offset <= tolerance {
             if maximum {
                 high = amplitude;
@@ -2856,7 +2875,7 @@ fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool>
             let tau = std::f64::consts::TAU;
             let a_span = first.range[1] - first.range[0];
             let b_span = second.range[1] - second.range[0];
-            let offset = (second.range[0] - first.range[0]).rem_euclid(tau);
+            let offset = f64::rem_euclid(second.range[0] - first.range[0], tau);
             let tolerance = ROUNDOFF * tau;
             Ok(offset >= a_span - tolerance && offset + b_span <= tau + tolerance)
         }
@@ -2934,7 +2953,7 @@ impl Ring {
                 let turn = if edge.closed {
                     std::f64::consts::TAU
                 } else {
-                    angle(start, end)?.rem_euclid(std::f64::consts::TAU)
+                    f64::rem_euclid(angle(start, end)?, std::f64::consts::TAU)
                 };
                 (start, end, turn)
             } else {
@@ -2964,13 +2983,13 @@ impl Ring {
     }
 
     fn contains(&self, [point_x, point_y]: [f64; 2]) -> bool {
-        let mut crossings = 0;
+        let mut inside = false;
         for (edge, _) in &self.edges {
             let Some(conic) = edge.conic else {
                 let [ax, ay] = edge.a;
                 let [bx, by] = edge.b;
                 if ray_crosses_segment([point_x, point_y], [ax, ay], [bx, by]) {
-                    crossings += 1;
+                    inside = !inside;
                 }
                 continue;
             };
@@ -2985,7 +3004,7 @@ impl Ring {
             let [from, to] = edge.range;
             let mut stops = vec![from];
             let pi = std::f64::consts::PI;
-            let first = from + (phase - from).rem_euclid(pi);
+            let first = from + f64::rem_euclid(phase - from, pi);
             for i in 0..3 {
                 let parameter = first + f64::from(i) * pi;
                 if parameter > from && parameter < to {
@@ -3020,11 +3039,11 @@ impl Ring {
                     phase + level.acos()
                 };
                 if cx + ax * parameter.cos() + bx * parameter.sin() > point_x {
-                    crossings += 1;
+                    inside = !inside;
                 }
             }
         }
-        crossings % 2 == 1
+        inside
     }
 }
 

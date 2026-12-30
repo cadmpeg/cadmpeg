@@ -5,6 +5,8 @@
 //! identity does. The field names of its arena say which members are
 //! identities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -278,12 +280,16 @@ impl Open<'_> {
 fn scan_json_string_end(bytes: &[u8], mut at: usize) -> (usize, bool) {
     let mut has_escape = false;
     while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[at..]) {
-        let hit = at + offset;
+        let Some(hit) = at.checked_add(offset) else {
+            return (bytes.len(), has_escape);
+        };
         if bytes[hit] == b'"' {
             return (hit, has_escape);
         }
         has_escape = true;
-        at = (hit + 2).min(bytes.len());
+        at = hit
+            .checked_add(2)
+            .map_or(bytes.len(), |next| next.min(bytes.len()));
     }
     (bytes.len(), has_escape)
 }
@@ -300,7 +306,9 @@ fn rename_fields(
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
         let start = at;
-        at += 1;
+        at = at
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("F3Z native JSON offset overflow"))?;
         match byte {
             b'{' => {
                 open.push(Open {
@@ -319,8 +327,13 @@ fn rename_fields(
             }
             b'"' => {
                 let (end, has_escape) = scan_json_string_end(bytes, at);
-                let held = text.get(start + 1..end).unwrap_or_default();
-                at = (end + 1).min(bytes.len());
+                let held = start
+                    .checked_add(1)
+                    .and_then(|s| text.get(s..end))
+                    .unwrap_or_default();
+                at = end
+                    .checked_add(1)
+                    .map_or(bytes.len(), |next| next.min(bytes.len()));
                 if bytes.get(at) == Some(&b':') {
                     if let Some(object) = open.last_mut() {
                         object.member = held;
@@ -341,7 +354,15 @@ fn rename_fields(
                         Cow::Borrowed(held)
                     };
                     if let Some(renamed) = scope(&held) {
-                        let buf = out.get_or_insert_with(|| String::with_capacity(text.len() + 32));
+                        let buf = match out.as_mut() {
+                            Some(buf) => buf,
+                            None => {
+                                let cap = text.len().checked_add(32).ok_or_else(|| {
+                                    CodecError::malformed("F3Z native JSON buffer size overflow")
+                                })?;
+                                out.insert(String::with_capacity(cap))
+                            }
+                        };
                         buf.push_str(&text[copied..start]);
                         push_json_str(buf, &renamed);
                         copied = at;
@@ -373,7 +394,9 @@ fn rename_full(
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
         let start = at;
-        at += 1;
+        at = at
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("F3Z native JSON offset overflow"))?;
         match byte {
             b'{' => {
                 open.push(Open {
@@ -394,8 +417,13 @@ fn rename_full(
             }
             b'"' => {
                 let (end, has_escape) = scan_json_string_end(bytes, at);
-                let held = text.get(start + 1..end).unwrap_or_default();
-                at = (end + 1).min(bytes.len());
+                let held = start
+                    .checked_add(1)
+                    .and_then(|s| text.get(s..end))
+                    .unwrap_or_default();
+                at = end
+                    .checked_add(1)
+                    .map_or(bytes.len(), |next| next.min(bytes.len()));
                 if bytes.get(at) == Some(&b':') {
                     if let Some(object) = open.last_mut() {
                         object.member = held;

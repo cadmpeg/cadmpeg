@@ -18,6 +18,8 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1504,7 +1506,9 @@ impl<'a> Reduction<'a> {
                 use_.pcurve.clone_from(&copy.id);
                 geometry.pcurves.push(copy);
             }
-            *earlier += 1;
+            *earlier = earlier.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("pcurve copy count overflows usize".into())
+            })?;
         }
         Ok(())
     }
@@ -2057,7 +2061,10 @@ impl<'a> Reduction<'a> {
                 continue;
             }
             let whole = Some(Rc::new(alone));
-            let (first, second) = group.split_at(group.len() / 2);
+            let mid = group.len().checked_div(2_usize).ok_or_else(|| {
+                CodecError::NotImplemented("body split midpoint overflows usize".into())
+            })?;
+            let (first, second) = group.split_at(mid);
             pending.push((second, whole.clone()));
             pending.push((first, whole));
         }
@@ -2471,14 +2478,23 @@ fn split_shells(geometry: &mut Topology, shells: &BTreeSet<ShellId>) {
     .split_shells(
         Join::EdgeOrVertex,
         |shell| shells.contains(&shell.id),
-        |shell, mut ordinal, _| loop {
-            let id = ShellId::from(Identity::from(shell).with_key_tail(
-                &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}")),
-            ));
-            if used.insert(id.clone()) {
-                break id;
+        |shell, mut ordinal, _| {
+            let mut extra = String::new();
+            loop {
+                let id = ShellId::from(Identity::from(shell).with_key_tail(
+                    &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}{extra}")),
+                ));
+                if used.insert(id.clone()) {
+                    break id;
+                }
+                match ordinal.checked_add(1_usize) {
+                    Some(next) => ordinal = next,
+                    None => {
+                        extra.push_str("-next");
+                        ordinal = 0_usize;
+                    }
+                }
             }
-            ordinal += 1;
         },
     );
 }
@@ -2688,7 +2704,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
             let outside = geometry
                 .$field
                 .iter()
-                .filter(|row| !by_id.get(row.id.as_str()).is_some_and(|rows| rows.contains(row)))
+                .filter(|row| by_id.get(row.id.as_str()).is_none_or(|rows| !rows.contains(row)))
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>();
             if !outside.is_empty() {

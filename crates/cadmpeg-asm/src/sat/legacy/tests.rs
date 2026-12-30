@@ -801,3 +801,203 @@ End-of-ACIS-data\n";
     })
     .unwrap();
 }
+
+#[test]
+fn unstamped_pipesur_with_rail_evaluates_exact_tube_and_supports_ref_and_surfintcur() {
+    // Straight spine along +X: C(v) = (v, 0, 0), T = (1, 0, 0).
+    // Parallel rail offset along +Y: R(v) = (v, 2, 0), n = (0, 1, 0), b = T × n = (0, 0, 1).
+    // So S(u, v) = (v, 2*cos(u), 2*sin(u)).
+    let source = "600 0 1 0\n\
+7 Unknown 13 ACIS 6.0.3 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { pipesur 2 \
+straight 0 0 0 1 0 0 I I \
+straight 0 2 0 1 0 0 I I \
+F -0.7853981633974483 F 0.7853981633974483 \
+none F -0.7853981633974483 F 0.7853981633974483 F 0 F 5 \
+OPEN OPEN NON_SINGULAR NON_SINGULAR \
+0 0 0 0 0 0 } I I I I #\n\
+spline-surface $-1 forward { ref 0 } F -0.5 F 0.5 F 0.5 F 4.5 #\n\
+intcurve-curve $-1 forward { surfintcur full nubs 1 open 2 0 1 1 1 \
+0 2 0 5 2 0 0.001 \
+spline forward { ref 0 } I I I I \
+plane 0 2 0 0 1 0 1 0 0 forward_v I I I I \
+nubs 1 open 2 0 1 1 1 0 0 0 5 nullbs \
+F 0 F 1 0 0 0 } I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+
+        // Direct decode of pipesur and ref decode both yield the same NURBS tube.
+        for rec_idx in [0, 1] {
+            let surface = crate::nurbs::core::surface_cache_resolving_refs(
+                ctx,
+                &parsed.records[rec_idx].tokens,
+                &table,
+                crate::nurbs::core::SurfaceCacheFit::OnCache,
+            )
+            .expect("pipesur should decode")
+            .unwrap();
+            let solved = cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface);
+            for u in [-0.7, -0.35, 0.0, 0.35, 0.7] {
+                for v in [0.0, 1.25, 2.5, 5.0] {
+                    let pt = cadmpeg_ir::eval::decode::surface_point(ctx, &solved, u, v)
+                        .unwrap()
+                        .get();
+                    let expected = cadmpeg_ir::math::Point3::new(v, 2.0 * u.cos(), 2.0 * u.sin());
+                    let err = pt.distance(expected);
+                    assert!(err < 1.0e-3, "rec={rec_idx} u={u} v={v}: err={err}");
+                }
+            }
+        }
+
+        // surfintcur referencing the pipesur resolves cleanly with Canonical chart.
+        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
+            ctx,
+            &parsed.records[2].tokens,
+            &table,
+        )
+        .expect("surfintcur should decode")
+        .unwrap();
+        let crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(context, _) =
+            decoded.construction
+        else {
+            panic!("expected Intersection construction");
+        };
+        assert!(matches!(
+            &context.surfaces[0],
+            crate::nurbs::proc_curve::SupportSlot::Surface(
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(_)
+                )
+            )
+        ));
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_pipesur_with_ellipse_spine_and_radial_rail_matches_torus() {
+    // Circular spine in XY plane, radius 10 mm, centered at origin, v in [0, pi/2].
+    // Rail is a concentric circle of radius 12 mm in the same plane (exact r = 2 mm offset).
+    // Note: in pipesur, b = T × n = (0, 0, -1), so S(u, v) = ((10+2*cos u)*cos v, (10+2*cos u)*sin v, -2*sin u).
+    let source = "600 0 1 0\n\
+7 Unknown 13 ACIS 6.0.3 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { pipesur 2 \
+ellipse 0 0 0 0 0 1 10 0 0 1 F 0 F 1.5707963267948966 \
+ellipse 0 0 0 0 0 1 12 0 0 1 F 0 F 1.5707963267948966 \
+F -0.7853981633974483 F 0.7853981633974483 \
+none F -0.7853981633974483 F 0.7853981633974483 F 0 F 1.5707963267948966 \
+OPEN OPEN NON_SINGULAR NON_SINGULAR \
+0 0 0 0 0 0 } I I I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let surface = crate::nurbs::core::surface_cache_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+            crate::nurbs::core::SurfaceCacheFit::OnCache,
+        )
+        .expect("ellipse pipesur should decode")
+        .unwrap();
+        let solved = cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface);
+        for u in [-0.7, -0.35, 0.0, 0.35, 0.7] {
+            for v in [0.0, 0.4, 0.8, 1.2, 1.57] {
+                let pt = cadmpeg_ir::eval::decode::surface_point(ctx, &solved, u, v)
+                    .unwrap()
+                    .get();
+                let rad = 10.0 + 2.0 * u.cos();
+                let expected =
+                    cadmpeg_ir::math::Point3::new(rad * v.cos(), rad * v.sin(), -2.0 * u.sin());
+                let err = pt.distance(expected);
+                assert!(err < 1.0e-3, "u={u} v={v}: err={err}");
+            }
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_pipesur_rejects_invalid_or_incomplete_inputs() {
+    let cases = [
+        // Missing rail curve.
+        "pipesur 2 straight 0 0 0 1 0 0 I I F 0 F 1 none F 0 F 1 F 0 F 5 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0",
+        // Zero radius.
+        "pipesur 0 straight 0 0 0 1 0 0 I I straight 0 2 0 1 0 0 I I F 0 F 1 none F 0 F 1 F 0 F 5 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0",
+        // Rail collinear with spine tangent (zero perpendicular component).
+        "pipesur 2 straight 0 0 0 1 0 0 I I straight 3 0 0 1 0 0 I I F 0 F 1 none F 0 F 1 F 0 F 5 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0",
+        // u span exceeding full turn.
+        "pipesur 2 straight 0 0 0 1 0 0 I I straight 0 2 0 1 0 0 I I F 0 F 7 none F 0 F 7 F 0 F 5 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0",
+        // Inverted v interval.
+        "pipesur 2 straight 0 0 0 1 0 0 I I straight 0 2 0 1 0 0 I I F 0 F 1 none F 0 F 1 F 5 F 0 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0",
+    ];
+    for (idx, body) in cases.iter().enumerate() {
+        let source = format!(
+            "600 0 1 0\n\
+7 Unknown 13 ACIS 6.0.3 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward {{ {body} }} I I I I #\n\
+End-of-ACIS-data\n"
+        );
+        crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+            let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+            let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+            let result = crate::nurbs::core::surface_cache_resolving_refs(
+                ctx,
+                &parsed.records[0].tokens,
+                &table,
+                crate::nurbs::core::SurfaceCacheFit::OnCache,
+            );
+            assert!(result.is_none(), "case {idx} should be rejected");
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn unstamped_pipesur_with_negative_radius_flips_binormal() {
+    // Spine along +X through origin, rail offset along +Y => T = (1,0,0), n = (0,1,0).
+    // With signed radius -2, radius magnitude is 2 and b = -(T × n) = (0,0,-1).
+    let source = "\
+600 0 1 0\n\
+7 Unknown 13 ACIS 6.0.3 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { pipesur -2 \
+straight 0 0 0 1 0 0 I I \
+straight 0 5 0 1 0 0 I I \
+F -1.5707963267948966 F 1.5707963267948966 \
+none F -1.5707963267948966 F 1.5707963267948966 F 0 F 5 \
+OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0 } I I I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let surface = crate::nurbs::core::surface_cache_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+            crate::nurbs::core::SurfaceCacheFit::OnCache,
+        )
+        .expect("negative-radius pipesur should decode")
+        .unwrap();
+        for &(u, v) in &[
+            (0.0, 0.0),
+            (std::f64::consts::FRAC_PI_2, 2.5),
+            (-std::f64::consts::FRAC_PI_4, 5.0),
+        ] {
+            let p = cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, &surface, u, v)
+                .unwrap()
+                .get();
+            let expected = cadmpeg_ir::math::Point3::new(v, 2.0 * u.cos(), -2.0 * u.sin());
+            assert!(
+                p.distance(expected) < 1.0e-6,
+                "at ({u}, {v}): got {p:?}, expected {expected:?}"
+            );
+        }
+    })
+    .unwrap();
+}

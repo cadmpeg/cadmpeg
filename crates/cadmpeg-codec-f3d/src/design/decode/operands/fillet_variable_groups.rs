@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assign ordered variable-radius parameter runs to Fillet groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fillets::push_fillet_radius_group;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
@@ -31,12 +32,16 @@ pub(super) fn assign(
     }
     let mut out = Vec::new();
     for (ordinal, group) in groups.iter().enumerate() {
-        let end = starts.get(ordinal + 1).copied().unwrap_or(parameters.len());
-        let mut run = &parameters[starts[ordinal]..end];
+        let end = ordinal
+            .checked_add(1_usize)
+            .and_then(|next| starts.get(next))
+            .copied()
+            .unwrap_or(parameters.len());
+        let mut run = parameters.get(*starts.get(ordinal)?..end)?;
         let weight = if weighted {
-            let weight = run.first()?.1.record_index;
-            run = &run[1..];
-            Some(weight)
+            let (weight_entry, rest) = run.split_first()?;
+            run = rest;
+            Some(weight_entry.1.record_index)
         } else {
             None
         };

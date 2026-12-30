@@ -669,3 +669,26 @@ fn a_section_cache_that_meets_only_the_vertices_requests_another_fit() {
         assert!((miss - departure).abs() <= FIT_TOLERANCE);
     }
 }
+
+#[test]
+fn seed_ranges_returns_empty_for_degenerate_extent_without_dividing_by_zero() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let projected = ProjectedSpine::new(&curve);
+    let spine = Spine::new(&ctx, &projected).unwrap().unwrap();
+    let solver = super::Solver {
+        ctx: &ctx,
+        radius: 1.0,
+        supports: [&floor, &wall],
+        spine: &spine,
+        extent: [0.0, 0.0],
+        full_period: false,
+        sections: std::collections::BTreeMap::new(),
+    };
+    assert!(solver.seed_ranges([0.0, 0.0]).is_empty());
+}

@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::as_built_joint_code::flag;
 use super::shared_frames::zeros;
 use crate::design::decode::meta::StreamTypes;
@@ -55,11 +57,7 @@ fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference>
                 target,
                 inline_type_guid,
             } => {
-                if inline_type_guid.is_some_and(|inline| {
-                    types
-                        .get(target)
-                        .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
-                }) {
+                if !types.admits_inline(target, inline_type_guid) {
                     return None;
                 }
                 Some(u32::try_from(target).ok()?)
@@ -160,7 +158,7 @@ fn candidate<'a>(
     let results = view;
     for ordinal in 0..results_count {
         local(&mut view, types)?;
-        if view.u32_le()? != u32::from(ordinal + 1 < results_count) {
+        if view.u32_le()? != u32::from(ordinal.checked_add(1)? < results_count) {
             return None;
         }
     }

@@ -2,6 +2,8 @@
 //! The pass over the `PmDc` and `AmDc` records that reads the design inventory
 //! of a document and the design records of its assembly.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
@@ -163,7 +165,12 @@ pub(crate) fn inventory(
             } else if segment.kind == SegmentKind::AmDc
                 && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
             {
-                assembly.feature_item_records += 1;
+                assembly.feature_item_records = assembly
+                    .feature_item_records
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        CodecError::malformed("Inventor AmDc feature item record count overflows")
+                    })?;
                 parse_feature_item(record.payload, version).and_then(|value| {
                     push_record(
                         ctx,

@@ -143,3 +143,14 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |
 | SAT/ASM | Defines no production `MAX_*` constants. |
 | CATIA | Zero-entity, object-stream, `7C02` catalog, planar-loop, and B5 caps emit bound-specific losses; standard-family evidence searches emit `topology.standard-search-bounded`; local topology-search exhaustion leaves the candidate unsolved as `TopologySearchExhausted` (recorded in coverage). |
+
+### Solid Edge object reads
+
+A PSM cluster uses one `WorkBudget` for candidate result-list positions and
+identifiers, and bytes scanned in shared records. Indexed object lookups and
+linear object iteration keep their structural bounds. The allowance is
+`OBJECT_WORK_FLOOR + OBJECT_WORK_PER_BYTE * cluster_bytes`: `1 << 24` units
+plus 64 units per input byte. Arithmetic
+saturates. A refused charge stops that read or scan. The document reports
+`storage.object-reads-capped` once for the cluster and keeps the records
+already read. This is a kind-4 local work cap. It leaves the session fuse clear.

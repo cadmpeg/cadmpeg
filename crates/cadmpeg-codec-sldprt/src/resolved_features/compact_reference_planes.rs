@@ -1,5 +1,7 @@
 //! Compact reference plane record index.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curves::SketchPlaneFrame;
 use crate::carchive::rules::frame::{
     plane_trailer, stored_frame, StoredFrame, PLANE_TRAILER_LEADS, SECOND_FRAME_LEAD,
@@ -117,7 +119,7 @@ pub(super) enum SourceRoute {
 impl CompactReferencePlaneIndex {
     pub(crate) fn new(payload: &[u8]) -> Self {
         let class_end = memchr::memmem::find(payload, COMPACT_REFERENCE_PLANE_CLASS)
-            .map(|offset| offset + COMPACT_REFERENCE_PLANE_CLASS.len());
+            .and_then(|offset| offset.checked_add(COMPACT_REFERENCE_PLANE_CLASS.len()));
         let mut declared = Vec::new();
         let mut component_frames = Vec::new();
         for offset in memchr::memchr_iter(0x3f, payload) {
@@ -236,7 +238,10 @@ impl CompactReferencePlaneIndex {
         let first = self.frame_heads.partition_point(|head| *head < start);
         self.frame_heads[first..]
             .iter()
-            .take_while(|head| **head + component_frame::SCALE + 8 <= end)
+            .take_while(|head| {
+                head.checked_add(component_frame::SCALE + 8)
+                    .is_some_and(|at| at <= end)
+            })
             .any(|&head| {
                 !self
                     .component_frames
@@ -510,7 +515,7 @@ fn plane_record_tail(
     admits: impl Fn(&StoredFrame) -> bool,
 ) -> Option<PlaneRecordTail> {
     let [single_lead, second_lead] = PLANE_TRAILER_LEADS;
-    let second_at = at + SECOND_FRAME_LEAD.len();
+    let second_at = at.checked_add(SECOND_FRAME_LEAD.len())?;
     let second = if bytes.get(at..second_at)? == SECOND_FRAME_LEAD {
         Some(stored_frame(bytes, second_at).filter(admits)?)
     } else {
@@ -521,7 +526,7 @@ fn plane_record_tail(
         None => plane_trailer(bytes, at, single_lead)?,
     };
     let end = match second {
-        Some(_) => kind_end + 4,
+        Some(_) => kind_end.checked_add(4)?,
         None => COMPACT_COMPONENT_PLANE_RECORD_LEN,
     };
     let reads = kinds.contains(&kind)
@@ -582,7 +587,7 @@ fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
         plane,
         frame: (origin, normal, u_axis),
         inward: tail.inward,
-        end: start + tail.end,
+        end: start.checked_add(tail.end)?,
     })
 }
 
@@ -602,7 +607,8 @@ fn declared_record(
     start: usize,
     class_end: Option<usize>,
 ) -> Option<(usize, DeclaredRecord)> {
-    let bytes = payload.get(start..start + COMPACT_REFERENCE_PLANE_RECORD_LEN)?;
+    let end = start.checked_add(COMPACT_REFERENCE_PLANE_RECORD_LEN)?;
+    let bytes = payload.get(start..end)?;
     let first = View::u32_le_at(bytes, 0)?;
     let trailer = bytes.get(47..63)?;
     let common = bytes.get(12..39)?.iter().all(|byte| *byte == 0)
@@ -615,7 +621,6 @@ fn declared_record(
     if !common || first == 0 || bytes.get(8..10) != Some(&[0, 0]) {
         return None;
     }
-    let end = start + COMPACT_REFERENCE_PLANE_RECORD_LEN;
     if bytes.get(4..8) != Some(&[0; 4]) {
         return (bytes.get(10..12) == Some(&[3, 0])).then_some((
             start,
@@ -681,7 +686,7 @@ fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame
     };
     Some(ComponentFrame {
         source,
-        end: start + tail.end,
+        end: start.checked_add(tail.end)?,
         frame,
         inward: tail.inward,
         kind_three: tail.kind_three,
@@ -720,12 +725,15 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
 
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
     let [x, y, z] = translation;
-    let row = |axis: usize| {
-        let at = |column: usize| matrix[axis * 3 + column];
-        let origin = -(at(0) * x + at(1) * y + at(2) * z) * NATIVE_TO_IR;
-        [at(0), at(1), at(2), origin]
+    let row = |axis: usize| -> Option<[f64; 4]> {
+        let base = axis.checked_mul(3)?;
+        let c0 = matrix[base];
+        let c1 = matrix[base.checked_add(1)?];
+        let c2 = matrix[base.checked_add(2)?];
+        let origin = -(c0 * x + c1 * y + c2 * z) * NATIVE_TO_IR;
+        Some([c0, c1, c2, origin])
     };
-    let placement = Transform::affine([row(0), row(1), row(2)])?;
+    let placement = Transform::affine([row(0)?, row(1)?, row(2)?])?;
     if !placement.is_proper_rigid() {
         return None;
     }
@@ -1039,17 +1047,21 @@ impl PlaneBindings {
                 kind_three.count(),
             ));
         }
-        let total = borrowed.count()
-            + borrowed_over_own.count()
-            + lane_default.count()
-            + lane_default_over_own.count()
-            + top_reference.count()
-            + lane_frame.count()
-            + front_fallback.count()
-            + face_class.count()
-            + axes_assumed.count()
-            + padded.count()
-            + kind_three.count();
+        let total = [
+            borrowed.count(),
+            borrowed_over_own.count(),
+            lane_default.count(),
+            lane_default_over_own.count(),
+            top_reference.count(),
+            lane_frame.count(),
+            front_fallback.count(),
+            face_class.count(),
+            axes_assumed.count(),
+            padded.count(),
+            kind_three.count(),
+        ]
+        .into_iter()
+        .try_fold(0_usize, usize::checked_add)?;
         (total > 0).then(|| {
             crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
                 "{total} profile sketch(es) lie on a plane the decoder assumes \

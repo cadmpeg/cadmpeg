@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve stored profile rings as the area that their own curves enclose.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::stored_rings::{member_selections, operand_loops, rings, Ring, StoredRegion};
 use super::{
-    native_stream, profile_curve_selection_curves, sole_named_curve, DesignOperandRole,
+    native_stream, profile_curve_selection_curves, sole_named_curve_indexed, DesignOperandRole,
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
@@ -184,9 +186,10 @@ pub(super) fn operand_region(
     curves: &[SketchCurveIdentity],
     entities: &[SketchEntity],
 ) -> Option<Vec<Ring>> {
+    let index = crate::design::sketch_curves::SketchCurveIndex::for_slice(curves);
     rings(&operand_loops(loops), |entry| {
         let name = CurveName::of_entry(stream, owner, entry.primary_id, entry.secondary_id);
-        sole_named_curve(name, sketch, curves, entities).map(|entity| entity.id().clone())
+        sole_named_curve_indexed(name, sketch, &index, entities).map(|entity| entity.id().clone())
     })
 }
 
@@ -488,7 +491,7 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     {
         return None;
     }
-    let (low, high) = (pieces[0][0], pieces[pieces.len() - 1][1]);
+    let (low, high) = (pieces.first()?[0], pieces.last()?[1]);
     let ends = if first.descends() {
         [high, low]
     } else {

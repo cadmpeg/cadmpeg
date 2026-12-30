@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container inspection for standalone Siemens JT files.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{
@@ -45,7 +47,9 @@ pub(crate) fn inspect(
             toc_entry.segment_byte_len,
         );
         if !seen_segments.insert(dedup_key) {
-            duplicate_count += 1;
+            duplicate_count = duplicate_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT duplicate TOC entry count overflow"))?;
             continue;
         }
         let seg_start = usize::try_from(toc_entry.segment_offset)
@@ -74,7 +78,9 @@ pub(crate) fn inspect(
         }
 
         let seg_type = JtSegmentType::from_raw(seg_hdr.segment_type);
-        let payload = &seg_bytes[SEGMENT_HEADER_LEN..];
+        let payload = seg_bytes
+            .get(SEGMENT_HEADER_LEN..)
+            .ok_or_else(|| CodecError::malformed("JT segment header is truncated"))?;
         let guid_hex = format_guid_hex(&seg_hdr.segment_id);
         let name = format!(
             "segment/{:03}-{}-{}",

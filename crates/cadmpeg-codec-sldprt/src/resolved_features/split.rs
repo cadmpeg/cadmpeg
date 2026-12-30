@@ -1,5 +1,7 @@
 //! Native Split surface-reference prefixes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -57,7 +59,7 @@ fn class_body(bytes: &[u8], reference: usize, token: u16, class: &str) -> Option
     if token == u16::MAX {
         declaration_at(bytes, reference)
             .filter(|declaration| declaration.name == class)
-            .map(|declaration| declaration.body())
+            .and_then(|declaration| declaration.body())
     } else {
         class_tag_at(bytes, reference).map(|(_, end)| end)
     }
@@ -111,7 +113,7 @@ fn identity_words(
         identity::OWN_WORD_2,
     ]
     .into_iter()
-    .take(2 + own_count)
+    .take(2_usize.checked_add(own_count)?)
     {
         let relative = offset.checked_sub(identity::FEATURE_ID)?;
         let Some(value) = View::u32_le_at(producer_body, relative) else {

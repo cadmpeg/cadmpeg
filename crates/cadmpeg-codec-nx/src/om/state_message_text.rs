@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Printable diagnostic text in a byte-length operation-state message frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -12,14 +14,16 @@ pub(crate) struct StateMessageText<S>(PrintableString<S>, u8);
 
 impl<S: cadmpeg_core::printable::ImmutableText> StateMessageText<S> {
     pub(super) fn new(text: S) -> Result<Self, &'static str> {
+        const MESSAGE_TEXT_BYTE_LIMIT: usize = 253;
         let text =
             PrintableString::new(text).map_err(|_| "text: must be nonempty printable ASCII")?;
-        if text.as_str().len() > usize::from(u8::MAX) - 2 {
+        if text.as_str().len() > MESSAGE_TEXT_BYTE_LIMIT {
             return Err("text: length plus two must fit declared_length");
         }
         let count = u8::try_from(text.as_str().len())
-            .map_err(|_| "text: length plus two must fit declared_length")?
-            + 2;
+            .ok()
+            .and_then(|n| n.checked_add(2))
+            .ok_or("text: length plus two must fit declared_length")?;
         Ok(Self(text, count))
     }
 

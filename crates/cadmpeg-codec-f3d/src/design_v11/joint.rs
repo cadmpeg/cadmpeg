@@ -7,6 +7,8 @@
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -270,11 +272,14 @@ impl<'a> Places<'a> {
         self.reached(&self.occurrences[last].id, owner)
     }
 
-    fn reached(
+    fn reached<'o>(
         &self,
         occurrence: &OccurrenceId,
-        owner: &'a ProductDefinitionId,
-    ) -> Option<NamedPlace<'a>> {
+        owner: &'o ProductDefinitionId,
+    ) -> Option<NamedPlace<'o>>
+    where
+        'a: 'o,
+    {
         let mut named = NamedPlace::at(owner);
         for step in self.path(occurrence, owner)?.0 {
             let StepRef::Occurrence(id) = &step.occurrence else {
@@ -346,6 +351,53 @@ impl<'a> Places<'a> {
             (Some(path), None) => Ok(Some(path)),
             _ => Err(()),
         }
+    }
+
+    /// The one place of `home` below `owner`. An occurrence that is out of the
+    /// product counts only where `home` has no other one below `owner`.
+    fn present_place(
+        &self,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Option<OccurrencePath> {
+        let mut paths = self
+            .placements
+            .of(home)
+            .iter()
+            .filter(|occurrence| occurrence.suppressed != Some(true))
+            .filter_map(|occurrence| self.path(&occurrence.id, owner));
+        match (paths.next(), paths.next()) {
+            (Some(path), None) => Some(path),
+            (None, _) => self.placement(home, owner).ok()?,
+            _ => None,
+        }
+    }
+
+    /// The transform from the frame of `home` to the frame of `own`, where each
+    /// of them has one place: `home` below `own`, or both below `assembly`.
+    pub(super) fn between(
+        &self,
+        home: &ProductDefinitionId,
+        own: &ProductDefinitionId,
+        assembly: &ProductDefinitionId,
+    ) -> Option<Transform> {
+        let place = |held, owner| {
+            if held == owner {
+                return Some(Transform::identity());
+            }
+            let path = self.present_place(held, owner)?;
+            let StepRef::Occurrence(last) = &path.0.last()?.occurrence else {
+                return None;
+            };
+            self.reached(last, owner)?.placement
+        };
+        place(home, own).or_else(|| {
+            place(own, assembly)?
+                .try_inverse_affine()
+                .ok()?
+                .compose(place(home, assembly)?)
+                .ok()
+        })
     }
 
     fn reach(&self, operand: &Operand) -> Option<(OccurrenceId, Vec<String>)> {
@@ -1246,6 +1298,9 @@ impl<'a> Site<'_, 'a> {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef::new(home.clone()))),
                 };
+                if datum.is_none() && context.is_none() && connector.names_origin() {
+                    return Some(JointConnector::on_component(None, Anchor::Current, *frame));
+                }
                 (pick(target, context, native), Vec::new(), true)
             }
             (OperandContainer::Occurrence { .. }, None) => {
@@ -1294,6 +1349,9 @@ impl<'a> Site<'_, 'a> {
         let source = self.inputs.source(joint);
         insert_state(&source, &mut native_options);
         let additional = source.additional_members;
+        let member_end = 2_usize
+            .checked_add(additional.len())
+            .ok_or("too many rigid-group members")?;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {
@@ -1301,7 +1359,7 @@ impl<'a> Site<'_, 'a> {
             } else {
                 let Some(ordinal) =
                     cadmpeg_f3d_native::ids::assembly_group_member(&joint.id, &member_joint.id)
-                        .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                        .filter(|ordinal| (2..member_end).contains(ordinal))
                 else {
                     continue;
                 };
@@ -1343,7 +1401,9 @@ impl<'a> Site<'_, 'a> {
             return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
-            let ordinal = index + 2;
+            let ordinal = index
+                .checked_add(2)
+                .ok_or("rigid-group member ordinal overflows usize")?;
             if seen.contains(&ordinal) {
                 continue;
             }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unlabeled operation records with one checked header and payload extent.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::om::header_references::{HeaderReferences, OperationHeader};
 use crate::om::reference_index::FeatureReferenceToken;
 use crate::om::UnlabeledOperationRecord;
@@ -33,12 +35,15 @@ struct UnlabeledRecordRef<'a> {
 
 impl serde::Serialize for FeatureUnlabeledOperationRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let byte_len = u64::from(self.header.byte_len())
+            .checked_add(self.payload_byte_len)
+            .ok_or_else(|| serde::ser::Error::custom("unlabeled record byte_len overflow"))?;
         UnlabeledRecordRef {
             id: &self.id,
             ordinal: self.ordinal,
             object_indices: self.header.objects().values(),
             object_index_source_offsets: self.header.object_offsets(),
-            byte_len: u64::from(self.header.byte_len()) + self.payload_byte_len,
+            byte_len,
             sha256: &self.sha256,
             payload_byte_len: self.payload_byte_len,
             payload_sha256: &self.payload_sha256,
@@ -113,9 +118,9 @@ impl TryFrom<UnlabeledRecordWire> for FeatureUnlabeledOperationRecord {
     fn try_from(wire: UnlabeledRecordWire) -> Result<Self, Self::Error> {
         let mut tokens = [None; 4];
         for (slot, token) in tokens.iter_mut().enumerate() {
-            let end = wire
-                .object_index_source_offsets
-                .get(slot + 1)
+            let end = slot
+                .checked_add(1)
+                .and_then(|next| wire.object_index_source_offsets.get(next))
                 .copied()
                 .unwrap_or(wire.payload_source_offset);
             let width = end
@@ -142,7 +147,10 @@ impl TryFrom<UnlabeledRecordWire> for FeatureUnlabeledOperationRecord {
             .end_offset()
             .checked_add(wire.payload_byte_len)
             .ok_or("payload_byte_len: record end overflows")?;
-        if u64::from(header.byte_len()) + wire.payload_byte_len != wire.byte_len {
+        let expected_byte_len = u64::from(header.byte_len())
+            .checked_add(wire.payload_byte_len)
+            .ok_or("payload_byte_len: record end overflows")?;
+        if expected_byte_len != wire.byte_len {
             return Err("byte_len: length disagrees with header and payload".into());
         }
         Ok(Self {

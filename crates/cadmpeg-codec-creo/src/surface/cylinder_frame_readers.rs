@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Per-layout readers for positional cylinder frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{
@@ -167,8 +169,9 @@ pub(crate) fn counted_rotation_parameter_bounds(
                 && row.offset == offset
                 && row.kind == super::SurfaceKind::Cylinder
         }))?;
-    let end = rows
-        .get(index + 1)
+    let end = index
+        .checked_add(1_usize)
+        .and_then(|next| rows.get(next))
         .map_or(*frame_end, |(next, _)| next.offset.min(*frame_end));
     let start = super::row_prefix::positional_body_start(payload, row)?;
     bounded_rotation_parameter_bounds(payload.get(start..end)?, frame, cache)
@@ -209,6 +212,7 @@ pub(super) fn compact_rotation_cylinder_body(
         withheld_cone_origin_start: None,
         matrix_frame: true,
         rotation_frame: false,
+        ruled: None,
         carrier: frame
             .frame()
             .map(|frame| super::InlineSurfaceCarrier::Cylinder {
@@ -422,9 +426,9 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
     let selector = |offset: usize| match body.get(offset..) {
-        Some([value @ 0x11..=0x14, ..]) => Some((*value, offset + 1)),
+        Some([value @ 0x11..=0x14, ..]) => Some((*value, offset.checked_add(1_usize)?)),
         Some([0x00, value @ 0x11, 0x13, ..] | [0x00, value @ 0x13, 0x1a, ..]) => {
-            Some((*value, offset + 3))
+            Some((*value, offset.checked_add(3_usize)?))
         }
         _ => None,
     };
@@ -438,8 +442,9 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     for corner in &mut corners {
         for coordinate in corner {
             if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-                body.get(cursor..cursor + 7)?;
-                cursor += 7;
+                let next = cursor.checked_add(7_usize)?;
+                body.get(cursor..next)?;
+                cursor = next;
                 continue;
             }
             let (value, next) =
@@ -589,7 +594,7 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
     }
     cursor = psb::skip_entity_ref(body, cursor)?;
     if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
     }
     (cursor == body.len()).then_some(())?;
 
@@ -662,8 +667,9 @@ pub(super) fn decode_complete_directrix_interval_cylinder_frame(
         *value = decoded;
         cursor = next;
     }
-    (body.get(cursor..cursor + 3) == Some(&[0xf7, 0x17, psb::token::COMPOUND_CLOSE]))
-        .then_some(())?;
+    (body.get(cursor..cursor.checked_add(3_usize)?)
+        == Some(&[0xf7, 0x17, psb::token::COMPOUND_CLOSE]))
+    .then_some(())?;
 
     let [axial_low, radial_low, transverse_low, signed_length, radial_high, transverse_center, axial_high] =
         values;
@@ -737,10 +743,11 @@ fn decode_xz_axis_y_radial_cylinder_frame(
 ) -> Option<PositionalCylinderFrame> {
     (body.get(..3) == Some(&[0x20, 0x10, 0x00])).then_some(())?;
     let mut values = [0.0; 9];
-    let mut cursor = 3;
+    let mut cursor = 3_usize;
     for (index, value) in values.iter_mut().enumerate() {
-        if index == 5 && body.get(cursor..cursor + 3) == Some(&[0x34, 0xf0, 0x00]) {
-            cursor += 3;
+        if index == 5 && body.get(cursor..cursor.checked_add(3_usize)?) == Some(&[0x34, 0xf0, 0x00])
+        {
+            cursor = cursor.checked_add(3_usize)?;
             continue;
         }
         let (decoded, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
@@ -783,11 +790,17 @@ fn decode_axial_endpoint_radial_sample_cylinder_frame(
     let (first_leading, first_end) =
         scalar::decode_tabulated_cylinder_first_coordinate(body, 0, cache)?;
     (first_end == 7 && body.get(first_end) == Some(&0x18)).then_some(())?;
-    let (second_leading, second_end) =
-        scalar::decode_tabulated_cylinder_first_coordinate(body, first_end + 1, cache)?;
+    let (second_leading, second_end) = scalar::decode_tabulated_cylinder_first_coordinate(
+        body,
+        first_end.checked_add(1_usize)?,
+        cache,
+    )?;
     (second_end == 15 && body.get(second_end) == Some(&0x0e)).then_some(())?;
-    let (radial_x, mut cursor) =
-        scalar::decode_tabulated_cylinder_first_coordinate(body, second_end + 1, cache)?;
+    let (radial_x, mut cursor) = scalar::decode_tabulated_cylinder_first_coordinate(
+        body,
+        second_end.checked_add(1_usize)?,
+        cache,
+    )?;
     let (axial_start, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
     cursor = next;
     let (auxiliary_radial, next) =
@@ -843,7 +856,7 @@ fn decode_symmetric_revolution_cylinder_frame(
         _ => return None,
     };
     (body.get(cursor) == Some(&separator)).then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1_usize)?;
     let (second_axial, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
     cursor = next;
     let (radial_low, next) =
@@ -853,7 +866,7 @@ fn decode_symmetric_revolution_cylinder_frame(
     cursor = next;
     if body[0] == 0x15 {
         (body.get(cursor) == Some(&0x18)).then_some(())?;
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
     } else {
         let (repeated_radial_low, next) =
             scalar::decode_tabulated_cylinder_first_coordinate(body, cursor, cache)?;
@@ -958,7 +971,7 @@ fn decode_compact_y_axis_cylinder_frame(
         0x12 => {
             let (leading, marker) = decode_values::<1>(body, cache, 1)?;
             (body.get(marker) == Some(&0x14)).then_some(())?;
-            let (trailing, end) = decode_values::<7>(body, cache, marker + 1)?;
+            let (trailing, end) = decode_values::<7>(body, cache, marker.checked_add(1_usize)?)?;
             (end == body.len()).then_some(())?;
             let [axial_end, transverse_edge, repeated_start, radial_low, transverse_center, repeated_end, radial_high] =
                 trailing;
@@ -1019,9 +1032,12 @@ fn decode_referenced_planar_envelope_cylinder_frame(
     let length = cursor.scalar()?;
     let first_radial = cursor.scalar()?;
     let first_axial = if body.get(cursor.offset) == Some(&0x18)
-        && matches!(body.get(cursor.offset + 1), Some(0x19 | 0x32))
+        && cursor
+            .offset
+            .checked_add(1_usize)
+            .is_some_and(|next| matches!(body.get(next), Some(0x19 | 0x32)))
     {
-        cursor.offset += 1;
+        cursor.offset = cursor.offset.checked_add(1_usize)?;
         0.0
     } else {
         cursor.scalar()?
@@ -1097,7 +1113,7 @@ impl<'a> ScalarCursor<'a> {
 
     fn expect(&mut self, byte: u8) -> Option<()> {
         (self.body.get(self.offset) == Some(&byte)).then_some(())?;
-        self.offset += 1;
+        self.offset = self.offset.checked_add(1_usize)?;
         Some(())
     }
 
@@ -1286,24 +1302,44 @@ fn solve_six_scalar_envelope(
     close: impl Fn(f64, f64) -> bool,
 ) -> Option<(usize, usize, f64)> {
     let length = envelope[0];
-    let (axis_index, radial_index) =
-        crate::uniqueness::exactly_one((0..2).filter_map(|axis_index| {
-            let radial_index = 1 - axis_index;
-            (close(
-                (envelope[1 + axis_index] - envelope[4 + axis_index]).abs(),
-                length,
-            ) && close(
-                (envelope[1 + radial_index] - envelope[4 + radial_index]).abs(),
-                2.0 * radius,
-            ) && (!require_radial_midpoint
-                || close(
-                    origin[radial_index],
-                    f64::midpoint(envelope[1 + radial_index], envelope[4 + radial_index]),
-                )))
-            .then_some((axis_index, radial_index))
-        }))?;
-    let first_axial = envelope[1 + axis_index];
-    let second_axial = envelope[4 + axis_index];
+    let (axis_index, radial_index, first_axial, second_axial) = crate::uniqueness::exactly_one(
+        [
+            (
+                0_usize,
+                1_usize,
+                envelope[1],
+                envelope[4],
+                envelope[2],
+                envelope[5],
+            ),
+            (
+                1_usize,
+                0_usize,
+                envelope[2],
+                envelope[5],
+                envelope[1],
+                envelope[4],
+            ),
+        ]
+        .into_iter()
+        .filter_map(
+            |(axis_index, radial_index, first_axial, second_axial, first_radial, second_radial)| {
+                (close((first_axial - second_axial).abs(), length)
+                    && close((first_radial - second_radial).abs(), 2.0 * radius)
+                    && (!require_radial_midpoint
+                        || close(
+                            origin[radial_index],
+                            f64::midpoint(first_radial, second_radial),
+                        )))
+                .then_some((
+                    axis_index,
+                    radial_index,
+                    first_axial,
+                    second_axial,
+                ))
+            },
+        ),
+    )?;
     let origin_at_first = close(origin[axis_index], first_axial);
     let origin_at_second = close(origin[axis_index], second_axial);
     (origin_at_first ^ origin_at_second).then_some(())?;
@@ -1374,7 +1410,8 @@ fn decode_zero_support_cylinder_frame(
     let mut axis = [0.0; 3];
     axis[axis_index] = sign;
     let mut ref_direction = [0.0; 3];
-    ref_direction[radial_index] = (envelope[4 + radial_index] - origin[radial_index]).signum();
+    ref_direction[radial_index] =
+        (*envelope.get(4_usize.checked_add(radial_index)?)? - origin[radial_index]).signum();
     PositionalCylinderFrame::new(origin, axis, ref_direction, radius, Some(length))
 }
 
@@ -1387,7 +1424,7 @@ fn decode_signed_zero_support_cylinder_frame(
     let (signed_length, mut cursor) = scalar::decode_in_surface_row_lane(body, 1, cache)?;
     (signed_length.is_finite() && signed_length != 0.0 && body.get(cursor) == Some(&0x13))
         .then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1_usize)?;
     let mut stored = [0.0; 6];
     for value in &mut stored {
         let (decoded, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
@@ -1515,13 +1552,16 @@ fn decode_signed_radial_envelope_cylinder_frame(
     (body.first() == Some(&0x11)).then_some(())?;
     let (leading, mut cursor) = scalar::decode_in_surface_row_lane(body, 1, cache)?;
     (leading.is_finite() && body.get(cursor) == Some(&0x13)).then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1_usize)?;
     let mut values = [0.0; 7];
     let mut terminal_zero = false;
     for (index, value) in values.iter_mut().enumerate() {
-        if index == 6 && body.get(cursor) == Some(&0x18) && cursor + 1 == body.len() {
+        if index == 6
+            && body.get(cursor) == Some(&0x18)
+            && cursor.checked_add(1_usize) == Some(body.len())
+        {
             *value = 0.0;
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
             terminal_zero = true;
             continue;
         }
@@ -1736,8 +1776,11 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
 ) -> Option<PositionalCylinderFrame> {
     // Twelve scalar slots, each at most 9 bytes (`0xed` + 8 payload bytes).
     const LOCAL_SYSTEM_BYTE_SPAN: usize = 12 * 10;
-    let close_starts: Vec<usize> = (1..body.len())
-        .filter(|&start| body[start - 1] == psb::token::COMPOUND_CLOSE)
+    let close_starts: Vec<usize> = (1_usize..body.len())
+        .filter(|&start| {
+            start.checked_sub(1_usize).and_then(|prev| body.get(prev))
+                == Some(&psb::token::COMPOUND_CLOSE)
+        })
         .collect();
     if close_starts.is_empty() {
         return None;
@@ -1759,9 +1802,14 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
         }
         while window_start < close_starts.len()
             && close_starts[window_start] < radius_start
-            && radius_start - close_starts[window_start] > LOCAL_SYSTEM_BYTE_SPAN
+            && radius_start
+                .checked_sub(close_starts[window_start])
+                .is_some_and(|span| span > LOCAL_SYSTEM_BYTE_SPAN)
         {
-            window_start += 1;
+            let Some(next) = window_start.checked_add(1_usize) else {
+                break;
+            };
+            window_start = next;
         }
         for &start in &close_starts[window_start..] {
             if start >= radius_start {
@@ -1808,14 +1856,24 @@ fn decode_zero_support_cylinder_origin_radius(
     cache: &scalar::ScalarCache,
 ) -> Option<([f64; 3], f64)> {
     let (radius_start, radius) = unique_terminal_positive_scalar(body, start)?;
-    let origin = crate::uniqueness::exactly_one(
-        (start + zero_support.len()..radius_start).filter_map(|origin_start| {
-            (body.get(origin_start - zero_support.len()..origin_start) == Some(zero_support)).then(
-                || decode_positional_cylinder_origin(body, origin_start, radius_start, cache),
-            )?
-        }),
-    )?;
-    Some((origin, radius))
+    let search_start = start.checked_add(zero_support.len())?;
+    let mut origin = None;
+    for origin_start in search_start..radius_start {
+        let prefix_start = origin_start.checked_sub(zero_support.len())?;
+        if body.get(prefix_start..origin_start) != Some(zero_support) {
+            continue;
+        }
+        let Some(candidate) =
+            decode_positional_cylinder_origin(body, origin_start, radius_start, cache)
+        else {
+            continue;
+        };
+        if origin.is_some() {
+            return None;
+        }
+        origin = Some(candidate);
+    }
+    Some((origin?, radius))
 }
 
 pub(super) fn unique_terminal_positive_scalar(body: &[u8], start: usize) -> Option<(usize, f64)> {
@@ -1834,9 +1892,9 @@ fn decode_positional_cylinder_origin(
     let mut cursor = start;
     let mut origin = [0.0; 3];
     for (index, value) in origin.iter_mut().enumerate() {
-        if body.get(cursor) == Some(&0x18) && cursor + 1 == end {
+        if body.get(cursor) == Some(&0x18) && cursor.checked_add(1_usize) == Some(end) {
             *value = 0.0;
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
             continue;
         }
         let row = scalar::decode_in_row_lane(body, cursor, cache);

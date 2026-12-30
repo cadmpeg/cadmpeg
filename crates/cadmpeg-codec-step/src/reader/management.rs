@@ -2,6 +2,7 @@
 //! Management data of products: categories, contexts, security
 //! classifications, approvals, and the persons, organizations and dates
 //! assigned to them, by the ISO 10303-41 management resources.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -253,11 +254,20 @@ impl Reader<'_, '_> {
         targets: &Targets,
         statement: Statement,
     ) -> Result<(), CodecError> {
-        let attributes = u64_from_index(1 + statement.lists.len());
+        let attributes = u64_from_index(
+            statement
+                .lists
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("management attribute count overflow"))?,
+        );
         for target in targets {
             self.ctx
                 .charge_entities(attributes, "step_management_decode")?;
-            *self.admitted_ir_entities += attributes;
+            *self.admitted_ir_entities = self
+                .admitted_ir_entities
+                .checked_add(attributes)
+                .ok_or_else(|| CodecError::malformed("admitted IR entity count overflow"))?;
             let mut key = IdentityKey::from(source);
             let mut path = String::new();
             if let Some(classification) = target.classification {
@@ -498,7 +508,11 @@ impl Reader<'_, '_> {
         let year = year.integer().filter(|year| (0..=9999).contains(year))?;
         let month = month.integer().filter(|month| (1..=12).contains(month))?;
         let last = match month {
-            2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+            2 if year.checked_rem(4) == Some(0)
+                && (year.checked_rem(100) != Some(0) || year.checked_rem(400) == Some(0)) =>
+            {
+                29
+            }
             2 => 28,
             4 | 6 | 9 | 11 => 30,
             _ => 31,

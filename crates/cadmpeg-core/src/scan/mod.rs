@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded feature census results and host-controlled scan budgets.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod inflate;
 
