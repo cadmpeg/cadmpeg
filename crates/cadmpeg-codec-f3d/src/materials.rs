@@ -95,8 +95,11 @@ enum ActLookup<'a> {
 }
 
 impl<'a> ActLookup<'a> {
-    fn from_entry(entry: Option<Option<&'a ActEntity>>) -> Self {
-        match entry {
+    fn lookup(
+        map: &HashMap<(Option<String>, u64), Option<&'a ActEntity>>,
+        key: &(Option<String>, u64),
+    ) -> Self {
+        match map.get(key) {
             Some(Some(entity)) => Self::One(entity),
             Some(None) => Self::Ambiguous,
             None => Self::Absent,
@@ -1393,11 +1396,7 @@ pub(crate) fn bind_with_body_bindings(
                     "f3d:appearance:body#{}:{}",
                     over.entity_suffix, over.visual_guid
                 ),
-                ActLookup::from_entry(
-                    act_map
-                        .get(&(over.asset_scope.clone(), over.entity_suffix))
-                        .copied(),
-                ),
+                ActLookup::lookup(&act_map, &(over.asset_scope.clone(), over.entity_suffix)),
                 &mut losses,
             )?,
             ..AppearanceBinding::new(
@@ -2600,10 +2599,9 @@ fn bind_bodies(
                     assignment.entity_id.as_str(),
                     assignment.visual_guid
                 ),
-                ActLookup::from_entry(
-                    act_map
-                        .get(&(asset_scope(&assignment.id), assignment.entity_id.suffix()))
-                        .copied(),
+                ActLookup::lookup(
+                    act_map,
+                    &(asset_scope(&assignment.id), assignment.entity_id.suffix()),
                 ),
                 losses,
             )?,

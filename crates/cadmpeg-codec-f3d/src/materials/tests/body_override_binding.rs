@@ -472,7 +472,7 @@ fn decode_protein_without_schema_catalog_gives_up_unknown_record() {
         let assets = crate::materials::decode_assets(&ctx, scan).expect("decode assets");
         assert!(
             assets.given_up.iter().any(|part| {
-                part.kind == "protein-record"
+                part.kind() == "protein-record"
                     && part.loss().code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             }),
             "expected protein-record GivenUpPart, got {:?}",
