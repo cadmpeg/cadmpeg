@@ -221,36 +221,43 @@ fn ref_line_axis(
     }
 }
 
-fn read_entity_refs_at(
-    bytes: &[u8],
-    at: &mut usize,
-    self_idx: usize,
-) -> Option<Option<Vec<usize>>> {
+enum EntityRefs {
+    Found(Vec<usize>),
+    Absent,
+    Invalid,
+}
+
+fn read_entity_refs_at(bytes: &[u8], at: &mut usize, self_idx: usize) -> EntityRefs {
     let Some(rest) = bytes.get(*at..) else {
-        return Some(None);
+        return EntityRefs::Absent;
     };
     let (marker_len, is_list) = if rest.starts_with(&ENT_LIST_MARKER) {
         (ENT_LIST_MARKER.len(), true)
     } else if rest.starts_with(&ENT_ONE_MARKER) {
         (ENT_ONE_MARKER.len(), false)
     } else {
-        return Some(None);
+        return EntityRefs::Absent;
     };
-    let mut cur = at.checked_add(marker_len)?;
+    let Some(mut cur) = at.checked_add(marker_len) else {
+        return EntityRefs::Invalid;
+    };
     let count = if is_list {
-        read_list_len(bytes, &mut cur)?
+        let Some(count) = read_list_len(bytes, &mut cur) else {
+            return EntityRefs::Invalid;
+        };
+        count
     } else {
         1
     };
     let mut refs = Vec::with_capacity(count);
     for _ in 0..count {
-        match read_model_ref(bytes, &mut cur, self_idx)? {
-            ModelRef::Index(idx) => refs.push(idx),
-            ModelRef::Null => return None,
+        match read_model_ref(bytes, &mut cur, self_idx) {
+            Some(ModelRef::Index(idx)) => refs.push(idx),
+            Some(ModelRef::Null) | None => return EntityRefs::Invalid,
         }
     }
     *at = cur;
-    Some(Some(refs))
+    EntityRefs::Found(refs)
 }
 
 fn parse_constraint_head(bytes: &[u8], self_idx: usize) -> Option<(Vec<usize>, bool, &[u8])> {
@@ -258,13 +265,17 @@ fn parse_constraint_head(bytes: &[u8], self_idx: usize) -> Option<(Vec<usize>, b
     let mut at = op.checked_add(OWNER_MARKER.len())?;
     let _owner = read_model_ref(bytes, &mut at, self_idx)?;
     // Entity refs sit either immediately after the owner ref or before OWNER_MARKER.
-    let refs = match read_entity_refs_at(bytes, &mut at, self_idx)? {
-        Some(refs) => refs,
-        None => {
+    let refs = match read_entity_refs_at(bytes, &mut at, self_idx) {
+        EntityRefs::Found(refs) => refs,
+        EntityRefs::Invalid => return None,
+        EntityRefs::Absent => {
             let before = bytes.get(..op)?;
             let mut ep = find_bytes(before, &ENT_LIST_MARKER)
                 .or_else(|| find_bytes(before, &ENT_ONE_MARKER))?;
-            read_entity_refs_at(before, &mut ep, self_idx)??
+            match read_entity_refs_at(before, &mut ep, self_idx) {
+                EntityRefs::Found(refs) => refs,
+                EntityRefs::Absent | EntityRefs::Invalid => return None,
+            }
         }
     };
     let is_dim = if bytes.get(at..)?.starts_with(&DIM_REF_MARKER) {

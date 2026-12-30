@@ -46,10 +46,10 @@ pub(in crate::native::om) struct TargetFieldsWire<R> {
 
 impl TargetFieldsWire<RawCompactIndex> {
     fn from_borrowed<T>(
-        target: PositionedIndex<'_, T, u64>,
-        indices: [PositionedIndex<'_, T, u64>; 3],
+        target: &PositionedIndex<'_, T, u64>,
+        indices: &[PositionedIndex<'_, T, u64>; 3],
     ) -> Self {
-        let (indices, raw_indices, index_source_offsets) = index_columns(&indices, RawCompactIndex);
+        let (indices, raw_indices, index_source_offsets) = index_columns(indices, RawCompactIndex);
         Self {
             target_index: target.atom.value(),
             raw_target_index: RawCompactIndex(target.atom),
@@ -100,7 +100,7 @@ impl LinkedRowEncodingWire<RawCompactIndex> {
     pub(in crate::native::om) fn from_borrowed<T>(row: &LinkedRow<T, u64>) -> Self {
         Self {
             discriminator: row.discriminator(),
-            target: TargetFieldsWire::from_borrowed(row.target_index(), row.indices()),
+            target: TargetFieldsWire::from_borrowed(&row.target_index(), &row.indices()),
             flag: row.flag(),
             mode: row.mode(),
         }
@@ -110,7 +110,7 @@ impl LinkedRowEncodingWire<RawCompactIndex> {
 impl TargetRowEncodingWire<RawCompactIndex> {
     pub(in crate::native::om) fn from_borrowed<T>(row: &TargetRow<T, u64>) -> Self {
         Self {
-            target: TargetFieldsWire::from_borrowed(row.target_index(), row.indices()),
+            target: TargetFieldsWire::from_borrowed(&row.target_index(), &row.indices()),
             mode: row.mode(),
         }
     }
@@ -202,8 +202,7 @@ pub(in crate::native::om) fn build_linked_row<T>(
     first: (u32, &[u8], &str, u64),
     discriminator: LinkedIndexDiscriminator,
     flag: LinkedIndexFlag,
-    fields: &TargetFieldsWire<NativeBytes<Vec<u8>>>,
-    mode: IndexRowMode,
+    (fields, mode): (&TargetFieldsWire<NativeBytes<Vec<u8>>>, IndexRowMode),
     targets: (T, [T; 3]),
     source_offset: u64,
     overflow_field: &str,
@@ -465,8 +464,7 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<Strin
             ),
             wire.discriminator,
             wire.flag,
-            &wire.tail.encoding.target,
-            wire.tail.encoding.mode,
+            (&wire.tail.encoding.target, wire.tail.encoding.mode),
             split_target_blocks(wire.tail.data_blocks),
             wire.meta.source_offset,
             "source_offset",

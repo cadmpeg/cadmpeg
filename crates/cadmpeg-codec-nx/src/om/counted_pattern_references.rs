@@ -93,7 +93,10 @@ impl CountedPatternReferences<()> {
             self.offset,
             file_base,
             fixed_bytes,
-            self.entries.as_slice().iter().map(|(token, _)| Some(token)),
+            self.entries
+                .as_slice()
+                .iter()
+                .map(|(token, ())| Some(token)),
         )?;
         CountedPatternReferences::new(offset, self.entries.resolve_tokens(target)).ok()
     }

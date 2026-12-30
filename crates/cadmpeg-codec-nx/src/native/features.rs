@@ -5887,7 +5887,7 @@ pub(super) fn collect_operation_lanes<Raw, Out>(
     )
 }
 
-pub(super) fn collect_resolved_feature_references<E, R>(
+fn collect_resolved_feature_references<E, R>(
     container: &Container,
     id_kind: &'static str,
     ordinal_err: &'static str,
@@ -7303,7 +7303,7 @@ fn block_key(block: &str) -> Option<(&str, u32)> {
 pub(super) fn feature_sketch_preceding_named_point_uses(
     references: &[FeatureSketchReference],
     points: &[OffsetStoreNamedPoint],
-) -> Result<Vec<FeatureSketchPrecedingNamedPointUse>, CodecError> {
+) -> Vec<FeatureSketchPrecedingNamedPointUse> {
     let mut references_by_operation =
         surface_allocation::group_by_operation(references, |reference| {
             reference.operation_label.as_str()
@@ -7367,7 +7367,7 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
             source_offset: first_reference.source_offset,
         });
     }
-    Ok(uses)
+    uses
 }
 
 pub(super) fn feature_sketch_point_uses(

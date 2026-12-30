@@ -105,7 +105,7 @@ impl DeleteReferences<()> {
             self.slots
                 .as_slice()
                 .iter()
-                .map(|slot| slot.as_ref().map(|(token, _)| token)),
+                .map(|slot| slot.as_ref().map(|(token, ())| token)),
         )?;
         let slots = self
             .slots
