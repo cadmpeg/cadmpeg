@@ -403,7 +403,7 @@ fn e5_conflicting_vertex_candidates_keep_one_point_and_refuse_the_faces_that_mis
     assert!(stated
         .take_notes()
         .iter()
-        .any(|note| note.code.to_string() == "topology.e5-vertex-tie"));
+        .any(|note| note.code == crate::loss::CatiaLossCode::TopologyE5VertexTie.kind()));
 
     add_face(&mut topology, 3, 12, 22, [34, 35], 5.0);
     let majority = crate::test_support::with_service_context(|ctx| {
