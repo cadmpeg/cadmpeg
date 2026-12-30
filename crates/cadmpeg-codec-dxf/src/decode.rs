@@ -14,6 +14,7 @@ use cadmpeg_ir::{CadIr, ContainerSummary, SourceFidelity};
 
 use crate::dialect;
 use crate::loss::DxfLossCode;
+use crate::lower;
 use crate::sections::{self, DxfDocument, MAX_PAIR_WORK};
 use crate::stream;
 
@@ -257,21 +258,38 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 doc.acis_entity_count, doc.acis_sat_bytes, doc.acds_sab_count, doc.acds_sab_bytes
             )));
         }
-        if doc.has_pending_entities() {
-            losses.push(DxfLossCode::EntitiesPending.note(format!(
-                "DXF contains {} entity/entities, {} block(s), {} table(s), and {} object(s); entity lowering is pending",
-                doc.entity_count, doc.block_count, doc.table_count, doc.object_count
-            )));
+        if doc.has_unsupported_entities() {
+            let summary = doc
+                .unsupported_entity_counts
+                .iter()
+                .map(|(k, v)| format!("{k}:{v}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            losses.push(
+                DxfLossCode::EntitiesPending
+                    .note(format!("DXF contains unlowered entity type(s): {summary}")),
+            );
         }
     }
 
     let mut ir = CadIr::empty();
+    let mut transferred = false;
+    if !ctx.container_only() {
+        let stats = lower::lower_document(ctx, &doc, &mut ir, &mut losses)?;
+        transferred = stats.transferred;
+        if let Some(unit) = stats.unit_label {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("dxf.canonical_unit"),
+                unit.to_owned(),
+            );
+        }
+    }
     ir.source = Some(SourceMeta::classified(
         dialect::layers(version, declared),
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
     body.losses = losses;
     Ok(Decoded {
         ir,

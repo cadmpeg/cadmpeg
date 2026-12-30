@@ -7,6 +7,7 @@ use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::uniqueness::UniqueById;
 
@@ -260,7 +261,7 @@ fn prototype_analytic_local_frame(
 pub(super) fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
-) -> Result<Option<Vec<Range<usize>>>, cadmpeg_core::CodecError> {
+) -> Result<Option<Rc<[Range<usize>]>>, cadmpeg_core::CodecError> {
     if scan.framing.data.is_empty() {
         return Ok(None);
     }
@@ -273,7 +274,7 @@ pub(super) fn section_complete_surface_arrays(
             scan.framing.data.len(),
         )));
     };
-    Ok(Some(crate::surface::complete_surface_array_bounds(payload)))
+    Ok(Some(scan.surface_arrays.of(section.offset(), payload)))
 }
 
 pub(super) fn surface_prototype_frame_bounds(
@@ -344,7 +345,7 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
     let mut associations = Vec::new();
-    let mut section_arrays = BTreeMap::<usize, Option<Vec<Range<usize>>>>::new();
+    let mut section_arrays = BTreeMap::<usize, Option<Rc<[Range<usize>]>>>::new();
     for record in &scan.surfaces.prototype_records {
         let (prototype, row_kind) = match record.family {
             crate::surface::SurfacePrototypeFamily::Plane => (
@@ -846,10 +847,9 @@ pub(in super::super) fn transfer_positional_spline_replays(
     }
     let mut transferred = 0;
     let mut section_replays = BTreeMap::<usize, SectionSplineReplays>::new();
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for parameter in &scan.surfaces.parameters {
-        let Some(row) =
-            crate::surface::unique_surface_row(&scan.surfaces.rows, parameter.surface_id)
-        else {
+        let Some(row) = unique_rows.get(parameter.surface_id) else {
             continue;
         };
         if row.kind != crate::surface::SurfaceKind::Spline || row.offset != parameter.offset {

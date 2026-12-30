@@ -38,6 +38,9 @@ fn sketch(entities: Vec<SketchEntityRecord>) -> Operation {
         native_ref: "nx:feature-history:operation-label#a".to_owned(),
         entities,
         entities_unprojected,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
         frame: None,
     };
     operation("a", "SKETCH", Definition::Sketch(record))
@@ -203,6 +206,9 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
         plane: Some(plane.clone()),
         native_ref: "nx:feature-history:operation-label#a".to_owned(),
         entities_unprojected: false,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
         frame: None,
         entities: vec![
             solved_entity(
@@ -281,6 +287,9 @@ fn empty_sketch_with_decoded_geometry_list_is_not_charged_as_unprojected() {
         native_ref: "nx:feature-history:operation-label#empty".to_owned(),
         entities: Vec::new(),
         entities_unprojected: false,
+        constraints: Vec::new(),
+        constraint_list_decoded: true,
+        unread_constraint_count: 0,
         frame: None,
     };
     let (ir_empty, losses_empty) = projected(operation(
@@ -299,6 +308,9 @@ fn empty_sketch_with_decoded_geometry_list_is_not_charged_as_unprojected() {
         native_ref: "nx:feature-history:operation-label#unread".to_owned(),
         entities: Vec::new(),
         entities_unprojected: true,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
         frame: None,
     };
     let (_ir_unread, losses_unread) = projected(operation(
@@ -332,6 +344,9 @@ fn ellipse_entity_projects_and_validates_in_neutral_ir() {
         plane: Some(plane),
         native_ref: "nx:feature-history:operation-label#el".to_owned(),
         entities_unprojected: false,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
         frame: None,
         entities: vec![SketchEntityRecord {
             id: SketchEntityId::mint("nx:feature-history:sketch-entity#e1").unwrap(),
@@ -358,4 +373,164 @@ fn ellipse_entity_projects_and_validates_in_neutral_ir() {
         .filter(|f| f.check == cadmpeg_ir::report::check::Check::Design)
         .collect::<Vec<_>>();
     assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+}
+
+#[test]
+fn decoded_constraints_lower_and_charge_unread_honestly() {
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::design::ids::SketchConstraintId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
+
+    use crate::native::operation::{
+        SketchConstraintKind, SketchConstraintOperand, SketchConstraintRecord,
+    };
+
+    let plane = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let l1 = SketchEntityId::mint("nx:feature-history:sketch-entity#l1").unwrap();
+    let l2 = SketchEntityId::mint("nx:feature-history:sketch-entity#l2").unwrap();
+    let l3 = SketchEntityId::mint("nx:feature-history:sketch-entity#l3").unwrap();
+    let c1 = SketchEntityId::mint("nx:feature-history:sketch-entity#c1").unwrap();
+    let c2 = SketchEntityId::mint("nx:feature-history:sketch-entity#c2").unwrap();
+    let mk_ent = |id: &SketchEntityId, curve: PlanarCurve| SketchEntityRecord {
+        id: id.clone(),
+        content: SketchEntityContent::Solved(curve),
+        native_ref: None,
+        source_offset: 100,
+    };
+    let mk_con = |k: &str, kind: SketchConstraintKind| SketchConstraintRecord {
+        id: SketchConstraintId::mint(format!("nx:feature-history:sketch-constraint#{k}")).unwrap(),
+        kind,
+        source_offset: 200,
+    };
+    let constraints = vec![
+        mk_con("h", SketchConstraintKind::Horizontal(l1.clone())),
+        mk_con("v", SketchConstraintKind::Vertical(l2.clone())),
+        mk_con(
+            "par",
+            SketchConstraintKind::Parallel(l1.clone(), l3.clone()),
+        ),
+        mk_con(
+            "perp",
+            SketchConstraintKind::Perpendicular(l1.clone(), l2.clone()),
+        ),
+        mk_con(
+            "col",
+            SketchConstraintKind::Collinear(l1.clone(), l3.clone()),
+        ),
+        mk_con("tan", SketchConstraintKind::Tangent(l1.clone(), c1.clone())),
+        mk_con("eq", SketchConstraintKind::Equal(c1.clone(), c2.clone())),
+        mk_con("fix", SketchConstraintKind::Fixed(l1.clone())),
+        mk_con(
+            "rad",
+            SketchConstraintKind::Radial {
+                entity: c1.clone(),
+                diameter: false,
+                value: PositiveLength::new(2.5).unwrap(),
+            },
+        ),
+        mk_con(
+            "dia",
+            SketchConstraintKind::Radial {
+                entity: c2.clone(),
+                diameter: true,
+                value: PositiveLength::new(5.0).unwrap(),
+            },
+        ),
+        mk_con(
+            "ang",
+            SketchConstraintKind::Angle {
+                a: SketchConstraintOperand::Entity(l1.clone()),
+                b: SketchConstraintOperand::FrameXAxis,
+                value: Angle::new(0.0).unwrap(),
+            },
+        ),
+    ];
+    let entities = vec![
+        mk_ent(
+            &l1,
+            PlanarCurve::Line {
+                start: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+                end: FinitePoint2::new(Point2 { u: 10.0, v: 0.0 }).unwrap(),
+            },
+        ),
+        mk_ent(
+            &l2,
+            PlanarCurve::Line {
+                start: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+                end: FinitePoint2::new(Point2 { u: 0.0, v: 10.0 }).unwrap(),
+            },
+        ),
+        mk_ent(
+            &l3,
+            PlanarCurve::Line {
+                start: FinitePoint2::new(Point2 { u: 10.0, v: 0.0 }).unwrap(),
+                end: FinitePoint2::new(Point2 { u: 20.0, v: 0.0 }).unwrap(),
+            },
+        ),
+        mk_ent(
+            &c1,
+            PlanarCurve::Circle {
+                center: FinitePoint2::new(Point2 { u: 0.0, v: 2.5 }).unwrap(),
+                radius: PositiveLength::new(2.5).unwrap(),
+            },
+        ),
+        mk_ent(
+            &c2,
+            PlanarCurve::Circle {
+                center: FinitePoint2::new(Point2 { u: 5.0, v: 5.0 }).unwrap(),
+                radius: PositiveLength::new(2.5).unwrap(),
+            },
+        ),
+    ];
+
+    let full = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: None,
+        plane: Some(plane.clone()),
+        native_ref: "nx:feature-history:operation-label#full".to_owned(),
+        entities: entities.clone(),
+        entities_unprojected: false,
+        constraints: constraints.clone(),
+        constraint_list_decoded: true,
+        unread_constraint_count: 0,
+        frame: None,
+    };
+    let (ir, losses) = projected(operation("full", "SKETCH", Definition::Sketch(full)));
+    assert_eq!(ir.design.sketch_constraints.len(), 11);
+    assert_eq!(
+        charged_kind(&losses, &NxLossCode::SketchConstraintsUnread.kind()),
+        Vec::<&str>::new()
+    );
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|f| f.check == cadmpeg_ir::report::check::Check::Design)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+
+    let partial = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: None,
+        plane: Some(plane),
+        native_ref: "nx:feature-history:operation-label#part".to_owned(),
+        entities,
+        entities_unprojected: false,
+        constraints,
+        constraint_list_decoded: true,
+        unread_constraint_count: 2,
+        frame: None,
+    };
+    let (_ir, partial_losses) = projected(operation("part", "SKETCH", Definition::Sketch(partial)));
+    assert_eq!(
+        charged_kind(&partial_losses, &NxLossCode::SketchConstraintsUnread.kind()),
+        ["The decoder does not read every constraint or dimension of the 1 NX sketch(es)."]
+    );
 }

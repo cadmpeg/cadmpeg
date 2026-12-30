@@ -2,6 +2,7 @@
 //! Transfer-loss vocabulary and attributable loss notes.
 
 use crate::ids::Identity;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::provenance::SourceProvenance;
@@ -875,6 +876,30 @@ impl LossNote {
 pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
     let subject = subject.to_string();
     losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
+}
+
+/// The subjects that the notes of kind `code` are [about](LossNote::about).
+pub fn subjects(losses: &[LossNote], code: &LossKind) -> BTreeSet<String> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == *code)
+        .filter_map(|loss| loss.subject.as_deref().map(str::to_owned))
+        .collect()
+}
+
+/// [Withdraws](withdraw) the notes of kind `code` that are about any of
+/// `subjects`, in one pass.
+pub fn withdraw_all(losses: &mut Vec<LossNote>, code: &LossKind, subjects: &BTreeSet<String>) {
+    if subjects.is_empty() {
+        return;
+    }
+    losses.retain(|loss| {
+        loss.code != *code
+            || loss
+                .subject
+                .as_deref()
+                .is_none_or(|subject| !subjects.contains(subject))
+    });
 }
 
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");
