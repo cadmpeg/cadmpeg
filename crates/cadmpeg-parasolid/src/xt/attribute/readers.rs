@@ -297,25 +297,17 @@ pub fn field_names_records_in(
     let primary = primary.filter(|primary| primary.has_records_or_terminated());
     if let Some(primary) = primary {
         let mut records = attribute_nodes::field_names(primary);
-        if let Some((stop, tail)) = primary
-            .stop_offset()
-            .and_then(|stop| bytes.get(stop..).map(|tail| (stop, tail)))
-        {
-            for mut record in scanned_field_names(tail) {
-                if let Some(offset) = record.offset.checked_add(stop) {
-                    record.offset = offset;
-                    records.push(record);
-                }
-            }
+        if let Some(stop) = primary.stop_offset() {
+            records.extend(scanned_field_names_from(bytes, stop));
         }
         return records;
     }
-    scanned_field_names(bytes)
+    scanned_field_names_from(bytes, 0)
 }
 
-pub(super) fn scanned_field_names(bytes: &[u8]) -> Vec<FieldNamesRecord> {
+fn scanned_field_names_from(bytes: &[u8], start: usize) -> Vec<FieldNamesRecord> {
     let mut records = Vec::new();
-    let mut offset = 0_usize;
+    let mut offset = start;
     while offset < bytes.len() {
         if let Some(record) = field_names_record_at(bytes, offset) {
             let Some(next) = offset.checked_add(record.byte_len) else {
@@ -381,9 +373,15 @@ pub(super) struct ScannedEntity51 {
 
 /// Scan the framed type-81 records of a payload without a terminator.
 pub(super) fn scanned_entity_51(bytes: &[u8]) -> ScannedEntity51 {
+    scanned_entity_51_from(bytes, 0)
+}
+
+/// Scan the framed type-81 records of `bytes` starting at `start`, keeping the
+/// full buffer so header checks (`names_plain_pointers`) see the transmit header.
+pub(super) fn scanned_entity_51_from(bytes: &[u8], start: usize) -> ScannedEntity51 {
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    let mut offset = 0_usize;
+    let mut offset = start;
     while offset < bytes.len() {
         let Some(header) = entity_51_header_at(bytes, offset) else {
             let Some(next) = offset.checked_add(1) else {
@@ -665,9 +663,18 @@ pub(super) fn scanned_definition_prefixes(
     bytes: &[u8],
     identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
 ) -> ScannedDefinitionPrefixes {
+    scanned_definition_prefixes_from(bytes, 0, identifiers)
+}
+
+/// Scan type-80 declarations in `bytes` starting at `start`.
+pub(super) fn scanned_definition_prefixes_from(
+    bytes: &[u8],
+    start: usize,
+    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
+) -> ScannedDefinitionPrefixes {
     let mut prefixes = Vec::new();
     let mut refused = Vec::new();
-    for offset in 0..bytes.len() {
+    for offset in start..bytes.len() {
         match definition_prefix_at(bytes, offset, identifiers) {
             Some(Ok(prefix)) => prefixes.push(prefix),
             Some(Err(xmt)) => refused.push((offset, xmt)),

@@ -284,22 +284,10 @@ pub fn attribute_facts_with_primary(
         Some(primary) => {
             let mut kept = super::attribute_nodes::attributes(primary);
             let mut refused = Vec::new();
-            if let Some((stop, tail)) = primary
-                .stop_offset()
-                .and_then(|stop| bytes.get(stop..).map(|tail| (stop, tail)))
-            {
-                let scan = readers::scanned_entity_51(tail);
-                for mut record in scan.records {
-                    if let Some(offset) = record.offset.checked_add(stop) {
-                        record.offset = offset;
-                        kept.records.push(record);
-                    }
-                }
-                for (offset, xmt) in scan.refused {
-                    if let Some(shifted) = offset.checked_add(stop) {
-                        refused.push((shifted, xmt));
-                    }
-                }
+            if let Some(stop) = primary.stop_offset() {
+                let scan = readers::scanned_entity_51_from(bytes, stop);
+                kept.records.extend(scan.records);
+                refused.extend(scan.refused);
             }
             (kept.records, kept.copy_offsets, refused)
         }
@@ -328,25 +316,15 @@ pub fn attribute_facts_with_primary(
                 &mut unresolved,
                 |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
             );
-            if let Some((stop, tail)) = primary
-                .stop_offset()
-                .and_then(|stop| bytes.get(stop..).map(|tail| (stop, tail)))
-            {
+            if let Some(stop) = primary.stop_offset() {
                 let identifiers = readers::attribute_identifiers(bytes);
-                let readers::ScannedDefinitionPrefixes {
-                    mut prefixes,
-                    refused,
-                } = readers::scanned_definition_prefixes(tail, &identifiers);
-                for prefix in &mut prefixes {
-                    if let Some(shifted) = prefix.offset.checked_add(stop) {
-                        prefix.offset = shifted;
-                    }
-                }
-                unresolved.extend(refused.into_iter().filter_map(|(offset, xmt)| {
-                    Some(AttributeUnresolved::DefinitionRefused {
-                        offset: offset.checked_add(stop)?,
+                let readers::ScannedDefinitionPrefixes { prefixes, refused } =
+                    readers::scanned_definition_prefixes_from(bytes, stop, &identifiers);
+                unresolved.extend(refused.into_iter().map(|(offset, xmt)| {
+                    AttributeUnresolved::DefinitionRefused {
+                        offset,
                         xmt: u32::from(xmt),
-                    })
+                    }
                 }));
                 let mut name_lists = super::attribute_nodes::name_lists(&declarations.records);
                 name_lists.extend(readers::scanned_name_lists(&prefixes, &identifiers));
