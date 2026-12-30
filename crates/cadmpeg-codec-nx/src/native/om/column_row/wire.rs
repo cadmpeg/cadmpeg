@@ -11,7 +11,7 @@ use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIn
 use serde::{Deserialize, Serialize};
 
 pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
-    indices: [PositionedIndex<'_, T, u64>; N],
+    indices: &[PositionedIndex<'_, T, u64>; N],
     raw: impl Fn(CompactIndexAtom) -> R,
 ) -> ([u32; N], [R; N], [u64; N]) {
     (
@@ -21,10 +21,10 @@ pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
     )
 }
 
-pub(in crate::native::om) fn target_and_index_blocks<T, U>(
-    target: &PositionedIndex<'_, T, u64>,
-    indices: &[PositionedIndex<'_, T, u64>; 3],
-    map: impl Fn(&T) -> U,
+pub(in crate::native::om) fn target_and_index_blocks<'a, T, U>(
+    target: &PositionedIndex<'a, T, u64>,
+    indices: &[PositionedIndex<'a, T, u64>; 3],
+    map: impl Fn(&'a T) -> U,
 ) -> [U; 4] {
     [
         map(target.target),
@@ -49,7 +49,7 @@ impl TargetFieldsWire<RawCompactIndex> {
         target: PositionedIndex<'_, T, u64>,
         indices: [PositionedIndex<'_, T, u64>; 3],
     ) -> Self {
-        let (indices, raw_indices, index_source_offsets) = index_columns(indices, RawCompactIndex);
+        let (indices, raw_indices, index_source_offsets) = index_columns(&indices, RawCompactIndex);
         Self {
             target_index: target.atom.value(),
             raw_target_index: RawCompactIndex(target.atom),
@@ -68,7 +68,7 @@ impl TargetFieldsWire<NativeBytes<Vec<u8>>> {
         indices: &[PositionedIndex<'_, T, u64>; 3],
     ) -> Self {
         let raw = |atom: CompactIndexAtom| NativeBytes::from(atom.raw().to_vec());
-        let (indices, raw_indices, index_source_offsets) = index_columns(*indices, raw);
+        let (indices, raw_indices, index_source_offsets) = index_columns(indices, raw);
         Self {
             target_index: target.atom.value(),
             raw_target_index: raw(target.atom),

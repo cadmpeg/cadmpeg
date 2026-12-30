@@ -74,7 +74,7 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
             match value.encoding {
                 RmCreationDisplayDataEncoding::Index(row) => {
                     let (indices, raw_indices, index_source_offsets) =
-                        super::super::column_row::wire::index_columns(row.indices(), |atom| {
+                        super::super::column_row::wire::index_columns(&row.indices(), |atom| {
                             atom.raw().to_vec().into()
                         });
                     (

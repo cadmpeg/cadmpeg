@@ -31,7 +31,7 @@ impl From<&RmCreationDisplayDataEncoding> for EncodingView {
         match value {
             RmCreationDisplayDataEncoding::Index(row) => {
                 let (indices, raw_indices, index_source_offsets) =
-                    super::super::column_row::wire::index_columns(row.indices(), RawCompactIndex);
+                    super::super::column_row::wire::index_columns(&row.indices(), RawCompactIndex);
                 Self::Index {
                     flag: u8::from(row.flag()),
                     indices,
