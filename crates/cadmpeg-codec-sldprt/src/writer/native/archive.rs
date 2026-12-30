@@ -104,11 +104,9 @@ impl Archive {
             } else {
                 self.record_overflow("object map index");
             }
-            self.u16(u16::MAX);
-            self.u16(schema);
-            let name = self.count(class.len(), "class name");
-            self.u16(name);
-            self.bytes.extend_from_slice(class.as_bytes());
+            if crate::declaration::push_declaration(&mut self.bytes, schema, class).is_err() {
+                self.record_overflow("class name");
+            }
         }
         let object = self.map.next;
         if let Some(next) = self.map.next.checked_add(1) {

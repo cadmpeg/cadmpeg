@@ -246,18 +246,13 @@ fn scan_transformed_reference_plane(
     Ok(())
 }
 
-/// Whether the class name at `token` stands in its class declaration: the
-/// new-class tag, schema 1 and the length of the name. A record follows a
-/// declaration only.
+/// Whether the class name at `token` stands in its class declaration with
+/// schema 1. A record follows a declaration only.
 fn declares_class(payload: &[u8], token: usize, name: &[u8]) -> bool {
-    let Some(head) = token
-        .checked_sub(6)
-        .and_then(|start| payload.get(start..token))
-    else {
-        return false;
-    };
-    head.starts_with(&[0xff, 0xff, 1, 0])
-        && View::u16_le_at(head, 4).map(usize::from) == Some(name.len())
+    token
+        .checked_sub(crate::layout::mfc_new_class_header::LEN)
+        .and_then(|at| crate::declaration::declaration_at(payload, at))
+        .is_some_and(|found| found.schema == 1 && found.name.as_bytes() == name)
 }
 
 pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64; 10]> {

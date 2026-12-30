@@ -137,7 +137,7 @@ fn semantic_writer_preserves_transformed_reference_enclosure_prefix() {
         .iter()
         .find(|attribute| attribute.name == "transformed_reference_enclosure")
         .unwrap();
-    assert!(transformed.id.as_str().ends_with(":153"));
+    assert!(transformed.id.as_str().ends_with(":165"));
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn decode_extracts_document_envelope() {
         .iter()
         .find(|attribute| attribute.name == "transformed_reference_enclosure")
         .expect("transformed reference plane");
-    assert!(transformed.id.as_str().ends_with(":153"));
+    assert!(transformed.id.as_str().ends_with(":165"));
     assert_eq!(
         transformed.values,
         vec![

@@ -136,7 +136,7 @@ pub(crate) fn property_children<'a, 'input>(
         .children()
         .filter(roxmltree::Node::is_element)
         .partition(|child| child.tag_name().name() == "FPVals" && in_no_namespace(*child));
-    (crate::sole::sole(values.into_iter()), caches)
+    (crate::sole::sole(values), caches)
 }
 
 fn stored(ctx: &DecodeContext<'_>, node: roxmltree::Node<'_, '_>) -> Result<Stored, CodecError> {

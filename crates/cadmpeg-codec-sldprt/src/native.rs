@@ -612,8 +612,8 @@ impl SldprtNative {
             lane.sketch_entities
                 .sort_by_key(super::records::SketchInputEntity::ordinal);
         }
-        check_lanes(&native.feature_histories, &native.feature_input_lanes)?;
         lanes::admit(&native, ctx, linear)?;
+        check_lanes(&native.feature_histories, &native.feature_input_lanes)?;
         Ok(native)
     }
 
@@ -712,6 +712,18 @@ fn check_lanes(
                 lane.id
             )));
         }
+        if let Some(record) = lane.sketch_entities.iter().find(|record| {
+            record.parent() != lane.id
+                || record
+                    .feature_ref
+                    .as_deref()
+                    .is_some_and(|feature| !feature_ids.contains(feature))
+        }) {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "sketch input entity {} has inconsistent lane or feature ownership",
+                record.id()
+            )));
+        }
         let sketch_entities = lane
             .sketch_entities
             .iter()
@@ -753,18 +765,6 @@ fn check_lanes(
                     }
                 }
             }
-        }
-        if let Some(record) = lane.sketch_entities.iter().find(|record| {
-            record.parent() != lane.id
-                || record
-                    .feature_ref
-                    .as_deref()
-                    .is_some_and(|feature| !feature_ids.contains(feature))
-        }) {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "sketch input entity {} has inconsistent lane or feature ownership",
-                record.id()
-            )));
         }
         for record in &lane.sketch_entities {
             for link in record.links() {

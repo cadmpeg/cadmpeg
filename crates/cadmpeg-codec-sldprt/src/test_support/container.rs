@@ -126,9 +126,8 @@ pub(crate) fn add_solidworks_version(source: &mut Vec<u8>, version: u32) {
 
 /// The class declaration that opens the first record of class `name`.
 pub(crate) fn declared_class(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend(u16::try_from(name.len()).expect("class name").to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
+    let mut bytes = Vec::new();
+    super::put_class_declaration(&mut bytes, 1, name);
     bytes
 }
 

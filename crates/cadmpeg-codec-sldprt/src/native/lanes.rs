@@ -158,12 +158,6 @@ pub(super) fn admit(
         if let Some(difference) = derived_difference(lane, &expected_lane) {
             return Err(difference.refusal());
         }
-        if let Some((entity, _)) = marker_faults(lane, &expected_lane).next() {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "sketch input entity {} has inconsistent lane or feature ownership",
-                entity.id()
-            )));
-        }
     }
     Ok(())
 }

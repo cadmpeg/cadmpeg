@@ -180,6 +180,13 @@ impl Name<'_> {
     }
 }
 
+/// Whether `word` is a constant of the equation language, and so no name.
+pub(crate) fn is_constant(word: &str) -> bool {
+    ["pi", "true", "false"]
+        .iter()
+        .any(|constant| word.eq_ignore_ascii_case(constant))
+}
+
 pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
     let mut names = Vec::new();
     for token in tokens(text) {
@@ -189,9 +196,7 @@ pub(crate) fn names(text: &str) -> Option<Vec<Name<'_>>> {
             Token::Word(word) => {
                 let calls = || text[at.end..].trim_start().starts_with('(');
                 let syntax = opens_number(word)
-                    || ["pi", "true", "false"]
-                        .iter()
-                        .any(|constant| word.eq_ignore_ascii_case(constant))
+                    || is_constant(word)
                     || (Function::parse(word).is_some() && calls());
                 if syntax {
                     continue;
@@ -234,6 +239,9 @@ pub(crate) fn parse<'a, N>(
 }
 
 struct Parser<I: Iterator>(std::iter::Peekable<I>);
+
+/// The node of a first operand and the operators and operands after it.
+type Join<'a, N, Op> = fn(Box<Tree<'a, N>>, Vec<(Op, Tree<'a, N>)>) -> Tree<'a, N>;
 
 impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
     fn symbol(&mut self) -> Option<Symbol> {
@@ -282,7 +290,7 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
         &mut self,
         depth: usize,
         operand: fn(&mut Self, usize) -> Option<Tree<'a, N>>,
-        build: fn(Box<Tree<'a, N>>, Vec<(Op, Tree<'a, N>)>) -> Tree<'a, N>,
+        build: Join<'a, N, Op>,
         operator: fn(Symbol) -> Option<Op>,
     ) -> Option<Tree<'a, N>> {
         let first = operand(self, depth)?;

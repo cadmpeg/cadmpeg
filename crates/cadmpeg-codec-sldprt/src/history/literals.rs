@@ -589,7 +589,7 @@ mod literal_tests {
             ("5\u{c5}", 0.000_000_5),
             ("5A", 0.000_000_5),
         ] {
-            let read = parse_length_mm(text).map(|length| length.get());
+            let read = parse_length_mm(text).map(cadmpeg_ir::scalar::Length::get);
             assert!(
                 read.is_some_and(|read| (read - mm).abs() <= mm * 1e-12),
                 "{text}: {read:?}"
