@@ -5279,11 +5279,6 @@ impl<'r> Reader<'r, '_> {
                 .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
                 .count();
             let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let heavy_inner_workers = if active_heavy <= 1 {
-                outer_workers.max(1)
-            } else {
-                heavy_inner_workers_for(outer_workers, active_heavy)
-            };
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
@@ -5304,7 +5299,7 @@ impl<'r> Reader<'r, '_> {
                         let active = active_outer.load(Relaxed).max(1);
                         let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
                         let item_workers = if is_heavy_item {
-                            heavy_inner_workers
+                            dynamic_heavy_inner_workers(outer_workers, active.max(active_heavy))
                         } else if active < outer_workers && batch.len() < outer_workers {
                             outer_workers
                                 .checked_div(active)
@@ -7792,6 +7787,7 @@ fn heavy_concurrency_plan(
     (heavy_concurrent, heavy_wave_cap)
 }
 
+#[cfg(test)]
 fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
     if outer_workers <= 1 {
         return 1;
@@ -7800,6 +7796,15 @@ fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
         .checked_div(active_heavy.max(1))
         .map_or(2_usize, |share| share.clamp(2, 6))
         .min(outer_workers)
+}
+
+fn dynamic_heavy_inner_workers(outer_workers: usize, active_outer: usize) -> usize {
+    if outer_workers <= 1 {
+        return 1;
+    }
+    outer_workers
+        .checked_div(active_outer.max(1))
+        .map_or(2_usize, |share| share.clamp(2, outer_workers))
 }
 
 fn release_unpinned_history_raw(source: HistorySource<'_>) {
@@ -8105,4 +8110,24 @@ fn sort(topology: &mut Topology) {
         };
     }
     topology_arenas!(order);
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_heavy_inner_workers_scales_solo_straggler_without_oversubscribing() {
+        assert_eq!(dynamic_heavy_inner_workers(1, 1), 1);
+        assert_eq!(dynamic_heavy_inner_workers(16, 1), 16);
+        assert_eq!(dynamic_heavy_inner_workers(16, 2), 8);
+        assert_eq!(dynamic_heavy_inner_workers(16, 3), 5);
+        assert_eq!(dynamic_heavy_inner_workers(16, 4), 4);
+        assert_eq!(dynamic_heavy_inner_workers(16, 10), 2);
+        assert_eq!(dynamic_heavy_inner_workers(2, 1), 2);
+        assert_eq!(dynamic_heavy_inner_workers(2, 4), 2);
+        for active in 1..=8 {
+            assert!(active * dynamic_heavy_inner_workers(16, active) <= 16);
+        }
+    }
 }

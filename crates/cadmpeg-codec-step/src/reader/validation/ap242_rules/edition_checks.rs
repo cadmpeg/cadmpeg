@@ -1457,3 +1457,74 @@ pub(super) fn check_electrical_wire_harness(
         }
     }
 }
+
+/// Edition-scoped standalone validation for AP242 additive manufacturing build
+/// setups (`#5574`). Flags AP242-E3/E4 additive build entities when declared
+/// under `AP242-E1` or `AP242-E2` and validates placement targets, ambiguous or
+/// duplicate support references, and distinct exact vs tessellated shape roles.
+pub(super) fn check_additive_manufacturing_build_setup(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "additive_manufacturing_build_setup";
+    let decoded = crate::reader::additive_manufacturing::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "ADDITIVE_MANUFACTURING_SETUP",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no additive manufacturing build setup instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        let mut failed = false;
+        if !edition.supports_additive_manufacturing() {
+            failed = true;
+            out.emit(
+                rule,
+                format!("additive.schema-mismatch[setup:{}]", record.setup_id),
+                RuleOutcome::Fail,
+                format!(
+                    "additive manufacturing setup '{}' requires AP242-E3 or AP242-E4 but exchange declares {}",
+                    record.setup_id,
+                    edition.label()
+                ),
+            );
+        }
+        for diag in &record.diagnostics {
+            // Avoid double-reporting schema mismatch already emitted above.
+            if diag.code == "additive.schema-mismatch" && !edition.supports_additive_manufacturing()
+            {
+                continue;
+            }
+            failed = true;
+            out.emit(
+                rule,
+                format!("{}[{}]", diag.code, diag.affected_object),
+                RuleOutcome::Fail,
+                diag.message.clone(),
+            );
+        }
+        if !failed {
+            out.emit(
+                rule,
+                format!("ADDITIVE_MANUFACTURING_SETUP({})", record.setup_id),
+                RuleOutcome::Pass,
+                format!(
+                    "{} product(s), {} placement(s), {} platform(s), {} support(s) pass {}",
+                    record.product_definitions.len(),
+                    record.build_placements.len(),
+                    record.build_platforms.len(),
+                    record.support_relationships.len(),
+                    edition.label()
+                ),
+            );
+        }
+    }
+}

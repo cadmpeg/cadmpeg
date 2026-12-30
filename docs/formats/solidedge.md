@@ -2494,6 +2494,16 @@ length is the radius. The point of the arc at angle `t` is the center plus the
 start vector turned by `t` radians about the axis in the right-handed sense.
 The arc starts at the start angle and ends at the end angle.
 
+For an arc record (`16`), the `f64` at record offset 73 is the ratio `r` of the
+minor radius to the major radius. When `r` equals `1`, the record is a circular
+arc with radius equal to the length of the start vector. When `0 < r < 1`, the
+record is an elliptic arc with major direction along the start vector, major
+radius equal to its length, and minor radius `r` times that length; the point at
+angle `t` is the center plus `cos(t)` times the start vector plus `sin(t) * r`
+times the cross product of the unit axis and the start vector. Records with a
+non-finite ratio, a ratio outside `(0, 1]`, or a full-circle record (`15`) with
+a ratio other than `1` do not read.
+
 Before the first geometry record, a proxy header starts right after its PSM
 object frame (`51 51`, form, object identifier, flags, an extra `u32` when
 bit 31 of the flags word is set, and payload length) with `0xC8`, followed by
@@ -4505,6 +4515,30 @@ active offset and no feature is rolled back, the decoder states the body in the
 native identifier only. When a record states no creator identifier, the decoder
 assumes that an offset in its feature list made the body, and charges
 `feature.construction-offset-assumed`.
+
+A construction object with the counted ASCII function name
+`SEFaceOffsetAssocFunction` stores an in-place face offset on an existing body.
+After the name (including its terminal zero byte), these slots hold object
+identifiers:
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | source feature (`CLSID_JMPart` or `CLSID_JMConstruction`) |
+| 68 | face topology proxy (`CLSID_JMTopologyProxy`) |
+| 124 | mode `Double Value Object` (retained as `face_offset_mode`) |
+| 152 | distance dimension or scalar |
+| 208 | option `Double Value Object` (retained as `face_offset_option_1`) |
+| 236 | option `Double Value Object` (retained as `face_offset_option_2`) |
+| 264 | option `Double Value Object` (retained as `face_offset_option_3`) |
+| 336 | side `Double Value Object` |
+
+The decoder reads `SEFaceOffsetAssocFunction` as an in-place face offset
+(`OffsetResult::Move`), assumes the same side convention as
+`JMOffsetSurfaceAssocFunc`, retains readable mode and option doubles in
+`native_options`, and charges `feature.construction-offset-assumed` (plus
+`feature.selection-unread` when the face selection is incomplete). Because it
+modifies an existing body rather than creating one, `result_body` is not
+attached from owner body records.
 
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold

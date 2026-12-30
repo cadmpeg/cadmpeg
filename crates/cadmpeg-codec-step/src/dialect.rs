@@ -546,6 +546,13 @@ impl StepSchema {
         )
     }
 
+    /// Whether the schema defines AP242 additive manufacturing build setup
+    /// entities (`ADDITIVE_MANUFACTURING_SETUP*`, build plate, support
+    /// structure geometry, and additive feature relationships).
+    pub(crate) const fn supports_additive_manufacturing(self) -> bool {
+        matches!(self, Self::Ap242Edition3)
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

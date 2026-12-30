@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -294,7 +294,12 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
             ARC_CLASS
         },
     )?;
-    if View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)? != 1.0 {
+    let ratio = View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)?;
+    if !ratio.is_finite()
+        || ratio <= 0.0
+        || ratio > 1.0
+        || (kind == GEOMETRY_CIRCLE && ratio != 1.0)
+    {
         return None;
     }
     let angles = if kind == GEOMETRY_CIRCLE {
@@ -315,24 +320,47 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
     let radius = radial.norm();
     let origin = Point3::new(center.x, center.y, center.z);
-    let curve = CircleCurve::try_new(origin, axis, radial.scale(1.0 / radius), radius).ok()?;
-    let endpoints = match angles {
-        Some((start, end)) => {
-            let axis = *curve.frame().axis();
-            let at = |angle| {
-                let offset = Turn::new(axis, angle).vector(radial);
-                FinitePoint3::new(Point3::new(
-                    origin.x + offset.x,
-                    origin.y + offset.y,
-                    origin.z + offset.z,
-                ))
-            };
-            Some([at(start)?, at(end)?])
-        }
-        None => None,
+    let major_direction = radial.scale(1.0 / radius);
+    let (curve, endpoints) = if ratio == 1.0 {
+        let curve = CircleCurve::try_new(origin, axis, major_direction, radius).ok()?;
+        let endpoints = match angles {
+            Some((start, end)) => {
+                let axis = *curve.frame().axis();
+                let at = |angle| {
+                    let offset = Turn::new(axis, angle).vector(radial);
+                    FinitePoint3::new(Point3::new(
+                        origin.x + offset.x,
+                        origin.y + offset.y,
+                        origin.z + offset.z,
+                    ))
+                };
+                Some([at(start)?, at(end)?])
+            }
+            None => None,
+        };
+        (InlineCurve::Circle(curve), endpoints)
+    } else {
+        let curve =
+            EllipseCurve::try_new(origin, axis, major_direction, radius, radius * ratio).ok()?;
+        let endpoints = match angles {
+            Some((start, end)) => {
+                let minor = curve.frame().binormal().as_raw().scale(radius * ratio);
+                let at = |angle: f64| {
+                    let (sin, cos) = angle.sin_cos();
+                    FinitePoint3::new(Point3::new(
+                        origin.x + cos * radial.x + sin * minor.x,
+                        origin.y + cos * radial.y + sin * minor.y,
+                        origin.z + cos * radial.z + sin * minor.z,
+                    ))
+                };
+                Some([at(start)?, at(end)?])
+            }
+            None => None,
+        };
+        (InlineCurve::Ellipse(curve), endpoints)
     };
     Some(Witness {
-        curves: vec![InlineCurve::Circle(curve)],
+        curves: vec![curve],
         endpoints,
         ..empty_witness()
     })

@@ -19,6 +19,7 @@
 //! Body and face colors emit per-face `STYLED_ITEM` records; direct geometry
 //! and tessellation bindings keep their presentation targets.
 
+mod additive_manufacturing;
 mod archive;
 mod codec;
 mod configuration_control;
@@ -53,9 +54,10 @@ pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, Archive
 pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{
-    Ap242XmlSchemaVersion, ConfigurationControlExportPolicy, DesignRecipeExportPolicy,
-    HarnessExportPolicy, KinematicsExportPolicy, ManufacturingLinksExportPolicy, RegionShells,
-    ShellRoles, StepWriteOptions, StepXmlWriteOptions,
+    AdditiveManufacturingExportPolicy, Ap242XmlSchemaVersion, ConfigurationControlExportPolicy,
+    DesignRecipeExportPolicy, HarnessExportPolicy, KinematicsExportPolicy,
+    ManufacturingLinksExportPolicy, RegionShells, ShellRoles, StepWriteOptions,
+    StepXmlWriteOptions,
 };
 
 #[cfg(test)]

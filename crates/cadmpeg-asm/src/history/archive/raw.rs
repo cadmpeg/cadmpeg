@@ -817,8 +817,8 @@ const IDX_CHUNK4_LONG: u8 = 1 << 5;
 
 /// The streaming per-record index sink, and the framing nesting guards of the
 /// span it frames.
-struct RecordIndexer<'t, 'g, 'c, 'a> {
-    gate: &'g mut SessionGate<'c, 'a>,
+struct RecordIndexer<'t, 'g, G> {
+    gate: &'g mut G,
     tables: Option<&'t mut Tables>,
     embedded: EmbeddedNameState,
     token_count: u64,
@@ -834,8 +834,8 @@ struct RecordIndexer<'t, 'g, 'c, 'a> {
     starts: [usize; 5],
 }
 
-impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
-    fn new(gate: &'g mut SessionGate<'c, 'a>, tables: Option<&'t mut Tables>) -> Self {
+impl<'t, 'g, G: FrameGate<Refusal = StreamFailure>> RecordIndexer<'t, 'g, G> {
+    fn new(gate: &'g mut G, tables: Option<&'t mut Tables>) -> Self {
         let starts = tables.as_deref().map_or([0; 5], Tables::checkpoint);
         Self {
             gate,
@@ -1027,7 +1027,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
     }
 }
 
-impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
+impl<'b, G: FrameGate<Refusal = StreamFailure>> RecordSink<'b> for RecordIndexer<'_, '_, G> {
     type Refusal = StreamFailure;
 
     fn begin_payload(&mut self, parts: &[&'b str]) {
@@ -1233,16 +1233,27 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         span: Range<usize>,
         extent: Extent,
         indexed: usize,
+        each: impl FnMut(&mut Tables, &str, Range<usize>, Option<RevisionMeta>) -> bool,
+    ) -> Result<usize, StreamFailure> {
+        let mut gate = SessionGate::new(self.ctx);
+        self.frame_span_with_gate(span, extent, indexed, &mut gate, each)
+    }
+
+    fn frame_span_with_gate<G: FrameGate<Refusal = StreamFailure>>(
+        &mut self,
+        span: Range<usize>,
+        extent: Extent,
+        indexed: usize,
+        gate: &mut G,
         mut each: impl FnMut(&mut Tables, &str, Range<usize>, Option<RevisionMeta>) -> bool,
     ) -> Result<usize, StreamFailure> {
         let mut scanner = RecordScanner::new(self.bytes, span.clone(), self.width, extent)?;
-        let mut gate = SessionGate::new(self.ctx);
         let mut pos = span.start;
         let mut count = 0_usize;
         while pos < span.end {
             let mark = self.tables.checkpoint();
             let tables = (count < indexed).then_some(&mut self.tables);
-            let mut sink = RecordIndexer::new(&mut gate, tables);
+            let mut sink = RecordIndexer::new(gate, tables);
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
@@ -1259,25 +1270,17 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         Ok(count)
     }
 
-    fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
+    fn frame_delta_states_serial(
+        &mut self,
+        offsets: &[usize],
+        census: &mut SnapshotCensus,
+    ) -> Result<Option<DeltaStateParts>, StreamFailure> {
         let bytes = self.bytes;
         let width = self.width;
-        let scan_start = self
-            .history_boundary
-            .checked_sub(1)
-            .map_or(0, |boundary| boundary.min(bytes.len()));
-        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
-            .into_iter()
-            .map(|offset| scan_start.checked_add(offset))
-            .collect()
-        else {
-            return Ok(None);
-        };
         let mut states = Vec::with_capacity(offsets.len());
         let mut changes = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
-        let mut census = SnapshotCensus::default();
         for (ordinal, &offset) in offsets.iter().enumerate() {
             let first_change = changes.len();
             let read = read_delta_state(bytes, offset, width, |item| {
@@ -1338,6 +1341,386 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 rows: row_span,
             });
         }
+        Ok(Some(DeltaStateParts {
+            states,
+            changes,
+            rows,
+            snapshots,
+        }))
+    }
+
+    fn frame_delta_states_parallel(
+        &mut self,
+        offsets: &[usize],
+        scan_start: usize,
+        avail_helpers: usize,
+    ) -> Option<(DeltaStateParts, SnapshotCensus)> {
+        let workers = cadmpeg_core::parallelism()
+            .min(avail_helpers.checked_add(1).unwrap_or(avail_helpers))
+            .min(8)
+            .min(offsets.len());
+        self.frame_delta_states_parallel_with_workers(offsets, scan_start, workers)
+    }
+
+    fn frame_delta_states_parallel_with_workers(
+        &mut self,
+        offsets: &[usize],
+        scan_start: usize,
+        workers: usize,
+    ) -> Option<(DeltaStateParts, SnapshotCensus)> {
+        let bytes = self.bytes;
+        let width = self.width;
+        let headroom = usize::try_from(self.ctx.nesting_headroom()).ok();
+        let entity_cap = usize::try_from(self.ctx.policy().limits.max_entities).ok()?;
+        let workers = workers.min(8).min(offsets.len());
+        if workers < 2 {
+            return None;
+        }
+        let ranges = partition_delta_offsets(offsets, scan_start, bytes.len(), workers);
+        if ranges.len() < 2 {
+            return None;
+        }
+        let remaining = std::sync::atomic::AtomicUsize::new(entity_cap);
+        let chunks: Vec<Option<DeltaStateChunk>> =
+            cadmpeg_core::parallelism::Schedule::at_once(workers).map(ranges.len(), |idx| {
+                let range = &ranges[idx];
+                let mut tables = Tables::default();
+                let mut states = Vec::with_capacity(range.len());
+                let mut changes = Vec::new();
+                let mut rows: Vec<Row> = Vec::new();
+                let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
+                let mut local_census = SnapshotCensus::default();
+                let mut max_depth = 0_usize;
+                let mut admitted = 0_usize;
+                let mut quota = 0_usize;
+                let result = (|| {
+                    for ordinal in range.clone() {
+                        let offset = offsets[ordinal];
+                        let first_change = changes.len();
+                        let read = read_delta_state(bytes, offset, width, |item| {
+                            if let BulletinBoardItem::Change { kind, .. } = item {
+                                changes.push(kind);
+                            }
+                        });
+                        let (header, body_end) = match read {
+                            Ok(Some(state)) => state,
+                            Ok(None) => {
+                                changes.truncate(first_change);
+                                continue;
+                            }
+                            Err(_) => return None,
+                        };
+                        let first_row = rows.len();
+                        let start = state_records_start(bytes, body_end, width);
+                        let limit = match ordinal.checked_add(1).and_then(|next| offsets.get(next))
+                        {
+                            Some(&next) => next.checked_add(1)?,
+                            None => bytes.len(),
+                        };
+                        if start < limit {
+                            let mut gate = ChunkDepthGate {
+                                depth_cap: headroom,
+                                max_depth: 0,
+                                remaining: &remaining,
+                                quota,
+                            };
+                            let span_res = (|| {
+                                let mut scanner =
+                                    RecordScanner::new(bytes, start..limit, width, Extent::OpenEnd)
+                                        .ok()?;
+                                let mut pos = start;
+                                let mut count = 0_usize;
+                                while pos < limit {
+                                    let mark = tables.checkpoint();
+                                    let mut sink = RecordIndexer::new(&mut gate, Some(&mut tables));
+                                    let RecordScan::Record { end } =
+                                        scanner.scan(pos, &mut sink).ok()?
+                                    else {
+                                        break;
+                                    };
+                                    let name = scanner.name();
+                                    let meta = sink.finish(name, pos, end, scanner.header_len());
+                                    count = count.checked_add(1)?;
+                                    gate.admit(count).ok()?;
+                                    let keep = local_census.count(name);
+                                    let row_range = pos..end;
+                                    let snapshot = if keep {
+                                        let at = snapshots.len();
+                                        snapshots
+                                            .push((meta, ends_at_terminator(bytes, &row_range)));
+                                        Some(at)
+                                    } else {
+                                        None
+                                    };
+                                    rows.push(Row {
+                                        start: row_range.start,
+                                        end: row_range.end,
+                                        kind: tables
+                                            .intern(name)
+                                            .unwrap_or(RecordKindTag(u32::MAX)),
+                                        snapshot,
+                                    });
+                                    if !keep {
+                                        tables.rollback(mark);
+                                    }
+                                    pos = end;
+                                }
+                                Some(count)
+                            })();
+                            quota = gate.quota;
+                            let count = span_res?;
+                            max_depth = max_depth.max(gate.max_depth);
+                            admitted = admitted.checked_add(count)?;
+                        }
+                        let (Some(change_span), Some(row_span)) = (
+                            Span::between(first_change, changes.len()),
+                            Span::between(first_row, rows.len()),
+                        ) else {
+                            return None;
+                        };
+                        states.push(ArchiveState {
+                            header,
+                            changes: change_span,
+                            rows: row_span,
+                        });
+                    }
+                    Some(DeltaStateChunk {
+                        tables,
+                        states,
+                        changes,
+                        rows,
+                        snapshots,
+                        max_depth,
+                        admitted,
+                    })
+                })();
+                if quota > 0 {
+                    remaining.fetch_add(quota, std::sync::atomic::Ordering::Relaxed);
+                }
+                result
+            });
+
+        // Pre-validate every chunk and all merged index bounds before mutating
+        // `self.ctx` or `self.tables` so any refusal falls back cleanly.
+        let mut total_chunks = self.tables.chunks.len();
+        let mut total_refs = self.tables.refs.len();
+        let mut total_geom = self.tables.geometry.len();
+        let mut total_bdefs = self.tables.binder_defs.len();
+        let mut total_brefs = self.tables.binder_refs.len();
+        let mut total_kinds = self.tables.kind_names.len();
+        let mut total_states = 0_usize;
+        let mut total_changes = 0_usize;
+        let mut total_rows = 0_usize;
+        let mut total_snapshots = 0_usize;
+        let mut total_admitted = 0_usize;
+        let mut max_depth = 0_usize;
+        let mut ready = Vec::with_capacity(chunks.len());
+        for chunk_opt in chunks {
+            let chunk = chunk_opt?;
+            let table_offsets = [
+                u32::try_from(total_chunks).ok()?,
+                u32::try_from(total_refs).ok()?,
+                u32::try_from(total_geom).ok()?,
+                u32::try_from(total_bdefs).ok()?,
+                u32::try_from(total_brefs).ok()?,
+            ];
+            let change_offset = u32::try_from(total_changes).ok()?;
+            let row_offset = u32::try_from(total_rows).ok()?;
+            total_chunks = total_chunks.checked_add(chunk.tables.chunks.len())?;
+            total_refs = total_refs.checked_add(chunk.tables.refs.len())?;
+            total_geom = total_geom.checked_add(chunk.tables.geometry.len())?;
+            total_bdefs = total_bdefs.checked_add(chunk.tables.binder_defs.len())?;
+            total_brefs = total_brefs.checked_add(chunk.tables.binder_refs.len())?;
+            total_kinds = total_kinds.checked_add(chunk.tables.kind_names.len())?;
+            total_states = total_states.checked_add(chunk.states.len())?;
+            total_changes = total_changes.checked_add(chunk.changes.len())?;
+            total_rows = total_rows.checked_add(chunk.rows.len())?;
+            total_snapshots = total_snapshots.checked_add(chunk.snapshots.len())?;
+            total_admitted = total_admitted.checked_add(chunk.admitted)?;
+            max_depth = max_depth.max(chunk.max_depth);
+            for (meta, _) in &chunk.snapshots {
+                if let Some(meta) = meta {
+                    let kind_idx = usize::try_from(meta.kind.0).ok()?;
+                    if kind_idx >= chunk.tables.kind_names.len() {
+                        return None;
+                    }
+                    if meta.chunks.shift(table_offsets[0]).is_none()
+                        || meta.refs.shift(table_offsets[1]).is_none()
+                        || meta.geometry.shift(table_offsets[2]).is_none()
+                        || meta.binder_defs.shift(table_offsets[3]).is_none()
+                        || meta.binder_refs.shift(table_offsets[4]).is_none()
+                    {
+                        return None;
+                    }
+                }
+            }
+            for row in &chunk.rows {
+                if row.kind.0 != u32::MAX {
+                    let kind_idx = usize::try_from(row.kind.0).ok()?;
+                    if kind_idx >= chunk.tables.kind_names.len() {
+                        return None;
+                    }
+                }
+            }
+            for state in &chunk.states {
+                if state.changes.shift(change_offset).is_none()
+                    || state.rows.shift(row_offset).is_none()
+                {
+                    return None;
+                }
+            }
+            ready.push(chunk);
+        }
+        if u32::try_from(total_chunks).is_err()
+            || u32::try_from(total_refs).is_err()
+            || u32::try_from(total_geom).is_err()
+            || u32::try_from(total_bdefs).is_err()
+            || u32::try_from(total_brefs).is_err()
+            || u32::try_from(total_kinds).is_err()
+            || u32::try_from(total_changes).is_err()
+            || u32::try_from(total_rows).is_err()
+        {
+            return None;
+        }
+        if headroom.is_some_and(|cap| max_depth > cap) {
+            return None;
+        }
+
+        // Probe nesting and entity admission on an isolated checkpoint before
+        // committing any mutation, so refusal falls back to the serial loop.
+        let probe_arena = cadmpeg_core::decode::DecodeArena::new();
+        let probe_ctx = self.ctx.checkpoint().resume(&probe_arena);
+        {
+            let mut probe_gate = SessionGate::new(&probe_ctx);
+            if probe_gate.nest(max_depth).is_err() || probe_gate.admit(total_admitted).is_err() {
+                return None;
+            }
+        }
+        if !self.ctx.accept_trace(&probe_ctx.take_trace()) {
+            return None;
+        }
+
+        let mut states = Vec::with_capacity(total_states);
+        let mut changes = Vec::with_capacity(total_changes);
+        let mut rows = Vec::with_capacity(total_rows);
+        let mut snapshots = Vec::with_capacity(total_snapshots);
+        let mut census = SnapshotCensus::default();
+        for chunk in ready {
+            let table_offsets = [
+                u32::try_from(self.tables.chunks.len()).ok()?,
+                u32::try_from(self.tables.refs.len()).ok()?,
+                u32::try_from(self.tables.geometry.len()).ok()?,
+                u32::try_from(self.tables.binder_defs.len()).ok()?,
+                u32::try_from(self.tables.binder_refs.len()).ok()?,
+            ];
+            let change_offset = u32::try_from(changes.len()).ok()?;
+            let row_offset = u32::try_from(rows.len()).ok()?;
+            let snapshot_offset = snapshots.len();
+            let mut kind_remap = Vec::with_capacity(chunk.tables.kind_names.len());
+            for name in chunk.tables.kind_names {
+                kind_remap.push(self.tables.intern(&name)?);
+            }
+            self.tables.chunks.extend(chunk.tables.chunks);
+            self.tables.refs.extend(chunk.tables.refs);
+            self.tables.geometry.extend(chunk.tables.geometry);
+            self.tables.binder_defs.extend(chunk.tables.binder_defs);
+            self.tables.binder_refs.extend(chunk.tables.binder_refs);
+            for mut state in chunk.states {
+                state.changes = state.changes.shift(change_offset)?;
+                state.rows = state.rows.shift(row_offset)?;
+                states.push(state);
+            }
+            changes.extend(chunk.changes);
+            for mut row in chunk.rows {
+                if row.kind.0 != u32::MAX {
+                    let kind_idx = usize::try_from(row.kind.0).ok()?;
+                    row.kind = *kind_remap.get(kind_idx)?;
+                    if let Some(name) = self
+                        .tables
+                        .kind_names
+                        .get(usize::try_from(row.kind.0).ok()?)
+                    {
+                        // discarded-value: row snapshot membership was already recorded by each chunk
+                        let _ = census.count(name);
+                    }
+                }
+                row.snapshot = row.snapshot.and_then(|at| snapshot_offset.checked_add(at));
+                rows.push(row);
+            }
+            for (meta_opt, terminated) in chunk.snapshots {
+                let rebased = match meta_opt {
+                    Some(mut meta) => {
+                        let kind_idx = usize::try_from(meta.kind.0).ok()?;
+                        meta.kind = *kind_remap.get(kind_idx)?;
+                        meta.chunks = meta.chunks.shift(table_offsets[0])?;
+                        meta.refs = meta.refs.shift(table_offsets[1])?;
+                        meta.geometry = meta.geometry.shift(table_offsets[2])?;
+                        meta.binder_defs = meta.binder_defs.shift(table_offsets[3])?;
+                        meta.binder_refs = meta.binder_refs.shift(table_offsets[4])?;
+                        Some(meta)
+                    }
+                    None => None,
+                };
+                snapshots.push((rebased, terminated));
+            }
+        }
+        Some((
+            DeltaStateParts {
+                states,
+                changes,
+                rows,
+                snapshots,
+            },
+            census,
+        ))
+    }
+
+    fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
+        let bytes = self.bytes;
+        let width = self.width;
+        let scan_start = self
+            .history_boundary
+            .checked_sub(1)
+            .map_or(0, |boundary| boundary.min(bytes.len()));
+        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
+            .into_iter()
+            .map(|offset| scan_start.checked_add(offset))
+            .collect()
+        else {
+            return Ok(None);
+        };
+        let avail = cadmpeg_core::parallelism::available_helpers();
+        let (delta_parts, census) = if offsets.len() >= PARALLEL_DELTA_MIN_STATES
+            && bytes
+                .len()
+                .checked_sub(scan_start)
+                .is_some_and(|span| span >= PARALLEL_DELTA_MIN_BYTES)
+            && cadmpeg_core::parallelism() >= 2
+            && avail >= 2
+            && self.ctx.resource_refusal().is_none()
+        {
+            if let Some(parallel) = self.frame_delta_states_parallel(&offsets, scan_start, avail) {
+                parallel
+            } else {
+                let mut census = SnapshotCensus::default();
+                let Some(serial) = self.frame_delta_states_serial(&offsets, &mut census)? else {
+                    return Ok(None);
+                };
+                (serial, census)
+            }
+        } else {
+            let mut census = SnapshotCensus::default();
+            let Some(serial) = self.frame_delta_states_serial(&offsets, &mut census)? else {
+                return Ok(None);
+            };
+            (serial, census)
+        };
+        let DeltaStateParts {
+            states,
+            changes,
+            rows,
+            snapshots,
+        } = delta_parts;
         if states.is_empty() {
             return Ok(None);
         }
@@ -1630,6 +2013,75 @@ const PARALLEL_PREFIX_MIN_ACTIVE: usize = 4_096;
 const PARALLEL_PREFIX_SCAN_BYTES: usize = 64 << 10;
 const SPECULATIVE_PREFIX_MAX_DEPTH: usize = 256;
 const PARALLEL_PREFIX_ENTITY_BATCH: usize = 512;
+const PARALLEL_DELTA_MIN_STATES: usize = 8;
+const PARALLEL_DELTA_MIN_BYTES: usize = 256 * 1024;
+
+struct DeltaStateParts {
+    states: Vec<ArchiveState>,
+    changes: Vec<EntityChange>,
+    rows: Vec<Row>,
+    snapshots: Vec<(Option<RevisionMeta>, bool)>,
+}
+
+struct DeltaStateChunk {
+    tables: Tables,
+    states: Vec<ArchiveState>,
+    changes: Vec<EntityChange>,
+    rows: Vec<Row>,
+    snapshots: Vec<(Option<RevisionMeta>, bool)>,
+    max_depth: usize,
+    admitted: usize,
+}
+
+fn partition_delta_offsets(
+    offsets: &[usize],
+    scan_start: usize,
+    bytes_len: usize,
+    workers: usize,
+) -> Vec<Range<usize>> {
+    let chunk_count = workers.min(offsets.len());
+    if chunk_count < 2 {
+        let mut single = Vec::new();
+        if !offsets.is_empty() {
+            single.push(0..offsets.len());
+        }
+        return single;
+    }
+    let Some(total_bytes) = bytes_len.checked_sub(scan_start) else {
+        return Vec::new();
+    };
+    let mut ranges = Vec::with_capacity(chunk_count);
+    let mut start = 0_usize;
+    for idx in 1..chunk_count {
+        if start >= offsets.len() {
+            break;
+        }
+        let target = total_bytes
+            .checked_mul(idx)
+            .and_then(|num| num.checked_div(chunk_count))
+            .and_then(|delta| scan_start.checked_add(delta))
+            .unwrap_or(bytes_len);
+        let mut end = start;
+        while end < offsets.len() && offsets[end] < target {
+            let Some(next) = end.checked_add(1) else {
+                break;
+            };
+            end = next;
+        }
+        if end == start {
+            let Some(next) = end.checked_add(1) else {
+                break;
+            };
+            end = next;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    if start < offsets.len() {
+        ranges.push(start..offsets.len());
+    }
+    ranges
+}
 
 fn draw_prefix_entity_quota(remaining: &std::sync::atomic::AtomicUsize) -> usize {
     let mut current = remaining.load(std::sync::atomic::Ordering::Relaxed);
@@ -2188,7 +2640,10 @@ fn resolve(
 
 #[cfg(test)]
 mod tests {
-    use super::Span;
+    use super::{partition_delta_offsets, Builder, Span};
+    use crate::history::SnapshotCensus;
+    use crate::kernel_header::RefWidth;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 
     #[test]
     fn span_shift_advances_both_bounds_and_rejects_end_overflow() {
@@ -2209,5 +2664,119 @@ mod tests {
         // `start + 2` still fits in u32, while `end + 2` overflows u32.
         assert!(near_max.shift(2).is_none());
         assert!(Span::between(8, 3).is_none());
+    }
+
+    #[test]
+    fn partition_delta_offsets_is_contiguous_and_non_empty() {
+        let offsets = vec![100, 120, 140, 500, 510, 900, 910, 950];
+        for workers in 1..=10 {
+            let ranges = partition_delta_offsets(&offsets, 0, 1000, workers);
+            assert!(!ranges.is_empty());
+            let mut next = 0_usize;
+            for r in &ranges {
+                assert!(!r.is_empty());
+                assert_eq!(r.start, next);
+                next = r.end;
+            }
+            assert_eq!(next, offsets.len());
+        }
+    }
+
+    fn synthetic_delta_stream(count: usize) -> (Vec<u8>, Vec<usize>) {
+        let mut bytes = Vec::new();
+        let mut offsets = Vec::with_capacity(count);
+        for idx in 0..count {
+            offsets.push(bytes.len());
+            // Marker: 0x11 0x0d 0x0b "delta_state"
+            bytes.extend_from_slice(b"\x11\x0d\x0bdelta_state");
+            // HEADER_TAGS: [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c]
+            let state_id = i32::try_from(idx).expect("idx fits in i32");
+            for (tag, val) in [
+                (0x04_u8, state_id),
+                (0x04, 0),
+                (0x04, 0),
+                (0x0c, -1),
+                (0x0c, -1),
+                (0x0c, state_id),
+                (0x0c, -1),
+                (0x0c, -1),
+            ] {
+                bytes.push(tag);
+                bytes.extend_from_slice(&val.to_le_bytes());
+            }
+            // Body open (0x0b), empty bulletin boards terminator (0x11),
+            // and state separator (0x04 0 0x11).
+            bytes.push(0x0b);
+            bytes.push(0x11);
+            bytes.push(0x04);
+            bytes.extend_from_slice(&0_i32.to_le_bytes());
+            bytes.push(0x11);
+            // One small "point" record after each state
+            bytes.extend_from_slice(b"\x0d\x05point");
+            bytes.push(0x0c);
+            bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+            bytes.push(0x11);
+        }
+        (bytes, offsets)
+    }
+
+    #[test]
+    fn parallel_delta_framing_matches_serial_and_falls_back_on_refusal() {
+        let (bytes, offsets) = synthetic_delta_stream(12);
+        let policy = DecodePolicy::desktop();
+
+        let serial_arena = DecodeArena::new();
+        let (serial_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &serial_arena, &policy).expect("serial ctx");
+        let mut serial_builder = Builder::new(&serial_ctx, &bytes, RefWidth::Four, 0);
+        let mut serial_census = SnapshotCensus::default();
+        let serial_parts = serial_builder
+            .frame_delta_states_serial(&offsets, &mut serial_census)
+            .expect("serial framing ok")
+            .expect("serial parts");
+
+        let par_arena = DecodeArena::new();
+        let (par_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &par_arena, &policy).expect("parallel ctx");
+        let mut par_builder = Builder::new(&par_ctx, &bytes, RefWidth::Four, 0);
+        let (par_parts, par_census) = par_builder
+            .frame_delta_states_parallel_with_workers(&offsets, 0, 4)
+            .expect("parallel parts");
+
+        assert_eq!(par_parts.states.len(), 12);
+        assert!(!par_parts.rows.is_empty());
+        assert_eq!(par_parts.states.len(), serial_parts.states.len());
+        assert_eq!(par_parts.rows.len(), serial_parts.rows.len());
+        assert_eq!(par_parts.changes.len(), serial_parts.changes.len());
+        assert_eq!(par_parts.snapshots.len(), serial_parts.snapshots.len());
+        assert_eq!(par_census.snapshots(), serial_census.snapshots());
+        assert_eq!(
+            par_builder.tables.kind_names,
+            serial_builder.tables.kind_names
+        );
+        for (a, b) in par_parts.rows.iter().zip(serial_parts.rows.iter()) {
+            assert_eq!(
+                (a.start, a.end, a.kind, a.snapshot),
+                (b.start, b.end, b.kind, b.snapshot)
+            );
+        }
+
+        // Tight entity budget must force parallel refusal without mutating builder tables.
+        let tight = DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 2,
+                ..policy.limits
+            },
+            ..policy
+        };
+        let tight_arena = DecodeArena::new();
+        let (tight_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight).expect("tight ctx");
+        let mut tight_builder = Builder::new(&tight_ctx, &bytes, RefWidth::Four, 0);
+        assert!(tight_builder
+            .frame_delta_states_parallel_with_workers(&offsets, 0, 4)
+            .is_none());
+        assert!(tight_builder.tables.kind_names.is_empty());
+        assert!(tight_ctx.resource_refusal().is_none());
     }
 }
