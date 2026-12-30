@@ -406,8 +406,8 @@ fn a_support_pcurve_departure_reads_the_knots_between_the_samples() {
         &domed_chart(0.0),
         &pcurve,
         &IntcurveSupportSide {
-            surface: None,
             pcurve: Some(pcurve.clone()),
+            ..IntcurveSupportSide::new()
         },
         &plane,
         ParameterInterval::new([0.0, 1.0]).unwrap(),
