@@ -29,7 +29,7 @@ use crate::nurbs_join::exact_nurbs;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
-use crate::wire::{increasing_interval, open_uuid_list, vector, Uuid};
+use crate::wire::{increasing_interval, open_uuid_list, vector, Uuid, ANONYMOUS};
 
 const EPS_SURFACE_DEGENERATE: f64 = 1.0e-10;
 
@@ -888,6 +888,7 @@ fn read_knots(
 ) -> Result<Vec<FiniteReal>, GeometryError> {
     let mut knots = Vec::new();
     for _ in 0..count {
+        let knot_offset = reader.position();
         let value = crate::wire::read_finite(reader, "NURBS knot")?;
         if knots.last().is_some_and(|last| value < *last) {
             return Err(error(knot_offset, "NURBS knots are invalid"));

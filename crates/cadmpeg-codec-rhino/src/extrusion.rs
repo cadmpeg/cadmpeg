@@ -1747,6 +1747,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn mesh_cache_framing_error_on_second_slot_keeps_first_slot() {
+        let good = one_mesh_wrapper();
+        let item = |wrapper: &[u8]| {
+            let mut item = Vec::new();
+            push_i32(&mut item, 1);
+            push_i32(&mut item, 0);
+            item.extend([7; uuid_wire::LEN]);
+            let start = item.len();
+            item.extend(wrapper);
+            let wrapped = start..item.len();
+            crc_chunk_excluding(CHUNKS, ANONYMOUS, &item, std::slice::from_ref(&wrapped))
+        };
+        let mut cache = Vec::new();
+        push_i32(&mut cache, 1);
+        push_i32(&mut cache, 0);
+        let mut items = Vec::new();
+        cache.push(1);
+        let first_start = cache.len();
+        cache.extend(item(&good));
+        items.push(first_start..cache.len());
+        // Invalid marker in slot 2 causes a framing error after slot 1 decoded cleanly.
+        cache.push(9);
+        let cache = crc_chunk_excluding(CHUNKS, ANONYMOUS, &cache, &items);
+        let current = payload(3, [false, false], Some(cache));
+        let decoded = decode_v5_whole(&current, &mut crate::mesh::MeshBudget::new())
+            .expect("the extrusion survives a framing error in slot 2");
+        assert_eq!(
+            decoded.meshes.len(),
+            1,
+            "expected valid slot 1 mesh to survive framing error in slot 2"
+        );
+        assert!(
+            decoded.warnings.iter().any(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::BrepMeshCacheDegraded)
+            }),
+            "{:?}",
+            decoded.warnings
+        );
+    }
+
+    #[test]
     fn polycurve_extrusion_keeps_child_curve_warnings() {
         let mut child = polyline_wrapper(false, true);
         let child_uuid = [

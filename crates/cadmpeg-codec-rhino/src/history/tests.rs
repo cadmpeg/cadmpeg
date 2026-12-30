@@ -666,3 +666,31 @@ fn duplicate_history_record_uuid_reports_duplicate_record_resolved() {
         result.report().losses
     );
 }
+
+#[test]
+fn poly_edge_rejects_mismatched_parameter_count() {
+    let archive = ArchiveVersion::V8;
+    let mut payload = 1_i32.to_le_bytes().to_vec();
+    let mut wrapper_body = crc_chunk(archive, 0x0002_fffb, &[1; 16]);
+    wrapper_body.extend(crc_chunk(archive, 0x0002_fffc, &[]));
+    wrapper_body.extend(crate::test_support::test_dump::short_chunk(
+        archive,
+        0x8002_7fff,
+        0,
+    ));
+    payload.extend(crate::test_support::test_dump::long_chunk(
+        archive,
+        0x0002_7ffa,
+        &wrapper_body,
+    ));
+    payload.extend(1_i32.to_le_bytes());
+    payload.extend(0.0_f64.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    let chunk = anonymous_value(0, &payload);
+    let err = super::poly_edge(&chunk, 0, chunk.len(), archive)
+        .expect_err("1 segment requires 2 joint parameters, not 1");
+    assert!(
+        matches!(err, crate::chunks::FramingError::Structural { .. }),
+        "{err:?}"
+    );
+}

@@ -2069,6 +2069,46 @@ mod tests {
     }
 
     #[test]
+    fn viewport_userdata_skips_malformed_item_and_keeps_valid_sibling() {
+        let archive = ArchiveVersion::V8;
+        let class_uuid = [1_u8; 16];
+        let item_uuid = [2_u8; 16];
+        let mut header_body = class_uuid.to_vec();
+        header_body.extend(item_uuid);
+        header_body.extend(1_i32.to_le_bytes());
+        for value in [1.0_f64; 16] {
+            header_body.extend(value.to_le_bytes());
+        }
+        let mut header = crc_chunk(archive, 0x0002_fff9, &header_body);
+        let last = header.len() - 1;
+        header[last] ^= 1;
+        let payload = anonymous_chunk(archive, 0, &[0x51, 0x52]);
+        let mut good_body = vec![0x20];
+        good_body.extend(header);
+        good_body.extend(payload);
+
+        let mut userdata_body = long_chunk(archive, 0x0002_7ffd, &[0x10]);
+        userdata_body.extend(long_chunk(archive, 0x0002_7ffd, &good_body));
+        userdata_body.extend(short_chunk(archive, crate::chunks::TCODE_CLASS_END, 0));
+        let mut losses = Vec::new();
+        let scan = scan_viewport_userdata(
+            &userdata_body,
+            0..userdata_body.len(),
+            archive,
+            100,
+            &mut losses,
+        )
+        .expect("malformed sibling must not fail viewport userdata");
+        assert!(scan.has_untyped_content);
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+            "{losses:?}"
+        );
+    }
+
+    #[test]
     fn construction_plane_scales_spatial_fields_and_reads_depth_flag() {
         let bytes = construction_plane();
         let value = parse_cplane(

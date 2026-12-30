@@ -2667,4 +2667,29 @@ mod tests {
             decoded.warnings
         );
     }
+
+    #[test]
+    fn v5_double_vertices_rejects_negative_minor_version() {
+        let mut body = Vec::new();
+        body.extend(1_i32.to_le_bytes());
+        body.extend((-1_i32).to_le_bytes());
+        body.extend(0_i32.to_le_bytes());
+        body.extend(0_i32.to_le_bytes());
+        body.extend(0_u32.to_le_bytes());
+        body.extend(0_u32.to_le_bytes());
+        body.extend(0_u32.to_le_bytes());
+        let bytes = chunk(&body);
+        let descriptor = class_userdata(
+            0..bytes.len(),
+            V5_MESH_DOUBLE_VERTICES,
+            V5_MESH_DOUBLE_VERTICES,
+            None,
+        );
+        let err = super::read_v5_double_vertices(&bytes, &descriptor, ArchiveVersion::V5, &[])
+            .expect_err("negative minor version must be rejected");
+        assert!(
+            matches!(err, crate::geometry_error::GeometryError::Undecoded { .. }),
+            "{err:?}"
+        );
+    }
 }

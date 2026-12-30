@@ -639,6 +639,35 @@ fn nested_crc_mismatch_warns_without_discarding_subd() {
 }
 
 #[test]
+fn subd_with_nonfinite_mapping_tag_keeps_cage_and_warns() {
+    let fixture = Fixture {
+        minor: 1,
+        ..Fixture::default()
+    };
+    let mut bytes = payload(fixture);
+    let mut marker = [0_u8; 20].to_vec();
+    marker.extend(1.0_f64.to_le_bytes());
+    let pos = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("mapping tag transform")
+        + 20;
+    bytes[pos..pos + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+    let decoded = decode(
+        &bytes,
+        0..bytes.len(),
+        fixture.archive,
+        options(None, MillimeterScale::IDENTITY),
+    )
+    .expect("bad mapping tag transform must not discard the SubD cage")
+    .expect("expected SubD surface");
+    assert!(
+        !decoded.warnings.is_empty(),
+        "expected warning for dropped mapping tag"
+    );
+}
+
+#[test]
 fn preserves_directed_reversed_face_edge_use() {
     let surface = decode_surface(
         Fixture {

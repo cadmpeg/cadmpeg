@@ -57,11 +57,14 @@ pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJo
                     cadmpeg_ir::scalar::FiniteVector::from([*start, end]),
                     offset,
                     "polycurve segment domain is invalid",
-                )?
-                .get();
+                )?;
                 let mut piece = exact_nurbs(child, offset)?;
                 warnings.append(&mut piece.warnings);
-                segments.push(remap_nurbs_domain(piece.curve, target, offset)?);
+                segments.push(remap_nurbs_domain(
+                    piece.curve,
+                    target.finite_components(),
+                    offset,
+                )?);
             }
             let mut joined = join_nurbs_segments(&segments, offset)?;
             joined.warnings.prepend(warnings);

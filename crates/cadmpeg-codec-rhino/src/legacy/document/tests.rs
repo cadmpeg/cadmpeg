@@ -489,3 +489,51 @@ fn a_spotlight_reads_with_and_without_attributes() {
     assert_eq!(attributed["fields"]["layer_index"], 2);
     assert_eq!(attributed["fields"]["color"], "010203");
 }
+
+#[test]
+fn v1_view_reports_repeated_name_and_keeps_last() {
+    let view_record = parent(
+        NAMED_VIEW,
+        &[
+            chunk(NAME, &v1_string("first")),
+            chunk(NAME, &v1_string("second")),
+        ],
+    );
+    let result = decoded(&[view_record]);
+    let [fields] = payloads(&result).try_into().expect("one view record");
+    assert_eq!(fields["name"]["text"], "second");
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn v1_view_drops_only_bad_target_child_and_keeps_name_and_plane() {
+    let mut bad_view = i32s(&[0, 1]);
+    bad_view.extend(f64s(&[f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0]));
+    let mut cplane = v1_plane();
+    cplane.extend(f64s(&[1.0]));
+    cplane.extend(i32s(&[10, 5]));
+    let view_record = parent(
+        NAMED_VIEW,
+        &[
+            chunk(NAME, &v1_string("kept")),
+            chunk(CPLANE, &cplane),
+            chunk(VIEW, &bad_view),
+        ],
+    );
+    let result = decoded(&[view_record]);
+    let recs = payloads(&result);
+    assert_eq!(recs.len(), 1, "view must survive bad VIEW child: {recs:?}");
+    assert_eq!(recs[0]["name"]["text"], "kept");
+    assert!(recs[0]["construction_plane"].is_object());
+    assert!(recs[0]["view"].is_null());
+    assert!(
+        !result.report().losses.is_empty(),
+        "bad VIEW child must be reported"
+    );
+}
