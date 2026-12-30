@@ -2343,14 +2343,18 @@ fn resolved_feature_payload(
             || entity.offset() != expected_entity.offset()
             || entity.object_index() != expected_entity.object_index()
             || entity.local_id() != expected_entity.local_id()
-            || entity.feature_ref != expected_entity.feature_ref
-            || entity.links != expected_entity.links
         {
             return Err(CodecError::malformed(format_args!(
                 "feature-input lane {} has inconsistent marker identity or ownership",
                 lane.id
             )));
         }
+    }
+    if lanes::marker_faults(lane, &expected_lane).next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "feature-input lane {} has inconsistent marker identity or ownership",
+            lane.id
+        )));
     }
     let mut payload = lane.native_payload.clone();
     let mut scanned = None;

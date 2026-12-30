@@ -1,5 +1,6 @@
 //! Native lane validation findings.
 
+use crate::native::lanes::MarkerFault;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -216,37 +217,25 @@ fn validate_loaded(
     for (lane, expected_lane) in
         crate::native::lanes::expected_lanes(ctx, native, ir.tolerances.linear)?
     {
-        for (entity, expected_entity) in lane
-            .sketch_entities
-            .iter()
-            .zip(&expected_lane.sketch_entities)
-        {
-            if entity.feature_ref != expected_entity.feature_ref {
-                findings.push(Finding {
-                    entity: Some(entity.id().to_owned()),
-                    ..Finding::new(
-                        Check::NativeLinks,
-                        cadmpeg_ir::rule_name!(
-                            "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
-                        ),
-                        Severity::Error,
-                        "SolidWorks sketch-input marker has inconsistent feature ownership".into(),
-                    )
-                });
-            }
-            if entity.links != expected_entity.links {
-                findings.push(Finding {
-                    entity: Some(entity.id().to_owned()),
-                    ..Finding::new(
-                        Check::NativeLinks,
-                        cadmpeg_ir::rule_name!(
-                            "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
-                        ),
-                        Severity::Error,
-                        "SolidWorks sketch-input marker has inconsistent local links".into(),
-                    )
-                });
-            }
+        for (entity, fault) in crate::native::lanes::marker_faults(lane, &expected_lane) {
+            let (rule, message) = match fault {
+                MarkerFault::Feature => (
+                    cadmpeg_ir::rule_name!(
+                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
+                    ),
+                    "SolidWorks sketch-input marker has inconsistent feature ownership",
+                ),
+                MarkerFault::Links => (
+                    cadmpeg_ir::rule_name!(
+                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
+                    ),
+                    "SolidWorks sketch-input marker has inconsistent local links",
+                ),
+            };
+            findings.push(Finding {
+                entity: Some(entity.id().to_owned()),
+                ..Finding::new(Check::NativeLinks, rule, Severity::Error, message.into())
+            });
         }
     }
 
