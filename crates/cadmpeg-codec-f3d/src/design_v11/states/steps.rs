@@ -1978,12 +1978,7 @@ fn carry_owners_compact(
                 .map(ProceduralSurfaceId::as_str)
         },
     )
-    .map_err(|(procedural, owner)| match owner {
-        None => format!("the procedural surface {procedural} has no unique owning surface"),
-        Some(owner) => format!(
-            "the surface {owner} of the change does not own its procedural surface {procedural}"
-        ),
-    })?
+    .map_err(|err| owner_error("surface", err))?
     .into_iter()
     .map(|(key, owner)| {
         version_edit(
@@ -2014,12 +2009,7 @@ fn carry_owners_compact(
                 .map(ProceduralCurveId::as_str)
         },
     )
-    .map_err(|(procedural, owner)| match owner {
-        None => format!("the procedural curve {procedural} has no unique owning curve"),
-        Some(owner) => format!(
-            "the curve {owner} of the change does not own its procedural curve {procedural}"
-        ),
-    })?
+    .map_err(|err| owner_error("curve", err))?
     .into_iter()
     .map(|(key, owner)| {
         version_edit(
@@ -2044,6 +2034,18 @@ fn carry_owners_compact(
 
 type KeyedOwner<'t, R> = (RowOrderKey, &'t Arc<R>);
 type OwnerLookupError = (String, Option<String>);
+
+fn owner_error(noun: &str, (procedural, owner): OwnerLookupError) -> String {
+    match owner {
+        None => format!(
+            "the {}",
+            cadmpeg_ir::brep::procedural::missing_owner_message(noun, &procedural)
+        ),
+        Some(owner) => format!(
+            "the {noun} {owner} of the change does not own its procedural {noun} {procedural}"
+        ),
+    }
+}
 
 fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     procedurals: &[RowEdit<P>],

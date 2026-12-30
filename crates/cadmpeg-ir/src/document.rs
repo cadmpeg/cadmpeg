@@ -1112,8 +1112,8 @@ pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     kind: &'a str,
-    curves: ProceduralCurveRows<'a>,
-    surfaces: ProceduralSurfaceRows<'a>,
+    curves: Vec<crate::brep::ProceduralWire<'a, Curve>>,
+    surfaces: Vec<crate::brep::ProceduralWire<'a, Surface>>,
 }
 
 #[cfg(test)]
@@ -1129,72 +1129,6 @@ impl<T, W: Serialize> Serialize for WireRows<'_, T, W> {
         sequence.end()
     }
 }
-
-#[cfg(test)]
-struct ProceduralSurfaceRows<'a>(Vec<(Option<&'a SurfaceId>, &'a ProceduralSurface)>);
-
-#[cfg(test)]
-struct ProceduralCurveRows<'a>(Vec<(Option<&'a CurveId>, &'a ProceduralCurve)>);
-
-#[cfg(test)]
-macro_rules! impl_procedural_rows {
-    ($rows:ty, $id:ty, $proc:ty, $noun:literal, $owner:literal, $fields:literal $(, $bounds:ident)?) => {
-        #[cfg(test)]
-        impl Serialize for $rows {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                struct Row<'a> {
-                    owner: &'a $id,
-                    procedural: &'a $proc,
-                }
-                impl Serialize for Row<'_> {
-                    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                        let mut state = serializer.serialize_struct(concat!("Procedural", $owner, "Row"), $fields)?;
-                        state.serialize_field("id", &self.procedural.id)?;
-                        state.serialize_field($noun, self.owner)?;
-                        state.serialize_field("definition", self.procedural.definition())?;
-                        $(
-                            if let Some(bounds) = self.procedural.$bounds() {
-                                state.serialize_field("record_bounds", &bounds)?;
-                            }
-                        )?
-                        state.end()
-                    }
-                }
-                let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-                for &(owner, procedural) in &self.0 {
-                    let owner = owner.ok_or_else(|| {
-                        serde::ser::Error::custom(format_args!(
-                            concat!("procedural ", $noun, " {} has no unique owning ", $noun),
-                            procedural.id
-                        ))
-                    })?;
-                    sequence.serialize_element(&Row { owner, procedural })?;
-                }
-                sequence.end()
-            }
-        }
-    };
-}
-
-#[cfg(test)]
-impl_procedural_rows!(
-    ProceduralSurfaceRows<'_>,
-    SurfaceId,
-    ProceduralSurface,
-    "surface",
-    "Surface",
-    4,
-    record_bounds
-);
-#[cfg(test)]
-impl_procedural_rows!(
-    ProceduralCurveRows<'_>,
-    CurveId,
-    ProceduralCurve,
-    "curve",
-    "Curve",
-    3
-);
 
 #[cfg(test)]
 impl Serialize for GeometrySnapshot<'_> {
@@ -1269,7 +1203,10 @@ impl Topology {
             let owners = self.procedural_curve_owners();
             self.procedural_curves
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| crate::brep::ProceduralWire::<Curve> {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         let surfaces = if self.procedural_surfaces.is_empty() {
@@ -1278,15 +1215,18 @@ impl Topology {
             let owners = self.procedural_surface_owners();
             self.procedural_surfaces
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| crate::brep::ProceduralWire::<Surface> {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         GeometrySnapshot {
             geometry: self,
             tessellations: &model.tessellations,
             kind,
-            curves: ProceduralCurveRows(curves),
-            surfaces: ProceduralSurfaceRows(surfaces),
+            curves,
+            surfaces,
         }
     }
 }

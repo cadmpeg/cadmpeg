@@ -193,7 +193,7 @@ impl Serialize for CurveWire<'_> {
     }
 }
 
-trait ProceduralWireCarrier: procedural::ProceduralCarrier {
+pub(crate) trait ProceduralWireCarrier: procedural::ProceduralCarrier {
     fn serialize_row<S: Serializer>(
         owner: Self::Id,
         procedural: &Self::Construction,
@@ -221,9 +221,9 @@ impl ProceduralWireCarrier for Curve {
     }
 }
 
-struct ProceduralWire<'a, C: ProceduralWireCarrier> {
-    owner: Option<&'a C::Id>,
-    procedural: &'a C::Construction,
+pub(crate) struct ProceduralWire<'a, C: ProceduralWireCarrier> {
+    pub(crate) owner: Option<&'a C::Id>,
+    pub(crate) procedural: &'a C::Construction,
 }
 
 impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
@@ -236,10 +236,9 @@ impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {
         S: Serializer,
     {
         let owner = self.owner.ok_or_else(|| {
-            <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural {noun} {id} has no unique owning {noun}",
-                noun = C::NOUN,
-                id = C::construction_id_str(C::construction_id(self.procedural)),
+            <S::Error as serde::ser::Error>::custom(procedural::missing_owner_message(
+                C::NOUN,
+                C::construction_id_str(C::construction_id(self.procedural)),
             ))
         })?;
         C::serialize_row(owner.clone(), self.procedural, serializer)
