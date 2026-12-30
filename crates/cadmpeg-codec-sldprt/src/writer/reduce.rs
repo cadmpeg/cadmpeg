@@ -74,11 +74,10 @@ pub(super) fn edge_ranges_omitted(
             continue;
         };
         let stated = match records.curves(curve.as_str()).map(|curve| &curve.geometry) {
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_))) | None => false,
             Some(CurveGeometry::Solved(geometry)) => {
                 range_stated_by_vertices(ctx, edge, geometry, &vertices)?
             }
-            Some(_) => false,
+            Some(_) | None => false,
         };
         if !stated {
             omitted.push(edge.id.as_str());
