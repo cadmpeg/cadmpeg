@@ -3927,6 +3927,7 @@ fn build_ir(
             )
         });
     }
+    crate::appearance::face_colors::bind(&mut ir);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,

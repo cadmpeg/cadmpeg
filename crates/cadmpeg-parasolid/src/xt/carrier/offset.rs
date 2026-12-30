@@ -4,7 +4,7 @@
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_cache;
-use super::support_uv::missing_support_parameter;
+use crate::records::fields::is_null_real;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::decode::insert_unique;
@@ -2177,7 +2177,7 @@ pub(crate) fn intersection_side(
             if !uv
                 .iter()
                 .flat_map(|pair| pair.iter())
-                .any(|value| missing_support_parameter(*value)) =>
+                .any(|value| is_null_real(*value)) =>
         {
             let mut model = uv
                 .iter()

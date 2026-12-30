@@ -127,8 +127,8 @@ fn parse_layer_at(bytes: &[u8], body: usize) -> Option<(LayerRecord, usize)> {
         let (desc, cur) = marked_text(bytes, cur)?;
         return finish_layer(bytes, cur, name, desc);
     }
-    // Legacy form: 8-byte header (u32 1, u32 0), length-prefixed ASCII strings.
-    if View::u32_le_at(bytes, body)? == 1 && View::u32_le_at(bytes, body + 4)? == 0 {
+    // Legacy form: 8-byte header (u32, 0), length-prefixed ASCII strings.
+    if View::u32_le_at(bytes, body + 4)? == 0 {
         let mut cur = body + 8;
         let name = ascii_string(bytes, &mut cur)?;
         let desc = ascii_string(bytes, &mut cur)?;
@@ -184,9 +184,9 @@ mod tests {
         out
     }
 
-    fn legacy_layer(label: &str, desc: &str, visible: bool) -> Vec<u8> {
+    fn legacy_layer(ordinal: u32, label: &str, desc: &str, visible: bool) -> Vec<u8> {
         let mut out = LAYER_CLASS_GUID.to_vec();
-        out.extend_from_slice(&1_u32.to_le_bytes());
+        out.extend_from_slice(&ordinal.to_le_bytes());
         out.extend_from_slice(&0_u32.to_le_bytes());
         out.push(u8::try_from(label.len()).unwrap());
         out.extend_from_slice(label.as_bytes());
@@ -204,7 +204,8 @@ mod tests {
         let payload = [
             modern_layer("Base", "Primary", true),
             modern_layer("HiddenNotes", "Hidden", false),
-            legacy_layer("BOM", "", true),
+            legacy_layer(1, "Base", "Primary", true),
+            legacy_layer(2, "BOM", "", true),
         ]
         .concat();
         assert_eq!(
@@ -219,6 +220,11 @@ mod tests {
                     name: "HiddenNotes".into(),
                     description: Some("Hidden".into()),
                     visible: false,
+                },
+                LayerRecord {
+                    name: "Base".into(),
+                    description: Some("Primary".into()),
+                    visible: true,
                 },
                 LayerRecord {
                     name: "BOM".into(),

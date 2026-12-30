@@ -1264,3 +1264,35 @@ fn cartesian_trims_of_a_planar_circle_use_radians_in_a_degree_context() {
     );
     assert_valid(decoded.ir());
 }
+
+#[test]
+fn presentation_view_composite_and_offset_curves_emit_no_false_unresolved_warning() {
+    let decoded = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(2) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('2D','2D'));
+#10=CARTESIAN_POINT('',(0.,0.));
+#11=CARTESIAN_POINT('',(10.,0.));
+#12=DIRECTION('',(1.,0.));
+#13=VECTOR('',#12,1.);
+#14=LINE('',#10,#13);
+#15=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#14);
+#16=COMPOSITE_CURVE('',(#15),.F.);
+#17=OFFSET_CURVE_3D('',#14,1.,.F.,#12);
+#18=ANNOTATION_CURVE_OCCURRENCE('c',(),#16);
+#19=ANNOTATION_CURVE_OCCURRENCE('o',(),#17);
+#20=PRESENTATION_VIEW('Front',(#18,#19),#2);",
+    );
+    let warnings: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.message.contains("COMPOSITE_CURVE #16 has invalid")
+                || loss.message.contains("OFFSET_CURVE_3D #17 has invalid")
+        })
+        .collect();
+    assert!(
+        warnings.is_empty(),
+        "unexpected false unresolved warnings for plane curves: {warnings:#?}"
+    );
+}

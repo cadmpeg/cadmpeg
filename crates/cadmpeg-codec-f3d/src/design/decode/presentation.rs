@@ -1080,7 +1080,7 @@ mod tests {
     use crate::design::test_support::{design_type, primary_record};
     use crate::loss::F3dLossCode;
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use crate::test_support::{lp_utf16, push_reference_u64};
     use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
     use cadmpeg_f3d_native::records::entity_header::{
         SegmentTypeData, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION,
@@ -1093,6 +1093,7 @@ mod tests {
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_test_support::bytes::push_lp;
 
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -1123,7 +1124,7 @@ mod tests {
 
     fn named_frame(body_tag: u32, entity: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, &body_tag.to_string());
+        push_lp(&mut bytes, body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());
         bytes.extend_from_slice(&[0; 6]);
         lp_utf16(&mut bytes, &format!("0_{entity}"));
@@ -1236,7 +1237,7 @@ mod tests {
         tail: [u8; 3],
         entity_suffix: u64,
     ) {
-        lp_ascii(bytes, class_tag);
+        push_lp(bytes, class_tag);
         bytes.extend_from_slice(&record_index.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(bytes, guid);
@@ -1339,7 +1340,7 @@ mod tests {
         let mut bytes = named_frame(256, entity);
 
         let next_start = bytes.len();
-        lp_ascii(&mut bytes, "257");
+        push_lp(&mut bytes, "257");
         bytes.extend_from_slice(&99u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bytes, node_guid);
@@ -1399,10 +1400,10 @@ mod tests {
         ]);
 
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, &body_tag.to_string());
+        push_lp(&mut bytes, body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());
         bytes.extend_from_slice(&[0; 16]);
-        lp_ascii(&mut bytes, "299");
+        push_lp(&mut bytes, "299");
         bytes.extend_from_slice(&999_999u64.to_le_bytes());
         bytes.extend_from_slice(&[0; 16]);
         lp_utf16(&mut bytes, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID);
@@ -1589,7 +1590,7 @@ mod tests {
     fn a_browser_node_whose_body_reference_ends_after_its_target_is_read() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&43u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bytes, GUID);
@@ -1613,7 +1614,7 @@ mod tests {
     fn browser_node_accepts_zero_second_flag_byte() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&43u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bytes, GUID);
@@ -1663,7 +1664,7 @@ mod tests {
         let mut bytes = named_frame(256, good);
         push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
         let bad_start = bytes.len();
-        lp_ascii(&mut bytes, "259");
+        push_lp(&mut bytes, "259");
         bytes.extend_from_slice(&bad.to_le_bytes());
         bytes.extend_from_slice(&[0; 6]);
         lp_utf16(&mut bytes, &format!("0_{}", bad + 1));
@@ -1687,13 +1688,13 @@ mod tests {
         let mut bytes = named_frame(256, good);
         push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
         let bad_start = bytes.len();
-        lp_ascii(&mut bytes, "259");
+        push_lp(&mut bytes, "259");
         bytes.extend_from_slice(&bad.to_le_bytes());
         bytes.extend_from_slice(&[0; 9]);
         bytes.push(1);
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_ascii(&mut bytes, "EntityGenesis");
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        push_lp(&mut bytes, "EntityGenesis");
+        push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&0u64.to_le_bytes());
         lp_utf16(&mut bytes, &format!("0_{}", bad + 1));
         push_node_material(

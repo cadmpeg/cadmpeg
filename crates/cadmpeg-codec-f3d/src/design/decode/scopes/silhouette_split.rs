@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::point_direction::{
-    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
-};
+use super::point_direction::{indexed_single_input_carrier, selector_identity};
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::silhouette_split_selection_prefix as selection;
 use crate::loss::F3dLossCode;
@@ -105,33 +103,14 @@ fn direction_carrier(
     carrier: u32,
     selector: u32,
 ) -> Result<Option<DesignSilhouetteDirection>, CodecError> {
-    let Some((guid, version)) = types.get(u64::from(carrier)) else {
-        return Ok(None);
-    };
-    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || version != 4 {
-        return Ok(None);
-    }
-    let mut frames = records.frames(carrier);
-    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
-        return Ok(None);
-    };
-    let Some(decoded) = point_direction_carrier_at(
-        ctx,
-        bytes,
-        start,
-        PointDirectionBoundary::Indexed(end),
-        carrier,
-        version,
-    )?
+    let Some((decoded, version, target)) =
+        indexed_single_input_carrier(ctx, bytes, records, types, carrier, |guid, version| {
+            guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && version == 4
+        })?
     else {
         return Ok(None);
     };
-    let [input] = decoded.inputs.as_slice() else {
-        return Ok(None);
-    };
-    if !decoded.inputs_complete
-        || input.value.local().map(|(target, _)| target) != Some(u64::from(selector))
-    {
+    if target != selector {
         return Ok(None);
     }
     let (Some(position), Some(direction), Some(reference_type)) =

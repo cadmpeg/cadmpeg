@@ -312,6 +312,7 @@ fn consecutive_reference_run(prefix: &[u8], at: usize) -> Option<(u32, u32, usiz
 }
 
 const STANDARD_PREFIX_FORM: u32 = 3;
+const MINIMUM_GROUP_COUNT: u32 = 4;
 
 pub(crate) fn one_reference_per_operand(
     prefix: &[u8],
@@ -329,25 +330,16 @@ pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
 ) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
-    if !zeros_in(prefix, 0..10) {
-        return Vec::new();
-    }
-    let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
-    let (Some(prefix), Some(prefix_offset)) = (
-        prefix.get(runs..),
-        prefix_offset.checked_add(u64_from_index(runs)),
-    ) else {
+    let Some((prefix, runs, group_count)) = recipe_prefix_body(prefix) else {
         return Vec::new();
     };
-    if View::u32_le_at(prefix, 10) != Some(1)
-        || View::u32_le_at(prefix, 18).is_none_or(|value| value == 0)
-    {
+    let Some(prefix_offset) = prefix_offset.checked_add(u64_from_index(runs)) else {
         return Vec::new();
-    }
-    match View::u32_le_at(prefix, 14) {
-        Some(2) => decode_paired_recipe_references(prefix, prefix_offset),
-        Some(STANDARD_PREFIX_FORM) => decode_standard_recipe_references(prefix, prefix_offset),
-        Some(group_count) if group_count >= 4 => usize::try_from(group_count)
+    };
+    match group_count {
+        2 => decode_paired_recipe_references(prefix, prefix_offset),
+        STANDARD_PREFIX_FORM => decode_standard_recipe_references(prefix, prefix_offset),
+        group_count if group_count >= MINIMUM_GROUP_COUNT => usize::try_from(group_count)
             .ok()
             .map_or_else(Vec::new, |group_count| {
                 decode_grouped_recipe_references(prefix, prefix_offset, group_count)
@@ -508,83 +500,106 @@ fn decode_grouped_recipe_references(
     prefix_offset: u64,
     group_count: usize,
 ) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
+    grouped_recipe_operands(prefix, prefix_offset, group_count)
+        .map_or_else(Vec::new, |operands| operands.references)
+}
+
+struct GroupedRecipeOperands {
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+    /// Whether the closing table after the groups has entries.
+    has_table: bool,
+}
+
+/// The names of a grouped prefix. Each group is one prefix operand, so all of
+/// its names have the offset of the group.
+fn grouped_recipe_operands(
+    prefix: &[u8],
+    prefix_offset: u64,
+    group_count: usize,
+) -> Option<GroupedRecipeOperands> {
     const MINIMUM_PACKED_OPERAND_SIZE: usize = 17;
     const GROUP_COUNT_WORD_SIZE: usize = 4;
 
     let mut references = Vec::new();
     let mut at = grouped_recipe::LEN;
-    let Some(available) = prefix.len().checked_sub(at) else {
-        return Vec::new();
-    };
-    let Some(required) =
-        group_count.checked_mul(GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE)
-    else {
-        return Vec::new();
-    };
+    let available = prefix.len().checked_sub(at)?;
+    let required = group_count.checked_mul(GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE)?;
     if required > available {
-        return Vec::new();
+        return None;
     }
     for _ in 0..group_count {
-        let Some(operand_count) = View::u32_le_at(prefix, at).map(index_from_u32) else {
-            return Vec::new();
-        };
-        let Some(next) = at.checked_add(4) else {
-            return Vec::new();
-        };
-        at = next;
-        if operand_count == 0
-            || prefix
-                .len()
-                .checked_sub(at)
-                .is_none_or(|remaining| operand_count > remaining / MINIMUM_PACKED_OPERAND_SIZE)
-        {
-            return Vec::new();
+        let operand_offset = prefix_offset.checked_add(u64_from_index(at))?;
+        let name_count = View::u32_le_at(prefix, at).map(index_from_u32)?;
+        at = at.checked_add(GROUP_COUNT_WORD_SIZE)?;
+        let remaining = prefix.len().checked_sub(at)?;
+        if name_count == 0 || name_count > remaining / MINIMUM_PACKED_OPERAND_SIZE {
+            return None;
         }
-        for _ in 0..operand_count {
-            let Some(parsed) = decode_recipe_reference_operand(
+        for _ in 0..name_count {
+            let name = decode_recipe_reference_operand(
                 prefix,
                 prefix_offset,
                 at,
                 RecipeReferenceTokenFrame::Packed,
-            ) else {
-                return Vec::new();
-            };
-            let DecodedRecipeReferenceOperand {
-                references: operand_references,
-                next,
-            } = parsed;
-            references.extend(operand_references);
-            at = next;
+            )?;
+            references.extend(name.references.into_iter().map(|mut reference| {
+                reference.operand_offset = Some(operand_offset);
+                reference
+            }));
+            at = name.next;
         }
     }
-    if prefix.get(at..) == Some(&[0, 0, 0, 0]) {
-        references
-    } else {
-        Vec::new()
+    let suffix = prefix.get(at..)?;
+    let has_table = suffix != [0; 4];
+    if has_table {
+        let table = closing_table(suffix, ClosingName::WithoutDiscriminator)?;
+        if table.end != suffix.len() {
+            return None;
+        }
     }
+    Some(GroupedRecipeOperands {
+        references,
+        has_table,
+    })
+}
+
+/// Whether a closing table with entries follows the groups of the grouped
+/// prefix `prefix`.
+pub(super) fn is_grouped_prefix_with_table(prefix: &[u8]) -> bool {
+    recipe_prefix_body(prefix)
+        .filter(|(_, _, groups)| *groups >= MINIMUM_GROUP_COUNT)
+        .and_then(|(body, _, groups)| grouped_recipe_operands(body, 0, index_from_u32(groups)))
+        .is_some_and(|operands| operands.has_table)
 }
 
 pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool {
-    recipe_prefix_form(prefix) == Some(2) && !decode_paired_recipe_references(prefix, 0).is_empty()
+    matches!(recipe_prefix_body(prefix), Some((body, _, 2)) if !decode_paired_recipe_references(body, 0).is_empty())
 }
 
 pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
-    recipe_prefix_form(prefix)
-        .filter(|groups| *groups >= 4)
-        .is_some_and(|groups| {
-            !decode_grouped_recipe_references(prefix, 0, index_from_u32(groups)).is_empty()
-        })
+    matches!(recipe_prefix_body(prefix), Some((body, _, groups)) if groups >= MINIMUM_GROUP_COUNT
+        && !decode_grouped_recipe_references(body, 0, index_from_u32(groups)).is_empty())
 }
 
 pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
-    recipe_prefix_form(prefix) == Some(STANDARD_PREFIX_FORM)
+    matches!(
+        recipe_prefix_body(prefix),
+        Some((_, _, STANDARD_PREFIX_FORM))
+    )
 }
 
-fn recipe_prefix_form(prefix: &[u8]) -> Option<u32> {
-    let headed = zeros_in(prefix, 0..10)
-        && View::u32_le_at(prefix, 10) == Some(1)
-        && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0);
-    View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT).filter(|_| headed)
+fn recipe_prefix_body(prefix: &[u8]) -> Option<(&[u8], usize, u32)> {
+    if !zeros_in(prefix, 0..10) {
+        return None;
+    }
+    let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
+    let body = prefix.get(runs..)?;
+    let headed = View::u32_le_at(body, 10) == Some(1)
+        && View::u32_le_at(body, 18).is_some_and(|value| value != 0);
+    headed
+        .then(|| View::u32_le_at(body, grouped_recipe::GROUP_COUNT))
+        .flatten()
+        .map(|groups| (body, runs, groups))
 }
 
 #[derive(Clone, Copy)]
@@ -751,47 +766,73 @@ fn is_decimal_integer_token(token: &[u8]) -> bool {
 /// token. The run ends where `bytes` end; after a run of one name, two zero
 /// bytes can follow.
 fn recipe_reference_suffix(bytes: &[u8]) -> bool {
-    /// Bytes of an operand with one name that stores one Design reference.
-    const MINIMUM_OPERAND_SIZE: usize = 24;
-
     if bytes == [0; 4] {
         return true;
     }
-    let Some(operand_count) = View::u32_le_at(bytes, 0)
-        .map(index_from_u32)
-        .filter(|count| (1..=bytes.len() / MINIMUM_OPERAND_SIZE).contains(count))
-    else {
+    let Some(table) = closing_table(bytes, ClosingName::WithDiscriminator) else {
         return false;
     };
-    let mut name_total = 0usize;
-    let mut at = 4usize;
-    for _ in 0..operand_count {
-        let Some(name_count) = View::u32_le_at(bytes, at)
-            .map(index_from_u32)
-            .filter(|count| (1..=bytes.len() / 4).contains(count))
-        else {
-            return false;
-        };
-        at += 4;
-        for _ in 0..name_count {
-            let Some(next) = tokenless_name_end(bytes, at) else {
-                return false;
-            };
-            at = next;
-        }
-        name_total += name_count;
-    }
-    match bytes.get(at..) {
+    match bytes.get(table.end..) {
         Some([]) => true,
-        Some([0, 0]) => name_total == 1,
+        Some([0, 0]) => table.name_count == 1,
         _ => false,
     }
 }
 
-/// The end of the name at `at` of a closing operand: an empty length-prefixed
+/// Whether the names of a closing table end with a discriminator, as those of
+/// a standard prefix do.
+#[derive(Clone, Copy)]
+enum ClosingName {
+    WithDiscriminator,
+    WithoutDiscriminator,
+}
+
+impl ClosingName {
+    const fn discriminator_len(self) -> usize {
+        match self {
+            Self::WithDiscriminator => 4,
+            Self::WithoutDiscriminator => 0,
+        }
+    }
+}
+
+struct ClosingTable {
+    end: usize,
+    name_count: usize,
+}
+
+/// The closing table with entries that starts `bytes`.
+fn closing_table(bytes: &[u8], form: ClosingName) -> Option<ClosingTable> {
+    /// Bytes of an entry with one name that stores one Design reference and no
+    /// discriminator.
+    const MINIMUM_ENTRY_SIZE: usize = 20;
+
+    let minimum_entry_size = MINIMUM_ENTRY_SIZE + form.discriminator_len();
+    let entry_count = View::u32_le_at(bytes, 0)
+        .map(index_from_u32)
+        .filter(|count| (1..=bytes.len() / minimum_entry_size).contains(count))?;
+    let mut name_total = 0usize;
+    let mut at = 4usize;
+    for _ in 0..entry_count {
+        let name_count = View::u32_le_at(bytes, at)
+            .map(index_from_u32)
+            .filter(|count| (1..=bytes.len() / 4).contains(count))?;
+        at += 4;
+        for _ in 0..name_count {
+            at = tokenless_name_end(bytes, at, form)?;
+        }
+        name_total += name_count;
+    }
+    Some(ClosingTable {
+        end: at,
+        name_count: name_total,
+    })
+}
+
+/// The end of the name at `at` of a closing table: an empty length-prefixed
 /// token, the token integer zero, a counted run of nonzero Design references,
-/// and the discriminator zero.
-fn tokenless_name_end(bytes: &[u8], at: usize) -> Option<usize> {
+/// and, in a standard prefix, the discriminator zero.
+fn tokenless_name_end(bytes: &[u8], at: usize, form: ClosingName) -> Option<usize> {
     if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 0 {
         return None;
     }
@@ -803,12 +844,11 @@ fn tokenless_name_end(bytes: &[u8], at: usize) -> Option<usize> {
     )?;
     let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
     let references = bytes.get(references_at..references_end)?;
-    if references.chunks_exact(4).any(|word| word == [0; 4])
-        || View::u32_le_at(bytes, references_end)? != 0
-    {
-        return None;
-    }
-    references_end.checked_add(4)
+    let end = references_end.checked_add(form.discriminator_len())?;
+    let discriminator = bytes.get(references_end..end)?;
+    let is_name = references.chunks_exact(4).all(|word| word != [0; 4])
+        && discriminator.iter().all(|byte| *byte == 0);
+    is_name.then_some(end)
 }
 
 pub(crate) struct RecipeTags<'a> {
@@ -1187,31 +1227,27 @@ pub(super) fn recipe_envelope(
     })
 }
 
+#[derive(Clone, Copy)]
+enum LocusPairLayout {
+    TwoGeometry,
+    LeadingNull,
+}
+
 pub(crate) fn decode_dimension_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
 ) -> Result<Vec<DesignDimensionLocusPair>, CodecError> {
     decode_locus_pairs(
         inputs,
         &HashSet::new(),
-        find_dimension_locus_pair_with_offsets,
+        LocusPairLayout::TwoGeometry,
         ":design-dimension-locus-pair#",
     )
 }
 
-type FindLocusPair = fn(
-    &[u8],
-    Option<&IndexedRecordOffsets>,
-    usize,
-    usize,
-    u32,
-    &HashSet<u32>,
-    NullLocus,
-) -> Option<DesignDimensionLocusPair>;
-
 fn decode_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
     claimed: &HashSet<(&str, u32)>,
-    find: FindLocusPair,
+    layout: LocusPairLayout,
     id_infix: &'static str,
 ) -> Result<Vec<DesignDimensionLocusPair>, CodecError> {
     let parameters = dimension_parameter_index(inputs.parameters);
@@ -1222,14 +1258,14 @@ fn decode_locus_pairs(
         let null_locus = *null_loci
             .entry(owned.entry_name.to_owned())
             .or_insert_with(|| NullLocus::of_stream(inputs.scan, owned.entry_name));
-        let Some(mut pair) = find(
+        let Some(mut pair) = find_dimension_locus_pair_with_offsets(
             owned.bytes,
             Some(owned.offsets),
-            owned.start,
-            owned.end,
+            (owned.start, owned.end),
             owned.companion_record_index,
             owned.geometry_indices,
             null_locus,
+            layout,
         ) else {
             return;
         };
@@ -1377,23 +1413,45 @@ fn unique_locus_pair(
     candidate
 }
 
-fn find_dimension_locus_pair_with_offsets(
+#[cfg(test)]
+fn find_dimension_locus_pair(
     bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
     start: usize,
     end: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
+    layout: LocusPairLayout,
+) -> Option<DesignDimensionLocusPair> {
+    find_dimension_locus_pair_with_offsets(
+        bytes,
+        None,
+        (start, end),
+        companion_record_index,
+        geometry_indices,
+        null_locus,
+        layout,
+    )
+}
+
+fn find_dimension_locus_pair_with_offsets(
+    bytes: &[u8],
+    offsets: Option<&IndexedRecordOffsets>,
+    (start, end): (usize, usize),
+    companion_record_index: u32,
+    geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
+    layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
     unique_locus_pair(bytes, offsets, start, end, |at| {
-        parse_dimension_locus_pair(
+        parse_dimension_locus_pair_with_offsets(
             bytes,
             offsets,
             at,
             companion_record_index,
             geometry_indices,
             null_locus,
+            layout,
         )
     })
 }
@@ -1461,27 +1519,91 @@ fn paired_record<'a>(
     }
 }
 
+#[cfg(test)]
 fn parse_dimension_locus_pair(
+    bytes: &[u8],
+    start: usize,
+    companion_record_index: u32,
+    geometry_indices: &HashSet<u32>,
+    null_locus: NullLocus,
+    layout: LocusPairLayout,
+) -> Option<DesignDimensionLocusPair> {
+    parse_dimension_locus_pair_with_offsets(
+        bytes,
+        None,
+        start,
+        companion_record_index,
+        geometry_indices,
+        null_locus,
+        layout,
+    )
+}
+
+fn parse_dimension_locus_pair_with_offsets(
     bytes: &[u8],
     offsets: Option<&IndexedRecordOffsets>,
     start: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
+    layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
-    let (class_tag, record_index) = locus_pair_head(bytes, start, 3, geometry_indices, null_locus)?;
-    if bytes.get(start + 54) != Some(&1) || bytes.get(start + 59..start + 65) != Some(&[0; 6]) {
-        return None;
-    }
-    let first_geometry_record_index = View::u32_le_at(bytes, start + 40)?;
-    let second_geometry_record_index = View::u32_le_at(bytes, start + 55)?;
-    if !geometry_indices.contains(&first_geometry_record_index)
-        || !geometry_indices.contains(&second_geometry_record_index)
-    {
-        return None;
-    }
-    let (paired_byte_offset, paired_class_tag) =
-        paired_record(bytes, offsets, start.checked_add(69)?, record_index)?;
+    let member_count = match layout {
+        LocusPairLayout::TwoGeometry => 3,
+        LocusPairLayout::LeadingNull => 2,
+    };
+    let (class_tag, record_index) =
+        locus_pair_head(bytes, start, member_count, geometry_indices, null_locus)?;
+    let (search_offset, first_geometry, first_at, second_geometry, second_at, opaque_index) =
+        match layout {
+            LocusPairLayout::TwoGeometry => {
+                if bytes.get(start + 54) != Some(&1)
+                    || bytes.get(start + 59..start + 65) != Some(&[0; 6])
+                {
+                    return None;
+                }
+                let first = View::u32_le_at(bytes, start + 40)?;
+                let second = View::u32_le_at(bytes, start + 55)?;
+                if !geometry_indices.contains(&first) || !geometry_indices.contains(&second) {
+                    return None;
+                }
+                (
+                    69,
+                    Some(NonZeroU32::new(first)?),
+                    start + 40,
+                    NonZeroU32::new(second)?,
+                    start + 55,
+                    Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u32_le_at(bytes, start + 35)?,
+                        offset: u64_from_index(start + 35),
+                    }),
+                )
+            }
+            LocusPairLayout::LeadingNull => {
+                let geometry = View::u32_le_at(bytes, start + 40)?;
+                if !geometry_indices.contains(&geometry) {
+                    return None;
+                }
+                (
+                    54,
+                    None,
+                    start + 25,
+                    NonZeroU32::new(geometry)?,
+                    start + 40,
+                    None,
+                )
+            }
+        };
+    let (paired_byte_offset, paired_class_tag) = paired_record(
+        bytes,
+        offsets,
+        start.checked_add(search_offset)?,
+        record_index,
+    )?;
+    let kind_mask = match layout {
+        LocusPairLayout::TwoGeometry => pair_kind_mask(bytes, paired_byte_offset),
+        LocusPairLayout::LeadingNull => None,
+    };
     DesignDimensionLocusPair::try_new(
         cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPairDraft {
             id: String::new(),
@@ -1491,25 +1613,22 @@ fn parse_dimension_locus_pair(
             class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
             record_index,
             frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
-            opaque_index: Some(cadmpeg_f3d_native::records::identity::Located {
-                value: View::u32_le_at(bytes, start + 35)?,
-                offset: u64_from_index(start + 35),
-            }),
+            opaque_index,
             loci: [
                 cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
-                    geometry_record_index: Some(NonZeroU32::new(first_geometry_record_index)?),
-                    geometry_reference_offset: u64_from_index(start + 40),
-                    role: View::u32_le_at(bytes, start + 50)?,
-                    role_offset: u64_from_index(start + 50),
+                    geometry_record_index: first_geometry,
+                    geometry_reference_offset: u64_from_index(first_at),
+                    role: View::u32_le_at(bytes, first_at + 10)?,
+                    role_offset: u64_from_index(first_at + 10),
                 },
                 cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
-                    geometry_record_index: Some(NonZeroU32::new(second_geometry_record_index)?),
-                    geometry_reference_offset: u64_from_index(start + 55),
-                    role: View::u32_le_at(bytes, start + 65)?,
-                    role_offset: u64_from_index(start + 65),
+                    geometry_record_index: Some(second_geometry),
+                    geometry_reference_offset: u64_from_index(second_at),
+                    role: View::u32_le_at(bytes, second_at + 10)?,
+                    role_offset: u64_from_index(second_at + 10),
                 },
             ],
-            kind_mask: pair_kind_mask(bytes, paired_byte_offset),
+            kind_mask,
             paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
                 .ok()?,
             paired_byte_offset: u64_from_index(paired_byte_offset),
@@ -1537,116 +1656,9 @@ pub(crate) fn decode_dimension_null_locus_pairs(
     decode_locus_pairs(
         inputs,
         &typed_companions,
-        find_dimension_null_locus_pair_with_offsets,
+        LocusPairLayout::LeadingNull,
         ":design-dimension-null-locus-pair#",
     )
-}
-
-#[cfg(test)]
-fn find_dimension_null_locus_pair(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    companion_record_index: u32,
-    geometry_indices: &HashSet<u32>,
-    null_locus: NullLocus,
-) -> Option<DesignDimensionLocusPair> {
-    find_dimension_null_locus_pair_with_offsets(
-        bytes,
-        None,
-        start,
-        end,
-        companion_record_index,
-        geometry_indices,
-        null_locus,
-    )
-}
-
-fn find_dimension_null_locus_pair_with_offsets(
-    bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
-    start: usize,
-    end: usize,
-    companion_record_index: u32,
-    geometry_indices: &HashSet<u32>,
-    null_locus: NullLocus,
-) -> Option<DesignDimensionLocusPair> {
-    unique_locus_pair(bytes, offsets, start, end, |at| {
-        parse_dimension_null_locus_pair_with_offsets(
-            bytes,
-            offsets,
-            at,
-            companion_record_index,
-            geometry_indices,
-            null_locus,
-        )
-    })
-}
-
-#[cfg(test)]
-fn parse_dimension_null_locus_pair(
-    bytes: &[u8],
-    start: usize,
-    companion_record_index: u32,
-    geometry_indices: &HashSet<u32>,
-    null_locus: NullLocus,
-) -> Option<DesignDimensionLocusPair> {
-    parse_dimension_null_locus_pair_with_offsets(
-        bytes,
-        None,
-        start,
-        companion_record_index,
-        geometry_indices,
-        null_locus,
-    )
-}
-
-fn parse_dimension_null_locus_pair_with_offsets(
-    bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
-    start: usize,
-    companion_record_index: u32,
-    geometry_indices: &HashSet<u32>,
-    null_locus: NullLocus,
-) -> Option<DesignDimensionLocusPair> {
-    let (class_tag, record_index) = locus_pair_head(bytes, start, 2, geometry_indices, null_locus)?;
-    let geometry_record_index = View::u32_le_at(bytes, start + 40)?;
-    if !geometry_indices.contains(&geometry_record_index) {
-        return None;
-    }
-    let (paired_byte_offset, paired_class_tag) =
-        paired_record(bytes, offsets, start.checked_add(54)?, record_index)?;
-    DesignDimensionLocusPair::try_new(
-        cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPairDraft {
-            id: String::new(),
-            companion_record_index,
-            governing_companion_record_index: companion_record_index,
-            byte_offset: u64_from_index(start),
-            class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-            record_index,
-            frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
-            opaque_index: None,
-            loci: [
-                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
-                    geometry_record_index: None,
-                    geometry_reference_offset: u64_from_index(start + 25),
-                    role: View::u32_le_at(bytes, start + 35)?,
-                    role_offset: u64_from_index(start + 35),
-                },
-                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
-                    geometry_record_index: Some(NonZeroU32::new(geometry_record_index)?),
-                    geometry_reference_offset: u64_from_index(start + 40),
-                    role: View::u32_le_at(bytes, start + 50)?,
-                    role_offset: u64_from_index(start + 50),
-                },
-            ],
-            kind_mask: None,
-            paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
-                .ok()?,
-            paired_byte_offset: u64_from_index(paired_byte_offset),
-        },
-    )
-    .ok()
 }
 
 pub(crate) fn annotation_can_follow_parameter(
