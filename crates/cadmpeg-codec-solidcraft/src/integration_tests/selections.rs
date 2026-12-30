@@ -298,10 +298,14 @@ fn sweep_sided_curves_profile_decodes_as_typed_region() {
     let bytes = serde_json::to_vec(&document).unwrap();
     let ops = features(&bytes);
     let codes = loss_codes(&bytes);
-    let kind = ops[2]["definition"]["operation"]["value"]["section"]["value"]["picks"]["value"][0]
-        ["target"]["kind"]
+    assert_eq!(
+        ops[2]["definition"]["operation"]["kind"], "sweep",
+        "{ops:?}"
+    );
+    let kind = ops[2]["definition"]["operation"]["value"]["section"]["picks"]["value"][0]["target"]
+        ["kind"]
         .as_str()
-        .unwrap();
+        .unwrap_or_else(|| panic!("missing section target kind: {}", ops[2]));
     assert_eq!(
         kind, "sketch_region",
         "sweep sided_curves should decode as sketch_region: {ops:?}"
