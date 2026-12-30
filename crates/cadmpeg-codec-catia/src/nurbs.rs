@@ -250,7 +250,7 @@ impl LaneRefusals {
         code: crate::loss::CatiaLossCode,
         message: impl Into<String>,
     ) {
-        self.push_note(code, message);
+        self.notes.push(code.note(message));
     }
 
     pub(crate) fn push_counted(
