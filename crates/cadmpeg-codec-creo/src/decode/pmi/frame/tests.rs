@@ -157,7 +157,7 @@ fn typed_attributes_survive_missing_text_and_reject_other_types() {
             );
         }
         let mut flags = Flags::default();
-        flags.add(name, Value::Other);
+        flags.add(name, Value::Integer(None));
         let mut frame = read("0.02");
         frame.attributes(&flags, Some(b"0.02"), 1.0);
         assert!(frame.unread);

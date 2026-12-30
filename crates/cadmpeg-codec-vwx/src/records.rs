@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Zero-copy `Vectorworks` body record iteration and depth-first record tree.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View, WorkBudget};
@@ -14,6 +16,7 @@ pub(crate) const RECORD_LEN_PREFIX_BYTES: u64 = 8;
 const RECORD_LEN_PREFIX_U32_BYTES: u64 = 4;
 const OFF_UUID: usize = 0x38;
 const UUID_LEN: usize = 16;
+const OFF_UUID_END: usize = OFF_UUID + UUID_LEN;
 
 const BY_REF_ENTRY_BYTES: u64 = 16;
 
@@ -439,7 +442,7 @@ impl<'a> Record<'a> {
     pub(crate) fn uuid(self) -> [u8; UUID_LEN] {
         let mut out = [0_u8; UUID_LEN];
         if self.layout.has_uuid() {
-            if let Some(slice) = self.bytes.get(OFF_UUID..OFF_UUID + UUID_LEN) {
+            if let Some(slice) = self.bytes.get(OFF_UUID..OFF_UUID_END) {
                 out.copy_from_slice(slice);
             }
         }
@@ -547,8 +550,12 @@ impl<'a> Iterator for RecordIter<'a> {
                 declared_len,
             }));
         };
+        let Some(next_index) = index.checked_add(1) else {
+            self.finished = true;
+            return Some(Err(RecordWalkError::RecordCountOverflow { offset }));
+        };
         self.offset = next_offset;
-        self.next_index = index + 1;
+        self.next_index = next_index;
         Some(Ok(Record {
             index,
             offset,
@@ -709,7 +716,10 @@ impl<'a> RecordTree<'a> {
                 }
                 NO_RECORD
             } else if let Some(&pos) = addr_pos.get(&parent_addr) {
-                while chain.len() > pos + 1 {
+                let keep_len = pos
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("record nesting depth overflow".into()))?;
+                while chain.len() > keep_len {
                     if let Some(popped) = chain.pop() {
                         addr_pos.remove(&popped.addr);
                         closed_addrs.insert(popped.addr);
@@ -741,7 +751,9 @@ impl<'a> RecordTree<'a> {
                 }
                 chain.last().map_or(NO_RECORD, |frame| frame.parent)
             } else {
-                let prev_idx = idx - 1;
+                let prev_idx = idx
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::Malformed("record index underflow".into()))?;
                 let depth = chain.len();
                 addr_pos.insert(parent_addr, depth);
                 chain.push(OpenFrame {
@@ -958,22 +970,27 @@ fn record_anomaly(report: &mut WalkReport, detail: String) -> Result<(), CodecEr
 pub(crate) fn trim_image_tail<'a>(bytes: &'a [u8], media_type: &str) -> &'a [u8] {
     if media_type == "image/png" {
         const IEND: &[u8] = b"IEND\xae\x42\x60\x82";
-        if let Some(pos) = memchr::memmem::rfind(bytes, IEND) {
-            let end = pos + IEND.len();
-            if bytes.len() - end <= 16 {
-                return &bytes[..end];
-            }
+        if let Some(trimmed) = memchr::memmem::rfind(bytes, IEND)
+            .and_then(|pos| pos.checked_add(IEND.len()))
+            .filter(|&end| bytes.len().checked_sub(end).is_some_and(|tail| tail <= 16))
+            .and_then(|end| bytes.get(..end))
+        {
+            return trimmed;
         }
     } else if media_type == "image/jpeg" {
         let back_limit = if bytes.len() > 16 {
-            bytes.len() - 16
+            bytes.len().abs_diff(16)
         } else {
             0
         };
-        for end in (back_limit + 2..=bytes.len()).rev() {
-            if bytes[end - 2] == 0xff && bytes[end - 1] == 0xd9 {
-                return &bytes[..end];
-            }
+        if let Some(trimmed) = bytes
+            .get(back_limit..)
+            .and_then(|tail| tail.windows(2).rposition(|pair| pair == [0xff, 0xd9]))
+            .and_then(|rel| back_limit.checked_add(rel))
+            .and_then(|pos| pos.checked_add(2))
+            .and_then(|end| bytes.get(..end))
+        {
+            return trimmed;
         }
     }
     bytes

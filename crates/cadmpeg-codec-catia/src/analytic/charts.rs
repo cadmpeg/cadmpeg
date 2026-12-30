@@ -7,6 +7,8 @@
 //! these records. A `Chart` is what the `b2` and `b5` records admit. An E5 record
 //! has looser tolerances.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::View;
@@ -482,12 +484,12 @@ impl CylinderChart {
     pub(crate) fn read(payload: &[u8]) -> Option<Self> {
         use crate::layout::b2_axis_mask_cylinder_header as header;
         let mask = *payload.get(header::ZERO_MASK)?;
-        (mask >> 6 == 0).then_some(())?;
+        (mask.checked_shr(6)? == 0).then_some(())?;
         let origin = Cursor::new_at(payload, 0)?.point3()?;
         let mut view = View::over_retained(payload);
         view.seek(header::LEN)?;
         let reference = components_without_zeros(&mut view, mask)?;
-        let transverse = components_without_zeros(&mut view, mask >> 3)?;
+        let transverse = components_without_zeros(&mut view, mask.checked_shr(3)?)?;
         let frame = OrthonormalFrame3::completing(
             UnitVector3::new(reference.into())?,
             UnitVector3::new(transverse.into())?,

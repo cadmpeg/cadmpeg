@@ -4,6 +4,8 @@
 //! follows its bend features, the fixed face, and the bends
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::sheet_classes::BEND_CLASS;
 use crate::sole::{sole, unanimous};
 use std::collections::HashMap;
@@ -133,11 +135,12 @@ pub(crate) fn fixed_face(
 fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize)> {
     let window = payload.get(start..end)?;
     let declarations = memchr::memmem::find_iter(window, PARAMETERS_DECLARATION);
-    let parameters = sole(declarations).map(|at| start + at)?;
-    let parameters = parameters + PARAMETERS_DECLARATION.len();
-    let thickness_at = parameters + head::THICKNESS;
+    let parameters = sole(declarations)
+        .and_then(|at| start.checked_add(at))?
+        .checked_add(PARAMETERS_DECLARATION.len())?;
+    let thickness_at = parameters.checked_add(head::THICKNESS)?;
     let thickness = View::f64_le_at(payload, thickness_at).filter(|value| length(*value))?;
-    let face = parameters + head::FIXED_FACE_CLASS;
+    let face = parameters.checked_add(head::FIXED_FACE_CLASS)?;
     let face_body = class_end(payload, face, FACE_DECLARATION)?;
     let frame = FRAME
         .iter()
@@ -146,13 +149,13 @@ fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize
     let after_face = payload
         .get(face..end)
         .and_then(|bytes| memchr::memmem::find(bytes, &frame))
-        .map(|at| face + at)?;
+        .and_then(|at| face.checked_add(at))?;
     let (marker, fixed) = declared_single_face_path(payload, face_body, after_face)?;
-    let ratio_at = after_face + frame.len() + RATIO_AT;
+    let ratio_at = after_face.checked_add(frame.len())?.checked_add(RATIO_AT)?;
     let relief_ratio = View::f64_le_at(payload, ratio_at)?;
-    let radius = View::f64_le_at(payload, ratio_at + F64_BYTES)?;
-    let gap = View::f64_le_at(payload, ratio_at + 2 * F64_BYTES)?;
-    let count = View::u32_le_at(payload, ratio_at + COUNT_AT)?;
+    let radius = View::f64_le_at(payload, ratio_at.checked_add(F64_BYTES)?)?;
+    let gap = View::f64_le_at(payload, ratio_at.checked_add(2 * F64_BYTES)?)?;
+    let count = View::u32_le_at(payload, ratio_at.checked_add(COUNT_AT)?)?;
     if !relief_ratio.is_finite()
         || relief_ratio <= 0.0
         || !length(radius)
@@ -161,7 +164,7 @@ fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize
     {
         return None;
     }
-    let first = ratio_at + COUNT_AT + U32_BYTES;
+    let first = ratio_at.checked_add(COUNT_AT)?.checked_add(U32_BYTES)?;
     let bends = bends(payload, first, end, count)?;
     Some((
         Stated {
@@ -181,12 +184,13 @@ fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize
 /// stream first writes it and a class token after that.
 fn bends(payload: &[u8], first: usize, end: usize, count: u32) -> Option<Vec<BendRadius>> {
     let fields = class_end(payload, first, BEND_DECLARATION)?;
-    let line = fields + BEND_FIELDS;
+    let line = fields.checked_add(BEND_FIELDS)?;
     let lead_at = class_end(payload, line, LINE_DECLARATION)?;
-    let lead = payload.get(lead_at..lead_at + TOKEN_BYTES)?;
+    let lead_end = lead_at.checked_add(TOKEN_BYTES)?;
+    let lead = payload.get(lead_at..lead_end)?;
     let mut radii = vec![radius_at(payload, fields)?];
     let mut tokens = None;
-    for at in lead_at + TOKEN_BYTES..end {
+    for at in lead_end..end {
         let Some(element) = element_at(payload, at, lead) else {
             continue;
         };
@@ -201,28 +205,31 @@ fn bends(payload: &[u8], first: usize, end: usize, count: u32) -> Option<Vec<Ben
 }
 
 fn class_end(payload: &[u8], at: usize, declaration: &[u8]) -> Option<usize> {
-    if payload.get(at..at + declaration.len())? == declaration {
-        return Some(at + declaration.len());
+    let decl_end = at.checked_add(declaration.len())?;
+    if payload.get(at..decl_end)? == declaration {
+        return Some(decl_end);
     }
     View::u16_le_at(payload, at)
         .filter(|token| is_class_token(*token))
-        .map(|_| at + TOKEN_BYTES)
+        .and_then(|_| at.checked_add(TOKEN_BYTES))
 }
 
 fn element_at(payload: &[u8], at: usize, lead: &[u8]) -> Option<([u16; 2], BendRadius)> {
     let bend = View::u16_le_at(payload, at).filter(|token| is_class_token(*token))?;
-    let line_at = at + TOKEN_BYTES + BEND_FIELDS;
+    let fields_at = at.checked_add(TOKEN_BYTES)?;
+    let line_at = fields_at.checked_add(BEND_FIELDS)?;
     let line = View::u16_le_at(payload, line_at).filter(|token| is_class_token(*token))?;
-    let lead_at = line_at + TOKEN_BYTES;
-    if payload.get(lead_at..lead_at + TOKEN_BYTES)? != lead {
+    let lead_at = line_at.checked_add(TOKEN_BYTES)?;
+    let lead_end = lead_at.checked_add(TOKEN_BYTES)?;
+    if payload.get(lead_at..lead_end)? != lead {
         return None;
     }
-    Some(([bend, line], radius_at(payload, at + TOKEN_BYTES)?))
+    Some(([bend, line], radius_at(payload, fields_at)?))
 }
 
 fn radius_at(payload: &[u8], at: usize) -> Option<BendRadius> {
     let radius = View::f64_le_at(payload, at)?;
-    match View::u32_le_at(payload, at + F64_BYTES)? {
+    match View::u32_le_at(payload, at.checked_add(F64_BYTES)?)? {
         1 if radius.to_bits() == DEFAULT_RADIUS.to_bits() => Some(BendRadius::Default),
         0 if length(radius) => Some(BendRadius::Own(radius)),
         _ => None,

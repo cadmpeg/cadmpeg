@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation frame of a version-7 `ContourFlange` scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     distance_owner, linked_rule, local, typed, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
@@ -172,7 +173,7 @@ pub(super) fn operation(
     local(&mut view, types, None)?;
     zeros(&mut view, CLOSING_ZERO_RUN)?;
     word(&mut view, UUID_UNITS)?;
-    view.skip(2 * usize::try_from(UUID_UNITS).ok()?)?;
+    view.skip(usize::try_from(UUID_UNITS).ok()?.checked_mul(2)?)?;
     zeros(&mut view, CLOSING_ZERO_BYTES)?;
     if !view.is_empty() {
         return None;

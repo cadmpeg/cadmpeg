@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chart limits that the loops of a standard face state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::families::b2::counted_owner_tail::ChartLimits;
 use crate::families::b2::records::counted_owner_payload_and_tail;

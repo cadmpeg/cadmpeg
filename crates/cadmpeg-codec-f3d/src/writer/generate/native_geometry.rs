@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::nurbs::proc_surface::NO_RECORDED_RANGE;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
@@ -2140,7 +2142,10 @@ fn native_law_expression(
             }
             native_string(bytes, operator)?;
             for operand in operands {
-                native_law_expression(bytes, model, operand, depth + 1)?;
+                let next_depth = depth.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::Malformed("native law expression depth overflows usize".into())
+                })?;
+                native_law_expression(bytes, model, operand, next_depth)?;
             }
         }
     }
@@ -3031,7 +3036,10 @@ fn native_variable_blend_value(
             native_f64(bytes, *radius / LEN_TO_MM);
             native_enum(bytes, *variable_chamfer);
             native_enum(bytes, *chamfer_type);
-            native_variable_blend_value(bytes, nested, followed_by_law, depth + 1)?;
+            let next_depth = depth.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("variable blend-value depth overflows usize".into())
+            })?;
+            native_variable_blend_value(bytes, nested, followed_by_law, next_depth)?;
         }
         VariableBlendValuePayload::Interpolated {
             parameter,
@@ -4156,8 +4164,11 @@ fn native_cached_procedural_curve(
         }
         bytes.push(0x0b);
         for (ordinal, component) in components.iter().enumerate() {
+            let end = ordinal.checked_add(2_usize).ok_or_else(|| {
+                CodecError::Malformed("compound component parameter index overflows usize".into())
+            })?;
             let range = parameters
-                .get(ordinal..ordinal + 2)
+                .get(ordinal..end)
                 .map(|range| [range[0].get(), range[1].get()]);
             native_carrier_curve(bytes, model, &component.component, range)?;
         }

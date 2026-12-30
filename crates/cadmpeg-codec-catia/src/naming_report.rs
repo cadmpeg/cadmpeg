@@ -2,6 +2,8 @@
 //! The naming report of a geometric container (`catia.md` §7.7): the result of
 //! each feature, and the member that names each face, edge, and vertex.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -71,10 +73,10 @@ where
                 let (value, children) = read(id)?;
                 let children = children.into_iter();
                 *room = room.checked_sub(children.len())?;
-                depth += 1;
+                depth = depth.checked_add(1)?;
                 (depth <= max_depth).then_some(())?;
                 let index = count;
-                count += 1;
+                count = count.checked_add(1)?;
                 visit(WalkEvent::Open {
                     value,
                     parent,
@@ -86,7 +88,7 @@ where
                 }
             }
             Step::Close(index) => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 visit(WalkEvent::Close { index })?;
             }
         }
@@ -152,7 +154,11 @@ pub(crate) fn read(data: &[u8], segments: &[FinjplSegment]) -> NamingReports {
         };
         match report(View::over_retained(stored)) {
             Some(report) => reports.read.push(report),
-            None if opens(View::over_retained(stored)) => reports.unread += 1,
+            None if opens(View::over_retained(stored)) => {
+                if let Some(next) = reports.unread.checked_add(1) {
+                    reports.unread = next;
+                }
+            }
             None => {}
         }
     }

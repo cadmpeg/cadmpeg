@@ -258,6 +258,9 @@ pub(crate) enum SolidEdgeLossCode {
     BodyConstruction,
     FeatureHoleExtentAssumed,
     FeatureHoleSideAssumed,
+    FeatureHolePositionsResolved,
+    FeatureSecondExtentAssumed,
+    FeatureHoleThreadAssumed,
     ScaleBodyUnread,
     ScaleOriginUnread,
     ScaleFactorInvalid,
@@ -656,6 +659,18 @@ impl SolidEdgeLossCode {
             Self::FeatureThreadAssumed => {
                 ("feature.thread-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureHolePositionsResolved => (
+                "feature.hole-positions-resolved",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureSecondExtentAssumed => (
+                "feature.second-extent-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureHoleThreadAssumed => (
+                "feature.hole-thread-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureHoleSideAssumed => {
                 ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
             }

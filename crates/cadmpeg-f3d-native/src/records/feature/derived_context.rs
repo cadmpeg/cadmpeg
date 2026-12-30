@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source document of a derive operation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
 
@@ -243,7 +245,7 @@ impl TryFrom<Wire> for DesignDerivedContext {
             .scopes
             .iter()
             .flat_map(|scope| scope.sources.iter().flatten());
-        if distinct.len() != wire.scopes.len() + wire.component_scopes.len()
+        if wire.scopes.len().checked_add(wire.component_scopes.len()) != Some(distinct.len())
             || distinct.contains(&0)
             || distinct.contains(&wire.record_index)
             || wire.component_scopes.is_empty() != wire.component_sources.is_empty()

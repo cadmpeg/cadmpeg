@@ -2,6 +2,8 @@
 //! `Vectorworks` document header settings, name/reference tables, classes,
 //! layers, colour palette, and `TDMD` user-data record parsers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
@@ -360,7 +362,10 @@ fn decode_pascal_str(bytes: &[u8], offset: usize, room: usize) -> (String, bool)
         return (String::new(), false);
     };
     let text_len = usize::from(raw_len).min(max_len);
-    let Some(text_slice) = slice.get(1..1 + text_len) else {
+    let Some(text_end) = text_len.checked_add(1) else {
+        return (String::new(), false);
+    };
+    let Some(text_slice) = slice.get(1..text_end) else {
         return (String::new(), false);
     };
     if text_slice.is_ascii() {
@@ -735,13 +740,14 @@ impl<'a> Tdmd<'a> {
         let entry_off = dir_index.checked_mul(TDMD_DIR_ENTRY_LEN)?;
         let number = View::u16_le_at(self.body, entry_off)?;
         let dir_bytes = self.field_count.checked_mul(TDMD_DIR_ENTRY_LEN)?;
-        let start = index_from_u32(View::u32_le_at(self.body, entry_off + 2)?);
+        let start = index_from_u32(View::u32_le_at(self.body, entry_off.checked_add(2)?)?);
         if start < dir_bytes {
             return None;
         }
-        let end = if dir_index + 1 < self.field_count {
-            let next_off = (dir_index + 1).checked_mul(TDMD_DIR_ENTRY_LEN)?;
-            index_from_u32(View::u32_le_at(self.body, next_off + 2)?)
+        let next_dir = dir_index.checked_add(1)?;
+        let end = if next_dir < self.field_count {
+            let next_off = next_dir.checked_mul(TDMD_DIR_ENTRY_LEN)?;
+            index_from_u32(View::u32_le_at(self.body, next_off.checked_add(2)?)?)
         } else {
             self.body.len()
         };
@@ -1045,7 +1051,7 @@ fn parse_name_list(
             retain_name_entry(ctx, len)?;
             let text = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
             if text.len() > len {
-                ctx.retain_bytes(u64_from_index(text.len() - len), "vwx.name-entry")?;
+                ctx.retain_bytes(u64_from_index(text.len().abs_diff(len)), "vwx.name-entry")?;
             }
             tables.names.names.insert(ref_num, text);
         }
@@ -1110,7 +1116,7 @@ fn parse_name_list(
             retain_name_entry(ctx, len)?;
             let text = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
             if text.len() > len {
-                ctx.retain_bytes(u64_from_index(text.len() - len), "vwx.name-entry")?;
+                ctx.retain_bytes(u64_from_index(text.len().abs_diff(len)), "vwx.name-entry")?;
             }
             tables.names.names.insert(ref_num, text);
         }
@@ -1139,7 +1145,10 @@ fn parse_ref_table(
         153 | 162 | 176 => REF_ENTRY_LEN_V153,
         _ => REF_ENTRY_LEN,
     };
-    let available_slots = cursor.remaining() / entry_len;
+    let available_slots = cursor
+        .remaining()
+        .checked_div(entry_len)
+        .ok_or_else(|| CodecError::Malformed("reference entry length is zero".into()))?;
     let expected_slots = if format_version < 200 {
         index_from_u32(declared_count).checked_add(1)
     } else {

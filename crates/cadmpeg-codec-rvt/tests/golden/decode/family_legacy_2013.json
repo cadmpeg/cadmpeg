@@ -1,0 +1,300 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "rvt:param:attribute#m-e0-computed-params",
+          "name": "rvt.computed_not_stored_parameters",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Area (host/computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Volume (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Perimeter (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Length (computed curve/element)"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Top"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Bottom"
+            },
+            {
+              "kind": "string",
+              "value": "Thickness (compound host aggregate)"
+            },
+            {
+              "kind": "string",
+              "value": "Actual Tread Depth / Riser Height (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Unconnected Height (when top-constrained to a level)"
+            },
+            {
+              "kind": "string",
+              "value": "Formula-evaluated outputs (only last cached value is stored)"
+            }
+          ]
+        },
+        {
+          "id": "rvt:param:attribute#m-e0-doc-rvt.workset_count",
+          "name": "rvt.workset_count",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "rvt:workset:layer#w0",
+          "items": [],
+          "name": "Workset1"
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "rvt:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "rvt.basic_file_info_version": "6",
+        "rvt.build": "Autodesk Revit Architecture 2013",
+        "rvt.category": "Doors",
+        "rvt.contents_archive_version": "24",
+        "rvt.dangling_ref_count": "0",
+        "rvt.dimension_count": "0",
+        "rvt.document_kind": "family",
+        "rvt.elem_table_stride": "0",
+        "rvt.element_count": "0",
+        "rvt.face_count": "0",
+        "rvt.family.configuration_count": "0",
+        "rvt.family.doc_count": "0",
+        "rvt.family.form_count": "0",
+        "rvt.family.parameter_count": "0",
+        "rvt.family_count": "0",
+        "rvt.family_doc_count": "0",
+        "rvt.family_variation_count": "1",
+        "rvt.format_version": "2013",
+        "rvt.global_stream_count": "4",
+        "rvt.grid_count": "0",
+        "rvt.history_episode_count": "1",
+        "rvt.level_count": "0",
+        "rvt.locale": "ENU",
+        "rvt.material_count": "0",
+        "rvt.mesh_count": "0",
+        "rvt.open_workset_default": "3",
+        "rvt.partition_count": "1",
+        "rvt.partition_table_count": "1",
+        "rvt.product": "Revit",
+        "rvt.product_version": "2013",
+        "rvt.project_guid": "ddccbbaa-2211-4433-5566-77889900eeff",
+        "rvt.record_err_count": "0",
+        "rvt.record_ok_count": "0",
+        "rvt.record_short_count": "0",
+        "rvt.release_era": "tagged_segments_32",
+        "rvt.revit_lt_or_spark": "false",
+        "rvt.saved_view_count": "0",
+        "rvt.schedule_count": "0",
+        "rvt.schema_class_count": "12",
+        "rvt.sheet_body_count": "0",
+        "rvt.sheet_count": "0",
+        "rvt.solid_body_count": "0",
+        "rvt.tag_count": "0",
+        "rvt.text_note_count": "0",
+        "rvt.title": "Legacy Door",
+        "rvt.type_count": "0",
+        "rvt.unread_class_count": "0",
+        "rvt.updated": "2023-01-15T12:00:00Z",
+        "rvt.view_count": "0",
+        "rvt.viewport_count": "0",
+        "rvt.wire_body_count": "0",
+        "rvt.worksharing": "Not enabled",
+        "rvt.worksharing_role": "not_enabled"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "basic_file_info_version": "6",
+              "format_version": "2013"
+            },
+            "dialect": "rvt:family"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "basic_file_info_version": "6",
+            "format_version": "2013"
+          },
+          "dialect": "rvt:family"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "f5c886094510e82d1783354ad2c9e50cf1d120e27bd5046901605ecba59a7cb7",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

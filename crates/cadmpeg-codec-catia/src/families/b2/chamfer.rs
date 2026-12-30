@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact class-`3b` chamfer records and contextual contact bounds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::records::b2_parameter_points_from_records;
 use crate::families::chamfer::{ChamferContactOrder, ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
@@ -32,7 +34,7 @@ pub(crate) fn records(bytes: &[u8], inventory: &[ConsolidatedRecord]) -> Vec<B2C
         if payload.get(..2) != Some(&[0x85, 0x05]) {
             continue;
         }
-        let mut at = 2;
+        let mut at = 2_usize;
         let Some(decoded) = (|| {
             let support_surfaces = [
                 CompactUnsigned::read(payload, &mut at)?,
@@ -50,9 +52,11 @@ pub(crate) fn records(bytes: &[u8], inventory: &[ConsolidatedRecord]) -> Vec<B2C
             {
                 return None;
             }
-            let controls = payload.get(at..at + 6)?.try_into().ok()?;
-            let parameters =
-                ChamferParameters::decode(controls, read_f64_array::<2>(payload, at + 6)?)?;
+            let controls = payload.get(at..at.checked_add(6_usize)?)?.try_into().ok()?;
+            let parameters = ChamferParameters::decode(
+                controls,
+                read_f64_array::<2>(payload, at.checked_add(6_usize)?)?,
+            )?;
             Some((support_surfaces, support_pcurves, parameters))
         })() else {
             continue;
@@ -89,7 +93,11 @@ pub(crate) fn parameter_positions(
     if index == 0 {
         return output;
     }
-    let Some(window) = inventory.get(index - 1..index + 3) else {
+    let Some(window) = index
+        .checked_sub(1_usize)
+        .zip(index.checked_add(3_usize))
+        .and_then(|(start, end)| inventory.get(start..end))
+    else {
         return output;
     };
     let result_class = match construction.parameters.result_kind {
@@ -138,7 +146,11 @@ pub(crate) fn parameter_positions(
     }
     output.push(first.pos);
     output.push(second.pos);
-    let Some(connectors) = inventory.get(index + 3..index + 5) else {
+    let Some(connectors) = index
+        .checked_add(3_usize)
+        .zip(index.checked_add(5_usize))
+        .and_then(|(start, end)| inventory.get(start..end))
+    else {
         return output;
     };
     if !records_are_contiguous(connectors)
@@ -148,7 +160,11 @@ pub(crate) fn parameter_positions(
     {
         return output;
     }
-    let Some(full) = inventory.get(index - 1..index + 5) else {
+    let Some(full) = index
+        .checked_sub(1_usize)
+        .zip(index.checked_add(5_usize))
+        .and_then(|(start, end)| inventory.get(start..end))
+    else {
         return output;
     };
     if !records_are_contiguous(full) {

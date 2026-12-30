@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native `THRU_CURVE` groups with one source frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::branch_reference::{check_references, take_branch_items, BranchReference};
@@ -137,12 +139,26 @@ impl TryFrom<GroupWire> for FeatureThruCurveConstructionBranchGroup {
             if stored.source_offset != offset {
                 return Err("branches.source_offset must follow the group frame".to_owned());
             }
+            let mut member_offsets = Vec::new();
+            member_offsets
+                .try_reserve_exact(branch.members.as_slice().len())
+                .map_err(|_| "members: allocation failed")?;
+            for position in branch.member_positions() {
+                member_offsets.push(
+                    offset
+                        .checked_add(position)
+                        .ok_or("members.source_offset overflow")?,
+                );
+            }
+            let terminal_offset = offset
+                .checked_add(branch.terminal_position())
+                .ok_or("terminal.source_offset overflow")?;
             check_references(
                 stored.declared_count,
                 &stored.members,
                 ("terminal", &stored.terminal),
-                branch.member_positions().map(|position| offset + position),
-                offset + branch.terminal_position(),
+                member_offsets.into_iter(),
+                terminal_offset,
             )?;
         }
         Ok(Self {

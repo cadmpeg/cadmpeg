@@ -7,6 +7,8 @@
 //! Unique suffixes are assigned a `ConsumedRank(u32)` strictly matching the
 //! lexicographic `Ord` of `BTreeSet<u64>` (`ConsumedRank::EMPTY == 0`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -135,11 +137,18 @@ impl ConsumedTimeline {
                 CodecError::malformed("F3D consumed body timeline exceeds supported event range")
             })?;
             let min_key = events[idx].key;
-            let mut end = idx + 1;
+            let mut end = idx.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("F3D consumed body timeline index overflow")
+            })?;
             while end < events.len() && events[end].consumer == consumer {
-                end += 1;
+                end = end.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D consumed body timeline index overflow")
+                })?;
             }
-            let max_key = events[end - 1].key;
+            let max_idx = end.checked_sub(1).ok_or_else(|| {
+                CodecError::malformed("F3D consumed body timeline index underflow")
+            })?;
+            let max_key = events[max_idx].key;
             group_consumers.push(consumer);
             group_starts.push(start);
             batch_min.push(min_key);
@@ -153,20 +162,29 @@ impl ConsumedTimeline {
         let mut suffix_start_of_rank: Vec<u32> = (0..=k).map(|_| event_count).collect();
 
         if k > 0 {
+            let last_group = k.checked_sub(1).ok_or_else(|| {
+                CodecError::malformed("F3D consumed body timeline group count underflow")
+            })?;
             let mut suffix_max: Vec<u64> = (0..k).map(|_| 0_u64).collect();
-            suffix_max[k - 1] = batch_max[k - 1];
-            for g in (0..(k - 1)).rev() {
-                suffix_max[g] = suffix_max[g + 1].max(batch_max[g]);
+            suffix_max[last_group] = batch_max[last_group];
+            for g in (0..last_group).rev() {
+                let next_g = g.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D consumed body timeline group index overflow")
+                })?;
+                suffix_max[g] = suffix_max[next_g].max(batch_max[g]);
             }
 
-            let order = lexicographic_suffix_order(&batch_min, &suffix_max);
+            let order = lexicographic_suffix_order(&batch_min, &suffix_max)?;
             for (pos, group) in order.into_iter().enumerate() {
-                let rank_raw = u32::try_from(pos + 1).map_err(|_| {
+                let rank_index = pos.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D consumed body timeline exceeds supported rank range")
+                })?;
+                let rank_raw = u32::try_from(rank_index).map_err(|_| {
                     CodecError::malformed("F3D consumed body timeline exceeds supported rank range")
                 })?;
                 let rank = ConsumedRank(rank_raw);
                 rank_of_group[group] = rank;
-                suffix_start_of_rank[pos + 1] = group_starts[group];
+                suffix_start_of_rank[rank_index] = group_starts[group];
             }
         }
 
@@ -348,8 +366,12 @@ impl DescendingCursor<'_> {
         if self.last_position.is_some_and(|prev| position > prev) {
             self.group = self.timeline.group_at(position);
         } else {
-            while self.group > 0 && self.timeline.group_consumers[self.group - 1] > position {
-                self.group -= 1;
+            while let Some(prev_group) = self.group.checked_sub(1) {
+                if self.timeline.group_consumers[prev_group] > position {
+                    self.group = prev_group;
+                } else {
+                    break;
+                }
             }
         }
         self.last_position = Some(position);
@@ -388,71 +410,109 @@ impl PlannedWants {
 /// Splitting `[l, r]` at `m = argmin_{l <= t < r} batch_min[t]` partitions
 /// `[m+1, r]` cleanly by the monotone `suffix_max` threshold `p`, yielding
 /// `[p..=r] < [l..=m] < [(m+1)..p]`.
-fn lexicographic_suffix_order(batch_min: &[u64], suffix_max: &[u64]) -> Vec<usize> {
+fn lexicographic_suffix_order(
+    batch_min: &[u64],
+    suffix_max: &[u64],
+) -> Result<Vec<usize>, CodecError> {
     let k = batch_min.len();
     if k == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if k == 1 {
-        return vec![0];
+        return Ok(vec![0]);
     }
 
     // Iterative segment tree storing `(min_key, index)` over `0..k`.
-    let mut tree: Vec<(u64, usize)> = (0..(2 * k)).map(|_| (u64::MAX, usize::MAX)).collect();
+    let tree_len = k.checked_mul(2).ok_or_else(|| {
+        CodecError::malformed("F3D consumed body timeline segment tree size overflow")
+    })?;
+    let mut tree: Vec<(u64, usize)> = (0..tree_len).map(|_| (u64::MAX, usize::MAX)).collect();
     for (idx, &min_key) in batch_min.iter().enumerate() {
-        tree[k + idx] = (min_key, idx);
+        let leaf = k.checked_add(idx).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline segment index overflow")
+        })?;
+        tree[leaf] = (min_key, idx);
     }
     for pos in (1..k).rev() {
-        tree[pos] = tree[2 * pos].min(tree[2 * pos + 1]);
+        let left_child = pos.checked_mul(2).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline segment index overflow")
+        })?;
+        let right_child = left_child.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline segment index overflow")
+        })?;
+        tree[pos] = tree[left_child].min(tree[right_child]);
     }
 
-    let argmin = |mut left: usize, mut right: usize| -> usize {
+    let argmin = |mut left: usize, mut right: usize| -> Result<usize, CodecError> {
         let mut best = (batch_min[left], left);
-        left += k;
-        right += k;
+        left = left.checked_add(k).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline segment index overflow")
+        })?;
+        right = right.checked_add(k).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline segment index overflow")
+        })?;
         while left < right {
             if (left & 1) == 1 {
                 let candidate = tree[left];
                 if candidate < best {
                     best = candidate;
                 }
-                left += 1;
+                left = left.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D consumed body timeline segment index overflow")
+                })?;
             }
             if (right & 1) == 1 {
-                right -= 1;
+                right = right.checked_sub(1).ok_or_else(|| {
+                    CodecError::malformed("F3D consumed body timeline segment index underflow")
+                })?;
                 let candidate = tree[right];
                 if candidate < best {
                     best = candidate;
                 }
             }
-            left >>= 1;
-            right >>= 1;
+            left = left.checked_shr(1).ok_or_else(|| {
+                CodecError::malformed("F3D consumed body timeline segment shift overflow")
+            })?;
+            right = right.checked_shr(1).ok_or_else(|| {
+                CodecError::malformed("F3D consumed body timeline segment shift overflow")
+            })?;
         }
-        best.1
+        Ok(best.1)
     };
 
     let mut order = Vec::with_capacity(k);
     let mut stack = Vec::with_capacity(k.min(64));
-    stack.push((0_usize, k - 1));
+    let last_idx = k.checked_sub(1).ok_or_else(|| {
+        CodecError::malformed("F3D consumed body timeline segment index underflow")
+    })?;
+    stack.push((0_usize, last_idx));
     while let Some((l, r)) = stack.pop() {
         if l == r {
             order.push(l);
             continue;
         }
-        let m = argmin(l, r);
+        let m = argmin(l, r)?;
         let min_key = batch_min[m];
-        let tail = &suffix_max[(m + 1)..=r];
+        let next_m = m.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline segment index overflow")
+        })?;
+        let tail = &suffix_max[next_m..=r];
         let offset = tail.partition_point(|&mx| mx >= min_key);
-        let p = m + 1 + offset;
+        let p = next_m.checked_add(offset).ok_or_else(|| {
+            CodecError::malformed("F3D consumed body timeline partition index overflow")
+        })?;
         // Emit order: [p..=r], then [l..=m], then [(m+1)..p].
         // Push in reverse order onto LIFO stack.
-        if m + 1 < p {
-            stack.push((m + 1, p - 1));
+        if next_m < p {
+            let p_prev = p.checked_sub(1).ok_or_else(|| {
+                CodecError::malformed("F3D consumed body timeline partition index underflow")
+            })?;
+            stack.push((next_m, p_prev));
         }
         stack.push((l, m));
         if p <= r {
             stack.push((p, r));
         }
     }
-    order
+    Ok(order)
 }

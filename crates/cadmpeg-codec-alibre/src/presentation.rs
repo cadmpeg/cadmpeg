@@ -6,6 +6,7 @@
 //! The settings stay in one native record, one text for each entity. The face color of a part is also
 //! the appearance of its product definition, where the profile and the active
 //! configuration state the same color.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

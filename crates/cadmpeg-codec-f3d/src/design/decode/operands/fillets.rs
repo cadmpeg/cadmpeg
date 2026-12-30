@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet radius groups and fixed fillet assignments.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::scope_members::ScopeGroups;
 use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
@@ -232,7 +233,7 @@ pub(crate) fn decode_fillet_radius_groups(
                 (parameter.source_kind() == "TangencyWeight").then_some(*parameter)
             })
             .collect::<Vec<_>>();
-        if owned_parameters.len() == radii.len() + weights.len()
+        if Some(owned_parameters.len()) == radii.len().checked_add(weights.len())
             && scope_groups.len() == radii.len()
             && (weights.is_empty() || weights.len() == scope_groups.len())
         {
@@ -264,8 +265,8 @@ pub(crate) fn decode_fillet_radius_groups(
             .count();
         if edge_groups.len() > 1
             && face_group_count > 0
-            && edge_groups.len() + face_group_count == scope_groups.len()
-            && owned_parameters.len() == radii.len() + weights.len()
+            && edge_groups.len().checked_add(face_group_count) == Some(scope_groups.len())
+            && Some(owned_parameters.len()) == radii.len().checked_add(weights.len())
             && edge_groups.len() == radii.len()
             && (weights.is_empty() || weights.len() == edge_groups.len())
         {
@@ -289,7 +290,9 @@ pub(crate) fn decode_fillet_radius_groups(
         if let (Some(pair), [radius]) =
             (fillet_edge_and_face_groups(&scope_groups), radii.as_slice())
         {
-            if owned_parameters.len() == 1 + weights.len() && weights.len() <= 1 {
+            if Some(owned_parameters.len()) == 1_usize.checked_add(weights.len())
+                && weights.len() <= 1
+            {
                 for (ordinal, group) in (0_u32..).zip(pair) {
                     push_fillet_radius_group(
                         &mut out,
@@ -348,23 +351,32 @@ pub(crate) fn decode_fillet_radius_groups(
             Law::Variable {
                 ends: [start, end],
                 middle,
-            } => (
-                2 + 2 * middle.len(),
-                DesignFilletRadiusLaw::Variable {
-                    start_radius_parameter_record_index: start,
-                    end_radius_parameter_record_index: end,
-                    middle: middle
-                        .into_iter()
-                        .map(|[radius, position]| DesignFilletMidpoint {
-                            radius_parameter_record_index: radius,
-                            parameter_record_index: position,
-                        })
-                        .collect(),
-                },
-            ),
+            } => {
+                let Some(scalars) = middle
+                    .len()
+                    .checked_mul(2_usize)
+                    .and_then(|count| count.checked_add(2_usize))
+                else {
+                    continue;
+                };
+                (
+                    scalars,
+                    DesignFilletRadiusLaw::Variable {
+                        start_radius_parameter_record_index: start,
+                        end_radius_parameter_record_index: end,
+                        middle: middle
+                            .into_iter()
+                            .map(|[radius, position]| DesignFilletMidpoint {
+                                radius_parameter_record_index: radius,
+                                parameter_record_index: position,
+                            })
+                            .collect(),
+                    },
+                )
+            }
             Law::Unread => continue,
         };
-        if weights.len() > 1 || owned_parameters.len() != scalars + weights.len() {
+        if weights.len() > 1 || scalars.checked_add(weights.len()) != Some(owned_parameters.len()) {
             continue;
         }
         push_fillet_radius_group(

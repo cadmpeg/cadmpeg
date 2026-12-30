@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Labeled operation records with one checked record and payload span.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::native) struct OperationRecordSpan {
     source_offset: u64,
     payload_source_offset: u64,
     payload_byte_len: u64,
+    byte_len: u64,
 }
 
 impl OperationRecordSpan {
@@ -14,12 +17,14 @@ impl OperationRecordSpan {
         payload_source_offset: u64,
         payload_byte_len: u64,
     ) -> Option<Self> {
-        payload_source_offset.checked_sub(source_offset)?;
+        let header_len = payload_source_offset.checked_sub(source_offset)?;
         payload_source_offset.checked_add(payload_byte_len)?;
+        let byte_len = header_len.checked_add(payload_byte_len)?;
         Some(Self {
             source_offset,
             payload_source_offset,
             payload_byte_len,
+            byte_len,
         })
     }
 
@@ -27,7 +32,7 @@ impl OperationRecordSpan {
         self.source_offset
     }
     pub(super) fn byte_len(self) -> u64 {
-        self.payload_source_offset - self.source_offset + self.payload_byte_len
+        self.byte_len
     }
 }
 

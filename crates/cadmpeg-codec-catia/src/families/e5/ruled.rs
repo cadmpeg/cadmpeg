@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`0xf3` ruled surface carriers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -12,6 +14,7 @@ use crate::nurbs::LaneRefusals;
 
 const RULED_CLASS: u8 = 0xf3;
 const DEGREE: u32 = 5;
+const END_MULTIPLICITY: u32 = DEGREE + 1;
 /// A knot, a multiplicity, and the value, first-derivative, and
 /// second-derivative rows of six channels.
 const STATION_BYTES: usize = 156;
@@ -63,8 +66,8 @@ fn ruled(payload: &[u8], refusal: &mut LaneRefusals) -> Option<SurfaceGeometry> 
         knots.push(view.f64_le()?);
     }
     for index in 0..stations {
-        let end = index == 0 || index + 1 == stations;
-        if view.u32_le()? != if end { DEGREE + 1 } else { 3 } {
+        let end = index == 0 || index.checked_add(1_usize) == Some(stations);
+        if view.u32_le()? != if end { END_MULTIPLICITY } else { 3 } {
             return None;
         }
     }

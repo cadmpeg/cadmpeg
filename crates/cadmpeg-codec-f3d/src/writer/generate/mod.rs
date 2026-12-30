@@ -2,6 +2,8 @@
 //! Source-less F3D archive generation: assemble a ZIP archive from a neutral
 //! `CadIr` with no retained source.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
@@ -172,7 +174,9 @@ fn writes_alone(
     let native = cadmpeg_f3d_native::native::F3dNative::default();
     match stage {
         Stage::Brep => {
-            let attributes = attributes::AttributeIndex::new(&target, &native);
+            let Ok(attributes) = attributes::AttributeIndex::new(&target, &native) else {
+                return false;
+            };
             encode_smbh(&target, &native, &attributes).is_ok()
         }
         Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
@@ -279,7 +283,7 @@ fn attempt(
             return Err(Failure::unwritable(Stage::NeutralDesign, unwritable));
         }
     }
-    let attributes = attributes::AttributeIndex::new(target, &native);
+    let attributes = attributes::AttributeIndex::new(target, &native).map_err(Failure::brep)?;
     let attributes = if stamped {
         attributes.with_body_keys(target, |ordinal| ordinal)
     } else {
@@ -502,7 +506,7 @@ fn attempt(
             &mut table_losses,
         )
         .map_err(Failure::design)?;
-        let names = configuration_entry_names(&written.documents);
+        let names = configuration_entry_names(&written.documents).map_err(Failure::design)?;
         let mut placed = Vec::with_capacity(names.len());
         for (index, (configuration, (name, fault))) in
             written.documents.iter().zip(names).enumerate()
@@ -662,7 +666,7 @@ fn snapshot_stream(
         )
     });
     let attributes =
-        attributes::AttributeIndex::new(target, &unnamed).with_body_keys(target, |_| -1);
+        attributes::AttributeIndex::new(target, &unnamed)?.with_body_keys(target, |_| -1);
     design::history::snapshot(&encode_smbh(target, &unnamed, &attributes)?)
 }
 
@@ -718,7 +722,7 @@ impl EntryNameFault {
 
 fn configuration_entry_names(
     configurations: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
-) -> Vec<(String, Option<EntryNameFault>)> {
+) -> Result<Vec<(String, Option<EntryNameFault>)>, CodecError> {
     use cadmpeg_f3d_native::records::configuration::DesignConfigurationKind;
     let mut taken = BTreeSet::new();
     let faults = configurations
@@ -729,13 +733,13 @@ fn configuration_entry_names(
                 .or_else(|| (!taken.insert(name.clone())).then_some(EntryNameFault::Repeated))
         })
         .collect::<Vec<_>>();
-    let mut ordinal = 0usize;
+    let mut ordinal = 0_usize;
     configurations
         .iter()
         .zip(faults)
         .map(|(configuration, fault)| {
             let Some(fault) = fault else {
-                return (configuration.entry_name().clone(), None);
+                return Ok((configuration.entry_name().clone(), None));
             };
             let base = configuration
                 .entry_name()
@@ -744,18 +748,20 @@ fn configuration_entry_names(
                 .unwrap_or_default();
             let named = format!("{DESIGN_FOLDER}/{CONFIGURATION_FOLDER}/{base}");
             if entry_name_fault(&named).is_none() && taken.insert(named.clone()) {
-                return (named, Some(fault));
+                return Ok((named, Some(fault)));
             }
             let (stem, extension) = match configuration.kind() {
                 DesignConfigurationKind::Table => ("DesignConfigurationTable", "dsgcfg"),
                 DesignConfigurationKind::Rule => ("DesignConfigurationRule", "dsgcfgrule"),
             };
             loop {
-                ordinal += 1;
+                ordinal = ordinal.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::NotImplemented("configuration entry ordinal overflows usize".into())
+                })?;
                 let numbered =
                     format!("{DESIGN_FOLDER}/{CONFIGURATION_FOLDER}/{stem}.{ordinal}.{extension}");
                 if taken.insert(numbered.clone()) {
-                    return (numbered, Some(fault));
+                    return Ok((numbered, Some(fault)));
                 }
             }
         })

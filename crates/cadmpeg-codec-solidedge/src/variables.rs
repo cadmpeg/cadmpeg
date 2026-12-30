@@ -6,6 +6,7 @@
 //! (`CLSID_JNameMgr`), values in `Double Value Object` (`CLSID_JDoubleValue`)
 //! and `CLSID_JDim` (`JDim Object`), and equations in `Assoc subsystem
 //! Standard Relation implementation`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -601,14 +602,17 @@ fn parse_name_manager(bytes: &[u8]) -> NameTable {
 }
 
 fn name_entry_count(bytes: &[u8]) -> Result<usize, String> {
-    if bytes.len() < name_manager_header::LEN {
-        return Err("the object is shorter than its 12-byte header".to_owned());
-    }
+    let body_len = bytes
+        .len()
+        .checked_sub(name_manager_header::LEN)
+        .ok_or_else(|| "the object is shorter than its 12-byte header".to_owned())?;
     let count = View::u32_le_at(bytes, name_manager_header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
         .ok_or_else(|| "the entry count is missing".to_owned())?;
-    if count > MAX_NM_ENTRIES || count > (bytes.len() - name_manager_header::LEN) / NM_MIN_ENTRY_LEN
-    {
+    let max_entries = body_len
+        .checked_div(NM_MIN_ENTRY_LEN)
+        .ok_or_else(|| "the entry capacity overflows".to_owned())?;
+    if count > MAX_NM_ENTRIES || count > max_entries {
         return Err(format!("the entry count {count} exceeds the stream bounds"));
     }
     Ok(count)
@@ -640,20 +644,26 @@ fn parse_name_entries(
             }
         }
     }
-    let unread =
-        (at != bytes.len()).then(|| format!("{} trailing byte(s) remain", bytes.len() - at));
+    let unread = match bytes.len().checked_sub(at) {
+        Some(0) => None,
+        Some(trailing) => Some(format!("{trailing} trailing byte(s) remain")),
+        None => Some("entry payload extends past the object".to_owned()),
+    };
     NameTable { entries, unread }
 }
 
 fn read_name(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<(u32, String), String> {
     let object_id =
         View::u32_le_at(bytes, *at).ok_or_else(|| format!("entry {ordinal} has no object id"))?;
-    let (raw_name, name_end) = counted_span(bytes, *at + 4, 2)
-        .filter(|(raw, _)| raw.len() / 2 <= MAX_NM_NAME_UNITS)
+    let name_at = at
+        .checked_add(4)
+        .ok_or_else(|| format!("entry {ordinal} name offset overflows"))?;
+    let (raw_name, name_end) = counted_span(bytes, name_at, 2)
+        .filter(|(raw, _)| raw.chunks_exact(2).len() <= MAX_NM_NAME_UNITS)
         .ok_or_else(|| {
             format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
         })?;
-    let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.len() / 2, false)
+    let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.chunks_exact(2).len(), false)
         .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
     *at = name_end;
     Ok((object_id, name))
@@ -662,8 +672,10 @@ fn read_name(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<(u32, Strin
 fn read_owner(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<OwnerTag, String> {
     let tag =
         View::u32_le_at(bytes, *at).ok_or_else(|| format!("entry {ordinal} has no owner tag"))?;
-    *at += 4;
-    let (owner, words) = match tag {
+    *at = at
+        .checked_add(4)
+        .ok_or_else(|| format!("entry {ordinal} owner offset overflows"))?;
+    let (owner, words): (OwnerTag, usize) = match tag {
         NM_TAG_NONE => (OwnerTag::None, 0),
         NM_TAG_GROUP => {
             let group = View::u32_le_at(bytes, *at)
@@ -687,7 +699,13 @@ fn read_owner(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<OwnerTag, 
             return Err(format!("entry {ordinal} has unsupported owner tag {other}"));
         }
     };
-    *at += 4 * words + 1;
+    let skip = words
+        .checked_mul(4)
+        .and_then(|len| len.checked_add(1))
+        .ok_or_else(|| format!("entry {ordinal} tag-{tag} payload offset overflows"))?;
+    *at = at
+        .checked_add(skip)
+        .ok_or_else(|| format!("entry {ordinal} tag-{tag} payload offset overflows"))?;
     if *at > bytes.len() {
         return Err(format!("entry {ordinal} tag-{tag} payload is truncated"));
     }
@@ -780,7 +798,8 @@ fn parse_assoc_relation(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relati
         assoc_relation_port::LEN,
     )
     .ok_or(())?;
-    if ports.is_empty() || ports.len() / assoc_relation_port::LEN > MAX_ASSOC_PORTS {
+    let port_count = ports.chunks_exact(assoc_relation_port::LEN).len();
+    if port_count == 0 || port_count > MAX_ASSOC_PORTS {
         return Err(());
     }
     let mut output = None;
@@ -801,12 +820,12 @@ fn parse_assoc_relation(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relati
         }
     }
     let (raw, text_end) = counted_span(bytes, at, 2).ok_or(())?;
-    let text_units = raw.len() / 2;
+    let text_units = raw.chunks_exact(2).len();
     if text_units == 0 || text_units > MAX_ASSOC_TEXT_UNITS || text_end != bytes.len() {
         return Err(());
     }
     let units = if raw.ends_with(&[0, 0]) {
-        text_units - 1
+        text_units.checked_sub(1).ok_or(())?
     } else {
         text_units
     };
@@ -889,8 +908,8 @@ fn port_name(text: &str) -> Option<(usize, usize)> {
         .find(|character: char| !character.is_ascii_digit())
         .unwrap_or(digits.len());
     Some((
-        digits[..end].parse::<usize>().ok()?.checked_sub(1)?,
-        1 + end,
+        digits.get(..end)?.parse::<usize>().ok()?.checked_sub(1)?,
+        1_usize.checked_add(end)?,
     ))
 }
 
@@ -901,9 +920,10 @@ fn placed_references(
 ) -> Vec<(Range<usize>, ParameterRef)> {
     text.match_indices('$')
         .filter_map(|(at, _)| {
-            let (port, length) = port_name(&text[at..])?;
+            let (port, length) = port_name(text.get(at..)?)?;
             let parameter = by_oid.get(inputs.get(port)?)?;
-            Some((at..at + length, parameter.reference()))
+            let end = at.checked_add(length)?;
+            Some((at..end, parameter.reference()))
         })
         .collect()
 }
@@ -933,11 +953,13 @@ fn arithmetic(
             }
             _ => {
                 let length = number_length(rest.as_bytes())?;
-                canonical.number(rest[..length].parse().ok()?, None).ok()?;
+                canonical
+                    .number(rest.get(..length)?.parse().ok()?, None)
+                    .ok()?;
                 length
             }
         };
-        rest = &rest[length..];
+        rest = rest.get(length..)?;
     }
     let tree = canonical.tree().ok()?;
     parameter_expression_matches(&tree, kind, &|reference| {
@@ -970,6 +992,12 @@ fn formula_parameter<'a>(
     parameter.holds(literal, quantity).then_some(parameter)
 }
 
+fn record_unread(count: &mut usize) {
+    if let Some(next) = count.checked_add(1) {
+        *count = next;
+    }
+}
+
 fn apply_formula_to_dim<T>(
     value: &mut Dimension<T>,
     literal: f64,
@@ -981,7 +1009,7 @@ fn apply_formula_to_dim<T>(
     if let Some(parameter) = formula_parameter(formula, by_oid, literal, qty) {
         *value = Dimension::Parameter(parameter.id.clone());
     } else {
-        *unread_formula_dims += 1;
+        record_unread(unread_formula_dims);
     }
 }
 
@@ -1134,7 +1162,7 @@ fn link_sketch_dimensions(
                     }
                 }
                 if has_external_link {
-                    unread_external_link_dims += 1;
+                    record_unread(&mut unread_external_link_dims);
                 }
             }
             SketchRelation::Angle {
@@ -1154,7 +1182,7 @@ fn link_sketch_dimensions(
                     }
                 }
                 if has_external_link {
-                    unread_external_link_dims += 1;
+                    record_unread(&mut unread_external_link_dims);
                 }
             }
             _ => {}

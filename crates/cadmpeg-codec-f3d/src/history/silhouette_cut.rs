@@ -216,7 +216,14 @@ enum Outline {
 }
 
 fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
-    let across = |axis: Vector3, factor: f64| direction - axis.scale(factor * direction.dot(axis));
+    let across = |axis: Vector3, factor: f64| {
+        let projection = axis.scale(factor * direction.dot(axis));
+        Vector3::new(
+            direction.x - projection.x,
+            direction.y - projection.y,
+            direction.z - projection.z,
+        )
+    };
     let (through, along) = match surface {
         HistoricalFaceSurface::Plane(plane) => {
             let normal = Vector3::from(*plane.frame().axis());

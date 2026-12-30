@@ -17,6 +17,8 @@
 //! zlib stream is expanded under the session decompression caps into a new
 //! decode space.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compression::inflate_zlib_member;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::decimal_number;
@@ -161,14 +163,16 @@ fn read_bounds(
     }
     let flag = cursor.req_u8().map_err(|_| truncated(tag_name))?;
     let floats = |count: usize, cursor: &mut View<'_>| -> Result<Vec<f32>, CodecError> {
-        let bytes = cursor
-            .req_take(count * F32_BYTES)
-            .map_err(|_| truncated(tag_name))?;
+        let byte_len = count
+            .checked_mul(F32_BYTES)
+            .ok_or_else(|| truncated(tag_name))?;
+        let bytes = cursor.req_take(byte_len).map_err(|_| truncated(tag_name))?;
         let mut values = Vec::with_capacity(count);
         for index in 0..count {
-            values.push(
-                View::f32_le_at(bytes, index * F32_BYTES).ok_or_else(|| truncated(tag_name))?,
-            );
+            let offset = index
+                .checked_mul(F32_BYTES)
+                .ok_or_else(|| truncated(tag_name))?;
+            values.push(View::f32_le_at(bytes, offset).ok_or_else(|| truncated(tag_name))?);
         }
         Ok(values)
     };
@@ -208,7 +212,8 @@ pub(crate) fn read_wrapper(member: View<'_>) -> Result<Wrapper, CodecError> {
         match cursor.req_u8()? {
             TAG_INFO => {
                 let bytes = record.req_take(info::LEN)?;
-                cursor.req_take(info::LEN - 1)?;
+                let skip_len = info::LEN.checked_sub(1).ok_or_else(|| truncated("I"))?;
+                cursor.req_take(skip_len)?;
                 let value = View::u32_le_at(bytes, info::VALUE).ok_or_else(|| truncated("I"))?;
                 if info.replace(value).is_some() {
                     return Err(repeated("I", tag_offset));
@@ -320,9 +325,12 @@ pub(crate) fn parse_with_wrapper<'a>(
         Some(exp) => exp.finalize()?,
         None => first_body,
     };
+    let compressed_len = cursor
+        .checked_sub(wrapper.body_offset)
+        .ok_or_else(|| CodecError::Malformed("eModel body length underflows".into()))?;
     Ok(EModel {
         body,
-        compressed_len: cursor - wrapper.body_offset,
+        compressed_len,
         tail,
     })
 }

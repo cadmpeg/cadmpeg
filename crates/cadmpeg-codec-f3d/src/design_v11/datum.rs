@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coordinate frames and the source construction data that defines them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
@@ -335,9 +337,15 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     let frame_normal = Vector3::from(frame.normal);
     match input_selection {
         DesignWorkPlaneInput::Entity(selection) => {
-            if !source.read.sole_type(&stream, record).is_some_and(
-                cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent,
-            ) {
+            if source
+                .read
+                .sole_type(&stream, record)
+                .is_none_or(|design_type| {
+                    !cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent(
+                        design_type,
+                    )
+                })
+            {
                 return None;
             }
             let (parent_origin, parent_normal, pick) =
@@ -374,20 +382,21 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
                         pick,
                     )
                 };
+            let offset = parent_normal.scale(distance);
             let delta = Vector3::new(
-                origin.x - parent_origin.x,
-                origin.y - parent_origin.y,
-                origin.z - parent_origin.z,
-            ) - parent_normal.scale(distance);
+                origin.x - parent_origin.x - offset.x,
+                origin.y - parent_origin.y - offset.y,
+                origin.z - parent_origin.z - offset.z,
+            );
             (frame_normal.dot(parent_normal) > 0.0
                 && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
                 && delta.norm() <= linear)
                 .then_some(pick)
         }
         DesignWorkPlaneInput::SketchProfile(profile) => {
-            if !source.read.sole_type(&stream, record).is_some_and(|design_type| {
-                design_type.version == 0
-                    && design_type.is_type(
+            if source.read.sole_type(&stream, record).is_none_or(|design_type| {
+                design_type.version != 0
+                    || !design_type.is_type(
                         crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
                     )
             }) {
@@ -404,11 +413,12 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
             }
             let parent_origin = sketch_frame.origin.get();
             let parent_normal = Vector3::from(sketch_frame.z_axis);
+            let offset = parent_normal.scale(distance);
             let delta = Vector3::new(
-                origin.x - parent_origin.x,
-                origin.y - parent_origin.y,
-                origin.z - parent_origin.z,
-            ) - parent_normal.scale(distance);
+                origin.x - parent_origin.x - offset.x,
+                origin.y - parent_origin.y - offset.y,
+                origin.z - parent_origin.z - offset.z,
+            );
             (frame_normal.dot(parent_normal) > 0.0
                 && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
                 && delta.dot(parent_normal).abs() <= linear)
@@ -933,7 +943,7 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let holds_axis = normal.dot(turn).abs() <= angular.portable_sin()
         && Vector3::new(origin.x, origin.y, origin.z).dot(normal).abs() <= linear;
-    let expected = angle.abs().rem_euclid(PI);
+    let expected = f64::rem_euclid(angle.abs(), PI);
     let between = normal
         .cross(canonical)
         .norm()
@@ -987,7 +997,12 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
                 }
                 None => source.records([record], "an input of the plane"),
             };
-            let linear = match (entity, entities[1 - position]) {
+            let other = if position == 0 {
+                entities[1]
+            } else {
+                entities[0]
+            };
+            let linear = match (entity, other) {
                 (Some(entity), _) => matches!(entity, OriginEntity::Axis(_)),
                 (None, Some(other)) => matches!(other, OriginEntity::Plane(_)),
                 (None, None) => position == 0,

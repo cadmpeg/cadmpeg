@@ -242,8 +242,15 @@ impl<'a, 'b> Heights<'a, 'b> {
                 Side::of(first.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
             let second_pos =
                 Side::of(second.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
+            let difference = LinearForm {
+                constant: first.constant - second.constant,
+                slope: [
+                    first.slope[0] - second.slope[0],
+                    first.slope[1] - second.slope[1],
+                ],
+            };
             let first_gt_second = Side::of(
-                (first - second).range_over(curves.iter().copied())?,
+                difference.range_over(curves.iter().copied())?,
                 EPS_TRAVEL_MM,
             )
             .positive()?;

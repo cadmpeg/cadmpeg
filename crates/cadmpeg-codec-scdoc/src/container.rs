@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SpaceClaim` / Discovery OPC ZIP detection, opening, member classification,
 //! and bounded entry reading.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

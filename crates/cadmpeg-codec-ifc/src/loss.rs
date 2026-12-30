@@ -15,6 +15,14 @@ pub(crate) enum IfcLossCode {
     GeometryPending,
     PropertiesPending,
     SpatialPending,
+    UnitsUnrecognized,
+    PlacementCycle,
+    HierarchyCycle,
+    GeometryUnsupported,
+    GeometryInvalid,
+    PropertyUnsupported,
+    MaterialUnsupported,
+    StyleUnsupported,
 }
 }
 
@@ -40,6 +48,20 @@ impl IfcLossCode {
                 "spatial.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::UnitsUnrecognized => ("units.unrecognized", LossTaxonomy::DecodeDiagnostic),
+            Self::PlacementCycle => ("placement.cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::HierarchyCycle => ("hierarchy.cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::GeometryUnsupported => {
+                ("geometry.unsupported", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::GeometryInvalid => ("geometry.invalid", LossTaxonomy::GeometryNotTransferred),
+            Self::PropertyUnsupported => {
+                ("property.unsupported", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::MaterialUnsupported => {
+                ("material.unsupported", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::StyleUnsupported => ("style.unsupported", LossTaxonomy::MetadataNotTransferred),
         }
     }
 
@@ -71,6 +93,14 @@ mod tests {
             (IfcLossCode::GeometryPending, "geometry.decode-pending"),
             (IfcLossCode::PropertiesPending, "properties.decode-pending"),
             (IfcLossCode::SpatialPending, "spatial.decode-pending"),
+            (IfcLossCode::UnitsUnrecognized, "units.unrecognized"),
+            (IfcLossCode::PlacementCycle, "placement.cycle"),
+            (IfcLossCode::HierarchyCycle, "hierarchy.cycle"),
+            (IfcLossCode::GeometryUnsupported, "geometry.unsupported"),
+            (IfcLossCode::GeometryInvalid, "geometry.invalid"),
+            (IfcLossCode::PropertyUnsupported, "property.unsupported"),
+            (IfcLossCode::MaterialUnsupported, "material.unsupported"),
+            (IfcLossCode::StyleUnsupported, "style.unsupported"),
         ];
         assert_eq!(IfcLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

@@ -455,7 +455,8 @@ fn duplicate_layer_parent_uuid_is_reported_as_ambiguous() {
     metadata.layers.push(duplicate);
 
     let mut warnings = Diagnostics::new();
-    super::report_layer_parent_references(&metadata.layers, &mut warnings);
+    super::report_layer_parent_references(&metadata.layers, &mut warnings)
+        .expect("valid layer parent references");
 
     assert!(
         warnings.iter().any(|warning| {

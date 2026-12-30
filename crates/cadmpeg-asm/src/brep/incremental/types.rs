@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Opaque public types for the pure `cadmpeg-asm` incremental B-rep engine.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -105,20 +107,44 @@ impl AdditiveTraceTotals {
         self.non_additive_count == 0
     }
 
+    #[inline]
+    fn checked_inc(slot: &mut usize) -> bool {
+        if let Some(next) = slot.checked_add(1) {
+            *slot = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn mark_non_additive(&mut self) {
+        if let Some(next) = self.non_additive_count.checked_add(1) {
+            self.non_additive_count = next;
+        }
+    }
+
     /// Add `[decompressed, retained, entities]` amounts and one recursion-depth peak.
     pub fn add_charges(&mut self, amounts: [u64; 3], peak: u64) {
+        let mut overflow = false;
         for (total, amount) in self.amounts.iter_mut().zip(amounts) {
-            *total += u128::from(amount);
-        }
-        if let Ok(idx) = usize::try_from(peak) {
-            if idx < self.peak_counts.len() {
-                self.peak_counts[idx] += 1;
-                self.count += 1;
-                return;
+            if let Some(next) = total.checked_add(u128::from(amount)) {
+                *total = next;
+            } else {
+                overflow = true;
             }
         }
-        *self.overflow_peaks.entry(peak).or_default() += 1;
-        self.count += 1;
+        let peak_ok = if let Ok(idx) = usize::try_from(peak) {
+            if let Some(slot) = self.peak_counts.get_mut(idx) {
+                Self::checked_inc(slot)
+            } else {
+                Self::checked_inc(self.overflow_peaks.entry(peak).or_default())
+            }
+        } else {
+            Self::checked_inc(self.overflow_peaks.entry(peak).or_default())
+        };
+        if overflow || !peak_ok || !Self::checked_inc(&mut self.count) {
+            self.mark_non_additive();
+        }
     }
 
     /// Subtract a previously added `[decompressed, retained, entities]` and depth peak.
@@ -147,8 +173,8 @@ impl AdditiveTraceTotals {
         {
             if *entry.get() <= 1 {
                 entry.remove();
-            } else {
-                *entry.get_mut() -= 1;
+            } else if let Some(next) = entry.get().checked_sub(1) {
+                *entry.get_mut() = next;
             }
         }
         if let Some(next) = self.count.checked_sub(1) {
@@ -183,7 +209,7 @@ impl AdditiveTraceTotals {
             self.add_charges(amounts, peak);
             true
         } else {
-            self.non_additive_count += 1;
+            self.mark_non_additive();
             false
         }
     }
@@ -203,17 +229,45 @@ impl AdditiveTraceTotals {
 
     /// Merge another accumulator's totals into `self`.
     pub fn merge(&mut self, other: &Self) {
+        let mut overflow = false;
         for (dst, src) in self.amounts.iter_mut().zip(other.amounts) {
-            *dst += src;
+            if let Some(next) = dst.checked_add(src) {
+                *dst = next;
+            } else {
+                overflow = true;
+            }
         }
         for (dst, &src) in self.peak_counts.iter_mut().zip(&other.peak_counts) {
-            *dst += src;
+            if let Some(next) = dst.checked_add(src) {
+                *dst = next;
+            } else {
+                overflow = true;
+            }
         }
         for (&peak, &cnt) in &other.overflow_peaks {
-            *self.overflow_peaks.entry(peak).or_default() += cnt;
+            let slot: &mut usize = self.overflow_peaks.entry(peak).or_default();
+            if let Some(next) = slot.checked_add(cnt) {
+                *slot = next;
+            } else {
+                overflow = true;
+            }
         }
-        self.count += other.count;
-        self.non_additive_count += other.non_additive_count;
+        if let Some(next) = self.count.checked_add(other.count) {
+            self.count = next;
+        } else {
+            overflow = true;
+        }
+        if let Some(next) = self
+            .non_additive_count
+            .checked_add(other.non_additive_count)
+        {
+            self.non_additive_count = next;
+        } else {
+            overflow = true;
+        }
+        if overflow {
+            self.mark_non_additive();
+        }
     }
 
     /// Summed `[decompressed, retained, entities]` charges and maximum recursion-depth peak,
@@ -512,10 +566,10 @@ const SLOT_CHANGE_CHUNK: usize = 4_096;
 /// in `pairs` order: `Remove` without a revision, `Upsert` where `lease`
 /// holds the revision for `slot` and materializes it under `authority`, and
 /// `Unresolved` otherwise. Each chunk of pairs reads its records into one
-/// token slab under one ledger reservation. Under `GlobalCoordinator`,
-/// large inputs run chunks on up to `workers` threads; under
-/// `SpeculativeWorker`, chunks run in order so concurrent chunks do not
-/// contend on `ledger` and turn valid records into `Unresolved`.
+/// token slab under one ledger reservation. Large inputs run chunks on up to
+/// `workers` threads; under `SpeculativeWorker`, any chunk that hits a ledger
+/// denial is replayed serially once worker reservations drop so output matches
+/// single-threaded execution deterministically.
 #[must_use]
 pub fn materialize_slot_changes(
     lease: &ArchiveLease<'_>,
@@ -524,23 +578,31 @@ pub fn materialize_slot_changes(
     authority: ExecutionAuthority,
     workers: usize,
 ) -> Vec<AsmSlotChange> {
+    let archive = lease.archive();
     let chunk_changes = |chunk: &[(i64, Option<i64>)]| {
         let keys: Vec<Option<ArchiveRecordKey>> = chunk
             .iter()
-            .map(|&(slot, revision)| lease.archive().key_at_slot(revision?, slot))
+            .map(|&(slot, revision)| archive.key_at_slot(revision?, slot))
             .collect();
         let found: Vec<ArchiveRecordKey> = keys.iter().flatten().copied().collect();
         let mut records = lease
             .materialize_untracked(&found, ledger, authority)
             .into_iter();
-        chunk
+        let mut denied = false;
+        let out: Vec<AsmSlotChange> = chunk
             .iter()
             .zip(keys)
             .map(|(&(slot, revision), key)| {
                 if revision.is_none() {
                     return AsmSlotChange::Remove { slot };
                 }
-                match key.and_then(|_| records.next().flatten()) {
+                match key.and_then(|_| match records.next().flatten() {
+                    Some(res) => Some(res),
+                    None => {
+                        denied = true;
+                        None
+                    }
+                }) {
                     Some((archive_id, record)) => AsmSlotChange::Upsert {
                         slot,
                         record: SlotRecord::from_slab_record(Arc::new(record), archive_id),
@@ -548,16 +610,21 @@ pub fn materialize_slot_changes(
                     None => AsmSlotChange::Unresolved { slot },
                 }
             })
-            .collect::<Vec<_>>()
+            .collect();
+        (out, denied)
     };
     let chunks: Vec<&[(i64, Option<i64>)]> = pairs.chunks(SLOT_CHANGE_CHUNK).collect();
-    Schedule::at_once(workers)
-        .when(
-            pairs.len() >= PARALLEL_SLOT_CHANGES
-                && authority == ExecutionAuthority::GlobalCoordinator,
-        )
-        .map(chunks.len(), |at| chunk_changes(chunks[at]))
-        .into_iter()
-        .flatten()
-        .collect()
+    let run_parallel = pairs.len() >= PARALLEL_SLOT_CHANGES && workers > 1;
+    let results = Schedule::at_once(workers)
+        .when(run_parallel)
+        .map(chunks.len(), |at| chunk_changes(chunks[at]));
+    let replay_denied = run_parallel && authority == ExecutionAuthority::SpeculativeWorker;
+    let mut out = Vec::with_capacity(pairs.len());
+    for (at, (mut chunk_out, denied)) in results.into_iter().enumerate() {
+        if replay_denied && denied {
+            chunk_out = chunk_changes(chunks[at]).0;
+        }
+        out.extend(chunk_out);
+    }
+    out
 }

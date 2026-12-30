@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! DIN 66301 `VDA-FS` inspection, dialect classification, and CADIR v11 decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -1091,7 +1093,10 @@ fn resolve_tlist(
     }
     let mut acc = Transform::identity();
     for item in list {
-        let next = resolve_tlist(item, tlists, tmats, visiting, depth + 1)?;
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| "transform nesting overflow".to_owned())?;
+        let next = resolve_tlist(item, tlists, tmats, visiting, next_depth)?;
         acc = acc
             .compose(next)
             .map_err(|err| format!("transform composition failed: {err}"))?;
@@ -1125,7 +1130,9 @@ fn collect_member_items(
         }
         if let Some(sub_members) = reg.groups_by_name.get(name) {
             if visited_groups.insert(name.clone()) {
-                collect_member_items(sub_members, reg, items, visited_groups, depth + 1);
+                if let Some(next_depth) = depth.checked_add(1) {
+                    collect_member_items(sub_members, reg, items, visited_groups, next_depth);
+                }
             }
         }
     }

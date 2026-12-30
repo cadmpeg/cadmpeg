@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Work planes that a feature-mode Mirror repeats.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{MirrorIndex, MirrorPlane, Property};
 use crate::feature::{
@@ -54,9 +55,16 @@ pub(super) fn source<'a>(
     let source_plane = work_plane::plane(source)?;
     let result_plane = work_plane::plane(record(result)?)?;
     let normal = *mirror_plane.normal.as_raw();
-    let reflect = |vector: Vector3| vector - normal.scale(2.0 * vector.dot(normal));
+    let reflect = |vector: Vector3| {
+        let scaled = normal.scale(2.0 * vector.dot(normal));
+        Vector3::new(
+            vector.x - scaled.x,
+            vector.y - scaled.y,
+            vector.z - scaled.z,
+        )
+    };
     let base = mirror_plane.origin.get();
-    let origin: Point3 = base + reflect(source_plane.origin.get().vector_from(base));
+    let origin: Point3 = base.translated(reflect(source_plane.origin.get().vector_from(base)), 1.0);
     let direction = reflect(*source_plane.normal.as_raw());
     let offset = result_plane.origin.get().vector_from(origin).dot(direction);
     (direction.cross(*result_plane.normal.as_raw()).norm() <= EPS_PLANE_DIRECTION

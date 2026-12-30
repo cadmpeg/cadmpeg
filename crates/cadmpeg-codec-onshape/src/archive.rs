@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded ZIP admission and member views.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath, ZipCompression};
@@ -159,7 +162,11 @@ impl<'a> Bundle<'a> {
                 )?;
                 continue;
             }
-            remaining -= entry.uncompressed_size;
+            remaining = remaining
+                .checked_sub(entry.uncompressed_size)
+                .ok_or_else(|| {
+                    CodecError::malformed("expanded archive member exceeds remaining budget")
+                })?;
             let data = if name == "manifest.json" {
                 manifest_view
             } else {

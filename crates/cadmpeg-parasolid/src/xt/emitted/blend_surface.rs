@@ -744,7 +744,10 @@ impl Solver<'_, '_> {
             }
         }
         let breaks = kept;
-        let pieces = SEED_PATCHES.div_ceil(breaks.len() - 1).max(1);
+        let Some(spans) = breaks.len().checked_sub(1).filter(|&count| count > 0) else {
+            return Vec::new();
+        };
+        let pieces = SEED_PATCHES.div_ceil(spans).max(1);
         let mut ranges = Vec::new();
         for pair in breaks.windows(2) {
             if let [low, high] = *pair {

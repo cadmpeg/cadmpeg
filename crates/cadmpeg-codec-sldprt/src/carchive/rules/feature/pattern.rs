@@ -2,6 +2,8 @@
 //! the seed and body lists, the instance blocks and the circular pattern's
 //! axis tail.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::axis::axistail;
 use super::dimension::{each_display, DISPLAY};
 use super::{
@@ -24,12 +26,15 @@ const PATTERN_END_GAP: usize = 32;
 /// The zero bytes after a pattern's last `suObList` at `q` (with an empty
 /// count) before an object.
 fn pattern_list_at(r: &Reader<'_>, q: usize) -> Option<usize> {
-    if !isclass(r, q, &["suObList"]).unwrap_or(false) || !r.zeros(q + 2, 2) {
+    let tag_end = q.checked_add(2)?;
+    if !isclass(r, q, &["suObList"]).unwrap_or(false) || !r.zeros(tag_end, 2) {
         return None;
     }
-    [10_usize, 11, 13]
-        .into_iter()
-        .find(|&z| r.zeros(q + 4, z) && objat(r, q + 4 + z))
+    let body = q.checked_add(4)?;
+    [10_usize, 11, 13].into_iter().find(|&z| {
+        body.checked_add(z)
+            .is_some_and(|at| r.zeros(body, z) && objat(r, at))
+    })
 }
 
 /// The zero bytes between a pattern's last `suObList` and its display objects
@@ -43,11 +48,24 @@ const PATTERN_FLAG_REACH: usize = 8;
 /// Whether an empty `suObList` at `q` is followed by eleven zero bytes, the
 /// flag byte `1`, an optional u16 `0` and an object.
 fn flagged_pattern_list_at(r: &Reader<'_>, q: usize) -> bool {
-    let at = q + 4 + PATTERN_FLAG_ZEROS;
+    const FLAG_LIST_ZEROS: usize = 2 + PATTERN_FLAG_ZEROS;
+    const FLAG_LIST_HEAD: usize = 4 + PATTERN_FLAG_ZEROS;
+    let Some(tag_end) = q.checked_add(2) else {
+        return false;
+    };
+    let Some(at) = q.checked_add(FLAG_LIST_HEAD) else {
+        return false;
+    };
+    let Some(after_1) = at.checked_add(1) else {
+        return false;
+    };
+    let Some(after_3) = at.checked_add(3) else {
+        return false;
+    };
     isclass(r, q, &["suObList"]).unwrap_or(false)
-        && r.zeros(q + 2, 2 + PATTERN_FLAG_ZEROS)
+        && r.zeros(tag_end, FLAG_LIST_ZEROS)
         && r.byte(at).is_ok_and(|flag| flag == 1)
-        && (objat(r, at + 1) || (r.zeros(at + 1, 2) && objat(r, at + 3)))
+        && (objat(r, after_1) || (r.zeros(after_1, 2) && objat(r, after_3)))
 }
 
 const PATTERN_FIELDS_REACH: usize = 512;
@@ -114,7 +132,11 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
         _ => (192, 197),
     };
     for length in [earlier, later] {
-        if isclass(reader, reader.p + length, &["suObList"]).unwrap_or(false) {
+        if reader
+            .p
+            .checked_add(length)
+            .is_some_and(|at| isclass(reader, at, &["suObList"]).unwrap_or(false))
+        {
             return PatternBlock {
                 length,
                 flagged: length == later,
@@ -178,8 +200,9 @@ pub(super) fn pattern_body_block(
         let (first, _) = selector_with_zero_words(reader, "pattern body identifiers")?;
         let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
             reader.eq(reader.p, flags)
-                && isclass(reader, reader.p + flags.len(), &["moMatrixIndexHelper_c"])
-                    .unwrap_or(false)
+                && reader.p.checked_add(flags.len()).is_some_and(|at| {
+                    isclass(reader, at, &["moMatrixIndexHelper_c"]).unwrap_or(false)
+                })
         }) else {
             return Err(bad("pattern body matrix helper"));
         };
@@ -188,7 +211,11 @@ pub(super) fn pattern_body_block(
         let (second, _) = selector_with_zero_words(reader, "pattern body identifiers")?;
         let helper_byte = reader.u8()?;
         let mut block = pattern_block(reader, "moCirPattern_c");
-        if !isclass(reader, reader.p + block.length, &["suObList"])? {
+        let list_at = reader
+            .p
+            .checked_add(block.length)
+            .ok_or_else(|| bad("pattern body block boundary"))?;
+        if !isclass(reader, list_at, &["suObList"])? {
             return Err(bad("pattern body block boundary"));
         }
         block.helper_byte = Some(helper_byte);
@@ -218,11 +245,15 @@ pub(super) fn pattern_body_end(
         }
         let mut view = View::over_retained(reader.b);
         view.seek(reader.p).ok_or(Stop::End(reader.p))?;
+        let row_extra = expected_ids
+            .len()
+            .checked_mul(4)
+            .ok_or_else(|| bad("circular body end row width"))?;
+        let row_len = PATTERN_BODY_ROW_LEN
+            .checked_add(row_extra)
+            .ok_or_else(|| bad("circular body end row width"))?;
         let count = view
-            .counted(
-                u64::from(count),
-                PATTERN_BODY_ROW_LEN + 4 * expected_ids.len(),
-            )
+            .counted(u64::from(count), row_len)
             .ok_or_else(|| bad("circular body end row extent"))?
             .get();
         let mut rows = Vec::new();
@@ -316,20 +347,36 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
         && reader
             .pu16(reader.p)
             .is_ok_and(|n| n > 0 && u32::from(n) <= BODY_SELECTOR_IDS)
-        && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
+        && match reader.p.checked_add(2) {
+            Some(at) => isclass(reader, at, &["moCompSolidBody_c"])?,
+            None => false,
+        }
     {
         let n = reader.u16()?;
         for _ in 0..n {
             reader.ptr(Some(&["moCompSolidBody_c"]))?;
         }
         body_selector(reader)?;
-        if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, PMARK)? {
+        if reader.eq(reader.p, &[1, 0, 0, 0])
+            && match reader.p.checked_add(4) {
+                Some(at) => isclass(reader, at, PMARK)?,
+                None => false,
+            }
+        {
             reader.skip(4);
         }
     }
-    let axis_list = reader.eq(reader.p, &[0, 0]) && isclass(reader, reader.p + 2, &["suObList"])?;
+    let axis_list = reader.eq(reader.p, &[0, 0])
+        && match reader.p.checked_add(2) {
+            Some(at) => isclass(reader, at, &["suObList"])?,
+            None => false,
+        };
     if !isclass(reader, reader.p, PMARK)? && !axis_list {
-        let Some(at) = (reader.p..reader.p + REVOLVE_HEAD_REACH)
+        let reach = reader
+            .p
+            .checked_add(REVOLVE_HEAD_REACH)
+            .ok_or_else(|| bad(format!("pattern head at +{}", reader.p)))?;
+        let Some(at) = (reader.p..reach)
             .find(|&at| isclass(reader, at, &["suObList", "moPMarkRecord_c"]).unwrap_or(false))
         else {
             return Err(bad(format!("pattern head at +{}", reader.p)));
@@ -370,20 +417,23 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = &*class;
     let (count, seeds) = seed_head(reader, class)?;
     reader.ptr(Some(&["suObList"]))?;
-    let skipped_items =
-        if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
-            reader.skip(4);
-            let items = reader.ptr(Some(&["suObArray"]))?;
-            reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
-            Some(items)
-        } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
-            || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
-        {
-            reader.skip(11);
-            None
-        } else {
-            return Err(bad(format!("pattern head at +{}", reader.p)));
-        };
+    let skipped_items = if reader.eq(reader.p, &[1, 0, 0, 0])
+        && match reader.p.checked_add(4) {
+            Some(at) => isclass(reader, at, &["suObArray"])?,
+            None => false,
+        } {
+        reader.skip(4);
+        let items = reader.ptr(Some(&["suObArray"]))?;
+        reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
+        Some(items)
+    } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+        || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
+    {
+        reader.skip(11);
+        None
+    } else {
+        return Err(bad(format!("pattern head at +{}", reader.p)));
+    };
     reader.st.sk.set_body_list(true);
     let bodies_at = reader.p;
     let bodies = reader.ptr(Some(&["suObList"]));
@@ -404,16 +454,26 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         }
         body_ids = block.body_ids;
         reader.skip(block.length);
-    } else if let Some(lead) = (0..=PATTERN_HELPER_LEAD)
-        .find(|&k| isclass(reader, reader.p + k, &["moMatrixIndexHelper_c"]).unwrap_or(false))
-    {
+    } else if let Some(lead) = (0..=PATTERN_HELPER_LEAD).find(|&k| {
+        reader
+            .p
+            .checked_add(k)
+            .is_some_and(|at| isclass(reader, at, &["moMatrixIndexHelper_c"]).unwrap_or(false))
+    }) {
         reader.skip(lead);
         reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
-        let tail = (reader.p..reader.p + PATTERN_TAIL_REACH).find(|&q| {
+        let tail_limit = reader
+            .p
+            .checked_add(PATTERN_TAIL_REACH)
+            .ok_or_else(|| bad(format!("pattern helper tail at +{}", reader.p)))?;
+        let tail = (reader.p..tail_limit).find(|&q| {
             (isclass(reader, q, &["suObList"]).unwrap_or(false)
-                && PATTERN_HELPER_LIST_ZEROS
-                    .iter()
-                    .any(|&z| reader.zeros(q + 2, z) && objat(reader, q + 2 + z)))
+                && q.checked_add(2).is_some_and(|at| {
+                    PATTERN_HELPER_LIST_ZEROS.iter().any(|&z| {
+                        at.checked_add(z)
+                            .is_some_and(|end| reader.zeros(at, z) && objat(reader, end))
+                    })
+                }))
                 || flagged_pattern_list_at(reader, q)
         });
         let Some(tail) = tail else {
@@ -444,12 +504,18 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             skipped_items.as_ref(),
         );
     } else {
-        let block = if class == "moCirPattern_c" { 228 } else { 192 };
-        let short = (reader.p..reader.p + block)
-            .find(|&q| pattern_list_at(reader, q).is_some_and(|z| z == 10));
-        let flagged = (reader.p..reader.p + block + PATTERN_FLAG_REACH)
-            .find(|&q| flagged_pattern_list_at(reader, q));
-        reader.p = short.or(flagged).unwrap_or(reader.p + block);
+        let block: usize = if class == "moCirPattern_c" { 228 } else { 192 };
+        let short_limit = reader
+            .p
+            .checked_add(block)
+            .ok_or_else(|| bad(format!("pattern block at +{}", reader.p)))?;
+        let flagged_limit = short_limit
+            .checked_add(PATTERN_FLAG_REACH)
+            .ok_or_else(|| bad(format!("pattern block at +{}", reader.p)))?;
+        let short =
+            (reader.p..short_limit).find(|&q| pattern_list_at(reader, q).is_some_and(|z| z == 10));
+        let flagged = (reader.p..flagged_limit).find(|&q| flagged_pattern_list_at(reader, q));
+        reader.p = short.or(flagged).unwrap_or(short_limit);
     }
     reader.ptr(Some(&["suObList"]))?;
     pattern_list_end(reader, class)?;
@@ -478,18 +544,27 @@ fn note_body_seeds(reader: &mut Reader<'_>, seeds: &Ptr, count: Option<usize>, a
 /// the flag byte `1` after them, or the four zero bytes that a display object
 /// follows.
 fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
+    const FLAG_SKIP: usize = PATTERN_FLAG_ZEROS + 1;
     if reader.zeros(reader.p, PATTERN_FLAG_ZEROS)
-        && reader.byte(reader.p + PATTERN_FLAG_ZEROS)? == 1
+        && reader
+            .p
+            .checked_add(PATTERN_FLAG_ZEROS)
+            .is_some_and(|at| reader.byte(at).is_ok_and(|b| b == 1))
     {
-        reader.skip(PATTERN_FLAG_ZEROS + 1);
+        reader.skip(FLAG_SKIP);
         if !objat(reader, reader.p) && reader.zeros(reader.p, 2) {
             reader.skip(2);
         }
     } else {
-        let run = if reader.zeros(reader.p, 10) && objat(reader, reader.p + 10) {
+        let run = if reader.zeros(reader.p, 10)
+            && reader.p.checked_add(10).is_some_and(|at| objat(reader, at))
+        {
             10
         } else if reader.zeros(reader.p, PATTERN_SHORT_RUN)
-            && objat(reader, reader.p + PATTERN_SHORT_RUN)
+            && reader
+                .p
+                .checked_add(PATTERN_SHORT_RUN)
+                .is_some_and(|at| objat(reader, at))
         {
             PATTERN_SHORT_RUN
         } else if class == "moMirrorPattern_c" {
@@ -560,7 +635,8 @@ fn pattern_fields(
         reader.note_pattern_direction(0, entity);
         item1(reader, &d1)?;
         axistail(reader)?;
-        if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
+        if reader.zeros(reader.p, 4) && reader.p.checked_add(4).is_some_and(|at| objat(reader, at))
+        {
             reader.skip(4);
         }
         let second = reader.p;
@@ -573,38 +649,69 @@ fn pattern_fields(
             axistail(reader)?;
         }
         let lead = (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {
+            let Some(at) = reader.p.checked_add(z) else {
+                return false;
+            };
+            let Some(zeros_at) = at.checked_add(8) else {
+                return false;
+            };
             reader.zeros(reader.p, z)
-                && reader.eq(reader.p + z, &[1, 0, 0, 0, 1, 0, 0, 0])
-                && reader.zeros(reader.p + z + 8, 12)
+                && reader.eq(at, &[1, 0, 0, 0, 1, 0, 0, 0])
+                && reader.zeros(zeros_at, 12)
         });
         let short = (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {
+            let Some(at) = reader.p.checked_add(z) else {
+                return false;
+            };
+            let Some(zeros_at) = at.checked_add(4) else {
+                return false;
+            };
+            let Some(obj_at) = at.checked_add(LPATTERN_SHORT_FLAGS) else {
+                return false;
+            };
             reader.zeros(reader.p, z)
-                && reader.eq(reader.p + z, &[1, 0, 0, 0])
-                && reader.zeros(reader.p + z + 4, 12)
-                && objat(reader, reader.p + z + LPATTERN_SHORT_FLAGS)
+                && reader.eq(at, &[1, 0, 0, 0])
+                && reader.zeros(zeros_at, 12)
+                && objat(reader, obj_at)
         });
         let zero_words = (later && lead.is_none() && short.is_none())
             .then(|| {
-                (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH)
-                    .find(|&z| reader.zeros(reader.p, z + 20) && objat(reader, reader.p + z + 20))
+                (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {
+                    let Some(len) = z.checked_add(20) else {
+                        return false;
+                    };
+                    let Some(obj_at) = reader.p.checked_add(len) else {
+                        return false;
+                    };
+                    reader.zeros(reader.p, len) && objat(reader, obj_at)
+                })
             })
             .flatten();
         if let Some(z) = zero_words {
             // The later form writes the two u32 words as zero.
-            reader.skip(z + 20);
+            let skip = z.checked_add(20).ok_or_else(|| bad("lpattern skip"))?;
+            reader.skip(skip);
         } else if let (None, Some(z)) = (lead, short) {
-            reader.skip(z + LPATTERN_SHORT_FLAGS);
+            let skip = z
+                .checked_add(LPATTERN_SHORT_FLAGS)
+                .ok_or_else(|| bad("lpattern skip"))?;
+            reader.skip(skip);
         } else {
             let Some(lead) = lead else {
                 return Err(bad(format!("lpattern 1 1 at +{}", reader.p)));
             };
-            reader.skip(lead + 20);
+            let skip = lead.checked_add(20).ok_or_else(|| bad("lpattern skip"))?;
+            reader.skip(skip);
         }
         display_objects(reader)?;
         let zeros_ = reader.zero_run(reader.p, usize::MAX);
-        if reader.p + zeros_ == reader.len()
+        if reader.p.checked_add(zeros_) == Some(reader.len())
             || zeros_ == 9
-            || (matches!(zeros_, 8 | 12 | 13) && objat(reader, reader.p + zeros_))
+            || (matches!(zeros_, 8 | 12 | 13)
+                && reader
+                    .p
+                    .checked_add(zeros_)
+                    .is_some_and(|at| objat(reader, at)))
         {
             reader.skip(zeros_);
             return Ok(count);
@@ -614,13 +721,16 @@ fn pattern_fields(
     if class == "moCirPattern_c" {
         // A favourite handle's zero bytes can take the u16 `0` before a
         // temporary axis.
-        let taken = reader.p >= 2
-            && reader.zeros(reader.p - 2, 2)
+        let taken = reader
+            .p
+            .checked_sub(2)
+            .is_some_and(|at| reader.zeros(at, 2))
             && isclass(reader, reader.p, &["moTempAxisRef_w"])?;
         if !taken && cirpattern_axis_lead(reader) != 0 {
             reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
         }
-        if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
+        if reader.zeros(reader.p, 4) && reader.p.checked_add(4).is_some_and(|at| objat(reader, at))
+        {
             reader.skip(4);
         }
         let axis_at = reader.p;
@@ -628,7 +738,8 @@ fn pattern_fields(
         let axis_entity = reader.entity_from(axis_at);
         item1(reader, &ax)?;
         let z = reader.zero_run(reader.p, PATTERN_END_GAP);
-        let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
+        let held_axis =
+            z < PATTERN_END_GAP && reader.p.checked_add(z).is_some_and(|at| objat(reader, at));
         if held_axis {
             if let Some(V::List(read)) = ax.value() {
                 if let [_, values @ V::List(_)] = read.as_slice() {
@@ -643,7 +754,12 @@ fn pattern_fields(
                 return Ok(count);
             }
             display_objects(reader)?;
-            while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
+            while reader.byte(reader.p)? <= 1
+                && match reader.p.checked_add(1) {
+                    Some(at) => isclass(reader, at, DISPLAY)?,
+                    None => false,
+                }
+            {
                 reader.skip(1);
                 display_objects(reader)?;
             }
@@ -659,7 +775,12 @@ fn pattern_fields(
                 reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             display_objects(reader)?;
-            while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
+            while reader.byte(reader.p)? <= 1
+                && match reader.p.checked_add(1) {
+                    Some(at) => isclass(reader, at, DISPLAY)?,
+                    None => false,
+                }
+            {
                 reader.skip(1);
                 display_objects(reader)?;
             }
@@ -670,29 +791,38 @@ fn pattern_fields(
                 return Ok(count);
             }
         }
-        if !cirpattern_end_at(reader, reader.p)?
-            && reader.p >= CIRPATTERN_END_OVERLAP
-            && cirpattern_end_at(reader, reader.p - CIRPATTERN_END_OVERLAP)?
-        {
-            // The last display object's tail read the end block's first bytes.
-            reader.p -= CIRPATTERN_END_OVERLAP;
+        if !cirpattern_end_at(reader, reader.p)? {
+            if let Some(overlap_at) = reader.p.checked_sub(CIRPATTERN_END_OVERLAP) {
+                if cirpattern_end_at(reader, overlap_at)? {
+                    // The last display object's tail read the end block's first bytes.
+                    reader.p = overlap_at;
+                }
+            }
         }
         let compact = !cirpattern_end_at(reader, reader.p)?
             && reader.zeros(reader.p, 2)
-            && reader.eq(reader.p + 2, &[1, 0, 0]);
+            && reader
+                .p
+                .checked_add(2)
+                .is_some_and(|at| reader.eq(at, &[1, 0, 0]));
         if !compact && !cirpattern_end_at(reader, reader.p)? && reader.zeros(reader.p, 2) {
             reader.skip(2);
         }
         if !compact && !cirpattern_end_at(reader, reader.p)? {
             let short = (CIRPATTERN_FLAGS_MIN..=CIRPATTERN_FLAGS_MAX).find(|&z| {
-                reader.slice(reader.p, z).iter().all(|&b| b <= 1)
-                    && objat(reader, reader.p + z + CIRPATTERN_VALUES)
+                let Some(end) = z
+                    .checked_add(CIRPATTERN_VALUES)
+                    .and_then(|off| reader.p.checked_add(off))
+                else {
+                    return false;
+                };
+                reader.slice(reader.p, z).iter().all(|&b| b <= 1) && objat(reader, end)
             });
             let Some(z) = short else {
                 return Err(bad(format!("cirpattern end at +{}", reader.p)));
             };
             reader.skip(z);
-            for _ in 0..CIRPATTERN_VALUES / 8 {
+            for _ in 0..CIRPATTERN_VALUE_COUNT {
                 reader.f64()?;
             }
             return Ok(count);
@@ -703,7 +833,10 @@ fn pattern_fields(
         if triples > PATTERN_INSTANCE_LIMIT {
             return Err(bad("cirpattern instance triple count"));
         }
-        u32s(reader, 3 * triples)?;
+        let triple_count = triples
+            .checked_mul(3)
+            .ok_or_else(|| bad("cirpattern instance triple count"))?;
+        u32s(reader, triple_count)?;
         let singles = reader.u32()?;
         if singles > PATTERN_INSTANCE_LIMIT {
             return Err(bad("cirpattern instance count"));
@@ -711,12 +844,16 @@ fn pattern_fields(
         u32s(reader, singles)?;
         if !objat(reader, reader.p)
             && reader.p < reader.len()
-            && (reader.zeros(reader.p, 8) || objat(reader, reader.p + CIRPATTERN_VALUES))
+            && (reader.zeros(reader.p, 8)
+                || reader
+                    .p
+                    .checked_add(CIRPATTERN_VALUES)
+                    .is_some_and(|at| objat(reader, at)))
         {
-            for _ in 0..CIRPATTERN_VALUES / 8 {
+            for _ in 0..CIRPATTERN_VALUE_COUNT {
                 reader.f64()?;
             }
-        } else if reader.p + 52 == reader.len() {
+        } else if reader.p.checked_add(52) == Some(reader.len()) {
             reader.skip(52);
         }
         return Ok(count);
@@ -737,8 +874,12 @@ fn pattern_fields(
         }
         if pl.obj_class() == Some("moCompFace_c") {
             // The face's handle block and plane values up to the next named object.
+            let reach = reader
+                .p
+                .checked_add(MIRROR_FACE_HANDLE_REACH)
+                .ok_or_else(|| bad(format!("mirror face plane at +{}", reader.p)))?;
             let Some(next) = reader
-                .find(&M12345[..8], reader.p, reader.p + MIRROR_FACE_HANDLE_REACH)
+                .find(&M12345[..8], reader.p, reach)
                 .map(|run| next_named_object(reader, run, MIRROR_FACE_VALUES_REACH))
                 .transpose()?
                 .flatten()
@@ -761,21 +902,26 @@ const MIRROR_FACE_VALUES_REACH: usize = 512;
 /// direction's reference follows the separator.
 pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
     use crate::layout::linear_pattern_reverse_flags as flags;
-    let lead = flags::LEN - flags::SEPARATOR_VALUE.len();
+    const LEAD: usize = flags::LEN - flags::SEPARATOR_VALUE.len();
     let at = reader.p;
-    if at >= lead
-        && at + lead <= reader.len()
-        && reader.zeros(at, flags::SEPARATOR_VALUE.len())
-        && reader.pu16(at + flags::SEPARATOR_VALUE.len())? == 0xffff
-    {
-        let word = reader.pu32(at - lead)?;
-        if crate::carchive::reader::pattern_reverse_flags(word.to_le_bytes()).is_some() {
-            reader.layout_assumptions.push(format!(
-                "linear pattern: assume the reverse-flags record starts {lead} bytes before the \
-                 position its display objects leave"
-            ));
-            reader.skip(flags::SEPARATOR_VALUE.len());
-            return Ok(word);
+    if let (Some(word_at), Some(end), Some(sep_end)) = (
+        at.checked_sub(LEAD),
+        at.checked_add(LEAD),
+        at.checked_add(flags::SEPARATOR_VALUE.len()),
+    ) {
+        if end <= reader.len()
+            && reader.zeros(at, flags::SEPARATOR_VALUE.len())
+            && reader.pu16(sep_end)? == 0xffff
+        {
+            let word = reader.pu32(word_at)?;
+            if crate::carchive::reader::pattern_reverse_flags(word.to_le_bytes()).is_some() {
+                reader.layout_assumptions.push(format!(
+                    "linear pattern: assume the reverse-flags record starts {LEAD} bytes before the \
+                     position its display objects leave"
+                ));
+                reader.skip(flags::SEPARATOR_VALUE.len());
+                return Ok(word);
+            }
         }
     }
     let word = reader.u32()?;
@@ -790,7 +936,16 @@ fn display_objects(r: &mut Reader<'_>) -> Res<()> {
 /// Whether a circular pattern's instance block opens at `at`: u32 `0` or `1`,
 /// a byte `0` or `1` and the bytes `01 00 00`.
 fn cirpattern_end_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    Ok(at + 8 <= r.len() && r.pu32(at)? <= 1 && r.byte(at + 4)? <= 1 && r.eq(at + 5, &[1, 0, 0]))
+    let Some(end) = at.checked_add(8) else {
+        return Ok(false);
+    };
+    let Some(flag_at) = at.checked_add(4) else {
+        return Ok(false);
+    };
+    let Some(bytes_at) = at.checked_add(5) else {
+        return Ok(false);
+    };
+    Ok(end <= r.len() && r.pu32(at)? <= 1 && r.byte(flag_at)? <= 1 && r.eq(bytes_at, &[1, 0, 0]))
 }
 
 const CIRPATTERN_END_OVERLAP: usize = 3;
@@ -799,6 +954,7 @@ const CIRPATTERN_FLAGS_MIN: usize = 8;
 const CIRPATTERN_FLAGS_MAX: usize = 16;
 
 const CIRPATTERN_VALUES: usize = 48;
+const CIRPATTERN_VALUE_COUNT: usize = CIRPATTERN_VALUES / 8;
 
 #[cfg(test)]
 mod tests {

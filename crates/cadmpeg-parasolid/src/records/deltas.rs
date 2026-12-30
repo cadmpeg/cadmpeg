@@ -4,6 +4,8 @@
 //! The reader frames the transmit header, the partition prefix, and each section
 //! of nodes, maps, and PMARK packets in stream order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::instance::{read_status_instance, StatusInstance};
 use super::{
     base, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan, UnestablishedBase,
@@ -592,7 +594,7 @@ impl<'s> DeltasRecords<'s> {
         };
         let mut established: Vec<Option<Rc<Definition>>> = Vec::new();
         for definition in definitions {
-            result.establish(&mut established, definition);
+            result.establish(&mut established, definition)?;
         }
         result.events.push(Event {
             range: start..view.position(),
@@ -612,7 +614,12 @@ impl<'s> DeltasRecords<'s> {
                         for definition in &section.definitions {
                             let idx = usize::from(definition.plan.kind);
                             if idx >= established.len() {
-                                established.resize(idx + 1, None);
+                                let new_len = idx.checked_add(1).ok_or_else(|| {
+                                    CodecError::Malformed(
+                                        "Parasolid Deltas schema table overflow".into(),
+                                    )
+                                })?;
+                                established.resize(new_len, None);
                             }
                             established[idx] = Some(Rc::clone(definition));
                         }
@@ -719,14 +726,22 @@ impl<'s> DeltasRecords<'s> {
         Ok(result)
     }
 
-    fn establish(&mut self, established: &mut Vec<Option<Rc<Definition>>>, definition: Definition) {
+    fn establish(
+        &mut self,
+        established: &mut Vec<Option<Rc<Definition>>>,
+        definition: Definition,
+    ) -> Result<(), CodecError> {
         let idx = usize::from(definition.plan.kind);
         if idx >= established.len() {
-            established.resize(idx + 1, None);
+            let new_len = idx.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("Parasolid Deltas schema table overflow".into())
+            })?;
+            established.resize(new_len, None);
         }
         let definition = Rc::new(definition);
         established[idx] = Some(Rc::clone(&definition));
         self.definitions.push(definition);
+        Ok(())
     }
 }
 

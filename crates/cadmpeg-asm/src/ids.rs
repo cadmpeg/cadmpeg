@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Identity of the format that owns entity IDs decoded from an ASM stream.
 
+use cadmpeg_core::parallelism::current_task;
 use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
 use std::cell::RefCell;
 
+/// A scope and the pool task that set it.
+struct TaskScope {
+    task: u64,
+    scope: IdentityComponent,
+}
+
 thread_local! {
-    static ACTIVE_BREP_SCOPE: RefCell<Option<IdentityComponent>> = const { RefCell::new(None) };
+    static ACTIVE_BREP_SCOPE: RefCell<Option<TaskScope>> = const { RefCell::new(None) };
 }
 
 /// Whether `namespace` forms a valid `brep/<namespace>/brep` identity scope.
@@ -17,8 +24,12 @@ pub fn is_valid_brep_namespace(namespace: &str) -> bool {
 
 /// Run `f` with ASM BREP identities minted directly under
 /// `<format>:brep/<namespace>/brep:<kind>#<key>`.
+///
+/// The namespace applies to the pool task that calls this function. Another
+/// task that runs on the thread while `f` waits for its helpers sees only a
+/// namespace that it sets itself.
 pub fn with_brep_namespace<R>(namespace: Option<&str>, f: impl FnOnce() -> R) -> R {
-    struct Guard(Option<IdentityComponent>);
+    struct Guard(Option<TaskScope>);
     impl Drop for Guard {
         fn drop(&mut self) {
             ACTIVE_BREP_SCOPE.with(|slot| {
@@ -31,13 +42,26 @@ pub fn with_brep_namespace<R>(namespace: Option<&str>, f: impl FnOnce() -> R) ->
     else {
         return f();
     };
-    let prev = ACTIVE_BREP_SCOPE.with(|slot| slot.replace(Some(scope)));
+    let prev = ACTIVE_BREP_SCOPE.with(|slot| {
+        slot.replace(Some(TaskScope {
+            task: current_task(),
+            scope,
+        }))
+    });
     let _guard = Guard(prev);
     f()
 }
 
-pub(crate) fn active_brep_scope() -> Option<IdentityComponent> {
-    ACTIVE_BREP_SCOPE.with(|slot| slot.borrow().clone())
+fn read_active_scope<R>(read: impl FnOnce(Option<&IdentityComponent>) -> R) -> R {
+    ACTIVE_BREP_SCOPE.with(|slot| {
+        let active = slot.borrow();
+        read(
+            active
+                .as_ref()
+                .filter(|active| active.task == current_task())
+                .map(|active| &active.scope),
+        )
+    })
 }
 
 /// A validated static format component of an ASM entity identity.
@@ -70,9 +94,8 @@ impl IdFormat {
     #[must_use]
     #[inline]
     pub(crate) fn brep_namespace(self, kind: &IdentityComponent) -> IdentityNamespace {
-        ACTIVE_BREP_SCOPE.with(|slot| {
-            let borrowed = slot.borrow();
-            if let Some(scope) = borrowed.as_ref() {
+        read_active_scope(|scope| {
+            if let Some(scope) = scope {
                 IdentityNamespace::from_components(self.format, scope, kind)
             } else {
                 let scope = cadmpeg_ir::identity_component!("brep");
@@ -110,7 +133,7 @@ impl IdFormat {
         kind: &IdentityComponent,
         record_index: usize,
     ) -> Result<Identity, cadmpeg_core::CodecError> {
-        let text = match active_brep_scope() {
+        let text = read_active_scope(|scope| match scope {
             Some(scope) => format!(
                 "{}:{}:{}#{record_index}",
                 self.format,
@@ -118,7 +141,7 @@ impl IdFormat {
                 kind.as_str()
             ),
             None => format!("{}:brep:{}#{record_index}", self.format, kind.as_str()),
-        };
+        });
         Identity::new(text).map_err(cadmpeg_core::CodecError::malformed)
     }
 }
@@ -267,6 +290,7 @@ pub(crate) use brep_key;
 #[cfg(test)]
 mod scope_tests {
     use super::{with_brep_namespace, BrepIdScope, IdFormat};
+    use cadmpeg_core::parallelism::run_as_own_task;
     use cadmpeg_ir::identity_component;
 
     const FORMAT: IdFormat = crate::asm_format!("f3d");
@@ -296,6 +320,32 @@ mod scope_tests {
     }
 
     #[test]
+    fn a_scope_applies_only_to_the_task_that_set_it() {
+        let entity = identity_component!("entity");
+        let mint = || {
+            [
+                FORMAT.brep_identity(&entity, 1_u64).as_str().to_owned(),
+                FORMAT
+                    .try_brep_identity(&entity, 1)
+                    .expect("identity")
+                    .as_str()
+                    .to_owned(),
+            ]
+        };
+        let of = |id: &str| [id.to_owned(), id.to_owned()];
+        with_brep_namespace(Some("blob-7"), || {
+            run_as_own_task(|| {
+                assert_eq!(mint(), of("f3d:brep:entity#1"));
+                with_brep_namespace(None, || assert_eq!(mint(), of("f3d:brep:entity#1")));
+                with_brep_namespace(Some("blob-8"), || {
+                    assert_eq!(mint(), of("f3d:brep/blob-8/brep:entity#1"));
+                });
+            });
+            assert_eq!(mint(), of("f3d:brep/blob-7/brep:entity#1"));
+        });
+    }
+
+    #[test]
     fn worker_threads_mint_what_the_thread_local_namespace_mints() {
         let namespace = "blob-7";
         let scope = BrepIdScope::try_new(FORMAT, Some(namespace)).expect("valid namespace");
@@ -320,7 +370,7 @@ mod scope_tests {
         let minted = std::thread::scope(|threads| {
             threads
                 .spawn(|| {
-                    assert!(super::active_brep_scope().is_none());
+                    super::read_active_scope(|scope| assert!(scope.is_none()));
                     kinds
                         .iter()
                         .flat_map(|kind| {

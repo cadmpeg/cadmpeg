@@ -1,31 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sweeps, lofts and ribs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::surface::{ImplicitSection, ImplicitSweep};
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, ProfileRef, SolidOutput, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, ProfileRef, SolidOutput, Targets,
+    Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
-use crate::carchive::reader::WalkedSweepCurve;
+use crate::axis_tail::AxisTail;
+use crate::carchive::reader::{MemberPart, WalkedSweepCurve};
 use crate::classification::FeatureClass;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
@@ -583,18 +591,162 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     )))
 }
 
+/// How far apart, in metres, the ends of two segments that meet can lie.
+const EPS_SEGMENT_END: f64 = 1.0e-6;
+
+/// Whether `lines` form one connected chain, in any order: at most two of them meet at a point.
+fn one_chain(lines: &[AxisTail]) -> bool {
+    let ends = lines.iter().map(|line| {
+        let [start, along] = [line.point, line.direction];
+        let end = [0, 1, 2].map(|axis| start[axis] + line.length * along[axis]);
+        [start, end]
+    });
+    let ends = ends.collect::<Vec<_>>();
+    let meet = |one: &[f64; 3], other: &[f64; 3]| {
+        let apart = one
+            .iter()
+            .zip(other)
+            .map(|(one, other)| (one - other).powi(2));
+        apart.sum::<f64>().sqrt() <= EPS_SEGMENT_END
+    };
+    let branched = ends.iter().flatten().any(|end| {
+        let here = ends.iter().flatten().filter(|other| meet(end, other));
+        here.count() > 2
+    });
+    let mut reached = vec![0];
+    let mut next = 0_usize;
+    while let Some(&from) = reached.get(next) {
+        let Some(after) = next.checked_add(1_usize) else {
+            break;
+        };
+        next = after;
+        for (place, line) in ends.iter().enumerate() {
+            let near = || {
+                line.iter()
+                    .any(|end| ends[from].iter().any(|own| meet(own, end)))
+            };
+            if !reached.contains(&place) && near() {
+                reached.push(place);
+            }
+        }
+    }
+    !branched && reached.len() >= ends.len()
+}
+
+/// A structural member: the section of the profile sketch along each segment, a line of a path
+/// sketch. CADIR has no form for the placement of the profile, the treatment of a corner and a
+/// trim, so these are native options.
 pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
-    let section = SweepSection::Profile(reader.unread_picks("the profile of a structural member"));
-    let path = reader.unread_picks("the path segments of a structural member");
-    reader
-        .unread("the profile placement, the trims and the merged segments of a structural member");
-    FeatureOperation::Sweep(Box::new(Sweep::new(
-        section,
-        path,
-        SweepControls::new(),
-        SpineLimits::new(),
-        reader.swept(false),
-    )))
+    let parts = reader.context.read.member_parts(reader.record);
+    let mut native_options = reader
+        .kept_dimensions()
+        .into_iter()
+        .collect::<NativeOptions>();
+    let mut keep = |name: &str, values: Option<Vec<NativeOption>>| {
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name);
+        let values = values.filter(|values| !values.is_empty());
+        native_options.extend(key.zip(values.map(NativeOption::List)));
+    };
+    let mut path = Vec::new();
+    let mut lines = Vec::new();
+    let (mut segments, mut placements, mut trims) = (Vec::new(), Vec::new(), Vec::new());
+    for (_, part) in parts {
+        match part {
+            MemberPart::Segment(segment) => {
+                lines.extend(segment.as_ref().map(|(line, _)| line.held));
+                path.push(
+                    segment
+                        .as_ref()
+                        .and_then(|(line, _)| reader.sketch_line(line)),
+                );
+                segments.push(segment.as_ref().map(|(_, words)| {
+                    let words = words.map(|word| Dimension::Literal(i64::from(word)));
+                    NativeOption::List(words.map(NativeOption::Integer).to_vec())
+                }));
+            }
+            MemberPart::Alignment(stated) => {
+                let lines = stated.iter().map(|line| reader.sketch_line(line));
+                let picks = named(lines).filter(|_| !stated.is_empty());
+                let picks = picks.map(|picks| reader.selection(picks));
+                placements.push(picks.map(NativeOption::OrderedSelection));
+            }
+            MemberPart::Trim(trim) => {
+                let trim = trim.as_ref().and_then(|([x, y, z], after, by)| {
+                    let point = FiniteVector3::new(Vector3::new(*x, *y, *z))?;
+                    let after = Dimension::Literal(FiniteReal::new(*after)?);
+                    let by = named(std::iter::once(reader.sketch_line(by.as_ref()?)))?;
+                    Some((point, after, by))
+                });
+                trims.push(trim.map(|(point, after, by)| {
+                    NativeOption::List(vec![
+                        NativeOption::Vector(point),
+                        NativeOption::Real(after),
+                        NativeOption::OrderedSelection(reader.selection(by)),
+                    ])
+                }));
+            }
+        }
+    }
+    for (name, unread, values) in [
+        (
+            "segment_words",
+            "the words of the segments of a structural member",
+            segments,
+        ),
+        (
+            "profile_placement",
+            "the profile placement of a structural member",
+            placements,
+        ),
+        ("trims", "the trims of a structural member", trims),
+    ] {
+        let values = values.into_iter().collect::<Option<Vec<_>>>();
+        if values.is_none() {
+            reader.unread(unread);
+        }
+        keep(name, values);
+    }
+    let segments = !path.is_empty();
+    let path = named(path.into_iter()).filter(|_| segments);
+    let path = match path {
+        Some(picks) => reader.selection(picks),
+        None => reader.unread_picks("the path segments of a structural member"),
+    };
+    let children = reader.context.read.children(reader.record);
+    let section = match children.as_slice() {
+        [profile] => reader.sketch(&profile.id),
+        _ => None,
+    };
+    let section = match section {
+        Some(section) => section,
+        None => reader.unread_picks("the profile of a structural member"),
+    };
+    reader.out.members.push(reader.feature.id.clone());
+    let output = SolidOutput {
+        body: Some(BodyForm::Solid),
+        boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
+    };
+    if !one_chain(&lines) {
+        let profile = cadmpeg_ir::codec_name!("sldprt:profile");
+        native_options.insert(profile, NativeOption::OrderedSelection(section));
+        let name = cadmpeg_core::nonblank_literal!("sldprt:structural_member");
+        return FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
+            spine: Some(path),
+            native_options,
+            ..ImplicitSweep::new(ImplicitSection::Native(name), SpineLimits::new(), output)
+        }));
+    }
+    FeatureOperation::Sweep(Box::new(Sweep {
+        native_options,
+        ..Sweep::new(
+            SweepSection::Profile(section),
+            path,
+            SweepControls::new(),
+            SpineLimits::new(),
+            output,
+        )
+    }))
 }
 
 #[derive(Default)]
@@ -671,7 +823,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     let mut sections = Vec::with_capacity(records.len());
     let mut unread = Vec::new();
-    for (index, record) in records.iter().enumerate() {
+    for (section_number, record) in (1_usize..).zip(records) {
         let profile = match record {
             Ok(record) => reader
                 .sketch(record)
@@ -679,7 +831,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
             Err(reason) => Err(reason.clone()),
         };
         sections.push(section(profile.unwrap_or_else(|reason| {
-            unread.push(format!("section {}: {reason}", index + 1));
+            unread.push(format!("section {section_number}: {reason}"));
             reader.unread_picks("the sections of a loft")
         })));
     }

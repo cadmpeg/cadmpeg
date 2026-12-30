@@ -2,6 +2,8 @@
 //! Vertex-layer transfer: endpoint gate residuals and the point/vertex emit
 //! pass.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
@@ -30,7 +32,11 @@ pub(super) fn endpoint_gate_residuals(
             continue;
         };
         for vertex in vertices {
-            let index = vertex.combined_index(graph.vertices.raw_points().len());
+            let index = vertex
+                .combined_index(graph.vertices.raw_points().len())
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("vertex table count overflow")
+                })?;
             if let Some(&tolerance) = graph.vertex_residuals.get(&index) {
                 tolerances.entry(index).or_insert(tolerance);
             }
@@ -63,7 +69,11 @@ pub(super) fn endpoint_gate_residuals(
                 else {
                     continue;
                 };
-                let index = vertex.combined_index(graph.vertices.raw_points().len());
+                let index = vertex
+                    .combined_index(graph.vertices.raw_points().len())
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("vertex table count overflow")
+                    })?;
 
                 tolerances
                     .entry(index)
@@ -149,7 +159,12 @@ pub(super) fn emit_vertices(
         ir.geometry.vertices.push(Vertex::new(vertex_id, point_id));
     }
     for (rank, vertex) in graph.vertices.logical_vertices().iter().enumerate() {
-        let index = graph.vertices.raw_points().len() + rank;
+        let index = graph
+            .vertices
+            .raw_points()
+            .len()
+            .checked_add(rank)
+            .ok_or_else(|| cadmpeg_core::CodecError::malformed("catia b5 vertex index overflow"))?;
         if !used_vertices.contains(&index) {
             continue;
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face and edge operand candidate binding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;

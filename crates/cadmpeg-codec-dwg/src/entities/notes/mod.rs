@@ -5,6 +5,8 @@
 //! `ACAD_TABLE`, `TABLECONTENT`, `TABLEGEOMETRY`, `TABLESTYLE`,
 //! `CELLSTYLEMAP`, center mark/line actions, and revision cloud XDATA).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod dimensions;
 pub(crate) mod leaders;
 pub(crate) mod tables;
@@ -70,7 +72,9 @@ pub(crate) enum EedItem {
 /// Parses raw DWG `EED` payload bytes into typed items.
 pub(crate) fn eed_items(bytes: &[u8], version: DwgVersion, codepage: u16) -> Vec<EedItem> {
     let mut out = Vec::new();
-    let mut r = BitReader::new(bytes, version, codepage);
+    let Ok(mut r) = BitReader::new(bytes, version, codepage) else {
+        return out;
+    };
     while r.remaining() >= 8 {
         let Ok(code) = r.read_rc() else { break };
         match code {
@@ -138,25 +142,25 @@ pub(crate) fn eed_items(bytes: &[u8], version: DwgVersion, codepage: u16) -> Vec
             }
             0x46 => {
                 let Ok(raw) = r.read_rs() else { break };
-                let wide = i32::from(raw);
-                let signed = if wide >= 0x8000 {
-                    wide - 0x1_0000
+                let wide: i32 = i32::from(raw);
+                let signed = if wide >= 0x8000_i32 {
+                    wide.checked_sub(0x1_0000_i32)
                 } else {
-                    wide
+                    Some(wide)
                 };
-                if let Ok(v) = i16::try_from(signed) {
+                if let Some(v) = signed.and_then(|s| i16::try_from(s).ok()) {
                     out.push(EedItem::Int16(v));
                 }
             }
             0x47 => {
                 let Ok(raw) = r.read_rl() else { break };
-                let wide = i64::from(raw);
-                let signed = if wide >= 0x8000_0000 {
-                    wide - 0x1_0000_0000
+                let wide: i64 = i64::from(raw);
+                let signed = if wide >= 0x8000_0000_i64 {
+                    wide.checked_sub(0x1_0000_0000_i64)
                 } else {
-                    wide
+                    Some(wide)
                 };
-                if let Ok(v) = i32::try_from(signed) {
+                if let Some(v) = signed.and_then(|s| i32::try_from(s).ok()) {
                     out.push(EedItem::Int32(v));
                 }
             }

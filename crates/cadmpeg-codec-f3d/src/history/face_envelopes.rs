@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain conservative geometry envelopes for transition certificates.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
@@ -76,8 +78,16 @@ fn conic_points(
         }
         let (sine, cosine) = low.sin_cos();
         (u, v) = (
-            u.scale(cosine) + v.scale(sine),
-            v.scale(cosine) - u.scale(sine),
+            Vector3::new(
+                u.x * cosine + v.x * sine,
+                u.y * cosine + v.y * sine,
+                u.z * cosine + v.z * sine,
+            ),
+            Vector3::new(
+                v.x * cosine - u.x * sine,
+                v.y * cosine - u.y * sine,
+                v.z * cosine - u.z * sine,
+            ),
         );
         range = [0.0, high - low];
     }
@@ -94,7 +104,7 @@ fn conic_points(
         } else {
             let t = b.atan2(a);
             for angle in [t, t + PI] {
-                let first = low + (angle - low).rem_euclid(TAU);
+                let first = low + f64::rem_euclid(angle - low, TAU);
                 if first <= high {
                     parameters.push(first);
                 }
@@ -109,7 +119,8 @@ fn conic_points(
             } else {
                 (t.cos(), t.sin())
             };
-            center.translated(u.scale(a) + v.scale(b), 1.0)
+            let offset = Vector3::new(u.x * a + v.x * b, u.y * a + v.y * b, u.z * a + v.z * b);
+            center.translated(offset, 1.0)
         })
         .collect()
 }

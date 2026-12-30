@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integrity checksums used in `AutoCAD` `.dwg` headers and section pages.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 const CRC16_POLY: u16 = 0xA001;
 const CRC32_POLY: u32 = 0xEDB8_8320;
 const ADLER_MOD: u64 = 0xFFF1;
@@ -56,8 +58,10 @@ pub(crate) fn adler_dwg(seed: u32, bytes: &[u8]) -> u32 {
 
     for chunk in bytes.chunks(ADLER_CHUNK_LEN) {
         for &byte in chunk {
-            sum1 += u64::from(byte);
-            sum2 += sum1;
+            // wrapping-exception: Adler chunk length 0x15B0 bounds sum1 < 1.5e6 and sum2 < 4.5e9 << u64::MAX
+            sum1 = sum1.wrapping_add(u64::from(byte));
+            // wrapping-exception: Adler chunk length 0x15B0 bounds sum1 < 1.5e6 and sum2 < 4.5e9 << u64::MAX
+            sum2 = sum2.wrapping_add(sum1);
         }
         sum1 %= ADLER_MOD;
         sum2 %= ADLER_MOD;

@@ -21,8 +21,8 @@ pub(crate) fn bind(
         let mut bindings = Vec::new();
         for owner in &history.features {
             if owner.properties.contains_key("Profile")
-                || !owner.input_class.as_deref().is_some_and(|class| {
-                    crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
+                || owner.input_class.as_deref().is_none_or(|class| {
+                    !crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
                 })
                 || !unique_names.contains(&owner.name)
             {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nonempty class-0x62 counted-owner tail bytes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -49,7 +51,7 @@ impl CountedOwnerTail {
             return None;
         }
         let bytes = self.as_slice();
-        let header_len = match bytes.len() {
+        let header_len: usize = match bytes.len() {
             62 => 5,
             63 => 6,
             _ => return None,
@@ -57,7 +59,7 @@ impl CountedOwnerTail {
         let pair_count = u8::try_from(reference_count / 2).ok()?;
         if bytes.first().copied()? != 0x80u8.checked_add(pair_count)?
             || !matches!(bytes.get(1), Some(0x41 | 0xc1))
-            || bytes.get(header_len - 1) != Some(&0x0d)
+            || bytes.get(header_len.checked_sub(1_usize)?) != Some(&0x0d)
         {
             return None;
         }
@@ -88,7 +90,9 @@ impl CountedOwnerTail {
         let bytes = self.as_slice();
         let edges = usize::from(bytes.first()?.checked_sub(0x80)?);
         matches!(bytes.get(1), Some(0x41 | 0xc1 | 0x50 | 0xd0)).then_some(())?;
-        let mut view = View::over_retained(bytes.get(2 + (3 * edges).div_ceil(8)..)?);
+        let mut view = View::over_retained(
+            bytes.get(2_usize.checked_add(3_usize.checked_mul(edges)?.div_ceil(8))?..)?,
+        );
         let wide = match view.u8()? {
             0x0d => false,
             0x01 | 0x03 if view.u8()? == 0 => true,
@@ -102,7 +106,8 @@ impl CountedOwnerTail {
                 *ordinal = view.u32_le()?;
             }
         }
-        (view.u8()? == 1 && view.remaining() == 6 * std::mem::size_of::<f32>()).then_some(())?;
+        (view.u8()? == 1 && view.remaining() == 6_usize.checked_mul(std::mem::size_of::<f32>())?)
+            .then_some(())?;
         let finite = |limits: [f64; 2]| limits.iter().all(|limit| limit.is_finite());
         (finite(lower) && finite(upper)).then_some(())?;
         Some([0, 1].map(|axis| ChartLimits {

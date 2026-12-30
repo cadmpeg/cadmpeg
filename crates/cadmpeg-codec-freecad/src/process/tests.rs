@@ -1479,3 +1479,66 @@ fn a_toolpath_names_a_stored_property() {
         }
     }
 }
+
+#[test]
+fn a_cyclic_group_in_a_job_reports_a_loss() {
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let group_a = link_list_property("Group", &["GroupA"]);
+    let ops = link_list_property("Group", &["GroupA"]);
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &ops),
+            ("App::DocumentObjectGroup", "GroupA", &group_a),
+        ]),
+    );
+    assert!(
+        read.charged("GroupA"),
+        "expected cyclic group loss, got: {:?}",
+        read.losses
+    );
+}
+
+#[test]
+fn malformed_cam_enumeration_is_rejected_and_charges_loss() {
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let ops = link_list_property("Group", &["Profile"]);
+    let profile = proxy("Path.Op.Profile", "ObjectProfile")
+        + r#"<Property name="Direction" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum/><Enum value="Climb"/></CustomEnumList></Property>"#;
+    let decoded = decode(
+        &document(&[
+            SOLID,
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &ops),
+            ("Path::FeaturePython", "Profile", &profile),
+        ]),
+        DecodeDepth::Design,
+    );
+    assert!(decoded.ir().scope().process);
+    assert_valid_document(decoded.ir());
+    let read = Read::of("", decoded.ir(), &decoded);
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code == FreecadLossCode::PersistencePayloadUnresolved.note("").code
+                && loss.message.contains("Profile/Direction")
+        }),
+        "expected PersistencePayloadUnresolved for Profile/Direction: {:?}",
+        decoded.report().losses
+    );
+    assert!(
+        read.charged("Direction is unreadable"),
+        "expected Direction unreadable loss, got: {:?}",
+        read.losses
+    );
+    assert_ne!(
+        read.process["parameters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["id"] == "fcstd:process:parameter#Profile/Direction")
+            .and_then(|p| p["value"]["value"].as_str()),
+        Some("Climb")
+    );
+}

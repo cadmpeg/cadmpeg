@@ -95,7 +95,7 @@ pub(in crate::design_v11) fn separate_joins(
     let mut separate = Vec::new();
     for index in 0..features.len() {
         let before = state_before(&features[..index], &after);
-        if !before.is_some_and(|before| before.bodies.iter().all(|body| !solids.contains(body))) {
+        if before.is_none_or(|before| before.bodies.iter().any(|body| solids.contains(body))) {
             continue;
         }
         let feature = &mut features[index];

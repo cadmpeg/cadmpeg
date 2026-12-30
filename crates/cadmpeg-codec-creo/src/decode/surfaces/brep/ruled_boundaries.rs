@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rail and ruling boundaries proved by stored chart paths and solved vertices.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -244,7 +246,11 @@ fn chart_point(frame: &PositionalRuledArcZFrame, range: [f64; 2], [u, v]: [f64; 
         PositionalRuledRail::ArcZ(arc) => {
             let center = arc.center.get();
             let radial = radial_direction(&arc, angle(range, u)).scale(arc.radius.get());
-            <[f64; 3]>::from(center + radial)
+            [
+                center.x + radial.x,
+                center.y + radial.y,
+                center.z + radial.z,
+            ]
         }
     };
     let (first, second) = (point(frame.first), point(frame.second));
@@ -254,12 +260,18 @@ fn chart_point(frame: &PositionalRuledArcZFrame, range: [f64; 2], [u, v]: [f64; 
 fn radial_direction(arc: &PositionalRuledArcZRail, angle: f64) -> Vector3 {
     let reference = *arc.ref_direction.as_raw();
     let transverse = arc.axis.as_raw().cross(reference);
-    reference.scale(angle.cos()) + transverse.scale(angle.sin())
+    let cos = angle.cos();
+    let sin = angle.sin();
+    Vector3::new(
+        reference.x * cos + transverse.x * sin,
+        reference.y * cos + transverse.y * sin,
+        reference.z * cos + transverse.z * sin,
+    )
 }
 
 fn straight([start, end]: [[f64; 3]; 2]) -> Option<(CurveGeometry, [f64; 2])> {
     let (direction, length) =
-        UnitVector3::normalized_with_length(Vector3::from(end) - Vector3::from(start))?;
+        UnitVector3::normalized_with_length(Point3::from(end).vector_from(Point3::from(start)))?;
     let line = LineCurve::try_new(Point3::from(start), *direction.as_raw()).ok()?;
     Some((
         CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),

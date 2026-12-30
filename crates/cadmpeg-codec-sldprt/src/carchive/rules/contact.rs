@@ -1,6 +1,8 @@
 //! The contact and face selection rules: delete-face data and its face selection tails, curve
 //! contacts and the contact data of sweep wire contacts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::axis::axistail;
 use super::feature::{f64s, isver, objat, u32s, M12345};
@@ -22,22 +24,26 @@ pub(crate) fn delfacedata(r: &mut Reader<'_>) -> Res<V> {
         faces.push(V::List(vec![V::from(face), face_selection_tail(r)?]));
     }
     let mut value = V::map([("flag", V::from(flag)), ("faces", V::List(faces))]);
-    let head = r.p + DELETE_FACE_TAIL_HEAD.len();
-    let first = head + r.zero_run(head, DELETE_FACE_TAIL_WORDS);
-    // An object after the head's zero bytes belongs to the owner, not to a tail.
-    if r.eq(r.p, &DELETE_FACE_TAIL_HEAD) && !objat(r, first) {
-        if let Some(k) = (0..=DELETE_FACE_TAIL_WORDS).step_by(2).find(|&k| {
-            r.pu16(head + k)
-                .is_ok_and(|n| (1..=DELETE_FACE_EDGES).contains(&n))
-                && objat(r, head + k + 2)
-        }) {
-            // u32 `1`, u16 `0`, u32 `1`, words and the count of the edge components that follow.
-            r.p = head;
-            let words = r.slice(head, k).to_vec();
-            r.skip(k);
-            let edges = r.u16()?;
-            value.set("words", V::Bytes(words));
-            value.set("edges", V::from(edges));
+    if let Some(head) = r.p.checked_add(DELETE_FACE_TAIL_HEAD.len()) {
+        if let Some(first) = head.checked_add(r.zero_run(head, DELETE_FACE_TAIL_WORDS)) {
+            // An object after the head's zero bytes belongs to the owner, not to a tail.
+            if r.eq(r.p, &DELETE_FACE_TAIL_HEAD) && !objat(r, first) {
+                if let Some(k) = (0..=DELETE_FACE_TAIL_WORDS).step_by(2).find(|&k| {
+                    head.checked_add(k).is_some_and(|at| {
+                        r.pu16(at)
+                            .is_ok_and(|n| (1..=DELETE_FACE_EDGES).contains(&n))
+                            && at.checked_add(2).is_some_and(|next| objat(r, next))
+                    })
+                }) {
+                    // u32 `1`, u16 `0`, u32 `1`, words and the count of the edge components that follow.
+                    r.p = head;
+                    let words = r.slice(head, k).to_vec();
+                    r.skip(k);
+                    let edges = r.u16()?;
+                    value.set("words", V::Bytes(words));
+                    value.set("edges", V::from(edges));
+                }
+            }
         }
     }
     Ok(value)
@@ -60,14 +66,13 @@ const FACE_SELECTION_RUN_REACH: usize = 40;
 /// Whether a face selection's tail of the long form stands at the reader's position: ten zero
 /// bytes, no object, and the -12345 run of its handle block within reach.
 pub(crate) fn selection_tail_follows(r: &Reader<'_>) -> bool {
-    !objat(r, r.p)
-        && r.zeros(r.p, FACE_SELECTION_LEAD)
-        && r.find(
-            &M12345,
-            r.p + FACE_SELECTION_LEAD,
-            r.p + FACE_SELECTION_RUN_REACH,
-        )
-        .is_some()
+    let (Some(start), Some(end)) = (
+        r.p.checked_add(FACE_SELECTION_LEAD),
+        r.p.checked_add(FACE_SELECTION_RUN_REACH),
+    ) else {
+        return false;
+    };
+    !objat(r, r.p) && r.zeros(r.p, FACE_SELECTION_LEAD) && r.find(&M12345, start, end).is_some()
 }
 
 /// A face selection's tail after its `moSingleFaceRef_w`: ten zero bytes,
@@ -80,26 +85,39 @@ pub(crate) fn face_selection_tail(r: &mut Reader<'_>) -> Res<V> {
         // The face reference holds its handle block and box: no tail.
         return Ok(V::None);
     }
-    if let Some(words) = r
+    if let Some(reach) = r
         .pu32(r.p)
         .ok()
         .filter(|n| (1..=FACE_SELECTION_WORDS_MAX).contains(n))
         .and_then(|n| usize::try_from(n).ok())
+        .and_then(|words| words.checked_mul(4))
+        .and_then(|bytes| FACE_SELECTION_BLOCK_REACH.checked_add(bytes))
+        .and_then(|reach| r.p.checked_add(reach))
     {
-        let reach = FACE_SELECTION_BLOCK_REACH + 4 * words;
-        if let Some(run) = r.find(&M12345, r.p, r.p + reach) {
+        if let Some(run) = r.find(&M12345, r.p, reach) {
             // A small u32 (`1`, or a count of the identifiers that follow it), a reference's
             // handle block up to the -12345 run, the version, zero bytes, an identifier and zero
             // bytes up to the next object: no box.
-            let words = r.slice(r.p, run - r.p).to_vec();
-            r.p = run + M12345.len();
+            let words_len = run
+                .checked_sub(r.p)
+                .ok_or_else(|| bad("face selection words length"))?;
+            let words = r.slice(r.p, words_len).to_vec();
+            r.p = run
+                .checked_add(M12345.len())
+                .ok_or_else(|| bad("face selection run overflow"))?;
             r.expect_zeros(4, "face selection block u32 0")?;
             let version = r.u32()?;
             let end = (0..=FACE_SELECTION_BLOCK_ZEROS)
-                .filter(|&z| r.zeros(r.p, z) && !r.zeros(r.p + z, 4))
+                .filter(|&z| {
+                    r.zeros(r.p, z) && r.p.checked_add(z).is_some_and(|at| !r.zeros(at, 4))
+                })
                 .find_map(|z| {
+                    let id_end = r.p.checked_add(z)?.checked_add(4)?;
                     (0..=FACE_SELECTION_BLOCK_ZEROS)
-                        .find(|&t| r.zeros(r.p + z + 4, t) && objat(r, r.p + z + 4 + t))
+                        .find(|&t| {
+                            r.zeros(id_end, t)
+                                && id_end.checked_add(t).is_some_and(|at| objat(r, at))
+                        })
                         .map(|t| (z, t))
                 });
             let Some((z, t)) = end else {
@@ -115,7 +133,10 @@ pub(crate) fn face_selection_tail(r: &mut Reader<'_>) -> Res<V> {
             ]));
         }
     }
-    if r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0, 0, 0]) && r.zeros(r.p + 6, 4) {
+    if r.zeros(r.p, 2)
+        && r.p.checked_add(2).is_some_and(|at| r.eq(at, &[1, 0, 0, 0]))
+        && r.p.checked_add(6).is_some_and(|at| r.zeros(at, 4))
+    {
         // u16 `0`, u32 `1` and u32 `0` in place of the ten zero bytes.
         r.skip(FACE_SELECTION_LEAD);
     } else {
@@ -165,22 +186,31 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
     let face = r.ptr(None)?;
     let mut version = V::None;
     if r.zeros(r.p, CONTACT_VERSION_LEAD)
-        && isver(r, r.p + CONTACT_VERSION_LEAD)
-        && r.zeros(r.p + CONTACT_VERSION_LEAD + 4, CONTACT_VERSION_GAP)
+        && r.p
+            .checked_add(CONTACT_VERSION_LEAD)
+            .is_some_and(|at| isver(r, at))
+        && r.p
+            .checked_add(CONTACT_VERSION_LEAD + 4)
+            .is_some_and(|at| r.zeros(at, CONTACT_VERSION_GAP))
     {
         r.skip(CONTACT_VERSION_LEAD);
         version = V::from(r.u32()?);
         r.skip(CONTACT_VERSION_GAP);
     }
     if face.obj_class() == Some("moDirectionSpec_c") {
-        if let Some(end) = (r.p..r.p + CONTACT_DIRECTION_REACH).find(|&q| objat(r, q)) {
-            let values = r.slice(r.p, end - r.p).to_vec();
-            r.jump(end)?;
-            return Ok(V::map([
-                ("face", V::from(face)),
-                ("version", version),
-                ("values", V::Bytes(values)),
-            ]));
+        if let Some(reach) = r.p.checked_add(CONTACT_DIRECTION_REACH) {
+            if let Some(end) = (r.p..reach).find(|&q| objat(r, q)) {
+                let len = end
+                    .checked_sub(r.p)
+                    .ok_or_else(|| bad("contact direction length"))?;
+                let values = r.slice(r.p, len).to_vec();
+                r.jump(end)?;
+                return Ok(V::map([
+                    ("face", V::from(face)),
+                    ("version", version),
+                    ("values", V::Bytes(values)),
+                ]));
+            }
         }
     }
     let selection = face_selection_tail(r)?;
@@ -195,14 +225,23 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     let scale_at = |r: &Reader<'_>, at: usize| {
-        (0..=CONTACT_SCALE_LEAD).find(|&z| r.zeros(at, z) && r.pf64(at + z).is_ok_and(|v| v == 1.0))
+        (0..=CONTACT_SCALE_LEAD).find(|&z| {
+            r.zeros(at, z)
+                && at
+                    .checked_add(z)
+                    .is_some_and(|p| r.pf64(p).is_ok_and(|v| v == 1.0))
+        })
     };
     let mut tolerance = V::None;
     if scale_at(r, r.p).is_none()
         && r.pf64(r.p)
             .is_ok_and(|v| v != 0.0 && v.abs() <= CONTACT_TOLERANCE_MAX)
-        && r.pu32(r.p + 8).is_ok_and(|w| w <= 1)
-        && scale_at(r, r.p + CONTACT_TOLERANCE_LEN).is_some()
+        && r.p
+            .checked_add(8)
+            .is_some_and(|at| r.pu32(at).is_ok_and(|w| w <= 1))
+        && r.p
+            .checked_add(CONTACT_TOLERANCE_LEN)
+            .is_some_and(|at| scale_at(r, at).is_some())
     {
         // A tolerance and a u32 flag before the zero bytes.
         tolerance = V::from(r.f64()?);
@@ -211,8 +250,12 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
     let Some(z) = scale_at(r, r.p) else {
         return Err(bad(format!("contact f64 1 at +{}", r.p)));
     };
-    r.skip(z + 8);
-    let Some(n) = (0..=CONTACT_WORDS).find(|&n| objat(r, r.p + 4 * n)) else {
+    r.skip(z.checked_add(8).ok_or_else(|| bad("contact scale skip"))?);
+    let Some(n) = (0..=CONTACT_WORDS).find(|&n| {
+        n.checked_mul(4)
+            .and_then(|off| r.p.checked_add(off))
+            .is_some_and(|at| objat(r, at))
+    }) else {
         return Err(bad(format!("contact words at +{}", r.p)));
     };
     let words = (0..n)
@@ -249,12 +292,14 @@ fn curve_contact_block(r: &Reader<'_>) -> Option<(usize, usize)> {
     let scale = r.find(
         &1.0_f64.to_le_bytes(),
         r.p,
-        r.p + CURVE_CONTACT_BLOCK_SCALE_REACH,
+        r.p.checked_add(CURVE_CONTACT_BLOCK_SCALE_REACH)?,
     )?;
-    if r.ffs(scale + 9, 8) || (r.p..scale + 9).any(|o| r.ffs(o, 8)) {
+    let ffs_end = scale.checked_add(9)?;
+    if r.ffs(ffs_end, 8) || (r.p..ffs_end).any(|o| r.ffs(o, 8)) {
         return None;
     }
-    let end = (scale + 8..r.p + CURVE_CONTACT_BLOCK_REACH).find(|&q| objat(r, q))?;
+    let end = (scale.checked_add(8)?..r.p.checked_add(CURVE_CONTACT_BLOCK_REACH)?)
+        .find(|&q| objat(r, q))?;
     Some((scale, end))
 }
 
@@ -266,14 +311,24 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
     let mut axis = V::None;
     if curve.obj_class() == Some("moLineRef_w") {
         let z = r.zero_run(r.p, CURVE_CONTACT_AXIS_LEAD);
-        if r.eq(r.p + z, &[1, 0, 0, 0, 0, 0, 0, 0]) {
+        if r.p
+            .checked_add(z)
+            .is_some_and(|at| r.eq(at, &[1, 0, 0, 0, 0, 0, 0, 0]))
+        {
             // The line's axis tail: its handle block and seven f64.
             axis = axistail(r)?;
         }
     }
     let mut scale = V::None;
     if let Some(z) = (0..=CURVE_CONTACT_SCALE_LEAD).find(|&z| {
-        r.zeros(r.p, z) && r.pf64(r.p + z).is_ok_and(|v| v == 1.0) && r.ffs(r.p + z + 9, 8)
+        r.zeros(r.p, z)
+            && r.p
+                .checked_add(z)
+                .is_some_and(|at| r.pf64(at).is_ok_and(|v| v == 1.0))
+            && r.p
+                .checked_add(z)
+                .and_then(|at| at.checked_add(9))
+                .is_some_and(|at| r.ffs(at, 8))
     }) {
         // Zero bytes and f64 `1` after the edge's handle block.
         r.skip(z);
@@ -283,7 +338,10 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         if let Some((scale, end)) = curve_contact_block(r) {
             // Values with f64 `1` up to the next object in place of the flag and its tail.
             let body = r.p;
-            let block = r.slice(body, end - body).to_vec();
+            let block_len = end
+                .checked_sub(body)
+                .ok_or_else(|| bad("curve contact block length"))?;
+            let block = r.slice(body, block_len).to_vec();
             r.p = end;
             // The contact's closing u32 and 14 zero bytes stand before the f64 `1`.
             let zeros = scale.checked_sub(CURVE_CONTACT_ZEROS_BEFORE_SCALE);
@@ -302,9 +360,12 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let flag = r.u8()?;
-    let short = if !r.ffs(r.p, 8) && objat(r, r.p + 4) {
+    let short = if !r.ffs(r.p, 8) && r.p.checked_add(4).is_some_and(|at| objat(r, at)) {
         Some(0)
-    } else if r.zeros(r.p, 1) && !r.ffs(r.p + 1, 8) && objat(r, r.p + 5) {
+    } else if r.zeros(r.p, 1)
+        && r.p.checked_add(1).is_some_and(|at| !r.ffs(at, 8))
+        && r.p.checked_add(5).is_some_and(|at| objat(r, at))
+    {
         Some(1)
     } else {
         None

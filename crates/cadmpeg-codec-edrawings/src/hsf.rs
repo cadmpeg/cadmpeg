@@ -8,6 +8,8 @@
 //! product definitions, and occurrences ([`emit`]). The stream stores display
 //! meshes only, so every body is a faceted B-rep.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod annotations;
 mod appearance;
 mod drawings;
@@ -105,7 +107,9 @@ pub(crate) fn decode_body(
             .get(slot)
             .filter(|_| !sources.contains(&u64::from(*slot)))
         else {
-            unplaced_slots += 1;
+            unplaced_slots = unplaced_slots
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("unplaced slot count overflowed"))?;
             continue;
         };
         given_up.push(give_up_span(

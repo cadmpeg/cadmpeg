@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Contiguous target-index bounds owned by a complete column-row sequence.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 /// Complete target and linked row lists with a nonnegative descending index range.
@@ -47,14 +49,14 @@ impl ColumnIndexRows {
             .checked_add(linked_rows.len())
             .and_then(|count| u32::try_from(count).ok())
             .ok_or("ColumnIndexRows row count exceeds u32")?;
-        if first_target_index < count {
-            return Err("ColumnIndexRows.first_target_index is smaller than the row count");
-        }
+        let last_target_index = first_target_index
+            .checked_sub(count)
+            .ok_or("ColumnIndexRows.first_target_index is smaller than the row count")?;
         Ok(Self {
             target_rows,
             linked_rows,
             first_target_index,
-            last_target_index: first_target_index - count,
+            last_target_index,
         })
     }
 

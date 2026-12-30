@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::sketch_lists::{
     curve_form, external_record, identifier_trailer_line, listed_entity, record_role,
     record_selector, spatial_coordinates_at, ChordTest, CurveForm, ListedRecord, SketchRecordLists,
@@ -85,7 +87,7 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
             },
         ) => {
             let apart = |left: f64, right: f64| {
-                let turn = (left - right).rem_euclid(std::f64::consts::TAU);
+                let turn = f64::rem_euclid(left - right, std::f64::consts::TAU);
                 turn.min(std::f64::consts::TAU - turn) * radius.get()
             };
             same_circle(
