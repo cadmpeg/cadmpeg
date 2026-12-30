@@ -183,11 +183,9 @@ fn a_rebind_that_stops_before_the_transition_clears_its_deleted_edges() {
 #[test]
 fn primary_reference_edges_bind_in_the_named_input_topology() {
     use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag,
-        AsmHistoricalRelation, AsmHistoricalTopology,
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     let program = [
         -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0, -1,
         0, 0, -1,
@@ -695,12 +693,10 @@ fn side_one_support_faces_prove_an_edge_on_the_candidate_face_boundaries_and_inf
 #[test]
 fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling() {
     use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag,
-        AsmHistoricalRelation, AsmHistoricalTopology,
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
     };

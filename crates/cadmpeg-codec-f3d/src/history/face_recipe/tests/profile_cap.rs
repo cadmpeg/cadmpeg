@@ -35,7 +35,6 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
     use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion};
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
 
     let mut operand = cap_operand(42, 9);

@@ -61,7 +61,7 @@ fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
                 .persistent_subentity_tags
                 .push(crate::test_support::history::face_name_tag(
                     *face,
-                    token(faces),
+                    &token(faces),
                     &[300],
                 ));
         }

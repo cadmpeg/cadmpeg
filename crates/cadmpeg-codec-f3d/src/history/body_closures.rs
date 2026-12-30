@@ -166,6 +166,11 @@ pub(super) fn bodies_touching(
 }
 
 pub(super) struct BodyClosures<'t> {
+    rows: BodyClosureRows<'t>,
+    shells: (ShellRanks, ShellRanks),
+}
+
+struct BodyClosureRows<'t> {
     body_regions: KeyedRows<'t, AsmHistoricalRelation>,
     region_shells: KeyedRows<'t, AsmHistoricalRelation>,
     shell_faces: KeyedRows<'t, AsmHistoricalRelation>,
@@ -179,11 +184,10 @@ pub(super) struct BodyClosures<'t> {
     edge_curves: KeyedRows<'t, AsmHistoricalOptionalCarrierBinding>,
     coedge_pcurves: KeyedRows<'t, AsmHistoricalOptionalCarrierBinding>,
     vertex_points: KeyedRows<'t, AsmHistoricalCarrierBinding>,
-    shell_edges: ShellRanks,
-    shell_vertices: ShellRanks,
 }
 
 trait BodyClosureLookup {
+    type Shell;
     fn regions(&self, body: i64) -> Option<&[i64]>;
     fn shells(&self, region: i64) -> Option<&[i64]>;
     fn faces(&self, shell: i64) -> Option<&[i64]>;
@@ -197,14 +201,15 @@ trait BodyClosureLookup {
     fn vertex_point(&self, vertex: i64) -> Option<i64>;
     fn pcurve(&self, coedge: i64) -> Option<i64>;
     fn has_pcurves(&self) -> bool;
-    fn start_shell(&mut self);
-    fn visit_edge(&mut self, edge: i64) -> Option<()>;
-    fn visit_vertex(&mut self, vertex: i64) -> Option<()>;
-    fn finish_shell(&mut self, reach: &mut impl FnMut(i64)) -> Option<()>;
+    fn start_shell(&self, buf: &mut Self::Shell);
+    fn visit_edge(&self, buf: &mut Self::Shell, edge: i64) -> Option<()>;
+    fn visit_vertex(&self, buf: &mut Self::Shell, vertex: i64) -> Option<()>;
+    fn finish_shell(&self, buf: &mut Self::Shell, reach: &mut impl FnMut(i64)) -> Option<()>;
 }
 
-fn walk_body_closure<const EMIT: bool>(
-    lookup: &mut impl BodyClosureLookup,
+fn walk_body_closure<const EMIT: bool, L: BodyClosureLookup>(
+    lookup: &L,
+    buf: &mut L::Shell,
     body: i64,
     mut reach: impl FnMut(i64),
 ) -> Option<()> {
@@ -222,10 +227,10 @@ fn walk_body_closure<const EMIT: bool>(
             if EMIT {
                 reach(shell);
             }
-            lookup.start_shell();
+            lookup.start_shell(buf);
             for &edge in lookup.wire_edges(shell)? {
                 if EMIT {
-                    lookup.visit_edge(edge)?;
+                    lookup.visit_edge(buf, edge)?;
                 } else {
                     let [start, end] = lookup.edge_ends(edge)?;
                     lookup.vertex_point(start)?;
@@ -234,7 +239,7 @@ fn walk_body_closure<const EMIT: bool>(
             }
             for &vertex in lookup.free_vertices(shell)? {
                 if EMIT {
-                    lookup.visit_vertex(vertex)?;
+                    lookup.visit_vertex(buf, vertex)?;
                 } else {
                     lookup.vertex_point(vertex)?;
                 }
@@ -257,7 +262,7 @@ fn walk_body_closure<const EMIT: bool>(
                         }
                         let edge = lookup.coedge_edge(coedge)?;
                         if EMIT {
-                            lookup.visit_edge(edge)?;
+                            lookup.visit_edge(buf, edge)?;
                             if has_pcurves {
                                 if let Some(pcurve) = lookup.pcurve(coedge) {
                                     reach(pcurve);
@@ -272,14 +277,15 @@ fn walk_body_closure<const EMIT: bool>(
                 }
             }
             if EMIT {
-                lookup.finish_shell(&mut reach)?;
+                lookup.finish_shell(buf, &mut reach)?;
             }
         }
     }
     Some(())
 }
 
-impl BodyClosureLookup for BodyClosures<'_> {
+impl BodyClosureLookup for BodyClosureRows<'_> {
+    type Shell = (ShellRanks, ShellRanks);
     fn regions(&self, body: i64) -> Option<&[i64]> {
         self.body_regions.members(body)
     }
@@ -320,25 +326,25 @@ impl BodyClosureLookup for BodyClosures<'_> {
     fn has_pcurves(&self) -> bool {
         !self.coedge_pcurves.is_empty()
     }
-    fn start_shell(&mut self) {
-        self.shell_edges.start_shell();
-        self.shell_vertices.start_shell();
+    fn start_shell(&self, buf: &mut Self::Shell) {
+        buf.0.start_shell();
+        buf.1.start_shell();
     }
-    fn visit_edge(&mut self, edge: i64) -> Option<()> {
-        self.shell_edges.visit(self.edges.rank(edge)?);
+    fn visit_edge(&self, buf: &mut Self::Shell, edge: i64) -> Option<()> {
+        buf.0.visit(self.edges.rank(edge)?);
         Some(())
     }
-    fn visit_vertex(&mut self, vertex: i64) -> Option<()> {
-        self.shell_vertices.visit(self.vertex_points.rank(vertex)?);
+    fn visit_vertex(&self, buf: &mut Self::Shell, vertex: i64) -> Option<()> {
+        buf.1.visit(self.vertex_points.rank(vertex)?);
         Some(())
     }
-    fn finish_shell(&mut self, reach: &mut impl FnMut(i64)) -> Option<()> {
+    fn finish_shell(&self, buf: &mut Self::Shell, reach: &mut impl FnMut(i64)) -> Option<()> {
         let has_curves = !self.edge_curves.is_empty();
-        for &rank in &self.shell_edges.ranks {
+        for &rank in &buf.0.ranks {
             let edge = self.edges.at(rank);
             reach(edge.edge);
             for vertex in [edge.start_vertex, edge.end_vertex] {
-                self.shell_vertices.visit(self.vertex_points.rank(vertex)?);
+                buf.1.visit(self.vertex_points.rank(vertex)?);
             }
             if has_curves {
                 if let Some(curve) = self
@@ -350,7 +356,7 @@ impl BodyClosureLookup for BodyClosures<'_> {
                 }
             }
         }
-        for &rank in &self.shell_vertices.ranks {
+        for &rank in &buf.1.ranks {
             let point = self.vertex_points.at(rank);
             reach(point.entity);
             reach(point.carrier);
@@ -363,22 +369,24 @@ impl<'t> BodyClosures<'t> {
     pub(super) fn new(topology: &'t AsmHistoricalTopology) -> Self {
         let edges = KeyedRows::indexed(&topology.edge_vertices);
         let vertex_points = KeyedRows::indexed(&topology.vertex_points);
+        let shells = (ShellRanks::new(&edges), ShellRanks::new(&vertex_points));
         Self {
-            body_regions: KeyedRows::new(&topology.body_regions),
-            region_shells: KeyedRows::new(&topology.region_shells),
-            shell_faces: KeyedRows::new(&topology.shell_faces),
-            shell_wire_edges: KeyedRows::new(&topology.shell_wire_edges),
-            shell_free_vertices: KeyedRows::new(&topology.shell_free_vertices),
-            face_loops: KeyedRows::new(&topology.face_loops),
-            loop_coedges: KeyedRows::indexed(&topology.loop_coedges),
-            coedges: KeyedRows::indexed(&topology.coedge_topology),
-            face_surfaces: KeyedRows::indexed(&topology.face_surfaces),
-            edge_curves: KeyedRows::new(&topology.edge_curves),
-            coedge_pcurves: KeyedRows::new(&topology.coedge_pcurves),
-            shell_edges: ShellRanks::new(&edges),
-            shell_vertices: ShellRanks::new(&vertex_points),
-            edges,
-            vertex_points,
+            rows: BodyClosureRows {
+                body_regions: KeyedRows::new(&topology.body_regions),
+                region_shells: KeyedRows::new(&topology.region_shells),
+                shell_faces: KeyedRows::new(&topology.shell_faces),
+                shell_wire_edges: KeyedRows::new(&topology.shell_wire_edges),
+                shell_free_vertices: KeyedRows::new(&topology.shell_free_vertices),
+                face_loops: KeyedRows::new(&topology.face_loops),
+                loop_coedges: KeyedRows::indexed(&topology.loop_coedges),
+                coedges: KeyedRows::indexed(&topology.coedge_topology),
+                face_surfaces: KeyedRows::indexed(&topology.face_surfaces),
+                edge_curves: KeyedRows::new(&topology.edge_curves),
+                coedge_pcurves: KeyedRows::new(&topology.coedge_pcurves),
+                edges,
+                vertex_points,
+            },
+            shells,
         }
     }
 
@@ -387,7 +395,7 @@ impl<'t> BodyClosures<'t> {
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
     ) -> Option<()> {
         for &body in bodies {
-            walk_body_closure::<false>(self, body, |_| {})?;
+            walk_body_closure::<false, _>(&self.rows, &mut self.shells, body, |_| {})?;
         }
         Some(())
     }
@@ -398,7 +406,9 @@ impl<'t> BodyClosures<'t> {
         mut reach: impl FnMut(i64, i64),
     ) -> Option<()> {
         for &body in bodies {
-            walk_body_closure::<true>(self, body, |slot| reach(body, slot))?;
+            walk_body_closure::<true, _>(&self.rows, &mut self.shells, body, |slot| {
+                reach(body, slot)
+            })?;
         }
         Some(())
     }
@@ -719,10 +729,11 @@ impl TopologyForwardMaps {
         &self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
     ) -> bool {
-        let mut lookup = MapClosureLookup::new(self, None);
+        let lookup = MapClosureLookup::new(self, None);
+        let mut buf = (Vec::new(), Vec::new());
         bodies
             .iter()
-            .all(|&body| walk_body_closure::<false>(&mut lookup, body, |_| {}).is_some())
+            .all(|&body| walk_body_closure::<false, _>(&lookup, &mut buf, body, |_| {}).is_some())
     }
 
     pub(super) fn body_closure_with_undo(
@@ -735,8 +746,9 @@ impl TopologyForwardMaps {
         if !topology.bodies.contains(&body) {
             return Some(slots);
         }
-        let mut lookup = MapClosureLookup::new(self, undo);
-        walk_body_closure::<true>(&mut lookup, body, |slot| slots.push(slot))?;
+        let lookup = MapClosureLookup::new(self, undo);
+        let mut buf = (Vec::new(), Vec::new());
+        walk_body_closure::<true, _>(&lookup, &mut buf, body, |slot| slots.push(slot))?;
         slots.sort_unstable();
         slots.dedup();
         Some(slots)
@@ -746,18 +758,11 @@ impl TopologyForwardMaps {
 struct MapClosureLookup<'a> {
     maps: &'a TopologyForwardMaps,
     undo: Option<&'a ClosureUndo>,
-    shell_edges: Vec<i64>,
-    shell_vertices: Vec<i64>,
 }
 
 impl<'a> MapClosureLookup<'a> {
     fn new(maps: &'a TopologyForwardMaps, undo: Option<&'a ClosureUndo>) -> Self {
-        Self {
-            maps,
-            undo,
-            shell_edges: Vec::new(),
-            shell_vertices: Vec::new(),
-        }
+        Self { maps, undo }
     }
 
     fn rel(
@@ -795,6 +800,7 @@ impl<'a> MapClosureLookup<'a> {
 }
 
 impl BodyClosureLookup for MapClosureLookup<'_> {
+    type Shell = (Vec<i64>, Vec<i64>);
     fn regions(&self, body: i64) -> Option<&[i64]> {
         self.rel(
             &self.maps.body_regions,
@@ -879,39 +885,39 @@ impl BodyClosureLookup for MapClosureLookup<'_> {
     fn has_pcurves(&self) -> bool {
         true
     }
-    fn start_shell(&mut self) {
-        self.shell_edges.clear();
-        self.shell_vertices.clear();
+    fn start_shell(&self, buf: &mut Self::Shell) {
+        buf.0.clear();
+        buf.1.clear();
     }
-    fn visit_edge(&mut self, edge: i64) -> Option<()> {
+    fn visit_edge(&self, buf: &mut Self::Shell, edge: i64) -> Option<()> {
         self.edge_ends(edge)?;
-        self.shell_edges.push(edge);
+        buf.0.push(edge);
         Some(())
     }
-    fn visit_vertex(&mut self, vertex: i64) -> Option<()> {
+    fn visit_vertex(&self, buf: &mut Self::Shell, vertex: i64) -> Option<()> {
         self.vertex_point(vertex)?;
-        self.shell_vertices.push(vertex);
+        buf.1.push(vertex);
         Some(())
     }
-    fn finish_shell(&mut self, reach: &mut impl FnMut(i64)) -> Option<()> {
-        self.shell_edges.sort_unstable();
-        self.shell_edges.dedup();
-        for &e in &self.shell_edges {
+    fn finish_shell(&self, buf: &mut Self::Shell, reach: &mut impl FnMut(i64)) -> Option<()> {
+        buf.0.sort_unstable();
+        buf.0.dedup();
+        for &e in &buf.0 {
             reach(e);
             let [start, end] = self.edge_ends(e)?;
             self.vertex_point(start)?;
             self.vertex_point(end)?;
-            self.shell_vertices.push(start);
-            self.shell_vertices.push(end);
+            buf.1.push(start);
+            buf.1.push(end);
             if let Some(curve) =
                 self.opt(&self.maps.edge_curves, self.undo.map(|u| &u.edge_curves), e)
             {
                 reach(curve);
             }
         }
-        self.shell_vertices.sort_unstable();
-        self.shell_vertices.dedup();
-        for &v in &self.shell_vertices {
+        buf.1.sort_unstable();
+        buf.1.dedup();
+        for &v in &buf.1 {
             reach(v);
             reach(self.vertex_point(v)?);
         }

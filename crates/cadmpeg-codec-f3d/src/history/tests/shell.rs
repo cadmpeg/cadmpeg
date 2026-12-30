@@ -123,8 +123,6 @@ const TOP: &[i64] = &[2];
 #[test]
 fn shell_recipe_reads_tags_before_later_face_deletion() {
     use crate::test_support::history::{bounded_face_operand, recipe_operand_reference};
-    use cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag;
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut input = topology(false);
     input
@@ -176,10 +174,8 @@ fn bounded_shell_input() -> (
 ) {
     use crate::test_support::history::recipe_operand_reference;
     use cadmpeg_f3d_native::history_records::{
-        AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-        AsmHistoricalRelation,
+        AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
     };
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut input = AsmHistoricalTopology {
         faces: vec![100, 101, 102, 103].into(),
@@ -242,7 +238,7 @@ fn bounded_shell_input() -> (
             .persistent_subentity_tags
             .push(crate::test_support::history::face_name_tag(
                 face,
-                token,
+                &token,
                 &[10 + ordinal],
             ));
     }

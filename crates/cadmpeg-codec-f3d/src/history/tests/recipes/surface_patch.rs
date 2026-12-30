@@ -120,14 +120,14 @@ fn surface_patch_edge_refuses_face_with_incomplete_loop() {
     };
     use cadmpeg_ir::ids::{EdgeId, FaceId};
 
-    let clause = |faces: [u32; 2], edges: Vec<u32>| DesignSurfacePatchRecipeClause {
+    let clause = |faces: [u32; 2], edges: [u32; 2]| DesignSurfacePatchRecipeClause {
         fields: Vec::new(),
         face_reference_ordinals: faces.to_vec(),
         edge_reference_ordinals: edges,
         entries: Vec::new(),
     };
     let structure = DesignSurfacePatchRecipeStructure {
-        clauses: [clause([1, 2], vec![0, 3]), clause([4, 1], vec![0, 5])],
+        clauses: [clause([1, 2], [0, 3]), clause([4, 1], [0, 5])],
     };
     let reference = |candidate_faces, candidate_edges| DesignRecipeReference {
         selector: 0,
