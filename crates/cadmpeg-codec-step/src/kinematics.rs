@@ -871,7 +871,7 @@ pub(crate) fn mat4_rotation_about_axis(axis: [f64; 3], angle_rad: f64) -> [f64; 
     };
     let rows = cadmpeg_ir::transform::Turn::new(unit, angle_rad)
         .transform(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
-        .map_or(cadmpeg_ir::math::Transform::identity(), Into::into)
+        .map_or(cadmpeg_ir::transform::Transform::identity(), Into::into)
         .affine_rows();
     [
         rows[0][0], rows[0][1], rows[0][2], 0.0, rows[1][0], rows[1][1], rows[1][2], 0.0,

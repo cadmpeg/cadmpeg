@@ -12,6 +12,7 @@
 //! of its `degree` over its points.
 
 use cadmpeg_ir::math::array::cross;
+#[cfg(test)]
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;

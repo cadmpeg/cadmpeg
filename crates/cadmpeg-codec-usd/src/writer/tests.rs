@@ -1529,8 +1529,7 @@ fn trim_loops_rejects_multi_pcurve_coedge() {
 #[test]
 fn unplaced_occurrence_charges_loss_naming_its_id() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::model::{Occurrence, ProductDefinition};
-    use cadmpeg_ir::Storage;
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     let body_id = ir.geometry.bodies[0].id.clone();
@@ -1548,7 +1547,7 @@ fn unplaced_occurrence_charges_loss_naming_its_id() {
     let (_, report) = encode(&ir);
     assert!(
         report.losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.kind()
+            loss.code.to_string() == "export/value.unwritable"
                 && loss.message.contains(occ_id.as_str())
         }),
         "expected ValueUnwritable loss naming {occ_id}, got {:?}",
