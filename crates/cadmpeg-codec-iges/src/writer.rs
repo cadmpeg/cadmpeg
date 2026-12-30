@@ -2570,12 +2570,12 @@ fn append_pcurves(
     Ok(indices)
 }
 
-fn brep_entities(
+fn brep_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     ignored_carriers: &IgnoredCarrierGeometry,
-    lookup: &CurveLookup<'_>,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -3584,12 +3584,12 @@ fn undefined_bounded_surface(
     ))
 }
 
-fn topology_entities(
+fn topology_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     (ignored_carriers, seam_cuts): (&IgnoredCarrierGeometry, &rational_support::SeamCuts),
-    lookup: &CurveLookup<'_>,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -6001,8 +6001,8 @@ fn surface_entities_for_ir(
     }
 }
 
-struct SweptDirectrix<'a> {
-    lookup: &'a CurveLookup<'a>,
+struct SweptDirectrix<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     id: &'a CurveId,
     geometry: &'a CurveGeometry,
     carrier_interval: [f64; 2],
@@ -6016,7 +6016,7 @@ struct SweptDirectrix<'a> {
 fn swept_profile_ends(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    profile: &SweptDirectrix<'_>,
+    profile: &SweptDirectrix<'_, '_>,
 ) -> Result<
     (
         cadmpeg_ir::scalar::FinitePoint3,
@@ -6072,7 +6072,7 @@ fn append_directrix_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    profile: &SweptDirectrix<'_>,
+    profile: &SweptDirectrix<'_, '_>,
     span: &CurveSpan,
 ) -> Result<usize, CodecError> {
     let local_index = append_curve_entity(
