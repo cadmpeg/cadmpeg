@@ -239,7 +239,7 @@ fn read_typed_prologue(
         }
     }
     let (reference, guid) = typed_local_reference(window, typed::TAIL_REFERENCE)?;
-    if reference == 0 || guid != TYPE_GUID_CYLINDER_TAIL {
+    if reference == 0 || !guid.eq_ignore_ascii_case(TYPE_GUID_CYLINDER_TAIL) {
         return None;
     }
     Some(ExtendedCylinderPrologue {
