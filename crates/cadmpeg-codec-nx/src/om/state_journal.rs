@@ -75,7 +75,7 @@ impl JournalRow<usize> {
 
     pub(super) fn into_absolute(self, base: u64) -> Option<JournalRow> {
         JournalRow::new(
-            base.checked_add(u64::try_from(self.offset).ok()?)?,
+            super::checked_relocate(base, self.offset)?,
             self.timestamp,
             self.value,
             self.schema,

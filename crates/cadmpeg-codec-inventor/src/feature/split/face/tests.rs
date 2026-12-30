@@ -174,7 +174,7 @@ fn face_split_reads_several_items_and_charges_the_count() {
 fn several_face_items(selectors: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (source, mut properties) = fixture(false);
     let mut second = crate::feature::tests::test_property(75, face_item(selectors));
-    second.identity.type_id = RecordTypeId::from_bytes(crate::feature::FACE_ITEM_TYPE);
+    second.identity.type_id = RecordTypeId::from_bytes(crate::pmdc::class_offsets::FACE_ITEM_TYPE);
     properties.push(second);
     set_kind(
         &mut properties,
@@ -220,10 +220,10 @@ fn sketch_face_fixture() -> (
     use crate::feature::tests::test_property;
     use crate::feature::{
         PmDcEntityStyleLinkPayload, PmDcKernelEntityLinkPayload, ENTITY_STYLE_LINK_TYPE,
-        KERNEL_ENTITY_LINK_TYPE,
     };
     use crate::label::PmDcFeatureLabelPayloadWire;
     use crate::label::{PmDcFeatureLabelPayload, PmDcLinkedHeader};
+    use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
     use crate::sketch::read::PlaneFrame;
     use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch};
     use crate::sketch::PmDcSketchEntity;
@@ -259,7 +259,8 @@ fn sketch_face_fixture() -> (
             value: 0,
         },
     );
-    selection.identity.type_id = RecordTypeId::from_bytes(crate::feature::PROFILE_SELECTION_TYPE);
+    selection.identity.type_id =
+        RecordTypeId::from_bytes(crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE);
     properties.push(selection);
 
     let token = source.identity.segment_token.clone();
@@ -333,7 +334,7 @@ fn sketch_face_fixture() -> (
             participants: reference_list(&[sketch_ordinal + 1]),
         })
         .expect("valid label"),
-        RecordTypeId::from_bytes(crate::label::FEATURE_LABEL_TYPE),
+        RecordTypeId::from_bytes(crate::pmdc::class_offsets::FEATURE_LABEL_TYPE),
         token.clone(),
         100,
     );

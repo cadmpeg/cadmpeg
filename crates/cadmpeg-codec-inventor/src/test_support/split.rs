@@ -54,13 +54,14 @@ pub(crate) fn face_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.push(u8::from(side));
-    let parser = split::property_parser(split::SPLIT_BOOLEAN_TYPE).expect("Boolean parser");
+    let parser = split::property_parser(crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE)
+        .expect("Boolean parser");
     let payload =
         crate::test_support::test_fixtures::parse(&bytes, |ctx, view| parser.parse(ctx, view, 19))
             .expect("decoded side control");
     properties[4] = Located::new(
         payload,
-        RecordTypeId::from_bytes(split::SPLIT_BOOLEAN_TYPE),
+        RecordTypeId::from_bytes(crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE),
         properties[4].identity.segment_token.clone(),
         properties[4].identity.record_ordinal,
     );
@@ -86,8 +87,8 @@ pub(crate) fn face_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>
         (0, split::SPLIT_ENUM_TYPE),
         (1, crate::feature::BOOLEAN_TYPE),
         (2, split::TOOL_ENUM_TYPE),
-        (3, crate::feature::BOUNDARY_PATCH_TYPE),
-        (4, split::SPLIT_BOOLEAN_TYPE),
+        (3, crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE),
+        (4, crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE),
         (5, crate::feature::motion::BODY_SELECTION_TYPE),
         (6, crate::feature::OBJECT_COLLECTION_TYPE),
         (7, crate::feature::SURFACE_BODY_TYPE),
@@ -95,7 +96,7 @@ pub(crate) fn face_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>
         (9, crate::feature::SURFACE_BODY_TYPE),
         (10, crate::feature::SURFACE_BODY_TYPE),
         (11, crate::feature::FACE_COLLECTION_TYPE),
-        (12, crate::feature::FACE_ITEM_TYPE),
+        (12, crate::pmdc::class_offsets::FACE_ITEM_TYPE),
     ] {
         properties[index].identity.type_id = RecordTypeId::from_bytes(type_id);
     }

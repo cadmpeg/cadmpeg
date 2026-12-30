@@ -18,6 +18,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::pmdc::class_offsets::{PARAMETER_UNIT_TYPE, WORK_AXIS_TYPE};
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -60,16 +61,10 @@ pub(crate) const PARAMETER_HOLDER_TYPE: [u8; 16] = [
     0xe1, 0xc6, 0x8e, 0x25, 0x3d, 0x4f, 0x53, 0x30, 0xcc, 0x06, 0x27, 0xaf, 0x50, 0x9e, 0xe4, 0x44,
 ];
 pub(crate) const ASSEMBLY_PARAMETER_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d26);
-pub(crate) const PARAMETER_UNIT_TYPE: [u8; 16] = [
-    0xfd, 0x79, 0xa7, 0xf8, 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
-];
 pub(crate) const CONTEXT_TYPE: [u8; 16] = [
     0xe5, 0xae, 0x5e, 0x37, 0xd1, 0x11, 0xe6, 0xf4, 0x60, 0x00, 0xe5, 0xb1, 0xf1, 0xbc, 0x87, 0xb0,
 ];
 pub(crate) const COPY_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
-pub(crate) const COPY_LINE_TYPE: [u8; 16] = [
-    0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
-];
 pub(crate) const COPY_DIRECTION_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df40);
 pub(crate) const COPY_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df3e);
 pub(crate) const COPY_CIRCLE_TYPE: [u8; 16] = [
@@ -856,7 +851,7 @@ fn parse_copy(
             u: triple(offset_from_end(48, "plane u axis")?, "plane u axis")?,
             v: triple(offset_from_end(24, "plane v axis")?, "plane v axis")?,
         })
-    } else if type_id == COPY_LINE_TYPE {
+    } else if type_id == WORK_AXIS_TYPE {
         let mut cursor = Cursor::scoped("Inventor", payload);
         cursor.skip(data_offset, "line copy header")?;
         cursor.words("line copy list")?;

@@ -32,21 +32,17 @@ impl Serialize for FeaturePatternCountedReferenceLane {
             "declared_count",
             &usize::from(self.references.declared_count()),
         )?;
-        wire.serialize_entry(
-            "object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| RawToken(token))),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|(_, _, target)| target.as_deref()),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                None,
             ),
+            self.references.iter().map(|(offset, token, target)| {
+                (token.value(), RawToken(token), target.as_deref(), offset)
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(
@@ -99,10 +95,14 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
         serialize_located_tokens(
             &mut wire,
             ("selectors", "raw_selectors", None, None),
-            self.selectors
-                .as_slice()
-                .iter()
-                .map(|token| (token.atom.value(), token.atom.raw(), None, token.offset)),
+            self.selectors.as_slice().iter().map(|token| {
+                (
+                    token.atom.value(),
+                    NativeBytes::from(token.atom.raw()),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.serialize_entry(
