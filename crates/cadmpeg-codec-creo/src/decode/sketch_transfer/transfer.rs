@@ -478,7 +478,11 @@ pub(in super::super) fn transfer_sketches(
                 profiles.push(profile);
             }
         }
-        let (mut entities, profiles, mut emitted_entity_ids) = transfer_section_entities(
+        let super::entities::SectionEntitiesOutput {
+            mut entities,
+            profiles,
+            emitted_ids: mut emitted_entity_ids,
+        } = transfer_section_entities(
             ctx,
             SectionEntityTransfer {
                 scan,

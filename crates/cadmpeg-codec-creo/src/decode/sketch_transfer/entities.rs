@@ -158,17 +158,16 @@ pub(super) struct SectionEntityTransfer<'a> {
     pub source_carriers: &'a mut crate::decode::source_carriers::SourceUnitCarriers,
 }
 
+pub(super) struct SectionEntitiesOutput {
+    pub entities: Vec<SectionEntity>,
+    pub profiles: Vec<Vec<SectionUse>>,
+    pub emitted_ids: BTreeSet<SketchEntityId>,
+}
+
 pub(super) fn transfer_section_entities(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     transfer: SectionEntityTransfer<'_>,
-) -> Result<
-    (
-        Vec<SectionEntity>,
-        Vec<Vec<SectionUse>>,
-        BTreeSet<SketchEntityId>,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<SectionEntitiesOutput, cadmpeg_core::CodecError> {
     let SectionEntityTransfer {
         scan,
         ir,
@@ -849,5 +848,9 @@ pub(super) fn transfer_section_entities(
             "Sketch {sketch_id} has no resolved section placement; its local geometry remains in the sketch and its model-space section curves are unresolved"
         )));
     }
-    Ok((entities, profiles, emitted_entity_ids))
+    Ok(SectionEntitiesOutput {
+        entities,
+        profiles,
+        emitted_ids: emitted_entity_ids,
+    })
 }
