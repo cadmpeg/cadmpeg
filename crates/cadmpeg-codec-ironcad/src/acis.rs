@@ -198,4 +198,37 @@ End-of-ACIS-data\n"
             "expected unread tail loss mentioning truncation"
         );
     }
+
+    #[test]
+    fn decode_keeps_extended_records_and_reports_unmarked_end() {
+        let mut bytes = Vec::from(cadmpeg_asm::acis_header::MAGIC.as_slice());
+        for value in [2_200_u32, 0, 2, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "22.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0x0a);
+        bytes.push(0x07);
+        bytes.push(0);
+        bytes.extend_from_slice(b"\x0d\x09body%");
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.push(0x0c);
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        let header = cadmpeg_asm::acis_header::parse(&bytes).expect("extended ACIS header");
+        assert!(header.metadata.has_extended_records());
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let decoded = decode(&ctx, view, &header, "stream").expect("keeps complete record");
+        assert!(decoded.unread_tail.is_some());
+        assert!(decoded.unread.is_some());
+    }
 }

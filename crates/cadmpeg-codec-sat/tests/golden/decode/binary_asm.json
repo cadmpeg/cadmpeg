@@ -273,7 +273,21 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "framing.terminator-missing",
+            "kind": "noncanonical_source_syntax",
+            "namespace": "sat",
+            "strict_floor": "warning"
+          }
+        },
+        "message": "the binary record stream ended at byte 588 without an end record; earlier complete records were kept; complete stream retained",
+        "severity": "warning"
+      }
+    ],
     "notes": [],
     "transfer": {
       "geometry_transferred": true,

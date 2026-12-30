@@ -1259,9 +1259,19 @@ fn sphere_losses_with(
     .losses
 }
 
+fn strip_acis_end_record(source: &mut Vec<u8>) {
+    const END: &[u8] = b"\x0d\x10End-of-ACIS-data";
+    assert!(
+        source.ends_with(END),
+        "fixture must end with End-of-ACIS-data"
+    );
+    source.truncate(source.len() - END.len());
+}
+
 #[test]
 fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
     let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    strip_acis_end_record(&mut source);
     source.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
     let result = decode_bytes(&source);
     let loss = result
@@ -1271,6 +1281,22 @@ fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
         .find(|loss| loss.code == SatLossCode::FramingRecordsUnread.kind())
         .expect("unread tail loss must be reported");
     assert!(loss.message.contains("truncated"), "{}", loss.message);
+}
+
+#[test]
+fn binary_missing_terminator_keeps_records_and_reports_terminator_missing() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    strip_acis_end_record(&mut source);
+    let result = decode_bytes(&source);
+    assert!(
+        !result.ir().geometry.faces.is_empty(),
+        "expected earlier sphere face to remain decoded"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SatLossCode::FramingTerminatorMissing.kind()));
 }
 
 #[test]
