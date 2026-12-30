@@ -4296,9 +4296,9 @@ mod glyph_outline_tests {
             own: Vec::new(),
             wraps: None,
         };
-        r.hop_reads.push((2, Box::new(hop.clone())));
+        r.hop_reads.push((2, std::sync::Arc::new(hop.clone())));
         assert_eq!(
-            r.entity("moCompFace_c", 0, &super::V::Null),
+            r.entity("moCompFace_c", 0, &super::V::None),
             Some(super::WalkedEntity::Identity(Box::new(hop)))
         );
     }

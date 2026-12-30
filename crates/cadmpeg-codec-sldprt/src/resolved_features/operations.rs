@@ -417,7 +417,7 @@ fn lane_operation(
         };
         operations.push(operation);
     }
-    let (first, mut assumed) = operations.first().copied().flatten()?;
+    let (first, mut assumed) = operations.first().cloned().flatten()?;
     operations
         .into_iter()
         .all(|entry| match entry {

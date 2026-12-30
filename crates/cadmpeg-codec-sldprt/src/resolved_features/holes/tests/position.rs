@@ -633,8 +633,8 @@ fn adjacent_source_tie_returns_no_profile_instead_of_falling_through_to_bounded(
     middle.source_id = FeatureSource::from_value(11);
     history.features.extend([pos, left, right, middle]);
 
-    let lane = lane_with_position_reference(15);
-    let named = super::super::named_lanes(&[lane]);
+    let lanes = [lane_with_position_reference(15)];
+    let named = super::super::named_lanes(&lanes);
     assert!(super::super::hole_profile_from_position_source(
         &history.features[0],
         &history,

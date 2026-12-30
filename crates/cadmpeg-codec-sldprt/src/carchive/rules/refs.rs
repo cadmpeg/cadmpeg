@@ -173,7 +173,7 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         return Err(bad("no marker"));
     }
     let cnt = r.pu32(cnt_at)?;
-    if cnt > REFERENCE_HOP_LIMIT {
+    if cnt > header::REFERENCE_HOP_LIMIT {
         return Err(bad("count"));
     }
     if kind2 {

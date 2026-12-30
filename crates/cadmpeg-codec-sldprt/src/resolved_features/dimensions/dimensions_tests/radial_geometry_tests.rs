@@ -205,16 +205,16 @@ fn radial_construction_state_indexes_the_full_marker_roster() {
     use cadmpeg_ir::scalar::FiniteVector;
 
     let mut unplaced = SketchInputEntity::new(
-        "p0".into(),
-        "lane".into(),
+        "p0".to_owned(),
+        "lane".to_owned(),
         0,
         10,
         SketchInputKind::Point,
     );
     unplaced.feature_ref = Some("sk".into());
     let mut wrong_rim = SketchInputEntity::new(
-        "p1".into(),
-        "lane".into(),
+        "p1".to_owned(),
+        "lane".to_owned(),
         1,
         20,
         SketchInputKind::Point,
@@ -222,8 +222,8 @@ fn radial_construction_state_indexes_the_full_marker_roster() {
     wrong_rim.feature_ref = Some("sk".into());
     wrong_rim.coordinates_m = FiniteVector::new([0.005, 0.0]);
     let mut other_point = SketchInputEntity::new(
-        "p2".into(),
-        "lane".into(),
+        "p2".to_owned(),
+        "lane".to_owned(),
         2,
         30,
         SketchInputKind::Point,

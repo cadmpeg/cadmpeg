@@ -16,7 +16,7 @@ use super::endpoints::{
     CompactIndexedCurveRecordEnd,
 };
 use super::markers::{
-    compact_legacy_142_profile_curve_endpoints, finite_coordinate_pair, has_prefix,
+    compact_legacy_142_profile_curve_endpoints, has_prefix,
     inline_arc_coordinates, legacy_extended_profile_curve_kind, marker_head, marker_native_code,
     sketch_marker_follows, sketch_marker_prefix_at,
 };

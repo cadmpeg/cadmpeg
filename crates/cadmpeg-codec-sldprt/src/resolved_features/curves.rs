@@ -16,7 +16,7 @@ use super::endpoints::{
 };
 use super::grid::{native_cell, QUANTUM};
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, has_prefix, marker_head,
+    compact_legacy_marker_body, has_prefix, marker_head,
     marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
