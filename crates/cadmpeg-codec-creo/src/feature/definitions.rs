@@ -3197,14 +3197,17 @@ fn trim_vertex_table(
 
 fn positional_trim_vertex_table(
     payload: &[u8],
-    start: usize,
-    end: usize,
+    range: (usize, usize),
     classes: TrimTableClasses,
-    segments: Option<&FeatureSegmentTable>,
-    variables: Option<&FeatureVariableTable>,
-    trim_entities: Option<&FeatureTrimEntityTable>,
-    order_table: Option<&FeatureOrderTable>,
+    context: TrimVertexContext<'_>,
 ) -> Option<FeatureTrimVertexTable> {
+    let (start, end) = range;
+    let TrimVertexContext {
+        segments,
+        variables,
+        trim_entities,
+        order_table,
+    } = context;
     let TrimTableClasses {
         table: table_class,
         entry: entry_class,
@@ -3469,6 +3472,14 @@ pub(crate) fn unique_common_point(incident: &[&FeatureSegment]) -> Option<u32> {
         }
     }
     common
+}
+
+#[derive(Clone, Copy)]
+struct TrimVertexContext<'a> {
+    segments: Option<&'a FeatureSegmentTable>,
+    variables: Option<&'a FeatureVariableTable>,
+    trim_entities: Option<&'a FeatureTrimEntityTable>,
+    order_table: Option<&'a FeatureOrderTable>,
 }
 
 fn trim_vertex_corner_with(
@@ -6759,6 +6770,12 @@ fn definitions_in_ranges(
             |table| table.entity_ref,
             |class| positional_order_table(payload, start, end, class),
         );
+        let trim_vertex_context = TrimVertexContext {
+            segments: segments.as_ref(),
+            variables: variables.as_ref(),
+            trim_entities: trim_entities.as_ref(),
+            order_table: order_table.as_ref(),
+        };
         let trim_vertices = match trim_vertex_table(
             payload,
             start,
@@ -6770,16 +6787,7 @@ fn definitions_in_ranges(
         ) {
             Some(table) => Some(table),
             None if positional => replay_trim_vertex_classes.and_then(|classes| {
-                positional_trim_vertex_table(
-                    payload,
-                    start,
-                    end,
-                    classes,
-                    segments.as_ref(),
-                    variables.as_ref(),
-                    trim_entities.as_ref(),
-                    order_table.as_ref(),
-                )
+                positional_trim_vertex_table(payload, (start, end), classes, trim_vertex_context)
             }),
             None => None,
         };

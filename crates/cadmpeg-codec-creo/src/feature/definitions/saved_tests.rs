@@ -306,7 +306,7 @@ fn saved_entities_keep_positional_rows_when_named_prototype_fails() {
 fn definitions_keep_local_sys_with_e0_in_scalar_tail() {
     let mut payload = b"\x00\x00\x00\x00\x00\x00\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
     // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0xed with 0xe0 in tail), 0.0, 0.0
-    payload.extend_from_slice(&[0x0f, 0x18, 0xe4, 0x18, 0x0f, 0x18, 0xe4, 0x0f]);
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f]);
     payload.extend_from_slice(&[0xed, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0]);
     payload.extend_from_slice(&[0x18, 0xe4]);
     payload.extend_from_slice(b"\xe0\x00rigid_data\0");

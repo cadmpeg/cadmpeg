@@ -514,7 +514,9 @@ pub(in super::super) fn tabulated_extruded_nurbs_surface(
 /// the sweep is split into short rational-quadratic spans whose knots are the
 /// native angles. Each span stays an exact circular arc, while evaluation at
 /// the native angle matches the source chart within stored-sample precision.
-fn angular_rational_arc_profile(u_bounds: [f64; 2]) -> Option<(Vec<f64>, Vec<(f64, f64, f64)>)> {
+type AngularArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
+
+fn angular_rational_arc_profile(u_bounds: [f64; 2]) -> Option<AngularArcProfile> {
     const ANGLE_STEP: f64 = 0.01;
 
     let [u0, u1] = u_bounds;

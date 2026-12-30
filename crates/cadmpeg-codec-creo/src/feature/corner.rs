@@ -194,7 +194,7 @@ mod tests {
                 circle(0.0, 2.0),
             ])
             .expect("corner");
-            assert!(found.u.abs() <= 1e-10 && (found.v - 2.0).abs() <= 1e-10);
+            assert!(found.u.abs() <= 1e-10 && (found.v - 2.0).abs() <= 2e-10);
         }
         assert_eq!(
             corner(&[

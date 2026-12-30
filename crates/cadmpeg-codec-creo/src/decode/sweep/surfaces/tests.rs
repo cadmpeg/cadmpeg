@@ -1248,7 +1248,11 @@ fn transfer_saved_spline_curves_keeps_repeated_entity_and_definition_ids() {
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
         [0.0, 1.0, 0.0],
-        10,
+        scan.features.definitions[0]
+            .section_3d
+            .as_ref()
+            .expect("section_3d")
+            .offset,
     )
     .expect("transform");
     scan.features.section_transforms.push(transform);
