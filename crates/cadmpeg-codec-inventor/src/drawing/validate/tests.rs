@@ -49,8 +49,7 @@ fn reference_findings(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut namespace = NativeNamespace::default();
     namespace.set_arena(&ctx, "drawing_metadata_references", records)?;
-    let mut findings = Vec::new();
-    validate_native(
+    let findings = validate_native(
         &ctx,
         &namespace,
         &[],
@@ -58,7 +57,6 @@ fn reference_findings(
         &[],
         std::slice::from_ref(section),
         false,
-        &mut findings,
     )?;
     Ok(findings.len())
 }

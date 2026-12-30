@@ -300,7 +300,7 @@ pub(crate) fn validate_native(
     let mut findings = Vec::new();
     validate_databases(&data, &mut findings);
     validate_segments(&data, &mut findings);
-    crate::drawing::validate_native(
+    findings.extend(crate::drawing::validate_native(
         ctx,
         namespace,
         &data.records,
@@ -308,8 +308,7 @@ pub(crate) fn validate_native(
         &data.registry,
         &data.meta_sections,
         document_kind(ir) == Some("drawing"),
-        &mut findings,
-    )?;
+    )?);
     validate_active_carrier(&data, &mut findings);
     for detail in crate::feature::history_states::validate(
         &data.feature_history_states,
@@ -521,6 +520,21 @@ fn validate_history_and_am_dc(
 }
 
 fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
+    fn issue_keys(issues: &[RecordIssue]) -> HashSet<(&str, u32)> {
+        issues
+            .iter()
+            .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
+            .collect()
+    }
+    type OptionalArenaCheck<'a> = (
+        &'static str,
+        bool,
+        &'a [&'static str],
+        &'a [[u8; 16]],
+        &'a HashSet<(&'a str, u32)>,
+        &'a dyn Fn(u8) -> bool,
+        bool,
+    );
     if data.records.is_empty() {
         return;
     }
@@ -537,12 +551,6 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             )
         })
         .collect::<HashMap<_, _>>();
-    fn issue_keys(issues: &[RecordIssue]) -> HashSet<(&str, u32)> {
-        issues
-            .iter()
-            .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
-            .collect()
-    }
     let feature_issues = issue_keys(&data.feature_record_issues);
     let sketch_issues = issue_keys(&data.sketch_record_issues);
     let design_issues = issue_keys(&data.design_record_issues);
@@ -574,15 +582,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
     let pmdc_amdc: &[&str] = &["pm_dc", "am_dc"];
     let pmapp: &[&str] = &["pm_app"];
     let amrx: &[&str] = &["am_rx"];
-    let checks: [(
-        &str,
-        bool,
-        &[&str],
-        &[[u8; 16]],
-        &HashSet<(&str, u32)>,
-        &dyn Fn(u8) -> bool,
-        bool,
-    ); 18] = [
+    let checks: [OptionalArenaCheck<'_>; 18] = [
         (
             "pm_dc_sheet_metal_flanges",
             data.pm_dc_sheet_metal_flanges.is_empty(),

@@ -29,14 +29,14 @@ pub(crate) fn validate_native(
     registry: &[SegmentRegistryRecord],
     sections: &[MetaSectionRecord],
     drawing_document: bool,
-    findings: &mut Vec<Finding>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<Finding>, CodecError> {
+    let mut findings = Vec::new();
     let has_drawing_arenas = namespace
         .arenas()
         .keys()
         .any(|name| name.as_str().starts_with("drawing_"));
     if !has_drawing_arenas && !drawing_document {
-        return Ok(());
+        return Ok(findings);
     }
     let registry = cadmpeg_core::decode::unique_index(
         registry
@@ -56,7 +56,7 @@ pub(crate) fn validate_native(
                 None,
             ));
         }
-        return Ok(());
+        return Ok(findings);
     }
     let records: Vec<Record> = match namespace.arena_as_for_decode(ctx, "drawing_records") {
         Ok(records) => records,
@@ -65,7 +65,7 @@ pub(crate) fn validate_native(
                 DRAWING_RECORDS,
                 "Inventor drawing native records are invalid",
             )?);
-            return Ok(());
+            return Ok(findings);
         }
     };
     let tables: Vec<Tables> = match namespace.arena_as_for_decode(ctx, "drawing_reference_tables") {
@@ -75,7 +75,7 @@ pub(crate) fn validate_native(
                 DRAWING_RECORDS,
                 "Inventor drawing reference tables are invalid",
             )?);
-            return Ok(());
+            return Ok(findings);
         }
     };
     let table_meta =
@@ -175,7 +175,7 @@ pub(crate) fn validate_native(
                     DRAWING_RECORDS,
                     "Inventor drawing metadata references are invalid",
                 )?);
-                return Ok(());
+                return Ok(findings);
             }
         };
     let mut by_token = BTreeMap::<&str, Vec<&MetadataReference>>::new();
@@ -251,7 +251,7 @@ pub(crate) fn validate_native(
                     DRAWING_RECORDS,
                     "Inventor drawing refusal records are invalid",
                 )?);
-                return Ok(());
+                return Ok(findings);
             }
         };
     let mut issue_ids = HashSet::new();
@@ -267,7 +267,7 @@ pub(crate) fn validate_native(
             ));
         }
     }
-    Ok(())
+    Ok(findings)
 }
 
 fn family_for_segment(kind: &str, entry: &SegmentRegistryRecord) -> Option<crate::rse::Family> {
