@@ -30,9 +30,11 @@ as `Contents/Config-0-Partition`.
 
 The decoder reads a compound document whose last DIFAT sector links to
 FREESECT, and a stream whose chain has no ENDOFCHAIN terminator. Each such
-deviation is the loss `sldprt/container.noncanonical`. This code carries
-strict floor Warning (CADIR §3.2), so a pinned decode refuses the document. A
-stream whose chain is broken is given up as a `compound-stream` part (§1.5).
+deviation is the loss `sldprt/container.noncanonical`. A native file whose
+members are read without their checksums (§1.1) carries the same loss.
+This code carries strict floor Warning (CADIR §3.2), so a pinned decode refuses
+the document. A stream whose chain is broken is given up as a
+`compound-stream` part (§1.5).
 No other SolidWorks code carries a strict floor.
 
 A directory slot whose object-type byte is zero is unallocated. Its name,
@@ -183,6 +185,17 @@ End-of-stream coincides with the interval end; trailing compressed-interval
 bytes are invalid. Empty members obey the same size, CRC, and stream-end
 rules. Marker-shaped bytes inside a validated compressed interval are payload
 bytes, not cache cells or directory records.
+
+A member that fails its CRC is given up as a `native-block` part (§1.5), with
+one exception. The decoder reads the members that a closed directory (§1.3)
+names without their checksums when at least two members that hold bytes inflate
+to their declared size, and no member that holds bytes matches its `crc32`
+field. An empty member does not count, because its CRC-32 is 0, which is also
+the value of a field that is not filled. The assumed reading is that the writer
+does not store payload checksums (CM-6066). A member that does not inflate to its
+declared size is still given up. The file carries the loss
+`sldprt/container.noncanonical`: a changed byte that leaves the size of a
+member as declared is not found.
 
 The zero-extra local-field projection has a 26-byte fixed prefix. It starts at
 the field marker and preserves the existing packed field names:
@@ -424,7 +437,8 @@ consistent scaling equations, and exact EOF closure. Exact closure of the
 directory, EOCD tail, and cache-cell grid is what a sound file has and what
 the writer needs; when those checks fail on decode, every local block whose
 DEFLATE, size, and CRC checks pass is kept and only the directory or grid is
-given up as a `native-directory` part (§1.5). Opaque prefix, residual, and
+given up as a `native-directory` part (§1.5). Without a closed directory no
+block is read without its checksum (§1.1). Opaque prefix, residual, and
 signature bytes are retained exactly; zero or `ff` bytes are valid opaque
 values. Their values do not select directory membership.
 
@@ -460,7 +474,8 @@ member at +0 explodes is given up as a
 `compound-stream` part with the loss `record.unreadable`. A given-up stream keeps the
 bytes of the sectors its chain reached before it stopped. A native block
 that a ZIP central entry names and whose DEFLATE member, size or CRC fails is
-given up; the directory and its other members are read.
+given up; the directory and its other members are read. In a file that is read
+without checksums (§1.1), only the DEFLATE member and the size decide.
 
 A `history-member` part is `record.unreadable` when the member holds no XML
 payload, when its bytes are not text, and when its XML is not well formed. It
