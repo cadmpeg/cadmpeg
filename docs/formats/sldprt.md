@@ -3756,15 +3756,16 @@ node is a WORLD.
 
 The section of the active configuration states that the part has no body when both of these hold:
 
-- The partition reads to its terminator with no BODY among its nodes.
+- The partition reads to its terminator with no BODY among its nodes, under field lists that its
+  schema establishes (§3.1).
 - Each deltas stream, where one exists, reads to its end (`parasolid.md` §4.2), and neither its nodes
   nor its map entries name a BODY.
 
 The decoder reports `geometry.no-body-stated` when the section states it, the document stores no
 imported body, no part of the document is given up, and the model has no body and no untransferred
-mesh body. A stream that ends early, a node that does not read, and an active configuration without
-an index (§3.2) state nothing, and the decoder does not report the code. An assembly document does
-not report it.
+mesh body. A stream that ends early, a node that does not read, a wrapper that gives no stream
+(§3), assumed field lists, and an active configuration without an index (§3.2) state nothing, and
+the decoder does not report the code. An assembly document does not report it.
 
 **The bodies are independent.** Each stream reuses the same small attribute ids; each stream is its
 own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,

@@ -8,7 +8,7 @@ use cadmpeg_parasolid::stream::DescriptionKind;
 use super::local_bodies_entries;
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::container::{self, configuration_index, ContainerScan, Section};
-use crate::parasolid::ExtractedStream;
+use crate::parasolid::{ExtractedStream, StreamCarrier, WRAPPED_PAYLOAD_MAGIC};
 
 /// Whether each partition and deltas stream of the active configuration reads
 /// to its end without a BODY, and no section holds an imported body. `site` is
@@ -30,22 +30,48 @@ pub(super) fn is_stated(scan: &ContainerScan<'_>, site: &str) -> bool {
                 && (is_deltas_name(name)
                     || container::is_partition_section(name)
                     || scan.is_configuration_body(name)));
-        !holds_bodies || streams_state_no_body(section.ps_streams())
+        !holds_bodies || states_no_body(section)
     })
 }
 
-fn streams_state_no_body(streams: &[ExtractedStream]) -> bool {
+fn states_no_body(section: Section<'_>) -> bool {
+    let streams = section.ps_streams();
     !streams.is_empty()
-        && streams.iter().all(|stream| {
-            let stated = match crate::parasolid::stream_kind(&stream.header) {
-                DescriptionKind::Deltas => DeltasRecords::states_no_body(&stream.payload),
-                DescriptionKind::Partition
-                | DescriptionKind::Plain
-                | DescriptionKind::Mesh
-                | DescriptionKind::Unresolved => PrimaryRecords::states_no_body(&stream.payload),
-            };
-            matches!(stated, Ok(true))
-        })
+        && reads_each_wrapper(section)
+        && streams.iter().all(stream_states_no_body)
+}
+
+/// Whether each wrapper that `section` stores gives a stream. The stream split
+/// drops a chained section whose length does not fit its payload.
+fn reads_each_wrapper(section: Section<'_>) -> bool {
+    let wrapped = section
+        .ps_streams()
+        .iter()
+        .filter(|stream| !matches!(stream.carrier, StreamCarrier::Direct))
+        .count();
+    memchr::memmem::find_iter(section.payload(), &WRAPPED_PAYLOAD_MAGIC).count() <= wrapped
+}
+
+fn stream_states_no_body(stream: &ExtractedStream) -> bool {
+    match crate::parasolid::stream_kind(&stream.header) {
+        DescriptionKind::Deltas => {
+            matches!(DeltasRecords::states_no_body(&stream.payload), Ok(true))
+        }
+        DescriptionKind::Partition
+        | DescriptionKind::Plain
+        | DescriptionKind::Mesh
+        | DescriptionKind::Unresolved => partition_states_no_body(&stream.payload),
+    }
+}
+
+/// Whether `payload` states no body under field lists that its schema
+/// establishes. Assumed field lists prove nothing about the stored nodes.
+fn partition_states_no_body(payload: &[u8]) -> bool {
+    matches!(PrimaryRecords::states_no_body(payload), Ok(true))
+        && matches!(
+            PrimaryRecords::read(payload),
+            Ok(Some(records)) if records.assumed_schema().is_none()
+        )
 }
 
 fn is_imported_bodies_name(name: &str) -> bool {

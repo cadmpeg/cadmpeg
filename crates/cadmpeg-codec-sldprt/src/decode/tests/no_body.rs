@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The note that the active configuration's body section states no body.
 
-use std::io::Cursor;
+use std::io::{Cursor, Write as _};
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::report::Severity;
@@ -21,13 +21,33 @@ const SECOND: &str = "Contents/Config-1-Partition";
 
 /// A partition of its WORLD node alone.
 fn empty_partition() -> Vec<u8> {
+    empty_partition_of("SCH_999_13006")
+}
+
+fn empty_partition_of(schema: &str) -> Vec<u8> {
     let mut world = vec![P(1); 7];
     world.extend([L(true), P(1), I(1), I(1)]);
-    direct_sequence_of("SCH_999_13006", &[(101, 2, world)]).0
+    direct_sequence_of(schema, &[(101, 2, world)]).0
 }
 
 fn empty_deltas() -> Vec<u8> {
     test_pmarks::complete(test_pmarks::prefix(1))
+}
+
+/// A chained section of one frame that holds `stream`. Its length field states
+/// `excess` bytes more than the section holds.
+fn chained(stream: &[u8], excess: u32) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(stream).unwrap();
+    let member = encoder.finish().unwrap();
+    let length = |bytes: &[u8]| u32::try_from(bytes.len()).unwrap();
+    let mut chain = crate::layout::zlb_wrapper_header::MAGIC_VALUE.to_vec();
+    chain.extend(length(stream).to_le_bytes());
+    chain.extend(length(&member).to_le_bytes());
+    chain.extend(member);
+    let mut section = (length(&chain) + excess).to_le_bytes().to_vec();
+    section.extend(chain);
+    section
 }
 
 fn solid_partition() -> Vec<u8> {
@@ -101,6 +121,29 @@ fn a_stream_that_ends_early_states_nothing() {
     ] {
         assert!(active_part_notes(&[(FIRST, section)]).is_empty());
     }
+}
+
+#[test]
+fn a_chained_section_that_gives_no_stream_withholds_the_note() {
+    let sections = |excess| {
+        [
+            chained(&empty_partition(), 0),
+            chained(&empty_deltas(), excess),
+        ]
+        .concat()
+    };
+    assert_eq!(active_part_notes(&[(FIRST, sections(0))]), [Severity::Info]);
+    assert!(active_part_notes(&[(FIRST, sections(9))]).is_empty());
+
+    let beside_a_direct_stream = [empty_partition(), chained(&empty_deltas(), 0)].concat();
+    assert!(active_part_notes(&[(FIRST, beside_a_direct_stream)]).is_empty());
+}
+
+#[test]
+fn a_partition_under_assumed_field_lists_states_nothing() {
+    let partition = empty_partition_of("SCH_999_16100");
+    assert!(cadmpeg_parasolid::records::PrimaryRecords::states_no_body(&partition).unwrap());
+    assert!(active_part_notes(&[(FIRST, partition)]).is_empty());
 }
 
 #[test]
