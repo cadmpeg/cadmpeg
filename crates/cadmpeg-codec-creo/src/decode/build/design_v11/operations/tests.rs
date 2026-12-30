@@ -7,7 +7,7 @@ use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
@@ -214,6 +214,38 @@ fn stored_round_input_edges_keep_names_and_native_identifiers() {
     assert_eq!(picks[1].target, PickTarget::Native { within: None });
     assert_eq!(picks[1].native, Some(super::super::names::native(12)));
     assert!(edges.native.is_some());
+}
+
+#[test]
+fn settled_input_edges_name_their_feature_and_leave_the_round_complete() {
+    let projected = project(Operation::Round(Round {
+        edges: Operand::Input {
+            entities: vec![(feature(10), 9), (feature(40), 12)],
+        },
+        radius: Some(positive(2.0)),
+    }));
+    assert!(!projected.partial);
+    let FeatureOperation::Fillet(fillet) = projected.operation else {
+        panic!("fillet");
+    };
+    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+        panic!("edge set");
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("named edges");
+    };
+    let [named, native] = picks.as_slice() else {
+        panic!("two edges");
+    };
+    assert_eq!(named.target, from_feature_10(NameKind::Edge));
+    assert_eq!(named.native, Some(super::super::names::native(9)));
+    assert_eq!(
+        native.target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(feature(40)))
+        }
+    );
+    assert_eq!(native.native, Some(super::super::names::native(12)));
 }
 
 #[test]

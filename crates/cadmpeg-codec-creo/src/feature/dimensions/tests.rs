@@ -233,10 +233,13 @@ fn equal_chamfer_rows_state_one_distance_and_conflicts_withhold_it() {
     };
     let first = later(b"\x2f\x14\x00");
     for (second, expected) in [
-        (b"\x2f\x14\x00".as_slice(), Some(positive(5.0))),
-        (b"\x2f\x18\x00", None),
-        (b"\xe1", None),
-        (b"\x18", None),
+        (
+            b"\x2f\x14\x00".as_slice(),
+            RoundDimensionRadius::Constant(positive(5.0)),
+        ),
+        (b"\x2f\x18\x00", RoundDimensionRadius::Ambiguous),
+        (b"\xe1", RoundDimensionRadius::Ambiguous),
+        (b"\x18", RoundDimensionRadius::Ambiguous),
     ] {
         let second = later(second);
         let rows = dimensions(
@@ -250,7 +253,7 @@ fn equal_chamfer_rows_state_one_distance_and_conflicts_withhold_it() {
             )
             .0,
         );
-        assert_eq!(super::chamfer_distance(&rows, 100), expected);
+        assert_eq!(super::chamfer_size(&rows, 100), expected);
     }
 }
 

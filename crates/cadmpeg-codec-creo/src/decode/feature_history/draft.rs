@@ -48,6 +48,7 @@ use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
+use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::exactly_one;
 use crate::vecmath::{local_system_lanes, normalize};
@@ -563,12 +564,14 @@ pub(in super::super) fn schema_operation(
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        let measured = chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
-            .and_then(PositiveLength::new);
-        let distance = measured.or_else(|| {
-            crate::feature::dimensions::chamfer_distance(&scan.features.dimensions, feature_id)
-                .and_then(|distance| PositiveLength::new(distance.get()))
-        });
+        let distance = match chamfer_size(&scan.features.dimensions, feature_id) {
+            RoundDimensionRadius::Constant(distance) => Some(distance.get()),
+            RoundDimensionRadius::Ambiguous => None,
+            RoundDimensionRadius::NotPresent => {
+                chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+            }
+        }
+        .and_then(PositiveLength::new);
         return Ok(Operation::Chamfer(Chamfer {
             edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
                 .unwrap_or(Edges::Unread),

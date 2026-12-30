@@ -44,6 +44,10 @@ pub(super) enum Operand<I> {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
+    /// Stored or inferred input entities, each with the feature that made it.
+    Input {
+        entities: Vec<(FeatureId, u32)>,
+    },
     Partial {
         ids: Vec<u32>,
         native: NonBlankString,
@@ -73,7 +77,11 @@ impl<I> Operand<I> {
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
-            Self::Current { .. } | Self::Partial { .. } | Self::Native(_) | Self::Unread => &[],
+            Self::Current { .. }
+            | Self::Input { .. }
+            | Self::Partial { .. }
+            | Self::Native(_)
+            | Self::Unread => &[],
         }
         .iter()
         .map(|(feature, _)| feature)

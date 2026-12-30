@@ -129,16 +129,6 @@ pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> Ro
     )
 }
 
-pub(crate) fn chamfer_distance(
-    dimensions: &[ModelDimension],
-    feature_id: u32,
-) -> Option<PositiveReal> {
-    match chamfer_size(dimensions, feature_id) {
-        RoundDimensionRadius::Constant(value) => Some(value),
-        _ => None,
-    }
-}
-
 pub(crate) fn chamfer_size(dimensions: &[ModelDimension], feature_id: u32) -> RoundDimensionRadius {
     RoundDimensionRadius::from_values(
         dimensions

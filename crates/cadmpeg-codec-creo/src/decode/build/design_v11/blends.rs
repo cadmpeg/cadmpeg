@@ -1,34 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Input-edge references and stored constant blend sizes.
+//! Input edges and stored constant sizes of rounds and chamfers, settled on
+//! the feature records before coverage and the design read them.
 
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::NameKind;
-use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, NativeOwner, PickTarget, Picked, Selection,
-};
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::container::{expanded_section_for, section_region, ContainerScan};
+use crate::decode::operation::{Chamfer, Edges, Operation, Round};
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::dimensions::{self, RoundDimensionRadius};
 use crate::identity::numbered_identity;
 use crate::loss::CreoLossCode;
 
-use super::names::{Names, FEATURE};
-use super::operations::selections;
+use super::names::FEATURE;
 
-fn input_edges<O: MemberOrder>(
+type Order = BTreeMap<FeatureId, usize>;
+
+fn input_edges(
     scan: &ContainerScan<'_>,
+    order: &Order,
     holder: &FeatureId,
     ids: &[u32],
-    names: &Names,
-) -> Option<Selection<O>> {
+) -> Option<Edges> {
     let curves = &scan.curves;
-    let picks = ids
+    let place = order.get(holder)?;
+    let entities = ids
         .iter()
         .map(|id| {
             // The first row of a curve array is its labelled prototype.
@@ -48,20 +46,10 @@ fn input_edges<O: MemberOrder>(
             let generator = generators.next()??;
             generators.next().is_none().then_some(())?;
             let owner = FeatureId::mint(format!("{FEATURE}{generator}")).ok()?;
-            names.precedes(&owner, holder).then_some(())?;
-            let mut pick = names.pick(NameKind::Edge, *id, holder);
-            if matches!(pick.target, PickTarget::Native { .. }) {
-                pick = Picked {
-                    native: Some(super::names::native(*id)),
-                    ..Picked::new(PickTarget::Native {
-                        within: Some(NativeOwner::Feature(owner)),
-                    })
-                };
-            }
-            Some(pick)
+            (order.get(&owner)? < place).then_some((owner, *id))
         })
         .collect::<Option<Vec<_>>>()?;
-    Selection::named(Anchor::Input, picks).ok()
+    Some(Edges::Input { entities })
 }
 
 type EdgeSources = (Option<Vec<u32>>, Option<Vec<u32>>);
@@ -91,102 +79,64 @@ fn stored_edges(scan: &ContainerScan<'_>, feature: u32) -> Option<EdgeSources> {
     Some((stored, boundaries))
 }
 
-pub(super) fn project(
+pub(in crate::decode::build) fn settle(
     scan: &ContainerScan<'_>,
-    ir: &mut CadIr,
-    names: &Names,
-    losses: &mut Vec<LossNote>,
-) {
-    for feature in &mut ir.design.features {
-        let Some(id) = numbered_identity(feature.id.as_str(), FEATURE) else {
+    carriers: &mut SourceUnitCarriers,
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    let order = carriers
+        .features()
+        .iter()
+        .enumerate()
+        .map(|(index, record)| (record.id.clone(), index))
+        .collect::<Order>();
+    for record in carriers.features_mut() {
+        let Some(id) = numbered_identity(record.id.as_str(), FEATURE) else {
             continue;
         };
-        let (edges, size) = match &mut feature.definition.operation {
-            FeatureOperation::Fillet(fillet) => {
-                let [FilletSet::Edges { edges, section, .. }] = fillet.sets.as_mut_slice() else {
-                    continue;
-                };
-                (edges, &mut section.size)
+        match &mut record.operation {
+            Operation::Round(Round { edges, radius }) => {
+                settle_edges(scan, &order, &record.id, &mut losses, id, edges);
+                let stored = dimensions::round_radius(&scan.features.dimensions, id);
+                if stored == RoundDimensionRadius::Ambiguous {
+                    *radius = None;
+                    losses.push(unresolved_size(&record.id));
+                }
             }
-            FeatureOperation::Chamfer(_) => {
-                project_chamfer(scan, feature, names, losses, id);
-                continue;
+            Operation::Chamfer(Chamfer { edges, distance }) => {
+                settle_edges(scan, &order, &record.id, &mut losses, id, edges);
+                match dimensions::chamfer_size(&scan.features.dimensions, id) {
+                    RoundDimensionRadius::Ambiguous => {
+                        *distance = None;
+                        losses.push(unresolved_size(&record.id));
+                    }
+                    RoundDimensionRadius::Constant(_) if distance.is_some() => {
+                        losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
+                            "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", record.id
+                        )));
+                    }
+                    RoundDimensionRadius::Constant(_) | RoundDimensionRadius::NotPresent => {}
+                }
             }
-            _ => continue,
-        };
-        project_edges(scan, &feature.id, names, losses, id, edges);
-        let stored = dimensions::round_radius(&scan.features.dimensions, id);
-        if stored != RoundDimensionRadius::NotPresent {
-            *size = constant_size(scan, stored, &feature.id, losses)
-                .map(|radius| FilletSize::Radius(Dimension::Literal(radius)));
+            _ => {}
         }
     }
+    losses
 }
 
-fn project_chamfer(
-    scan: &ContainerScan<'_>,
-    feature: &mut cadmpeg_ir::design::feature::Feature,
-    names: &Names,
-    losses: &mut Vec<LossNote>,
-    id: u32,
-) {
-    let FeatureOperation::Chamfer(chamfer) = &mut feature.definition.operation else {
-        return;
-    };
-    let [set] = chamfer.sets.as_mut_slice() else {
-        return;
-    };
-    project_edges(scan, &feature.id, names, losses, id, &mut set.edges);
-    let stored = dimensions::chamfer_size(&scan.features.dimensions, id);
-    if stored == RoundDimensionRadius::NotPresent {
-        return;
-    }
-    set.size = constant_size(scan, stored, &feature.id, losses).map(|distance| {
-        losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
-            "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", feature.id
-        )));
-        ChamferSize::Distance(Dimension::Literal(distance))
-    });
+fn unresolved_size(feature: &FeatureId) -> LossNote {
+    CreoLossCode::FeatureBlendSizeUnresolved.note(format!(
+        "Blend {feature} has conflicting, unread, or unsupported stored dimensions; its constant size is unread"
+    ))
 }
 
-fn constant_size(
+fn settle_edges(
     scan: &ContainerScan<'_>,
-    stored: RoundDimensionRadius,
-    feature: &FeatureId,
-    losses: &mut Vec<LossNote>,
-) -> Option<PositiveLength> {
-    match stored {
-        RoundDimensionRadius::Constant(value) => {
-            let scale = scan
-                .framing
-                .principal_unit
-                .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm)
-                .map_or(1.0, cadmpeg_ir::scalar::PositiveReal::get);
-            let size = PositiveLength::new(value.get() * scale);
-            if size.is_none() {
-                losses.push(CreoLossCode::FeatureBlendSizeUnresolved.note(format!(
-                    "Blend {feature} stored size cannot be represented in millimetres"
-                )));
-            }
-            size
-        }
-        RoundDimensionRadius::Ambiguous => {
-            losses.push(CreoLossCode::FeatureBlendSizeUnresolved.note(format!(
-                "Blend {feature} has conflicting, unread, or unsupported stored dimensions; its constant size is unread"
-            )));
-            None
-        }
-        RoundDimensionRadius::NotPresent => None,
-    }
-}
-
-fn project_edges<O: MemberOrder>(
-    scan: &ContainerScan<'_>,
+    order: &Order,
     holder: &FeatureId,
-    names: &Names,
     losses: &mut Vec<LossNote>,
     id: u32,
-    edges: &mut Selection<O>,
+    edges: &mut Edges,
 ) {
     if scan
         .features
@@ -211,14 +161,14 @@ fn project_edges<O: MemberOrder>(
         }
         (None, Some(boundaries)) if !boundaries.is_empty() => boundaries,
         _ => {
-            *edges = selections::unread();
+            *edges = Edges::Unread;
             losses.push(CreoLossCode::FeatureBlendEdgesUnresolved.note(format!(
                 "Blend {holder} has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread"
             )));
             return;
         }
     };
-    *edges = match input_edges(scan, holder, &ids, names) {
+    *edges = match input_edges(scan, order, holder, &ids) {
         Some(selection) => {
             if inferred {
                 losses.push(CreoLossCode::FeatureBlendEdgesInferred.note(format!(
@@ -231,7 +181,7 @@ fn project_edges<O: MemberOrder>(
             losses.push(CreoLossCode::FeatureBlendEdgesUnresolved.note(format!(
                 "Blend {holder} input references {ids:?} do not each resolve to one earlier topology row"
             )));
-            selections::unread()
+            Edges::Unread
         }
     };
 }

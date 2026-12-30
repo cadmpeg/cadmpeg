@@ -5769,7 +5769,9 @@ This is an assumption about the unread dimension scheme, charged as
 `feature.chamfer-distance-assumed` (DE-40). Another dimension kind, an
 unread value, or unequal stored distances leaves the constant size unread
 and charges `feature.blend-size-unresolved`.
-A round uses the same refusal rule for its owned radius elements.
+A round reads only its owned `dim_type` `3` elements and ignores its elements
+of another kind. An unread value or unequal radii leaves its constant radius
+unread and charges `feature.blend-size-unresolved`.
 Stored constant radii and distances take precedence over measurements of
 the finished body. An unread or conflicting stored size has no measured
 replacement. Length values use the model length unit and scale to
