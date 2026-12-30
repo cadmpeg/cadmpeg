@@ -1121,7 +1121,7 @@ pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
 /// a point record whose selector has bit 0 set, listed or after a 48-byte or
 /// 42-byte head, where every such record is a marker; a line, arc or circle
 /// record ([`line_or_arc_record`]), listed or after those heads, whose
-/// selector has bit 0 set and no bit but 0, 2 and 3, or whose selector is the
+/// selector has bit 0 set and no bit but 0, 2 and 3, or is `0`, or whose selector is the
 /// construction bit alone, listed or not; or a listed point record of type 2
 /// or 19, or of type 6 or 8 under [`Helper::PointType`], or of selector 0 and
 /// point type 0 under [`Helper::SelectorZero`]. Another curve record, such as a spline, is
@@ -1141,7 +1141,7 @@ pub(crate) fn helper_record(
     }
     let selector = record_selector(payload, offset)?;
     let open = selector & SELECTOR_OPEN_BIT != 0;
-    let open_kind = if deleted_selector(selector) {
+    let open_kind = if deleted_selector(selector) || selector == 0 {
         Helper::Deleted
     } else {
         Helper::Stated
@@ -1176,10 +1176,13 @@ fn deleted_selector(selector: u16) -> bool {
     selector & bits == bits
 }
 
-/// Whether a line, arc or circle record of `selector` is a helper by bit 0: the
-/// record of a deleted entity, or a record of selector `1` or `9`.
+/// Whether a line, arc or circle record of `selector` is a helper: the record of a
+/// deleted entity, one of selector `1` or `9`, or one of selector `0`, a copy that
+/// a pattern leaves out.
 fn helper_curve_selector(selector: u16) -> bool {
-    deleted_selector(selector) || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
+    selector == 0
+        || deleted_selector(selector)
+        || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
 }
 
 /// Whether the curve record at `offset` is a line or an arc or a full circle:
