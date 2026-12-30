@@ -29,6 +29,7 @@ fn is_blank(value: &str) -> bool {
 
 const SUFFIX_WITH_TABLE_LEN: usize = suffix_head::LEN + pattern_table::LEN + suffix_tail::LEN;
 const SUFFIX_WITHOUT_TABLE_LEN: usize = suffix_head::LEN + suffix_tail::LEN;
+pub(crate) const SHORT_LEGACY_SUFFIX_LEN: usize = 11;
 
 /// The bytes of a model-state suffix whose occurrence-pattern table holds
 /// `patterns`.
@@ -53,7 +54,9 @@ pub(crate) fn model_state_issue(
     name: &str,
 ) -> Option<&'static str> {
     let without_table = cadmpeg_core::decode::u64_from_index(SUFFIX_WITHOUT_TABLE_LEN);
-    let stores_no_table = patterns.is_empty() && suffix_len == without_table;
+    let short_legacy = cadmpeg_core::decode::u64_from_index(SHORT_LEGACY_SUFFIX_LEN);
+    let stores_no_table =
+        patterns.is_empty() && (suffix_len == without_table || suffix_len == short_legacy);
     if !stores_no_table && suffix_len_with(patterns) != Some(suffix_len) {
         Some("suffix_len must be the length of the suffix that holds occurrence_patterns")
     } else if is_blank(name) {
@@ -1426,10 +1429,11 @@ mod tests {
             extents: [2, 1],
             sources,
         };
-        // 77 has no table and 81 an empty table. A pattern adds 16 bytes, a
-        // source 8, and a copy 16.
+        // 11 is the short schema-15 section-version-15 part suffix, 77 has no
+        // table, and 81 has an empty table. A pattern adds 16 bytes, a source
+        // 8, and a copy 16.
         for (patterns, stored) in [
-            (vec![], &[77, 81][..]),
+            (vec![], &[11, 77, 81][..]),
             (vec![pattern(vec![])], &[97]),
             (vec![pattern(vec![source(0)])], &[105]),
             (
