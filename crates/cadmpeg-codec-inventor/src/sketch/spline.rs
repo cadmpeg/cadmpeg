@@ -190,7 +190,7 @@ impl SplineRecord {
         {
             return None;
         }
-        curve.clamped_curve(false)
+        curve.domain_curve().ok()
     }
 
     pub(super) fn closed_curve(&self) -> Option<PcurveNurbs> {
@@ -220,7 +220,7 @@ impl SplineRecord {
         {
             return None;
         }
-        curve.clamped_curve(true)
+        curve.domain_curve().ok()
     }
 
     pub(crate) fn ordered_end_references(&self) -> Vec<PmDcReference> {
@@ -294,13 +294,12 @@ pub(super) fn verify_endpoint_points(
         return Err(CurveRefusal::EndpointJoin);
     }
     for (reference, pole) in ends.into_iter().zip(poles) {
-        let ordinal = reference
-            .record_ordinal()
-            .ok_or(CurveRefusal::EndpointJoin)?;
-        let endpoint = entities
-            .get(&(entity.identity.segment_token.as_str(), ordinal))
-            .and_then(Option::as_ref)
-            .ok_or(CurveRefusal::EndpointJoin)?;
+        let (endpoint, position) = super::point_record(
+            entity.identity.segment_token.as_str(),
+            reference.index(),
+            entities,
+        )
+        .ok_or(CurveRefusal::EndpointJoin)?;
         if endpoint.identity.type_id
             != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
             || endpoint.sketch.index() != entity.sketch.index()
@@ -308,9 +307,6 @@ pub(super) fn verify_endpoint_points(
         {
             return Err(CurveRefusal::EndpointJoin);
         }
-        let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-            return Err(CurveRefusal::EndpointJoin);
-        };
         if !position
             .iter()
             .zip(pole.iter())
@@ -330,13 +326,6 @@ impl SplineCurve {
         }
         self.polynomial(self.poles.first() == self.poles.last())
             .ok_or(CurveRefusal::Controls)
-    }
-
-    fn clamped_curve(&self, periodic: bool) -> Option<PcurveNurbs> {
-        if self.clamped_domain()? != self.interval {
-            return None;
-        }
-        self.polynomial(periodic)
     }
 
     fn polynomial(&self, periodic: bool) -> Option<PcurveNurbs> {
@@ -401,31 +390,13 @@ fn checked_curve(
         }
         let curve = data.open_curve().ok_or(CurveRefusal::Controls)?;
         let poles = [
-            data.primary.poles.first().ok_or(CurveRefusal::Controls)?,
-            data.primary.poles.last().ok_or(CurveRefusal::Controls)?,
+            *data.primary.poles.first().ok_or(CurveRefusal::Controls)?,
+            *data.primary.poles.last().ok_or(CurveRefusal::Controls)?,
         ];
-        for (reference, pole) in data.points.references().iter().zip(poles) {
-            let ordinal = reference
-                .record_ordinal()
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            let endpoint = entities
-                .get(&(entity.identity.segment_token.as_str(), ordinal))
-                .and_then(Option::as_ref)
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            if endpoint.identity.type_id
-                != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
-                || endpoint.sketch.index() != entity.sketch.index()
-                || endpoint.save_version_major != entity.save_version_major
-            {
-                return Err(CurveRefusal::EndpointJoin);
-            }
-            let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-                return Err(CurveRefusal::EndpointJoin);
-            };
-            if position != pole {
-                return Err(CurveRefusal::EndpointPosition);
-            }
-        }
+        let [start, end] = data.points.references() else {
+            return Err(CurveRefusal::EndpointJoin);
+        };
+        verify_endpoint_points(entity, [*start, *end], poles, false, 0.0, entities)?;
         return Ok(curve);
     }
     data.stored_curve(entity, entities)

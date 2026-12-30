@@ -316,4 +316,8 @@ impl SketchPlaces<Planar> for Points<'_> {
     fn class(&self, id: &SketchEntityId) -> Option<EntityClass> {
         self.curve(id).map(EntityClass::from)
     }
+
+    fn bounded(&self, id: &SketchEntityId) -> Option<bool> {
+        self.curve(id).map(PlanarCurve::is_bounded)
+    }
 }
