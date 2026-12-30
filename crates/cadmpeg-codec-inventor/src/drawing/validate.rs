@@ -58,17 +58,20 @@ pub(crate) fn validate_native(
         }
         return Ok(findings);
     }
-    let records: Vec<Record> = match namespace.arena_as_for_decode(ctx, "drawing_records") {
-        Ok(records) => records,
-        Err(error) => {
-            findings.push(error.into_finding(
-                DRAWING_RECORDS,
-                "Inventor drawing native records are invalid",
-            )?);
-            return Ok(findings);
-        }
-    };
-    let tables: Vec<Tables> = match namespace.arena_as_for_decode(ctx, "drawing_reference_tables") {
+    let records: Vec<Record> =
+        match namespace.arena_as_for_decode(ctx, crate::validate::arena::DRAWING_RECORDS) {
+            Ok(records) => records,
+            Err(error) => {
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing native records are invalid",
+                )?);
+                return Ok(findings);
+            }
+        };
+    let tables: Vec<Tables> = match namespace
+        .arena_as_for_decode(ctx, crate::validate::arena::DRAWING_REFERENCE_TABLES)
+    {
         Ok(tables) => tables,
         Err(error) => {
             findings.push(error.into_finding(
@@ -167,17 +170,18 @@ pub(crate) fn validate_native(
             ));
         }
     }
-    let references: Vec<MetadataReference> =
-        match namespace.arena_as_for_decode(ctx, "drawing_metadata_references") {
-            Ok(records) => records,
-            Err(error) => {
-                findings.push(error.into_finding(
-                    DRAWING_RECORDS,
-                    "Inventor drawing metadata references are invalid",
-                )?);
-                return Ok(findings);
-            }
-        };
+    let references: Vec<MetadataReference> = match namespace
+        .arena_as_for_decode(ctx, crate::validate::arena::DRAWING_METADATA_REFERENCES)
+    {
+        Ok(records) => records,
+        Err(error) => {
+            findings.push(error.into_finding(
+                DRAWING_RECORDS,
+                "Inventor drawing metadata references are invalid",
+            )?);
+            return Ok(findings);
+        }
+    };
     let mut by_token = BTreeMap::<&str, Vec<&MetadataReference>>::new();
     for record in &references {
         let valid = record.valid()?
@@ -244,7 +248,7 @@ pub(crate) fn validate_native(
         }
     }
     let issues: Vec<StructuralIssueRecord> =
-        match namespace.arena_as_for_decode(ctx, "drawing_record_issues") {
+        match namespace.arena_as_for_decode(ctx, crate::validate::arena::DRAWING_RECORD_ISSUES) {
             Ok(records) => records,
             Err(error) => {
                 findings.push(error.into_finding(

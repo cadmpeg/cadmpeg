@@ -33,8 +33,6 @@ use crate::feature::history_bodies::{HeldBody, Role, StateRecords};
 use crate::feature::history_states::{Binding, FeatureHistoryState, StateRef};
 use crate::loss::InventorLossCode;
 
-const HISTORY_STATES: &str = "history_states";
-
 /// One history state that an evaluation or a current state states: the
 /// native record its `native_ref` names.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -295,7 +293,7 @@ pub(crate) fn project(
         let native = native.into_values().collect::<Vec<_>>();
         ir.native
             .own_mut(token)
-            .set_arena(ctx, HISTORY_STATES, &native)?;
+            .set_arena(ctx, crate::validate::arena::HISTORY_STATES, &native)?;
     }
     ir.design.evaluations.extend(evaluations);
     ir.design.evaluations.sort_by(|a, b| a.id.cmp(&b.id));

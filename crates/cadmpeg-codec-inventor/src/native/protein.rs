@@ -97,18 +97,29 @@ impl ProteinRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut NativeNamespace,
     ) -> Result<(), NativeConvertError> {
-        namespace.set_arena(ctx, "protein", std::slice::from_ref(self))?;
-        namespace.set_arena(ctx, "protein_entries", self.entries())
+        namespace.set_arena(
+            ctx,
+            crate::validate::arena::PROTEIN,
+            std::slice::from_ref(self),
+        )?;
+        namespace.set_arena(ctx, crate::validate::arena::PROTEIN_ENTRIES, self.entries())
     }
 
     pub(crate) fn read(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        super::read_state_record(ctx, namespace, "protein", "Protein", |wire: ProteinWire| {
-            let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
-            Ok(wire.into_record(entries))
-        })
+        super::read_state_record(
+            ctx,
+            namespace,
+            crate::validate::arena::PROTEIN,
+            "Protein",
+            |wire: ProteinWire| {
+                let entries =
+                    namespace.arena_as_for_decode(ctx, crate::validate::arena::PROTEIN_ENTRIES)?;
+                Ok(wire.into_record(entries))
+            },
+        )
     }
 }
 

@@ -1630,14 +1630,14 @@ impl ActiveCarrierRecord {
     }
 
     pub(crate) fn read(namespace: &NativeNamespace) -> Result<Self, NativeConvertError> {
-        let [record] = <[_; 1]>::try_from(namespace.arena_as::<Self>("active_carrier")?).map_err(
-            |records: Vec<_>| {
-                serde_json::Error::custom(format!(
-                    "active_carrier must contain exactly one record; found {}",
-                    records.len()
-                ))
-            },
-        )?;
+        let [record] =
+            <[_; 1]>::try_from(namespace.arena_as::<Self>(crate::validate::arena::ACTIVE_CARRIER)?)
+                .map_err(|records: Vec<_>| {
+                    serde_json::Error::custom(format!(
+                        "active_carrier must contain exactly one record; found {}",
+                        records.len()
+                    ))
+                })?;
         Ok(record)
     }
 

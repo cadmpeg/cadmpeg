@@ -81,16 +81,28 @@ impl Inventory<'_> {
         namespace: &mut NativeNamespace,
     ) -> Result<(), CodecError> {
         if !self.records.is_empty() {
-            namespace.set_arena(ctx, "drawing_records", &self.records)?;
+            namespace.set_arena(ctx, crate::validate::arena::DRAWING_RECORDS, &self.records)?;
         }
         if !self.references.is_empty() {
-            namespace.set_arena(ctx, "drawing_metadata_references", &self.references)?;
+            namespace.set_arena(
+                ctx,
+                crate::validate::arena::DRAWING_METADATA_REFERENCES,
+                &self.references,
+            )?;
         }
         if !self.reference_tables.is_empty() {
-            namespace.set_arena(ctx, "drawing_reference_tables", &self.reference_tables)?;
+            namespace.set_arena(
+                ctx,
+                crate::validate::arena::DRAWING_REFERENCE_TABLES,
+                &self.reference_tables,
+            )?;
         }
         if !self.issues.is_empty() {
-            namespace.set_arena(ctx, "drawing_record_issues", &self.issues)?;
+            namespace.set_arena(
+                ctx,
+                crate::validate::arena::DRAWING_RECORD_ISSUES,
+                &self.issues,
+            )?;
         }
         Ok(())
     }
