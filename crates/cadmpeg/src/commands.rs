@@ -332,6 +332,51 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
+fn drop_loaded_parallel(loaded: crate::application::document::LoadedDocument) {
+    use crate::application::document::LoadOrigin;
+    let workers = cadmpeg_core::parallelism();
+    if workers <= 1 || cfg!(target_arch = "wasm32") {
+        drop(loaded);
+        return;
+    }
+    let crate::application::document::LoadedDocument { ir, origin, .. } = loaded;
+    let split_fidelity = |mut fidelity: Box<cadmpeg_ir::SourceFidelity>| {
+        let provenance = std::mem::take(&mut fidelity.annotations.provenance);
+        let codec_digests = std::mem::take(&mut fidelity.codec_digests);
+        let mut jobs: Vec<Box<dyn FnOnce() + Send>> = Vec::with_capacity(4);
+        jobs.push(Box::new(move || drop(provenance)));
+        jobs.push(Box::new(move || drop(codec_digests)));
+        jobs.push(Box::new(move || drop(fidelity)));
+        jobs
+    };
+    let jobs = match origin {
+        LoadOrigin::Neutral => None,
+        LoadOrigin::Read { report, fidelity } => {
+            let mut jobs = split_fidelity(fidelity);
+            jobs.push(Box::new(move || drop(report)));
+            Some(jobs)
+        }
+        LoadOrigin::Restored { report, fidelity } => {
+            let mut jobs = split_fidelity(fidelity);
+            jobs.push(Box::new(move || drop(report)));
+            Some(jobs)
+        }
+        LoadOrigin::Decoded {
+            selection: _,
+            report,
+            fidelity,
+        } => {
+            let mut jobs = split_fidelity(fidelity);
+            jobs.push(Box::new(move || drop(report)));
+            Some(jobs)
+        }
+    };
+    match jobs {
+        None => ir.drop_parallel(),
+        Some(jobs) => ir.drop_parallel_with(jobs),
+    }
+}
+
 pub(crate) fn dump(
     inputs: &InputCatalog,
     path: &Path,
@@ -386,6 +431,7 @@ pub(crate) fn dump(
             .payload(),
             None,
         )?;
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
     report_failure(
@@ -464,6 +510,7 @@ pub(crate) fn check_cmd(
         } else {
             print_check_report(&mut stdout, &report, full)?;
         }
+        drop_loaded_parallel(loaded);
         Ok(())
     })();
     report_failure(

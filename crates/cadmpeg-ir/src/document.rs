@@ -2289,6 +2289,86 @@ impl CadIr {
         Schedule::at_once(workers).map_owned(jobs, |(_, sort)| sort());
     }
 
+    /// Releases this document's arenas across worker threads when the
+    /// document is large enough to benefit from parallel teardown.
+    pub fn drop_parallel(self) {
+        self.drop_parallel_with(Vec::<()>::new());
+    }
+
+    /// Releases this document's arenas together with each item in `extras`
+    /// across worker threads.
+    #[doc(hidden)]
+    pub fn drop_parallel_with<T: Send + 'static>(self, extras: Vec<T>) {
+        let workers = cadmpeg_core::parallelism();
+        if workers <= 1 || cfg!(target_arch = "wasm32") {
+            drop((self, extras));
+            return;
+        }
+        let Self {
+            fragment: _,
+            scope: _,
+            omitted,
+            source,
+            tolerances: _,
+            up_axis: _,
+            geometry,
+            model,
+            mut design,
+            mut process,
+            mut native,
+        } = self;
+        let mut tasks: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+        tasks.push(Box::new(move || drop(geometry)));
+        for extra in extras {
+            tasks.push(Box::new(move || drop(extra)));
+        }
+        let eval_len = design.evaluations.len();
+        if eval_len >= workers * 2 && eval_len >= 16 {
+            let chunk = eval_len.div_ceil(workers);
+            let mut rest = std::mem::take(&mut design.evaluations);
+            while rest.len() > chunk {
+                let tail = rest.split_off(rest.len() - chunk);
+                tasks.push(Box::new(move || drop(tail)));
+            }
+            if !rest.is_empty() {
+                tasks.push(Box::new(move || drop(rest)));
+            }
+        }
+        let state_len = process.states.len();
+        if state_len >= workers * 2 && state_len >= 16 {
+            let chunk = state_len.div_ceil(workers);
+            let mut rest = std::mem::take(&mut process.states);
+            while rest.len() > chunk {
+                let tail = rest.split_off(rest.len() - chunk);
+                tasks.push(Box::new(move || drop(tail)));
+            }
+            if !rest.is_empty() {
+                tasks.push(Box::new(move || drop(rest)));
+            }
+        }
+        if !design.is_empty() {
+            tasks.push(Box::new(move || drop(design)));
+        }
+        if !process.is_empty() {
+            tasks.push(Box::new(move || drop(process)));
+        }
+        tasks.push(Box::new(move || drop(model)));
+        for ns in native.0.values_mut() {
+            for records in ns.arenas_mut().values_mut() {
+                if records.len() >= 1024 {
+                    let arena = std::mem::take(records);
+                    tasks.push(Box::new(move || drop(arena)));
+                }
+            }
+        }
+        if !native.is_empty() {
+            tasks.push(Box::new(move || drop(native)));
+        }
+        tasks.push(Box::new(move || drop(source)));
+        drop(omitted);
+        Schedule::at_once(workers).map_owned(tasks, |job| job());
+    }
+
     /// Count arena rows and native loss tallies without running validation.
     pub fn census(&self) -> BTreeMap<CensusKey, usize> {
         census::count(crate::document::native_view::NativeView::new(self, None))
@@ -2344,6 +2424,39 @@ impl ValidationCoverage {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod drop_parallel_tests {
+    use super::CadIr;
+    use crate::ids::PointId;
+    use crate::math::Point3;
+    use crate::scalar::FinitePoint3;
+    use crate::topology::Point;
+
+    #[test]
+    fn drop_parallel_releases_populated_document_and_extras() {
+        struct Guard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let mut ir = CadIr::empty();
+        for i in 0..1024_usize {
+            let pid = PointId::mint(format!("test:model:point#{i:04}")).unwrap();
+            let pos =
+                FinitePoint3::new(Point3::new(f64::from(u32::try_from(i).unwrap()), 0.0, 0.0))
+                    .unwrap();
+            ir.geometry.points.push(Point::new(pid, pos, None));
+        }
+        let dropped = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let extras = (0..4)
+            .map(|_| Guard(std::sync::Arc::clone(&dropped)))
+            .collect();
+        ir.drop_parallel_with(extras);
+        assert_eq!(dropped.load(std::sync::atomic::Ordering::Relaxed), 4);
+    }
+}
 
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");

@@ -509,7 +509,11 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
         } else {
             available
         };
-        let chunk_len = owned.len().div_ceil(workers).max(1);
+        let chunk_len = if single_scope {
+            (owned.len() / (workers * 4)).clamp(1, 8)
+        } else {
+            owned.len().div_ceil(workers).max(1)
+        };
         let chunks =
             Schedule::at_once(workers).map_owned(owned.chunks_mut(chunk_len).collect(), |chunk| {
                 let mut walked = Walked::default();
