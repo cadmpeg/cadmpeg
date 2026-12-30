@@ -81,6 +81,21 @@ impl ExportTarget {
             .into()),
         }
     }
+
+    /// Refuses a target that holds no rigid bodies: a write of the added
+    /// records there drops them, and the unedited source with them.
+    pub(crate) fn admit_simulation(&self) -> Result<(), ApplicationError> {
+        if self.encoder.holds_physics() {
+            return Ok(());
+        }
+        Err(ConversionRefusal::UnsupportedOutputFormat {
+            message: format!(
+                "--simulation: {} holds no rigid bodies; write usd or cadir",
+                self.selection.format.name()
+            ),
+        }
+        .into())
+    }
 }
 
 const EDIT_WRITE_CODES: [&str; 3] = [
@@ -559,9 +574,18 @@ pub(crate) fn prepare_opened(
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
     }
+    let mut write_strictness = policy.strictness.write();
     if let Some(simulation) = policy.simulation {
         add_simulation(&mut document, simulation, &source.options.policy)
             .map_err(|error| error.with_load(&document))?;
+        let losses = document.load_reports().simulation.unwrap_or_default();
+        if let Some(entry) = write_strictness.first_refused(losses, false) {
+            return Err(ConversionRefusal::StrictMeasureRejected {
+                decode_report: document.reported_decode().cloned(),
+                loss: Box::new(losses[entry].clone()),
+            }
+            .into());
+        }
     }
     let validation = match validate_loaded_with_demand(
         inputs,
@@ -577,7 +601,6 @@ pub(crate) fn prepare_opened(
         }
         Err(error) => return Err(error.with_load(&document)),
     };
-    let mut write_strictness = policy.strictness.write();
     if edit.is_some() {
         for code in EDIT_WRITE_CODES {
             write_strictness = write_strictness.with_code(code);

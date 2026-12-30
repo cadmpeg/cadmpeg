@@ -11,10 +11,12 @@ use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
     Alignment, AxisLimits, Bounds, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
 };
+use crate::design::options::NativeOption;
 use crate::design::selection::{
     Anchor, OccurrencePath, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
 use crate::ids::OccurrenceId;
+use crate::math::portable::Portable;
 use crate::math::Vector3;
 use crate::transform::Transform;
 
@@ -63,17 +65,26 @@ impl JointConnector {
 
     /// The path of the component this frame moves with, and the frame in the
     /// coordinates of that component's definition. No path is the definition
-    /// that owns the joint. The first pick with an occurrence path names the
-    /// component. The steps give the frame of a whole component, and
-    /// `resolved` the frame of any other pick. `None` for a connector of
-    /// another kind, and where the component or the frame is not stated.
+    /// that owns the joint: the connector has no pick, or picks an element of
+    /// that definition. The first pick with an occurrence path
+    /// names the component. The steps give the frame of a whole component,
+    /// and `resolved` the frame of any other pick. `None` for a connector of
+    /// another kind, and where the component or the frame is not stated: a
+    /// pick known only by its native name does not say what holds it.
     #[must_use]
     pub fn component_frame(&self) -> Option<(Option<&OccurrencePath>, Transform)> {
         let Self::Frame(frame) = self else {
             return None;
         };
         let path = self.component_path();
-        if path.is_none() && !frame.inputs.is_empty() {
+        let own = |input: &ConstructionInput| {
+            let picks = picks(input);
+            !picks.is_empty()
+                && picks.iter().all(|pick| {
+                    pick.context.is_none() && !matches!(pick.target, PickTarget::Native { .. })
+                })
+        };
+        if path.is_none() && !frame.inputs.iter().all(own) {
             return None;
         }
         let whole = match frame.inputs.as_slice() {
@@ -172,6 +183,49 @@ impl Joint {
                 .is_some_and(|frames| reversed(&frames, FrameAxis::X) == Some(true))
     }
 
+    /// Whether the joint is the same joint with its connectors exchanged and
+    /// both frames turned half a turn about an axis normal to that of the
+    /// motion: the coordinate, the limits, and the drives keep their values.
+    /// A coordinate of another motion is measured in the first frame alone.
+    #[must_use]
+    pub fn reverses(&self) -> bool {
+        let JointKind::Motion {
+            motion,
+            axes: None,
+            limits,
+            drives,
+            ..
+        } = &self.kind
+        else {
+            return false;
+        };
+        match motion {
+            JointMotion::Rigid => true,
+            JointMotion::Revolute { axis }
+            | JointMotion::Slider { axis }
+            | JointMotion::Cylindrical { axis } => limits
+                .iter()
+                .map(AxisLimits::freedom)
+                .chain(drives.iter().map(|drive| drive.axis))
+                .all(|freedom| match freedom {
+                    DriveAxis::Rotation { axis: about } => about == *axis,
+                    DriveAxis::Translation { axis: along } => along == *axis,
+                }),
+            JointMotion::Planar { .. } => limits.is_empty() && drives.is_empty(),
+            // An angle of a ball joint bounds a cone about an axis of the
+            // first frame.
+            JointMotion::Ball => {
+                limits.is_empty()
+                    && drives.is_empty()
+                    && !self
+                        .native_options
+                        .values()
+                        .any(|option| matches!(option, NativeOption::Angle(_)))
+            }
+            JointMotion::PinSlot { .. } | JointMotion::Native(_) => false,
+        }
+    }
+
     fn sense_axis(&self) -> Option<FrameAxis> {
         match &self.kind {
             JointKind::Motion { axes: Some(_), .. } => None,
@@ -268,6 +322,25 @@ impl AxisLimits {
         match self {
             Self::Rotation { axis, .. } => DriveAxis::Rotation { axis: *axis },
             Self::Translation { axis, .. } => DriveAxis::Translation { axis: *axis },
+        }
+    }
+}
+
+impl DriveAxis {
+    /// The coordinate of this freedom where the second frame of a joint is at
+    /// `placed` in the coordinates of the first and no other rotation
+    /// parts them: radians in (-π, π], or millimetres.
+    #[must_use]
+    pub fn coordinate(self, placed: &Transform) -> f64 {
+        let rows = placed.affine_rows();
+        let (Self::Rotation { axis } | Self::Translation { axis }) = self;
+        let along = AXES.iter().position(|other| *other == axis).unwrap_or(0);
+        match self {
+            Self::Rotation { .. } => {
+                let [first, second] = [(along + 1) % 3, (along + 2) % 3];
+                rows[second][first].portable_atan2(rows[first][first])
+            }
+            Self::Translation { .. } => rows[along][3],
         }
     }
 }

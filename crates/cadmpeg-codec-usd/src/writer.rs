@@ -265,6 +265,16 @@ fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
     }
 }
 
+/// The rotation of `angle` degrees about x that [`UP_AXIS_OP`] applies.
+fn turn_transform(angle: f64) -> Transform {
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let [x, y, z] = axes.map(|axis| {
+        let [x, y, z] = turned(Some(angle), axis);
+        cadmpeg_ir::math::Vector3::new(x, y, z)
+    });
+    Transform::from_columns([x, y, z]).unwrap_or_default()
+}
+
 #[derive(Default)]
 struct Unwritten {
     tessellated_bodies: usize,
@@ -305,6 +315,8 @@ struct Unwritten {
 
 #[derive(Debug, Clone)]
 struct Placement<'a> {
+    /// Whether the prim ignores the transforms of the prims above it.
+    resets: bool,
     turn: Option<f64>,
     transform: Option<&'a Transform>,
     scale: [f64; 3],
@@ -316,6 +328,7 @@ struct Placement<'a> {
 impl Default for Placement<'_> {
     fn default() -> Self {
         Self {
+            resets: false,
             turn: None,
             transform: None,
             scale: [1.0; 3],
@@ -1338,6 +1351,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         (effective, expand, path)
     }
 
+    /// The place in the document of the last occurrence of `path`.
+    fn placed(path: &[&Occurrence]) -> Option<Transform> {
+        (1..=path.len()).try_fold(Transform::identity(), |placed, depth| {
+            let step = InstanceState::of(&path[..depth]).transform;
+            placed.compose(step.unwrap_or_default()).ok()
+        })
+    }
+
     fn definition_bodies(&self, definition: &ProductDefinition) -> Vec<&'ir Body> {
         definition
             .bodies
@@ -1515,11 +1536,25 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.paths
                 .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
         }
-        let turn = self.turn.filter(|_| self.stack.len() == 1);
-        let (schemas, properties) = self.physics.occurrence(&occurrence.id, turn);
+        // A rigid body inside another one does not move with it.
+        let nested = self.paths.contains_key(&occurrence.id)
+            && self.physics.is_rigid(&occurrence.id)
+            && ancestors
+                .iter()
+                .any(|above| self.physics.is_rigid(&above.id));
+        let above = nested.then(|| Self::placed(ancestors)).flatten();
+        let placed = above.and_then(|above| {
+            let placed = above.compose(occurrence.transform.unwrap_or_default());
+            placed.ok()
+        });
+        let turn = self
+            .turn
+            .filter(|_| self.stack.len() == 1 || placed.is_some());
+        let (schemas, properties) = self.physics.occurrence(&occurrence.id, above, turn);
         let mut placement = Placement {
+            resets: placed.is_some(),
             turn,
-            transform: occurrence.transform.as_ref(),
+            transform: placed.as_ref().or(occurrence.transform.as_ref()),
             scale: [1.0; 3],
             hidden: occurrence.visible == Some(false) || !self.display.is_shown(&occurrence.id),
             metadata: schemas,
@@ -1924,6 +1959,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.out.line("token visibility = \"invisible\"");
         }
         let mut order = Vec::new();
+        if placement.resets {
+            order.push("\"!resetXformStack!\"".to_owned());
+        }
         if let Some(angle) = placement.turn {
             self.out
                 .line(&format!("double {UP_AXIS_OP} = {}", real(angle)));

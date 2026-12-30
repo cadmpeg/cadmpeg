@@ -13,6 +13,7 @@ use crate::design::ops::shared::{Joint, JointKind, JointMotion};
 use crate::document::CadIr;
 use crate::ids::OccurrenceId;
 use crate::physics::PhysicsTarget;
+use crate::queries::joint_sides::JointSides;
 
 /// A joint that holds one component of a tree to another, or to the world.
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +39,10 @@ pub struct JointTree<'ir> {
     /// The joints of the tree. The joint that holds a component comes before
     /// each joint that the component holds.
     pub joints: Vec<TreeJoint<'ir>>,
-    /// The joints that connect two components that the tree connects already.
+    /// The joints on a component of the tree that are not in it: each
+    /// connects two components that joints hold already, is stated to be
+    /// outside the articulation, or has a motion that only its first
+    /// component can hold ([`Joint::reverses`]).
     pub closing: Vec<&'ir Feature>,
 }
 
@@ -47,6 +51,8 @@ struct Edge<'ir> {
     feature: &'ir Feature,
     joint: &'ir Joint,
     moves: bool,
+    /// Whether a tree can take the joint from its second component.
+    reverses: bool,
     sides: [Option<&'ir OccurrenceId>; 2],
 }
 
@@ -68,30 +74,27 @@ pub fn applied_motion(feature: &Feature) -> Option<(&Joint, &JointMotion)> {
     }
 }
 
-/// The components that the frames of a joint move with: the last occurrence of
-/// each path, and `None` for the world. `None` overall where a connector states
-/// no component.
-fn sides(joint: &Joint) -> Option<[Option<&OccurrenceId>; 2]> {
-    let mut sides = [None; 2];
-    for (side, connector) in sides.iter_mut().zip(&joint.connectors) {
-        if let (Some(path), _) = connector.component_frame()? {
-            *side = Some(path.last_occurrence_id()?);
-        }
-    }
-    Some(sides)
-}
-
 /// The trees of the motion joints of `ir`: first those that a joint holds to
-/// the world, then the free ones. A rigid joint is in a tree in preference to
-/// a joint that moves, so that a joint that closes a loop is a rigid one only
-/// where rigid joints alone close it. A free tree starts at the root of a
+/// the world, then the free ones. One joint holds a tree to the world, a rigid
+/// one where there is one, and each other joint of its components to the world
+/// closes a loop. A rigid joint between components is in a tree in preference
+/// to a joint that moves. A free tree starts at the root of a
 /// stated articulation, else at a component that is the second of no joint,
 /// so that a source that names the parent first keeps its order. A component
-/// that no motion joint names is in no tree.
+/// that no motion joint names is in no tree. [`JointSides`] gives the component
+/// that each side of a joint is on.
 #[must_use]
 pub fn joint_trees(ir: &CadIr) -> Vec<JointTree<'_>> {
     let mut forest = Forest::new(ir);
-    forest.grow(None);
+    let mut grounds = Pending::new();
+    forest.reach(&mut grounds, None, 0);
+    for (_, _, index, _) in grounds {
+        if let Some(base) = forest.free_end(index, None) {
+            forest.plant(base);
+            forest.take(index, base);
+            forest.grow(base);
+        }
+    }
     let stated =
         ir.model
             .articulations
@@ -108,9 +111,10 @@ pub fn joint_trees(ir: &CadIr) -> Vec<JointTree<'_>> {
     for base in stated.chain(firsts).chain(placed) {
         if forest.at.contains_key(&Some(base)) && !forest.tree_of.contains_key(base) {
             forest.plant(base);
-            forest.grow(Some(base));
+            forest.grow(base);
         }
     }
+    forest.close();
     forest.trees
 }
 
@@ -125,7 +129,11 @@ struct Forest<'ir> {
 
 impl<'ir> Forest<'ir> {
     fn new(ir: &'ir CadIr) -> Self {
-        let mut edges: Vec<Edge<'ir>> = ir.design.features.iter().filter_map(Edge::of).collect();
+        let sides = JointSides::new(ir);
+        let features = ir.design.features.iter();
+        let mut edges: Vec<Edge<'ir>> = features
+            .filter_map(|feature| Edge::of(&sides, feature))
+            .collect();
         edges.sort_by_key(|edge| &edge.feature.id);
         let mut at: BTreeMap<_, Vec<usize>> = BTreeMap::new();
         for (index, edge) in edges.iter().enumerate() {
@@ -143,46 +151,63 @@ impl<'ir> Forest<'ir> {
     }
 
     /// Starts a tree at `base`.
-    fn plant(&mut self, base: &'ir OccurrenceId) -> usize {
+    fn plant(&mut self, base: &'ir OccurrenceId) {
         self.trees.push(JointTree {
             base,
             joints: Vec::new(),
             closing: Vec::new(),
         });
-        let tree = self.trees.len() - 1;
-        self.tree_of.insert(base, tree);
-        tree
+        self.tree_of.insert(base, self.trees.len() - 1);
     }
 
-    /// Takes each joint that `start` reaches, the rigid ones first and then
-    /// the nearest one.
-    fn grow(&mut self, start: Option<&'ir OccurrenceId>) {
-        let mut pending = BTreeSet::new();
-        self.reach(&mut pending, start, 0);
+    /// Takes each joint that `start` reaches between components, the rigid
+    /// ones first and then the nearest one.
+    fn grow(&mut self, start: &'ir OccurrenceId) {
+        let tree = self.tree_of[start];
+        let mut pending = Pending::new();
+        self.reach(&mut pending, Some(start), 0);
         while let Some((_, depth, index, from)) = pending.pop_first() {
-            if !self.used.insert(index) {
-                continue;
-            }
-            let edge = self.edges[index];
-            let [first, second] = edge.sides;
-            let other = if first == from { second } else { first };
-            let child = other.filter(|other| !self.tree_of.contains_key(other));
-            if let Some(child) = child {
-                let tree = match from {
-                    Some(parent) => self.tree_of[parent],
-                    None => self.plant(child),
-                };
+            if let Some(child) = self.free_end(index, from) {
                 self.tree_of.insert(child, tree);
-                self.trees[tree].joints.push(edge.hold(child));
+                self.take(index, child);
                 self.reach(&mut pending, Some(child), depth + 1);
-            } else if let Some(tree) = from.or(other).map(|component| self.tree_of[component]) {
-                self.trees[tree].closing.push(edge.feature);
+            }
+        }
+    }
+
+    /// The component in no tree that the joint at `index` can hold to `from`.
+    fn free_end(&self, index: usize, from: Option<&'ir OccurrenceId>) -> Option<&'ir OccurrenceId> {
+        let edge = &self.edges[index];
+        let from_first = edge.sides[0] == from;
+        let child = edge.sides[usize::from(from_first)]?;
+        let free = !self.tree_of.contains_key(child) && (from_first || edge.reverses);
+        free.then_some(child)
+    }
+
+    /// Puts the joint at `index` in the tree of `child`, which it holds.
+    fn take(&mut self, index: usize, child: &'ir OccurrenceId) {
+        let held = self.edges[index].hold(child);
+        self.trees[self.tree_of[child]].joints.push(held);
+        self.used.insert(index);
+    }
+
+    /// Gives each joint that no tree took to the tree of its first component.
+    fn close(&mut self) {
+        for (index, edge) in self.edges.iter().enumerate() {
+            let mut components = edge.sides.into_iter().flatten();
+            let tree = components.find_map(|component| self.tree_of.get(component));
+            if let (Some(tree), false) = (tree, self.used.contains(&index)) {
+                self.trees[*tree].closing.push(edge.feature);
             }
         }
     }
 
     fn reach(&self, pending: &mut Pending<'ir>, from: Option<&'ir OccurrenceId>, depth: usize) {
         let joints = self.at.get(&from).into_iter().flatten();
+        let joints = joints.filter(|&&index| {
+            let joint = self.edges[index].joint;
+            joint.outside_articulation != Some(true)
+        });
         pending.extend(joints.map(|&index| (self.edges[index].moves, depth, index, from)));
     }
 }
@@ -192,13 +217,14 @@ impl<'ir> Forest<'ir> {
 type Pending<'ir> = BTreeSet<(bool, usize, usize, Option<&'ir OccurrenceId>)>;
 
 impl<'ir> Edge<'ir> {
-    fn of(feature: &'ir Feature) -> Option<Self> {
+    fn of(sides: &JointSides<'ir>, feature: &'ir Feature) -> Option<Self> {
         let (joint, motion) = applied_motion(feature)?;
-        let sides = sides(joint)?;
+        let sides = sides.of(feature, joint)?.map(|side| side.component);
         (sides[0] != sides[1]).then_some(Self {
             feature,
             joint,
             moves: *motion != JointMotion::Rigid,
+            reverses: joint.reverses(),
             sides,
         })
     }

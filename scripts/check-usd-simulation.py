@@ -79,43 +79,58 @@ CASES = [
 ]
 
 
-def held(result, moving, seconds=1.0, gravity=9.81):
-    """The parts stand still, but each of ``moving`` falls freely."""
+FREELY = 9.81 * STEP * STEP * round(1.0 / STEP) * (round(1.0 / STEP) + 1) / 2.0
+
+
+def held(result, falls, placed=True):
+    """Each part that ``falls`` names is lower by its value. The others stand still.
+
+    The joints start with each part where the file places it, unless the
+    source file states a placement that its joints do not allow.
+    """
     failures = []
     for name, body in result.items():
+        if placed and body["displaced"] > RUN_TOLERANCE:
+            failures.append(f"{name} starts {body['displaced']:.4f} from its place in the file")
         moved = [after - before for after, before in zip(body["position"], body["start"])]
-        if name in moving:
-            steps = round(seconds / STEP)
-            drop = gravity * STEP * STEP * steps * (steps + 1) / 2.0
-            if not close(-moved[2], drop):
-                failures.append(f"{name} fell {-moved[2]:.5f} m, not {drop:.5f} m")
-        elif max(map(abs, moved)) > RUN_TOLERANCE:
-            failures.append(f"{name} moved by {moved} m")
+        drop = falls.get(name, 0.0)
+        if max(abs(moved[0]), abs(moved[1]), abs(moved[2] + drop)) > max(RUN_TOLERANCE, RELATION_TOLERANCE * drop):
+            failures.append(f"{name} moved by {moved} m, not down by {drop} m")
     return failures
 
 
-# A grounded base with a hinge and a slider on it. The axis of each joint is
-# vertical: gravity turns no hinge, and a slider falls to its limit.
+# The axis of each joint is vertical. Gravity turns no hinge, and a slider falls
+# to its limit, which is 11 mm below the place where its file saves it.
 CAD_CASES = [
     (
         "f3d/joint_revolute_angle_offset_limits.f3d",
         ["/Occurrence", "/Occurrence_1"],
-        lambda result: held(result, []),
+        lambda result: held(result, {}),
     ),
     (
         "f3d/joint_slider_offset_limits.f3d",
         ["/Occurrence", "/Occurrence_1"],
-        lambda result: held(result, []),
+        lambda result: held(result, {"/Occurrence_1": 0.011}),
+    ),
+    (
+        "f3d/joint_revolute_limits.f3d",
+        ["/World/Occurrence"],
+        lambda result: held(result, {}),
+    ),
+    (
+        "f3d/component_insert_moved_by_joint.f3z",
+        ["/Occurrence", "/Occurrence_1", "/Occurrence_2", "/Occurrence_3"],
+        lambda result: held(result, {}),
     ),
     (
         "f3d/motion_link_revolute_slider.f3d",
         ["/Occurrence", "/Occurrence_1", "/Occurrence_2"],
-        lambda result: held(result, ["/Occurrence_2"]),
+        lambda result: held(result, {"/Occurrence_2": FREELY}),
     ),
     (
         "f3d/occurrence_ground_pin_nested.f3d",
         ["/Occurrence", "/Occurrence_1/Occurrence", "/Occurrence_1/Occurrence_1"],
-        lambda result: held(result, []),
+        lambda result: held(result, {}, placed=False),
     ),
 ]
 
@@ -188,6 +203,13 @@ def simulate_physx(path, seconds, bodies):
         physx.destroy()
 
 
+def displacement(first, second):
+    """The largest difference of two poses, in metres and in quaternion parts."""
+    sign = 1.0 if sum(a * b for a, b in zip(first[3:], second[3:])) >= 0.0 else -1.0
+    parts = [a - b for a, b in zip(first[:3], second[:3])] + [a - sign * b for a, b in zip(first[3:], second[3:])]
+    return max(abs(float(part)) for part in parts)
+
+
 def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     import warp as wp
 
@@ -195,12 +217,17 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     import newton
 
     builder = newton.ModelBuilder()
-    builder.add_usd(str(path))
+    # Newton reads the start of a joint only through its PhysX resolver.
+    builder.add_usd(
+        str(path),
+        schema_resolvers=[newton.usd.SchemaResolverNewton(), newton.usd.SchemaResolverPhysx()],
+    )
     model = builder.finalize(device="cpu")
     solver = getattr(newton.solvers, solver)(model)
     state, next_state, control = model.state(), model.state(), model.control()
     labels = list(model.body_label)
     tracker = Tracker(len(labels))
+    authored = model.body_q.numpy().copy()
     newton.eval_fk(model, model.joint_q, model.joint_qd, state)
     start = state.body_q.numpy().copy()
     for _ in range(round(seconds / STEP)):
@@ -214,6 +241,7 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
         name: {
             "position": [float(v) for v in poses[labels.index(name)][:3]],
             "start": [float(v) for v in start[labels.index(name)][:3]],
+            "displaced": displacement(authored[labels.index(name)], start[labels.index(name)]),
             "turned": tracker.turned[labels.index(name)],
         }
         for name in bodies

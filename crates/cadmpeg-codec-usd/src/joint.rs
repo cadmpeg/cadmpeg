@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::shared::{
     JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
+    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -51,12 +51,17 @@ pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     }
 }
 
-/// The half turn about x.
-pub(crate) fn half_turn() -> Transform {
+/// A half turn about an axis normal to `axis`.
+pub(crate) fn half_turn(axis: FrameAxis) -> Transform {
     const O: FiniteReal = FiniteReal::ZERO;
     const I: FiniteReal = FiniteReal::ONE;
     const N: FiniteReal = FiniteReal::NEG_ONE;
-    Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
+    match axis {
+        FrameAxis::X => Transform::from_finite_rows([[N, O, O, O], [O, I, O, O], [O, O, N, O]]),
+        FrameAxis::Y | FrameAxis::Z => {
+            Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
+        }
+    }
 }
 
 pub(crate) struct Meeting {
@@ -320,16 +325,4 @@ pub(crate) fn from_source(
     };
     let [first, second] = sides;
     Some(Joint::new([connector(first), connector(second)], kind))
-}
-
-pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {
-    let (path, frame) = connector.component_frame()?;
-    let body = match path {
-        None => None,
-        Some(path) => match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => Some(occurrence.clone()),
-            StepRef::Native(_) => return None,
-        },
-    };
-    Some((body, frame))
 }

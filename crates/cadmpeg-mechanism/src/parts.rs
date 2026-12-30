@@ -1,186 +1,267 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parts of an assembly that move as one body each.
 //!
-//! A joint, a rigid group, or a grounded state names a component by its path.
-//! The outermost named component of a placed body is its part. A body that no
-//! named component holds is in the outermost component that holds no named
-//! one. The bodies of the root definition are the fixed world of an assembly,
-//! and the one part of a document without occurrences.
+//! A joint, a rigid group, a grounded state, or a rigid body of the source
+//! names a component. Each named component is a part. Geometry is in the part
+//! of the innermost named component that holds it. Geometry that no named
+//! component holds is in the outermost component that holds no named one. The
+//! geometry of the root definition is the fixed world of an assembly, and the
+//! one part of a document without occurrences. A body that the source states
+//! to be rigid by itself is a part of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::queries::placed::{placed_instances, EnumerationFailure, PlacedInstance};
+use cadmpeg_ir::physics::PhysicsTarget;
+use cadmpeg_ir::queries::joint_sides::{Attached, JointSides};
+use cadmpeg_ir::queries::placed::{placed_instances, EnumerationFailure};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 /// The occurrences from the root definition to a component, outermost first.
 pub(crate) type Chain = Vec<OccurrenceId>;
 
-/// Components that move as one body.
+/// A placed instance of a component; an empty chain is the root definition.
 #[derive(Debug, Clone)]
-pub(crate) struct Part {
-    /// The component; empty for the root definition.
+pub(crate) struct Component {
     pub(crate) chain: Chain,
+    pub(crate) definition: ProductDefinitionId,
     /// The place of the component in the document.
     pub(crate) placement: Transform,
-    /// The bodies of the part, each at its place in the document.
-    pub(crate) bodies: Vec<(BodyId, Transform)>,
+    /// Whether the component has geometry of its own that the document holds
+    /// as no body: that of a file that is not read, or a mesh.
+    pub(crate) unmeasured: bool,
+}
+
+/// A placed instance of a body.
+#[derive(Debug, Clone)]
+pub(crate) struct PlacedBody {
+    pub(crate) body: BodyId,
+    /// The component that holds the body.
+    pub(crate) chain: Chain,
+    pub(crate) placement: Transform,
+}
+
+/// Geometry that moves as one body.
+#[derive(Debug, Clone)]
+pub(crate) struct Part {
+    /// What moves; `None` for the fixed world and for a component that holds
+    /// other parts alone.
+    pub(crate) target: Option<PhysicsTarget>,
+    /// The component; empty for the root definition.
+    pub(crate) chain: Chain,
+    /// The place in the document of the coordinates of `target`.
+    pub(crate) placement: Transform,
+    /// The components of the part, itself first.
+    pub(crate) components: Vec<Chain>,
+    pub(crate) bodies: Vec<PlacedBody>,
 }
 
 /// The parts of a document and what it states between them.
 #[derive(Debug, Default)]
 pub(crate) struct Assembly {
+    pub(crate) components: BTreeMap<Chain, Component>,
     pub(crate) parts: Vec<Part>,
     /// The parts that the source holds in place.
     pub(crate) grounded: BTreeSet<usize>,
     /// Parts that the source holds together, each with the part it follows.
     pub(crate) tied: Vec<[usize; 2]>,
-    /// Components inside a named component that a relation names too.
-    pub(crate) nested: BTreeSet<OccurrenceId>,
     /// Named components with more than one placement.
     pub(crate) repeated: BTreeSet<OccurrenceId>,
+    /// Placed definitions with a mesh that is no body.
+    pub(crate) meshed: BTreeSet<ProductDefinitionId>,
 }
 
 impl Assembly {
     pub(crate) fn of(ir: &CadIr) -> Result<Self, EnumerationFailure> {
-        let mut placements = Vec::new();
-        let instances = placed_instances(ir, &mut |definition, placement| {
-            placements.push((definition, placement));
+        let meshed = meshed(ir);
+        let mut assembly = Self::default();
+        let mut order = Vec::new();
+        let instances = placed_instances(ir, &mut |placed| {
+            let chain: Chain = placed.chain.iter().map(|step| step.id.clone()).collect();
+            if meshed.contains(placed.definition) {
+                assembly.meshed.insert(placed.definition.clone());
+            }
+            order.push(chain.clone());
+            assembly.components.insert(
+                chain.clone(),
+                Component {
+                    chain,
+                    definition: placed.definition.clone(),
+                    placement: placed.placement,
+                    unmeasured: !placed.held || meshed.contains(placed.definition),
+                },
+            );
         })?;
-        let chains = chains(ir, &instances);
-        let mut relations = Relations::of(ir, &chains);
-        let mut assembly = Self {
-            repeated: std::mem::take(&mut relations.repeated),
-            ..Self::default()
-        };
-        let named = &relations.named;
-        let holds_named = |chain: &[OccurrenceId]| {
-            named
-                .range::<[OccurrenceId], _>((
-                    std::ops::Bound::Excluded(chain),
-                    std::ops::Bound::Unbounded,
-                ))
-                .next()
-                .is_some_and(|next| next.starts_with(chain))
-        };
+        let mut relations = Relations::of(ir, &assembly.components);
+        assembly.repeated = std::mem::take(&mut relations.repeated);
         let mut at: BTreeMap<Chain, usize> = BTreeMap::new();
-        for instance in &instances {
-            let chain: Chain = instance.chain.iter().copied().cloned().collect();
-            let depth = (1..=chain.len())
-                .find(|depth| named.contains(&chain[..*depth]) || !holds_named(&chain[..*depth]))
-                .unwrap_or(chain.len());
-            let component = &chain[..depth];
-            let index = *at.entry(component.to_vec()).or_insert_with(|| {
+        for chain in order {
+            let depth = relations.part(&chain);
+            if depth == chain.len() {
+                let component = &assembly.components[&chain];
+                at.insert(chain.clone(), assembly.parts.len());
                 assembly.parts.push(Part {
-                    chain: component.to_vec(),
-                    placement: chains.placement(component),
+                    target: Some(component.target()),
+                    placement: component.placement,
+                    components: vec![chain.clone()],
                     bodies: Vec::new(),
+                    chain,
                 });
-                assembly.parts.len() - 1
-            });
-            assembly.parts[index]
-                .bodies
-                .push((instance.body.clone(), instance.placement));
-        }
-        for chain in named {
-            let outer = (1..chain.len()).any(|depth| named.contains(&chain[..depth]));
-            if outer {
-                assembly.nested.extend(chain.last().cloned());
+            } else if let Some(&part) = at.get(&chain[..depth]) {
+                assembly.parts[part].components.push(chain);
             }
         }
-        let part = |chain: &Chain| -> Option<usize> {
-            (1..=chain.len()).find_map(|depth| at.get(&chain[..depth]).copied())
-        };
+        let rigid: BTreeSet<&BodyId> = ir
+            .model
+            .rigid_bodies
+            .iter()
+            .filter_map(|record| match &record.target.entity {
+                PhysicsTarget::Body { body } => Some(body),
+                _ => None,
+            })
+            .collect();
+        let mut alone = BTreeSet::new();
+        for instance in instances {
+            let chain: Chain = instance.chain.into_iter().cloned().collect();
+            let part = at.get(&chain[..relations.part(&chain)]).copied();
+            let body = PlacedBody {
+                body: instance.body.clone(),
+                chain,
+                placement: instance.placement,
+            };
+            match part.filter(|_| !rigid.contains(instance.body)) {
+                Some(part) => assembly.parts[part].bodies.push(body),
+                None if alone.insert(instance.body) => assembly.parts.push(Part {
+                    target: Some(PhysicsTarget::Body {
+                        body: instance.body.clone(),
+                    }),
+                    chain: body.chain.clone(),
+                    placement: body.placement,
+                    components: Vec::new(),
+                    bodies: vec![body],
+                }),
+                None => {}
+            }
+        }
+        let placed = assembly.components.keys().any(|chain| !chain.is_empty());
+        for part in &mut assembly.parts {
+            let empty = part.bodies.is_empty()
+                && !part
+                    .components
+                    .iter()
+                    .any(|chain| assembly.components[chain].unmeasured);
+            let world = part.chain.is_empty() && !part.components.is_empty() && placed;
+            if world || (empty && !relations.names(&part.chain)) {
+                part.target = None;
+            }
+        }
+        at.retain(|_, part| assembly.parts[*part].target.is_some());
+        assembly.hold(&relations, &at);
+        Ok(assembly)
+    }
+
+    /// Holds the grounded components and the rigid groups.
+    fn hold(&mut self, relations: &Relations, at: &BTreeMap<Chain, usize>) {
+        let owners = relations.owners.iter();
+        let mut still: BTreeSet<&[OccurrenceId]> = owners
+            .filter(|chain| relations.holds(chain))
+            .chain(&relations.grounded)
+            .map(Vec::as_slice)
+            .collect();
+        // What holds a grounded component is still too.
+        let above: Vec<_> = still
+            .iter()
+            .flat_map(|chain| {
+                (1..chain.len())
+                    .rev()
+                    .map(|depth| &chain[..depth])
+                    .take_while(|outer| relations.holds(outer))
+            })
+            .collect();
+        still.extend(above);
         let mut held_in: BTreeMap<&[OccurrenceId], usize> = BTreeMap::new();
-        for chain in &relations.grounded {
-            let Some(index) = part(chain) else { continue };
-            if assembly.parts[index].chain.len() != chain.len() {
-                continue;
-            }
+        for chain in still {
+            let Some(&part) = at.get(chain) else { continue };
             let above = &chain[..chain.len() - 1];
-            if (1..=above.len()).all(|depth| relations.holds(&above[..depth])) {
-                assembly.grounded.insert(index);
-            } else if let Some(first) = held_in.get(above) {
-                assembly.tied.push([*first, index]);
-            } else {
-                held_in.insert(above, index);
+            let moving = (1..=above.len())
+                .rev()
+                .map(|depth| &above[..depth])
+                .find(|outer| !relations.holds(outer));
+            match moving.map(|outer| (outer, at.get(outer))) {
+                None => {
+                    self.grounded.insert(part);
+                }
+                Some((_, Some(&outer))) => self.tied.push([outer, part]),
+                Some((outer, None)) => match held_in.get(outer) {
+                    Some(first) => self.tied.push([*first, part]),
+                    None => {
+                        held_in.insert(outer, part);
+                    }
+                },
             }
         }
         for group in &relations.groups {
-            let mut members = group.iter().filter_map(part);
+            let mut members = group
+                .iter()
+                .filter_map(|chain| at.get(&chain[..relations.part(chain)]).copied());
             let Some(first) = members.next() else {
                 continue;
             };
             let rest: BTreeSet<usize> = members.filter(|member| *member != first).collect();
-            assembly
-                .tied
+            self.tied
                 .extend(rest.into_iter().map(|member| [first, member]));
         }
-        Ok(assembly)
-    }
-
-    /// Whether the part of the root definition is the fixed world of an
-    /// assembly.
-    pub(crate) fn is_world(&self, part: &Part) -> bool {
-        part.chain.is_empty() && self.parts.iter().any(|other| !other.chain.is_empty())
     }
 }
 
-/// The placed components of a document by their chains.
-struct Chains {
-    placements: BTreeMap<Chain, Transform>,
-    by_occurrence: BTreeMap<OccurrenceId, Vec<Chain>>,
-}
-
-impl Chains {
-    fn placement(&self, chain: &[OccurrenceId]) -> Transform {
-        self.placements.get(chain).copied().unwrap_or_default()
-    }
-}
-
-fn chains(ir: &CadIr, instances: &[PlacedInstance<'_>]) -> Chains {
-    let occurrences: BTreeMap<_, _> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, occurrence))
-        .collect();
-    let mut placements = BTreeMap::new();
-    let mut by_occurrence: BTreeMap<OccurrenceId, Vec<Chain>> = BTreeMap::new();
-    for instance in instances {
-        let path: Vec<_> = instance
-            .chain
-            .iter()
-            .filter_map(|id| occurrences.get(*id).copied())
-            .collect();
-        let mut placed = Transform::identity();
-        for depth in 1..=path.len() {
-            let state = cadmpeg_ir::products::InstanceState::of(&path[..depth]);
-            let Ok(next) = placed.compose(state.transform.unwrap_or_default()) else {
-                break;
-            };
-            placed = next;
-            let chain: Chain = path[..depth].iter().map(|step| step.id.clone()).collect();
-            let last = path[depth - 1].id.clone();
-            if placements.insert(chain.clone(), placed).is_none() {
-                by_occurrence.entry(last).or_default().push(chain);
-            }
+impl Component {
+    fn target(&self) -> PhysicsTarget {
+        match self.chain.last() {
+            Some(occurrence) => PhysicsTarget::Occurrence {
+                occurrence: occurrence.clone(),
+            },
+            None => PhysicsTarget::Definition {
+                definition: self.definition.clone(),
+            },
         }
     }
-    Chains {
-        placements,
-        by_occurrence,
-    }
+}
+
+/// The definitions with a mesh that is their geometry, or that is all they
+/// show.
+fn meshed(ir: &CadIr) -> BTreeSet<ProductDefinitionId> {
+    let bodies: BTreeSet<&ProductDefinitionId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| !definition.bodies.is_empty())
+        .map(|definition| &definition.id)
+        .collect();
+    ir.model
+        .tessellations
+        .iter()
+        .filter_map(|mesh| match &mesh.of {
+            Meshed::Definition { definition, .. } => Some(definition),
+            Meshed::Display { definition } => (!bodies.contains(definition)).then_some(definition),
+            _ => None,
+        })
+        .cloned()
+        .collect()
 }
 
 /// What the design states between components, by their full chains.
 #[derive(Debug, Default)]
 struct Relations {
+    /// The components that a joint, a rigid group, or a rigid body names.
     named: BTreeSet<Chain>,
+    /// The components whose definition a relation inside them names.
+    owners: BTreeSet<Chain>,
     grounded: BTreeSet<Chain>,
     /// Components that the source states to be free to move.
     loose: BTreeSet<Chain>,
@@ -189,39 +270,98 @@ struct Relations {
 }
 
 impl Relations {
-    fn of(ir: &CadIr, chains: &Chains) -> Self {
+    fn of(ir: &CadIr, components: &BTreeMap<Chain, Component>) -> Self {
+        let mut chains: BTreeMap<&OccurrenceId, Vec<&Chain>> = BTreeMap::new();
+        for chain in components.keys() {
+            if let Some(last) = chain.last() {
+                chains.entry(last).or_default().push(chain);
+            }
+        }
+        let sole = |id: &OccurrenceId| match chains.get(id).map(Vec::as_slice) {
+            Some([only]) => Some((*only).clone()),
+            _ => None,
+        };
+        let sides = JointSides::new(ir);
         let mut relations = Self::default();
+        for body in &ir.model.rigid_bodies {
+            match &body.target.entity {
+                PhysicsTarget::Occurrence { occurrence } => {
+                    relations.named.extend(sole(occurrence));
+                }
+                PhysicsTarget::Definition { definition } => relations.named.extend(
+                    components
+                        .values()
+                        .filter(|component| component.definition == *definition)
+                        .filter_map(|component| sole(component.chain.last()?)),
+                ),
+                PhysicsTarget::Body { .. } => {}
+            }
+        }
         for feature in &ir.design.features {
             if feature.unstated.is_some() || feature.suppressed == Some(Dimension::Literal(true)) {
                 continue;
             }
+            let owner = sides.owner(feature);
+            // The component that `path` reaches; `None` in the result is the
+            // definition that owns the relation.
+            let mut attach = |path: Option<&OccurrencePath>| {
+                let itself = path.is_none_or(|path| path.0.is_empty());
+                match sides.attached(owner, path) {
+                    Attached::World => Some(None),
+                    Attached::Component(id) if itself => {
+                        relations.owners.insert(sole(id)?);
+                        Some(None)
+                    }
+                    Attached::Component(id) => {
+                        let chain = sole(id)?;
+                        relations.named.insert(chain.clone());
+                        Some(Some(chain))
+                    }
+                    Attached::Repeated(id) => {
+                        relations.repeated.insert(id.clone());
+                        None
+                    }
+                    Attached::Absent => None,
+                }
+            };
             match &feature.definition.operation {
-                FeatureOperation::Joint(joint) => {
-                    for path in joint_paths(joint) {
-                        let chain = relations.chain(chains, &path);
-                        relations.named.extend(chain);
+                // A coupling acts on other joints and names no component of
+                // its own.
+                FeatureOperation::Joint(joint)
+                    if !matches!(joint.kind, JointKind::Coupling { .. }) =>
+                {
+                    let framed = joint
+                        .connectors
+                        .each_ref()
+                        .map(|connector| connector.component_frame().is_some());
+                    let attached = [0, 1].map(|side| {
+                        let path = joint.connectors[side].component_path();
+                        (path.is_some() || framed[side])
+                            .then(|| attach(path))
+                            .flatten()
+                    });
+                    // A rigid joint needs no frame: it fixes the components
+                    // where they are.
+                    let rigid = matches!(
+                        &joint.kind,
+                        JointKind::Motion {
+                            motion: JointMotion::Rigid,
+                            ..
+                        }
+                    );
+                    if let ([Some(first), Some(second)], true, [false, _] | [_, false]) =
+                        (attached, rigid, framed)
+                    {
+                        relations.group([first, second]);
                     }
                 }
                 FeatureOperation::RigidGroup(group) => {
-                    let paths: Vec<Chain> = group
+                    let members: Vec<_> = group
                         .members
                         .iter()
-                        .filter_map(|member| {
-                            Some(member.occurrence_ids()?.into_iter().cloned().collect())
-                        })
+                        .filter_map(|member| attach(Some(member)))
                         .collect();
-                    let members: Vec<Chain> = paths
-                        .iter()
-                        .filter_map(|path| relations.chain(chains, path))
-                        .collect();
-                    relations.named.extend(members.iter().cloned());
-                    // The empty path is the definition itself: it holds the
-                    // other members in place.
-                    if paths.iter().any(Vec::is_empty) {
-                        relations.grounded.extend(members);
-                    } else {
-                        relations.groups.push(members);
-                    }
+                    relations.group(members);
                 }
                 _ => {}
             }
@@ -233,17 +373,45 @@ impl Relations {
                     Some(false) => &mut relations.loose,
                     None => continue,
                 };
-                states.extend(
-                    chains
-                        .by_occurrence
-                        .get(occurrence)
-                        .into_iter()
-                        .flatten()
-                        .cloned(),
-                );
+                let placed = chains.get(occurrence).into_iter().flatten();
+                states.extend(placed.map(|chain| (*chain).clone()));
             }
         }
         relations
+    }
+
+    /// Holds `members` together. `None` is the definition itself: it holds
+    /// the others in place.
+    fn group(&mut self, members: impl IntoIterator<Item = Option<Chain>>) {
+        let members: Vec<_> = members.into_iter().collect();
+        if members.contains(&None) {
+            self.grounded.extend(members.into_iter().flatten());
+        } else {
+            self.groups.push(members.into_iter().flatten().collect());
+        }
+    }
+
+    fn names(&self, chain: &[OccurrenceId]) -> bool {
+        self.named.contains(chain) || self.owners.contains(chain)
+    }
+
+    /// The number of steps of `chain` to the component whose part holds it.
+    fn part(&self, chain: &[OccurrenceId]) -> usize {
+        let named = |depth: &usize| self.names(&chain[..*depth]);
+        let holds_named = |outer: &[OccurrenceId]| {
+            let after = (std::ops::Bound::Excluded(outer), std::ops::Bound::Unbounded);
+            [&self.named, &self.owners].into_iter().any(|names| {
+                names
+                    .range::<[OccurrenceId], _>(after)
+                    .next()
+                    .is_some_and(|next| next.starts_with(outer))
+            })
+        };
+        (1..=chain.len())
+            .rev()
+            .find(named)
+            .or_else(|| (1..=chain.len()).find(|depth| !holds_named(&chain[..*depth])))
+            .unwrap_or(chain.len())
     }
 
     /// Whether the component at `chain` stays in place in the definition that
@@ -256,44 +424,4 @@ impl Relations {
                 || self.loose.contains(chain)
                 || self.grounded.iter().any(beside))
     }
-
-    /// The full chain of the component that `path` reaches from the
-    /// definition that owns the relation.
-    fn chain(&mut self, chains: &Chains, path: &[OccurrenceId]) -> Option<Chain> {
-        let last = path.last()?;
-        let mut placed = chains
-            .by_occurrence
-            .get(last)?
-            .iter()
-            .filter(|chain| chain.ends_with(path));
-        let first = placed.next()?;
-        if placed.next().is_some() {
-            self.repeated.insert(last.clone());
-            return None;
-        }
-        Some(first.clone())
-    }
-}
-
-/// The components that the connectors of a joint are on. A coupling acts on
-/// other joints and names no component of its own.
-fn joint_paths(joint: &Joint) -> Vec<Chain> {
-    if matches!(joint.kind, JointKind::Coupling { .. }) {
-        return Vec::new();
-    }
-    joint.connectors.iter().filter_map(connector_path).collect()
-}
-
-fn connector_path(connector: &JointConnector) -> Option<Chain> {
-    let path = connector.component_path()?;
-    Some(path.occurrence_ids()?.into_iter().cloned().collect())
-}
-
-/// The definition whose content is the document.
-pub(crate) fn root(ir: &CadIr) -> Option<&ProductDefinitionId> {
-    ir.model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root())
-        .map(|definition| &definition.id)
 }

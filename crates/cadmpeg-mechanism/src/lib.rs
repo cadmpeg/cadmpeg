@@ -5,8 +5,9 @@
 //! body, its mass properties, and a collider for each of its bodies. It adds a
 //! rigid joint for each grounded part and for each pair of parts that the
 //! source holds together, an articulation for each group of parts that joints
-//! connect, and one physics scene. It changes no record that the document
-//! holds.
+//! connect, and one physics scene. It changes nothing that the document
+//! states: a mass record of the document takes only the properties that it
+//! leaves out.
 
 mod loss;
 mod mass;
@@ -22,6 +23,7 @@ use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::ids::{
     ArticulationId, ColliderId, Identity, IdentityKey, OccurrenceId, PhysicsSceneId,
     ProductDefinitionId, RigidBodyId,
@@ -29,6 +31,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, PhysicsScene, PhysicsTarget, RigidBody,
 };
+use cadmpeg_ir::queries::joint_sides::JointSides;
 use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees};
 use cadmpeg_ir::queries::placed::EnumerationFailure;
 use cadmpeg_ir::report::loss::LossNote;
@@ -37,7 +40,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{Density, MeasureError};
 
 use loss::MechanismLossCode;
-use parts::{Assembly, Part};
+use parts::{Assembly, Part, PlacedBody};
 
 /// The density of a body that states none: 1000 kg/m³, which `UsdPhysics`
 /// also gives a body without a mass and a density.
@@ -83,32 +86,27 @@ pub fn complete(
 ) -> Result<Vec<LossNote>, MechanismError> {
     let assembly = Assembly::of(ir).map_err(MechanismError::Placement)?;
     let mut losses = Vec::new();
-    let named = |ids: &BTreeSet<OccurrenceId>| {
-        let ids: Vec<&str> = ids.iter().map(OccurrenceId::as_str).collect();
-        ids.join(", ")
-    };
-    if !assembly.nested.is_empty() {
-        losses.push(MechanismLossCode::ComponentNested.note(format!(
-            "the outer component moves as one body, and the joints of the components inside it do not move them: {}",
-            named(&assembly.nested)
-        )));
-    }
     if !assembly.repeated.is_empty() {
+        let repeated = assembly.repeated.iter().map(OccurrenceId::as_str);
         losses.push(MechanismLossCode::ComponentRepeated.note(format!(
             "the joints of a component with more than one placement hold none of them: {}",
-            named(&assembly.repeated)
+            repeated.collect::<Vec<_>>().join(", ")
         )));
     }
-    let root = parts::root(ir).cloned();
-    let targets: Vec<Option<PhysicsTarget>> = assembly
-        .parts
-        .iter()
-        .map(|part| target(&assembly, part, root.as_ref()))
-        .collect();
-    let masses = mass::of(ctx, ir, &assembly, &targets, density, &mut losses)?;
-    add_joints(ir, &assembly, root.as_ref(), &mut losses);
-    add_bodies(ir, &targets);
-    ir.model.mass_properties.extend(masses);
+    if !assembly.meshed.is_empty() {
+        let meshed = assembly.meshed.iter().map(ProductDefinitionId::as_str);
+        losses.push(MechanismLossCode::MeshWithoutBody.note(format!(
+            "the meshes of {} definition(s) are no bodies and take no collider: {}",
+            assembly.meshed.len(),
+            meshed.collect::<Vec<_>>().join(", ")
+        )));
+    }
+    let masses = mass::of(ctx, ir, &assembly, density, &mut losses)?;
+    add_joints(ir, &assembly, &mut losses);
+    add_bodies(ir, &assembly);
+    let records = &mut ir.model.mass_properties;
+    records.retain(|record| masses.iter().all(|mass| mass.id != record.id));
+    records.extend(masses);
     add_colliders(ir, &assembly);
     add_articulations(ir);
     if ir.model.physics_scenes.is_empty() {
@@ -123,41 +121,30 @@ pub fn complete(
     Ok(losses)
 }
 
-/// The record that moves with `part`: `None` for the fixed world.
-fn target(
-    assembly: &Assembly,
-    part: &Part,
-    root: Option<&ProductDefinitionId>,
-) -> Option<PhysicsTarget> {
-    if assembly.is_world(part) {
-        return None;
-    }
-    Some(match part.chain.last() {
-        Some(occurrence) => PhysicsTarget::Occurrence {
-            occurrence: occurrence.clone(),
-        },
-        None => PhysicsTarget::Definition {
-            definition: root?.clone(),
-        },
-    })
-}
-
-fn key(target: &PhysicsTarget) -> IdentityKey {
-    IdentityKey::encode_segment(match target {
+fn name(target: &PhysicsTarget) -> &str {
+    match target {
         PhysicsTarget::Body { body } => body.as_str(),
         PhysicsTarget::Occurrence { occurrence } => occurrence.as_str(),
         PhysicsTarget::Definition { definition } => definition.as_str(),
-    })
+    }
 }
 
-fn add_bodies(ir: &mut CadIr, targets: &[Option<PhysicsTarget>]) {
+fn key(target: &PhysicsTarget) -> IdentityKey {
+    IdentityKey::encode_segment(name(target))
+}
+
+fn add_bodies(ir: &mut CadIr, assembly: &Assembly) {
     let stated: Vec<PhysicsTarget> = ir
         .model
         .rigid_bodies
         .iter()
         .map(|body| body.target.entity.clone())
         .collect();
-    for target in targets.iter().flatten() {
+    for target in assembly
+        .parts
+        .iter()
+        .filter_map(|part| part.target.as_ref())
+    {
         if stated.contains(target) {
             continue;
         }
@@ -176,7 +163,8 @@ fn add_bodies(ir: &mut CadIr, targets: &[Option<PhysicsTarget>]) {
 }
 
 /// Gives each placed body without a collider the convex hull of its geometry,
-/// the one mesh shape that every rigid-body solver collides in motion.
+/// the one mesh shape that every rigid-body solver collides in motion. A body
+/// of the fixed world alone collides with its own faces.
 fn add_colliders(ir: &mut CadIr, assembly: &Assembly) {
     let mut stated = BTreeSet::new();
     let mut covered = BTreeSet::new();
@@ -197,20 +185,44 @@ fn add_colliders(ir: &mut CadIr, assembly: &Assembly) {
             ),
         }
     }
+    // An absent friction is zero where a simulator reads a material. A material
+    // that states no contact property is thus no material of a collider.
+    let contact: BTreeSet<_> = ir
+        .model
+        .physical_materials
+        .iter()
+        .filter(|material| {
+            material.static_friction.is_some()
+                || material.dynamic_friction.is_some()
+                || material.restitution.is_some()
+        })
+        .map(|material| &material.id)
+        .collect();
     let materials: BTreeMap<_, _> = ir
         .model
         .mass_properties
         .iter()
-        .filter_map(|mass| match &mass.target.entity {
-            PhysicsTarget::Body { body } => Some((body.clone(), mass.material.clone()?)),
-            _ => None,
+        .filter_map(|mass| {
+            let PhysicsTarget::Body { body } = &mass.target.entity else {
+                return None;
+            };
+            let material = mass.material.as_ref()?;
+            contact
+                .contains(material)
+                .then(|| (body.clone(), material.clone()))
         })
+        .collect();
+    let moving: BTreeSet<_> = assembly
+        .parts
+        .iter()
+        .filter(|part| part.target.is_some())
+        .flat_map(|part| part.bodies.iter().map(|placed| &placed.body))
         .collect();
     for part in &assembly.parts {
         if part.chain.iter().any(|step| covered.contains(step)) {
             continue;
         }
-        for (body, _) in &part.bodies {
+        for PlacedBody { body, .. } in &part.bodies {
             if !stated.insert(body.clone()) {
                 continue;
             }
@@ -219,50 +231,96 @@ fn add_colliders(ir: &mut CadIr, assembly: &Assembly) {
                 &cadmpeg_ir::identity_namespace!("mechanism", "model", "collider"),
                 key(&target),
             );
+            let shape = if moving.contains(body) {
+                ColliderShape::ConvexHull
+            } else {
+                ColliderShape::Exact
+            };
             ir.model.colliders.push(Collider {
                 material: materials.get(body).cloned(),
-                ..Collider::new(id, target.into(), ColliderShape::ConvexHull, true)
+                ..Collider::new(id, target.into(), shape, true)
             });
         }
     }
 }
 
-/// Adds a rigid joint for each grounded part and each pair of tied parts,
-/// where no rigid joint of the source holds the same two.
-fn add_joints(
-    ir: &mut CadIr,
-    assembly: &Assembly,
-    root: Option<&ProductDefinitionId>,
-    losses: &mut Vec<LossNote>,
-) {
+/// Adds a rigid joint for each grounded part and each pair of tied parts that
+/// no rigid joint of the source holds. One part of each group that joints
+/// connect is held to the world, and each other grounded part of the group to
+/// that one, so that the group has one base.
+fn add_joints(ir: &mut CadIr, assembly: &Assembly, losses: &mut Vec<LossNote>) {
+    let parts = &assembly.parts;
+    let sides = JointSides::new(ir);
+    let of: BTreeMap<&OccurrenceId, usize> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, part)| match part.target.as_ref()? {
+            PhysicsTarget::Occurrence { occurrence } => Some((occurrence, index)),
+            _ => None,
+        })
+        .collect();
+    let mut connected = assembly.tied.clone();
     let mut held = BTreeSet::new();
+    let mut fixed = BTreeSet::new();
     for feature in &ir.design.features {
-        let Some((joint, JointMotion::Rigid)) = applied_motion(feature) else {
+        let Some((joint, motion)) = applied_motion(feature) else {
             continue;
         };
-        let last = |connector: &JointConnector| {
-            connector
-                .component_path()
-                .and_then(|path| path.last_occurrence_id().cloned())
+        let Some(pair) = sides.of(feature, joint) else {
+            continue;
         };
-        let [first, second] = [0, 1].map(|side| last(&joint.connectors[side]));
-        held.insert([first.clone(), second.clone()]);
-        held.insert([second, first]);
+        let rigid = *motion == JointMotion::Rigid;
+        match pair.map(|side| side.component.and_then(|on| of.get(on).copied())) {
+            [Some(first), Some(second)] => {
+                connected.push([first, second]);
+                if rigid {
+                    held.extend([[first, second], [second, first]]);
+                }
+            }
+            [Some(part), None] | [None, Some(part)] if rigid => {
+                fixed.insert(part);
+            }
+            _ => {}
+        }
     }
-    let grounded = assembly.grounded.iter().map(|part| [None, Some(*part)]);
-    let tied = assembly.tied.iter().map(|pair| pair.map(Some));
-    let mut bent = BTreeSet::new();
-    let mut joints = Vec::new();
-    for [first, second] in grounded.chain(tied) {
-        let first = first.map(|index| &assembly.parts[index]);
-        let Some(second) = second.map(|index| &assembly.parts[index]) else {
-            continue;
-        };
-        let pair =
-            [first, Some(second)].map(|part| part.and_then(|part| part.chain.last().cloned()));
-        if held.contains(&pair) {
+    let ends = connected.iter().enumerate();
+    let group = labels(
+        parts.len(),
+        ends.flat_map(|(joint, pair)| pair.map(|part| (part, joint))),
+    );
+    let mut bases: BTreeMap<usize, usize> = BTreeMap::new();
+    for &part in &fixed {
+        bases.entry(group[part]).or_insert(part);
+    }
+    let mut pairs = Vec::new();
+    for &part in &assembly.grounded {
+        if !fixed.insert(part) {
             continue;
         }
+        let base = bases.get(&group[part]).copied();
+        if base.is_none() && between(None, &parts[part]).is_some() {
+            bases.insert(group[part], part);
+        }
+        pairs.push((base, part));
+    }
+    let loose = |pair: &&[usize; 2]| !pair.iter().all(|part| fixed.contains(part));
+    pairs.extend(
+        assembly
+            .tied
+            .iter()
+            .filter(loose)
+            .map(|[first, second]| (Some(*first), *second)),
+    );
+    let mut bent = BTreeSet::new();
+    let mut joints = Vec::new();
+    for (first, second) in pairs {
+        if first.is_some_and(|first| !held.insert([first, second])) {
+            continue;
+        }
+        let first = first.map(|index| &parts[index]);
+        let second = &parts[second];
+        let pair =
+            [first, Some(second)].map(|part| part.and_then(|part| part.chain.last().cloned()));
         let Some(frame) = between(first, second) else {
             bent.extend(pair.into_iter().flatten());
             continue;
@@ -300,14 +358,16 @@ fn add_joints(
                 FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
             )
         });
-        held.insert(pair);
     }
+    let root = ir.model.product_definitions.iter();
+    let root = root.filter(|definition| definition.is_root());
+    let root = root.map(|definition| definition.id.clone()).next();
     if let (Some(root), false) = (root, joints.is_empty()) {
         let group = ContainerId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("mechanism", "model", "container"),
             cadmpeg_ir::identity_key!("joints"),
         ));
-        ir.add_scope_group(root, group, joints);
+        ir.add_scope_group(&root, group, joints);
     }
     if !bent.is_empty() {
         let bent: Vec<&str> = bent.iter().map(OccurrenceId::as_str).collect();
@@ -342,6 +402,7 @@ fn add_articulations(ir: &mut CadIr) {
     }
     let articulations: Vec<Articulation> = joint_trees(ir)
         .iter()
+        .filter(|tree| !tree.joints.is_empty())
         .map(|tree| {
             let target = PhysicsTarget::Occurrence {
                 occurrence: tree.base.clone(),

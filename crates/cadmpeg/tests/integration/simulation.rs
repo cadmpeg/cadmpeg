@@ -9,12 +9,19 @@ use crate::support::corpus;
 /// An assembly of a grounded base and an arm on a hinge, both of steel.
 const ASSEMBLY: &str = "f3d/joint_revolute_angle_offset_limits.f3d";
 
+/// Two parts of no stated material.
+const UNSTATED: &str = "alibre/asm_two.AD_ASM";
+
 fn convert(flags: &[&str], expected: i32) -> String {
+    write(ASSEMBLY, "out.usda", flags, expected)
+}
+
+fn write(source: &str, name: &str, flags: &[&str], expected: i32) -> String {
     let dir = tempdir().expect("temporary directory");
-    let written = dir.path().join("out.usda");
+    let written = dir.path().join(name);
     let output = cadmpeg()
         .arg("convert")
-        .arg(corpus(ASSEMBLY))
+        .arg(corpus(source))
         .args(flags)
         .arg("-o")
         .arg(&written)
@@ -45,4 +52,17 @@ fn the_physical_records_are_written_with_the_flag_alone() {
 #[test]
 fn a_density_needs_a_simulation() {
     assert_eq!(convert(&["--density", "7850"], 2), "");
+}
+
+#[test]
+fn a_target_without_rigid_bodies_is_refused() {
+    assert_eq!(write(ASSEMBLY, "out.f3d", &["--simulation"], 1), "");
+}
+
+#[test]
+fn a_loss_of_the_records_refuses_a_strict_write() {
+    let strict = ["--simulation", "--reject-lossy=export"];
+    assert_eq!(write(UNSTATED, "strict.cadir.json", &strict, 1), "");
+    let dense = ["--simulation", "--density", "7850", "--reject-lossy=export"];
+    assert_ne!(write(UNSTATED, "strict.cadir.json", &dense, 0), "");
 }

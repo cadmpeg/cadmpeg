@@ -4614,6 +4614,7 @@ pub struct Joint {
     pub connectors: [JointConnector; 2],
     pub kind: JointKind,
     pub alignment: Option<Alignment>,
+    pub outside_articulation: Option<bool>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
@@ -4720,6 +4721,7 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
   - **`Width`**: holds second element between `pair`: `Centered` (or `None`), `Free`, or `Gap { distance, from }` (SolidWorks dimension-mode gap leaves `from: None` with flip native [Part 11]; angle stays native; percent → `WidthMode::Native("sldprt:percent")` [Part 11]). SolidWorks stores kind twice (record class and `swMateType_e` in `moBCMate_c`).
   - **`Path`**: keeps second-element point on first-connector chain: `Free`, `Distance`, or `Percent` (`from_end` unportable if `None`, §2.4, Part 11), with `pitch_yaw` (`FollowPath`) and `roll` (`UpVector`, orthogonal axis). Writers lacking path joints lower solved placements to `Rigid` with a loss.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
+- **Articulation.** `outside_articulation` states whether the joint is kept out of the tree of joints that an articulation (§8) solves together, as a USD joint states (`physics:excludeFromArticulation`). The joint still applies. `None` states nothing.
 - **Bounds** hold at least one bound. `AxisLimits` names a degree of freedom the motion leaves, at most once per axis, and states `limits`, `rest`, or both. On a native motion, a range of `[0, 0]` states a locked axis. `Distance` and `Angle` limits are SolidWorks limit mates.
 - **Couplings** relate the rotations or translations of the two connectors. `ratio` is the second member's rotation per rotation of the first, each about its own axis, negative when they turn opposite ways (`Gear`, `Belt`), or the pinion rotation in radians per millimetre of rack travel, positive when the rack moves along its axis as the pinion turns positively about its own (`RackPinion`). `radii`, `pitch_radius`, and `pitch` are the lengths the source states instead (FreeCAD `Distance`, `Distance2`). Where the coupling acts on two other joints (USD coupled hinges, Fusion motion links), `joints` picks them as `Feature` targets, gear or pinion first.
   - **`Linear`** states that the second joint's coordinate is `ratio` times the first's plus `offset`. `axes` names the coupled coordinate of each joint. The two may be of unlike kinds, so `ratio` is in radians or millimetres per radian or millimetre. It is the form of a link that the source gives no mechanism (a SolidCraft link without a `coupling`).

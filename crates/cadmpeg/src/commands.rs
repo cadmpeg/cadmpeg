@@ -519,6 +519,9 @@ pub(crate) fn convert(
         if let Some(edit) = edit {
             target.admit_edit(&edit.document_edit())?;
         }
+        if conversion.simulation.is_some() {
+            target.admit_simulation()?;
+        }
 
         let options = if edit.is_some()
             || conversion.full_decode

@@ -28,7 +28,7 @@ walk_fields! {
         Frenet,
         Native(_),
     }
-    struct Joint { connectors, kind, alignment: _, native_options, source_settings }
+    struct Joint { connectors, kind, alignment: _, outside_articulation: _, native_options, source_settings }
     enum JointConnector {
         Frame(f0),
         Plane(f0),

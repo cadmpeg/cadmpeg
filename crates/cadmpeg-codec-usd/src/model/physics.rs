@@ -635,7 +635,9 @@ impl super::Builder<'_, '_, '_, '_> {
                                 self.kilograms_per_unit,
                             )
                             .is_some_and(|factor| (value * factor).is_finite())
-                    }) || data.bool_options.iter().any(|(option, _)| option == name)
+                    }) || (data.collision.is_some() && name == "physics:collisionEnabled")
+                        || (data.outside_articulation.is_some()
+                            && name == "physics:excludeFromArticulation")
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
             }
@@ -774,16 +776,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 )),
             );
         }
-        for (name, value) in &data.bool_options {
-            if let Some(key) =
-                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name)
-            {
-                design.native_options.insert(
-                    key,
-                    cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(*value)),
-                );
-            }
+        if let Some(collision) = data.collision {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:physics:collisionEnabled"),
+                cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(collision)),
+            );
         }
+        design.outside_articulation = data.outside_articulation;
         let id = crate::ids::joint_feature(path);
         let name = self
             .stage

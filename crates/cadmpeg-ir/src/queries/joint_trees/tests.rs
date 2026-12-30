@@ -112,17 +112,17 @@ fn a_loop_opens_at_a_joint_that_moves_and_farthest_from_the_world() {
 }
 
 #[test]
-fn parts_that_the_world_holds_are_trees_that_a_joint_between_them_closes() {
+fn one_joint_holds_connected_parts_to_the_world() {
     let ir = document(&[
         ("1", ["a", "b"], HINGE),
-        ("2", ["", "a"], JointMotion::Rigid),
+        ("2", ["", "a"], HINGE),
         ("3", ["", "b"], JointMotion::Rigid),
+        ("4", ["", "c"], JointMotion::Rigid),
     ]);
     let trees = joint_trees(&ir);
-    let bases: Vec<_> = trees.iter().map(|tree| key(tree.base.as_str())).collect();
-    assert_eq!(bases, ["a", "b"]);
-    assert_eq!(closing(&trees[0]), ["1"]);
-    assert!(closing(&trees[1]).is_empty());
+    assert_eq!(held(&trees[0]), [("", "b", "3"), ("b", "a", "1")]);
+    assert_eq!(closing(&trees[0]), ["2"]);
+    assert_eq!(held(&trees[1]), [("", "c", "4")]);
 }
 
 #[test]
@@ -147,4 +147,58 @@ fn a_suppressed_joint_and_a_joint_of_one_component_connect_nothing() {
     let mut ir = document(&[("1", ["a", "b"], HINGE), ("2", ["b", "b"], HINGE)]);
     ir.design.features[0].suppressed = Some(Dimension::Literal(true));
     assert!(joint_trees(&ir).is_empty());
+}
+
+fn joint(ir: &mut CadIr, index: usize) -> &mut Joint {
+    match &mut ir.design.features[index].definition.operation {
+        FeatureOperation::Joint(joint) => joint,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_joint_that_the_source_keeps_outside_leaves_its_loop_to_another() {
+    let mut ir = document(&[
+        ("1", ["", "a"], JointMotion::Rigid),
+        ("2", ["a", "b"], HINGE),
+        ("3", ["b", "c"], HINGE),
+        ("4", ["a", "c"], HINGE),
+    ]);
+    joint(&mut ir, 1).outside_articulation = Some(true);
+    let trees = joint_trees(&ir);
+    let expected = [("", "a", "1"), ("a", "c", "4"), ("c", "b", "3")];
+    assert_eq!(held(&trees[0]), expected);
+    assert_eq!(closing(&trees[0]), ["2"]);
+}
+
+#[test]
+fn a_joint_outside_the_articulation_holds_no_component_to_a_tree() {
+    let mut ir = document(&[
+        ("1", ["", "a"], JointMotion::Rigid),
+        ("2", ["a", "b"], HINGE),
+    ]);
+    joint(&mut ir, 1).outside_articulation = Some(true);
+    let trees = joint_trees(&ir);
+    let bases: Vec<_> = trees.iter().map(|tree| key(tree.base.as_str())).collect();
+    assert_eq!(bases, ["a", "b"]);
+    assert_eq!(closing(&trees[0]), ["2"]);
+    assert!(trees[1].joints.is_empty() && trees[1].closing.is_empty());
+}
+
+#[test]
+fn a_joint_with_a_motion_of_its_first_frame_is_not_taken_from_its_second() {
+    let slot = JointMotion::PinSlot {
+        axis: FrameAxis::Z,
+        slide: FrameAxis::X,
+    };
+    let base = ("1", ["", "a"], JointMotion::Rigid);
+    let ir = document(&[base.clone(), ("2", ["a", "b"], slot.clone())]);
+    assert_eq!(
+        held(&joint_trees(&ir)[0]),
+        [("", "a", "1"), ("a", "b", "2")]
+    );
+    let ir = document(&[base, ("2", ["b", "a"], slot)]);
+    let trees = joint_trees(&ir);
+    assert_eq!(held(&trees[0]), [("", "a", "1")]);
+    assert_eq!(closing(&trees[1]), ["2"]);
 }

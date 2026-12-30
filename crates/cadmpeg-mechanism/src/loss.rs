@@ -10,11 +10,10 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("mechanism
 pub(crate) enum MechanismLossCode {
     /// A body states no density, and the default density gives its mass.
     DensityAssumed,
-    /// The volume of a body is not measured, so its part has no mass record.
+    /// The volume of a part is not measured, so it has no mass record.
     MassUnmeasured,
-    /// A joint or a rigid group names a component inside another component
-    /// that a joint or a rigid group names.
-    ComponentNested,
+    /// A mesh that is no body has no collider.
+    MeshWithoutBody,
     /// A component of a joint or a rigid group has more than one placement.
     ComponentRepeated,
     /// The placement of a component mirrors or shears it.
@@ -26,7 +25,7 @@ impl MechanismLossCode {
         match self {
             Self::DensityAssumed => "density.assumed",
             Self::MassUnmeasured => "mass.unmeasured",
-            Self::ComponentNested => "component.nested",
+            Self::MeshWithoutBody => "mesh.without-body",
             Self::ComponentRepeated => "component.repeated",
             Self::PlacementNotRigid => "placement.not-rigid",
         }
