@@ -568,22 +568,6 @@ enum SolverRoles {
     Extended,
 }
 
-pub(in super::super) fn section_entity_has_conic_owner(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-) -> bool {
-    definition.segments.as_ref().is_some_and(|segments| {
-        segments
-            .rows
-            .conics()
-            .any(|row| row.external_id == entity_id)
-            || segments
-                .rows
-                .opaque()
-                .any(|row| row.external_id == entity_id && row.kind == 58)
-    })
-}
-
 pub(in super::super) fn unique_section_incidence_curve_family(
     definition: &crate::feature::definitions::FeatureDefinition,
     entity_id: u32,
@@ -1077,13 +1061,13 @@ mod tests {
                     rows[0].kind = 58;
                     rows[0].vertical_horizontal = Some(selector);
                 });
-            assert!(super::section_entity_has_conic_owner(&conic, 101));
+            assert!(super::DefinitionIncidence::new(&conic).has_conic_owner(101));
             assert_eq!(unique_section_incidence_curve_family(&conic, 101), None);
             conic.segments.as_mut().expect("segments").declared_count += 1;
             assert_eq!(unique_section_incidence_curve_family(&conic, 101), None);
         }
         let unknown = with_target_role(101, true, 0, 4);
-        assert!(!super::section_entity_has_conic_owner(&unknown, 101));
+        assert!(!super::DefinitionIncidence::new(&unknown).has_conic_owner(101));
         assert_eq!(
             unique_section_incidence_curve_family(&unknown, 101),
             Some(SectionEntityIncidenceFamily::Arc)
