@@ -12,6 +12,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use roxmltree::Node;
 
+use crate::material_xml::{
+    self, MaterialDomainInstanceRecord, MaterialDomainRecord, MaterialRefRecord, RepImageRecord,
+};
+use crate::views::{self, ViewpointRecord};
+pub(crate) use crate::xml_util::{
+    attr_non_empty, attr_xsi_type, increment_u64, normalize_associated_target, parse_bool_flag,
+    parse_line_color, parse_line_width, parse_surface_color, parse_urn_reference, trimmed_text,
+    ColorParse, MaterialTargetRef, RgbaColor,
+};
+
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const NAMESPACE_3DXML_MARKER: &[u8] = b"www.3ds.com/xsd/3DXML";
 const NAMESPACE_3DXC_MARKER: &[u8] = b"www.3ds.com/xsd/3DXC";
@@ -19,8 +29,6 @@ const NAMESPACE_3DS_MARKER: &[u8] = b"www.3ds.com";
 const AUTODESK_DWF_MARKER: &[u8] = b"schemas.autodesk.com/dwf";
 const MODEL_ROOT_TAG: &str = "Model_3dxml";
 const MANIFEST_ROOT_TAG: &str = "Manifest";
-const URN_3DXML_PREFIX: &str = "urn:3DXML:";
-const URN_3DXC_PREFIX: &str = "urn:3DXC:";
 
 const THREEDXC_ROOT_TAGS: &[&str] = &[
     "Package_3dxc",
@@ -47,9 +55,6 @@ const MAX_XML_TRAVERSAL_NODES: usize = 262_144;
 
 // resource-cap: MAX_VIEW_PROPERTIES = 4
 const MAX_VIEW_PROPERTIES: usize = 65_536;
-
-// resource-cap: MAX_MATERIAL_REFS = 4
-const MAX_MATERIAL_REFS: usize = 16_384;
 
 // resource-cap: MAX_INLINE_XML_REP_BYTES = 2
 const MAX_INLINE_XML_REP_BYTES: usize = 16 * 1024 * 1024;
@@ -135,20 +140,6 @@ pub(crate) struct RepInstanceRecord {
     pub(crate) relative_matrix: Option<[f64; 12]>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RgbaColor {
-    pub(crate) r: f64,
-    pub(crate) g: f64,
-    pub(crate) b: f64,
-    pub(crate) a: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MaterialTargetRef {
-    pub(crate) document: Option<String>,
-    pub(crate) fragment: String,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DefaultViewPropertyRecord {
     pub(crate) occurrence_path: Vec<String>,
@@ -156,26 +147,6 @@ pub(crate) struct DefaultViewPropertyRecord {
     pub(crate) visible: Option<bool>,
     pub(crate) material_ref: Option<MaterialTargetRef>,
     pub(crate) invalid_color: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MaterialRefRecord {
-    pub(crate) id: String,
-    pub(crate) name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MaterialDomainRecord {
-    pub(crate) id: String,
-    pub(crate) format: Option<String>,
-    pub(crate) color: Option<RgbaColor>,
-    pub(crate) has_textures: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MaterialDomainInstanceRecord {
-    pub(crate) aggregated_by: Option<String>,
-    pub(crate) instance_of: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,9 +200,11 @@ pub(crate) struct ModelInventory {
     pub(crate) rep_refs: Vec<RepRefRecord>,
     pub(crate) rep_instances: Vec<RepInstanceRecord>,
     pub(crate) default_view_properties: Vec<DefaultViewPropertyRecord>,
+    pub(crate) viewpoints: Vec<ViewpointRecord>,
     pub(crate) material_refs: Vec<MaterialRefRecord>,
     pub(crate) material_domains: Vec<MaterialDomainRecord>,
     pub(crate) material_domain_instances: Vec<MaterialDomainInstanceRecord>,
+    pub(crate) rep_images: Vec<RepImageRecord>,
     pub(crate) inline_xml_reps: Vec<InlineXmlRep>,
     pub(crate) malformed_matrix_count: u64,
     pub(crate) flags: ModelFlags,
@@ -361,6 +334,19 @@ pub(crate) fn looks_like_xml_rep_prefix(bytes: &[u8]) -> bool {
     starts_with_tag(rest, b"<XMLRepresentation")
         || starts_with_tag(rest, b"<Model_3dxml")
         || starts_with_tag(rest, b"<BagRep")
+}
+
+/// Checks whether expanded bytes of a `.3DRep` member start with an XML
+/// `TECHREP` material parameter document root element.
+pub(crate) fn looks_like_xml_techrep_prefix(bytes: &[u8]) -> bool {
+    let Some(rest) = skip_xml_prologue(bytes) else {
+        return false;
+    };
+    starts_with_tag(rest, b"<MaterialDomain")
+        || starts_with_tag(rest, b"<RenderingDomain")
+        || starts_with_tag(rest, b"<XMLMaterial")
+        || starts_with_tag(rest, b"<Material")
+        || starts_with_tag(rest, b"<Appearance")
 }
 
 /// Checks whether expanded bytes start with an XML `<!DOCTYPE` declaration
@@ -686,11 +672,23 @@ pub(crate) fn parse_model_xml(
             }
             "CATMaterialRef" => {
                 push_unique(&mut inventory.root_sections, section_name);
-                parse_material_ref_section(section, &mut inventory);
+                material_xml::parse_material_ref_section(
+                    section,
+                    &mut inventory.material_ref_count,
+                    &mut inventory.material_refs,
+                    &mut inventory.material_domains,
+                    &mut inventory.material_domain_instances,
+                    &mut inventory.associated_files,
+                );
             }
             "CATRepImage" => {
                 push_unique(&mut inventory.root_sections, section_name);
-                parse_rep_image_section(section, &mut inventory);
+                material_xml::parse_rep_image_section(
+                    section,
+                    &mut inventory.rep_image_count,
+                    &mut inventory.rep_images,
+                    &mut inventory.associated_files,
+                );
             }
             "DefaultView" | "CATMaterial" => {
                 push_unique(&mut inventory.root_sections, section_name);
@@ -1277,15 +1275,27 @@ fn splice_missing_namespaces(node: Node<'_, '_>, slice: &str) -> String {
 
 fn parse_default_view_section(section: Node<'_, '_>, inventory: &mut ModelInventory) {
     for child in section.children().filter(Node::is_element) {
-        if child.tag_name().name() != "DefaultViewProperty" {
-            continue;
-        }
-        if inventory.default_view_properties.len() >= MAX_VIEW_PROPERTIES {
-            inventory.flags.set(ModelFlags::STRUCTURE_CAPPED);
-            break;
-        }
-        if let Some(prop) = parse_default_view_property(child) {
-            inventory.default_view_properties.push(prop);
+        let name = child.tag_name().name();
+        if name == "DefaultViewProperty" {
+            if inventory.default_view_properties.len() >= MAX_VIEW_PROPERTIES {
+                inventory.flags.set(ModelFlags::STRUCTURE_CAPPED);
+                break;
+            }
+            if let Some(prop) = parse_default_view_property(child) {
+                inventory.default_view_properties.push(prop);
+            }
+        } else if views::is_viewpoint_tag(name) {
+            if let Some(vp) = views::parse_viewpoint_node(child) {
+                inventory.viewpoints.push(vp);
+            }
+        } else if matches!(name, "Viewpoints" | "Cameras" | "Views") {
+            for grandchild in child.children().filter(Node::is_element) {
+                if views::is_viewpoint_tag(grandchild.tag_name().name()) {
+                    if let Some(vp) = views::parse_viewpoint_node(grandchild) {
+                        inventory.viewpoints.push(vp);
+                    }
+                }
+            }
         }
     }
 }
@@ -1430,204 +1440,6 @@ fn parse_material_application(node: Node<'_, '_>) -> Option<MaterialTargetRef> {
         .filter(|parsed| !parsed.fragment.is_empty())
 }
 
-fn parse_material_ref_section(section: Node<'_, '_>, inventory: &mut ModelInventory) {
-    for child in section.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "CATMatReference" => {
-                increment_u64(&mut inventory.material_ref_count);
-                if inventory.material_refs.len() < MAX_MATERIAL_REFS {
-                    let id = attr_non_empty(child, "id")
-                        .unwrap_or_else(|| format!("mat_{}", inventory.material_refs.len()));
-                    let name = attr_non_empty(child, "name").or_else(|| {
-                        child
-                            .children()
-                            .find(|c| {
-                                c.is_element()
-                                    && matches!(c.tag_name().name(), "V_Name" | "PLM_ExternalID")
-                            })
-                            .and_then(trimmed_text)
-                    });
-                    inventory.material_refs.push(MaterialRefRecord { id, name });
-                }
-            }
-            "MaterialDomain" => {
-                record_associated_file(child, &mut inventory.associated_files);
-                if inventory.material_domains.len() < MAX_MATERIAL_REFS {
-                    let id = attr_non_empty(child, "id")
-                        .unwrap_or_else(|| format!("dom_{}", inventory.material_domains.len()));
-                    let format = attr_non_empty(child, "format");
-                    let mut color = None;
-                    let mut has_textures = false;
-                    for dom_child in child.children().filter(Node::is_element) {
-                        match dom_child.tag_name().name() {
-                            "SurfaceAttributes" => {
-                                if let ColorParse::Color(parsed) = parse_surface_color(dom_child) {
-                                    color = Some(parsed);
-                                }
-                            }
-                            "Color" => {
-                                if let ColorParse::Color(parsed) = parse_rgba_color_node(dom_child)
-                                {
-                                    color = Some(parsed);
-                                }
-                            }
-                            "PLMRelation" => {
-                                for rel_child in dom_child.children().filter(Node::is_element) {
-                                    if attr_non_empty(rel_child, "associatedFile")
-                                        .or_else(|| attr_non_empty(rel_child, "href"))
-                                        .or_else(|| trimmed_text(rel_child))
-                                        .is_some()
-                                    {
-                                        has_textures = true;
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    inventory.material_domains.push(MaterialDomainRecord {
-                        id,
-                        format,
-                        color,
-                        has_textures,
-                    });
-                }
-            }
-            "MaterialDomainInstance"
-                if inventory.material_domain_instances.len() < MAX_MATERIAL_REFS =>
-            {
-                let mut aggregated_by = attr_non_empty(child, "aggregatedBy");
-                let mut instance_of = attr_non_empty(child, "instanceOf");
-                for inst_child in child.children().filter(Node::is_element) {
-                    match inst_child.tag_name().name() {
-                        "IsAggregatedBy" => aggregated_by = trimmed_text(inst_child),
-                        "IsInstanceOf" => instance_of = trimmed_text(inst_child),
-                        _ => {}
-                    }
-                }
-                inventory
-                    .material_domain_instances
-                    .push(MaterialDomainInstanceRecord {
-                        aggregated_by,
-                        instance_of,
-                    });
-            }
-            _ => {}
-        }
-    }
-}
-
-fn parse_rep_image_section(section: Node<'_, '_>, inventory: &mut ModelInventory) {
-    for child in section.children().filter(Node::is_element) {
-        if child.tag_name().name() == "CATRepresentationImage" {
-            increment_u64(&mut inventory.rep_image_count);
-            record_associated_file(child, &mut inventory.associated_files);
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum ColorParse {
-    Absent,
-    Color(RgbaColor),
-    Invalid,
-}
-
-pub(crate) fn parse_surface_color(surface_attrs: Node<'_, '_>) -> ColorParse {
-    let mut saw_color = false;
-    for child in surface_attrs.children().filter(Node::is_element) {
-        if matches!(child.tag_name().name(), "Color" | "RGBAColorType") {
-            saw_color = true;
-            match parse_rgba_color_node(child) {
-                ColorParse::Color(color) => return ColorParse::Color(color),
-                ColorParse::Invalid => return ColorParse::Invalid,
-                ColorParse::Absent => {}
-            }
-        }
-    }
-    if saw_color {
-        ColorParse::Invalid
-    } else {
-        ColorParse::Absent
-    }
-}
-
-pub(crate) fn parse_line_color(line_attrs: Node<'_, '_>) -> ColorParse {
-    parse_surface_color(line_attrs)
-}
-
-pub(crate) fn parse_rgba_color_node(node: Node<'_, '_>) -> ColorParse {
-    let (Some(r_raw), Some(g_raw), Some(b_raw)) = (
-        attr_non_empty(node, "red"),
-        attr_non_empty(node, "green"),
-        attr_non_empty(node, "blue"),
-    ) else {
-        return ColorParse::Absent;
-    };
-    let (Ok(r), Ok(g), Ok(b)) = (
-        r_raw.parse::<f64>(),
-        g_raw.parse::<f64>(),
-        b_raw.parse::<f64>(),
-    ) else {
-        return ColorParse::Invalid;
-    };
-    let a = match attr_non_empty(node, "alpha") {
-        Some(a_raw) => match a_raw.parse::<f64>() {
-            Ok(val) => val,
-            Err(_) => return ColorParse::Invalid,
-        },
-        None => 1.0,
-    };
-    if !r.is_finite()
-        || !g.is_finite()
-        || !b.is_finite()
-        || !a.is_finite()
-        || !(0.0..=1.0).contains(&r)
-        || !(0.0..=1.0).contains(&g)
-        || !(0.0..=1.0).contains(&b)
-        || !(0.0..=1.0).contains(&a)
-    {
-        return ColorParse::Invalid;
-    }
-    ColorParse::Color(RgbaColor { r, g, b, a })
-}
-
-pub(crate) fn parse_urn_reference(raw: &str) -> MaterialTargetRef {
-    let trimmed = raw.trim();
-    let without_urn = trimmed
-        .strip_prefix(URN_3DXML_PREFIX)
-        .or_else(|| trimmed.strip_prefix(URN_3DXC_PREFIX))
-        .unwrap_or(trimmed);
-    if let Some((doc, frag)) = without_urn.split_once('#') {
-        let doc = doc.trim();
-        let frag = frag.trim();
-        MaterialTargetRef {
-            document: if doc.is_empty() {
-                None
-            } else {
-                Some(doc.to_owned())
-            },
-            fragment: frag.to_owned(),
-        }
-    } else {
-        MaterialTargetRef {
-            document: None,
-            fragment: without_urn.trim().to_owned(),
-        }
-    }
-}
-
-pub(crate) fn parse_bool_flag(raw: &str) -> Option<bool> {
-    let trimmed = raw.trim();
-    if trimmed.eq_ignore_ascii_case("true") || trimmed == "1" {
-        Some(true)
-    } else if trimmed.eq_ignore_ascii_case("false") || trimmed == "0" {
-        Some(false)
-    } else {
-        None
-    }
-}
-
 fn record_associated_file(node: Node<'_, '_>, files: &mut Vec<String>) {
     if files.len() >= MAX_ASSOCIATED_FILES {
         return;
@@ -1639,20 +1451,6 @@ fn record_associated_file(node: Node<'_, '_>, files: &mut Vec<String>) {
     if !target.is_empty() {
         push_unique(files, &target);
     }
-}
-
-pub(crate) fn normalize_associated_target(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let without_urn = trimmed
-        .strip_prefix(URN_3DXML_PREFIX)
-        .or_else(|| trimmed.strip_prefix(URN_3DXC_PREFIX))
-        .unwrap_or(trimmed);
-    without_urn
-        .split('#')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_owned()
 }
 
 pub(crate) fn is_authored_rep_format(format: &str) -> bool {
@@ -1730,24 +1528,6 @@ fn is_truthy_flag(value: &str) -> bool {
     trimmed.eq_ignore_ascii_case("true") || trimmed == "1"
 }
 
-pub(crate) fn attr_non_empty(node: Node<'_, '_>, name: &str) -> Option<String> {
-    node.attribute(name)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-}
-
-pub(crate) fn attr_xsi_type(node: Node<'_, '_>) -> Option<String> {
-    node.attributes()
-        .find(|attr| attr.name() == "type")
-        .map(|attr| attr.value().trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-pub(crate) fn increment_u64(counter: &mut u64) {
-    *counter = counter.checked_add(1).unwrap_or(*counter);
-}
-
 fn sum_u64<const N: usize>(values: [u64; N]) -> u64 {
     values
         .into_iter()
@@ -1757,15 +1537,6 @@ fn sum_u64<const N: usize>(values: [u64; N]) -> u64 {
 fn push_unique(list: &mut Vec<String>, item: &str) {
     if !list.iter().any(|existing| existing == item) {
         list.push(item.to_owned());
-    }
-}
-
-pub(crate) fn trimmed_text(node: Node<'_, '_>) -> Option<String> {
-    let text = node.text()?.trim();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.to_owned())
     }
 }
 
