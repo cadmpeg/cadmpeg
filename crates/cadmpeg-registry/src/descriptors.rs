@@ -342,6 +342,8 @@ impl Format {
             Self::Brep => (&BREP, &BREP_OUTPUT),
             #[cfg(feature = "qif")]
             Self::Qif => (&formats::QIF, &formats::QIF_OUTPUT),
+            #[cfg(feature = "mjcf")]
+            Self::Mjcf => (&formats::MJCF, &formats::MJCF_OUTPUT),
         }
     }
 }
