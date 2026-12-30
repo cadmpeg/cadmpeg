@@ -1212,3 +1212,62 @@ fn duplicate_and_ambiguous_saved_entities_do_not_emit_extrusion_surface_conflict
     assert_eq!(amb_count, 0);
     assert!(amb_losses.is_empty());
 }
+
+#[test]
+fn transfer_saved_spline_curves_keeps_repeated_entity_and_definition_ids() {
+    let make_spline = |entity_id: u32, y: f64, offset: usize| {
+        crate::feature::definitions::FeatureSavedEntity::Spline(
+            crate::feature::definitions::FeatureSavedSpline {
+                entity_id: Some(entity_id),
+                declared_point_count: Some(2),
+                interpolation_points: vec![[0.0, y, 0.0], [1.0, y, 0.0]],
+                interpolation_points_body: Vec::new(),
+                endpoint_tangents: Some(crate::feature::definitions::DecodedField {
+                    value: [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                    body: Vec::new(),
+                }),
+                parameters: Some(crate::feature::definitions::DecodedField {
+                    value: vec![0.0, 1.0],
+                    body: Vec::new(),
+                }),
+                offset,
+            },
+        )
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    let mut def1 = crate::test_support::axis_line_section_definition();
+    def1.offset = 10;
+    def1.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
+        entities: vec![make_spline(7, 1.0, 20), make_spline(7, 2.0, 40)],
+        offset: 15,
+    });
+    scan.features.definitions.push(def1);
+    let transform = crate::placement::FeatureSectionTransform::new(
+        scan.features.definitions[0].identity.id(),
+        Some(40),
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        10,
+    )
+    .expect("transform");
+    scan.features.section_transforms.push(transform);
+
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let count = crate::decode::with_service_context(|ctx| {
+        super::transfer_saved_spline_curves(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer saved splines");
+    assert_eq!(
+        count, 2,
+        "expected both repeated-id splines to transfer, losses={losses:?}"
+    );
+}

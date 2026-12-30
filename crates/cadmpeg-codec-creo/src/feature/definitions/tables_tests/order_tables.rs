@@ -103,3 +103,18 @@ fn a_null_field_in_the_first_order_row_leaves_the_table_incomplete() {
         }
     }
 }
+
+#[test]
+fn order_table_keeps_complete_rows_when_last_row_crosses_end() {
+    let mut payload = b"order_table\0\xf8\x03\xf7\x42\xfb\xe2\xe0\x01\
+        ext_id\0\x04\xe0\x01int_id\0\x00\xe0\x01bitmask\0\x02\
+        \xf1\xf7\x42\xe2\
+        \x05\x01\x00\xe2\
+        \x06\x02\x80"
+        .to_vec();
+    let end = payload.len();
+    payload.push(0x01); // completes 0x80 0x01 only past `end`
+    let table = order_table(&payload, 0, end).expect("order table retains complete rows");
+    assert_eq!(table.rows.len(), 2);
+    assert!(!table.is_complete());
+}

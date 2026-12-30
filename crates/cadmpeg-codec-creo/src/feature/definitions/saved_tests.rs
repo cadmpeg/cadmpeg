@@ -232,4 +232,104 @@ fn decodes_saved_spline_chord_parameter_lane() {
     assert_eq!(cursor, body.len());
 }
 
+#[test]
+fn saved_section_does_not_end_at_conic_local_sys() {
+    let payload = b"\xe0\x00p_saved_result\0\
+        \xe0\x00entity(conic)\0\xe3\xe0\x01id\0\x01\xe0\x01type\0\x3a\
+        \xe0\x02local_sys\0\x18\xe4\
+        \xe0\x00entity(circle)\0\xe3\xe0\x01id\0\x09\
+        \xe0\x02center\0\xf8\x03\x18\xe5\xe0\x02radius\0\x2a\xf0\x00\
+        \xe0\x02local_sys\0\xf9\x04\x03\x18\xe5";
+    let section = super::saved_section(
+        payload,
+        0,
+        payload.len(),
+        &scalar::ScalarCache::default(),
+        None,
+        None,
+    )
+    .expect("saved section parse")
+    .expect("saved section");
+    assert!(section
+        .entities
+        .iter()
+        .any(|entity| matches!(entity, FeatureSavedEntity::Conic(c) if c.entity_id == 1)));
+    assert!(section
+        .entities
+        .iter()
+        .any(|entity| matches!(entity, FeatureSavedEntity::Circle(c) if c.entity_id == 9)));
+}
+
+#[test]
+fn saved_entities_keep_positional_rows_when_named_prototype_fails() {
+    use super::{FeatureOrderRow, FeatureSegmentKind};
+    let mut segment = crate::test_support::feature_segment(FeatureSegmentKind::Arc([1, 2]), 9, 0);
+    segment.arc_orientation = Some(0);
+    let segments = crate::test_support::segment_table(vec![segment]);
+    let order = crate::test_support::order_table(vec![FeatureOrderRow {
+        external_id: 9,
+        internal_id: 4,
+        bitmask: 0,
+        offset: 0,
+    }]);
+    let arc_payload = b"\xe0\x00entity(arc)\0\xe3\xe0\x01id\0\xf6\
+        \xe0\x02center\0\xf8\x03\x18\xe5\xe0\x02radius\0\x2a\xf0\x00\
+        \xe3\x04\xe2\x18\xe5\x2a\xf0\x00\x2a\xf0\x00\x18\xe4\
+        \x18\x2a\xf0\x00\x18\x18\x12\xe3";
+    let arcs = super::saved_circular_entities(
+        arc_payload,
+        0,
+        arc_payload.len(),
+        &scalar::ScalarCache::default(),
+        Some(&order),
+        Some(&segments),
+    );
+    assert!(arcs
+        .iter()
+        .any(|entity| matches!(entity, FeatureSavedEntity::Arc(arc) if arc.entity_id == 4)));
+
+    let line_payload = b"\xe0\x00entity(line)\0\xe3\xe0\x01id\0\xf6\
+        \xe0\x02end1\0\xf8\x03\x18\xe5\xf1\xf7\x42\xe3\
+        \x05\xe2\x18\xe5\x2a\xf0\x00\x18\xe4\xe3";
+    let lines = super::saved_line_entities(
+        line_payload,
+        0,
+        line_payload.len(),
+        &scalar::ScalarCache::default(),
+    );
+    assert!(lines
+        .iter()
+        .any(|entity| matches!(entity, FeatureSavedEntity::Line(line) if line.entity_id == 5)));
+}
+
+#[test]
+fn definitions_keep_local_sys_with_e0_in_scalar_tail() {
+    let mut payload = b"\x00\x00\x00\x00\x00\x00\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
+    // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0xed with 0xe0 in tail), 0.0, 0.0
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe4, 0x18, 0x0f, 0x18, 0xe4, 0x0f]);
+    payload.extend_from_slice(&[0xed, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0]);
+    payload.extend_from_slice(&[0x18, 0xe4]);
+    payload.extend_from_slice(b"\xe0\x00rigid_data\0");
+    let def = super::definitions_in_ranges(
+        &payload,
+        &[super::DefinitionStart {
+            offset: 0,
+            id: std::num::NonZeroU32::new(1),
+            owner_override: None,
+            positional: false,
+        }],
+    )
+    .expect("definitions parse");
+    let frame = def
+        .iter()
+        .flat_map(|d| &d.parameter_frames)
+        .find(|f| f.kind == super::FeatureParameterFrameKind::LocalSystem)
+        .expect("local_sys frame");
+    assert_eq!(
+        frame.owner,
+        super::FeatureParameterFrameOwner::SectionLocation
+    );
+    assert!(frame.decoded_values.is_some());
+}
+
 mod variable_coordinates;

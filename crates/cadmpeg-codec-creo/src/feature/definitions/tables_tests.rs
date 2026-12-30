@@ -335,3 +335,116 @@ fn placement_instruction_unit_table_handles_quarter_half_and_repeat_tokens() {
         assert_eq!(row.offset_value, super::PlacementInstructionOffset::Unread);
     }
 }
+
+#[test]
+fn positional_variable_table_handles_extra_bytes_before_row_separator() {
+    let payload = b"\xf8\x03\xf7\x77\xfb\xe2\xf7\x78\
+        \x01\x07\x18\x18\x01\x00\x09\xf1\xf7\x77\xe2\
+        \x02\x07\x18\x18\x01\x00\x0a\x00\xe2\
+        \x01\x08\x18\x18\x01\x00\x0b";
+    let cache = scalar::ScalarCache::from_section(payload);
+    let table = positional_variable_table(payload, 0, payload.len(), 119, &cache)
+        .expect("positional variable table");
+    assert_eq!(table.rows.len(), 3);
+}
+
+#[test]
+fn positional_table_region_rejects_duplicate_next_table_header() {
+    let payload = b"\xf8\x01\xf7\x42\xfb\xe2\xf7\x43\
+        \xf8\x01\xf7\x44\xfb\xe2\xf7\x45\
+        \xf8\x01\xf7\x44\xfb\xe2\xf7\x45";
+    assert!(super::positional_table_region(payload, 0, payload.len(), 0x42, Some(0x44)).is_none());
+}
+
+#[test]
+fn feature_relation_triples_accepts_skamp_wrapper_tokens() {
+    for wrapper in [
+        b"\xf1".as_slice(),
+        b"\xf3".as_slice(),
+        b"\xf4\x05".as_slice(),
+    ] {
+        let mut payload = b"triples_ptr\0".to_vec();
+        payload.extend_from_slice(wrapper);
+        payload.extend_from_slice(
+            b"\xf8\x01\xf7\x42\xfb\xe2\
+              rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2",
+        );
+        let (rows, _) = super::feature_relation_triples(&payload, 0, payload.len());
+        assert_eq!(rows.len(), 1, "wrapper {wrapper:02x?}");
+        assert_eq!(rows[0].relation_id, Some(1));
+    }
+}
+
+#[test]
+fn feature_relation_triples_stops_when_last_declared_row_meets_control_byte() {
+    let payload = b"triples_ptr\0\xf8\x02\xf7\x42\xfb\xe2\
+        rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2\
+        \xe0\x00next\0";
+    let (rows, _) = super::feature_relation_triples(payload, 0, payload.len());
+    assert_eq!(rows.len(), 1);
+}
+
+#[test]
+fn positional_relation_rows_keep_two_byte_e2_id_and_operand() {
+    // 3 rows: row 2 has relation_id = 226 (80 e2) and operand = 400 (81 90).
+    let payload = [
+        0x01, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2, // row 1
+        0x80, 0xe2, 0x01, 0x81, 0x90, 0xf6, 0xf6, 0x02, 0xe2, // row 2
+        0x03, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2, // row 3
+    ];
+    let (rows, _) = super::positional_relation_rows(
+        &payload,
+        0,
+        payload.len(),
+        super::RelationBodyRows::Count(3),
+    );
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1].relation_id, 226);
+    assert_eq!(rows[1].operands, [0x81, 0x90]);
+}
+
+#[test]
+fn feature_skamps_and_triples_decode_packed_named_ids() {
+    let skamp = b"skamp_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        id\0\xc0\x40\x00type\0\x01flags\0\x00status\0\x01\
+        items\0\xf8\x01\xf7\x43\xfb\xe2ent_id\0\x05sense\0\x01\
+        \xf1\xf7\x43\xe2\xf3\xf7\x42\xe2";
+    let (skamps, _) = super::feature_skamps(skamp, 0, skamp.len());
+    assert_eq!(skamps.len(), 1);
+    assert_eq!(skamps[0].id, 16_384);
+
+    let triple = b"triples_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        rel_id\0\xc0\x40\x00eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2";
+    let (triples, _) = super::feature_relation_triples(triple, 0, triple.len());
+    assert_eq!(triples.len(), 1);
+    assert_eq!(triples[0].relation_id, Some(16_384));
+}
+
+#[test]
+fn trim_vertex_corner_checks_common_point_for_three_segments() {
+    use super::FeatureSegmentKind;
+    let segments = crate::test_support::segment_table(vec![
+        crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 2]), 10, 0),
+        crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 3]), 11, 0),
+        crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 99]), 12, 0),
+    ]);
+    let variables = FeatureVariableTable {
+        rows_end: 0,
+        declared_count: 6,
+        entity_ref: None,
+        rows: vec![
+            variable_row(1, 1, Some(3.0)),
+            variable_row(2, 1, Some(4.0)),
+            variable_row(1, 2, Some(5.0)),
+            variable_row(2, 2, Some(4.0)),
+            variable_row(1, 3, Some(3.0)),
+            variable_row(2, 3, Some(6.0)),
+        ],
+        offset: 0,
+    };
+    let found = trim_vertex_corner(&[10, 11, 12], Some(&segments), Some(&variables));
+    assert_eq!(
+        found.map(cadmpeg_ir::scalar::FinitePoint2::get),
+        Some(cadmpeg_ir::math::Point2::new(3.0, 4.0))
+    );
+}

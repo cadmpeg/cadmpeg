@@ -182,6 +182,32 @@ mod tests {
     }
 
     #[test]
+    fn segment_touches_circle_past_the_rounding_of_stored_coordinates() {
+        for miss in [1e-10, -1e-10] {
+            let found = corner(&[
+                segment([-1.0, 2.0 + miss], [1.0, 2.0 + miss]),
+                circle(0.0, 2.0),
+            ])
+            .expect("corner");
+            assert!(found.u.abs() <= 1e-10 && (found.v - 2.0).abs() <= 1e-10);
+        }
+        assert_eq!(
+            corner(&[
+                segment([-1.0, 2.0 + 1e-8], [1.0, 2.0 + 1e-8]),
+                circle(0.0, 2.0)
+            ]),
+            None
+        );
+        assert_eq!(
+            corner(&[
+                segment([-1.0, 2.0 - 1e-8], [1.0, 2.0 - 1e-8]),
+                circle(0.0, 2.0)
+            ]),
+            None
+        );
+    }
+
+    #[test]
     fn all_pairs_of_carriers_agree_on_the_corner() {
         let across = segment([-1.0, 0.0], [1.0, 0.0]);
         let upright = segment([0.0, -1.0], [0.0, 1.0]);

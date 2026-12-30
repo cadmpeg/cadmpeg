@@ -662,3 +662,22 @@ fn unreadable_cross_section_curve_row_reports_or_keeps_valid_rows() {
         "expected valid cross-section curve row to be kept or a loss reported"
     );
 }
+
+#[test]
+fn expression_record_keeps_local_sys_with_e0_in_scalar_tail() {
+    let mut payload =
+        b"entity(crv_fr_eqn)\0\xe0\x01id\0\x07\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
+    // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0xed with 0xe0 in tail), 0.0, 0.0
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe4, 0x18, 0x0f, 0x18, 0xe4, 0x0f]);
+    payload.extend_from_slice(&[0xed, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0]);
+    payload.extend_from_slice(&[0x18, 0xe4]);
+    payload.extend_from_slice(b"\xe0\x0aexpression\0\xf8\x00");
+    let records = expression_records(&payload);
+    assert_eq!(records.len(), 1);
+    let local_system = records[0].local_system.as_ref().expect("local_sys");
+    assert!(
+        local_system.explicit_slots.is_some(),
+        "expected 12 local_sys slots across 0xe0 tail byte, body={:02x?}",
+        local_system.body
+    );
+}
