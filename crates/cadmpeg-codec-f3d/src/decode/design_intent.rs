@@ -2211,7 +2211,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             },
         )?,
     );
-    losses.extend(profile_work.losses());
     let profile_normals = crate::history::extrude_target::across_travel::ProfileSources {
         sketches: &sketches.planar,
         placements: &design.design_sketch_placements,
@@ -2232,7 +2231,9 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &sketches.planar,
         &sketches.entities,
         geometry.tolerances.linear.get(),
+        &profile_work,
     )?;
+    losses.extend(profile_work.losses());
     losses.splice(
         unprofiled_at..unprofiled_at,
         crate::design::profile_select::unprofiled_curve_losses(

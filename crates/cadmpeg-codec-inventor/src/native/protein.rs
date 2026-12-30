@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Protein state and its owned package entries on the native wire.
 
+use super::arena;
 use cadmpeg_container::ZipCompression;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
@@ -97,18 +98,24 @@ impl ProteinRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut NativeNamespace,
     ) -> Result<(), NativeConvertError> {
-        namespace.set_arena(ctx, "protein", std::slice::from_ref(self))?;
-        namespace.set_arena(ctx, "protein_entries", self.entries())
+        namespace.set_arena(ctx, arena::PROTEIN, std::slice::from_ref(self))?;
+        namespace.set_arena(ctx, arena::PROTEIN_ENTRIES, self.entries())
     }
 
     pub(crate) fn read(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        super::read_state_record(ctx, namespace, "protein", "Protein", |wire: ProteinWire| {
-            let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
-            Ok(wire.into_record(entries))
-        })
+        super::read_state_record(
+            ctx,
+            namespace,
+            arena::PROTEIN,
+            "Protein",
+            |wire: ProteinWire| {
+                let entries = namespace.arena_as_for_decode(ctx, arena::PROTEIN_ENTRIES)?;
+                Ok(wire.into_record(entries))
+            },
+        )
     }
 }
 

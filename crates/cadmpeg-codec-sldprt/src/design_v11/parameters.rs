@@ -91,7 +91,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
 use crate::equation::{self, Naming, ParameterNames};
-use crate::history::literals::strip_diameter_modifier;
 use crate::history::literals::{
     conic_rho_number, dimension_display, DimensionText, DisplayNumber, EPS_STORED_DISPLAY,
 };
@@ -684,8 +683,16 @@ struct Entry<'a> {
 
 /// Whether two dimensions have one text. One of them can show it as a diameter.
 fn one_text(own: &str, other: &str) -> bool {
-    let [own, other] = [own, other].map(|text| strip_diameter_modifier(text).unwrap_or(text));
-    own == other
+    fn body(text: &str) -> &str {
+        if dimension_display(text)
+            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+        {
+            DimensionText::of(text).number
+        } else {
+            text
+        }
+    }
+    body(own) == body(other)
 }
 
 pub(super) struct Readings<'a> {

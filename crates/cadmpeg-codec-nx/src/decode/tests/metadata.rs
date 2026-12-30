@@ -112,6 +112,66 @@ fn an_empty_preview_placeholder_produces_no_stream_loss() {
 }
 
 #[test]
+fn unreadable_opaque_container_entry_charges_loss_and_not_byte_exact() {
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[]);
+    let mut container = crate::container::scan_bytes(file.as_slice()).unwrap();
+    let oob_offset = cadmpeg_core::decode::u64_from_index(container.data.len()) + 512;
+    container.entries.push(crate::container::DirEntry {
+        name: "/Root/OpaqueUnreadable".to_owned(),
+        region: crate::container::Region::Header,
+        body: crate::container::DirEntryBody::File {
+            offset: oob_offset,
+            len: 16,
+        },
+    });
+    let scan = crate::scan::Scan {
+        container,
+        streams: Vec::new(),
+        losses: Vec::new(),
+    };
+    let mut body =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ));
+    super::super::report_untransferred_streams(
+        &scan,
+        &mut body,
+        crate::native::TypedNative::Available,
+    );
+    assert!(
+        !body.losses.iter().any(|loss| {
+            loss.code == crate::loss::NxLossCode::ContainerStreamOpaque.kind()
+                && loss.message.contains("/Root/OpaqueUnreadable")
+        }),
+        "unreadable opaque entry must not be reported as retained byte-exact: {:?}",
+        body.losses
+    );
+
+    let mut unknowns = Vec::new();
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        crate::native::attach_container_layer(
+            ctx,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &scan,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut unknowns,
+            &mut losses,
+            crate::native::TypedNative::Available,
+        )
+    })
+    .unwrap();
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+                && loss.message.contains("/Root/OpaqueUnreadable")
+        }),
+        "expected ContainerNoncanonical loss for unreadable opaque entry, got: {losses:?}"
+    );
+}
+
+#[test]
 fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
         "/Root/UG_PART/UG_PART",

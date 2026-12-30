@@ -66,7 +66,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 #[cfg(test)]
 pub(super) mod tests;
 
-pub(super) const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 pub(super) const TARGET_BODIES: &str = "the target bodies";
 
@@ -165,8 +165,10 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
-        self.assumed
-            .push(code.note(format!("feature {}: {text}.", self.feature)));
+        self.assumed.push(
+            code.note(format!("feature {}: {text}.", self.feature))
+                .about(self.feature),
+        );
     }
 
     pub(super) fn owner_vector(
@@ -466,6 +468,13 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
+    pub(super) fn unread_targets(&mut self) -> Targets {
+        if !self.scope.enters_empty_state() {
+            self.unread.push(TARGET_BODIES);
+        }
+        Targets::unread(Anchor::Input)
+    }
+
     pub(super) fn targets(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -478,8 +487,8 @@ impl<'a> Source<'a> {
             }
         } else if held {
             return Targets::Selected(select(self));
-        } else if !self.scope.enters_empty_state() {
-            self.unread.push(TARGET_BODIES);
+        } else {
+            return self.unread_targets();
         }
         Targets::unread(Anchor::Input)
     }
@@ -561,11 +570,28 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
     ) -> Option<Dimension<T>> {
+        let owner = self.read.scalar_owner(self.scope, record);
+        let stored = owner.map(|owner| owner.evaluated_value().get());
         if let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) {
-            return Some(Dimension::Parameter(parameter.id.clone()));
+            let agrees = match (stored, &parameter.value) {
+                (Some(value), Some(ParameterValue::Number(number))) => {
+                    let scale = match quantity {
+                        Quantity::LENGTH => MM_PER_CM,
+                        Quantity::ANGLE | Quantity::REAL => 1.0,
+                        _ => return Some(Dimension::Parameter(parameter.id.clone())),
+                    };
+                    crate::design::constraints::scalar_close(number.get(), value * scale)
+                }
+                _ => true,
+            };
+            if agrees {
+                return Some(Dimension::Parameter(parameter.id.clone()));
+            }
+            self.sever(self.scope.record_index, record);
+            let value = literal(stored?)?;
+            return Some(Dimension::Literal(value));
         }
-        let owner = self.read.scalar_owner(self.scope, record)?;
-        let value = literal(owner.evaluated_value().get())?;
+        let value = literal(stored?)?;
         self.cached(record);
         Some(Dimension::Literal(value))
     }
@@ -930,11 +956,15 @@ fn project_feature<'s>(
         );
         if let Some(tessellation) = &scope.mesh_tessellation {
             if silent {
-                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
-                    feature.id,
-                    tessellation.operands.len()
-                )));
+                losses.push(
+                    F3dLossCode::FeatureNativeValueOmitted
+                        .note(format!(
+                            "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
+                            feature.id,
+                            tessellation.operands.len()
+                        ))
+                        .about(&feature.id),
+                );
             }
             Some(FeatureUpdate::Tessellation(scope))
         } else if let Some(positions) = &scope.captured_positions {
@@ -949,11 +979,15 @@ fn project_feature<'s>(
             None
         } else {
             if silent && !joint {
-                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
-                    feature.id,
-                    scope.reference_members().len()
-                )));
+                losses.push(
+                    F3dLossCode::FeatureNativeValueOmitted
+                        .note(format!(
+                            "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                            feature.id,
+                            scope.reference_members().len()
+                        ))
+                        .about(&feature.id),
+                );
             }
             None
         }
@@ -1139,23 +1173,9 @@ pub(super) fn project<'s>(
 }
 
 fn first_body(operation: &mut FeatureOperation) {
-    let boolean = match operation {
-        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
-        _ => match operation.solid_output_mut() {
-            Some(output) => &mut output.boolean,
-            None => return,
-        },
-    };
-    if !matches!(
-        boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ) {
+    if operation.promote_leading_new_body().is_none() {
         return;
     }
-    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),

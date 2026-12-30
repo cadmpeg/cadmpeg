@@ -22,11 +22,11 @@ use cadmpeg_ir::design::expr::{
     Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node,
 };
 use cadmpeg_ir::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::program::{ProgramBody, Statement};
-use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::design::walk::{ExpressionPlace, Walk};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -174,7 +174,12 @@ pub(super) fn check_expressions(
         }
     }
     for feature in &design.features {
-        check_feature_expressions(ctx, index, feature, findings)?;
+        check_feature_expressions(ctx, index, feature, &feature.definition, findings)?;
+    }
+    for (_, feature_id, definition) in design.overridden_feature_definitions() {
+        if let Some(feature) = index.features.get(feature_id.as_str()) {
+            check_feature_expressions(ctx, index, feature, definition, findings)?;
+        }
     }
     check_process_parameters(index, findings);
     check_external_kinds(index, findings);
@@ -470,9 +475,8 @@ fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>)
             ),
         ),
     }
-    let count = match &selection.picks {
-        Picks::Named(picks) => picks.as_slice().len(),
-        Picks::Unread | Picks::Rule { .. } => return,
+    let Some(count) = super::ops::picks::count(selection) else {
+        return;
     };
     if two && count != 2 {
         super::error(
@@ -611,10 +615,11 @@ fn check_feature_expressions(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     feature: &Feature,
+    definition: &FeatureDefinition,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut walked = Expressions::default();
-    feature.definition.operation.walk(ctx, &mut walked)?;
+    definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
     for (place, expression) in walked.0 {
         let expected = place_kind(place);

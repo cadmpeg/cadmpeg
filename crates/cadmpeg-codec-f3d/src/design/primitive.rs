@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Size {

@@ -607,6 +607,57 @@ fn scalar_fallback_reports_loss_for_thread() {
     );
 }
 
+#[test]
+fn scalar_disagreeing_with_parameter_value_is_not_silently_bound() {
+    let mut stored = construction();
+    stored.full_length = Some(false);
+    let mut doc = document(&stored).owners([(20, 0.0), (30, 1.2)]);
+    let native_ref = "f3d:Design/BulkStream.dat:parameter#30".to_owned();
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#30").unwrap();
+    let mut parameter = cadmpeg_ir::design::parameter::DesignParameter::new(
+        parameter_id,
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+        cadmpeg_ir::design::parameter::ParameterDefinition::Unset,
+    );
+    parameter.owner = Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+        doc.id(),
+    ));
+    parameter.native_ref = cadmpeg_ir::native::native_record_id(native_ref.clone());
+    parameter.kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+        cadmpeg_ir::design::units::Quantity::LENGTH,
+    ));
+    parameter.value = Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(7.0).unwrap(),
+    ));
+    doc.parameters.push(parameter);
+    doc.places.insert(
+        native_ref,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), 10),
+            owner_index: 30,
+            ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
+        },
+    );
+    let stated = doc.stated();
+    let FeatureOperation::Thread(thread) = &stated.operation else {
+        panic!("expected thread")
+    };
+    assert_eq!(
+        thread.spec.length,
+        Some(ThreadLength::Blind(Dimension::Literal(
+            PositiveLength::new(12.0).unwrap()
+        ))),
+        "expected literal 12.0 mm when parameter disagrees with stored 1.2 cm owner, got {:?}",
+        thread.spec.length
+    );
+    assert!(
+        !stated.losses.is_empty(),
+        "expected a loss when scalar owner disagrees with parameter value"
+    );
+}
+
 /// A body with one face on a helical surface of the pitch and the radius of [`construction`].
 fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpeg_ir::ids::BodyId {
     use cadmpeg_ir::geometry::helix::{

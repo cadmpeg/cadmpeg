@@ -9,7 +9,7 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
 use crate::text::syntax::{Numbers, Packed, Value};
-pub(super) use crate::text::value::unsigned_zero;
+use cadmpeg_ir::math::normalize_zero;
 
 const INDENT: usize = 4;
 const CHUNK_LIMIT: usize = 8 << 20;
@@ -825,13 +825,13 @@ pub(crate) struct Reals;
 
 impl Format<f64> for Reals {
     fn text(&self, out: &mut String, value: f64) {
-        push_real(out, unsigned_zero(value));
+        push_real(out, normalize_zero(value));
     }
 
     fn pack(&self, items: &[f64]) -> Option<Numbers> {
         items
             .iter()
-            .map(|&v| v.is_finite().then(|| unsigned_zero(v)))
+            .map(|&v| v.is_finite().then(|| normalize_zero(v)))
             .collect::<Option<Vec<_>>>()
             .map(Numbers::DirectF64)
     }
@@ -839,7 +839,7 @@ impl Format<f64> for Reals {
 
 impl<const N: usize> Format<[f64; N]> for Reals {
     fn text(&self, out: &mut String, value: [f64; N]) {
-        push_tuple(out, &value.map(unsigned_zero));
+        push_tuple(out, &value.map(normalize_zero));
     }
 
     fn width(&self) -> usize {

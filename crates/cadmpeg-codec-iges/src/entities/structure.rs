@@ -5,8 +5,8 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, entry_transform, linear_nurbs_points, plane_coordinates,
-    points_coincide, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
+    curve_geometry_coplanar, linear_nurbs_points, plane_coordinates, points_coincide,
+    resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
     TransformResolutionError,
 };
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
@@ -122,13 +122,10 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
-        Ok(_) => Ok(true),
-        Err(error) => {
-            error.non_resource()?;
-            Ok(false)
-        }
-    }
+    Ok(
+        super::try_entry_transform(entry, entries, records, global.matrix_context(), ctx)?
+            .is_some(),
+    )
 }
 
 #[derive(Clone)]
@@ -232,15 +229,11 @@ pub(crate) fn flow_join_target_valid(target: &DirectoryEntry, global_table: Glob
 }
 
 fn flow_associativity_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    if entry.entity_type != 402 {
-        return false;
-    }
-    match global_table {
-        GlobalTable::V4_0 => {
-            entry.form == 18 && entry.status.use_flag(global_table) == Some(UseFlag::Other)
-        }
-        _ => matches!(entry.form, 18 | 20),
-    }
+    entry.entity_type == 402
+        && matches!(entry.form, 18 | 20)
+        && crate::profile::envelope_a_admits(entry.entity_type, entry.form, global_table)
+        && (global_table != GlobalTable::V4_0
+            || entry.status.use_flag(global_table) == Some(UseFlag::Other))
 }
 
 fn flow_connection_target_valid(
@@ -262,7 +255,9 @@ fn flow_display_target_valid(
     global_table: GlobalTable,
 ) -> bool {
     target.entity_type == 312
-        || (form == 18 && !matches!(global_table, GlobalTable::V4_0) && target.entity_type == 212)
+        || (form == 18
+            && !matches!(global_table, GlobalTable::V4_0)
+            && crate::profile::general_note_type(target.entity_type, target.form))
 }
 
 fn flow_continuation_target_valid(
@@ -411,7 +406,7 @@ fn legacy_associativity_valid(
     };
     match entry.form {
         8 => {
-            let Some(layout) = signal_string_layout(record) else {
+            let Some(layout) = signal_string_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let names_valid = layout.signal_names().all(|index| {
@@ -442,7 +437,7 @@ fn legacy_associativity_valid(
                 && legacy_primary_end_valid(record, layout.primary_end(), trailing_pointer_analysis)
         }
         10 => {
-            let Some(layout) = text_node_layout(record) else {
+            let Some(layout) = text_node_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let description = layout.description_start();
@@ -478,7 +473,7 @@ fn legacy_associativity_valid(
                 && legacy_primary_end_valid(record, layout.primary_end(), trailing_pointer_analysis)
         }
         11 => {
-            let Some(layout) = connect_node_layout(record) else {
+            let Some(layout) = connect_node_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let data_valid = layout.data().all(|index| record.value(index).is_some());
@@ -2486,21 +2481,20 @@ pub(super) fn project(
                         let basic_consistent = (record.integer(2) == Some(2)) == has_basic;
                         let notes_valid = note_count == 0
                             || existing_pointer(owner_record, 1, &entries).is_some_and(|note| {
-                                entries
-                                    .get(note)
-                                    .is_some_and(|note| note.entity_type == 212)
-                                    && records
-                                        .get(&note)
-                                        .and_then(|note| note.integer(1))
-                                        .is_some_and(|text_count| {
-                                            (0..note_count).all(|offset| {
-                                                offset
-                                                    .checked_mul(3_usize)
-                                                    .and_then(|span| span.checked_add(16_usize))
-                                                    .and_then(|field| record.integer(field))
-                                                    .is_some_and(|last| last <= text_count)
-                                            })
+                                entries.get(note).is_some_and(|note| {
+                                    crate::profile::general_note_type(note.entity_type, note.form)
+                                }) && records
+                                    .get(&note)
+                                    .and_then(|note| note.integer(1))
+                                    .is_some_and(|text_count| {
+                                        (0..note_count).all(|offset| {
+                                            offset
+                                                .checked_mul(3_usize)
+                                                .and_then(|span| span.checked_add(16_usize))
+                                                .and_then(|field| record.integer(field))
+                                                .is_some_and(|last| last <= text_count)
                                         })
+                                    })
                             });
                         display_count == 1 && basic_consistent && notes_valid
                     });
@@ -2550,15 +2544,16 @@ pub(super) fn project(
             }
             34 => {
                 owners.len() == 1
-                    && entries
-                        .get(owners[0])
-                        .is_some_and(|owner| owner.entity_type == 212)
+                    && entries.get(owners[0]).is_some_and(|owner| {
+                        crate::profile::general_note_type(owner.entity_type, owner.form)
+                    })
             }
             35 => {
                 owners.len() == 1
-                    && entries
-                        .get(owners[0])
-                        .is_some_and(|owner| matches!(owner.entity_type, 212 | 312))
+                    && entries.get(owners[0]).is_some_and(|owner| {
+                        owner.entity_type == 312
+                            || crate::profile::general_note_type(owner.entity_type, owner.form)
+                    })
             }
             36 => {
                 let arity = record

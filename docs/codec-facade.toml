@@ -111,6 +111,7 @@ names = [
     "KinematicsExportPolicy",
     "HarnessExportPolicy",
     "AdditiveManufacturingExportPolicy",
+    "LaminateExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",
@@ -119,6 +120,16 @@ names = [
     "ArchiveRootSource",
     "ArchiveRootChoice",
     "ArchiveRootKind",
+    "Part26Hdf5Error",
+    "Part26Hdf5Limits",
+    "Part26Hdf5Profile",
+    "decode_part26_hdf5",
+    "write_part26_hdf5",
+    "Part28XmlError",
+    "Part28XmlLimits",
+    "Part28XmlProfile",
+    "decode_part28_xml",
+    "write_part28_xml",
 ]
 fuzz = "required"
 
@@ -362,6 +373,12 @@ fuzz = "absent"
 fuzz_reason = "the codec target calls CkdCodec directly"
 
 
+
+[[crate]]
+id = "mjcf"
+names = ["MjcfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls MjcfCodec directly"
 
 [[crate]]
 id = "kompas"

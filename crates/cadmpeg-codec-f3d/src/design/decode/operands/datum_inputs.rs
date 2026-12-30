@@ -8,7 +8,7 @@ use super::limit_places::LimitPlaces;
 use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
 use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_selection};
 use crate::container::ContainerScan;
-use crate::design::decode::meta::stream_types_by_entity;
+use crate::design::decode::meta::StreamTypesIndex;
 use crate::design::decode::scopes::point_data::exact_point_data_construction;
 use crate::design::decode::scopes::point_direction::indexed_single_input_carrier;
 use crate::design::extrude_travel::LimitGroups;
@@ -38,7 +38,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::HashMap;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const POINT_ON_VERTEX: [u32; 2] = [1, 10];
 
@@ -143,13 +143,14 @@ impl<'a> DatumInputRecords<'a> {
         (stream, entry): (&'a str, &str),
         (bytes, records): (&'a [u8], &'a IndexedRecordOffsets),
         headers: &'a OperandHeaderIndex<'a>,
+        types_index: &StreamTypesIndex<'a>,
     ) -> Reader<'a, 'c> {
         Reader {
             ctx,
             bytes,
             records,
             stream,
-            types: stream_types_by_entity(self.types, entry),
+            types: types_index.by_entity(entry),
             headers,
             inputs: self,
         }
@@ -163,6 +164,7 @@ pub(crate) fn read(
     inputs: DatumInputRecords<'_>,
 ) -> Result<Vec<DatumInputPick>, CodecError> {
     let headers = indexed_operand_headers(inputs.headers);
+    let stream_types = std::cell::OnceCell::new();
     let mut groups = HashMap::<_, Vec<_>>::new();
     for group in inputs.groups {
         if let Some(stream) = native_stream(&group.id) {
@@ -202,7 +204,13 @@ pub(crate) fn read(
         };
         let records = scan.design_record_offsets(&entry.name)?;
         let bytes = scan.entry_bytes(&entry.name)?;
-        let reader = inputs.reader(ctx, (stream, &entry.name), (bytes, &records), &headers);
+        let reader = inputs.reader(
+            ctx,
+            (stream, &entry.name),
+            (bytes, &records),
+            &headers,
+            stream_types.get_or_init(|| StreamTypesIndex::new(inputs.types)),
+        );
         let names = if scope.extrude_prologue().is_some() {
             reader.limits(&limits)?
         } else if matches!(scope.kind(), DesignFeatureKind::Decal) {
@@ -230,6 +238,7 @@ pub(crate) fn limit_vertices(
     inputs: DatumInputRecords<'_>,
 ) -> Result<HashMap<String, Vec<DesignRecipeReference>>, CodecError> {
     let headers = indexed_operand_headers(inputs.headers);
+    let stream_types = std::cell::OnceCell::new();
     let mut vertices = HashMap::new();
     for group in inputs.groups {
         let (Some(stream), [member], true) = (
@@ -245,7 +254,13 @@ pub(crate) fn limit_vertices(
         };
         let records = scan.design_record_offsets(&entry.name)?;
         let bytes = scan.entry_bytes(&entry.name)?;
-        let reader = inputs.reader(ctx, (stream, &entry.name), (bytes, &records), &headers);
+        let reader = inputs.reader(
+            ctx,
+            (stream, &entry.name),
+            (bytes, &records),
+            &headers,
+            stream_types.get_or_init(|| StreamTypesIndex::new(inputs.types)),
+        );
         if !reader.registered(member.value, RECIPE_GUID) {
             continue;
         }

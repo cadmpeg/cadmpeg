@@ -134,3 +134,64 @@ fn instance_member_candidate_is_rejected_at_the_local_entity_limit() {
         assert_eq!(expand.ctx().resource_refusal(), None);
     });
 }
+
+#[test]
+fn mesh_commit_rejects_candidate_with_invalid_body_owner() {
+    use cadmpeg_ir::ids::{BodyId, TessellationId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let object = object_record_with_payload(
+        ArchiveVersion::V5,
+        1,
+        POINT_CLASS,
+        &point_payload([0.0, 0.0, 0.0]),
+    );
+    let mut scan = scan_with_objects(&[object]);
+    set_test_units(&mut scan, 1.0);
+    with_expand(&scan, |expand| {
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
+        let missing = BodyId::mint("rhino:object:body#missing").expect("id");
+        let mesh = TessellationMesh::from_list_lanes(
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            vec![[0, 1, 2]],
+            None,
+        )
+        .expect("mesh");
+        let mut tessellation = Tessellation::new(
+            TessellationId::mint("rhino:object:tessellation#bad").expect("id"),
+            mesh,
+            Vec::new(),
+        )
+        .expect("tessellation");
+        tessellation.of = Meshed::Body {
+            body: missing,
+            faces: Vec::new(),
+        };
+        let decoded = crate::mesh::DecodedMesh {
+            tessellation,
+            warnings: crate::loss::Diagnostics::new(),
+            losses: Vec::new(),
+            scaled: false,
+            ngon_count: 0,
+            quad_count: 0,
+            proxy_fingerprint: None,
+        };
+        assert!(!context.commit_mesh(0, decoded).expect("commit_mesh"));
+        assert!(context.session.document().model.tessellations.is_empty());
+        assert!(context
+            .report
+            .phase_warnings
+            .messages()
+            .any(|message| message.contains("mesh candidate rejected")));
+    });
+}

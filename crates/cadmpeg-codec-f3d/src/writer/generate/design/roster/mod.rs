@@ -182,40 +182,33 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    pub(in crate::writer::generate::design) fn owners(&self) -> Vec<u32> {
+    fn topology(&self) -> swept::SweptTopology {
         match &self.kind {
-            ItemKind::Extrude { records, .. } => records.owners(),
-            ItemKind::Revolve { records, .. } => records.owners(),
+            ItemKind::Extrude { records, .. } => records.topology(),
+            ItemKind::Revolve { records, .. } => records.topology(),
         }
+    }
+
+    pub(in crate::writer::generate::design) fn owners(&self) -> Vec<u32> {
+        self.topology()
+            .owners(matches!(&self.kind, ItemKind::Revolve { .. }))
     }
 
     /// The members the `B65B5682` record lists for the item, in its order.
     pub(in crate::writer::generate::design) fn context_members(&self) -> Vec<u32> {
-        match &self.kind {
-            ItemKind::Extrude { records, .. } => records.context_members(),
-            ItemKind::Revolve { records, .. } => records.context_members(),
-        }
+        self.topology().context_members()
     }
 
     fn parameters(&self) -> Vec<u32> {
-        match &self.kind {
-            ItemKind::Extrude { records, .. } => records.parameters(),
-            ItemKind::Revolve { records, .. } => records.parameters(),
-        }
+        self.topology().param_ids
     }
 
     pub(in crate::writer::generate::design) fn dependencies(
         &self,
         component: u32,
         profile: u32,
-    ) -> (
-        Vec<super::base_feature::Dependency>,
-        Vec<super::base_feature::Dependency>,
-    ) {
-        match &self.kind {
-            ItemKind::Extrude { records, .. } => records.dependencies(component, profile),
-            ItemKind::Revolve { records, .. } => records.dependencies(component, profile),
-        }
+    ) -> Vec<super::base_feature::Dependency> {
+        self.topology().dependencies(component, profile)
     }
 
     fn ancestors(&self) -> &'static [TypeRow] {
@@ -288,12 +281,15 @@ pub(super) struct Roster<'a> {
     rows: Vec<(u32, TypeRow)>,
 }
 
-fn row_of(index: u32) -> Result<TypeRow, CodecError> {
-    rows::ONE_BODY
-        .iter()
+fn find_row(rows: &[(u32, TypeRow)], index: u32, label: &str) -> Result<TypeRow, CodecError> {
+    rows.iter()
         .find(|(at, _)| *at == index)
         .map(|(_, row)| *row)
-        .ok_or_else(|| CodecError::malformed(format_args!("roster row {index}")))
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} {index}")))
+}
+
+fn row_of(index: u32) -> Result<TypeRow, CodecError> {
+    find_row(&rows::ONE_BODY, index, "roster row")
 }
 
 struct Allocation<'a, 'r> {
@@ -774,13 +770,7 @@ impl Context<'_> {
     }
 
     pub(super) fn class_of(&self, index: u32) -> Result<DesignClassTag, CodecError> {
-        let row = self
-            .roster
-            .rows
-            .iter()
-            .find(|(at, _)| *at == index)
-            .map(|(_, row)| row)
-            .ok_or_else(|| CodecError::malformed(format_args!("no roster record {index}")))?;
+        let row = find_row(&self.roster.rows, index, "no roster record")?;
         self.table.class(row.guid)
     }
 
@@ -890,8 +880,8 @@ pub(super) fn archive(
             .collect(),
         next_entity: ctx.table.next_entity()?,
     };
-    let act = act::Act::new(ctx)?;
-    let browser = browser::Browser::new()?;
+    let act = act::build(ctx)?;
+    let browser = browser::build()?;
     let mut members = Vec::new();
     for segment in [design, act.segment(), browser.segment()] {
         members.extend(segment.members()?);

@@ -16,10 +16,11 @@ use crate::external_reference::tests::{
     stream_with_more_occurrences_without_a_table, stream_without_references, StoredReference,
 };
 use crate::feature::WORK_PLANE_TYPE;
-use crate::label::FEATURE_LABEL_TYPE;
 use crate::loss::InventorLossCode;
 use crate::native::ufrx::{UfrxOccurrenceRecord, UfrxRecord};
-use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
+use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
+use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
+use crate::sketch::spatial::WORK_POINT_TYPE;
 use crate::test_support::base_envelope::{kind, label};
 use crate::test_support::native_findings;
 use crate::test_support::reference_list::push_reference_list;
