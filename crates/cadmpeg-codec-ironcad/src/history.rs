@@ -185,18 +185,18 @@ pub(crate) fn project(
                 };
                 verified.push(entry);
             }
-            let swept: HashMap<u32, (usize, usize)> = part
+            let linkable: HashMap<u32, (usize, usize)> = part
                 .shapes
                 .iter()
                 .zip(&verified)
                 .enumerate()
-                .filter(|(_, (shape, _))| self::swept(shape).is_some())
+                .filter(|(_, (shape, _))| can_link(shape))
                 .filter_map(|(at, (shape, verified))| {
                     Some((shape.id, (at, *verified.as_ref()?.records.first()?)))
                 })
                 .collect();
             for (at, shape) in part.shapes.iter().enumerate() {
-                let source = shape.source.and_then(|source| swept.get(&source));
+                let source = shape.source.and_then(|source| linkable.get(&source));
                 if let Some(&(source, record)) = source {
                     verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
                 }
@@ -268,6 +268,10 @@ fn confirm_whole_part(
         *first = None;
     }
     Ok(())
+}
+
+fn can_link(shape: &FeatureObject) -> bool {
+    swept(shape).is_some() || matches!(shape.shape, Shape::Loft { removes: Some(_) })
 }
 
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
@@ -554,7 +558,7 @@ fn state(
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },
-                    None => native_operation(&shape.shape)?,
+                    None => native_operation(&part.shapes[verified.source].shape)?,
                 };
                 let first_record = &records[verified.records[0]];
                 let repeats = verified.source != at;

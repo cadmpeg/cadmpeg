@@ -891,4 +891,60 @@ mod shared_records {
         assert_eq!(picked_body(&make(true, ENTITY_BODY, 0x69, 1)), None);
         assert_eq!(picked_body(&make(false, ENTITY_BODY, 0x69, 1)), None);
     }
+
+    fn conic_record(kind: u8, ratio: f64, start: f64, end: f64) -> Vec<u8> {
+        let mut bytes = vec![0_u8; GEOMETRY_CLASS_BYTES + 105];
+        let class = if kind == GEOMETRY_CIRCLE {
+            CIRCLE_CLASS
+        } else {
+            ARC_CLASS
+        };
+        bytes[..class.len()].copy_from_slice(&class);
+        bytes[class.len()..GEOMETRY_CLASS_BYTES].copy_from_slice(&GEOMETRY_TAIL);
+        let at = GEOMETRY_CLASS_BYTES;
+        bytes[at] = kind;
+        for (offset, value) in [
+            (bend_arc::NORMAL + 2 * REAL, 1.0_f64),
+            (bend_arc::RADIUS_VECTOR, 0.010_f64),
+            (bend_arc::ONE, ratio),
+        ] {
+            bytes[at + offset..at + offset + REAL].copy_from_slice(&value.to_le_bytes());
+        }
+        if kind == GEOMETRY_ARC {
+            bytes[at + bend_arc::START_ANGLE..at + bend_arc::START_ANGLE + REAL]
+                .copy_from_slice(&start.to_le_bytes());
+            bytes[at + bend_arc::END_ANGLE..at + bend_arc::END_ANGLE + REAL]
+                .copy_from_slice(&end.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn elliptic_arc_record_reads_axes_and_endpoints() {
+        let record = conic_record(GEOMETRY_ARC, 0.8, 0.0, std::f64::consts::FRAC_PI_2);
+        let witness = edge_witness(&record, GEOMETRY_CLASS_BYTES).expect("elliptic arc witness");
+        let [InlineCurve::Ellipse(ellipse)] = witness.curves.as_slice() else {
+            panic!("expected ellipse curve, got {:?}", witness.curves);
+        };
+        assert!((ellipse.major_radius().get() - 10.0).abs() < 1e-12);
+        assert!((ellipse.minor_radius().get() - 8.0).abs() < 1e-12);
+        let [start, end] = witness.endpoints.expect("arc endpoints");
+        let s = start.get();
+        let e = end.get();
+        assert!((s.x - 10.0).abs() < 1e-12 && s.y.abs() < 1e-12 && s.z.abs() < 1e-12);
+        assert!(e.x.abs() < 1e-12 && (e.y - 8.0).abs() < 1e-12 && e.z.abs() < 1e-12);
+    }
+
+    #[test]
+    fn arc_rejects_invalid_axis_ratio_and_circle_requires_one() {
+        for bad_ratio in [0.0, -0.5, 1.2, f64::NAN, f64::INFINITY] {
+            let record = conic_record(GEOMETRY_ARC, bad_ratio, 0.0, 1.0);
+            assert!(
+                edge_witness(&record, GEOMETRY_CLASS_BYTES).is_none(),
+                "ratio {bad_ratio} should be rejected"
+            );
+        }
+        let circle = conic_record(GEOMETRY_CIRCLE, 0.8, 0.0, 0.0);
+        assert!(edge_witness(&circle, GEOMETRY_CLASS_BYTES).is_none());
+    }
 }

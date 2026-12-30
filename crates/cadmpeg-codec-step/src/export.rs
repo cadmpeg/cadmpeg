@@ -95,6 +95,7 @@ impl<'a> StyleCacheKey<'a> {
     }
 }
 
+pub(crate) mod additive_manufacturing;
 pub(crate) mod charges;
 mod closed_surfaces;
 pub(crate) mod configuration_control;
@@ -188,6 +189,7 @@ pub(crate) fn write_step_outcome_with_workers(
             configuration_control: &[],
             kinematics: &[],
             harness: &[],
+            additive_manufacturing: &[],
         },
         context,
         WriteRun::new(workers),
@@ -220,6 +222,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             configuration_control: &[],
             kinematics: &[],
             harness: &[],
+            additive_manufacturing: &[],
         },
         context,
         WriteRun {
@@ -267,6 +270,7 @@ struct OverlayInput<'a> {
     configuration_control: &'a [crate::configuration_control::StepConfigurationControlRecord],
     kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     harness: &'a [crate::harness::StepHarnessRecord],
+    additive_manufacturing: &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
 }
 
 #[cfg(test)]
@@ -294,6 +298,7 @@ pub(crate) fn write_step_outcome(
             configuration_control: &[],
             kinematics: &[],
             harness: &[],
+            additive_manufacturing: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -322,6 +327,8 @@ pub(crate) struct StepNativeExportData<'a> {
         &'a [crate::configuration_control::StepConfigurationControlRecord],
     pub(crate) kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     pub(crate) harness: &'a [crate::harness::StepHarnessRecord],
+    pub(crate) additive_manufacturing:
+        &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
 }
 
 pub(crate) fn write_step_outcome_overlay_with_native(
@@ -358,6 +365,7 @@ pub(crate) fn write_step_outcome_overlay_sink(
             configuration_control: &[],
             kinematics: &[],
             harness: &[],
+            additive_manufacturing: &[],
         },
         context,
     )
@@ -394,6 +402,7 @@ pub(crate) fn write_step_outcome_overlay_sink_with_native(
             configuration_control: native.configuration_control,
             kinematics: native.kinematics,
             harness: native.harness,
+            additive_manufacturing: native.additive_manufacturing,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -440,6 +449,7 @@ pub(crate) fn write_step_member_with_refs(
             configuration_control: &[],
             kinematics: &[],
             harness: &[],
+            additive_manufacturing: &[],
         },
         context,
         WriteRun {
@@ -548,6 +558,7 @@ fn write_step_outcome_core(
     b.configuration_control = overlay.configuration_control;
     b.kinematics = overlay.kinematics;
     b.harness = overlay.harness;
+    b.additive_manufacturing = overlay.additive_manufacturing;
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -1032,6 +1043,7 @@ pub(crate) struct Builder<'a> {
     configuration_control: &'a [crate::configuration_control::StepConfigurationControlRecord],
     kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     harness: &'a [crate::harness::StepHarnessRecord],
+    additive_manufacturing: &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1683,6 +1695,7 @@ impl<'a> Builder<'a> {
             configuration_control: &[],
             kinematics: &[],
             harness: &[],
+            additive_manufacturing: &[],
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -2005,6 +2018,12 @@ impl<'a> Builder<'a> {
             let schema = self.schema;
             self.emitter.write_for(None);
             harness::emit_records(&mut self.emitter, records, schema);
+        }
+        if !self.additive_manufacturing.is_empty() {
+            let records = self.additive_manufacturing;
+            let schema = self.schema;
+            self.emitter.write_for(None);
+            additive_manufacturing::emit_records(&mut self.emitter, records, schema);
         }
     }
 
