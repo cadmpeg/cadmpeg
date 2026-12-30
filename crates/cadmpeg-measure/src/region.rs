@@ -29,6 +29,7 @@ use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure, Outcome};
+use crate::flux::LoopCut;
 use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule, Winding};
 use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;
@@ -146,6 +147,56 @@ pub(crate) struct Region {
     pub(crate) apex: Option<Point3>,
     pub(crate) exterior: f64,
     pub(crate) closed: Option<ClosedRegion>,
+}
+
+/// One term of the integral over a face.
+pub(crate) enum RegionPart<'a> {
+    /// The integral of loop `index` from the region base, times `factor`.
+    Loop {
+        index: usize,
+        factor: f64,
+        resolved: &'a ResolvedLoop<'a>,
+        cut: Option<LoopCut<'a>>,
+    },
+    /// The integral over the whole domain, times `factor`.
+    Domain { factor: f64 },
+    /// The strips of a closed region from the base to the top of its domain.
+    Top(&'a [[f64; 2]]),
+}
+
+impl Region {
+    /// The terms that add to the integral over the face, for each quantity
+    /// that is integrated over it.
+    pub(crate) fn parts<'a>(
+        &'a self,
+        resolved: &'a [Option<&'a ResolvedLoop<'a>>],
+    ) -> impl Iterator<Item = RegionPart<'a>> {
+        let wrap = self.closed.as_ref().and_then(|closed| closed.wrap.as_ref());
+        let loops = self
+            .loops
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| member.factor != 0.0)
+            .filter_map(move |(index, member)| {
+                Some(RegionPart::Loop {
+                    index,
+                    factor: member.factor,
+                    resolved: resolved.get(index).copied().flatten()?,
+                    cut: wrap.map(|wrap| LoopCut {
+                        period: wrap.period,
+                        breaks: wrap.breaks.get(index).map_or(&[], Vec::as_slice),
+                    }),
+                })
+            });
+        let domain = (self.exterior != 0.0).then_some(RegionPart::Domain {
+            factor: self.exterior,
+        });
+        let top = self
+            .closed
+            .as_ref()
+            .map(|closed| RegionPart::Top(&closed.top));
+        loops.chain(domain).chain(top)
+    }
 }
 
 pub(crate) struct ClosedRegion {

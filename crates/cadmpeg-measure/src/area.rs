@@ -26,7 +26,7 @@ use crate::quadrature::{
     gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
 };
 use crate::reason::UnavailableReason;
-use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
+use crate::region::{LoopIntegral, LoopShape, Region, RegionPart};
 use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, QUADRATURE_ACCEPTANCE_RELATIVE};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -564,96 +564,81 @@ pub(crate) fn region_area_with_bases(
     scale: f64,
     face_bases: Option<&FaceSpanBases>,
 ) -> Measure<Area> {
-    if let Some(closed) = &region.closed {
-        return closed_region_area(eval, chart, region, closed, resolved, scale);
-    }
     let period = chart.periods()[0];
     let mut value = 0.0_f64;
     let mut numeric_error = 0.0_f64;
-    for (index, member) in region.loops.iter().enumerate() {
-        if member.factor == 0.0 {
-            continue;
-        }
-        let (Some(Some(shape)), Some(Some(resolved))) = (shapes.get(index), resolved.get(index))
-        else {
-            continue;
-        };
-        let integral = if (matches!(
-            chart,
-            Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
-        ) || chart.elliptic())
-            && resolved.net_shift != [0, 0]
-            || !shape.integral_exact
-        {
-            loop_integral_with_bases(eval, chart, resolved, region.base, scale, face_bases)?
-        } else {
-            shape.integral
-        };
-        let turns = f64::from(resolved.net_shift[0]);
-        let rebase = match period {
-            Some(period)
-                if turns != 0.0
-                    && !matches!(
-                        chart,
-                        Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
-                    )
-                    && !chart.elliptic() =>
-            {
-                (antiderivative(chart, integral.base)? - antiderivative(chart, region.base)?)
-                    * period
-                    * turns
+    for part in region.parts(resolved) {
+        match part {
+            RegionPart::Loop {
+                factor,
+                resolved,
+                cut,
+                ..
+            } if region.closed.is_some() => {
+                let integral = cut_loop_integral(eval, chart, resolved, region.base, cut, scale)?;
+                value += factor * integral.value;
+                numeric_error += integral.error;
             }
-            _ => 0.0,
-        };
-        value += member.factor * (integral.value + rebase);
-        numeric_error += integral.error;
-    }
-    if region.exterior != 0.0 {
-        let domain = domain_area_with_bases(eval, chart, scale, face_bases)?;
-        value += region.exterior * domain.value;
-        numeric_error += domain.numeric_error;
-    }
-    Ok(Area {
-        value,
-        numeric_error,
-    })
-}
-
-fn closed_region_area(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    region: &Region,
-    closed: &ClosedRegion,
-    resolved: &[Option<&ResolvedLoop<'_>>],
-    scale: f64,
-) -> Measure<Area> {
-    let Some(span) = chart.closed_span() else {
-        return Err(MeasureFailure::unavailable(
-            UnavailableReason::RegionDomainUnsupported,
-            None,
-            "the carrier has no closed domain",
-        ));
-    };
-    let mut value = 0.0_f64;
-    let mut numeric_error = 0.0_f64;
-    for (index, member) in region.loops.iter().enumerate() {
-        if member.factor == 0.0 {
-            continue;
+            RegionPart::Loop {
+                index,
+                factor,
+                resolved,
+                ..
+            } => {
+                let Some(Some(shape)) = shapes.get(index) else {
+                    continue;
+                };
+                let integral = if (matches!(
+                    chart,
+                    Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
+                ) || chart.elliptic())
+                    && resolved.net_shift != [0, 0]
+                    || !shape.integral_exact
+                {
+                    loop_integral_with_bases(eval, chart, resolved, region.base, scale, face_bases)?
+                } else {
+                    shape.integral
+                };
+                let turns = f64::from(resolved.net_shift[0]);
+                let rebase = match period {
+                    Some(period)
+                        if turns != 0.0
+                            && !matches!(
+                                chart,
+                                Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
+                            )
+                            && !chart.elliptic() =>
+                    {
+                        (antiderivative(chart, integral.base)?
+                            - antiderivative(chart, region.base)?)
+                            * period
+                            * turns
+                    }
+                    _ => 0.0,
+                };
+                value += factor * (integral.value + rebase);
+                numeric_error += integral.error;
+            }
+            RegionPart::Domain { factor } => {
+                let domain = domain_area_with_bases(eval, chart, scale, face_bases)?;
+                value += factor * domain.value;
+                numeric_error += domain.numeric_error;
+            }
+            RegionPart::Top(intervals) => {
+                let Some(span) = chart.closed_span() else {
+                    return Err(MeasureFailure::unavailable(
+                        UnavailableReason::RegionDomainUnsupported,
+                        None,
+                        "the carrier has no closed domain",
+                    ));
+                };
+                let width = antiderivative(chart, region.base)?
+                    - antiderivative(chart, region.base + span)?;
+                let top: f64 = intervals.iter().map(|[start, end]| end - start).sum();
+                value += width * top;
+            }
         }
-        let Some(Some(resolved)) = resolved.get(index) else {
-            continue;
-        };
-        let cut = closed.wrap.as_ref().map(|wrap| LoopCut {
-            period: wrap.period,
-            breaks: wrap.breaks.get(index).map_or(&[], Vec::as_slice),
-        });
-        let integral = cut_loop_integral(eval, chart, resolved, region.base, cut, scale)?;
-        value += member.factor * integral.value;
-        numeric_error += integral.error;
     }
-    let width = antiderivative(chart, region.base)? - antiderivative(chart, region.base + span)?;
-    let top: f64 = closed.top.iter().map(|[start, end]| end - start).sum();
-    value += width * top;
     Ok(Area {
         value,
         numeric_error,

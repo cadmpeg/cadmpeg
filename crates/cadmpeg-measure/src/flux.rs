@@ -30,7 +30,7 @@ use crate::quadrature::{
     Target, GK15, GK7, NODES, NODES_GK7,
 };
 use crate::reason::UnavailableReason;
-use crate::region::Region;
+use crate::region::{Region, RegionPart};
 
 pub(crate) const FLUX: usize = 16;
 
@@ -1442,34 +1442,33 @@ impl FluxFrame<'_, '_> {
         resolved: &[Option<&ResolvedLoop<'_>>],
     ) -> Measure<Flux> {
         let mut flux = Flux::ZERO;
-        let wrap = region
-            .closed
-            .as_ref()
-            .and_then(|closed| closed.wrap.as_ref());
-        for (index, member) in region.loops.iter().enumerate() {
-            if member.factor == 0.0 {
-                continue;
-            }
-            let Some(Some(resolved)) = resolved.get(index) else {
-                continue;
-            };
-            let cut = wrap.map(|wrap| LoopCut {
-                period: wrap.period,
-                breaks: wrap.breaks.get(index).map_or(&[], Vec::as_slice),
-            });
-            flux = flux.add(
-                self.loop_flux(eval, resolved, region.base, cut)?,
-                member.factor,
-            );
-        }
-        if region.exterior != 0.0 {
-            flux = flux.add(self.domain_flux(eval, region)?, region.exterior);
-        }
-        if let (Some(closed), Some(span)) = (&region.closed, self.chart.closed_span()) {
-            for interval in &closed.top {
-                let strip =
-                    self.strip_flux(eval, *interval, [region.base, region.base + span], &[])?;
-                flux = flux.add(strip, 1.0);
+        for part in region.parts(resolved) {
+            match part {
+                RegionPart::Loop {
+                    factor,
+                    resolved,
+                    cut,
+                    ..
+                } => {
+                    flux = flux.add(self.loop_flux(eval, resolved, region.base, cut)?, factor);
+                }
+                RegionPart::Domain { factor } => {
+                    flux = flux.add(self.domain_flux(eval, region)?, factor);
+                }
+                RegionPart::Top(intervals) => {
+                    let Some(span) = self.chart.closed_span() else {
+                        continue;
+                    };
+                    for interval in intervals {
+                        let strip = self.strip_flux(
+                            eval,
+                            *interval,
+                            [region.base, region.base + span],
+                            &[],
+                        )?;
+                        flux = flux.add(strip, 1.0);
+                    }
+                }
             }
         }
         Ok(flux)
