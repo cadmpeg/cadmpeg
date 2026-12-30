@@ -302,7 +302,7 @@ impl BodyClosureLookup for BodyClosureRows<'_> {
         self.shell_free_vertices.members(shell)
     }
     fn surface(&self, face: i64) -> Option<i64> {
-        Some(self.face_surfaces.sole(face)?.carrier)
+        Some(self.face_surfaces.get(face)?.carrier)
     }
     fn loops(&self, face: i64) -> Option<&[i64]> {
         self.face_loops.members(face)
@@ -311,17 +311,17 @@ impl BodyClosureLookup for BodyClosureRows<'_> {
         self.loop_coedges.members(loop_)
     }
     fn coedge_edge(&self, coedge: i64) -> Option<i64> {
-        Some(self.coedges.sole(coedge)?.edge)
+        Some(self.coedges.get(coedge)?.edge)
     }
     fn edge_ends(&self, edge: i64) -> Option<[i64; 2]> {
-        let row = self.edges.sole(edge)?;
+        let row = self.edges.get(edge)?;
         Some([row.start_vertex, row.end_vertex])
     }
     fn vertex_point(&self, vertex: i64) -> Option<i64> {
-        Some(self.vertex_points.sole(vertex)?.carrier)
+        Some(self.vertex_points.get(vertex)?.carrier)
     }
     fn pcurve(&self, coedge: i64) -> Option<i64> {
-        self.coedge_pcurves.sole(coedge)?.carrier
+        self.coedge_pcurves.get(coedge)?.carrier
     }
     fn has_pcurves(&self) -> bool {
         !self.coedge_pcurves.is_empty()
@@ -407,7 +407,7 @@ impl<'t> BodyClosures<'t> {
     ) -> Option<()> {
         for &body in bodies {
             walk_body_closure::<true, _>(&self.rows, &mut self.shells, body, |slot| {
-                reach(body, slot)
+                reach(body, slot);
             })?;
         }
         Some(())
@@ -766,7 +766,6 @@ impl<'a> MapClosureLookup<'a> {
     }
 
     fn rel(
-        &self,
         current: &'a FastMap<i64, Vec<i64>>,
         u: Option<&'a FastMap<i64, Option<Vec<i64>>>>,
         key: i64,
@@ -776,7 +775,6 @@ impl<'a> MapClosureLookup<'a> {
     }
 
     fn val(
-        &self,
         current: &FastMap<i64, i64>,
         u: Option<&FastMap<i64, Option<i64>>>,
         key: i64,
@@ -786,7 +784,6 @@ impl<'a> MapClosureLookup<'a> {
     }
 
     fn opt(
-        &self,
         current: &FastMap<i64, Option<i64>>,
         u: Option<&FastMap<i64, Option<i64>>>,
         key: i64,
@@ -802,63 +799,63 @@ impl<'a> MapClosureLookup<'a> {
 impl BodyClosureLookup for MapClosureLookup<'_> {
     type Shell = (Vec<i64>, Vec<i64>);
     fn regions(&self, body: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.body_regions,
             self.undo.map(|u| &u.body_regions),
             body,
         )
     }
     fn shells(&self, region: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.region_shells,
             self.undo.map(|u| &u.region_shells),
             region,
         )
     }
     fn faces(&self, shell: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.shell_faces,
             self.undo.map(|u| &u.shell_faces),
             shell,
         )
     }
     fn wire_edges(&self, shell: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.shell_wire_edges,
             self.undo.map(|u| &u.shell_wire_edges),
             shell,
         )
     }
     fn free_vertices(&self, shell: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.shell_free_vertices,
             self.undo.map(|u| &u.shell_free_vertices),
             shell,
         )
     }
     fn surface(&self, face: i64) -> Option<i64> {
-        self.val(
+        Self::val(
             &self.maps.face_surfaces,
             self.undo.map(|u| &u.face_surfaces),
             face,
         )
     }
     fn loops(&self, face: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.face_loops,
             self.undo.map(|u| &u.face_loops),
             face,
         )
     }
     fn coedges(&self, loop_: i64) -> Option<&[i64]> {
-        self.rel(
+        Self::rel(
             &self.maps.loop_coedges,
             self.undo.map(|u| &u.loop_coedges),
             loop_,
         )
     }
     fn coedge_edge(&self, coedge: i64) -> Option<i64> {
-        self.val(&self.maps.coedges, self.undo.map(|u| &u.coedges), coedge)
+        Self::val(&self.maps.coedges, self.undo.map(|u| &u.coedges), coedge)
     }
     fn edge_ends(&self, edge: i64) -> Option<[i64; 2]> {
         self.undo
@@ -869,14 +866,14 @@ impl BodyClosureLookup for MapClosureLookup<'_> {
             .copied()
     }
     fn vertex_point(&self, vertex: i64) -> Option<i64> {
-        self.val(
+        Self::val(
             &self.maps.vertex_points,
             self.undo.map(|u| &u.vertex_points),
             vertex,
         )
     }
     fn pcurve(&self, coedge: i64) -> Option<i64> {
-        self.opt(
+        Self::opt(
             &self.maps.coedge_pcurves,
             self.undo.map(|u| &u.coedge_pcurves),
             coedge,
@@ -910,7 +907,7 @@ impl BodyClosureLookup for MapClosureLookup<'_> {
             buf.1.push(start);
             buf.1.push(end);
             if let Some(curve) =
-                self.opt(&self.maps.edge_curves, self.undo.map(|u| &u.edge_curves), e)
+                Self::opt(&self.maps.edge_curves, self.undo.map(|u| &u.edge_curves), e)
             {
                 reach(curve);
             }

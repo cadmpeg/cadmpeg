@@ -258,11 +258,20 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
         let mut source = zip::ZipArchive::new(Cursor::new(&member)).unwrap();
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        let design_manifest = format!(
+            "{}/Manifest.dat",
+            crate::manifest::GENERATED_DESIGN_ASSET_FOLDER
+        );
         for index in 0..source.len() {
             let mut entry = source.by_index(index).unwrap();
             let name = entry.name().unwrap().into_owned();
             let mut content = Vec::new();
             entry.read_to_end(&mut content).unwrap();
+            if name == "Manifest.dat" {
+                content = crate::manifest::encode_top_level(ASSET, &["FusionAssetName"]);
+            } else if name == design_manifest {
+                content = crate::manifest::encode_design_asset("FusionAssetName", ASSET).unwrap();
+            }
             zip.start_file(name, options).unwrap();
             zip.write_all(&content).unwrap();
         }
@@ -295,18 +304,15 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
     let setups = namespace
         .arenas()
         .get("cam_setups")
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+        .map_or(&[], Vec::as_slice);
     let tools = namespace
         .arenas()
         .get("cam_tools")
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+        .map_or(&[], Vec::as_slice);
     let operations = namespace
         .arenas()
         .get("cam_operations")
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+        .map_or(&[], Vec::as_slice);
     assert_eq!(setups.len(), 1, "derived member setup missing");
     assert_eq!(tools.len(), 1, "derived member tool missing");
     assert_eq!(operations.len(), 1, "derived member operation missing");

@@ -166,12 +166,12 @@ fn surface_patch_edge_refuses_face_with_incomplete_loop() {
         loops: vec![11, 14].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
-            member_refs: vec![11, 14].into(),
+            member_refs: vec![11, 14],
         }]
         .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 11,
-            member_refs: vec![12].into(),
+            member_refs: vec![12],
         }]
         .into(),
         coedge_topology: vec![AsmHistoricalCoedge {

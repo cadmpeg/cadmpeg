@@ -226,8 +226,8 @@ pub(super) fn face_operand_support_candidates<'a>(
     candidates
 }
 
-pub(super) fn complete_face_edges<'a>(
-    boundaries: &cadmpeg_f3d_native::history_records::face_points::FaceBoundaries<'a>,
+pub(super) fn complete_face_edges(
+    boundaries: &cadmpeg_f3d_native::history_records::face_points::FaceBoundaries<'_>,
     slot: i64,
 ) -> Option<Vec<i64>> {
     let mut edges = Vec::new();
