@@ -540,7 +540,18 @@ pub(super) fn three_point_plane_matches(
         .iter()
         .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
         .fold(1.0_f64, f64::max);
-    (normal.dot(point_normal).abs() - 1.0).abs() <= WORK_POINT_POSITION_TOLERANCE
+    let (Some(normal_unit), Some(point_normal_unit)) = (
+        cadmpeg_ir::scalar::UnitVector3::normalized(normal),
+        cadmpeg_ir::scalar::UnitVector3::normalized(point_normal),
+    ) else {
+        return false;
+    };
+    cadmpeg_ir::topology::parallel::directions(
+        normal_unit,
+        point_normal_unit,
+        WORK_POINT_POSITION_TOLERANCE,
+    )
+    .is_some()
         && points.iter().all(|point| {
             point.vector_from(origin).dot(normal).abs() <= WORK_POINT_POSITION_TOLERANCE * scale
         })

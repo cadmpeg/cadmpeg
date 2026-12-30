@@ -2,7 +2,7 @@
 //! Token readings of the text transmit form (`parasolid.md` §3.2).
 
 use super::{read, TextAssumptions, Tokens};
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES as NULL_REAL;
 use crate::records::transcode::{Encoding, TransmitStop, TransmitStopReason};
 use crate::records::{DataType, PrimaryRecords};
 use crate::stream::{read as read_header, TransmitForm};

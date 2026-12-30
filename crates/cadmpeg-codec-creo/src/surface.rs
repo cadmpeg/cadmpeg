@@ -384,6 +384,7 @@ pub(crate) enum SurfaceParameterCarrier {
     RotationCylinderRefused,
     Resolved(InlineSurfaceCarrier),
     ResolvedFillet(Box<fillet::FilletSurfaceCarrier>),
+    ResolvedRuled(Box<PositionalRuledArcZFrame>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -911,6 +912,27 @@ impl PositionalCylinderFrame {
     }
 }
 
+pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
+    let span = bounds[1] - bounds[0];
+    span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
+}
+
+impl PositionalCylinderFrame {
+    pub(super) fn patch_box_matches_exactly(
+        &self,
+        bounds: [[f64; 2]; 2],
+        corners: [[f64; 3]; 2],
+        tol: f64,
+    ) -> bool {
+        self.patch_box_intervals(bounds, corners)
+            .is_some_and(|axes| {
+                axes.into_iter().all(|[stored, computed]| {
+                    (stored[0] - computed[0]).abs() <= tol && (stored[1] - computed[1]).abs() <= tol
+                })
+            })
+    }
+}
+
 /// How far a stored axis interval extends outside a computed interval.
 /// Returns `None` when either end lies outside by more than `outside_tolerance`.
 pub(super) fn box_interval_excess(
@@ -993,7 +1015,7 @@ impl PositionalTorusFrame {
     }
 }
 
-/// One circular `arc_z` rail decoded from a positional `ruled_srf` (`0x2a`) row
+/// One circular `arc_z` rail decoded from a `ruled_srf` (`0x2a`) row
 /// and placed in model space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalRuledArcZRail {
@@ -1003,15 +1025,49 @@ pub(crate) struct PositionalRuledArcZRail {
     pub(crate) radius: PositiveLength,
     pub(crate) t0: f64,
     pub(crate) t1: f64,
+    pub(crate) end_bound_assumed: bool,
 }
 
-/// Complete model-space carrier decoded from a positional `0x2a` `ruled_srf` row
-/// whose two rails are `arc_z` curves.
+/// One straight rail in traversal order, placed in model space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PositionalRuledLineRail {
+    pub(crate) start: FinitePoint3,
+    pub(crate) end: FinitePoint3,
+}
+
+/// A rail of a `ruled_srf` row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PositionalRuledRail {
+    ArcZ(PositionalRuledArcZRail),
+    Line(PositionalRuledLineRail),
+}
+
+impl PositionalRuledRail {
+    pub(crate) fn arc_z(&self) -> Option<&PositionalRuledArcZRail> {
+        match self {
+            Self::ArcZ(rail) => Some(rail),
+            Self::Line(_) => None,
+        }
+    }
+}
+
+/// Complete model-space carrier with at least one `arc_z` rail.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalRuledArcZFrame {
     pub(crate) height: f64,
-    pub(crate) first: PositionalRuledArcZRail,
-    pub(crate) second: PositionalRuledArcZRail,
+    pub(crate) first: PositionalRuledRail,
+    pub(crate) second: PositionalRuledRail,
+}
+
+impl PositionalRuledArcZFrame {
+    pub(crate) fn parameter_range(&self) -> Option<[f64; 2]> {
+        let range = |rail: &PositionalRuledRail| rail.arc_z().map(|arc| [arc.t0, arc.t1]);
+        match (range(&self.first), range(&self.second)) {
+            (Some(first), Some(second)) => (first == second).then_some(first),
+            (Some(range), None) | (None, Some(range)) => Some(range),
+            (None, None) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1269,11 +1325,11 @@ impl SurfaceParameterRecord {
                 InlineSurfaceCarrier::Cone(_) => SurfaceKind::Cone,
                 InlineSurfaceCarrier::Torus(_) => SurfaceKind::TorusOrSphere,
                 InlineSurfaceCarrier::Tabulated { variant, .. } => SurfaceKind::Extrusion(*variant),
-                InlineSurfaceCarrier::RuledArcZ(_) => {
-                    SurfaceKind::Extrusion(ExtrusionVariant::Linear)
-                }
             },
             SurfaceParameterCarrier::ResolvedFillet(_) => SurfaceKind::Fillet,
+            SurfaceParameterCarrier::ResolvedRuled(_) => {
+                SurfaceKind::Extrusion(ExtrusionVariant::Linear)
+            }
         }
     }
 
@@ -1346,9 +1402,7 @@ impl SurfaceParameterRecord {
 
     pub(crate) fn ruled_arc_z_frame(&self) -> Option<PositionalRuledArcZFrame> {
         match &self.carrier {
-            SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::RuledArcZ(frame)) => {
-                Some(*frame)
-            }
+            SurfaceParameterCarrier::ResolvedRuled(frame) => Some(**frame),
             _ => None,
         }
     }
@@ -4200,7 +4254,7 @@ fn decode_row_scalar(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     if kind == SurfaceKind::Plane && body.get(offset) == Some(&0x04) {
-        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+        return Some((scalar::named_constant(0x04)?, offset + 1));
     }
     if kind == SurfaceKind::TorusOrSphere {
         scalar::decode_in_torus_row_lane(body, offset, cache)
@@ -4624,7 +4678,6 @@ pub(crate) enum InlineSurfaceCarrier {
         variant: ExtrusionVariant,
         frame: TabulatedCylinderFrame,
     },
-    RuledArcZ(PositionalRuledArcZFrame),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4633,6 +4686,7 @@ struct InlineSurfaceBody {
     terminal_close: Option<usize>,
     matrix_frame: bool,
     carrier: Option<InlineSurfaceCarrier>,
+    ruled: Option<PositionalRuledArcZFrame>,
     rotation_cylinder: bool,
     type26_minor_radius: InlineType26MinorRadius,
     withheld_cone_origin_start: Option<usize>,
@@ -4768,6 +4822,7 @@ impl InlineInterpretations {
             terminal_close: Some(terminal_close),
             matrix_frame: false,
             carrier: carrier.filter(|_| !self.withheld_cone_origin && !self.capped),
+            ruled: None,
             rotation_cylinder: false,
             type26_minor_radius: self.type26_minor_radius,
             withheld_cone_origin_start: self.withheld_cone_origin.then_some(local_start),
@@ -4853,11 +4908,22 @@ fn inline_surface_body(
     }
     if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
         if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
+            for (rail, index) in [ruled.frame.first, ruled.frame.second].iter().zip([1, 2]) {
+                if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
+                    losses.push(crate::loss::CreoLossCode::RuledArcEndBoundAssumed.note(
+                        format!(
+                            "Surface {} rail {index} assumes t1 = t0 + pi from opposite endpoints and token 11",
+                            row.id
+                        ),
+                    ));
+                }
+            }
             return Ok(Some(InlineSurfaceBody {
                 rotation_frame: false,
                 terminal_close: ruled.terminal_close,
                 matrix_frame: false,
-                carrier: Some(InlineSurfaceCarrier::RuledArcZ(ruled.frame)),
+                carrier: None,
+                ruled: Some(ruled.frame),
                 rotation_cylinder: false,
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
@@ -4884,6 +4950,7 @@ fn inline_surface_body(
                     frame,
                     split_bounds: None,
                 }),
+                ruled: None,
                 rotation_cylinder: true,
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
@@ -4971,6 +5038,7 @@ fn legacy_inline_surface_body(
                 terminal_close: Some(close),
                 matrix_frame: false,
                 carrier: Some(carrier),
+                ruled: None,
                 rotation_cylinder: false,
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
@@ -5144,8 +5212,7 @@ fn inline_suffix_witness_agrees(
         }),
         InlineSurfaceCarrier::Torus(_)
         | InlineSurfaceCarrier::CylinderBounds(_)
-        | InlineSurfaceCarrier::Tabulated { .. }
-        | InlineSurfaceCarrier::RuledArcZ(_) => false,
+        | InlineSurfaceCarrier::Tabulated { .. } => false,
     }
 }
 
@@ -5812,7 +5879,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             if let Some(close) = layout.terminal_close {
                 body_end = body_start + close;
                 boundary = SurfaceBodyBoundary::CompoundClose;
-            } else if matches!(layout.carrier, Some(InlineSurfaceCarrier::RuledArcZ(_))) {
+            } else if layout.ruled.is_some() {
                 if let Some(relative) =
                     named_record_boundary(row.kind, &payload[*body_start..body_end], cache)
                 {
@@ -5968,6 +6035,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             body_offset: *body_start,
         };
         let inline_carrier = inline.and_then(|layout| layout.carrier);
+        let ruled = inline.and_then(|layout| layout.ruled);
         let carrier = match row.kind {
             SurfaceKind::Cylinder => {
                 let complete_rotation = inline.is_some_and(|layout| {
@@ -6075,13 +6143,9 @@ pub(crate) fn parameter_records_for_rows_cached(
                 _ => decode_positional_torus_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
-            SurfaceKind::Extrusion(variant) => match inline_carrier {
-                Some(InlineSurfaceCarrier::RuledArcZ(frame)) => {
-                    Some(InlineSurfaceCarrier::RuledArcZ(frame))
-                }
-                _ => decode_tabulated_cylinder_frame(&record.body, cache)
-                    .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
-            },
+            SurfaceKind::Extrusion(_) if ruled.is_some() => None,
+            SurfaceKind::Extrusion(variant) => decode_tabulated_cylinder_frame(&record.body, cache)
+                .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
             SurfaceKind::Plane
             | SurfaceKind::Spline
             | SurfaceKind::Fillet
@@ -6091,6 +6155,8 @@ pub(crate) fn parameter_records_for_rows_cached(
             record.carrier = SurfaceParameterCarrier::WithheldConeOrigin { suffix_start };
         } else if let Some(carrier) = carrier {
             record.carrier = SurfaceParameterCarrier::Resolved(carrier);
+        } else if let Some(frame) = ruled {
+            record.carrier = SurfaceParameterCarrier::ResolvedRuled(Box::new(frame));
         } else if let Some(fillet_carrier) = fillet_carrier {
             record.carrier = SurfaceParameterCarrier::ResolvedFillet(Box::new(fillet_carrier));
         }
@@ -6480,24 +6546,24 @@ fn decode_compact_matrix_cone_frame(
 }
 
 fn compact_cone_body_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
+    let mut candidate_ends = Vec::new();
     for start in 0..body.len() {
         let Some((signed_half_angle, angle_end)) = decode_cone_half_angle_scalar(body, start)
         else {
             continue;
         };
-        if signed_half_angle >= 0.0 || body.get(angle_end) != Some(&psb::token::COMPOUND_CLOSE) {
+        if signed_half_angle >= 0.0
+            || body.get(angle_end) != Some(&psb::token::COMPOUND_CLOSE)
+            || candidate_ends.contains(&angle_end)
+        {
             continue;
         }
-        for slot_start in 0..start {
-            let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
-                continue;
-            };
-            if cone_frame_from_local_slots(slots, signed_half_angle).is_some() {
-                return Some(angle_end);
-            }
-        }
+        candidate_ends.push(angle_end);
     }
-    None
+    candidate_ends.sort_unstable();
+    candidate_ends
+        .into_iter()
+        .find(|&end| decode_compact_matrix_cone_frame(&body[..end], cache).is_some())
 }
 
 fn decode_positional_cone_frame(
@@ -7377,11 +7443,7 @@ fn envelope_scalar(head: u8, view: &mut cadmpeg_core::decode::View<'_>) -> Optio
         return crate::scalar::frame_scalar(head, view);
     };
     view.skip(1)?;
-    let mut raw = angle.to_be_bytes();
-    let low = usize::from(head) + 1;
-    raw.get_mut(8 - low..)?.copy_from_slice(view.take(low)?);
-    // endian-exception: reconstructed-scalar
-    let value = f64::from_be_bytes(raw);
+    let value = scalar::replace_constant_tail(angle, view, usize::from(head) + 1)?;
     value.is_finite().then_some(value)
 }
 
@@ -7505,12 +7567,9 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
 }
 
 fn plane_envelope_constant(head: u8) -> Option<f64> {
-    match head {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        _ => None,
-    }
+    matches!(head, 0x04 | 0x0d | 0x0e)
+        .then(|| scalar::named_constant(head))
+        .flatten()
 }
 
 fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(

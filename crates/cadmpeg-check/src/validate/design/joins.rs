@@ -22,6 +22,7 @@ use super::index::DesignIndex;
 use super::selections::{anchored_states, Site, Stored};
 use super::states::{Extent, States};
 use super::Holder;
+use cadmpeg_ir::queries::states::Arena;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
@@ -139,7 +140,7 @@ fn input_body_presence<'a>(
 }
 
 fn chain_body_presence<'a>(
-    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastSet<&'a str>)],
+    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastMap<&'a str, u16>)],
     bottom: Option<&Extent<'a>>,
     arena: &FastMap<&'a str, &'a Body>,
 ) -> (bool, bool) {
@@ -155,7 +156,12 @@ fn chain_body_presence<'a>(
                 }
             }
         }
-        shadowed.extend(removed.iter().copied());
+        shadowed.extend(
+            removed
+                .iter()
+                .filter(|(_, &mask)| mask & Arena::Body.bit() != 0)
+                .map(|(&id, _)| id),
+        );
     }
     if let Some(extent) = bottom {
         for body in &extent.state.bodies {
@@ -224,9 +230,14 @@ fn holds_emptied_body<'a>(
                 owners.extend(current_owners(extent));
             }
             for (records, removed) in chain.layers.iter().rev() {
-                bodies.retain(|body, _| !removed.contains(body));
+                bodies
+                    .retain(|body, _| removed.get(body).is_none_or(|m| m & Arena::Body.bit() == 0));
                 bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
-                owners.retain(|region, _| !removed.contains(region));
+                owners.retain(|region, _| {
+                    removed
+                        .get(region)
+                        .is_none_or(|m| m & Arena::Region.bit() == 0)
+                });
                 owners.extend(
                     records
                         .regions

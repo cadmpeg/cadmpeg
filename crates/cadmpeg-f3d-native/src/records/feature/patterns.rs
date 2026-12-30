@@ -558,20 +558,20 @@ pub struct DesignRectangularPatternDirection {
     pub displacement: [FiniteReal; 3],
     /// Byte offset of the first displacement coordinate.
     pub displacement_offset: u64,
-    /// The entity identity that the tracked entity identity of the selection
-    /// operand stores.
+    /// The construction axis or sketch curve that the identity record of the
+    /// selection operand names.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_selection_identity"
+        deserialize_with = "deserialize_selection_entity"
     )]
-    pub selection_identity: Option<Located<u64>>,
+    pub selection_entity: Option<DesignPatternAxisEntity>,
 }
 
 cadmpeg_core::named_optional_field!(
-    deserialize_selection_identity,
-    Located<u64>,
-    "selection_identity"
+    deserialize_selection_entity,
+    DesignPatternAxisEntity,
+    "selection_entity"
 );
 
 impl DesignRectangularPatternDirection {

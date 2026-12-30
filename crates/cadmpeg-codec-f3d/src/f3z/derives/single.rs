@@ -28,19 +28,35 @@ pub(in crate::f3z) fn resolve(
     if ctx.depth() != DecodeDepth::Design || !ctx.wants(Product::ModelingHistory) {
         return Ok(Followed::default());
     }
-    let derives = readable(decode_external_derives(scan))?.unwrap_or_default();
+    let mut unread = crate::loss::named_records::NamedRecords::default();
+    let derives = readable(decode_external_derives(scan, &mut unread))?.unwrap_or_default();
     if derives.is_empty() {
-        return Ok(Followed::default());
+        return Ok(Followed {
+            unread,
+            ..Followed::default()
+        });
     }
     let table = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
         Ok(Some(table)) => table,
-        Ok(None) => return Ok(Followed::default()),
+        Ok(None) => {
+            return Ok(Followed {
+                unread,
+                ..Followed::default()
+            })
+        }
         Err(failure) if failure.error.is_fatal() => {
             return Err(failure.error);
         }
-        Err(_) => return Ok(Followed::default()),
+        Err(_) => {
+            return Ok(Followed {
+                unread,
+                ..Followed::default()
+            })
+        }
     };
-    Ok(follow(derives, &table))
+    let mut followed = follow(derives, &table);
+    followed.unread = unread;
+    Ok(followed)
 }
 
 fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
@@ -89,6 +105,7 @@ pub(in crate::f3z) fn apply(
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     if followed.documents.is_empty() {
+        followed.emit_unread(&mut decoded.body.losses);
         return Ok(());
     }
     let linked = super::apply(

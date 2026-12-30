@@ -9094,7 +9094,7 @@ name = "constant_one_byte"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "byte value 1 at offset 21"
+anchor = "byte value 0 or 1 at offset 21"
 
 [[record.field]]
 name = "constant_one_word"
@@ -9261,7 +9261,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a `u32 N` with `N >= 4`, and exactly `N` groups."
 size = 18
-note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero follow this fixed header."
+note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header."
 
 [[record.field]]
 name = "zero_run_10"

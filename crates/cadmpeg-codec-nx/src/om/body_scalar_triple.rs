@@ -18,6 +18,7 @@ impl ScalarTriple {
         Some(Self { origin, atoms })
     }
 
+    #[cfg(test)]
     pub(crate) fn atoms(&self) -> &[PayloadScalarAtom; 3] {
         &self.atoms
     }
@@ -33,6 +34,25 @@ impl ScalarTriple {
 
     pub(crate) fn relocate(self, base: u64) -> Option<Self> {
         Self::new(self.origin.checked_add(base)?, self.atoms)
+    }
+}
+
+impl serde::Serialize for ScalarTriple {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Ref<'a> {
+            values: [f64; 3],
+            encodings: [super::scalar::PayloadScalarEncoding; 3],
+            raw_values: [cadmpeg_ir::native::bytes::NativeBytes<&'a [u8]>; 3],
+            source_offsets: [u64; 3],
+        }
+        Ref {
+            values: self.atoms.map(|atom| atom.value().get()),
+            encodings: self.atoms.map(PayloadScalarAtom::encoding),
+            raw_values: self.atoms.each_ref().map(|a| a.raw().into()),
+            source_offsets: self.source_offsets(),
+        }
+        .serialize(serializer)
     }
 }
 

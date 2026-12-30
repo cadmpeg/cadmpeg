@@ -3,7 +3,6 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::payload_content::blocks_share_one_store;
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::{collect_operation_lanes, offset_data_block_bytes};
 use crate::container::Container;
@@ -66,8 +65,11 @@ impl Serialize for FeatureDeleteReferenceField {
         const NULL_TOKEN: &[u8] = &[0xff];
         let slots = self.references.slots();
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
         wire.serialize_entry("control", &self.references.control())?;
         wire.serialize_entry(
             "object_indices",
@@ -233,31 +235,13 @@ fn delete_construction_payload_from_field(
     field: &FeatureDeleteReferenceField,
     blocks: &BTreeMap<String, (&[u8], u64)>,
 ) -> Result<Option<FeatureDeleteConstructionPayload>, cadmpeg_core::CodecError> {
-    let slots = field.references.slots();
-    if slots.iter().any(|reference| {
-        reference
-            .as_ref()
-            .and_then(|(_, block)| block.as_ref())
-            .is_none()
-    }) {
-        return Ok(None);
-    }
-    let mut data_blocks = Vec::new();
-    for reference in slots {
-        let Some((_, Some(block))) = reference else {
-            return Ok(None);
-        };
-        data_blocks.push(block.clone());
-    }
-    if !blocks_share_one_store(&data_blocks) {
-        return Ok(None);
-    }
-    let Some(content) = FeaturePayloadContent::from_source(data_blocks, blocks)? else {
-        return Ok(None);
-    };
-    let Some(operation_key) = field
-        .operation_label
-        .strip_prefix("nx:feature-history:operation-label#")
+    let maybe_blocks = field
+        .references
+        .slots()
+        .iter()
+        .map(|reference| reference.as_ref().and_then(|(_, block)| block.as_deref()));
+    let Some((operation_key, content)) =
+        super::single_store_payload_content(&field.operation_label, maybe_blocks, blocks)?
     else {
         return Ok(None);
     };

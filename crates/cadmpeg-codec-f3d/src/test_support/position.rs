@@ -122,7 +122,7 @@ fn append_locator_paths(
 }
 
 fn push_path_record(bytes: &mut Vec<u8>, record: u32, keys: &[&str], lists: &[&[&str]]) {
-    super::lp_ascii(bytes, "260");
+    cadmpeg_test_support::bytes::push_lp(bytes, "260");
     bytes.extend_from_slice(&u64::from(record).to_le_bytes());
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
@@ -227,7 +227,7 @@ pub(crate) fn reference(target: u32, typed: bool) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
     if typed {
-        super::lp_ascii(&mut bytes, "2E3AC990-483D-4A55-8662-C064B976A957");
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, "2E3AC990-483D-4A55-8662-C064B976A957");
     }
     bytes.extend_from_slice(&[0; 2]);
     bytes

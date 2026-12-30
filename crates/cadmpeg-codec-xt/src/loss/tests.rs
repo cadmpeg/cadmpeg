@@ -32,7 +32,6 @@ fn code_strings_are_pinned() {
             "kernel.schema-base-unestablished",
             "kernel.schema-fields-assumed",
             "source.kernel-dialect-unverified",
-            "source.dialect-layer-collision",
             "source.text-stream-stopped",
             "source.bare-stream-unframed",
             "kernel.text-reading-assumed",

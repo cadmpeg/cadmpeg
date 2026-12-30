@@ -73,9 +73,7 @@ pub(crate) fn layers(form: StreamForm, stream: &[u8]) -> (DialectLayers, Vec<Los
             carriers,
             crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
         );
-        for message in report.collisions {
-            losses.push(XtLossCode::SourceDialectLayerCollision.note(message));
-        }
+        // At most one `parasolid:` layer is added to the single `xt:` layer, so collisions cannot occur.
         for message in report.unverified {
             losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
         }

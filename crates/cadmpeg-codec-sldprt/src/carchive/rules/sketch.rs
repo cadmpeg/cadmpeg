@@ -1405,7 +1405,10 @@ fn dimension_groups(reader: &mut Reader<'_>, walked: &mut WalkedSketch) -> Res<u
                 .is_some_and(|index| !reader.known.contains_key(&index));
             if !unknown && !isdim(reader, reader.p)? {
                 if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
-                    walked.rows.push(core(reader, gi)?);
+                    walked.rows.push(WalkedRow {
+                        place: Some((gi, usize::from(i))),
+                        ..core(reader, gi)?
+                    });
                     ndims += 1;
                     continue;
                 }
@@ -1631,8 +1634,10 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.expect_bytes(&[0, 0], "polygon u16 0")?;
     let form = WalkedForm::Polygon {
         ordinal,
+        sides: instances,
         circle,
         center,
+        at,
     };
     let count = None;
     Ok((gi, Rel::Group(WalkedEntry { id, count, form })))
@@ -2342,6 +2347,9 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
 const RELATION_WORDS_REACH: usize = 160;
 const RELATION_WORD_BYTES: usize = 8;
 
+/// The i32 `-1` and the u32 `0` that can stand before the i32 `-12345` run of a dimension handle.
+const RELATION_WORDS_END: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+
 fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     if !reader
         .open
@@ -2352,6 +2360,8 @@ fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     }
     let run = reader.find(&M12345[..8], reader.p, reader.p + RELATION_WORDS_REACH)?;
     let words = reader.slice(reader.p, run - reader.p);
+    // The words can end with i32 `-1` and u32 `0`.
+    let words = words.strip_suffix(&RELATION_WORDS_END).unwrap_or(words);
     let set = words.iter().filter(|&&byte| byte != 0).count();
     (set <= RELATION_WORD_BYTES
         && !words.windows(2).any(|pair| pair == [0xff, 0xff])
@@ -7225,10 +7235,16 @@ pub(crate) fn extline(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn onecontour(r: &mut Reader<'_>) -> Res<V> {
     let n = u32::from(r.u16()?);
+    let at = r.object_start();
     let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
+    let mut curves = Vec::new();
     for item in &mut out {
+        let [from, _] = r.hop_marks();
         *item = V::from(r.ptr(None)?);
+        curves.extend(r.contour_curve(from));
     }
+    let contour = crate::carchive::reader::WalkedContour { at, curves };
+    r.region_contours.push(contour);
     Ok(V::List(out))
 }
 
@@ -7625,6 +7641,7 @@ pub(crate) fn slot(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     let sid = r.u32()?;
     let blk = r.p;
+    r.slots.push(blk);
     let len = SLOT_BLOCKS
         .into_iter()
         .find(|&len| r.tagged_class_at(blk + len).is_some())

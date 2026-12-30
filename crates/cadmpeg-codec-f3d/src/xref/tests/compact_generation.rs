@@ -2,7 +2,8 @@
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::{local_reference, lp_ascii, lp_utf16};
+use crate::test_support::{local_reference, lp_utf16};
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(super) fn carrier(
     role: &str,
@@ -15,14 +16,14 @@ pub(super) fn carrier(
         reference.push(1);
         reference.extend_from_slice(&71_u64.to_le_bytes());
         reference.push(0);
-        lp_ascii(&mut reference, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
+        push_lp(&mut reference, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
         reference.push(0);
         reference
     };
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "380");
+    push_lp(&mut bytes, "380");
     bytes.extend_from_slice(&10_u64.to_le_bytes());
-    lp_ascii(&mut bytes, "");
+    push_lp(&mut bytes, "");
     bytes.push(1);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend(target());

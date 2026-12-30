@@ -335,7 +335,7 @@ Tag 7 holds an appearance reference:
 | 4 + `name_length` | 4 | `base_index` (`u32`) |
 | 8 + `name_length` | 17 | `tail` |
 
-The `tail` fields are an open item.
+In the 17-byte `tail`, bytes 0–3 hold a `u32` (`0xffffffff` or 0), byte 4 holds a `u8` (0 or 1), and bytes 5–16 hold twelve `0xff` bytes. The meaning of these `tail` fields is an open item.
 
 ### 5.3 Appearance table
 

@@ -546,6 +546,7 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Hole Data Holder" => "CLSID_JMHolePropData",
         "TopologyProxyObject" => "CLSID_JMTopologyProxy",
         "Construction object" => "CLSID_JMConstruction",
+        "linear key-point extent Object" => "CLSID_JMKeyPointExtent",
         _ => return None,
     })
 }

@@ -1,6 +1,7 @@
 use crate::test_support::design_facts::{operation, rows, wire};
-use crate::test_support::{lp_ascii, push_reference_u64};
+use crate::test_support::push_reference_u64;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::bytes::push_lp;
 use std::io::{Cursor, Read, Write};
 
 const MATRIX: [[f64; 4]; 4] = [
@@ -58,9 +59,9 @@ fn position_member_ending(
     placement[4..7].copy_from_slice(b"256");
     bulk.extend(placement);
     let timeline_at = bulk.len();
-    lp_ascii(&mut bulk, "263");
+    push_lp(&mut bulk, "263");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, 500);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
@@ -240,7 +241,7 @@ fn a_decode_reports_the_locator_path_that_it_sets_aside() {
         );
         bulk.truncate(bulk.len() - 11);
         let mut tag = Vec::new();
-        lp_ascii(&mut tag, "261");
+        cadmpeg_test_support::bytes::push_lp(&mut tag, "261");
         let wrapper = bulk.windows(tag.len()).rposition(|bytes| bytes == tag);
         let wrapper = wrapper.unwrap();
         bulk[wrapper + crate::layout::assembly_operand_path_wrapper::CONSTANT_ONE_BYTE] = 1;

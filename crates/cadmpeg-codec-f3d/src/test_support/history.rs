@@ -1012,3 +1012,26 @@ pub(crate) fn state_pair(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
         ],
     )
 }
+
+/// The test operand and topology of a body copied with all its face names.
+pub(crate) fn copied_body() -> (
+    cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    AsmHistoricalTopology,
+) {
+    let mut topology = two_tetrahedra_topology();
+    let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
+    let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));
+    topology.persistent_subentity_tags = names.chain(copies).collect();
+    let mut operand = standard_prefix_operand();
+    operand.recipe_references = operand
+        .recipe_references
+        .into_iter()
+        .flat_map(|mut reference| {
+            reference.token = "copied".into();
+            let mut second = reference.clone();
+            second.design_reference = 9;
+            [reference, second]
+        })
+        .collect();
+    (operand, topology)
+}

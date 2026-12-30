@@ -627,7 +627,7 @@ impl<'a, 'p> Faces<'a, 'p> {
 
     fn about(&self, surface: &SolvedSurfaceGeometry, kind: Kind, line: &ModelLine) -> bool {
         let along = |direction: &UnitVector3| {
-            (dot(vector(direction.as_raw()), line.direction).abs() - 1.0).abs() <= self.angular
+            extrude::parallel(vector(direction.as_raw()), line.direction, self.angular).is_some()
         };
         let on = |at: FinitePoint3| {
             distance_to_axis(point(at.get()), line.origin, line.direction) <= self.linear

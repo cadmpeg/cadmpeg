@@ -371,7 +371,7 @@ fn a_face_with_another_axis_is_not_the_axis_selection() {
     }
 }
 
-fn work_axis(x: f64, z: f64) -> DesignParameterScope {
+pub(in crate::design_v11) fn work_axis(x: f64, z: f64) -> DesignParameterScope {
     use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
     use cadmpeg_f3d_native::records::feature::work_axes::{
         DesignWorkAxisCandidate, DesignWorkAxisConstruction,
@@ -391,7 +391,10 @@ fn work_axis(x: f64, z: f64) -> DesignParameterScope {
     scope
 }
 
-fn sketch_in(id: cadmpeg_ir::design::ids::SketchId, frame: FrameValue) -> Sketch {
+pub(in crate::design_v11) fn sketch_in(
+    id: cadmpeg_ir::design::ids::SketchId,
+    frame: FrameValue,
+) -> Sketch {
     Sketch::new(
         id,
         crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::WorkAxis, 470)),
