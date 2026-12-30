@@ -103,8 +103,18 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
         )));
         if let Some(identity) = table.documents.remove(path) {
             let stored = table.documents.entry(member.to_owned()).or_default();
-            let _ = super::merge_identity_value(&mut stored.document_id, identity.document_id);
-            let _ = super::merge_identity_value(&mut stored.version, identity.version);
+            for (field, slot, incoming) in [
+                ("document_id", &mut stored.document_id, identity.document_id),
+                ("version", &mut stored.version, identity.version),
+            ] {
+                if let Err((kept, other)) = super::merge_identity_value(slot, incoming) {
+                    table.identity_losses.push(
+                        F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                            "{member_name}: conflicting {field} identities {kept:?} and {other:?}; reference {name} keeps {member_name}'s {field}"
+                        )),
+                    );
+                }
+            }
         }
     }
     let references = table

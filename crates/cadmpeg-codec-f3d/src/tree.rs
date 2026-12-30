@@ -78,7 +78,15 @@ pub(crate) fn state_root_definition(
                     other.as_str()
                 )));
             }
-            let _ = crate::xref::merge_identity_value(&mut document.version, identity.version);
+            if let Err((kept, other)) =
+                crate::xref::merge_identity_value(&mut document.version, identity.version)
+            {
+                losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
+                    "file root version {:?} (manifest terminal) disagrees with design ordinal 0 version {:?}; the manifest terminal supplies the root version",
+                    kept.as_str(),
+                    other.as_str()
+                )));
+            }
         }
     }
     Ok(losses)

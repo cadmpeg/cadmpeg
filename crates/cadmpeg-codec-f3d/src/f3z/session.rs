@@ -621,30 +621,56 @@ impl<'a> F3zSession<'a> {
                     let mut identity_changed = false;
                     for definition in &mut decoded.ir.model.product_definitions {
                         use cadmpeg_ir::products::Storage;
-                        let (document, identity) = match &mut definition.storage {
+                        let (document, identity, is_external) = match &mut definition.storage {
                             Storage::File {
                                 document,
                                 source: None,
-                            } => (document, self.identities.get(id)),
+                            } => (document, self.identities.get(id), false),
                             Storage::External(document) => {
                                 let identity = document
                                     .path
                                     .as_ref()
                                     .and_then(|path| self.identities.get(path.as_str()));
-                                (document, identity)
+                                (document, identity, true)
                             }
                             Storage::File { .. } | Storage::Embedded => continue,
                         };
                         if let Some(identity) = identity {
                             let had = (document.document_id.is_some(), document.version.is_some());
-                            let _ = crate::xref::merge_identity_value(
-                                &mut document.document_id,
-                                identity.document_id.clone(),
-                            );
-                            let _ = crate::xref::merge_identity_value(
-                                &mut document.version,
-                                identity.version.clone(),
-                            );
+                            let mut conflicts = Vec::new();
+                            for (field, stored, incoming) in [
+                                (
+                                    "document_id",
+                                    &mut document.document_id,
+                                    identity.document_id.clone(),
+                                ),
+                                ("version", &mut document.version, identity.version.clone()),
+                            ] {
+                                if let Err((kept, other)) =
+                                    crate::xref::merge_identity_value(stored, incoming)
+                                {
+                                    conflicts.push((field, kept, other));
+                                }
+                            }
+                            if !conflicts.is_empty() {
+                                let label = if is_external {
+                                    document.path.as_ref().map_or(id, |path| path.as_str())
+                                } else {
+                                    id
+                                };
+                                let name = crate::xref::message_name(
+                                    label,
+                                    self.archive.members.keys().map(String::as_str),
+                                );
+                                for (field, kept, other) in conflicts {
+                                    decoded.body.losses.push(
+                                        crate::loss::F3dLossCode::XrefArchiveIdentityDisagrees
+                                            .note(format!(
+                                                "{name}: conflicting {field} identities {kept:?} and {other:?}; the member supplies its own {field}"
+                                            )),
+                                    );
+                                }
+                            }
                             identity_changed |= (!had.0 && document.document_id.is_some())
                                 || (!had.1 && document.version.is_some());
                         }
