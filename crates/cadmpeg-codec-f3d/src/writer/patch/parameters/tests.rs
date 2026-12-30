@@ -95,7 +95,7 @@ fn overlapping_parameter_edits_reach_splice_and_fail_loudly() {
     record_b.record_index = record_a.record_index + 1;
     let id_a = neutral_parameter_id(&record_a);
     let id_b = neutral_parameter_id(&record_b);
-    let change = Change {
+    let change = || Change {
         parameter: stated("143 mm"),
         expression: true,
         value: false,
@@ -118,7 +118,7 @@ fn overlapping_parameter_edits_reach_splice_and_fail_loudly() {
         ..F3dNative::default()
     };
     let mut plan = Parameters {
-        changes: BTreeMap::from([(id_a, change.clone()), (id_b, change)]),
+        changes: BTreeMap::from([(id_a, change()), (id_b, change())]),
         bulk: BTreeMap::new(),
         meta: BTreeMap::new(),
         written: BTreeMap::new(),
