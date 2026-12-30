@@ -99,6 +99,11 @@ fn pruned_stream_carriers_report_a_loss() {
         ("/Root/UG_PART/UG_PART", part_payload),
         ("/Root/FastLoad/RMFastLoad", rm_payload),
     ]));
+    assert_eq!(
+        decoded.ir().geometry.surfaces.len(),
+        50,
+        "unused extra plane must be dropped after body selection"
+    );
     assert!(
         decoded
             .report()

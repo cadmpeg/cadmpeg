@@ -465,7 +465,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
         if std::mem::take(&mut self.carriers_unpruned) {
-            let dropped = drop_unused_carriers(ctx, ir, unknowns, |_| true)?;
+            let dropped = drop_unused_carriers(ctx, ir, &[], |_| true)?;
             let count = |arena| dropped.iter().filter(|c| c.arena == arena).count();
             let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
             if surfaces != 0 || curves != 0 {
