@@ -181,6 +181,62 @@ def Xform "Placed" (
 }
 
 #[test]
+fn colliders_take_no_material_from_a_binding_with_an_unmapped_target() {
+    let referenced = r#"#usda 1.0
+def Xform "Sub"
+{
+    def Material "Mat" (prepend apiSchemas = ["PhysicsMaterialAPI"])
+    {
+        float physics:staticFriction = 0.5
+    }
+    def Cube "Bound" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {
+        rel material:binding = </Sub/Mat>
+    }
+    def Cube "PhysicsUnmapped" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {
+        rel material:binding:physics = </Other/Mat>
+        rel material:binding = </Sub/Mat>
+    }
+    def Cube "PartlyUnmapped" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {
+        rel material:binding = [</Sub/Mat>, </Other/Mat>]
+    }
+}
+"#;
+    let root = r#"#usda 1.0
+def Xform "Placed" (
+    references = @./sub.usda@</Sub>
+)
+{
+}
+"#;
+    let files = crate::test_support::Files(vec![("sub.usda", referenced.as_bytes())]);
+    let decoded = crate::test_support::decode_with(root, &files);
+    let bound: std::collections::BTreeMap<_, _> = decoded
+        .ir()
+        .model
+        .colliders
+        .iter()
+        .map(|collider| {
+            let name = ["Bound", "PhysicsUnmapped", "PartlyUnmapped"]
+                .into_iter()
+                .find(|name| collider.id.as_str().ends_with(name));
+            (name, collider.material.is_some())
+        })
+        .collect();
+    assert_eq!(
+        bound,
+        [
+            (Some("Bound"), true),
+            (Some("PhysicsUnmapped"), false),
+            (Some("PartlyUnmapped"), false),
+        ]
+        .into()
+    );
+}
+
+#[test]
 fn partially_unmapped_body_and_coupling_relationships_are_rejected_as_unreadable() {
     let referenced = r#"#usda 1.0
 def Xform "Sub"

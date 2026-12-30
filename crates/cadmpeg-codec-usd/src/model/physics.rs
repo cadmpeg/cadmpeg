@@ -376,10 +376,14 @@ impl super::Builder<'_, '_, '_, '_> {
         &mut self,
         prim: &Prim<'_>,
     ) -> Result<Option<cadmpeg_ir::ids::PhysicalMaterialId>, cadmpeg_core::CodecError> {
-        let bound = if prim.relationship_targets(PHYSICS_BINDING).is_empty() {
-            let targets = prim.relationship_targets("material:binding");
-            let first = targets.first();
-            first.and_then(|path| physical_material(self.stage, path))
+        let (physics_targets, unmapped) = prim.relationship_targets_checked(PHYSICS_BINDING);
+        let bound = if physics_targets.is_empty() && !unmapped {
+            match prim.relationship_targets_checked("material:binding") {
+                (targets, false) => targets
+                    .first()
+                    .and_then(|path| physical_material(self.stage, path)),
+                (_, true) => None,
+            }
         } else {
             physics_binding(self.stage, prim)
         };
