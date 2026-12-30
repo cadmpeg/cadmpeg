@@ -383,10 +383,9 @@ impl<'a> Reader<'a, '_> {
         let mut stored = match self.peek()? {
             LINK => Some(Reference::Document(self.framed()?)),
             0xf6 => {
-                let start = self.at.checked_add(1)?;
-                let end = start.checked_add(16)?;
-                let bytes = self.bytes.get(start..end)?;
-                self.at = end;
+                let mut start = self.at.checked_add(1)?;
+                let bytes = cadmpeg_core::bytes::take_at(self.bytes, &mut start, 16)?;
+                self.at = start;
                 Some(Reference::Identifier(bytes))
             }
             _ => None,

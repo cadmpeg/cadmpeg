@@ -98,7 +98,11 @@ impl std::fmt::Display for Sha256Digest {
 
 impl<'de> Deserialize<'de> for Sha256Digest {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |value| Self::try_from(value).ok(),
+            "sha256 digest must contain exactly 64 lowercase hexadecimal characters",
+        )
     }
 }
 
