@@ -497,12 +497,6 @@ enum DirectoryKind {
     Root,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DirectoryColor {
-    Red,
-    Black,
-}
-
 #[derive(Debug, Clone)]
 struct DirectoryName(String);
 
@@ -560,7 +554,6 @@ struct LiveEntry {
     name: DirectoryName,
     class: CompoundClassId,
     kind: DirectoryKind,
-    color: DirectoryColor,
     left: u32,
     right: u32,
     child: u32,
@@ -1721,11 +1714,6 @@ fn parse_directory(
             let name = cadmpeg_core::decode::utf16le_text(raw, (name_len - 2) / 2, false)?;
             DirectoryName::new(name)?
         };
-        let color = match raw[67] {
-            0 => DirectoryColor::Red,
-            1 => DirectoryColor::Black,
-            _ => return malformed("invalid CFB directory node color"),
-        };
         let mut size = le_u64_array(raw.as_chunks::<8>().0[DIRECTORY_SIZE / 8]);
         if version == CompoundVersion::V3 {
             size &= 0xffff_ffff;
@@ -1735,7 +1723,6 @@ fn parse_directory(
             name,
             class,
             kind,
-            color,
             left: le_u32_array(raw.as_chunks::<4>().0[DIRECTORY_LEFT / 4]),
             right: le_u32_array(raw.as_chunks::<4>().0[DIRECTORY_RIGHT / 4]),
             child: le_u32_array(raw.as_chunks::<4>().0[DIRECTORY_CHILD / 4]),
@@ -1820,14 +1807,11 @@ fn validate_sibling_tree(
     let root_entry = directory
         .get(index_from_u32(root))
         .ok_or_else(|| CodecError::Malformed("CFB sibling root is out of range".into()))?;
-    let root_entry = root_entry.live().ok_or_else(|| {
-        CodecError::Malformed("CFB sibling-tree root points to a free directory slot".into())
-    })?;
-    if root_entry.color != DirectoryColor::Black {
-        return malformed("CFB sibling-tree root is not black");
+    if root_entry.live().is_none() {
+        return malformed("CFB sibling-tree root points to a free directory slot");
     }
     let mut seen = BTreeSet::new();
-    visit_sibling_tree(ctx, directory, root, None, None, false, &mut seen)
+    visit_sibling_tree(ctx, directory, root, None, None, &mut seen)
 }
 
 fn visit_sibling_tree(
@@ -1836,7 +1820,6 @@ fn visit_sibling_tree(
     id: u32,
     lower: Option<&str>,
     upper: Option<&str>,
-    parent_red: bool,
     seen: &mut BTreeSet<u32>,
 ) -> Result<(), CodecError> {
     if id == NO_STREAM {
@@ -1857,17 +1840,12 @@ fn visit_sibling_tree(
     {
         return malformed("CFB sibling tree violates directory-name ordering");
     }
-    let red = entry.color == DirectoryColor::Red;
-    if red && parent_red {
-        return malformed("CFB sibling tree contains adjacent red nodes");
-    }
     visit_sibling_tree(
         ctx,
         directory,
         entry.left,
         lower,
         Some(entry.name.as_str()),
-        red,
         seen,
     )?;
     visit_sibling_tree(
@@ -1876,7 +1854,6 @@ fn visit_sibling_tree(
         entry.right,
         Some(entry.name.as_str()),
         upper,
-        red,
         seen,
     )
 }
@@ -2401,7 +2378,7 @@ mod tests {
     }
 
     #[test]
-    fn sibling_tree_refuses_depth_before_descending_black_chain() {
+    fn sibling_tree_refuses_depth_before_descending_a_chain() {
         let mut directory = [0_u8; 384];
         directory_entry(
             &mut directory,
@@ -3150,18 +3127,34 @@ mod tests {
     }
 
     #[test]
-    fn accepts_non_semantic_directory_color_variants() {
-        let mut file = fixture();
-        let directory = sector_mut(&mut file, 0);
-        directory[67] = 0;
-        directory[2 * 128 + 67] = 1;
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
-            .expect("synthetic CFB fits the decode policy");
-        let snapshot = CompoundSnapshot::new(&ctx, root)
-            .expect("root color and black-height metadata do not govern traversal");
-        assert!(snapshot.stream("Store/Large").is_some());
+    fn directory_colors_do_not_govern_the_sibling_tree() {
+        for colors in [[0, 1, 1], [1, 0, 0], [1, 1, 0], [1, 7, 1]] {
+            let mut file = fixture();
+            let directory = sector_mut(&mut file, 0);
+            for (entry, color) in colors.into_iter().enumerate() {
+                directory[entry * 128 + 67] = color;
+            }
+            assert!(matches!(
+                probe(&file),
+                CompoundPrefixProbe::DirectoryEvidence { .. }
+            ));
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
+                .expect("synthetic CFB fits the decode policy");
+            let snapshot = CompoundSnapshot::new(&ctx, root).expect("the snapshot builds");
+            for (path, bytes) in [
+                ("Small", b"small".to_vec()),
+                ("Store/Large", vec![0x5a; 4096]),
+            ] {
+                let entry = snapshot.stream(path).expect("the stream is listed");
+                let view = snapshot.open(&ctx, entry).expect("the stream opens");
+                assert_eq!(view.window(), bytes, "{colors:?}");
+            }
+            snapshot
+                .require_canonical()
+                .expect("a color is no deviation");
+        }
     }
 
     #[test]
