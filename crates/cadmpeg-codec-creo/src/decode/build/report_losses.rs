@@ -1235,7 +1235,7 @@ mod tests {
     use crate::decode::surfaces::brep::BrepTransferDiagnostics;
 
     #[test]
-    fn a_withheld_face_lists_no_record_that_the_finished_document_keeps() {
+    fn a_withheld_face_lists_no_point_or_curve_that_the_finished_document_keeps() {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::ids::{CurveId, FaceId, Identity};
         let face = crate::identity::compose_checked::<FaceId>(&crate::identity::VISIBGEOM_FACE, 1)
