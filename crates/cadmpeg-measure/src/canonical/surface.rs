@@ -439,7 +439,7 @@ impl<'ir> NurbsChart<'ir> {
         u: f64,
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
-        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
+        patch: &mut Option<Box<super::column::LocalSurfacePatch<'ir>>>,
     ) -> Measure<Partials> {
         self.eval_in_domain(
             eval,
@@ -503,8 +503,9 @@ impl<'ir> NurbsChart<'ir> {
         v: f64,
     ) -> Measure<Option<SecondPartials>> {
         let mut span_hint = None;
+        let mut patch = None;
         let mut ir_patch = None;
-        self.second_partials_with_patch(eval, u, v, &mut span_hint, &mut ir_patch)
+        self.second_partials_with_patch(eval, u, v, &mut span_hint, &mut patch, &mut ir_patch)
     }
 
     fn second_partials_with_patch(
@@ -512,8 +513,9 @@ impl<'ir> NurbsChart<'ir> {
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
-        _span_hint: &mut Option<(usize, usize)>,
-        ir_patch: &mut Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>,
+        span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<Box<super::column::LocalSurfacePatch<'ir>>>,
+        ir_patch: &mut Option<Box<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>>,
     ) -> Measure<Option<SecondPartials>> {
         if self.evaluation.is_some() {
             return Ok(None);
@@ -528,9 +530,24 @@ impl<'ir> NurbsChart<'ir> {
         )? {
             return Ok(Some(fast));
         }
+        if let Some(fast) = super::column::nurbs_surface_second_partials_from_patch(
+            eval,
+            self.surface,
+            u,
+            v,
+            &self.placement,
+            span_hint,
+            patch,
+        )? {
+            return Ok(Some(fast));
+        }
         let patch = match ir_patch {
-            Some(existing) if existing.matches_surface(self.surface) => existing,
-            slot => slot.insert(cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(self.surface)),
+            Some(existing) if existing.matches_surface(self.surface) => existing.as_mut(),
+            slot => slot
+                .insert(Box::new(cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(
+                    self.surface,
+                )))
+                .as_mut(),
         };
         let mut no_hint = None;
         let local = eval.work.evaluate(eval.ctx, |admission| {
@@ -571,7 +588,7 @@ impl<'ir> NurbsChart<'ir> {
                 && self.surface.v_count() == 2
                 && self.surface.u_count()
                     == usize::try_from(self.surface.u_degree()).unwrap_or(0) + 1));
-        let mut patch: Option<super::column::LocalSurfacePatch<'ir>> = None;
+        let mut patch: Option<Box<super::column::LocalSurfacePatch<'ir>>> = None;
         let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials = if direct_poly_linear {
                 self.partials_with_hint(eval, u.get(), v.get(), span_hint)?
@@ -845,10 +862,13 @@ impl<'ir> Chart<'ir> {
         u: f64,
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
-        ir_patch: &mut Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>,
+        patch: &mut Option<Box<super::column::LocalSurfacePatch<'ir>>>,
+        ir_patch: &mut Option<Box<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>>,
     ) -> Measure<Option<SecondPartials>> {
         match self {
-            Self::Nurbs(nurbs) => nurbs.second_partials_with_patch(eval, u, v, span_hint, ir_patch),
+            Self::Nurbs(nurbs) => {
+                nurbs.second_partials_with_patch(eval, u, v, span_hint, patch, ir_patch)
+            }
             Self::Procedural(_) => Ok(None),
             analytic => Ok(analytic.closed_second_partials(u, v)),
         }

@@ -21,7 +21,9 @@ use crate::geometry::nurbs::{KnotVector, NurbsSurface};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::CurveGeometry;
 use crate::math::{power_of_two_product, Point3, Vector3};
-use crate::numeric::solve::{fast_gauss_newton_step, projection_step};
+use crate::numeric::solve::{
+    fast_gauss_newton_step, fast_gauss_newton_step_plain, projection_step,
+};
 use crate::scalar::ParameterInterval;
 use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
@@ -583,6 +585,22 @@ pub fn surface_foot<J: SurfaceJet, E>(
     let Some(seed_jet) = jet(seed, f64::INFINITY)? else {
         return Ok(None);
     };
+    let shift = foot_shift(seed_jet.point().get(), target);
+    if shift == 0 {
+        surface_foot_unshifted(search, target, seed, seed_jet, &mut jet)
+    } else {
+        surface_foot_shifted(search, target, seed, seed_jet, shift, &mut jet)
+    }
+}
+
+#[inline]
+fn surface_foot_unshifted<J: SurfaceJet, E>(
+    search: &FootSearch<2>,
+    target: Point3,
+    seed: [FiniteReal; 2],
+    seed_jet: J,
+    jet: &mut impl FnMut([FiniteReal; 2], f64) -> Result<Option<J>, E>,
+) -> Result<Option<Foot<2>>, E> {
     macro_rules! norm_of {
         ($v:expr) => {{
             let norm_v = $v;
@@ -598,7 +616,247 @@ pub fn surface_foot<J: SurfaceJet, E>(
             }
         }};
     }
-    let shift = foot_shift(seed_jet.point().get(), target);
+    let reach = search.reach;
+    let both_free = matches!(search.axes, [FootAxis::Free, FootAxis::Free]);
+    let seed_residual = seed_jet.point().get().vector_from(target);
+    let seed_distance = norm_of!(seed_residual);
+    let mut here = SurfaceCandidate {
+        parameters: seed,
+        jet: seed_jet,
+        residual: seed_residual,
+        distance: seed_distance,
+    };
+    let mut precomputed: Option<([FiniteReal; 2], Vector3, f64)> = None;
+    let mut nearest = here.distance;
+    let mut contracted = f64::INFINITY;
+    for _ in 0..search.steps {
+        let distance = here.distance;
+        if distance <= reach {
+            break;
+        }
+        let (step, way_vec, way) = if let Some(cached) = precomputed.take() {
+            cached
+        } else {
+            let Some(partials) = here.jet.partials() else {
+                return Ok(Some(here.into_foot(false)));
+            };
+            let point = here.jet.point();
+            let step = if J::HAS_SECOND {
+                surface_step_for::<J>(
+                    search.axes,
+                    here.parameters,
+                    partials,
+                    here.jet.second(),
+                    here.residual,
+                    point,
+                )
+            } else {
+                let [du, dv] = partials;
+                let gn_step = if J::FAST_NORM {
+                    fast_gauss_newton_step_plain(du, dv, here.residual)
+                } else {
+                    fast_gauss_newton_step(du, dv, here.residual)
+                };
+                let direct = gn_step.and_then(|(u, v)| {
+                    if both_free {
+                        return Some([u, v]);
+                    }
+                    let cut_u = search.axes[0].cut(here.parameters[0], u);
+                    let cut_v = search.axes[1].cut(here.parameters[1], v);
+                    if cut_u.is_none() && cut_v.is_none() {
+                        Some([u, v])
+                    } else {
+                        surface_step_clamped(
+                            search.axes,
+                            here.parameters,
+                            partials,
+                            None,
+                            here.residual,
+                            cut_u,
+                            cut_v,
+                        )
+                    }
+                });
+                direct.or_else(|| {
+                    longer_partial_step(
+                        search.axes,
+                        here.parameters,
+                        partials,
+                        here.residual,
+                        point,
+                    )
+                })
+            };
+            let Some(step) = step else {
+                return Ok(Some(here.into_foot(false)));
+            };
+            let way_vec = moved(&partials, &step);
+            let way = norm_of!(way_vec);
+            (step, way_vec, way)
+        };
+        let [rounding, distance_rounding] =
+            roundings_of(here.jet.point(), here.jet.partials(), distance);
+        if way <= rounding || search.trials == 0 {
+            return Ok(Some(here.into_foot(true)));
+        }
+        let unsure = if J::HAS_NOISE {
+            distance_rounding.max(here.jet.noise())
+        } else {
+            distance_rounding
+        };
+        let flat = if J::FAST_NORM && (1.0e-120..=1.0e120).contains(&distance) {
+            way * way <= (2.0 * unsure) * distance
+        } else {
+            (way / distance) * way <= 2.0 * unsure
+        };
+        let (limit, contraction) = if flat {
+            (nearest + unsure, contracted.min(way))
+        } else {
+            (distance, 0.0)
+        };
+        let slope = if flat {
+            0.0
+        } else if J::FAST_NORM {
+            let wm = largest_component_finite(way_vec.x, way_vec.y, way_vec.z);
+            let rm = largest_component_finite(here.residual.x, here.residual.y, here.residual.z);
+            if wm <= 1.0e120
+                && rm <= 1.0e120
+                && (wm == 0.0 || wm >= 1.0e-120)
+                && (rm == 0.0 || rm >= 1.0e-120)
+            {
+                (way_vec.x * here.residual.x + way_vec.y * here.residual.y)
+                    + way_vec.z * here.residual.z
+            } else {
+                way_vec.dot(here.residual)
+            }
+        } else {
+            way_vec.dot(here.residual)
+        };
+        let mut scale = FiniteReal::ONE;
+        let mut nearer: Option<SurfaceCandidate<J>> = None;
+        let mut accepted: Option<(SurfaceCandidate<J>, Option<PrecomputedStep<2>>)> = None;
+        for trial in 0..search.trials {
+            if trial > 0 {
+                scale = scale.halved();
+            }
+            let next_params = if both_free {
+                FiniteReal::new(here.parameters[0].get() - scale.get() * step[0].get())
+                    .zip(FiniteReal::new(
+                        here.parameters[1].get() - scale.get() * step[1].get(),
+                    ))
+                    .map(|(u, v)| [u, v])
+            } else {
+                stepped(&search.axes, here.parameters, scale, step)
+            };
+            let Some(parameters) = next_params.filter(|parameters| *parameters != here.parameters)
+            else {
+                continue;
+            };
+            let trial_limit = nearer.as_ref().map_or(limit, |nearer| nearer.distance);
+            let Some(cand_jet) = jet(parameters, trial_limit)? else {
+                continue;
+            };
+            let cand_residual = cand_jet.point().get().vector_from(target);
+            if definitely_farther_residual(cand_residual, trial_limit) {
+                continue;
+            }
+            let cand_distance = norm_of!(cand_residual);
+            let best_distance = nearer.as_ref().map_or(distance, |nearer| nearer.distance);
+            let closer = best_distance > cand_distance;
+            if closer {
+                let fair = if flat {
+                    true
+                } else {
+                    let gained =
+                        (distance - cand_distance) * (0.5 * distance + 0.5 * cand_distance);
+                    gained >= FAIR_SHARE * scale.get() * slope
+                };
+                let cand = SurfaceCandidate {
+                    parameters,
+                    jet: cand_jet,
+                    residual: cand_residual,
+                    distance: cand_distance,
+                };
+                if fair {
+                    accepted = Some((cand, None));
+                    break;
+                }
+                nearer = Some(cand);
+            } else if flat && cand_distance <= trial_limit {
+                if let Some(cand_partials) = cand_jet.partials() {
+                    let cand_second = if J::HAS_SECOND {
+                        cand_jet.second()
+                    } else {
+                        None
+                    };
+                    if let Some(cand_step) = surface_step_for::<J>(
+                        search.axes,
+                        parameters,
+                        cand_partials,
+                        cand_second,
+                        cand_residual,
+                        cand_jet.point(),
+                    ) {
+                        let cand_way_vec = moved(&cand_partials, &cand_step);
+                        if !definitely_ge_norm(cand_way_vec, contraction) {
+                            let cand_way = norm_of!(cand_way_vec);
+                            if cand_way < contraction {
+                                accepted = Some((
+                                    SurfaceCandidate {
+                                        parameters,
+                                        jet: cand_jet,
+                                        residual: cand_residual,
+                                        distance: cand_distance,
+                                    },
+                                    Some((cand_step, cand_way_vec, cand_way)),
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let next = accepted.or_else(|| nearer.map(|cand| (cand, None)));
+        let Some((next_here, next_precomputed)) = next else {
+            return Ok(Some(here.into_foot(true)));
+        };
+        if flat {
+            contracted = contraction;
+        }
+        nearest = nearest.min(next_here.distance);
+        here = next_here;
+        precomputed = next_precomputed;
+    }
+    let settled = here.distance <= reach;
+    Ok(Some(here.into_foot(settled)))
+}
+
+#[cold]
+#[inline(never)]
+fn surface_foot_shifted<J: SurfaceJet, E>(
+    search: &FootSearch<2>,
+    target: Point3,
+    seed: [FiniteReal; 2],
+    seed_jet: J,
+    shift: i32,
+    jet: &mut impl FnMut([FiniteReal; 2], f64) -> Result<Option<J>, E>,
+) -> Result<Option<Foot<2>>, E> {
+    macro_rules! norm_of {
+        ($v:expr) => {{
+            let norm_v = $v;
+            if J::FAST_NORM && norm_v.is_finite() {
+                let max_c = largest_component_finite(norm_v.x, norm_v.y, norm_v.z);
+                if (1.0e-120..=1.0e120).contains(&max_c) {
+                    ((norm_v.x * norm_v.x + norm_v.y * norm_v.y) + norm_v.z * norm_v.z).sqrt()
+                } else {
+                    norm_v.norm()
+                }
+            } else {
+                norm_v.norm()
+            }
+        }};
+    }
     let target_s = scale_point(target, -shift);
     let reach_s = scale_f64(search.reach, -shift);
     let seed_residual = scale_point(seed_jet.point().get(), -shift).vector_from(target_s);
@@ -641,7 +899,12 @@ pub fn surface_foot<J: SurfaceJet, E>(
                 )
             } else {
                 let [du, dv] = partials;
-                let direct = fast_gauss_newton_step(du, dv, here.residual).and_then(|(u, v)| {
+                let gn_step = if J::FAST_NORM {
+                    fast_gauss_newton_step_plain(du, dv, here.residual)
+                } else {
+                    fast_gauss_newton_step(du, dv, here.residual)
+                };
+                let direct = gn_step.and_then(|(u, v)| {
                     let cut_u = search.axes[0].cut(here.parameters[0], u);
                     let cut_v = search.axes[1].cut(here.parameters[1], v);
                     if cut_u.is_none() && cut_v.is_none() {
@@ -693,7 +956,11 @@ pub fn surface_foot<J: SurfaceJet, E>(
         } else {
             distance_rounding
         };
-        let flat = (way / distance) * way <= 2.0 * unsure;
+        let flat = if J::FAST_NORM && (1.0e-120..=1.0e120).contains(&distance) {
+            way * way <= (2.0 * unsure) * distance
+        } else {
+            (way / distance) * way <= 2.0 * unsure
+        };
         let (limit, contraction) = if flat {
             (nearest + unsure, contracted.min(way))
         } else {
@@ -701,6 +968,19 @@ pub fn surface_foot<J: SurfaceJet, E>(
         };
         let slope = if flat {
             0.0
+        } else if J::FAST_NORM {
+            let wm = largest_component_finite(way_vec.x, way_vec.y, way_vec.z);
+            let rm = largest_component_finite(here.residual.x, here.residual.y, here.residual.z);
+            if wm <= 1.0e120
+                && rm <= 1.0e120
+                && (wm == 0.0 || wm >= 1.0e-120)
+                && (rm == 0.0 || rm >= 1.0e-120)
+            {
+                (way_vec.x * here.residual.x + way_vec.y * here.residual.y)
+                    + way_vec.z * here.residual.z
+            } else {
+                way_vec.dot(here.residual)
+            }
         } else {
             way_vec.dot(here.residual)
         };
