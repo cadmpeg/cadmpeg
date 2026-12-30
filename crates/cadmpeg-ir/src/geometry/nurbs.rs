@@ -161,10 +161,7 @@ impl KnotVector {
     }
 
     pub(super) fn reverse_negated(&mut self) {
-        self.0.reverse();
-        for knot in &mut self.0 {
-            *knot = -*knot;
-        }
+        crate::scalar::reverse_negated_knots(&mut self.0);
     }
 
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
@@ -872,13 +869,18 @@ impl<P> NurbsPoles<P> {
 
     /// Rational weights in pole order, absent on a polynomial curve.
     #[must_use]
-    pub fn weights(&self) -> Option<Vec<f64>> {
+    pub(super) fn checked_weights(&self) -> Option<Vec<NonZeroReal>> {
         match self {
             Self::Polynomial { .. } => None,
-            Self::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight.get()).collect())
-            }
+            Self::Rational { points } => Some(points.iter().map(|pole| pole.weight).collect()),
         }
+    }
+
+    /// Rational weights in pole order, absent on a polynomial curve.
+    #[must_use]
+    pub fn weights(&self) -> Option<Vec<f64>> {
+        self.checked_weights()
+            .map(|weights| weights.into_iter().map(NonZeroReal::get).collect())
     }
 
     /// Reverse the pole order.
@@ -2434,12 +2436,7 @@ where
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.inner.poles {
-            NurbsPoles::Polynomial { .. } => None,
-            NurbsPoles::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight).collect())
-            }
-        }
+        self.inner.poles.checked_weights()
     }
 
     /// Whether the curve is periodic.

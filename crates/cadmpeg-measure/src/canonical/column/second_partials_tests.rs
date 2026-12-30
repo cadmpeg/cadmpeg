@@ -402,3 +402,58 @@ fn canceled_weight_is_refused_by_fast_surface_paths() {
         assert_eq!(got.point.y.to_bits(), exact.point.get().y.to_bits());
     }
 }
+
+#[test]
+fn affine_span_refuses_canceled_weight_below_weight_floor() {
+    use super::Column;
+    use crate::canonical::surface::{Chart, NurbsChart};
+
+    let knots = |degree: u32| {
+        [0.0, 1.0]
+            .into_iter()
+            .flat_map(|end| std::iter::repeat_n(end, usize::try_from(degree).unwrap() + 1))
+            .collect::<Vec<_>>()
+    };
+    let left = 2.0_f64.powi(-20);
+    let row = |z: f64| {
+        (0..=2_u32)
+            .map(|i| {
+                let weight = if i % 2 == 0 { 1.0 } else { left - 1.0 };
+                ([f64::from(i), f64::from(i * i), z], weight)
+            })
+            .collect::<Vec<_>>()
+    };
+    let across = [row(0.0), row(1.0)];
+    let columns = (0..=2_usize)
+        .map(|i| vec![across[0][i], across[1][i]])
+        .collect::<Vec<_>>();
+    let mut builder = Builder::new();
+    let id = builder.nurbs((2, knots(2)), (1, knots(1)), &columns);
+    let ir = builder.finish(BodyKind::Sheet);
+    let ctx = service_context();
+    let owners = crate::owners::Owners::new(&ir);
+    let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == id)
+        .unwrap()
+        .geometry
+    else {
+        panic!("nurbs");
+    };
+    let chart = Chart::Nurbs(NurbsChart::new(surface, Placement::identity()).expect("chart"));
+    let column = Column::new(&eval, &chart, 0.5).expect("column");
+    let affine = column.affine(&eval).expect("affine eval").expect("affine");
+    assert!(
+        affine.area(0.0, 1.0).is_none(),
+        "AffineSpan::of accepted a canceled weight below isoline.weight_floor"
+    );
+}

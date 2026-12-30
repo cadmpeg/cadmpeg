@@ -1064,18 +1064,14 @@ impl SourceUnitCarriers {
         pcurve: Pcurve,
         surface_id: &SurfaceId,
     ) -> Result<bool, CodecError> {
-        self.admit_pcurve_indexed(
-            ctx,
-            ir,
-            pcurve,
+        let surface_pos = cached_index_position(
+            &self.fallback_surface_indices,
+            &ir.geometry.surfaces,
+            |surface| surface.id.clone(),
             surface_id,
-            &crate::uniqueness::ExactIdPositions::new(
-                ir.geometry
-                    .surfaces
-                    .iter()
-                    .map(|surface| surface.id.as_str()),
-            ),
         )
+        .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
+        self.admit_pcurve_at(ctx, ir, pcurve, surface_pos)
     }
 
     /// [`Self::admit_pcurve`] with the positions of the model surfaces.
@@ -1083,14 +1079,28 @@ impl SourceUnitCarriers {
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
-        mut pcurve: Pcurve,
+        pcurve: Pcurve,
         surface_id: &SurfaceId,
         surfaces: &crate::uniqueness::ExactIdPositions,
     ) -> Result<bool, CodecError> {
+        let surface_pos = surfaces
+            .first(surface_id.as_str())
+            .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
+        self.admit_pcurve_at(ctx, ir, pcurve, surface_pos)
+    }
+
+    fn admit_pcurve_at(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        mut pcurve: Pcurve,
+        surface_pos: usize,
+    ) -> Result<bool, CodecError> {
         let scales = {
-            let surface = surfaces
-                .first(surface_id.as_str())
-                .and_then(|position| ir.geometry.surfaces.get(position))
+            let surface = ir
+                .geometry
+                .surfaces
+                .get(surface_pos)
                 .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
             self.length_scale_mm
                 .map(|scale| {
@@ -2208,5 +2218,38 @@ mod tests {
         let (ir, result) = admit_inch_plane_pcurve([f64::MAX, 0.0], [0.0, 1.0]);
         assert!(!result);
         assert!(ir.geometry.pcurves.is_empty());
+    }
+
+    #[test]
+    fn admit_pcurve_caches_fallback_surface_index() {
+        crate::decode::with_service_context(|ctx| {
+            let mut ir = CadIr::empty();
+            let surface_id = mint::<SurfaceId>("creo:visibgeom:surface#1");
+            ir.geometry.surfaces.push(Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("plane"),
+                )),
+            ));
+            let source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+            assert!(source_carriers.fallback_surface_indices.borrow().is_none());
+            let _ = source_carriers
+                .admit_pcurve(
+                    ctx,
+                    &mut ir,
+                    surface_one_line_pcurve([1.0, 2.0], [1.0, 0.0]),
+                    &surface_id,
+                )
+                .expect("admit pcurve");
+            assert!(
+                source_carriers.fallback_surface_indices.borrow().is_some(),
+                "expected admit_pcurve to populate cached fallback_surface_indices"
+            );
+        });
     }
 }

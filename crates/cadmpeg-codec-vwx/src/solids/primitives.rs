@@ -528,7 +528,7 @@ pub(crate) fn emit_mesh_85(
         let slice = corners
             .get(first..end)
             .ok_or("type 85 face references out-of-range corner")?;
-        fan_triangulate(ctx, work, slice, np, mirrored, &mut triangles)?;
+        fan_triangulate(ctx, work, slice, &positions, mirrored, &mut triangles)?;
     }
     Ok(push_tessellation(
         scope,
@@ -617,7 +617,7 @@ pub(crate) fn emit_mesh_40_41(
                 .ok_or("offset overflow")?;
             ring.push(View::u32_le_at(raw41, off).ok_or("bad 41 index")?);
         }
-        fan_triangulate(ctx, work, &ring, npts, mirrored, &mut triangles)?;
+        fan_triangulate(ctx, work, &ring, &positions, mirrored, &mut triangles)?;
     }
 
     Ok(push_tessellation(
@@ -632,10 +632,11 @@ fn fan_triangulate(
     ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     raw_one_based: &[u32],
-    vertex_count: usize,
+    positions: &[Point3],
     mirrored: bool,
     out: &mut Vec<[u32; 3]>,
 ) -> Result<(), MeshError> {
+    let vertex_count = positions.len();
     if !work.charge_by(raw_one_based.len().max(1)) {
         return Err(MeshError::BudgetExceeded);
     }
@@ -658,12 +659,18 @@ fn fan_triangulate(
     }
     let tri_count = ring.len().checked_sub(2).ok_or("ring underflow")?;
     ctx.charge_entities(u64_from_index(tri_count), "admit vwx mesh triangles")?;
-    let Some(&v0) = ring.first() else {
-        return Ok(());
-    };
-    for pair in ring.get(1..).unwrap_or(&[]).windows(2) {
-        let v1 = pair[0];
-        let v2 = pair[1];
+    const POLYGON_EAR_LIMIT: usize = 8192;
+    let pts: Vec<Point3> = ring
+        .iter()
+        .filter_map(|&idx| positions.get(usize::try_from(idx).ok()?).copied())
+        .collect();
+    let mut local: Vec<[usize; 3]> = Vec::new();
+    if pts.len() != ring.len() || !cadmpeg_tessellate::polygon(&pts, POLYGON_EAR_LIMIT, &mut local)
+    {
+        return Err("face polygon could not be triangulated".into());
+    }
+    for [a, b, c] in local {
+        let (v0, v1, v2) = (ring[a], ring[b], ring[c]);
         if v0 != v1 && v1 != v2 && v2 != v0 {
             if mirrored {
                 out.push([v0, v2, v1]);
@@ -1350,4 +1357,60 @@ where
     T::Error: std::fmt::Debug,
 {
     T::try_from(format!("vwx:{scope}:{suffix}")).map_err(|e| format!("{e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fan_triangulate;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+    use cadmpeg_ir::math::Point3;
+
+    #[test]
+    fn concave_l_shape_face_is_ear_cut_with_correct_area() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(4.0, 1.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, 4.0, 0.0),
+            Point3::new(0.0, 4.0, 0.0),
+        ];
+        let ring = [1_u32, 2, 3, 4, 5, 6];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        fan_triangulate(&ctx, &work, &ring, &positions, false, &mut tris).expect("triangulate");
+        ctx.finish_session().expect("finish");
+        assert_eq!(tris.len(), 4);
+        let mut area = 0.0_f64;
+        for [a, b, c] in tris {
+            let pa = positions[usize::try_from(a).unwrap()];
+            let pb = positions[usize::try_from(b).unwrap()];
+            let pc = positions[usize::try_from(c).unwrap()];
+            let cross = pb.vector_from(pa).cross(pc.vector_from(pa));
+            assert!(cross.z > 0.0, "inverted concave triangle: {cross:?}");
+            area += 0.5 * cross.z;
+        }
+        assert!((area - 7.0).abs() < 1.0e-12, "area={area}");
+    }
+
+    #[test]
+    fn degenerate_face_polygon_reports_error() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ];
+        let ring = [1_u32, 2, 3];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        let err = fan_triangulate(&ctx, &work, &ring, &positions, false, &mut tris);
+        ctx.finish_session().expect("finish");
+        assert!(err.is_err());
+    }
 }

@@ -2,9 +2,7 @@
 //! Loops that are one point edge at the apex of a cone or the pole of a
 //! sphere.
 
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, DegenerateCurve, PlaneSurface, SphereSurface,
-};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, DegenerateCurve, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -131,15 +129,7 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
             DegenerateCurve::try_new(at).expect("finite point"),
         ))
     };
-    let base = SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    );
+    let base = cadmpeg_test_support::model::xy_circle(1.0);
     let apex_curve = match apex {
         Apex::Off | Apex::WithinTolerance => degenerate(Point3::new(top.x, top.y, top.z + 0.5)),
         Apex::Curveless => None,

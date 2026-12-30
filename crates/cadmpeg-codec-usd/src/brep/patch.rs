@@ -289,11 +289,21 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     }
     let nesting = nesting(&polygons, [None; 2])
         .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
-    let depth = |index: usize| nesting.around(index).len();
+    let groups: Vec<(usize, Vec<usize>)> = nesting.alternating().collect();
+    let mut is_outer: Vec<Option<bool>> = vec![None; loops.len()];
+    for (outer, holes) in &groups {
+        is_outer[*outer] = Some(true);
+        for &hole in holes {
+            is_outer[hole] = Some(false);
+        }
+    }
+    if is_outer.iter().any(Option::is_none) {
+        return Err("a trim hole has no holding outer loop".to_owned());
+    }
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());
     for (index, curves) in loops.into_iter().enumerate() {
-        let outer = depth(index) % 2 == 0;
+        let outer = is_outer[index].unwrap_or(false);
         assumed |= (areas[index] > 0.0) != outer;
         let positive = outer == same_sense;
         oriented.push(if (areas[index] > 0.0) == positive {
@@ -302,18 +312,15 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             reversed_loop(&curves).ok_or("a trim curve does not reverse")?
         });
     }
-    let faces: Vec<FaceLoops> = nesting
-        .alternating()
+    let faces: Vec<FaceLoops> = groups
+        .into_iter()
         .map(|(outer, holes)| {
             std::iter::once(outer)
-                .chain(holes.iter().copied())
+                .chain(holes)
                 .map(|loop_| oriented[loop_].clone())
                 .collect()
         })
         .collect();
-    if faces.iter().map(Vec::len).sum::<usize>() != oriented.len() {
-        return Err("a trim hole has no holding outer loop".to_owned());
-    }
     Ok((faces, assumed))
 }
 

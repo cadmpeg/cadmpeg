@@ -248,7 +248,9 @@ fn grid_parameter(low: f64, high: f64, index: u32, count: u32) -> f64 {
     } else if index == count {
         high
     } else {
-        (low + (high - low) * f64::from(index) / f64::from(count)).clamp(low, high)
+        cadmpeg_ir::scalar::interpolate(low, high, f64::from(index) / f64::from(count))
+            .map_or(low, cadmpeg_ir::scalar::FiniteReal::get)
+            .clamp(low, high)
     }
 }
 
@@ -2055,5 +2057,12 @@ mod tests {
             assert_vec_bit_eq(r_fast.axis, r_ref.axis);
             assert_eq!(r_fast.beta.to_bits(), r_ref.beta.to_bits());
         }
+    }
+
+    #[test]
+    fn grid_parameter_handles_span_exceeding_f64_max() {
+        let mid = grid_parameter(-1.0e308, 1.0e308, 1, 2);
+        assert!(mid.is_finite(), "mid={mid}");
+        assert!(mid.abs() < 1.0e292, "expected midpoint near 0, got {mid}");
     }
 }

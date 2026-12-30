@@ -487,3 +487,30 @@ fn definitions_that_place_each_other_are_not_written_as_groups_in_a_cycle() {
     place(&mut ir, "box", "pin", "box", translation(0.0, 40.0, 0.0));
     assert_eq!(top_objects(&write(&ir).0), ["Product0", "Product1"]);
 }
+
+/// Per-instance body overrides cannot be written as plain FreeCAD links, so
+/// the export report names them in a loss.
+#[test]
+fn instance_body_overrides_are_named_in_export_losses() {
+    use cadmpeg_ir::products::InstanceBodies;
+
+    let mut ir = box_and_pin();
+    let body = ir.model.product_definitions[1].bodies[0].clone();
+    place(&mut ir, "box", "top", "box", translation(0.0, 0.0, 0.0));
+    let occ_id = ir.model.occurrences[0].id.clone();
+    let path = OccurrencePath::new(vec![PathStep::Instance(StepRef::Occurrence(occ_id))]);
+    ir.model.product_definitions[0]
+        .instance_bodies
+        .push(InstanceBodies {
+            occurrence: path,
+            bodies: vec![body],
+        });
+    let (_, report) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| loss
+            .message
+            .contains("per-instance body overrides (instance_bodies)")),
+        "expected instance_bodies loss, got: {:?}",
+        report.losses
+    );
+}

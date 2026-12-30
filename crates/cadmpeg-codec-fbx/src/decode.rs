@@ -1069,7 +1069,7 @@ fn emit_geometry_tessellation(
         vertices.push(finite);
     }
 
-    let Some(vert_count_u32) = id_from_index(vertices.len()) else {
+    let Some(_vert_count_u32) = id_from_index(vertices.len()) else {
         losses.push(FbxLossCode::GeometryInvalid.note(format!(
             "FBX Geometry `{}` (id {}) vertex count exceeds u32 index width",
             geom.name, geom.fbx_id
@@ -1078,7 +1078,7 @@ fn emit_geometry_tessellation(
     };
 
     let (triangles, invalid_polys, tri_capped) =
-        triangulate_polygon_vertex_indices(&geom.polygon_vertex_indices, vert_count_u32);
+        triangulate_polygon_vertex_indices(&geom.polygon_vertex_indices, &vertices);
 
     if invalid_polys > 0 {
         losses.push(FbxLossCode::GeometryInvalid.note(format!(
@@ -1153,12 +1153,16 @@ fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Option
 }
 
 /// Decodes FBX `PolygonVertexIndex` (where negative entries are bitwise-NOT
-/// end-of-polygon markers: `!raw` = `-(raw + 1)`) and fan-triangulates each
-/// valid polygon into triangles.
+/// end-of-polygon markers: `!raw` = `-(raw + 1)`) and triangulates each
+/// valid polygon into triangles with `cadmpeg_tessellate::polygon`.
 fn triangulate_polygon_vertex_indices(
     raw_indices: &[i32],
-    vertex_count: u32,
+    vertices: &[FinitePoint3],
 ) -> (Vec<[u32; 3]>, usize, bool) {
+    const POLYGON_EAR_LIMIT: usize = 8192;
+    let Ok(vertex_count) = u32::try_from(vertices.len()) else {
+        return (Vec::new(), 1, false);
+    };
     let mut triangles: Vec<[u32; 3]> = Vec::new();
     let mut ring: Vec<u32> = Vec::new();
     let mut ring_invalid = false;
@@ -1178,13 +1182,23 @@ fn triangulate_polygon_vertex_indices(
             if ring_invalid || ring.len() < 3 {
                 bump_inventory(&mut invalid_polys, 1, &mut capped);
             } else {
-                let v0 = ring[0];
-                for pair in ring[1..].windows(2) {
-                    if triangles.len() >= MAX_TRIANGLES_PER_MESH {
-                        capped = true;
-                        break;
+                let pts: Vec<Point3> = ring
+                    .iter()
+                    .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).map(|p| p.get()))
+                    .collect();
+                let mut local: Vec<[usize; 3]> = Vec::new();
+                if pts.len() != ring.len()
+                    || !cadmpeg_tessellate::polygon(&pts, POLYGON_EAR_LIMIT, &mut local)
+                {
+                    bump_inventory(&mut invalid_polys, 1, &mut capped);
+                } else {
+                    for [a, b, c] in local {
+                        if triangles.len() >= MAX_TRIANGLES_PER_MESH {
+                            capped = true;
+                            break;
+                        }
+                        triangles.push([ring[a], ring[b], ring[c]]);
                     }
-                    triangles.push([v0, pair[0], pair[1]]);
                 }
             }
             ring.clear();
@@ -1389,5 +1403,54 @@ mod tests {
         let mut next_id = i64::MIN;
         assert!(parse_object_header(&node, &mut next_id).is_none());
         assert_eq!(next_id, i64::MIN);
+    }
+
+    #[test]
+    fn triangulate_concave_l_shape_polygon_preserves_winding_and_area() {
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::FinitePoint3;
+
+        let coords = [
+            [0.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [4.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 4.0, 0.0],
+            [0.0, 4.0, 0.0],
+        ];
+        let verts: Vec<FinitePoint3> = coords
+            .into_iter()
+            .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
+            .collect();
+        let raw = [0_i32, 1, 2, 3, 4, !5];
+        let (tris, invalid, capped) = super::triangulate_polygon_vertex_indices(&raw, &verts);
+        assert_eq!(invalid, 0);
+        assert!(!capped);
+        assert_eq!(tris.len(), 4);
+        let mut area = 0.0_f64;
+        for [a, b, c] in tris {
+            let pa = verts[usize::try_from(a).unwrap()].get();
+            let pb = verts[usize::try_from(b).unwrap()].get();
+            let pc = verts[usize::try_from(c).unwrap()].get();
+            let cross = pb.vector_from(pa).cross(pc.vector_from(pa));
+            assert!(cross.z > 0.0, "inverted concave triangle: {cross:?}");
+            area += 0.5 * cross.z;
+        }
+        assert!((area - 7.0).abs() < 1.0e-12, "area={area}");
+    }
+
+    #[test]
+    fn triangulate_degenerate_polygon_is_counted_invalid() {
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::FinitePoint3;
+
+        let verts: Vec<FinitePoint3> = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]
+            .into_iter()
+            .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
+            .collect();
+        let (tris, invalid, _capped) =
+            super::triangulate_polygon_vertex_indices(&[0, 1, !2], &verts);
+        assert!(tris.is_empty());
+        assert_eq!(invalid, 1);
     }
 }

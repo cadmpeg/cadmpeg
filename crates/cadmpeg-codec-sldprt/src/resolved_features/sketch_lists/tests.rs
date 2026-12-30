@@ -840,3 +840,17 @@ fn a_line_after_the_object_of_a_projected_line_ends_on_the_points_of_its_own_ske
     // The count of the lines leaves no place for another.
     ends(later, held);
 }
+
+#[test]
+fn passing_handles_knot_span_exceeding_f64_max() {
+    let spline = super::SplineRecord {
+        degree: 1,
+        knots: vec![-1.0e308, -1.0e308, 1.0e308, 1.0e308],
+        poles: vec![[0.0, 0.0], [1.0, 0.0]],
+        fit: Vec::new(),
+    };
+    let at = super::passing(&spline, [0.5, 0.0], -1.0e308)
+        .expect("passing parameter on span wider than f64::MAX");
+    assert!(at.is_finite(), "at={at}");
+    assert!(at.abs() < 1.0e292, "expected parameter near 0, got {at}");
+}
