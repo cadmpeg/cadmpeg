@@ -863,9 +863,11 @@ impl ExactProfiles {
         .copied()
     }
 
+    /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
+    /// for each step that changes the sheet.
     pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
-        let faces = self.walks.get(lane)?.flat_faces.iter();
-        sole::unanimous(faces.filter(|(flat, _)| flat == name).map(|(_, list)| list))
+        let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
+        faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
 
     pub(crate) fn thread(
