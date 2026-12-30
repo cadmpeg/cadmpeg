@@ -36,7 +36,6 @@ use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::delete_references::DeleteReferences;
-use crate::om::reference_index::PayloadIndexToken;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeSet;
 

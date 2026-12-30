@@ -295,7 +295,7 @@ impl<'a> BranchPathSearch<'a> {
                                 .is_some_and(|r| self.path_counts.get(&(next, r)) == Some(&1))
                         }
                 })?;
-            let offset = crate::om::checked_relocate(payload_offset, at)?;
+            let offset = crate::om::checked_relocate(u64_from_index(payload_offset), at)?;
             let suffix = SurfaceSuffix::new(self.payload.get(frame.end..next)?.to_vec()).ok()?;
             path.push(
                 SurfaceBranch::new(

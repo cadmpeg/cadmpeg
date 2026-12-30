@@ -7337,10 +7337,9 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
     references: &[FeatureSketchReference],
     points: &[OffsetStoreNamedPoint],
 ) -> Vec<FeatureSketchPrecedingNamedPointUse> {
-    let mut references_by_operation =
-        surface_allocation::group_by_operation(references, |reference| {
-            reference.operation_label.as_str()
-        });
+    let references_by_operation = surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut uses = Vec::new();
     for (operation_label, operation_references) in references_by_operation {
         let Some(operation_references) = dense_resolved_group(
