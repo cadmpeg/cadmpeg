@@ -34,6 +34,8 @@ pub(super) struct Flags<'a> {
     projection: Option<&'a [u8]>,
     projection_length: Option<f64>,
     profile: Option<&'a [u8]>,
+    share_datums: Option<bool>,
+    unit_area_display: Option<&'a [u8]>,
     invalid: bool,
 }
 
@@ -45,6 +47,8 @@ pub(super) fn flag(name: &[u8]) -> bool {
                 | b"PTC_GTOL_PROJTOLZONE_TYPE"
                 | b"PTC_GTOL_PROJTOLZONE_TOL"
                 | b"PTC_PROFBOUNDARY_TYPE"
+                | b"PTC_GTOL_COMP_SHARE_DTM_REFS"
+                | b"PTC_GTOL_UNITAREA_DISP_TYPE"
         )
 }
 
@@ -60,6 +64,13 @@ impl<'a> Flags<'a> {
             };
             return *held.get_or_insert(value) != value;
         }
+        if name == b"PTC_GTOL_COMP_SHARE_DTM_REFS" {
+            let Value::Logical(Some(value)) = value else {
+                self.invalid = true;
+                return false;
+            };
+            return *self.share_datums.get_or_insert(value) != value;
+        }
         if name == b"PTC_GTOL_PROJTOLZONE_TOL" {
             let Value::Real(Some(value)) = value else {
                 self.invalid = true;
@@ -71,6 +82,7 @@ impl<'a> Flags<'a> {
             b"PTC_GTOL_MATERIAL_CONDITION" => &mut self.material,
             b"PTC_GTOL_PROJTOLZONE_TYPE" => &mut self.projection,
             b"PTC_PROFBOUNDARY_TYPE" => &mut self.profile,
+            b"PTC_GTOL_UNITAREA_DISP_TYPE" => &mut self.unit_area_display,
             _ => return false,
         };
         let Value::Text(value) = value else {
@@ -362,6 +374,12 @@ impl Frame {
             .filter(|v| !matches!(*v, b"Bilateral" | b"Biliteral" | b"Unequal"))
         {
             self.keep(cadmpeg_ir::codec_name!("creo:profile_boundary"), value);
+        }
+        if flags.share_datums == Some(true) {
+            self.unread = true;
+        }
+        if let Some(value) = flags.unit_area_display.filter(|v| *v != b"DXD") {
+            self.keep(cadmpeg_ir::codec_name!("creo:unit_area_display"), value);
         }
         self.unread |= flags.invalid;
         if self.unread {

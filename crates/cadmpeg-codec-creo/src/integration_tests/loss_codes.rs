@@ -336,3 +336,41 @@ fn the_tangent_plane_display_assumption_requires_both_conflicting_fields() {
         );
     }
 }
+
+#[test]
+fn frame_side_text_and_known_gtol_defaults_transfer_without_modifier_loss() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let mut share_false = b"\xe3PTC_GTOL_COMP_SHARE_DTM_REFS\0\xe2\x35".to_vec();
+    share_false.extend_from_slice(b"\x00\x2a\x03\xe1\xe1\x00");
+    let result = tolerance_part(&[
+        tolerance_type_row("POSITION"),
+        PRIMARY_TOLERANCE_ROW.to_vec(),
+        text_row("PTC_GTOL_1_TOL_STRING", b"1.5"),
+        share_false,
+        text_row("PTC_GTOL_UNITAREA_DISP_TYPE", b"DXD"),
+        text_row("PTC_GTOL_TEXT_ON_LEFT", b"3X"),
+        text_row("PTC_GTOL_TEXT_ON_RIGHT", b"SIM REQT 2"),
+    ]);
+    assert_eq!(charged(&result, CreoLossCode::PmiModifiersUnresolved), 0);
+    let left = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42:text-left");
+    let right = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42:text-right");
+    let Some(PmiDefinition::Presentation(left)) = left.map(|item| &item.definition) else {
+        panic!("left frame text presentation")
+    };
+    let Some(PmiDefinition::Presentation(right)) = right.map(|item| &item.definition) else {
+        panic!("right frame text presentation")
+    };
+    assert_eq!(left.text.as_deref(), Some("3X"));
+    assert_eq!(right.text.as_deref(), Some("SIM REQT 2"));
+}
