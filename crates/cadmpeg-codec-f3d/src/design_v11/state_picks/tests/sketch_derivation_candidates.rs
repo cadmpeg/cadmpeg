@@ -268,6 +268,7 @@ fn bind_in_context(
                 bound_move_faces: &BTreeSet::new(),
             },
             head_consumed: &BTreeMap::new(),
+            head_working: &BTreeSet::new(),
             placed_sources: &placed_sources,
         },
         &cadmpeg_core::decode::ResourceLimits::default(),
