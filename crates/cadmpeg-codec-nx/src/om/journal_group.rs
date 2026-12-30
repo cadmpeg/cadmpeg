@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Contiguous, nonempty state-journal groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::state_journal::JournalRow;
 use cadmpeg_core::nonempty::NonEmpty;
@@ -23,6 +24,8 @@ impl Header {
 pub(crate) struct JournalGroup<O = u64> {
     selector: [u8; 2],
     header: Header,
+    offset: O,
+    end_offset: O,
     rows: NonEmpty<JournalRow<O>>,
 }
 
@@ -35,9 +38,9 @@ impl<O> JournalGroup<O> {
     }
 }
 
-impl<O: Copy + From<u8> + std::ops::Sub<Output = O>> JournalGroup<O> {
+impl<O: Copy> JournalGroup<O> {
     pub(crate) fn offset(&self) -> O {
-        self.rows.first().offset() - O::from(self.header.byte_len())
+        self.offset
     }
 }
 
@@ -53,6 +56,7 @@ impl JournalGroup<usize> {
         } else {
             Header::Plain
         };
+        let offset = base.checked_add(at)?;
         let mut cursor = at.checked_add(usize::from(header.byte_len()))?;
         let mut rows = Vec::new();
         while cursor < end {
@@ -63,26 +67,34 @@ impl JournalGroup<usize> {
             cursor = next;
             rows.push(row);
         }
+        let end_offset = base.checked_add(cursor)?;
         NonEmpty::from_admitted_vec(rows).map(|rows| Self {
             selector,
             header,
+            offset,
+            end_offset,
             rows,
         })
     }
 
     pub(super) fn end_offset(&self) -> usize {
-        let last = self.rows.last();
-        last.offset() + last.byte_len()
+        self.end_offset
     }
 
     pub(crate) fn into_absolute(self, base: u64) -> Option<JournalGroup> {
-        self.rows
-            .try_map(|row| row.into_absolute(base))
-            .map(|rows| JournalGroup {
-                selector: self.selector,
-                header: self.header,
-                rows,
-            })
+        let rows = self.rows.try_map(|row| row.into_absolute(base))?;
+        let offset = rows
+            .first()
+            .offset()
+            .checked_sub(u64::from(self.header.byte_len()))?;
+        let end_offset = rows.last().end_offset();
+        Some(JournalGroup {
+            selector: self.selector,
+            header: self.header,
+            offset,
+            end_offset,
+            rows,
+        })
     }
 }
 
@@ -109,14 +121,17 @@ impl JournalGroup {
             }
             expected = row.end_offset();
         }
+        let end_offset = rows.last().end_offset();
         Ok(Self {
             selector,
             header,
+            offset: source_offset,
+            end_offset,
             rows,
         })
     }
 
     pub(crate) fn end_offset(&self) -> u64 {
-        self.rows.last().end_offset()
+        self.end_offset
     }
 }

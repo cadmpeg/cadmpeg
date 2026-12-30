@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit IGES B-rep topology projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::composite::CompositeIndex;
 use super::curve_uses::AgreedRange;
 use super::geometry::ProjectionOutcome;
@@ -132,8 +134,10 @@ fn vertex_use_anchor(
 ) -> Option<&CoedgeId> {
     (1..=use_count).find_map(|distance| {
         let neighbour = match loop_sense {
-            Sense::Forward => (use_index + use_count - distance) % use_count,
-            Sense::Reversed => (use_index + distance) % use_count,
+            Sense::Forward => use_index
+                .checked_add(use_count.checked_sub(distance)?)?
+                .checked_rem(use_count)?,
+            Sense::Reversed => use_index.checked_add(distance)?.checked_rem(use_count)?,
         };
         coedge_by_use.get(&neighbour)
     })
@@ -206,10 +210,13 @@ fn topology_vertex(
         return Ok(None);
     };
 
-    let point_id = crate::ids::point(&stem.child(list).slot(index + 1));
+    let slot = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("IGES vertex slot overflows"))?;
+    let point_id = crate::ids::point(&stem.child(list).slot(slot));
     let point = Point::new(point_id.clone(), position, None);
     recorded_points.push((point_id.clone(), stem.clone()));
-    let vertex_id = crate::ids::vertex(&stem.child(list).slot(index + 1));
+    let vertex_id = crate::ids::vertex(&stem.child(list).slot(slot));
     ctx.charge_entities(1, "iges_geometry_brep")?;
     candidate.geometry_mut().points.push(point);
     ctx.charge_entities(1, "iges_geometry_brep")?;
@@ -996,7 +1003,11 @@ fn stage_brep_body_with_precomputed<'a, 'entry>(
                                 break;
                             }
                         };
-                        let id = crate::ids::edge(&stem.child(edge_key.0).slot(edge_key.1 + 1));
+                        let slot = edge_key
+                            .1
+                            .checked_add(1)
+                            .ok_or_else(|| CodecError::malformed("IGES edge slot overflows"))?;
+                        let id = crate::ids::edge(&stem.child(edge_key.0).slot(slot));
                         if added_curves.insert(curve_id.as_str().to_owned()) {
                             face_added_curves.push(curve_id.as_str().to_owned());
                         }
@@ -1246,7 +1257,9 @@ fn stage_brep_body_with_precomputed<'a, 'entry>(
                 }
             };
 
-            shell_faces_kept += 1;
+            shell_faces_kept = shell_faces_kept
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("IGES shell face count overflows"))?;
             ctx.charge_entities(1, "iges_geometry_brep")?;
             candidate.geometry_mut().faces.push(Face::new(
                 face_id.clone(),
@@ -1508,11 +1521,17 @@ pub(super) fn project(
         };
         let mut points = Vec::new();
         for index in 0..count {
-            let start = 2 + index * 3;
+            let Some(start) = index
+                .checked_mul(3)
+                .and_then(|offset| 2_usize.checked_add(offset))
+            else {
+                points.clear();
+                break;
+            };
             let values = [
                 record.number(start),
-                record.number(start + 1),
-                record.number(start + 2),
+                start.checked_add(1).and_then(|at| record.number(at)),
+                start.checked_add(2).and_then(|at| record.number(at)),
             ];
             let [Some(x), Some(y), Some(z)] = values else {
                 points.clear();
@@ -1569,12 +1588,18 @@ pub(super) fn project(
         let mut edges = Vec::new();
         let mut needs = None;
         for item in 0..count {
-            let start = 2 + item * 5;
+            let Some(start) = item
+                .checked_mul(5)
+                .and_then(|offset| 2_usize.checked_add(offset))
+            else {
+                edges.clear();
+                break;
+            };
             let Some(edge) = pointer(record, start)
-                .zip(pointer(record, start + 1))
-                .zip(list_index(record, start + 2))
-                .zip(pointer(record, start + 3))
-                .zip(list_index(record, start + 4))
+                .zip(start.checked_add(1).and_then(|at| pointer(record, at)))
+                .zip(start.checked_add(2).and_then(|at| list_index(record, at)))
+                .zip(start.checked_add(3).and_then(|at| pointer(record, at)))
+                .zip(start.checked_add(4).and_then(|at| list_index(record, at)))
                 .map(
                     |((((curve, start_list), start_index), end_list), end_index)| EdgeDefinition {
                         curve,
@@ -1657,7 +1682,7 @@ pub(super) fn project(
                 uses.clear();
                 break;
             };
-            let Some(list) = pointer(record, index + 1) else {
+            let Some(list) = index.checked_add(1).and_then(|at| pointer(record, at)) else {
                 uses.clear();
                 break;
             };
@@ -1666,7 +1691,8 @@ pub(super) fn project(
             {
                 supports.entry(list).or_default().insert(entry.sequence);
             }
-            let Some(item_index) = list_index(record, index + 2) else {
+            let Some(item_index) = index.checked_add(2).and_then(|at| list_index(record, at))
+            else {
                 uses.clear();
                 break;
             };
@@ -1683,7 +1709,7 @@ pub(super) fn project(
                     pcurves.clear();
                     break;
                 };
-                let isoparametric = match record.integer(at - 1) {
+                let isoparametric = match at.checked_sub(1).and_then(|pos| record.integer(pos)) {
                     Some(1) => true,
                     Some(0) => false,
                     _ => {
@@ -1723,7 +1749,7 @@ pub(super) fn project(
             }
             let use_ = match use_type {
                 0 => {
-                    let sense = match record.integer(index + 3) {
+                    let sense = match index.checked_add(3).and_then(|at| record.integer(at)) {
                         Some(1) => Sense::Forward,
                         Some(0) => Sense::Reversed,
                         _ => {
@@ -1858,7 +1884,10 @@ pub(super) fn project(
         let mut rest = Vec::new();
         let mut valid_pointers = true;
         for index in 1..count {
-            let Some(sequence) = pointer(record, 4 + index) else {
+            let Some(sequence) = 4_usize
+                .checked_add(index)
+                .and_then(|at| pointer(record, at))
+            else {
                 valid_pointers = false;
                 break;
             };
@@ -1937,11 +1966,19 @@ pub(super) fn project(
         let mut face_uses = Vec::new();
         let mut needs = None;
         for index in 0..count {
-            let Some(face) = pointer(record, 2 + index * 2) else {
+            let Some(face) = index
+                .checked_mul(2)
+                .and_then(|offset| 2_usize.checked_add(offset))
+                .and_then(|at| pointer(record, at))
+            else {
                 face_uses.clear();
                 break;
             };
-            let sense = match record.integer(3 + index * 2) {
+            let sense = match index
+                .checked_mul(2)
+                .and_then(|offset| 3_usize.checked_add(offset))
+                .and_then(|at| record.integer(at))
+            {
                 Some(1) => Sense::Forward,
                 Some(0) => Sense::Reversed,
                 _ => {
@@ -2035,11 +2072,19 @@ pub(super) fn project(
         let mut shell_uses = vec![(outer, outer_sense)];
         let mut valid = true;
         for index in 0..void_count {
-            let Some(shell) = pointer(record, 4 + index * 2) else {
+            let Some(shell) = index
+                .checked_mul(2)
+                .and_then(|offset| 4_usize.checked_add(offset))
+                .and_then(|at| pointer(record, at))
+            else {
                 valid = false;
                 break;
             };
-            let sense = match record.integer(5 + index * 2) {
+            let sense = match index
+                .checked_mul(2)
+                .and_then(|offset| 5_usize.checked_add(offset))
+                .and_then(|at| record.integer(at))
+            {
                 Some(1) => Sense::Forward,
                 Some(0) => Sense::Reversed,
                 _ => {
@@ -2290,7 +2335,9 @@ pub(super) fn project(
                     potential_edge_curves.extend(staged.added_curves.iter().cloned());
                 }
                 pre_staged.push(staged);
-                committed_bodies += 1;
+                committed_bodies = committed_bodies
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("IGES committed body count overflows"))?;
             }
         }
     }

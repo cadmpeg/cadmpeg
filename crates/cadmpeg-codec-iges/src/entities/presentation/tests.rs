@@ -15,6 +15,17 @@ use crate::test_support::test_solids_and_structure::{
 
 use super::standard_color;
 
+#[test]
+fn line_font_first_digit_limit_handles_all_remainders_and_usize_max() {
+    assert_eq!(super::line_font_first_digit_limit(0), None);
+    assert_eq!(super::line_font_first_digit_limit(1), Some(2));
+    assert_eq!(super::line_font_first_digit_limit(2), Some(4));
+    assert_eq!(super::line_font_first_digit_limit(3), Some(8));
+    assert_eq!(super::line_font_first_digit_limit(4), Some(16));
+    assert_eq!(super::line_font_first_digit_limit(5), Some(2));
+    assert_eq!(super::line_font_first_digit_limit(usize::MAX), Some(8));
+}
+
 const GLOBAL_V4: &[u8] =
     b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 const GLOBAL_V5_0: &[u8] =

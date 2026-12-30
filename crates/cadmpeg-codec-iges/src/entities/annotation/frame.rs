@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The frames in which annotation entities state their text and lines.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::Point3;
