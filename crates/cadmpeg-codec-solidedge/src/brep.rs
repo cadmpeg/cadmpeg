@@ -2320,14 +2320,17 @@ fn trim_edges(
 ) -> Result<(), CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let mut carriers = Vec::new();
+    let mut widened_tolerances = Vec::new();
     let mut reversed = BTreeSet::new();
     for edge in &ir.geometry.edges {
         let Some(curve) = edge.carrier.curve() else {
             carriers.push(edge.carrier.clone());
+            widened_tolerances.push(None);
             continue;
         };
         let Some(ends) = &edge.ends else {
             carriers.push(edge.carrier.clone());
+            widened_tolerances.push(None);
             continue;
         };
         let positions: Option<Vec<_>> = [&ends.start, &ends.end]
@@ -2342,6 +2345,7 @@ fn trim_edges(
                 )
             })
             .collect();
+        let mut pending_widening = None;
         let range = if let Some(positions) = positions {
             let stated = edge
                 .tolerance
@@ -2370,12 +2374,58 @@ fn trim_edges(
                 place(positions[0], start_admitted)
                     .and_then(|start| Some([start, place(positions[1], end_admitted)?]))
             } else {
-                vertex_parameters(
+                let primary = vertex_parameters(
                     ctx,
                     &index,
                     curve,
                     [(positions[0], start_admitted), (positions[1], end_admitted)],
-                )?
+                )?;
+                if primary.is_some() {
+                    primary
+                } else {
+                    let solved = index
+                        .curves(curve.as_str(), StandardIndex)
+                        .and_then(|c| c.geometry.solved());
+                    let allow = solved.is_some_and(|solved| {
+                        !matches!(solved.unplaced(), SolvedCurveGeometry::Line(_))
+                            && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                                solved,
+                                positions[0],
+                                start_admitted,
+                            )
+                            && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+                                solved,
+                                positions[1],
+                                end_admitted,
+                            )
+                    });
+                    if allow {
+                        let found = vertex_parameters(
+                            ctx,
+                            &index,
+                            curve,
+                            [(positions[0], f64::MAX), (positions[1], f64::MAX)],
+                        )?;
+                        if let Some(params) = found {
+                            let worst = cadmpeg_ir::eval::edge_range::worst_endpoint_offset(
+                                ctx,
+                                &index,
+                                curve,
+                                [positions[0], positions[1]],
+                                params,
+                            )?;
+                            if worst > start_admitted.min(end_admitted) {
+                                pending_widening = cadmpeg_ir::scalar::PositiveLength::new(
+                                    document_linear + worst,
+                                )
+                                .map(|bound| (worst, bound));
+                            }
+                        }
+                        found
+                    } else {
+                        None
+                    }
+                }
             }
         } else {
             None
@@ -2399,17 +2449,48 @@ fn trim_edges(
             );
             None
         };
-        carriers.push(
-            EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
+        let mut widened_tolerance = None;
+        let carrier = match EdgeCarrier::new(Some(curve.clone()), range) {
+            Err(_) => {
                 losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
                     "edge endpoints give no admissible parameter range on the carrier; the edge keeps the whole carrier",
                 ));
                 EdgeCarrier::Curve(curve.clone())
-            }),
-        );
+            }
+            Ok(carrier) => {
+                if range.is_some() {
+                    if let Some((worst, bound)) = pending_widening {
+                        widened_tolerance = Some(bound);
+                        losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(format!(
+                            "edge {}: a vertex lies {worst:.6e} off its carrier, beyond the stated tolerance; the edge carries {:.6e} as its tolerance and its parameter range was derived from unconstrained endpoint inversion",
+                            edge.id,
+                            bound.get()
+                        )));
+                    }
+                }
+                carrier
+            }
+        };
+        carriers.push(carrier);
+        widened_tolerances.push(widened_tolerance);
     }
-    for (edge, carrier) in ir.geometry.edges.iter_mut().zip(carriers) {
+    for ((edge, carrier), bound) in ir
+        .geometry
+        .edges
+        .iter_mut()
+        .zip(carriers)
+        .zip(widened_tolerances)
+    {
         edge.carrier = carrier;
+        if let Some(bound) = bound {
+            edge.tolerance = Some(edge.tolerance.map_or(bound, |stated| {
+                if stated.get() >= bound.get() {
+                    stated
+                } else {
+                    bound
+                }
+            }));
+        }
         if reversed.contains(&edge.id) {
             if let Some(ends) = &mut edge.ends {
                 std::mem::swap(&mut ends.start, &mut ends.end);
@@ -2768,6 +2849,49 @@ mod tests {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
         }
+    }
+
+    #[test]
+    fn an_off_carrier_circle_recovers_its_range_with_a_loss() {
+        let circle = SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        );
+        let (ir, losses) = trimmed(one_edge_document(
+            &[
+                (Point3::new(2.0, 0.0, 0.0), None),
+                (Point3::new(0.0, 2.0, 0.01), None),
+            ],
+            cadmpeg_ir::geometry::CurveGeometry::Solved(circle),
+            None,
+        ));
+        let range = ir.geometry.edges[0]
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
+            .expect("off-carrier circle recovers range");
+        assert!((range[1] - range[0] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-6);
+        let tolerance = ir.geometry.edges[0]
+            .tolerance
+            .expect("fallback widens edge tolerance")
+            .get();
+        assert!(
+            tolerance >= 0.01,
+            "widened edge tolerance {tolerance} must cover the 0.01 vertex offset"
+        );
+        let loss = losses
+            .iter()
+            .find(|loss| loss.code == SolidEdgeLossCode::EdgeToleranceWidened.note("").code)
+            .expect("EdgeToleranceWidened loss");
+        assert!(
+            loss.message.contains(&format!("{tolerance:.6e}")),
+            "loss message {:?} must name the widened tolerance {tolerance:.6e}",
+            loss.message
+        );
     }
 
     #[test]

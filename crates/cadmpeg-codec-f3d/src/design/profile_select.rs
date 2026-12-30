@@ -252,6 +252,7 @@ pub(crate) mod separate_operands;
 mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
+mod sweep_curves;
 mod text_picks;
 mod transition_check;
 mod turned_profile;
@@ -2411,6 +2412,30 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
                     format!("Feature {feature_id} takes its profile from its stored rings {reading}.{contradiction}")
+                ));
+            }
+        }
+
+        if stays_native(profile) {
+            let histories =
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let (current, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::construction_curves::profile(
+                    scope,
+                    profile_places.as_ref(),
+                    travel,
+                    curve_resolution,
+                    resolution.scoped(histories),
+                    curves(),
+                )
+            });
+            let current = current?.map(ProfileRef::Planar);
+            if let Some(selected) = current.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes its profile from the regions of its Sketch within its stored rings, which close with curves that are construction geometry now; its stored step changes material over these regions alone (DR-4294).{contradiction}")
                 ));
             }
         }
@@ -7208,7 +7233,7 @@ fn spatial_profile_containing_entity(
     sole_loop(loops_using(&sketch.profiles, entity))
 }
 
-fn native_revolve_profile(
+fn native_group_profile(
     group: &DesignConstructionOperandGroup,
     profile: Option<&DesignSketchProfileOperand>,
     resolution: &SketchProfileResolution<'_>,
@@ -7257,9 +7282,9 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
-/// The profile of a Revolve that its stored rings state by themselves, and the
+/// The profile that the stored rings of `group` state by themselves, and the
 /// losses of this reading.
-fn own_ring_revolve_profile(
+fn own_ring_group_profile(
     group: &DesignConstructionOperandGroup,
     operand: Option<&DesignSketchProfileOperand>,
     feature_id: &cadmpeg_ir::design::ids::FeatureId,
@@ -7296,7 +7321,7 @@ fn own_ring_revolve_profile(
     Ok(None)
 }
 
-fn unresolved_revolve_reason(
+fn unresolved_group_reason(
     scope: &DesignParameterScope,
     profile: &crate::design::profiles::ProfileRef,
     operand: Option<&DesignSketchProfileOperand>,
@@ -7365,6 +7390,8 @@ fn picked_text(
 pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) profiles: HashMap<(String, u32), crate::design::profiles::PlanarProfileRef>,
+    /// The profile of each Loft section and of each Sweep with curve
+    /// selections, by stream, scope record and group record.
     pub(crate) loft_sections: HashMap<(String, u32, u32), crate::design::profiles::ProfileRef>,
 }
 
@@ -7498,7 +7525,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 resolved_revolve_profiles.insert(
                     group.id.clone(),
                     (
-                        ProfileRef::Planar(native_revolve_profile(
+                        ProfileRef::Planar(native_group_profile(
                             group,
                             profile.as_ref(),
                             resolution,
@@ -7595,7 +7622,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     resolved_revolve_profiles.insert(
                         group.id.clone(),
                         (
-                            ProfileRef::Planar(native_revolve_profile(
+                            ProfileRef::Planar(native_group_profile(
                                 group,
                                 Some(&profile),
                                 resolution,
@@ -7608,9 +7635,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 ProfileRef::Planar(selected)
             } else if let Some(record) = profile.text_record_index {
                 ProfileRef::Planar(
-                    picked_text(record, sketch, resolution.paths.sketch_entities).unwrap_or_else(
-                        || native_revolve_profile(group, Some(&profile), resolution),
-                    ),
+                    picked_text(record, sketch, resolution.paths.sketch_entities)
+                        .unwrap_or_else(|| native_group_profile(group, Some(&profile), resolution)),
                 )
             } else {
                 ProfileRef::Planar(PlanarProfileRef::Sketch(sketch))
@@ -7957,7 +7983,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 Some(group),
             ) = (&*profile, group)
             {
-                if let Some((own, assumed)) = own_ring_revolve_profile(
+                if let Some((own, assumed)) = own_ring_group_profile(
                     group,
                     operand.as_ref(),
                     &crate::record_ids::neutral_feature_id(revolution.scope),
@@ -7979,7 +8005,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 losses.push(loss);
             }
             if let Some(reason) =
-                unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
+                unresolved_group_reason(revolution.scope, profile, operand.as_ref(), resolution)
             {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
@@ -8637,7 +8663,20 @@ pub(crate) fn bind_scope_sketch_profiles(
             ));
         }
     }
-    bind_planar_selection_operands(ctx, profile_work, &items, resolution)
+    let mut bound = bind_planar_selection_operands(ctx, profile_work, &items, resolution)?;
+    if matches!(features, ScopeProfile::Sweep) {
+        let scoped = ScopedExtrudeProfileResolution {
+            entities: resolution.paths.sketch_entities,
+            spatial_entities: resolution.paths.spatial_sketch_entities,
+            histories: &[],
+            linear_tolerance: resolution.linear_tolerance,
+            angular_tolerance: resolution.angular_tolerance,
+            profile_work,
+            ctx,
+        };
+        sweep_curves::bind(scopes, groups, resolution, scoped, &mut bound)?;
+    }
+    Ok(bound)
 }
 
 pub(crate) fn bind_sketch_selections_parallel(
