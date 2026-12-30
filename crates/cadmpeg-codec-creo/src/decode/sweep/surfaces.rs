@@ -158,14 +158,7 @@ pub(in super::super) fn revolved_section_surface(
                 std::array::from_fn(|index| direction[index] - axial_rate * axis[index]);
             let radial_speed = dot(radial_rate, radial_rate).sqrt();
             if radius > min_radius {
-                let coplanar_residual = dot(
-                    <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(radial)
-                            .cross(cadmpeg_ir::math::Vector3::from(radial_rate)),
-                    ),
-                    axis,
-                )
-                .abs();
+                let coplanar_residual = dot(crate::vecmath::cross(radial, radial_rate), axis).abs();
                 (coplanar_residual <= EPS_COPLANAR_RESIDUAL * radius).then_some(())?;
             }
             let reference = normalize(radial).or_else(|| normalize(radial_rate))?;
@@ -1257,9 +1250,7 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
     let radius = circle.radius().get();
     let vector = |v: &Vector3| [v.x, v.y, v.z];
     let length = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
-    let cross_len = |a: [f64; 3], b: [f64; 3]| {
-        length(<[f64; 3]>::from(Vector3::from(a).cross(Vector3::from(b))))
-    };
+    let cross_len = |a: [f64; 3], b: [f64; 3]| length(crate::vecmath::cross(a, b));
     let relative = |origin: Point3| {
         let origin: [f64; 3] = origin.into();
         let offset: [f64; 3] = std::array::from_fn(|i| center[i] - origin[i]);

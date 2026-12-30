@@ -34,10 +34,7 @@ pub(in super::super) fn extruded_geometry_surface(
             let start = section_point_in_model(transform, [start.u, start.v]);
             let end = section_point_in_model(transform, [end.u, end.v]);
             let line = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
-            let normal = normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(line)
-                    .cross(cadmpeg_ir::math::Vector3::from(transform.normal())),
-            ))?;
+            let normal = normalize(crate::vecmath::cross(line, transform.normal()))?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::from(start),

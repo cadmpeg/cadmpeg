@@ -848,9 +848,11 @@ pub(crate) fn expression_records_with_model_name(
                         "Creo expression local system offset overflow",
                     )
                 })?;
-                let extents = compact_int(payload, extents_start).and_then(|(rows, next)| {
-                    let (columns, next) = compact_int(payload, next)?;
-                    (next <= end).then_some((rows, columns, next))
+                let extents = extents_start.checked_sub(1).and_then(|header_start| {
+                    let header =
+                        scalar::dimensioned_scalar_header(payload.get(header_start..end)?)?;
+                    let body_start = header_start.checked_add(header.values_start)?;
+                    Some((header.dimensions, header.count, body_start))
                 });
                 let Some((dimensions, count, body_start)) = extents else {
                     return Ok(None);
@@ -6888,6 +6890,8 @@ fn declared_bare_curve_frame(
         if prefix.type_byte != 8 || segment.get(prefix.end) == Some(&0xfc) {
             continue;
         }
+        // One matrix end for each row count, whatever the number of closes.
+        let mut matrix_ends = BTreeMap::new();
         for close in prefix.end..segment.len() {
             if segment[close] != 0xe3 {
                 continue;
@@ -6899,7 +6903,10 @@ fn declared_bare_curve_frame(
             let Some(&count) = shapes.get(&(prefix.feature_id, prefix.type_byte, class)) else {
                 continue;
             };
-            let Some(suffix_start) = scalar_matrix_end(segment, prefix.end, count) else {
+            let matrix_end = matrix_ends
+                .entry(count)
+                .or_insert_with(|| scalar_matrix_end(segment, prefix.end, count));
+            let Some(suffix_start) = *matrix_end else {
                 continue;
             };
             let Some(candidates) = topology_suffix_candidates(&segment[row_start..=close]) else {
@@ -8055,16 +8062,14 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             .ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("Creo curve points header offset overflow")
             })?;
-        if payload.get(header) != Some(&psb::token::SCALAR_BODY) {
-            continue;
-        }
-        let count_offset = header.checked_add(1_usize).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("Creo curve points count offset overflow")
-        })?;
-        let Ok((count, next)) = reference_id(payload, count_offset) else {
+        let Some(extents) = payload
+            .get(header..)
+            .and_then(scalar::dimensioned_scalar_header)
+        else {
             continue;
         };
-        let Ok((width, array_start)) = reference_id(payload, next) else {
+        let (count, width) = (extents.dimensions, extents.count);
+        let Some(array_start) = header.checked_add(extents.values_start) else {
             continue;
         };
         if width != 4 {

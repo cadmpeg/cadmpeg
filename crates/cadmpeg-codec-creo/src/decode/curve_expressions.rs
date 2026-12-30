@@ -41,9 +41,9 @@ const EPS_HELIX_UV_ORTHO: f64 = 1.0e-9;
 fn curve_expression_frame(
     record: &crate::curve::CurveExpressionRecord,
 ) -> Option<([Vector3; 3], Point3)> {
-    let slots = record.local_system.as_ref()?.explicit_slots?.get();
-    let u = Vector3::new(slots[0], slots[1], slots[2]);
-    let v = Vector3::new(slots[6], slots[7], slots[8]);
+    let [u, middle, v, origin] =
+        crate::vecmath::local_system_lanes(record.local_system.as_ref()?.explicit_slots?.get());
+    let [u, v] = [u, v].map(Vector3::from);
     let u_norm = u.norm();
     let v_norm = v.norm();
     let scale = u_norm.max(v_norm).max(1.0);
@@ -53,7 +53,7 @@ fn curve_expression_frame(
         || v_norm <= EPS_HELIX_BASIS_LENGTH
         || (u_norm - v_norm).abs() > EPS_HELIX_UV_EQUAL * scale
         || (u.x * v.x + u.y * v.y + u.z * v.z).abs() > EPS_HELIX_UV_ORTHO * u_norm * v_norm
-        || slots[3..6]
+        || middle
             .iter()
             .any(|value| value.abs() > EPS_HELIX_BASIS_ORIGIN)
     {
@@ -66,7 +66,7 @@ fn curve_expression_frame(
         u.z * v.x - u.x * v.z,
         u.x * v.y - u.y * v.x,
     );
-    Some(([u, v, axis], Point3::new(slots[9], slots[10], slots[11])))
+    Some(([u, v, axis], Point3::from(origin)))
 }
 
 fn curve_expression_helix_definition(

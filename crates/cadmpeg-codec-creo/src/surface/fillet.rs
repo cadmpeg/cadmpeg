@@ -123,10 +123,9 @@ fn decode_scalar_run(
         return Some((previous?, repeat, end));
     }
     let value = match head {
-        0x00..=0x02 => {
-            let base = f64::from_bits(lane.constant(view.u8()?)?);
-            scalar::replace_constant_tail(base, &mut view, usize::from(head).checked_add(1_usize)?)?
-        }
+        0x00..=0x02 => scalar::replaced_constant(head, &mut view, |selector| {
+            lane.constant(selector).map(f64::from_bits)
+        })?,
         0x03..=0x18 => f64::from_bits(lane.constant(head)?),
         0xeb if matches!(lane, ScalarLane::Fillet) => return None,
         _ => scalar::frame_scalar(head, &mut view)?,

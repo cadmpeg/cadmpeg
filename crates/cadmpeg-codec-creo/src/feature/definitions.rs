@@ -5915,12 +5915,17 @@ fn saved_spline_entities(
             let value_start = points_label
                 .checked_add(POINTS_LABEL.len())
                 .ok_or_else(|| CodecError::malformed("Creo saved spline offset overflows usize"))?;
-            let extents_start = points_label
-                .checked_add(POINTS.len())
-                .ok_or_else(|| CodecError::malformed("Creo saved spline offset overflows usize"))?;
-            let extents = psb::compact_int(payload, extents_start)
-                .and_then(|(declared, next)| Some((declared, psb::compact_int(payload, next)?)));
-            if let Some((declared, (3, mut cursor))) = extents {
+            let extents = payload
+                .get(value_start..)
+                .and_then(scalar::dimensioned_scalar_header)
+                .filter(|header| header.count == 3)
+                .and_then(|header| {
+                    Some((
+                        header.dimensions,
+                        value_start.checked_add(header.values_start)?,
+                    ))
+                });
+            if let Some((declared, mut cursor)) = extents {
                 declared_point_count = Some(declared);
                 interpolation_body_range = Some((value_start, cursor));
                 point_count = payload.get(cursor..body_end).and_then(|remaining| {

@@ -65,10 +65,7 @@ fn curve_contains_points_impl(
             let direction = unit_length(line_curve.direction());
             points.into_iter().all(|point| {
                 let relative: [f64; 3] = std::array::from_fn(|index| point[index] - origin[index]);
-                let residual = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(relative)
-                        .cross(cadmpeg_ir::math::Vector3::from(direction)),
-                );
+                let residual = crate::vecmath::cross(relative, direction);
                 let scale = if position_relative {
                     point.into_iter().map(f64::abs).fold(1.0, f64::max)
                 } else {

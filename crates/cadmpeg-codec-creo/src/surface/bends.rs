@@ -172,17 +172,12 @@ pub(super) fn named_frame(
     let envelope = Envelope::bend(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (u, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
-    let m = slots.get();
+    let [.., origin] = local_system_lanes(slots.get());
     Some(
         super::cylinder_frame_readers::CylinderRotationFrame::from_frame((|| {
             let radius = radius?;
-            let frame = PositionalCylinderFrame::new(
-                [m[9], m[10], m[11]],
-                axis,
-                u,
-                radius,
-                Some(envelope.height()),
-            )?;
+            let frame =
+                PositionalCylinderFrame::new(origin, axis, u, radius, Some(envelope.height()))?;
             envelope.agrees(&frame).then_some(frame)
         })()),
     )

@@ -2,8 +2,7 @@
 //! Counterbore dimensions, axis placement, and source cylinder geometry.
 
 use crate::axis::Axis;
-use crate::vecmath::normalize;
-use crate::vecmath::unit_length;
+use crate::vecmath::{dot, normalize, unit_length};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -775,7 +774,7 @@ pub(in crate::decode) fn counterbore_directed_span(
         bore.1.y - counterbore.1.y,
         bore.1.z - counterbore.1.z,
     ];
-    let length = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+    let length = dot(delta, delta).sqrt();
     let scale = [
         counterbore.1.x,
         counterbore.1.y,
@@ -796,12 +795,7 @@ pub(in crate::decode) fn counterbore_directed_span(
     [counterbore.2, bore.2]
         .iter()
         .all(|axis| {
-            let alignment = direction
-                .iter()
-                .zip(axis)
-                .map(|(left, right)| left * right)
-                .sum::<f64>()
-                .abs();
+            let alignment = dot(direction, *axis).abs();
             (alignment - 1.0).abs() <= EPS_COUNTERBORE_GEOMETRY
         })
         .then_some(())?;
@@ -851,22 +845,13 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
                     let axis = unit_length(*circle_curve.frame().axis());
                     let plane = reconciled_model_plane(&local_planes, ir, source_carriers, other)?;
                     let normal = normalize(plane.normal)?;
-                    let alignment = axis
-                        .iter()
-                        .zip(normal)
-                        .map(|(left, right)| left * right)
-                        .sum::<f64>()
-                        .abs();
-                    let distance = [
+                    let alignment = dot(axis, normal).abs();
+                    let delta = [
                         center.x - plane.origin[0],
                         center.y - plane.origin[1],
                         center.z - plane.origin[2],
-                    ]
-                    .iter()
-                    .zip(normal)
-                    .map(|(delta, normal)| delta * normal)
-                    .sum::<f64>()
-                    .abs();
+                    ];
+                    let distance = dot(delta, normal).abs();
                     let scale = [
                         center.x,
                         center.y,
@@ -903,14 +888,7 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
                 && candidate.iter().zip(&first).all(|(left, right)| {
                     left.0 == right.0
                         && left.1 == right.1
-                        && left
-                            .2
-                            .iter()
-                            .zip(right.2)
-                            .map(|(left, right)| left * right)
-                            .sum::<f64>()
-                            .abs()
-                            >= 1.0 - EPS_COUNTERBORE_GEOMETRY
+                        && dot(left.2, right.2).abs() >= 1.0 - EPS_COUNTERBORE_GEOMETRY
                 });
             if !same {
                 return None;
@@ -939,24 +917,22 @@ fn counterbore_end_circles(
             let counterbore_shoulder =
                 exactly_one(counterbore.iter().filter(|circle| circle.0 == shoulder))?;
             let bore_shoulder = exactly_one(bore.iter().filter(|circle| circle.0 == shoulder))?;
-            let distance = [
-                entry.1.x - counterbore_shoulder.1.x,
-                entry.1.y - counterbore_shoulder.1.y,
-                entry.1.z - counterbore_shoulder.1.z,
-            ]
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt();
-            let apart = [
-                counterbore_shoulder.1.x - bore_shoulder.1.x,
-                counterbore_shoulder.1.y - bore_shoulder.1.y,
-                counterbore_shoulder.1.z - bore_shoulder.1.z,
-            ]
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt();
+            let distance = {
+                let d = [
+                    entry.1.x - counterbore_shoulder.1.x,
+                    entry.1.y - counterbore_shoulder.1.y,
+                    entry.1.z - counterbore_shoulder.1.z,
+                ];
+                dot(d, d).sqrt()
+            };
+            let apart = {
+                let d = [
+                    counterbore_shoulder.1.x - bore_shoulder.1.x,
+                    counterbore_shoulder.1.y - bore_shoulder.1.y,
+                    counterbore_shoulder.1.z - bore_shoulder.1.z,
+                ];
+                dot(d, d).sqrt()
+            };
             let scale = [
                 entry.1.x,
                 entry.1.y,

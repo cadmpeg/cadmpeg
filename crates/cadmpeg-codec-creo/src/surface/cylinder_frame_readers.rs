@@ -6,9 +6,9 @@
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{
-    type24_round_edge_separator_end, type24_round_edge_shell_end, PositionalCylinderFrame,
-    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_SUPPORT_ORTHOGONALITY,
-    EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
+    local_system_starts, type24_round_edge_separator_end, type24_round_edge_shell_end,
+    PositionalCylinderFrame, EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE,
+    EPS_SUPPORT_ORTHOGONALITY, EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO, LOCAL_SYSTEM_SPAN,
 };
 use crate::psb;
 use crate::scalar;
@@ -1761,7 +1761,7 @@ pub(super) fn decode_local_system_suffix_cylinder_frame(
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
     let (radius_start, radius) = unique_terminal_positive_scalar(body, 1)?;
-    crate::uniqueness::exactly_one((0..radius_start).filter_map(|start| {
+    crate::uniqueness::exactly_one(local_system_starts(radius_start).filter_map(|start| {
         let slots = scalar::decode_positional_cylinder_local_system_slots(
             body.get(start..radius_start)?,
             cache,
@@ -1774,8 +1774,6 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
-    // Twelve scalar slots, each at most 9 bytes (`0xed` + 8 payload bytes).
-    const LOCAL_SYSTEM_BYTE_SPAN: usize = 12 * 10;
     let close_starts: Vec<usize> = (1_usize..body.len())
         .filter(|&start| {
             start.checked_sub(1_usize).and_then(|prev| body.get(prev))
@@ -1804,7 +1802,7 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
             && close_starts[window_start] < radius_start
             && radius_start
                 .checked_sub(close_starts[window_start])
-                .is_some_and(|span| span > LOCAL_SYSTEM_BYTE_SPAN)
+                .is_some_and(|span| span > LOCAL_SYSTEM_SPAN)
         {
             let Some(next) = window_start.checked_add(1_usize) else {
                 break;

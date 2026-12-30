@@ -8,9 +8,7 @@ use super::super::{
     InlineSurfaceBody, InlineSurfaceCarrier, InlineType26MinorRadius, PositionalCylinderFrame,
     SurfaceParameterRecord, SurfacePrototypeRecord, EPS_INLINE_WITNESS,
 };
-use crate::psb::token::{
-    COMPOUND_CLOSE, ENTITY_REF, LOCAL_SYSTEM_PREFIX, NAMED_RECORD, SCALAR_BODY,
-};
+use crate::psb::token::{COMPOUND_CLOSE, ENTITY_REF, LOCAL_SYSTEM_PREFIX, NAMED_RECORD};
 use crate::{psb, scalar};
 
 const FRAME_END: u8 = 0xe1;
@@ -40,10 +38,7 @@ fn replacement_constant(selector: u8) -> Option<f64> {
 fn token(view: &mut View<'_>) -> Option<Token> {
     let head = view.u8()?;
     let value = match head {
-        0x00..=0x02 => {
-            let base = replacement_constant(view.u8()?)?;
-            scalar::replace_constant_tail(base, view, usize::from(head).checked_add(1)?)?
-        }
+        0x00..=0x02 => scalar::replaced_constant(head, view, replacement_constant)?,
         0xe4..=0xe7 => {
             let at = view.read_len().checked_sub(1)?;
             let (count, end) = psb::repeat_run(view.window(), at, |data, offset| {
@@ -54,10 +49,6 @@ fn token(view: &mut View<'_>) -> Option<Token> {
             })?;
             view.seek(view.start().checked_add(end)?)?;
             return Some(Token::Repeat(count));
-        }
-        0xeb => {
-            let [a, b, c, d] = view.array::<4>()?;
-            scalar::be_f64([a, b, c, d, 0, 0, 0, 0])
         }
         0xee => return None,
         0x19..=0x4a if scalar::grouped_ieee_variant(head)?.1 == 3 => {
@@ -263,11 +254,10 @@ fn named_slots<const N: usize>(row: &[u8], label: &[u8]) -> Option<[f64; N]> {
     cadmpeg_core::bytes::find_from(row, label, start)
         .is_none()
         .then_some(())?;
+    let header = scalar::dimensioned_scalar_header(row.get(start..)?)?;
+    (header.slot_count == N).then_some(())?;
     let mut view = View::over_retained(row);
-    view.seek(start)?;
-    let [open, dimensions, count] = view.array::<3>()?;
-    (open == SCALAR_BODY && usize::from(dimensions).checked_mul(usize::from(count))? == N)
-        .then_some(())?;
+    view.seek(start.checked_add(header.values_start)?)?;
     let slots = run::<N>(&mut view)?;
     (view.u8()? == NAMED_RECORD).then_some(slots)
 }

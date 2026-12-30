@@ -318,16 +318,16 @@ fn angle_scalar(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Opti
     } else if matches!(head, 0x11..=0x16) {
         return scalar::revolution_frames::parameter_literal(body, offset);
     }
-    if head == 0x18
-        && (offset.checked_add(1)? == body.len()
+    if let Some(next) = crate::reference::zero_prefix(body, offset, |next| {
+        next == body.len()
             || matches!(
-                body.get(offset.checked_add(1)?),
+                body.get(next),
                 Some(0x11..=0x16 | 0x18 | 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf6..=0xf8)
             )
-            || scalar::revolution_frames::parameter_literal(body, offset.checked_add(1)?).is_some()
-            || crate::reference::arc_z_coordinate(body, offset.checked_add(1)?, cache).is_some())
-    {
-        return Some((0.0, offset.checked_add(1)?));
+            || scalar::revolution_frames::parameter_literal(body, next).is_some()
+            || crate::reference::arc_z_coordinate(body, next, cache).is_some()
+    }) {
+        return Some((0.0, next));
     }
     coord_or_zero(body, offset, cache)
 }

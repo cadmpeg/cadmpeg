@@ -173,21 +173,20 @@ fn compact_rotation<const N: usize>(
     ];
     if ![u, v, normal]
         .into_iter()
-        .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
+        .all(|axis| crate::vecmath::dot(axis, axis) == 1.0)
         || crate::vecmath::dot(u, v) != 0.0
         || crate::vecmath::dot(u, normal) != 0.0
         || crate::vecmath::dot(v, normal) != 0.0
     {
         return None;
     }
-    let cross = cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v));
     Some(CompactRotation {
         slots,
         filled,
         u,
         v,
         normal,
-        right_handed: <[f64; 3]>::from(cross) == normal,
+        right_handed: crate::vecmath::cross(u, v) == normal,
     })
 }
 
@@ -251,19 +250,17 @@ fn decode_compact_plane_rotation_impl(
         ));
     }
     let origin = (|| {
-        while slot < values.len() {
-            let (value, repeat, end) = decode_stateful_scalar_run(
-                body,
-                view.read_len(),
-                Some(values[slot.checked_sub(1)?]),
-                cache,
-                StatefulScalarKind::Plane,
-            )?;
-            let next = slot.checked_add(repeat)?;
-            values.get_mut(slot..next)?.fill(value);
-            view.seek(end)?;
-            slot = next;
-        }
+        let mut cursor = view.read_len();
+        fill_scalar_runs(
+            &mut values,
+            &mut slot,
+            &mut cursor,
+            12,
+            |offset, previous| {
+                decode_stateful_scalar_run(body, offset, previous, cache, StatefulScalarKind::Plane)
+            },
+        )?;
+        view.seek(cursor)?;
         (!require_full || view.is_empty()).then_some(())?;
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             [values[9], values[10], values[11]].into(),
@@ -392,31 +389,12 @@ pub(crate) fn decode_in_lane(
             Some((cache.value(index)?, end))
         }
         0x9e | 0xa3 => {
-            let start = offset.checked_add(1)?;
-            let end = offset.checked_add(7)?;
-            let tail = data.get(start..end)?;
-            let byte_1 = cache.paired_byte_1(tail)?;
-            let mut raw = [0; 8];
-            raw[0] = if data[offset] == 0x9e { 0x40 } else { 0xc0 };
-            raw[1] = byte_1;
-            raw[2..].copy_from_slice(tail);
-            // endian-exception: reconstructed-scalar
-            Some((f64::from_be_bytes(raw), end))
+            let tail = data.get(offset.checked_add(1)?..offset.checked_add(7)?)?;
+            let first = if data[offset] == 0x9e { 0x40 } else { 0xc0 };
+            ieee7_with_prefix(data, offset, first, cache.paired_byte_1(tail)?)
         }
-        0x76 | 0xb3 => {
-            let start = offset.checked_add(1)?;
-            let end = offset.checked_add(7)?;
-            let tail = data.get(start..end)?;
-            let mut raw = [0; 8];
-            raw[..2].copy_from_slice(if data[offset] == 0x76 {
-                &[0x3f, 0xeb]
-            } else {
-                &[0xbf, 0xe0]
-            });
-            raw[2..].copy_from_slice(tail);
-            // endian-exception: reconstructed-scalar
-            Some((f64::from_be_bytes(raw), end))
-        }
+        0x76 => ieee7_dict(data, offset, 0x3feb),
+        0xb3 => ieee7_dict(data, offset, 0xbfe0),
         0xe8 if offset.checked_add(1).and_then(|next| data.get(next)) == Some(&0) => {
             Some((1.0, offset.checked_add(2)?))
         }
@@ -467,13 +445,7 @@ pub(crate) fn decode_in_surface_row_lane(
         return Some((0.0, next));
     }
     if data.get(offset) == Some(&0xa0) {
-        let end = offset.checked_add(7)?;
-        let tail = data.get(next..end)?;
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x15]);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return Some((f64::from_be_bytes(raw), end));
+        return ieee7_dict(data, offset, 0xc015);
     }
     if matches!(data.get(offset), Some(0x92 | 0xda)) {
         let payload = data.get(next..)?.first_chunk::<6>()?;
@@ -525,17 +497,11 @@ pub(crate) fn decode_in_torus_row_lane(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     if data.get(offset) == Some(&0x2d) {
-        let next = offset.checked_add(1)?;
         let end = offset.checked_add(7)?;
         if data.get(end).is_none()
             || matches!(data.get(end), Some(0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf6..=0xf8))
         {
-            let tail = data.get(next..end)?;
-            let mut raw = [0; 8];
-            raw[0] = 0xc0;
-            raw[1..7].copy_from_slice(tail);
-            // endian-exception: reconstructed-scalar
-            return Some((f64::from_be_bytes(raw), end));
+            return ieee7(data, offset, 0xc0);
         }
     }
     decode_in_surface_row_lane(data, offset, cache)
@@ -2124,17 +2090,15 @@ pub(crate) fn support_slots_frame(
     slots: FiniteVector<12>,
     row_major: bool,
 ) -> Option<FiniteVector<12>> {
-    let slots = slots.get();
-    let u = [slots[0], slots[1], slots[2]];
-    let v = [slots[6], slots[7], slots[8]];
+    let [u, _, v, [ox, oy, oz]] = crate::vecmath::local_system_lanes(slots.get());
     let n = crate::vecmath::cross(u, v);
     let packed = if row_major {
         [
-            u[0], u[1], u[2], v[0], v[1], v[2], n[0], n[1], n[2], slots[9], slots[10], slots[11],
+            u[0], u[1], u[2], v[0], v[1], v[2], n[0], n[1], n[2], ox, oy, oz,
         ]
     } else {
         [
-            u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], slots[9], slots[10], slots[11],
+            u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], ox, oy, oz,
         ]
     };
     FiniteVector::new(packed)
@@ -2165,9 +2129,10 @@ fn has_orthonormal_columns(values: &[f64; 12]) -> bool {
 pub(crate) fn rotation_plane_axes(values: &[f64; 12]) -> Option<([f64; 3], [f64; 3])> {
     let frame = crate::vecmath::local_system_transform(*values)?;
     (frame.rigid_mirrored(EPS_SUPPORT_FRAME_AGREEMENT) == Some(false)).then_some(())?;
+    let [reference, _, axis, _] = crate::vecmath::local_system_columns(*values);
     Some((
-        crate::vecmath::normalize([values[0], values[3], values[6]])?,
-        crate::vecmath::normalize([values[2], values[5], values[8]])?,
+        crate::vecmath::normalize(reference)?,
+        crate::vecmath::normalize(axis)?,
     ))
 }
 
@@ -2643,13 +2608,11 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
     let value = match view.u8()? {
-        head @ 0x01..=0x02 => {
-            let selector = view.u8()?;
-            let base = matches!(selector, 0x03..=0x04 | 0x0c..=0x16 | 0x18)
+        head @ 0x01..=0x02 => replaced_constant(head, &mut view, |selector| {
+            matches!(selector, 0x03..=0x04 | 0x0c..=0x16 | 0x18)
                 .then(|| named_constant(selector))
-                .flatten()?;
-            replace_constant_tail(base, &mut view, usize::from(head).checked_add(1)?)?
-        }
+                .flatten()
+        })?,
         0x1b | 0x34 => return grouped_lattice_literal(body, cursor),
         tag @ (0x11 | 0x13) => named_constant(tag)?,
         _ => return None,
@@ -2675,11 +2638,11 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
     if head > 0x02 {
         return None;
     }
-    let selector = view.u8()?;
-    let base = matches!(selector, 0x03..=0x04 | 0x0c..=0x18)
-        .then(|| named_constant(selector))
-        .flatten()?;
-    let value = replace_constant_tail(base, &mut view, usize::from(head).checked_add(1)?)?;
+    let value = replaced_constant(head, &mut view, |selector| {
+        matches!(selector, 0x03..=0x04 | 0x0c..=0x18)
+            .then(|| named_constant(selector))
+            .flatten()
+    })?;
     value.is_finite().then_some((value, view.read_len()))
 }
 
@@ -2699,10 +2662,9 @@ pub(crate) fn decode_cylinder_rotation_prefix(
 
 fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     match *data.get(offset)? {
-        0x1a | 0x1b | 0x1f | 0x20 | 0x33 | 0x34 | 0x38 | 0x39 => {
+        0x1a | 0x1b | 0x1f | 0x20 | 0x33 | 0x34 | 0x36 | 0x38 | 0x39 => {
             grouped_lattice_literal(data, offset)
         }
-        0x36 => ieee7(data, offset, 0xbc),
         0x37 => ieee8(data, offset, 0x3c),
         0x00 => {
             let mut view = View::over_retained(data);
@@ -2741,11 +2703,11 @@ fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)
     ) {
         return None;
     }
-    let selector = view.u8()?;
-    let base = matches!(selector, 0x04 | 0x0c | 0x0e..=0x10 | 0x18)
-        .then(|| named_constant(selector))
-        .flatten()?;
-    let value = replace_constant_tail(base, &mut view, usize::from(head).checked_add(1)?)?;
+    let value = replaced_constant(head, &mut view, |selector| {
+        matches!(selector, 0x04 | 0x0c | 0x0e..=0x10 | 0x18)
+            .then(|| named_constant(selector))
+            .flatten()
+    })?;
     Some((value, view.read_len()))
 }
 
@@ -3179,6 +3141,17 @@ pub(crate) fn replace_constant_tail(
     Some(be_f64(raw))
 }
 
+/// The `00..02 <selector> <bytes>` form: the constant that `constant` gives for
+/// the selector, with `head + 1` low bytes replaced.
+pub(crate) fn replaced_constant(
+    head: u8,
+    view: &mut View<'_>,
+    constant: impl FnOnce(u8) -> Option<f64>,
+) -> Option<f64> {
+    let base = constant(view.u8()?)?;
+    replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
+}
+
 pub(crate) fn constant_bits(selector: u8) -> Option<u64> {
     matches!(selector, 0x04 | 0x0c | 0x0f | 0x10)
         .then(|| named_constant(selector))
@@ -3190,9 +3163,10 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
     let mut raw = [0_u8; 8];
     match head {
         0x00..=0x02 => {
-            let base = f64::from_bits(constant_bits(view.u8()?)?);
-            return replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
-                .filter(|value| value.is_finite());
+            return replaced_constant(head, view, |selector| {
+                constant_bits(selector).map(f64::from_bits)
+            })
+            .filter(|value| value.is_finite());
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}

@@ -572,7 +572,7 @@ fn topology_bound_cylinder_frame(
             } else {
                 chart = Some(candidate);
             }
-            let transverse = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(reference)));
+            let transverse = crate::vecmath::cross(axis, reference);
             let predicted: [f64; 3] = std::array::from_fn(|index| {
                 reference[index] * first[0].cos() + transverse[index] * first[0].sin()
             });

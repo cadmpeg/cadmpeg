@@ -6,7 +6,7 @@
 use cadmpeg_core::bytes::find_in;
 
 use crate::scalar::{self, ScalarCache};
-use crate::vecmath::{dot, normalize_with_length};
+use crate::vecmath::{dot, local_system_lanes, normalize_with_length};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -295,9 +295,7 @@ pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse
     let frame = conic.local_system?;
     let center_checked = frame.three_at(9).map(FinitePoint3::from)?;
     let frame = frame.get();
-    let center = [frame[9], frame[10], frame[11]];
-    let first_frame = [frame[0], frame[1], frame[2]];
-    let second_frame = [frame[3], frame[4], frame[5]];
+    let [first_frame, second_frame, _, center] = local_system_lanes(frame);
     let (first_frame_unit, first_length) = normalize_with_length(first_frame)?;
     let (second_frame_unit, second_length) = normalize_with_length(second_frame)?;
     let first_frame: [f64; 3] = (*first_frame_unit.as_raw()).into();
@@ -315,10 +313,7 @@ pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse
     {
         return None;
     }
-    let (axis_unit, _) = normalize_with_length(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_frame)
-            .cross(cadmpeg_ir::math::Vector3::from(second_frame)),
-    ))?;
+    let (axis_unit, _) = normalize_with_length(crate::vecmath::cross(first_frame, second_frame))?;
     let axis: [f64; 3] = (*axis_unit.as_raw()).into();
     let first_coefficient = PositiveLength::new(conic.coefficient_1.get().abs())?;
     let second_coefficient = PositiveLength::new(conic.coefficient_2.get().abs())?;
@@ -344,11 +339,8 @@ pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse
         if (first_radius - major_radius.get()).abs() <= EPS_RADIUS_AGREEMENT * radius_scale {
             Some(first_direction)
         } else if (first_radius - minor_radius.get()).abs() <= EPS_RADIUS_AGREEMENT * radius_scale {
-            normalize_with_length(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(first_direction_raw)
-                    .cross(cadmpeg_ir::math::Vector3::from(axis)),
-            ))
-            .map(|(direction, _)| direction)
+            normalize_with_length(crate::vecmath::cross(first_direction_raw, axis))
+                .map(|(direction, _)| direction)
         } else {
             None
         }
@@ -413,13 +405,23 @@ fn coordinate_with(
     offset: usize,
     decode: impl Fn(&[u8], usize) -> Option<(f64, usize)>,
 ) -> Option<(f64, usize)> {
-    if data.get(offset) == Some(&0x18) {
-        let next = offset.checked_add(1)?;
-        if decode(data, next).is_some() {
-            return Some((0.0, next));
-        }
+    match zero_prefix(data, offset, |next| decode(data, next).is_some()) {
+        Some(next) => Some((0.0, next)),
+        None => decode(data, offset),
     }
-    decode(data, offset)
+}
+
+/// The offset after a `0x18` zero byte at `offset` whose continuation
+/// `followed` accepts.
+pub(crate) fn zero_prefix(
+    data: &[u8],
+    offset: usize,
+    followed: impl FnOnce(usize) -> bool,
+) -> Option<usize> {
+    (data.get(offset) == Some(&0x18))
+        .then(|| offset.checked_add(1))
+        .flatten()
+        .filter(|&next| followed(next))
 }
 
 fn coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, usize)> {
@@ -544,17 +546,15 @@ fn conic_frame_run(
         scalar::decode_model_reference_coordinate(data, off, cache)
             .or_else(|| scalar::decode_tabulated_cylinder_frame_coordinate(data, off, cache))
     };
-    let next = offset.checked_add(1)?;
     if let Some(pair_end) = offset
         .checked_add(2)
         .filter(|&pair_end| data.get(offset..pair_end) == Some(&[0x18, 0xe5]))
     {
         return Some((ConicFrameRun::triple([0.0, 1.0, 0.0]), pair_end));
     }
-    if data.get(offset) == Some(&0x18) && next == data.len() {
-        return Some((ConicFrameRun::single(0.0), next));
-    }
-    if data.get(offset) == Some(&0x18) && frame_coordinate(next).is_some() {
+    if let Some(next) = zero_prefix(data, offset, |next| {
+        next == data.len() || frame_coordinate(next).is_some()
+    }) {
         return Some((ConicFrameRun::single(0.0), next));
     }
     let (value, next) = frame_coordinate(offset)?;

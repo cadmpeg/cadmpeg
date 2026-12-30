@@ -80,9 +80,7 @@ fn check_outline(
             return Err(Refusal::Envelope);
         }
         let u = frame.ref_direction();
-        let v: [f64; 3] = cadmpeg_ir::math::Vector3::from(frame.axis())
-            .cross(cadmpeg_ir::math::Vector3::from(u))
-            .into();
+        let v = crate::vecmath::cross(frame.axis().into(), u.into());
         let corners = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]]
             .map(|[s, t]| std::array::from_fn::<_, 3, _>(|i| origin[i] + s * u[i] + t * v[i]));
         if !(0..3).all(|i| {

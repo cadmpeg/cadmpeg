@@ -105,10 +105,7 @@ impl FeatureSectionTransform {
 
     /// Right-handed normal derived from the section axes.
     pub(crate) fn normal(&self) -> [f64; 3] {
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(self.u_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(self.v_axis)),
-        )
+        crate::vecmath::cross(self.u_axis, self.v_axis)
     }
 
     pub(crate) fn normal_vector(&self) -> Vector3 {
@@ -301,20 +298,14 @@ fn generated_cylinder_section_transform(
             {
                 continue;
             }
-            let normal_cross_model = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(model)),
-            );
+            let normal_cross_model = crate::vecmath::cross(normal, model);
             let u_axis = std::array::from_fn(|index| {
                 (local[0] * model[index] - local[1] * normal_cross_model[index]) / local_squared
             });
             let Some(u_axis) = normalize(u_axis) else {
                 continue;
             };
-            let v_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-            );
+            let v_axis = crate::vecmath::cross(normal, u_axis);
             let origin = std::array::from_fn(|index| {
                 first.1[index] - first.0[0] * u_axis[index] - first.0[1] * v_axis[index]
             });
@@ -469,10 +460,7 @@ fn generated_planar_section_transform(
                         (-second.0[0] * first_normal[axis] + first.0[0] * second_normal[axis])
                             / determinant
                     });
-                    let normal = <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(u_axis)
-                            .cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-                    );
+                    let normal = crate::vecmath::cross(u_axis, v_axis);
                     let cap_alignment = dot(normal, caps[0].0);
                     if !close(cap_alignment.abs(), 1.0) {
                         continue;
@@ -752,9 +740,7 @@ fn definition_local_frame_transform(
     let u_axis = normalize(stored_u_axis)?;
     let normal = normalize(stored_axis)?;
     (dot(u_axis, normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     ((dot(v_axis, v_axis) - 1.0).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
     let stored = FeatureSectionTransform::new(
         definition.identity.id(),
@@ -907,10 +893,7 @@ fn feature_generated_plane_equation(
         let magnitude = dot(direction, direction).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let direction = scale(direction, magnitude.recip());
-        let normal = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(direction)
-                .cross(cadmpeg_ir::math::Vector3::from(transform.normal())),
-        );
+        let normal = crate::vecmath::cross(direction, transform.normal());
         let magnitude = dot(normal, normal).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let normal = scale(normal, magnitude.recip());
@@ -1138,10 +1121,7 @@ fn two_plane_frame(
         add(reference.normal, scale(sketch.normal, -cosine)),
         denominator.sqrt().recip(),
     );
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(sketch.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(sketch.normal, u_axis);
     if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
         return None;
     }
