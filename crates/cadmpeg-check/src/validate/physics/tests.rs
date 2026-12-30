@@ -75,12 +75,12 @@ fn a_solver_setting_names_a_joint_feature() {
         findings,
         [
             (
-                "referential_integrity.unresolved-typed-reference".to_owned(),
-                "references missing feature `test:design:feature#missing`".to_owned(),
-            ),
-            (
                 "physics.references-missing".to_owned(),
                 "references missing joint feature `test:design:feature#sketch`".to_owned(),
+            ),
+            (
+                "referential_integrity.unresolved-typed-reference".to_owned(),
+                "references missing feature `test:design:feature#missing`".to_owned(),
             ),
         ],
     );

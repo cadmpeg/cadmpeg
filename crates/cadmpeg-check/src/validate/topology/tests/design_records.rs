@@ -58,7 +58,7 @@ fn missing(home: Home) -> Vec<String> {
         .findings
         .into_iter()
         .map(|finding| finding.message)
-        .filter(|message| message.starts_with("references missing face"))
+        .filter(|message| message.starts_with("references missing"))
         .collect()
 }
 
