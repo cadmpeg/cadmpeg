@@ -61,7 +61,7 @@ use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent}
 
 use super::rolling_ball_patch::{fit_profile, pcurve_seed_knots};
 use super::weighted_plane::lift_plane_pcurve;
-use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
+use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart, SweptArcs};
 
 mod loop_chart;
 
@@ -189,6 +189,8 @@ enum ResolvedJournalSurface {
     Solved(SolvedSurfaceGeometry),
     Offset(OffsetSurface),
     Extrusion {
+        /// The arc of a circular directrix, which maps the U coordinate.
+        directrix_arc: Option<RationalArc>,
         source_pos: usize,
         directrix_pos: usize,
         directrix_tag: Option<u64>,
@@ -622,10 +624,10 @@ impl CarrierTables {
 
 #[derive(Default)]
 pub(super) struct B2RevolutionMap {
-    pub(super) by_pos: HashMap<usize, (SolvedSurfaceGeometry, RationalArc)>,
-    /// The offset of the class-`2d` record of each surface, and the turn of
+    pub(super) by_pos: HashMap<usize, (SolvedSurfaceGeometry, SweptArcs)>,
+    /// The offset of the class-`2d` record of each surface, and the arcs of
     /// the surface.
-    pub(super) by_face_surface: HashMap<SurfaceId, (usize, RationalArc)>,
+    pub(super) by_face_surface: HashMap<SurfaceId, (usize, SweptArcs)>,
 }
 
 fn turn_over(turn: RationalArc, surface: &NurbsSurface) -> Option<RationalArc> {
@@ -697,8 +699,9 @@ pub(super) fn resolve_b2_revolutions(
                 .revolution_record(*face_index, carrier, refusal)
                 .and_then(|record| {
                     let pos = record.byte_offset();
-                    let (_, turn) = by_pos.get(&pos)?;
-                    Some((pos, turn_over(*turn, geometry)?))
+                    let (_, arcs) = by_pos.get(&pos)?;
+                    let turn = Some(turn_over(arcs.turn?, geometry)?);
+                    Some((pos, SweptArcs { turn, ..*arcs }))
                 });
             if let Some(revolution) = revolution {
                 by_face_surface.insert(surface.id.clone(), revolution);
@@ -1707,22 +1710,30 @@ impl<'a> CarrierResolver<'a> {
                 self.stated.resolve(carrier, refusal)
             }
             (ConsolidatedFamily::B, 0x2c) => {
-                let Some(ResolvedJournalSurface::Extrusion { solved, .. }) =
-                    self.decode_extrusion(carrier_index, carrier, chart, refusal, next_depth)?
+                let Some(ResolvedJournalSurface::Extrusion {
+                    solved,
+                    directrix_arc,
+                    ..
+                }) = self.decode_extrusion(carrier_index, carrier, chart, refusal, next_depth)?
                 else {
                     return Ok(None);
                 };
                 Ok(Some((
                     SolvedSurfaceGeometry::Nurbs(solved),
-                    ConsolidatedCarrierChart::Identity,
+                    directrix_arc.map_or(ConsolidatedCarrierChart::Identity, |arc| {
+                        ConsolidatedCarrierChart::Swept(SweptArcs {
+                            profile: Some(arc),
+                            turn: None,
+                        })
+                    }),
                 )))
             }
             (ConsolidatedFamily::B, 0x2d) => Ok(self
                 .decode_revolution(carrier_index, carrier, chart, refusal, next_depth)?
-                .map(|(surf, chart)| {
+                .map(|(surf, arcs)| {
                     (
                         SolvedSurfaceGeometry::Nurbs(surf),
-                        ConsolidatedCarrierChart::Revolution(chart),
+                        ConsolidatedCarrierChart::Swept(arcs),
                     )
                 })),
             (ConsolidatedFamily::B, 0x30 | 0x31) => {
@@ -2013,8 +2024,14 @@ impl<'a> CarrierResolver<'a> {
             return Ok(None);
         };
 
-        let Some((curve_3d, fit_tolerance)) =
-            self.decode_3d_curve(curve_index, curve_record, v_range, refusal, depth)?
+        let mut directrix_arc = None;
+        let Some((curve_3d, fit_tolerance)) = self.decode_3d_curve(
+            (curve_index, curve_record),
+            v_range,
+            &mut directrix_arc,
+            refusal,
+            depth,
+        )?
         else {
             return Ok(None);
         };
@@ -2023,6 +2040,7 @@ impl<'a> CarrierResolver<'a> {
         };
         let directrix_tag = self.journal.absolute_address(curve_index);
         Ok(Some(ResolvedJournalSurface::Extrusion {
+            directrix_arc,
             source_pos: carrier.byte_offset(),
             directrix_pos: curve_record.byte_offset(),
             directrix_tag,
@@ -2215,7 +2233,7 @@ impl<'a> CarrierResolver<'a> {
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
-    ) -> Result<Option<(NurbsSurface, RationalArc)>, CodecError> {
+    ) -> Result<Option<(NurbsSurface, SweptArcs)>, CodecError> {
         let Some(payload) = carrier.payload_bytes_charged(
             self.ctx,
             self.data,
@@ -2247,8 +2265,14 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let Some((profile, fit_tolerance)) =
-            self.decode_3d_curve(profile_index, profile_record, prof_bounds, refusal, depth)?
+        let mut profile_arc = None;
+        let Some((profile, fit_tolerance)) = self.decode_3d_curve(
+            (profile_index, profile_record),
+            prof_bounds,
+            &mut profile_arc,
+            refusal,
+            depth,
+        )?
         else {
             return Ok(None);
         };
@@ -2256,7 +2280,11 @@ impl<'a> CarrierResolver<'a> {
         let surface = turn.and_then(|turn| {
             let surface =
                 NurbsSurface::revolved(&profile, origin, UnitVector3::from(axis), turn, false);
-            Some((surface.ok()?, turn))
+            let arcs = SweptArcs {
+                profile: profile_arc,
+                turn: Some(turn),
+            };
+            Some((surface.ok()?, arcs))
         });
         if surface.is_some() {
             if let Some(error) = fit_tolerance {
@@ -2275,9 +2303,9 @@ impl<'a> CarrierResolver<'a> {
     #[inline(never)]
     pub(super) fn decode_3d_curve(
         &self,
-        curve_index: usize,
-        record: &'a ConsolidatedRecord,
+        (curve_index, record): (usize, &'a ConsolidatedRecord),
         explicit_range: Option<[f64; 2]>,
+        arc: &mut Option<RationalArc>,
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<(NurbsCurve, Option<f64>)>, CodecError> {
@@ -2322,9 +2350,9 @@ impl<'a> CarrierResolver<'a> {
                             return Ok(None);
                         };
                         self.decode_3d_curve(
-                            target_index,
-                            target,
+                            (target_index, target),
                             explicit_range.or(range),
+                            arc,
                             refusal,
                             next_depth,
                         )
@@ -2343,8 +2371,16 @@ impl<'a> CarrierResolver<'a> {
                 else {
                     return Ok(None);
                 };
-                Ok(decode_b2_spatial_circle_arc(&payload, explicit_range)
-                    .map(|curve| (curve, None)))
+                let Some(curve) = decode_b2_spatial_circle_arc(&payload, explicit_range) else {
+                    return Ok(None);
+                };
+                let knots = curve.knots().as_slice();
+                *arc = SpatialCircle::read(&payload)
+                    .zip(knots.first().zip(knots.last()))
+                    .and_then(|(circle, (&first, &last))| {
+                        crate::nurbs::length_arc([first, last], circle.radius)
+                    });
+                Ok(Some((curve, None)))
             }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x16) => {
                 let Some(spline) =
@@ -2432,7 +2468,7 @@ impl<'a> CarrierResolver<'a> {
                         return Ok(None);
                     };
                     let (jet_chart, lift_chart) =
-                        if matches!(support_chart, ConsolidatedCarrierChart::Revolution(_)) {
+                        if matches!(support_chart, ConsolidatedCarrierChart::Swept(_)) {
                             (&ConsolidatedCarrierChart::Identity, &support_chart)
                         } else {
                             (&support_chart, &ConsolidatedCarrierChart::Identity)
@@ -2778,7 +2814,7 @@ fn decode_b2_spatial_circle_arc(
     }
     let x = frame.reference().as_raw().scale(radius);
     let y = frame.binormal().as_raw().scale(radius);
-    crate::nurbs::bounded_arc([theta0, theta1], [t0, t1])?
+    crate::nurbs::length_arc([t0, t1], radius)?
         .curve(center, x, y)
         .ok()
 }

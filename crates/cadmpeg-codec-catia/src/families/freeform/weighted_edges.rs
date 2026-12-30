@@ -11,7 +11,6 @@ use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::sense_at_vertices;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
@@ -26,7 +25,7 @@ use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::owner_pcurves::endpoint_matches;
-use super::ConsolidatedCarrierChart;
+use super::{ConsolidatedCarrierChart, SweptArcs};
 use crate::admission::FamilyEntityAdmission;
 use crate::families::b2::records::{b2_edge_nodes_from_records, B2EdgeNode};
 use crate::families::chart_curve::{ChartShape, LineRecord};
@@ -310,8 +309,8 @@ struct LiftedPlanContext<'a, 'r> {
     journal: &'a AllocationJournal<'a>,
     carriers: &'a super::standard_carriers::StatedCarriers<'a>,
     jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
-    b2_revolutions: &'a HashMap<usize, (SolvedSurfaceGeometry, RationalArc)>,
-    face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
+    b2_revolutions: &'a HashMap<usize, (SolvedSurfaceGeometry, SweptArcs)>,
+    face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, SweptArcs)>,
     topology: &'a TopologyRecords<'r>,
     edge_coedges: &'a HashMap<cadmpeg_ir::ids::EdgeId, Vec<usize>>,
     vertex_indices: &'a HashMap<cadmpeg_ir::ids::VertexId, usize>,
@@ -368,7 +367,7 @@ fn resolve_support_surface_and_chart<'a>(
                         {
                             return Ok(Some((
                                 std::borrow::Cow::Borrowed(solved),
-                                ConsolidatedCarrierChart::Revolution(*chart),
+                                ConsolidatedCarrierChart::Swept(*chart),
                                 true,
                             )));
                         }
@@ -376,7 +375,7 @@ fn resolve_support_surface_and_chart<'a>(
                     if let Some((surface, chart)) = env.b2_revolutions.get(&pos) {
                         return Ok(Some((
                             std::borrow::Cow::Borrowed(surface),
-                            ConsolidatedCarrierChart::Revolution(*chart),
+                            ConsolidatedCarrierChart::Swept(*chart),
                             false,
                         )));
                     }
@@ -397,24 +396,25 @@ fn resolve_support_surface_and_chart<'a>(
             .face_revolution_charts
             .get(face_surface_id)
             .map_or(ConsolidatedCarrierChart::Identity, |(_, chart)| {
-                ConsolidatedCarrierChart::Revolution(*chart)
+                ConsolidatedCarrierChart::Swept(*chart)
             });
         return Ok(Some((std::borrow::Cow::Borrowed(solved), chart, true)));
     }
     Ok(None)
 }
 
-fn reparameterize_revolution_pcurve(
+fn reparameterize_swept_pcurve(
     ctx: &DecodeContext<'_>,
     pcurve: &PcurveGeometry,
-    turn: RationalArc,
+    arcs: SweptArcs,
     range: [f64; 2],
 ) -> Result<Option<PcurveGeometry>, CodecError> {
     if let PcurveGeometry::Line(line) = pcurve {
         let origin = line.origin().get();
         let direction = *line.direction().as_raw();
-        if direction.v == 0.0 {
-            let mapped_v = turn.parameter_from_even(origin.v);
+        // A line stays a line when only its constant coordinate is mapped.
+        if direction.v == 0.0 && arcs.profile.is_none() {
+            let [_, mapped_v] = arcs.point([origin.u, origin.v]);
             if mapped_v.is_finite() {
                 if let Ok(mapped) = LinePcurve::try_new(Point2::new(origin.u, mapped_v), direction)
                 {
@@ -431,8 +431,8 @@ fn reparameterize_revolution_pcurve(
                 ctx, pcurve, t,
             ))?;
             Ok::<_, ResourceLimit>(uv.and_then(|uv| {
-                let mapped_v = turn.parameter_from_even(uv.get().v);
-                mapped_v.is_finite().then_some([uv.get().u, mapped_v, 0.0])
+                let [u, v] = arcs.point([uv.get().u, uv.get().v]);
+                (u.is_finite() && v.is_finite()).then_some([u, v, 0.0])
             }))
         },
         REVOLUTION_PCURVE_FIT_TOLERANCE,
@@ -779,10 +779,10 @@ fn build_general_lifted_plan(
             let mut attached = None;
             if attach_nurbs_pcurve {
                 attached = match &chart {
-                    ConsolidatedCarrierChart::Revolution(turn) => reparameterize_revolution_pcurve(
+                    ConsolidatedCarrierChart::Swept(arcs) => reparameterize_swept_pcurve(
                         ctx,
                         &pcurve_out,
-                        *turn,
+                        *arcs,
                         curve_range.endpoints(),
                     )?
                     .zip(coedge_index),

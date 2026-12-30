@@ -32,6 +32,11 @@ pub(crate) fn bounded_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<Rational
         .filter(|arc| f64::from(arc.spans()) <= crate::MAX_EXACT_ARC_SPANS)
 }
 
+/// The arc of `radius` over an interval of arc lengths.
+pub(crate) fn length_arc(lengths: [f64; 2], radius: f64) -> Option<RationalArc> {
+    bounded_arc(lengths.map(|length| length / radius), lengths)
+}
+
 pub(crate) fn arc_through_breaks(
     breaks: &[f64],
     angle_at: impl Fn(f64) -> f64,

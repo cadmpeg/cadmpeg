@@ -346,7 +346,7 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     );
 
     let (sph_curve, _) = resolver
-        .decode_3d_curve(11, &records[11], None, &mut refusal, 0)
+        .decode_3d_curve((11, &records[11]), None, &mut None, &mut refusal, 0)
         .expect("no err")
         .expect("wide sphere curve");
     let sph_cg = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(sph_curve));
@@ -362,7 +362,7 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     assert!(got_sph.distance(expected_sph) < tol);
 
     let (cone_curve, _) = resolver
-        .decode_3d_curve(12, &records[12], None, &mut refusal, 0)
+        .decode_3d_curve((12, &records[12]), None, &mut None, &mut refusal, 0)
         .expect("no err")
         .expect("cone curve");
     let cone_cg = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(cone_curve));
@@ -377,7 +377,7 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     assert!(got_cone.distance(expected_cone) < tol);
 
     let (tor_curve, _) = resolver
-        .decode_3d_curve(13, &records[13], None, &mut refusal, 0)
+        .decode_3d_curve((13, &records[13]), None, &mut None, &mut refusal, 0)
         .expect("no err")
         .expect("torus curve");
     let tor_cg = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(tor_curve));

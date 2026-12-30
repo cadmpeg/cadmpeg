@@ -311,7 +311,7 @@ pub(super) fn rational_arc(
 ) -> Option<NurbsCurve> {
     let [x, y] = [direction_x, direction_y].map(|axis| Vector3::from(axis).scale(radius));
     crate::nurbs::note_refusal(
-        native_arc(interval, radius)?.curve(center.into(), x, y),
+        crate::nurbs::length_arc(interval, radius)?.curve(center.into(), x, y),
         refusal,
         format_args!("b5 rational arc profile of a revolution surface: {record}"),
     )
@@ -335,12 +335,8 @@ pub(in crate::families) fn revolve_nurbs(
 fn profile_arc(profile: &B5Profile, interval: [f64; 2]) -> Option<RationalArc> {
     match profile {
         B5Profile::Line { .. } => None,
-        B5Profile::Conic { scale, .. } => native_arc(interval, scale.get()),
+        B5Profile::Conic { scale, .. } => crate::nurbs::length_arc(interval, scale.get()),
     }
-}
-
-fn native_arc(interval: [f64; 2], scale: f64) -> Option<RationalArc> {
-    crate::nurbs::bounded_arc(interval.map(|parameter| parameter / scale), interval)
 }
 
 pub(super) fn emit_surfaces(

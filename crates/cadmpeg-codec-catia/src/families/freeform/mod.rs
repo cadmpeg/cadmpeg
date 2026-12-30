@@ -2912,7 +2912,8 @@ enum ConsolidatedCarrierChart {
     Identity,
     Scaled(ChartMap),
     RollingBall(ChartMap),
-    Revolution(RationalArc),
+    /// A swept surface with an arc for its profile or its sweep.
+    Swept(SweptArcs),
     Rigid {
         linear: [[f64; 2]; 2],
         offset: [f64; 2],
@@ -2936,12 +2937,29 @@ struct ConsolidatedStandardFaceBinding {
     inferred_partner: Option<(usize, usize)>,
 }
 
+/// The arcs of a swept surface. A coordinate that has an arc takes its stored
+/// arc length or angle to the spline parameter.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SweptArcs {
+    pub(super) profile: Option<RationalArc>,
+    pub(super) turn: Option<RationalArc>,
+}
+
+impl SweptArcs {
+    pub(super) fn point(self, [u, v]: [f64; 2]) -> [f64; 2] {
+        let map = |arc: Option<RationalArc>, value| {
+            arc.map_or(value, |arc| arc.parameter_from_even(value))
+        };
+        [map(self.profile, u), map(self.turn, v)]
+    }
+}
+
 impl ConsolidatedCarrierChart {
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
             Self::Scaled(map) | Self::RollingBall(map) => map.point([u, v]),
-            Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
+            Self::Swept(arcs) => arcs.point([u, v]),
             Self::Rigid { linear, offset } => [
                 linear[0][0] * u + linear[0][1] * v + offset[0],
                 linear[1][0] * u + linear[1][1] * v + offset[1],
@@ -2949,12 +2967,12 @@ impl ConsolidatedCarrierChart {
         }
     }
 
-    /// The image of a derivative. `None` on a turn, whose map is not linear.
+    /// The image of a derivative. `None` on an arc, whose map is not linear.
     fn derivative(&self, [u, v]: [f64; 2]) -> Option<[f64; 2]> {
         Some(match self {
             Self::Identity => [u, v],
             Self::Scaled(map) | Self::RollingBall(map) => map.derivative([u, v]),
-            Self::Revolution(_) => return None,
+            Self::Swept(_) => return None,
             Self::Rigid { linear, .. } => [
                 linear[0][0] * u + linear[0][1] * v,
                 linear[1][0] * u + linear[1][1] * v,
