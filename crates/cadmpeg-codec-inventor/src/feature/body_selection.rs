@@ -207,7 +207,7 @@ pub(crate) fn body_map(
             || wrapper.identity.type_id.as_str()
                 != crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE)
             || link.identity.type_id.as_str()
-                != crate::pmdc::type_id_string(super::KERNEL_ENTITY_LINK_TYPE)
+                != crate::pmdc::type_id_string(crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE)
             || !scope.admits(wrapper, segment_token)
             || join_ids
                 .get(join.wrapper.as_str())

@@ -662,6 +662,22 @@ fn law_expressions_type_check() {
 }
 
 #[test]
+fn law_expressions_in_feature_overrides_are_checked() {
+    let mut ir = with_width();
+    let mut overridden = ir.design.features[0].definition.clone();
+    overridden.operation = equation_curve("t + 1[mm]");
+    let feature_id = ir.design.features[0].id.clone();
+    ir.design.configurations[0].overrides.features.insert(
+        feature_id,
+        cadmpeg_ir::design::configuration::FeatureStateOverride {
+            definition: Some(overridden),
+            ..cadmpeg_ir::design::configuration::FeatureStateOverride::new()
+        },
+    );
+    assert_finding(&ir, "design.expression-does-not-type-check");
+}
+
+#[test]
 fn a_through_path_resolves_from_the_referencing_scope() {
     use cadmpeg_ir::design::selection::{PathStep, StepRef};
     use cadmpeg_ir::products::Occurrence;

@@ -3194,6 +3194,18 @@ impl<'ir> Writer<'ir, '_> {
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
         );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "places occurrences without a stated placement at the origin",
+                self.ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.transform.is_none())
+                    .map(|occurrence| occurrence.id.as_str()),
+            ),
+        );
         for occurrence in &self.ir.model.occurrences {
             for nested in &occurrence.overrides {
                 let mut prototype = &occurrence.prototype;

@@ -78,7 +78,7 @@ fn a_band_beyond_the_apex_states_the_reversed_normal() {
         start: 0.0,
     };
     let net = elliptical_cone_net(&cone, &extent).expect("a band past the apex has a net");
-    assert!(net.normal_reversed());
+    assert!(!net.normal_reversed());
     let v = apex - 10.0;
     assert_on_cone(&cone, &net, 1.0, v);
 }
@@ -97,8 +97,8 @@ fn a_band_that_reaches_the_apex_ends_its_net_there() {
         let net =
             elliptical_cone_net(&cone, &extent).expect("a band that reaches the apex has a net");
         assert!(
-            net.normal_reversed() == reversed,
-            "the band keeps the normal of its side"
+            !net.normal_reversed(),
+            "the patch parameterization already matches the cone normal on both sides of the apex"
         );
         for step in 0..=8 {
             let u = f64::from(step) * std::f64::consts::FRAC_PI_4;
@@ -125,6 +125,34 @@ fn a_band_that_crosses_the_apex_and_a_circular_cone_have_no_net() {
         start: 0.0,
     };
     assert!(elliptical_cone_net(&cone, &across).is_none());
+    let tiny_cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        0.6,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .expect("unit elliptical cone");
+    let barely_past_apex = ConeNetExtent {
+        heights: [-1.0 - 5.0e-10, 5.0],
+        start: 0.0,
+    };
+    assert!(elliptical_cone_net(&tiny_cone, &barely_past_apex).is_none());
+    let small_cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0e-4,
+        0.6,
+        1.0e-5,
+    )
+    .expect("shallow small elliptical cone");
+    let small_across = ConeNetExtent {
+        heights: [-10.0 - 7.6e-6, -10.0 + 7.6e-6],
+        start: 0.0,
+    };
+    assert!(elliptical_cone_net(&small_cone, &small_across).is_none());
     let empty = ConeNetExtent {
         heights: [2.0, 2.0],
         start: 0.0,

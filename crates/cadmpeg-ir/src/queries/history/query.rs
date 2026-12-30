@@ -83,11 +83,16 @@ impl CadIr {
         let design = &self.design;
         let history = History::new(design);
         let graph = Graph::new(design, &history)?;
-        let rollback_cutoffs = design
-            .containers
-            .iter()
-            .filter_map(|container| Some((container.id().clone(), container.built()?.len())))
-            .collect();
+        let mut rollback_cutoffs = BTreeMap::new();
+        let mut seen_containers = BTreeSet::new();
+        for container in &design.containers {
+            if !seen_containers.insert(container.id()) {
+                continue;
+            }
+            if let Some(built) = container.built() {
+                rollback_cutoffs.insert(container.id().clone(), built.len());
+            }
+        }
         let index = Timelines::new(design);
         let mut timelines = BTreeMap::<_, Vec<_>>::new();
         for scope in &design.scopes {

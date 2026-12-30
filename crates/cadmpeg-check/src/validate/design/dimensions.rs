@@ -207,9 +207,10 @@ fn check_bound(
         );
     }
     let Some(record) = index.parameters.get(id) else {
-        super::error(
+        super::missing_record(
             findings,
             holder,
+            id,
             cadmpeg_ir::rule!(
                 "design.dimension-binds-no-parameter-design",
                 "a dimension binds {id}, which is no parameter of the design"

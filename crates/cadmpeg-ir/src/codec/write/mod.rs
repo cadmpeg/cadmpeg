@@ -285,15 +285,12 @@ impl<E: EncoderBackend> Encoder for E {
         run_export_plan::<E, ()>(input, false, |session, unchecked, outputs| {
             let planned = if let [_] = outputs.as_slice() {
                 plan_output(self, session, unchecked).map(
-                    |(report, coverage, payload, annotations)| {
+                    |(report, coverage, payload, companions, annotations)| {
                         let census = report.census.clone();
-                        (
-                            report,
-                            coverage,
-                            outputs,
-                            vec![(payload, census)],
-                            annotations,
-                        )
+                        let mut outputs = outputs;
+                        let mut payloads = vec![(payload, census)];
+                        add_companions(&mut outputs, &mut payloads, companions);
+                        (report, coverage, outputs, payloads, annotations)
                     },
                 )
             } else {
@@ -400,6 +397,7 @@ fn finish_plan_output<E: EncoderBackend>(
         annotations,
         annotations_unchanged,
         spooled,
+        companions,
     } = body;
     let plan_annotations = if annotations_unchanged {
         PlanAnnotations::Unchanged
@@ -609,7 +607,7 @@ fn finish_plan_output<E: EncoderBackend>(
     let mut report = ExportReport::new(identity, census, write_path, losses, notes);
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
-    (report, coverage, payload, plan_annotations)
+    (report, coverage, payload, companions, plan_annotations)
 }
 
 fn unwritten_factories(format: &str, ir: &CadIr) -> Option<LossNote> {
@@ -747,7 +745,33 @@ impl PlanAnnotations {
     }
 }
 
-type PlannedOutputBody = (ExportReport, ArenaCoverage, Payload, PlanAnnotations);
+type PlannedOutputBody = (
+    ExportReport,
+    ArenaCoverage,
+    Payload,
+    Vec<Companion>,
+    PlanAnnotations,
+);
+
+/// Adds the files that the last of `outputs` names. They count no record.
+fn add_companions(
+    outputs: &mut Vec<PlannedOutput>,
+    payloads: &mut Vec<(Payload, EntityCensus)>,
+    companions: Vec<Companion>,
+) {
+    let definition = outputs.last().and_then(|output| output.definition.clone());
+    for Companion { name, bytes } in companions {
+        outputs.push(PlannedOutput {
+            definition: definition.clone(),
+            name: Some(name),
+            ..PlannedOutput::new(true)
+        });
+        payloads.push((
+            Payload::Held(bytes),
+            EntityCensus::new(CensusBasis::IrArenas),
+        ));
+    }
+}
 
 /// Plans each of `outputs` from the part of `input`'s document that it holds
 /// ([`encode_set::output_document`]), in the encode's session `ctx`, and
@@ -824,7 +848,7 @@ fn plan_encode_set<E: EncoderBackend>(
             holdings.add(position, &document, released);
             Ok(planned)
         });
-        let (mut report, coverage, payload, annotations) = match planned_output {
+        let (mut report, coverage, payload, companions, annotations) = match planned_output {
             Ok(planned_output) => planned_output,
             Err(EncodeError::ResourceLimit(limit)) => {
                 return Err(EncodeError::ResourceLimit(limit))
@@ -863,6 +887,7 @@ fn plan_encode_set<E: EncoderBackend>(
         }
         written.push(output);
         payloads.push((payload, census));
+        add_companions(&mut written, &mut payloads, companions);
     }
     let Some((mut report, coverage)) = planned else {
         return Err(unwritten.into_iter().next().map_or_else(
@@ -1165,6 +1190,9 @@ pub struct PlannedOutput {
     /// [`ExportPlan::write_to`] names it. A link that another output writes
     /// to this one names it.
     pub name: Option<NonBlankString>,
+    /// Whether this is a file that the last output before it without this mark
+    /// names ([`ExportBody::companions`]). Such an output holds no definition.
+    pub companion: bool,
 }
 
 /// The definitions whose outputs a writer produces (§3.4, Encode sets): the
@@ -1234,7 +1262,7 @@ fn planned_outputs(
             Ok(PlannedOutput {
                 definition,
                 name,
-                ..PlannedOutput::new()
+                ..PlannedOutput::new(false)
             })
         })
         .collect()
@@ -1258,6 +1286,10 @@ pub struct EncodeInput<'a> {
     pub target: TargetRequest<'a>,
     /// The caller's names of the outputs (§3.4, Encode sets).
     pub outputs: Outputs<'a>,
+    /// The file name of the root output without its extension, from which a
+    /// writer names the folder of further files ([`ExportBody::companions`]).
+    /// Without it, two models in one folder can name the same files.
+    pub stem: Option<&'a str>,
     /// The session ceilings of the write: a writer refuses with
     /// [`EncodeError::ResourceLimit`] only where one of them runs out.
     pub limits: ResourceLimits,
@@ -1326,6 +1358,7 @@ impl<'a> EncodeInput<'a> {
             fidelity,
             target: TargetRequest::Unnamed,
             outputs: Outputs::Root,
+            stem: None,
             limits: ResourceLimits::desktop(),
             assets: None,
             scene: SceneOptions::DEFAULT,
@@ -1413,6 +1446,13 @@ impl<'a> EncodeInput<'a> {
     #[must_use]
     pub const fn with_outputs(mut self, outputs: Outputs<'a>) -> Self {
         self.outputs = outputs;
+        self
+    }
+
+    /// Names the files beside the root output after `stem`.
+    #[must_use]
+    pub const fn with_stem(mut self, stem: &'a str) -> Self {
+        self.stem = Some(stem);
         self
     }
 
@@ -1660,6 +1700,8 @@ pub struct ExportBody {
     /// (§3.2, §3.4). `None` where the input has no fidelity, and for a
     /// payload that carries no annotations.
     pub annotations: Option<crate::annotations::Annotations>,
+    /// Further files that the payload names, such as its meshes.
+    pub companions: Vec<Companion>,
     pub(crate) spooled: Option<Sha256Digest>,
     pub(crate) annotations_unchanged: bool,
 }
@@ -1686,6 +1728,7 @@ impl ExportBody {
             synthesis_cause: None,
             written_row: None,
             annotations: None,
+            companions: Vec::new(),
             spooled: None,
             annotations_unchanged: false,
         }
@@ -1721,6 +1764,15 @@ impl ExportBody {
         self.spooled = Some(digest);
         self
     }
+}
+
+/// A file that a payload names, and that is written beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Companion {
+    /// The path from the folder of the payload, with `/` between its parts.
+    pub name: NonBlankString,
+    /// The content.
+    pub bytes: Vec<u8>,
 }
 
 /// Streams an encoder payload to a caller's [`Spool`] while computing its
@@ -1867,16 +1919,23 @@ impl ExportPlan {
     /// caller's spool ([`Self::spooled`]) writes nothing. A plan with more
     /// outputs writes nothing and refuses with [`EncodeError::OutputUnnamed`]
     /// for the definition of its second output, which the one destination
-    /// cannot name; write it with [`Self::write_each`].
+    /// cannot name, or with [`EncodeError::Failed`] where its further outputs
+    /// are the files that the first names; write it with [`Self::write_each`].
     pub fn write_to(self, writer: &mut dyn Write) -> Result<ExportReport, EncodeError> {
         let [payload] = self.payloads.as_slice() else {
             return Err(self
                 .outputs
                 .iter()
                 .skip(1)
+                .filter(|output| !output.companion)
                 .find_map(|output| output.definition.clone())
                 .map_or_else(
-                    || EncodeError::failed(CodecError::malformed("the plan holds no output")),
+                    || {
+                        EncodeError::failed(CodecError::InvalidInput(format!(
+                            "one destination cannot hold the {} files of the plan",
+                            self.outputs.len()
+                        )))
+                    },
                     |definition| EncodeError::OutputUnnamed {
                         definition,
                         reason: UnnamedOutput::OneDestination,
@@ -1890,17 +1949,26 @@ impl ExportPlan {
     }
 
     /// Gives `write` each output and its payload, in the order of
-    /// [`Self::outputs`], and returns the unchanged plan-time report. The
-    /// first failure stops the write.
+    /// [`Self::outputs`] but the companions of an output before it, and
+    /// returns the unchanged plan-time report. The first failure stops the
+    /// write, so that no output names a file that was not written.
     pub fn write_each(
         self,
         mut write: impl FnMut(&PlannedOutput, &[u8]) -> std::io::Result<()>,
     ) -> Result<ExportReport, EncodeError> {
-        for (output, payload) in self.outputs.iter().zip(&self.payloads) {
-            if let Payload::Held(bytes) = payload {
-                write(output, bytes)?;
+        let mut write = |(output, payload): (&PlannedOutput, &Payload)| match payload {
+            Payload::Held(bytes) => write(output, bytes),
+            Payload::Spooled(_) => Ok(()),
+        };
+        let mut naming = None;
+        for planned in self.outputs.iter().zip(&self.payloads) {
+            if planned.0.companion {
+                write(planned)?;
+            } else if let Some(before) = naming.replace(planned) {
+                write(before)?;
             }
         }
+        naming.map_or(Ok(()), write)?;
         Ok(self.report)
     }
 }
@@ -2015,7 +2083,7 @@ impl CadirEncoder {
                 .map_err(EncodeError::from_backend)?;
             let (body, ir) =
                 plan_cadir_core(session, unchecked, true).map_err(EncodeError::from_backend)?;
-            let (report, coverage, payload, annotations) =
+            let (report, coverage, payload, _, annotations) =
                 finish_plan_output::<Self>(unchecked, &(), body);
             let census = report.census.clone();
             Ok((

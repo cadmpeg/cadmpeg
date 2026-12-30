@@ -220,15 +220,9 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             matches!(design.design.relation, SketchRelation::Midpoint { .. }),
             admitted
         );
-        let inventory = SketchInventory {
-            entities: sources.clone(),
-            constraints: vec![constraint],
-            ..SketchInventory::default()
-        };
-        let losses = relation_losses(&inventory);
-        assert_eq!(losses.len(), usize::from(!admitted));
-        if !admitted {
-            let loss = &losses[0];
+        let loss = midpoint_loss(usize::from(!admitted));
+        assert_eq!(loss.is_some(), !admitted);
+        if let Some(loss) = loss {
             assert_eq!(
                 loss.code.local_code(),
                 InventorLossCode::SketchMidpointCurveNative.code()
@@ -236,4 +230,78 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             assert!(loss.message.contains("control values"));
         }
     }
+}
+
+#[test]
+fn unsupported_midpoint_on_open_or_face_placed_sketch_emits_no_loss() {
+    let mut wire = json::to_value(crate::test_support::sketch_curves::spline_midpoint())
+        .expect("constraint wire");
+    wire["save_version_major"] = cadmpeg_core::json!(31);
+    wire["header"]["parameter"] = cadmpeg_core::json!(PmDcReference::from_packed(0));
+    wire["kind"]["value"] = cadmpeg_core::json!(1);
+    let constraint: super::super::PmDcSketchConstraint =
+        json::from_value(wire).expect("synthetic constraint");
+    let (mut inventory, _) = crate::sketch::tests::closed_square_inventory();
+    let line_ord = inventory
+        .entities
+        .iter()
+        .find(|e| matches!(e.kind, super::super::PmDcSketchEntityKind::Line { .. }))
+        .expect("line")
+        .identity
+        .record_ordinal;
+    let point_ord = inventory
+        .entities
+        .iter()
+        .find(|e| matches!(e.kind, super::super::PmDcSketchEntityKind::Point { .. }))
+        .expect("point")
+        .identity
+        .record_ordinal;
+    let mut wire = json::to_value(&constraint).expect("wire");
+    wire["segment_token"] = cadmpeg_core::json!("segment");
+    wire["kind"]["entity"] = cadmpeg_core::json!(PmDcReference::from_packed(line_ord + 1));
+    wire["kind"]["point"] = cadmpeg_core::json!(PmDcReference::from_packed(point_ord + 1));
+    wire["record_ordinal"] = cadmpeg_core::json!(30);
+    wire["id"] = cadmpeg_core::json!("inventor:pmdc:sketch-constraint#segment-30");
+    let mut constraint: super::super::PmDcSketchConstraint =
+        json::from_value(wire).expect("midpoint");
+    constraint.edit(|payload| {
+        payload.header.content.flags = 0;
+    });
+    inventory.constraints.push(constraint);
+    // Open sketch (dangling member ref) must not report native midpoint loss.
+    let base_refs = {
+        let (_, _, refs) = inventory.sketches[0].entities.clone().into_parts();
+        refs
+    };
+    let set_refs = |sketch: &mut super::super::PmDcSketch, refs: Vec<PmDcReference>| {
+        sketch.edit(|payload| {
+            let (marker, meta, _) = payload.entities.clone().into_parts();
+            payload.entities =
+                crate::pmdc::PmDcReferenceList::new(marker, meta, refs).expect("refs");
+        });
+    };
+    let mut open_refs = base_refs.clone();
+    open_refs.push(PmDcReference::from_packed(31));
+    open_refs.push(PmDcReference::from_packed(999));
+    set_refs(&mut inventory.sketches[0], open_refs);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("ctx");
+    let projected_open = crate::sketch::project(&ctx, &inventory, &[]).expect("open projection");
+    assert_eq!(projected_open.unresolved_sketches, 1);
+    assert_eq!(projected_open.native_midpoints, 0);
+    assert!(midpoint_loss(projected_open.native_midpoints).is_none());
+
+    // Closed sketch counts the unsupported midpoint. Face-placed sketches are
+    // now stated at their own frame (#6214), so only open sketches skip it.
+    let mut closed_refs = base_refs;
+    closed_refs.push(PmDcReference::from_packed(31));
+    set_refs(&mut inventory.sketches[0], closed_refs);
+    let projected = crate::sketch::project(&ctx, &inventory, &[]).expect("closed projection");
+    assert_eq!(projected.native_midpoints, 1);
+    assert!(midpoint_loss(projected.native_midpoints).is_some());
 }

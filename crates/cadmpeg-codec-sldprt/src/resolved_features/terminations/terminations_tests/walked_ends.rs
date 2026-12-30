@@ -1,12 +1,12 @@
 //! The end of an extrusion whose end spec only the archive walk reads.
 
 use super::*;
-use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget, WalkedEntity};
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget, WalkedEntity};
 use crate::design_read::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
     after_end, end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference,
-    FaceCondition, FaceReference, SecondEnd, Termination,
+    walked_target, FaceCondition, FaceReference, SecondEnd, Termination, WalkedFace,
 };
 use crate::test_support::carchive::walk_of;
 
@@ -224,4 +224,43 @@ fn a_face_after_the_end_spec_is_not_its_target() {
     assert!(after_end(&vote(200), "7", &end));
     assert!(!after_end(&vote(200), "8", &end));
     assert!(!after_end(&Termination::ThroughAll, "7", &end));
+}
+
+#[test]
+fn a_scan_that_names_only_the_reference_takes_the_face_that_the_walk_reads_in_it() {
+    let list = vec![77, 5, 7, 0, 268];
+    let end = WalkedEndSpec {
+        header: 44,
+        kind_at: 60,
+        end: 200,
+        marks: [0; 3],
+        references: None,
+        direction: None,
+        target: Some(WalkedEndTarget::Face {
+            marker: 150,
+            list: Some(list.clone()),
+            foreign: Some(ForeignEntity::default()),
+        }),
+    };
+    for (scanned, named) in [(100, true), (150, true), (160, false), (30, false)] {
+        let mut vote = Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Lane {
+                reference: single_face_reference("7", scanned),
+                canonical: None,
+            },
+            selection: None,
+            walked: None,
+            identity: String::new(),
+        };
+        walked_target(&mut vote, "7", &end);
+        let Termination::Face { walked, .. } = vote else {
+            panic!("a face")
+        };
+        let face = named.then(|| WalkedFace {
+            list: list.clone(),
+            foreign: Some(ForeignEntity::default()),
+        });
+        assert_eq!(walked, face, "a reference scanned at {scanned}");
+    }
 }

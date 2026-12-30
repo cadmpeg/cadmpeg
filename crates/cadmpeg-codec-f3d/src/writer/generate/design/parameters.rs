@@ -209,6 +209,18 @@ pub(in crate::writer::generate) struct NativeParameters {
     losses: Vec<LossNote>,
 }
 
+impl<'a> DestinationParameter<'a> {
+    fn unowned(index: u32, name: &'a str, expression: &'a str, evaluated: f64) -> Self {
+        Self {
+            index,
+            owner: None,
+            name,
+            expression,
+            evaluated,
+        }
+    }
+}
+
 impl NativeParameters {
     pub(in crate::writer::generate) fn destinations(&self) -> DestinationParameters<'_> {
         self.placed
@@ -216,13 +228,12 @@ impl NativeParameters {
             .map(|(id, placed)| {
                 (
                     id.clone(),
-                    DestinationParameter {
-                        index: placed.index,
-                        owner: None,
-                        name: &placed.name,
-                        expression: &placed.expression,
-                        evaluated: placed.evaluated,
-                    },
+                    DestinationParameter::unowned(
+                        placed.index,
+                        &placed.name,
+                        &placed.expression,
+                        placed.evaluated,
+                    ),
                 )
             })
             .chain(self.appended.destinations(&self.indices))
@@ -289,14 +300,14 @@ impl Form {
     /// centimetres, angles in radians).
     fn database(self, canonical: f64) -> f64 {
         match self {
-            Self::Length => canonical / 10.0,
+            Self::Length => canonical / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => canonical,
         }
     }
 
     fn canonical(self, database: f64) -> f64 {
         match self {
-            Self::Length => database * 10.0,
+            Self::Length => database * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => database,
         }
     }
@@ -1003,13 +1014,12 @@ impl ParameterPlan {
             .map(|(parameter, &index)| {
                 (
                     parameter.source.clone(),
-                    DestinationParameter {
+                    DestinationParameter::unowned(
                         index,
-                        owner: None,
-                        name: &parameter.name,
-                        expression: &parameter.expression,
-                        evaluated: parameter.evaluated,
-                    },
+                        &parameter.name,
+                        &parameter.expression,
+                        parameter.evaluated,
+                    ),
                 )
             })
             .collect()

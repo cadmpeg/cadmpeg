@@ -151,6 +151,9 @@ impl History {
         let mut nested: BTreeMap<String, Step> = BTreeMap::new();
         for container in &design.containers {
             let id = container.id().as_str().to_owned();
+            if history.members.contains_key(&id) {
+                continue;
+            }
             let order = match container {
                 Container::Ordered { .. } => ContainerOrder::Ordered,
                 Container::Unordered { .. } => ContainerOrder::Unordered,

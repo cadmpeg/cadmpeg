@@ -399,20 +399,18 @@ impl<'a> Reach<'a> {
 
 impl States {
     pub fn new(design: &Design) -> Self {
-        let containers: BTreeMap<&str, &Container> = design
-            .containers
-            .iter()
-            .map(|container| (container.id().as_str(), container))
-            .collect();
-        let rollbacks = design
-            .containers
-            .iter()
-            .filter_map(|container| {
-                container
-                    .rollback_position()
-                    .map(|position| (container.id().as_str().to_owned(), position))
-            })
-            .collect();
+        let mut containers: BTreeMap<&str, &Container> = BTreeMap::new();
+        let mut rollbacks: BTreeMap<String, Position> = BTreeMap::new();
+        for container in &design.containers {
+            let id = container.id().as_str();
+            if containers.contains_key(id) {
+                continue;
+            }
+            containers.insert(id, container);
+            if let Some(position) = container.rollback_position() {
+                rollbacks.insert(id.to_owned(), position);
+            }
+        }
         let arrangements: std::collections::HashSet<_> = design
             .arrangements
             .iter()

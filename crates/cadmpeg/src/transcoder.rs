@@ -662,6 +662,14 @@ fn binary_stdout_refusal(
     .into()
 }
 
+fn one_stdout_refusal(format: Format, files: usize) -> ApplicationError {
+    ApplicationError::from(anyhow!(
+        "the {} encode writes {files} files, and standard output takes one; name an output file",
+        format.name()
+    ))
+    .at_stage(RefusalStage::Plan)
+}
+
 fn is_resource_limit(error: &ApplicationError) -> bool {
     matches!(
         error.refusal(),
@@ -703,6 +711,11 @@ impl<'a> PreparedConversion<'a> {
         if let Some(names) = &names {
             input = input.with_outputs(Outputs::Named(names));
         }
+        let path = self.destination.path();
+        let stem = path.and_then(|path| Some(path.file_stem()?.to_string_lossy()));
+        if let Some(stem) = &stem {
+            input = input.with_stem(stem);
+        }
         if let Some(spool) = &self.spool {
             input = input.with_spool(spool, self.document.rendering.as_ref());
         }
@@ -722,7 +735,14 @@ impl<'a> PreparedConversion<'a> {
                 .with_load(&self.document));
             }
         };
-        if matches!(self.destination, ResolvedDestination::Stdout) && !self.allow_binary_stdout {
+        let stdout = matches!(self.destination, ResolvedDestination::Stdout);
+        if stdout && plan.outputs().len() > 1 {
+            return Err(one_stdout_refusal(
+                self.selection.format,
+                plan.outputs().len(),
+            ));
+        }
+        if stdout && !self.allow_binary_stdout {
             if let Some(dialect) = plan
                 .report()
                 .target()
@@ -745,12 +765,7 @@ impl<'a> PreparedConversion<'a> {
         }
         let path = match &self.destination {
             ResolvedDestination::Stdout => {
-                return Err(ApplicationError::from(anyhow!(
-                    "the {} encode writes {} files, and standard output takes one; name an output file",
-                    self.selection.format.name(),
-                    definitions.len()
-                ))
-                .at_stage(RefusalStage::Plan));
+                return Err(one_stdout_refusal(self.selection.format, definitions.len()));
             }
             ResolvedDestination::File(path) => path,
         };
