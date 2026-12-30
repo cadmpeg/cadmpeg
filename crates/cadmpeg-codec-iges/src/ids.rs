@@ -34,9 +34,9 @@ pub(crate) fn directory_lookup_key<'a>(
         }
     }
     let length = prefix.len().checked_add(digits.len().checked_sub(start)?)?;
-    let result = storage.get_mut(..length)?;
-    result[..prefix.len()].copy_from_slice(prefix.as_bytes());
-    result[prefix.len()..].copy_from_slice(&digits[start..]);
+    let result = cadmpeg_core::bytes::slot_mut(storage, 0, length).ok()?;
+    cadmpeg_core::bytes::overwrite(result, 0, prefix.as_bytes()).ok()?;
+    cadmpeg_core::bytes::overwrite(result, prefix.len(), &digits[start..]).ok()?;
     std::str::from_utf8(result).ok()
 }
 

@@ -626,9 +626,10 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             "oppositeDirection",
         ] {
             if source.flag(key)? {
-                return Err(Refusal::form(format!(
-                    "versioned hole row {key} selects unsupported geometry"
-                )));
+                return Err(Refusal::new(
+                    Cause::HoleVersion,
+                    format!("versioned hole row {key} selects unsupported geometry"),
+                ));
             }
         }
         for row in source.record["parameters"]
@@ -639,9 +640,10 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                 if key.ends_with("V3")
                     || (key.ends_with("V2") && key != "isV2" && !features::versioned_hole_row(key))
                 {
-                    return Err(Refusal::form(format!(
-                        "versioned hole row {key} changes the V2 definition"
-                    )));
+                    return Err(Refusal::new(
+                        Cause::HoleVersion,
+                        format!("versioned hole row {key} changes the V2 definition"),
+                    ));
                 }
             }
         }

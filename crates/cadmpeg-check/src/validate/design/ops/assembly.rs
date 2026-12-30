@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
-use super::{body, error, Site};
+use super::{body, error, missing_record, Site};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{
     BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
@@ -53,9 +53,10 @@ fn check_owned(
     findings: &mut Vec<Finding>,
 ) {
     if !index.occurrences.contains_key(occurrence) {
-        error(
+        missing_record(
             findings,
             site.entity,
+            occurrence,
             cadmpeg_ir::rule!(
                 "design.names-no-occurrence-model",
                 "{field} names {occurrence}, which is no occurrence of the model"
@@ -64,9 +65,10 @@ fn check_owned(
         return;
     }
     let Some(owner) = owner(index, occurrence) else {
-        error(
+        missing_record(
             findings,
             site.entity,
+            occurrence,
             cadmpeg_ir::rule!(
                 "design.names-no-definition-owns",
                 "{field} names {occurrence}, which no definition owns"
@@ -1042,9 +1044,10 @@ pub(super) fn check_component(
     let spanned = index.spanned_definitions(scope);
     if !index.spans_marked(&spanned) && (spanned.len() < 2 || !spanned.contains(component.as_str()))
     {
-        error(
+        missing_record(
             findings,
             feature.id.as_str(),
+            component.as_str(),
             cadmpeg_ir::rule!(
                 "design.feature-component-names-no-definition-scope",
                 "Feature.component names {}, which is no definition its scope spans beside its own",
@@ -1063,9 +1066,10 @@ pub(super) fn check_driven_by(
         return;
     };
     if !index.features.contains_key(driver.as_str()) {
-        error(
+        missing_record(
             findings,
             feature.id.as_str(),
+            driver.as_str(),
             cadmpeg_ir::rule!(
                 "design.feature-driven-names-no-feature-design",
                 "the feature is driven by {}, which is no feature of the design",

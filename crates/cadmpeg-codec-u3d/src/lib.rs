@@ -19,8 +19,10 @@ mod decode;
 mod dialect;
 mod loss;
 mod pdf;
+mod pdf_views;
 #[cfg(test)]
 mod review;
+mod texture;
 mod u3d;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
@@ -77,3 +79,5 @@ mod integration_tests;
 mod test_support;
 #[cfg(test)]
 mod wave1_tests;
+#[cfg(test)]
+mod wave2_tests;

@@ -233,8 +233,9 @@ struct Fields<'a> {
 
 impl Fields<'_> {
     fn literal(&mut self, expected: &[u8]) -> Option<()> {
-        let end = self.at.checked_add(expected.len())?;
-        (self.frame.get(self.at..end)? == expected).then_some(())?;
+        let mut end = self.at;
+        (cadmpeg_core::bytes::take_at(self.frame, &mut end, expected.len())? == expected)
+            .then_some(())?;
         self.at = end;
         Some(())
     }

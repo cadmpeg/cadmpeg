@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 
 use super::picks::{self, Class};
-use super::{assembly, error, Site};
+use super::{assembly, error, missing_record, Site};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
@@ -343,9 +343,10 @@ fn check_generated_members(
 ) {
     for &feature in listed {
         match index.features.get(feature) {
-            None => error(
+            None => missing_record(
                 findings,
                 site.entity,
+                feature,
                 cadmpeg_ir::rule!(
                     "design.no-feature-design",
                     "{what} {feature} is no feature of the design"
@@ -955,9 +956,10 @@ pub(super) fn check_template_instance(
             .get(parameter.parameter.as_str())
             .map(|p| p.scope.as_str());
         if scope.is_none() || (site.scope.is_some() && scope != site.scope) {
-            error(
+            missing_record(
                 findings,
                 site.entity,
+                parameter.parameter.as_str(),
                 cadmpeg_ir::rule!(
                     "design.template-parameter-no-parameter-instance-scope",
                     "template parameter {} is no parameter of the instance's scope",

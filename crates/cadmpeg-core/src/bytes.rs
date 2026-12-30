@@ -153,9 +153,153 @@ pub fn find_iter<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item
     search.into_iter().flatten()
 }
 
+/// Return `bytes[*at..*at + len]` and advance `*at`, distinguishing overflow from truncation.
+pub fn take_at_checked<'a>(
+    bytes: &'a [u8],
+    at: &mut usize,
+    len: usize,
+) -> Result<&'a [u8], RangeError> {
+    let end = at.checked_add(len).ok_or(RangeError::Overflow)?;
+    let slice = bytes.get(*at..end).ok_or(RangeError::Truncated)?;
+    *at = end;
+    Ok(slice)
+}
+
+/// Return `bytes[*at..*at + len]` and advance `*at`, or `None` on overflow or truncation.
+pub fn take_at<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
+    take_at_checked(bytes, at, len).ok()
+}
+
+/// Why an in-place byte write was refused without changing the buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeError {
+    /// The offset does not fit in `usize`.
+    AddressSpace,
+    /// Adding the field width to the offset overflowed `usize`.
+    Overflow,
+    /// The byte range extends past the buffer.
+    Truncated,
+}
+
+impl std::fmt::Display for RangeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::AddressSpace => "exceeds address space",
+            Self::Overflow => "offset overflows",
+            Self::Truncated => "is truncated",
+        })
+    }
+}
+
+/// Return the mutable byte range `offset..offset + len` inside `bytes`.
+pub fn slot_mut(bytes: &mut [u8], offset: usize, len: usize) -> Result<&mut [u8], RangeError> {
+    let end = offset.checked_add(len).ok_or(RangeError::Overflow)?;
+    bytes.get_mut(offset..end).ok_or(RangeError::Truncated)
+}
+
+/// Copy `value` into `bytes` at `offset` if the full range fits.
+pub fn overwrite(bytes: &mut [u8], offset: usize, value: &[u8]) -> Result<(), RangeError> {
+    slot_mut(bytes, offset, value.len())?.copy_from_slice(value);
+    Ok(())
+}
+
+/// Copy `value` into `bytes` at a `u64` offset if the full range fits.
+pub fn overwrite_at(bytes: &mut [u8], offset: u64, value: &[u8]) -> Result<(), RangeError> {
+    let start = usize::try_from(offset).map_err(|_| RangeError::AddressSpace)?;
+    overwrite(bytes, start, value)
+}
+
+/// Why a fixed-width in-place replacement was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedWriteError {
+    /// The replacement byte length differs from the stored length.
+    Resize,
+    /// The stored range could not be written in place.
+    Range(RangeError),
+}
+
+/// Copy `value` into `bytes` at `offset` only when its byte length equals `stored_len`.
+pub fn replace_same_length(
+    bytes: &mut [u8],
+    offset: u64,
+    stored_len: usize,
+    value: &[u8],
+) -> Result<(), FixedWriteError> {
+    if value.len() != stored_len {
+        return Err(FixedWriteError::Resize);
+    }
+    overwrite_at(bytes, offset, value).map_err(FixedWriteError::Range)
+}
+
+/// One replacement over a byte range of the original source buffer.
+pub struct Splice<'a> {
+    /// Range in the original source buffer to replace.
+    pub range: std::ops::Range<usize>,
+    /// Replacement bytes.
+    pub with: std::borrow::Cow<'a, [u8]>,
+}
+
+/// Why a set of source-relative splices could not be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpliceError {
+    /// A range is inverted (`start > end`) or extends past the source buffer.
+    OutOfBounds,
+    /// Two ranges overlap.
+    Overlap,
+    /// A boundary or replacement breaks UTF-8 validity.
+    Utf8,
+}
+
+/// Apply source-relative byte replacements in one forward pass, refusing
+/// out-of-bounds, inverted, or overlapping ranges.
+pub fn splice(source: &[u8], edits: &mut [Splice<'_>]) -> Result<Vec<u8>, SpliceError> {
+    edits.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
+    let mut cursor = 0;
+    for edit in edits.iter() {
+        if edit.range.start > edit.range.end || edit.range.end > source.len() {
+            return Err(SpliceError::OutOfBounds);
+        }
+        if edit.range.start < cursor {
+            return Err(SpliceError::Overlap);
+        }
+        cursor = edit.range.end;
+    }
+    let mut out = Vec::with_capacity(source.len());
+    let mut at = 0;
+    for edit in edits.iter() {
+        out.extend_from_slice(&source[at..edit.range.start]);
+        out.extend_from_slice(&edit.with);
+        at = edit.range.end;
+    }
+    out.extend_from_slice(&source[at..]);
+    Ok(out)
+}
+
+/// Apply source-relative UTF-8 replacements via [`splice`].
+pub fn splice_str(source: &str, edits: &mut [Splice<'_>]) -> Result<String, SpliceError> {
+    if edits
+        .iter()
+        .any(|edit| edit.range.start > edit.range.end || edit.range.end > source.len())
+    {
+        return Err(SpliceError::OutOfBounds);
+    }
+    if edits.iter().any(|edit| {
+        !source.is_char_boundary(edit.range.start) || !source.is_char_boundary(edit.range.end)
+    }) {
+        return Err(SpliceError::Utf8);
+    }
+    let bytes = splice(source.as_bytes(), edits)?;
+    String::from_utf8(bytes).map_err(|_| SpliceError::Utf8)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{contains, find, find_from, find_in, find_iter};
+    use super::{
+        contains, find, find_from, find_in, find_iter, overwrite, overwrite_at,
+        replace_same_length, splice, splice_str, take_at, FixedWriteError, RangeError, Splice,
+        SpliceError,
+    };
+    use std::borrow::Cow;
 
     #[test]
     fn empty_needle_is_never_a_match() {
@@ -166,6 +310,84 @@ mod tests {
         assert_eq!(
             find_iter(b"abc", b"").collect::<Vec<_>>(),
             Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn take_at_advances_and_rejects_overflow_or_short_slice() {
+        let mut at = 1;
+        assert_eq!(take_at(b"abcd", &mut at, 2), Some(b"bc".as_slice()));
+        assert_eq!(at, 3);
+        assert_eq!(take_at(b"abcd", &mut at, 2), None);
+        assert_eq!(at, 3);
+        let mut max = usize::MAX;
+        assert_eq!(take_at(b"a", &mut max, 1), None);
+    }
+
+    #[test]
+    fn overwrite_and_replace_same_length_check_bounds_and_width() {
+        let mut buf = [0_u8; 6];
+        overwrite(&mut buf, 2, b"ab").unwrap();
+        assert_eq!(&buf, &[0, 0, b'a', b'b', 0, 0]);
+        assert_eq!(
+            overwrite(&mut buf, usize::MAX, b"x"),
+            Err(RangeError::Overflow)
+        );
+        assert_eq!(overwrite(&mut buf, 5, b"xy"), Err(RangeError::Truncated));
+        assert_eq!(
+            overwrite_at(&mut buf, u64::MAX, b"x"),
+            Err(RangeError::Overflow)
+        );
+        assert_eq!(
+            replace_same_length(&mut buf, 2, 2, b"xyz"),
+            Err(FixedWriteError::Resize)
+        );
+        replace_same_length(&mut buf, 2, 2, b"cd").unwrap();
+        assert_eq!(&buf, &[0, 0, b'c', b'd', 0, 0]);
+    }
+
+    #[test]
+    fn splice_sorts_rejects_overlap_and_checks_utf8() {
+        let mut edits = [
+            Splice {
+                range: 4..5,
+                with: Cow::Borrowed(b"!"),
+            },
+            Splice {
+                range: 0..2,
+                with: Cow::Borrowed(b"HI"),
+            },
+        ];
+        assert_eq!(splice(b"hello", &mut edits).unwrap(), b"HIll!");
+        let mut overlap = [
+            Splice {
+                range: 1..3,
+                with: Cow::Borrowed(b"x"),
+            },
+            Splice {
+                range: 2..4,
+                with: Cow::Borrowed(b"y"),
+            },
+        ];
+        assert_eq!(splice(b"abcd", &mut overlap), Err(SpliceError::Overlap));
+        let mut bad = [Splice {
+            range: 0..1,
+            with: Cow::Borrowed(b"x"),
+        }];
+        assert_eq!(splice_str("é", &mut bad), Err(SpliceError::Utf8));
+        let (start, end) = (2, 1);
+        let mut oob = [Splice {
+            range: start..end,
+            with: Cow::Borrowed(b""),
+        }];
+        assert_eq!(splice(b"ab", &mut oob), Err(SpliceError::OutOfBounds));
+        let mut past_end = [Splice {
+            range: 0..10,
+            with: Cow::Borrowed(b"x"),
+        }];
+        assert_eq!(
+            splice_str("ab", &mut past_end),
+            Err(SpliceError::OutOfBounds)
         );
     }
 }

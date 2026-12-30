@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{joint_trees, JointTree};
+use super::{joint_trees, link_trees, JointTree};
 use crate::design::construction::FrameAxis;
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -201,4 +201,54 @@ fn a_joint_with_a_motion_of_its_first_frame_is_not_taken_from_its_second() {
     let trees = joint_trees(&ir);
     assert_eq!(held(&trees[0]), [("", "a", "1")]);
     assert_eq!(closing(&trees[1]), ["2"]);
+}
+
+#[test]
+fn a_link_is_held_from_either_side_of_a_joint() {
+    let slot = JointMotion::PinSlot {
+        axis: FrameAxis::Z,
+        slide: FrameAxis::X,
+    };
+    let ir = document(&[
+        ("1", ["", "a"], JointMotion::Rigid),
+        ("2", ["b", "a"], slot),
+        ("3", ["b", "c"], HINGE),
+    ]);
+    let trees = link_trees(&ir, |_| true);
+    assert_eq!(trees.len(), 1);
+    let expected = [("", "a", "1"), ("a", "b", "2"), ("b", "c", "3")];
+    assert_eq!(held(&trees[0]), expected);
+    assert_eq!(trees[0].joints[1].child_side, 0);
+}
+
+#[test]
+fn a_joint_outside_the_articulation_holds_a_link_that_no_other_joint_holds() {
+    let mut ir = document(&[
+        ("1", ["", "a"], JointMotion::Rigid),
+        ("2", ["a", "b"], HINGE),
+        ("3", ["c", "b"], HINGE),
+        ("4", ["", "d"], HINGE),
+        ("5", ["a", "d"], HINGE),
+        ("6", ["", "e"], HINGE),
+    ]);
+    for index in [1, 4, 5] {
+        joint(&mut ir, index).outside_articulation = Some(true);
+    }
+    let trees = link_trees(&ir, |_| true);
+    let all: Vec<_> = trees.iter().map(held).collect();
+    let first = vec![("", "a", "1"), ("a", "b", "2"), ("b", "c", "3")];
+    assert_eq!(all, [first, vec![("", "d", "4")], vec![("", "e", "6")]]);
+    assert_eq!(closing(&trees[0]), ["5"]);
+}
+
+#[test]
+fn a_joint_that_is_not_read_holds_no_link() {
+    let ir = document(&[
+        ("1", ["", "a"], JointMotion::Rigid),
+        ("2", ["a", "b"], JointMotion::Ball),
+        ("3", ["a", "b"], HINGE),
+    ]);
+    let trees = link_trees(&ir, |feature| key(feature.id.as_str()) != "2");
+    assert_eq!(held(&trees[0]), [("", "a", "1"), ("a", "b", "3")]);
+    assert_eq!(closing(&trees[0]), ["2"]);
 }
