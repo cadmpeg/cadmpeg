@@ -308,6 +308,41 @@ impl StringInterner {
             == Some(bytes)
     }
 
+    #[inline]
+    fn name_matches(&self, node: NodeId, id: &str) -> bool {
+        let idx = node.index();
+        if node == NodeId::SUPER_ROOT || idx >= self.spans.len() {
+            return false;
+        }
+        let span = self.spans[idx];
+        if span.len != 0 {
+            return self.eq_name_bytes(node.0, id.as_bytes());
+        }
+        if id.is_empty() {
+            if self.buckets.is_empty() {
+                return false;
+            }
+            let hash = Self::hash_bytes(&[]);
+            let mask = self.buckets.len().abs_diff(1);
+            let mut bidx = Self::bucket_index(hash, mask);
+            loop {
+                let b = self.buckets[bidx];
+                if b.node == 0 {
+                    return false;
+                }
+                if b.hash == hash && b.node == node.0 && self.spans[index_from_u32(b.node)].len == 0
+                {
+                    return true;
+                }
+                bidx = bidx.checked_add(1).map_or(0, |n| n & mask);
+            }
+        }
+        self.overflow
+            .as_deref()
+            .and_then(|ov| ov.get(id))
+            .is_some_and(|&mapped| mapped == node)
+    }
+
     fn get_or_insert_with(
         &mut self,
         id: &str,
@@ -578,6 +613,12 @@ impl WitnessReachGraph {
             witness_child_pos.push(NONE_POS);
             Ok(NodeId(raw))
         })
+    }
+
+    /// Returns whether `node` was interned with the exact identity string `id`.
+    #[inline]
+    pub(crate) fn name_matches(&self, node: NodeId, id: &str) -> bool {
+        self.names.name_matches(node, id)
     }
 
     /// Whether `node` is currently reachable from the active seed set.
@@ -1357,5 +1398,24 @@ mod tests {
         assert!(graph.remove_edge(edge));
         graph.edge_generations[edge.index()] = u32::MAX;
         assert!(graph.add_edge(a, b).is_err());
+    }
+
+    #[test]
+    fn name_matches_distinguishes_overflow_anonymous_and_empty_names() {
+        let mut graph = WitnessReachGraph::new();
+        let normal = graph.intern("f3d:body:normal").unwrap();
+        let empty = graph.intern("").unwrap();
+        let long_str = "x".repeat(usize::from(u16::MAX) + 1);
+        let overflow = graph.intern(&long_str).unwrap();
+        let anon = graph.add_node().unwrap();
+
+        assert!(graph.name_matches(normal, "f3d:body:normal"));
+        assert!(!graph.name_matches(normal, ""));
+        assert!(graph.name_matches(empty, ""));
+        assert!(!graph.name_matches(empty, "f3d:body:normal"));
+        assert!(graph.name_matches(overflow, &long_str));
+        assert!(!graph.name_matches(overflow, ""));
+        assert!(!graph.name_matches(anon, ""));
+        assert!(!graph.name_matches(NodeId::SUPER_ROOT, ""));
     }
 }

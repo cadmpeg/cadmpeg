@@ -1106,7 +1106,11 @@ impl StateReader {
         };
 
         let max_wave_len = if active_count > 50_000 {
-            wave_width.clamp(4, 6)
+            if wave_width <= 1 {
+                1
+            } else {
+                wave_width.clamp(4, 6)
+            }
         } else {
             wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16))
         };
