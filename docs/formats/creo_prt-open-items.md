@@ -723,13 +723,16 @@ grouped lattice (`0x19..=0x4a`, `0x4b..=0xdf`, `0xa4`, `0x0f`/`0x10`/`0x18`,
 and `0xe4..=0xe6` repeat runs) are now decoded when they consume the declared
 slots (and, for `local_sys`, form a strictly right-handed orthonormal upper
 3×3 matrix). That covers `0x19`, `0x1b`, `0x32`, `0x3b`, `0x4a`, and `0x4f`,
-`0x53`, `0x58` when un-truncated; `splsrf` `u_params`/`v_params` now also
-accept `0x18` before a positive DICT opener (`0x5b..=0xa3`),
-`0x00 <constant_tag> <low_byte>` constant overrides (including `0x12` = π/2),
-and trailing `f1 f7 <nonzero_ref>` block closes. Remaining open cases include
-`envlp` fields carrying undefined lead bytes (such as `0x0d` and `0xd7`, or
-`0xe3` mantissa bytes inside unbounded `envlp` payloads) and `end_tangts`
-payloads truncated before the sixth complete scalar slot. Lead byte `0x52` in
+`0x53`, `0x58` when un-truncated; `splsrf` `i_points`, `end_u_tangts`,
+`end_v_tangts`, `end_uv_deriv`, `u_params`, and `v_params` (and positional
+`splsrf` prototype replays) now use the §9.1 `frame_scalar` lane with
+`0xe4..=0xe6` repeats and `0x00 <constant_tag> <low_byte>` constant overrides
+(including `0x0b` = `0.06` and `0x12` = π/2), and `u_params`/`v_params` accept
+trailing `f1 f7 <nonzero_ref>` block closes. Named `envlp` fields now accept
+`0x0d` (`0.25`) and bound their declared slot count so `0xe3` mantissa bytes
+inside a complete scalar token (for example `0xd7`) do not truncate the field.
+Remaining open cases include `end_tangts` payloads truncated before the sixth
+complete scalar slot. Lead byte `0x52` in
 named `local_sys` bodies is the seven-byte positive dictionary form with high
 bytes `0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]`
 at slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
