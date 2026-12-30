@@ -525,6 +525,23 @@ impl ExactProfiles {
         Some(held.filter(|entity| entity.names_face()).collect())
     }
 
+    /// The members of the groups of entities (`moCompEntGroup_c`) in `span` of the lane `lane`, in
+    /// stream order. A group with an unread member gives none.
+    pub(crate) fn groups_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Vec<&[crate::carchive::reader::WalkedEntity]> {
+        let Some(walk) = self.through(lane, span) else {
+            return Vec::new();
+        };
+        let groups = &walk.groups;
+        let [first, last] =
+            [span.start, span.end].map(|at| groups.partition_point(|(end, _)| *end <= at));
+        let held = groups.get(first..last).unwrap_or_default().iter();
+        held.map(|(_, members)| &members[..]).collect()
+    }
+
     pub(crate) fn entities_in(
         &self,
         lane: &str,

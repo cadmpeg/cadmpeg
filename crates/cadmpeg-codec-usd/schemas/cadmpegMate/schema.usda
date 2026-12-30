@@ -223,3 +223,20 @@ class "CadmpegConnectorAPI" (
         """
     )
 }
+
+class "CadmpegJointLinkAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "JointLinkAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A light body between two UsdPhysics joints that together state one joint
+    of the design. It is no component. A joint that slides and has one more
+    freedom is a chain of prismatic and revolute joints with a link between
+    each two, because PhysX locks each translation of a PhysicsJoint in an
+    articulation.
+    """
+)
+{
+}
