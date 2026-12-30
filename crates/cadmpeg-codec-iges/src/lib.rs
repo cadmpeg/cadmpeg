@@ -207,6 +207,7 @@ impl EncoderBackend for IgesCodec {
     const NAME: &'static str = "IGES";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = true;
+    const APPLIES_DEACTIVATION: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(IgesVersion::TARGETS, Some(4));

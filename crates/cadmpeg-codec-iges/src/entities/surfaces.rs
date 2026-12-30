@@ -1103,10 +1103,36 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let u_domain = [finite_u_knots[u_degree_usize], finite_u_knots[u_count]];
-    let v_domain = [finite_v_knots[v_degree_usize], finite_v_knots[v_count]];
-    let raw_u_knots = finite_u_knots.into_iter().map(FiniteReal::get).collect();
-    let raw_v_knots = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_u_knots: Vec<f64> = finite_u_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_v_knots: Vec<f64> = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let (Some(u_raw_domain), Some(v_raw_domain)) = (
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(u_degree, &raw_u_knots, u_count),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(v_degree, &raw_v_knots, v_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot vector has no active domain"),
+        );
+        return Ok((losses, None));
+    };
+    let (Some(u0), Some(u1), Some(v0), Some(v1)) = (
+        FiniteReal::new(u_raw_domain[0]),
+        FiniteReal::new(u_raw_domain[1]),
+        FiniteReal::new(v_raw_domain[0]),
+        FiniteReal::new(v_raw_domain[1]),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot domain is non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let u_domain = [u0, u1];
+    let v_domain = [v0, v1];
     let (Ok(u_knots), Ok(v_knots)) = (KnotVector::new(raw_u_knots), KnotVector::new(raw_v_knots))
     else {
         super::push_geometry_loss(
