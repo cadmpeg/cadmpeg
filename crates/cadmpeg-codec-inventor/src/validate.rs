@@ -2599,39 +2599,6 @@ fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     finding_with_rule(NATIVE_RECORDS, check, message, entity)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn distinct_native_defects_emit_distinct_rule_names() {
-        let mut identity_findings = Vec::new();
-        unique(
-            &mut identity_findings,
-            ["dup-id", "dup-id"],
-            "Protein asset id",
-        );
-        let record_finding = finding(
-            Check::NativeLinks,
-            "missing segment_registry".into(),
-            Some("inventor:rse:structural-issue#segment_registry".into()),
-        );
-        let arena_finding = finding_with_rule(
-            NATIVE_ARENAS,
-            Check::NativeLinks,
-            "missing arenas".into(),
-            None,
-        );
-        assert_eq!(identity_findings.len(), 1);
-        let identity_rule = identity_findings[0].rule.as_str();
-        let arena_rule = arena_finding.rule.as_str();
-        let record_rule = record_finding.rule.as_str();
-        assert_ne!(identity_rule, arena_rule);
-        assert_ne!(identity_rule, record_rule);
-        assert_ne!(arena_rule, record_rule);
-    }
-}
-
 pub(crate) fn sketch_constraint_references(
     constraint: &crate::sketch::PmDcSketchConstraintPayload,
 ) -> Vec<PmDcReference> {

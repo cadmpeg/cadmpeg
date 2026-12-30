@@ -1080,3 +1080,31 @@ fn a_circular_count_word_is_not_a_record_link() -> TestResult {
     assert_eq!(circular_pattern_link_findings(reference)?, 1);
     Ok(())
 }
+
+#[test]
+fn distinct_native_defects_emit_distinct_rule_names() {
+    let mut identity_findings = Vec::new();
+    super::unique(
+        &mut identity_findings,
+        ["dup-id", "dup-id"],
+        "Protein asset id",
+    );
+    let record_finding = super::finding(
+        cadmpeg_ir::report::check::Check::NativeLinks,
+        "missing segment_registry".into(),
+        Some("inventor:rse:structural-issue#segment_registry".into()),
+    );
+    let arena_finding = super::finding_with_rule(
+        super::NATIVE_ARENAS,
+        cadmpeg_ir::report::check::Check::NativeLinks,
+        "missing arenas".into(),
+        None,
+    );
+    assert_eq!(identity_findings.len(), 1);
+    let identity_rule = identity_findings[0].rule.as_str();
+    let arena_rule = arena_finding.rule.as_str();
+    let record_rule = record_finding.rule.as_str();
+    assert_ne!(identity_rule, arena_rule);
+    assert_ne!(identity_rule, record_rule);
+    assert_ne!(arena_rule, record_rule);
+}
