@@ -3475,6 +3475,7 @@ fn build_ir(
             &mut read.nodes,
             &read.sketches,
             &histories,
+            |name| exact_profiles.reused_profile(sketch_lanes, name),
         );
         let chosen = |name: &str| {
             let mut lanes = sketch_lanes.iter();

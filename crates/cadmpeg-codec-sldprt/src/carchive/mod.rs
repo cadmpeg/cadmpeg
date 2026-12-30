@@ -99,6 +99,8 @@ pub(crate) struct Walk {
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
+    /// Each profile feature that reuses the sketch of another one, with the name of that one.
+    pub(crate) reused_profiles: Vec<(String, String)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -496,6 +498,7 @@ fn finish(
         sketches,
         slots: r.slots,
         shared_sketches: r.shared_sketches,
+        reused_profiles: r.reused_profiles,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,
