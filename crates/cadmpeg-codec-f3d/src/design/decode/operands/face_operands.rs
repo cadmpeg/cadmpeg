@@ -2,7 +2,7 @@
 //! Registered face operand frames and face operand decode.
 
 use super::edge_operands::is_surface_untrim_face_group;
-use super::face_operand_frames::parse_face_operand;
+use super::face_operand_frames::{parse_face_operand_with_index, RecipeIndex};
 use super::face_sources::OperandHeaderIndex;
 use super::sketch_profiles::parse_profile_curve_selection_prefix;
 use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
@@ -103,6 +103,15 @@ pub(super) fn registered_face_operand_frame(
     })
 }
 
+struct FaceOperandTask<'a> {
+    entry_name: &'a str,
+    bytes: &'a [u8],
+    records: std::sync::Arc<IndexedRecordOffsets>,
+    frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame<'a>,
+    is_pattern_face_seed: bool,
+    is_surface_trim_tool: bool,
+}
+
 pub(crate) fn decode_face_operands(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -170,6 +179,9 @@ pub(crate) fn decode_face_operands(
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut seen = HashSet::new();
+    let recipe_index = RecipeIndex::new(recipes);
+    let stream_types_index = crate::design::decode::meta::StreamTypesIndex::new(types);
+    let mut tasks = Vec::new();
     let grouped_members = groups
         .iter()
         .filter_map(|group| native_stream(&group.id).map(|stream| (stream, group)))
@@ -367,8 +379,7 @@ pub(crate) fn decode_face_operands(
                 built
             }
         };
-        let stream_types = is_sweep_profile
-            .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
+        let stream_types = is_sweep_profile.then(|| stream_types_index.by_entity(&entry.name));
         for (group_member_index, record_index) in group
             .members()
             .iter()
@@ -443,11 +454,11 @@ pub(crate) fn decode_face_operands(
                                 || *next > header.byte_offset
                         })
                 });
-            if let Some(operand) = parse_face_operand(
-                ctx,
+            tasks.push(FaceOperandTask {
+                entry_name: &entry.name,
                 bytes,
-                &records,
-                crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
+                records: std::sync::Arc::clone(&records),
+                frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
                     scope,
                     scope_reference_ordinal: group.scope_reference_ordinal,
                     group_ownership: Some((group.record_index, group_member_ordinal)),
@@ -455,38 +466,71 @@ pub(crate) fn decode_face_operands(
                     registered_frame,
                     header,
                 },
-                recipes,
-            ) {
-                let Some(operand) = crate::design::decode::record::recover(
-                    operand,
-                    &mut losses,
-                    cadmpeg_ir::unknown::part::Cause::Unreadable,
-                    {
-                        let record = crate::design::decode::record::DesignRecord::entity(
-                            &entry.name,
-                            header.record_index,
-                        );
-                        usize::try_from(header.byte_offset)
-                            .ok()
-                            .map_or(record, |offset| record.at(offset))
-                    },
-                    format_args!(
-                        "Face operand record {} in {}",
-                        header.record_index, entry.name
-                    ),
-                )?
-                else {
-                    continue;
-                };
-                if (!is_pattern_face_seed
-                    || operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
-                    && (!is_surface_trim_tool || operand.is_terminal_face_recipe())
+                is_pattern_face_seed,
+                is_surface_trim_tool,
+            });
+        }
+    }
+    let group_results = if tasks.len() >= 2 {
+        ctx.try_map_ordered_with(
+            cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
+            &tasks,
+            |ctx, task| {
+                Ok::<_, CodecError>(parse_face_operand_with_index(
+                    ctx,
+                    task.bytes,
+                    &task.records,
+                    task.frame,
+                    &recipe_index,
+                ))
+            },
+        )?
+    } else {
+        tasks
+            .iter()
+            .map(|task| {
+                parse_face_operand_with_index(
+                    ctx,
+                    task.bytes,
+                    &task.records,
+                    task.frame,
+                    &recipe_index,
+                )
+            })
+            .collect()
+    };
+    for (task, result) in tasks.iter().zip(group_results) {
+        if let Some(operand) = result {
+            let Some(operand) = crate::design::decode::record::recover(
+                operand,
+                &mut losses,
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
                 {
-                    out.push(operand);
-                }
+                    let record = crate::design::decode::record::DesignRecord::entity(
+                        task.entry_name,
+                        task.frame.header.record_index,
+                    );
+                    usize::try_from(task.frame.header.byte_offset)
+                        .ok()
+                        .map_or(record, |offset| record.at(offset))
+                },
+                format_args!(
+                    "Face operand record {} in {}",
+                    task.frame.header.record_index, task.entry_name
+                ),
+            )?
+            else {
+                continue;
+            };
+            if (!task.is_pattern_face_seed
+                || operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
+                && (!task.is_surface_trim_tool || operand.is_terminal_face_recipe())
+            {
+                out.push(operand);
             }
         }
     }
+    tasks.clear();
     for scope in scope_index.values().filter(|scope| {
         let is_legacy_as_built_421 =
             crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some();
@@ -531,7 +575,7 @@ pub(crate) fn decode_face_operands(
             cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
                 | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
         )
-        .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
+        .then(|| stream_types_index.by_entity(&entry.name));
         let circular =
             design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern);
         let axis_selection = scope
@@ -591,11 +635,11 @@ pub(crate) fn decode_face_operands(
                 } else {
                     None
                 };
-            if let Some(operand) = parse_face_operand(
-                ctx,
+            tasks.push(FaceOperandTask {
+                entry_name: &entry.name,
                 bytes,
-                &records,
-                crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
+                records: std::sync::Arc::clone(&records),
+                frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
                     scope,
                     scope_reference_ordinal,
                     group_ownership: None,
@@ -603,28 +647,60 @@ pub(crate) fn decode_face_operands(
                     registered_frame,
                     header,
                 },
-                recipes,
-            ) {
-                if let Some(operand) = crate::design::decode::record::recover(
-                    operand,
-                    &mut losses,
-                    cadmpeg_ir::unknown::part::Cause::Unreadable,
-                    {
-                        let record = crate::design::decode::record::DesignRecord::entity(
-                            &entry.name,
-                            header.record_index,
-                        );
-                        usize::try_from(header.byte_offset)
-                            .ok()
-                            .map_or(record, |offset| record.at(offset))
-                    },
-                    format_args!(
-                        "Face operand record {} in {}",
-                        header.record_index, entry.name
-                    ),
-                )? {
-                    out.push(operand);
-                }
+                is_pattern_face_seed: false,
+                is_surface_trim_tool: false,
+            });
+        }
+    }
+    let scope_results = if tasks.len() >= 2 {
+        ctx.try_map_ordered_with(
+            cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
+            &tasks,
+            |ctx, task| {
+                Ok::<_, CodecError>(parse_face_operand_with_index(
+                    ctx,
+                    task.bytes,
+                    &task.records,
+                    task.frame,
+                    &recipe_index,
+                ))
+            },
+        )?
+    } else {
+        tasks
+            .iter()
+            .map(|task| {
+                parse_face_operand_with_index(
+                    ctx,
+                    task.bytes,
+                    &task.records,
+                    task.frame,
+                    &recipe_index,
+                )
+            })
+            .collect()
+    };
+    for (task, result) in tasks.iter().zip(scope_results) {
+        if let Some(operand) = result {
+            if let Some(operand) = crate::design::decode::record::recover(
+                operand,
+                &mut losses,
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                {
+                    let record = crate::design::decode::record::DesignRecord::entity(
+                        task.entry_name,
+                        task.frame.header.record_index,
+                    );
+                    usize::try_from(task.frame.header.byte_offset)
+                        .ok()
+                        .map_or(record, |offset| record.at(offset))
+                },
+                format_args!(
+                    "Face operand record {} in {}",
+                    task.frame.header.record_index, task.entry_name
+                ),
+            )? {
+                out.push(operand);
             }
         }
     }
