@@ -274,6 +274,7 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                     duplicate_vertex_ids.insert(vertex);
                 } else {
                     coordinate_candidates.push((vertex, *coordinate));
+                    continue;
                 }
             }
         }
@@ -1267,5 +1268,91 @@ mod tests {
             resolve(partial_bucket_te, complete_tv),
             BTreeMap::from([(0, [0.0, 1.0])])
         );
+    }
+
+    #[test]
+    fn resolved_trim_vertex_coordinates_keeps_tangent_common_endpoint_under_roundoff() {
+        use crate::feature::definitions::{
+            FeatureSegment, FeatureSegmentKind, FeatureTrimVertex, FeatureTrimVertexTable,
+            FeatureVariableRow, FeatureVariableTable, ScalarLane, VariableType,
+        };
+        let shared = [-7.855_999_999_999_999, 8.306_000_000_000_001];
+        let points = BTreeMap::from([
+            (2, shared),
+            (3, [-7.855_999_999_999_999, 4.806]),
+            (5, [-7.106, 8.306_000_000_000_001]),
+            (10, [-7.481, 8.306_000_000_000_001]),
+        ]);
+        let definition = crate::feature::definitions::FeatureDefinition {
+            segments: Some(crate::test_support::segment_table(vec![
+                FeatureSegment {
+                    construction: false,
+                    kind: FeatureSegmentKind::Line([2, 3]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: None,
+                    radius_ref: None,
+                    radius2_ref: None,
+                    external_id: 22,
+                    body: Vec::new(),
+                    offset: 0,
+                },
+                FeatureSegment {
+                    construction: false,
+                    kind: FeatureSegmentKind::Arc([5, 2]),
+                    directions: [None; 3],
+                    center_id: Some(10),
+                    arc_orientation: Some(0),
+                    vertical_horizontal: None,
+                    radius_ref: Some(2),
+                    radius2_ref: None,
+                    external_id: 32,
+                    body: Vec::new(),
+                    offset: 0,
+                },
+            ])),
+            variables: Some(FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 1,
+                entity_ref: None,
+                rows: vec![FeatureVariableRow {
+                    variable_type: VariableType::Radius,
+                    key: 2,
+                    value: ScalarLane::Value(0.375),
+                    value_body: Vec::new(),
+                    guess: ScalarLane::Undefined,
+                    guess_body: Vec::new(),
+                    known: None,
+                    homogeneity: None,
+                    uvar_id: None,
+                    offset: 0,
+                }],
+                offset: 0,
+            }),
+            trim_vertices: Some(FeatureTrimVertexTable {
+                declared_count: None,
+                entity_ref: None,
+                entry_ref: None,
+                buckets: Vec::new(),
+                rows: vec![FeatureTrimVertex {
+                    vertex_id: 2,
+                    entities: vec![22, 32],
+                    offset: 0,
+                }],
+                offset: 0,
+            }),
+            ..blank_definition(1, None)
+        };
+        let resolved = crate::decode::with_service_context(|ctx| {
+            let radii = crate::decode::sketch::radii::resolved_section_radii(ctx, &definition)?;
+            Ok::<_, cadmpeg_core::CodecError>(resolved_trim_vertex_coordinates(
+                &definition,
+                &points,
+                &radii,
+            ))
+        })
+        .expect("resolve");
+        assert_eq!(resolved.get(&2).copied(), Some(shared));
     }
 }
