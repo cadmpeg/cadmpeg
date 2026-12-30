@@ -162,7 +162,13 @@ impl<'a> LiveRec<'a> {
     #[inline]
     fn head(self) -> &'a str {
         match self {
-            Self::Archive { .. } => self.name().split('-').next().unwrap_or(""),
+            Self::Archive { .. } => {
+                let name = self.name();
+                match memchr::memchr(b'-', name.as_bytes()) {
+                    Some(pos) => name.get(..pos).unwrap_or(name),
+                    None => name,
+                }
+            }
             Self::Legacy(record) => record.head(),
         }
     }
@@ -419,7 +425,16 @@ fn bind_with_source(
         .as_ref()
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    let parallel = workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
+    let effective_workers = if states.len() >= 8 && bytes.len() >= 512 << 10 {
+        let avail = cadmpeg_core::parallelism::available_helpers();
+        let dynamic = cadmpeg_core::parallelism()
+            .min(avail.checked_add(1).unwrap_or(avail))
+            .min(8);
+        workers.max(dynamic)
+    } else {
+        workers
+    };
+    let parallel = effective_workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
     let upper = states
         .len()
         .checked_mul(work_units(source.record_count()))
@@ -434,7 +449,7 @@ fn bind_with_source(
             saved_limit,
             bytes,
             work,
-            workers,
+            workers: effective_workers,
             started,
         };
         let bound = match plan_steps(views, &env) {
@@ -458,6 +473,7 @@ fn bind_with_source(
     let mut failure = None;
     let mut walker =
         cadmpeg_asm::history::EntityVersionWalker::new(views, active_count, archived_ids);
+    let mut transition_scratch = TransitionScratch::default();
     let mut broke = false;
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
@@ -484,13 +500,9 @@ fn bind_with_source(
                     break;
                 }
             };
-            let Some(mut transition) = transition_for_changes(
-                states[ordinal].state_id,
-                &older_rows,
-                versions,
-                states[index].state_id,
-                &newer_rows,
-                &newer_versions,
+            let Some(mut transition) = transition_scratch.between_changes(
+                (states[ordinal].state_id, &older_rows, versions),
+                (states[index].state_id, &newer_rows, &newer_versions),
                 &changed,
             ) else {
                 broke = true;
@@ -563,6 +575,14 @@ fn bind_with_source(
     Ok(stats)
 }
 
+#[derive(Default)]
+struct TransitionScratch {
+    slots: Vec<i64>,
+    old_versions: Vec<(i64, i64)>,
+    new_versions: Vec<(i64, i64)>,
+}
+
+#[cfg(test)]
 fn transition_for_changes<V: SlotVersions>(
     older_state_id: i64,
     old_topology: &AsmHistoricalTopology,
@@ -572,30 +592,43 @@ fn transition_for_changes<V: SlotVersions>(
     newer_versions: &V,
     changed: &Slots,
 ) -> Option<AsmHistoricalTransition> {
-    let mut slots: Vec<i64> = old_topology
-        .slots()
-        .into_iter()
-        .chain(new_topology.slots())
-        .chain(changed.iter().copied())
-        .collect();
-    slots.sort_unstable();
-    slots.dedup();
-    let project = |versions: &V| -> Vec<(i64, i64)> {
-        slots
-            .iter()
-            .filter_map(|slot| {
-                versions
-                    .revision_of(*slot)
-                    .map(|revision| (*slot, revision))
-            })
-            .collect()
-    };
-    let old_versions = project(older_versions);
-    let new_versions = project(newer_versions);
-    AsmHistoricalTransition::between_sorted(
-        Some((older_state_id, old_topology, &old_versions)),
-        (newer_state_id, new_topology, &new_versions),
+    TransitionScratch::default().between_changes(
+        (older_state_id, old_topology, older_versions),
+        (newer_state_id, new_topology, newer_versions),
+        changed,
     )
+}
+
+impl TransitionScratch {
+    fn between_changes<V: SlotVersions>(
+        &mut self,
+        older: (i64, &AsmHistoricalTopology, &V),
+        newer: (i64, &AsmHistoricalTopology, &V),
+        changed: &Slots,
+    ) -> Option<AsmHistoricalTransition> {
+        let (older_state_id, old_topology, older_versions) = older;
+        let (newer_state_id, new_topology, newer_versions) = newer;
+        self.slots.clear();
+        self.slots.extend(old_topology.slots());
+        self.slots.extend(new_topology.slots());
+        self.slots.extend(changed.iter().copied());
+        self.slots.sort_unstable();
+        self.slots.dedup();
+        self.old_versions.clear();
+        self.new_versions.clear();
+        for &slot in &self.slots {
+            if let Some(revision) = older_versions.revision_of(slot) {
+                self.old_versions.push((slot, revision));
+            }
+            if let Some(revision) = newer_versions.revision_of(slot) {
+                self.new_versions.push((slot, revision));
+            }
+        }
+        AsmHistoricalTransition::between_sorted(
+            Some((older_state_id, old_topology, &self.old_versions)),
+            (newer_state_id, new_topology, &self.new_versions),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -2999,6 +3032,7 @@ impl Fold<'_> {
         let jobs = &self.jobs;
         let edits = &self.edits;
         let step_base = self.step_base;
+        let pool: std::sync::Mutex<Vec<TransitionScratch>> = std::sync::Mutex::new(Vec::new());
         let compute = |index: usize| {
             let job: &TransitionJob = &jobs[index];
             let versions = |step| StepVersions {
@@ -3008,15 +3042,20 @@ impl Fold<'_> {
             };
             let older = versions(step_base + index + 1);
             let newer = versions(step_base + index);
-            let mut transition = transition_for_changes(
-                job.older_state_id,
-                &job.topology,
-                &older,
-                job.newer_state_id,
-                &job.prior,
-                &newer,
+            let mut scratch = pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop()
+                .unwrap_or_default();
+            let transition = scratch.between_changes(
+                (job.older_state_id, &job.topology, &older),
+                (job.newer_state_id, &job.prior, &newer),
                 &job.changed,
-            )?;
+            );
+            pool.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(scratch);
+            let mut transition = transition?;
             transition.geometry_unchanged =
                 source.transition_unchanged(&transition, &older, &newer);
             Some((job.newer_ordinal, transition))
@@ -3163,6 +3202,11 @@ fn try_bind_parallel(
         }
         let rest = remaining_plans.split_off(wave_len);
         let wave = std::mem::replace(&mut remaining_plans, rest);
+        let avail = cadmpeg_core::parallelism::available_helpers();
+        let pool_workers = cadmpeg_core::parallelism()
+            .min(avail.checked_add(1).unwrap_or(avail))
+            .min(8);
+        let wave_budget_workers = workers.max(pool_workers);
         let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
             if wave.len() == 1 {
                 let pair = [Some(&wave[0]), None];
@@ -3191,7 +3235,7 @@ fn try_bind_parallel(
             } else {
                 let mut wave_steps = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
-                        workers: workers.min(wave.len()),
+                        workers: wave_budget_workers.min(wave.len()),
                         max_inflight_weight: None,
                     },
                     &wave,
@@ -3207,8 +3251,14 @@ fn try_bind_parallel(
                     .collect();
                 (outputs, wave_steps)
             };
-        fold.steps(wave, outputs, workers, &initial_versions, source)?;
-        fold.transitions(workers, &initial_versions, source)?;
+        fold.steps(
+            wave,
+            outputs,
+            wave_budget_workers,
+            &initial_versions,
+            source,
+        )?;
+        fold.transitions(wave_budget_workers, &initial_versions, source)?;
         traces.extend(wave_traces);
     }
     let Fold {
@@ -5960,3 +6010,27 @@ fn wire_slots_into(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod head_fast_path_tests {
+    #[test]
+    fn memchr_head_matches_split_dash() {
+        for name in [
+            "",
+            "-",
+            "-tail",
+            "edge",
+            "edge-123",
+            "body-foo-bar",
+            "attrib-acad-custom",
+            "unicode-\u{00E9}-end",
+        ] {
+            let expected = name.split('-').next().unwrap_or("");
+            let actual = match memchr::memchr(b'-', name.as_bytes()) {
+                Some(pos) => name.get(..pos).unwrap_or(name),
+                None => name,
+            };
+            assert_eq!(actual, expected, "mismatch for {name:?}");
+        }
+    }
+}

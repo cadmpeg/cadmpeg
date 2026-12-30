@@ -913,7 +913,14 @@ pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Full, None, 1)
+    scan_in(
+        ctx,
+        root,
+        None,
+        ScanScope::Full,
+        None,
+        cadmpeg_core::parallelism(),
+    )
 }
 
 #[cfg(test)]
@@ -940,7 +947,7 @@ pub(crate) fn scan_member_in_pool<'a>(
         root,
         Some(&stream),
         ScanScope::Full,
-        1,
+        cadmpeg_core::parallelism(),
         ScanPools {
             buffers: None,
             expand_arena: None,
@@ -1394,8 +1401,64 @@ fn open_history_brep<'a>(
     Ok((facts, view))
 }
 
+fn fill_brep_attributes(
+    buf: &[u8],
+    kernel: Option<&KernelFraming>,
+    sha: Option<&Sha256Digest>,
+    attributes: &mut BTreeMap<String, String>,
+) {
+    let solved_record_limit = kernel.and_then(KernelFraming::solved_record_limit);
+    attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
+    if let Some(h) = kernel.and_then(KernelFraming::asm_header) {
+        attributes.insert("asm_width".to_owned(), h.width.to_string());
+        if let Some(v) = h.metadata.save_format_version {
+            attributes.insert("acis_save_format_version".to_owned(), v.to_string());
+        }
+        if let Some(v) = asm_header::record_count(buf) {
+            attributes.insert("asm_record_count".to_owned(), v.to_string());
+        }
+        if let Some(v) = h.metadata.entity_count {
+            attributes.insert("asm_entity_count".to_owned(), v.to_string());
+        }
+        if let Some(v) = h.metadata.flags {
+            attributes.insert("asm_flags".to_owned(), v.to_string());
+        }
+        if let Some(pf) = &h.metadata.product_family {
+            attributes.insert("product_family".to_owned(), pf.to_owned());
+        }
+        if let Some(pv) = &h.metadata.product_version {
+            attributes.insert("product_version".to_owned(), pv.to_owned());
+        }
+        if let Some(sd) = &h.metadata.save_date {
+            attributes.insert("save_date".to_owned(), sd.to_owned());
+        }
+        if let Some(s) = h.metadata.scale {
+            attributes.insert("scale".to_owned(), format!("{s}"));
+        }
+        if let Some(r) = h.metadata.linear {
+            attributes.insert("resabs".to_owned(), format!("{r}"));
+        }
+        if let Some(r) = h.metadata.angular {
+            attributes.insert("resnor".to_owned(), format!("{r}"));
+        }
+    }
+    match solved_record_limit {
+        Some(offset) => {
+            attributes.insert("history_partition_offset".to_owned(), offset.to_string());
+            attributes.insert("solved_record_len".to_owned(), offset.to_string());
+        }
+        None => {
+            attributes.insert("history_partition_offset".to_owned(), "none".to_string());
+        }
+    }
+    if let Some(sha) = sha {
+        attributes.insert("sha256".to_owned(), sha.as_str().to_owned());
+    }
+}
+
 enum Payload<'a> {
     Discard,
+    DeferToSerial,
     LazyBrep,
     Stored(&'a [u8]),
     Expanded(Box<[u8]>),
@@ -1503,11 +1566,22 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     let files = archive.entries();
     let defer_history = buffers.is_some() && !defer_members;
     let parallel_history = is_history_breps && expand_arena.is_some() && !defer_members;
-    let workers = if (buffers.is_some() || parallel_history) && !defer_members {
-        workers
-    } else {
-        1
-    };
+    let parallel_member_full = defer_member_history && scope == ScanScope::Full && !defer_members;
+    let parallel_inspect_breps = buffers.is_none()
+        && !parallel_history
+        && !parallel_member_full
+        && scope == ScanScope::Full
+        && !defer_members;
+    let avail_helpers = cadmpeg_core::parallelism::available_helpers();
+    let fork_workers =
+        if (buffers.is_some() || parallel_history || parallel_member_full) && !defer_members {
+            workers.min(avail_helpers.checked_add(1).unwrap_or(avail_helpers))
+        } else {
+            1
+        };
+    let cache_history_header_full =
+        scope == ScanScope::Full && (wants_history || buffers.is_none());
+    let mut pending_inspect: Vec<(usize, usize, &'a [u8], bool)> = Vec::new();
     for wave in cadmpeg_core::decode::wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, |file| {
         file.uncompressed_size
     }) {
@@ -1515,19 +1589,34 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
         let mut pending = ctx
             .fork_each_with(
                 cadmpeg_core::decode::ForkOptions {
-                    workers,
+                    workers: fork_workers,
                     max_inflight_weight: Some(WAVE_BYTES),
                 },
                 wave_files,
                 |file| file.uncompressed_size,
                 |local, file| {
                     let role = classify(&file.name);
+                    let is_brep_role =
+                        matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb);
+                    if parallel_member_full {
+                        if !is_brep_role
+                            || file.compression == cadmpeg_container::ZipCompression::Stored
+                        {
+                            return Some((local.take_trace(), Payload::DeferToSerial, None));
+                        }
+                        let view = archive.open(local, &file.name).ok()?;
+                        let framing =
+                            inspect_brep_with_header(view.window(), !geometry, compute_brep_sha256);
+                        return Some((
+                            local.take_trace(),
+                            Payload::PooledMemberHistory(Arc::from(view.window())),
+                            Some(framing),
+                        ));
+                    }
                     if skip(role, &file.name) {
                         file.stored(source_image).ok()?;
                         return Some((local.take_trace(), Payload::Discard, None));
                     }
-                    let is_brep_role =
-                        matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb);
                     if lazy_breps && is_brep_role {
                         file.stored(source_image).ok()?;
                         return Some((local.take_trace(), Payload::LazyBrep, None));
@@ -1555,10 +1644,9 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         if is_history_breps {
                             inspect_brep_history(view.window())
                         } else {
-                            let cache_history_header = scope == ScanScope::Full && wants_history;
                             inspect_brep_with_header(
                                 view.window(),
-                                cache_history_header,
+                                cache_history_header_full,
                                 compute_brep_sha256,
                             )
                         }
@@ -1668,10 +1756,12 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     })
                     .transpose()
             };
-            let (staged_history, staged) = if parallel_history {
-                (staged, None)
+            let (staged_history, staged_member_full, staged) = if parallel_history {
+                (staged, None, None)
+            } else if parallel_member_full {
+                (None, staged, None)
             } else {
-                (None, staged)
+                (None, None, staged)
             };
             let opened = if let Some((target_arena, (payload, facts))) =
                 expand_arena.zip(staged_history)
@@ -1694,15 +1784,23 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
-                    Payload::LazyBrep
+                    Payload::DeferToSerial
+                    | Payload::LazyBrep
                     | Payload::DeferredHistory { .. }
                     | Payload::RetainedHistory { .. } => None,
                 })?)
+            } else if let Some((Payload::PooledMemberHistory(full), facts)) = staged_member_full {
+                let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
+                history_pool.cache_raw_bytes(raw_key, Arc::clone(&full));
+                deferred_breps.insert(name.clone(), checkpoint.clone());
+                pooled_member_brep = Some(full);
+                framing = facts;
+                Ok(None)
             } else if let (Some((payload, facts)), Some(buffers)) = (staged, buffers.as_deref_mut())
             {
                 framing = facts;
                 let bytes = match payload {
-                    Payload::Discard => None,
+                    Payload::Discard | Payload::DeferToSerial => None,
                     Payload::LazyBrep => {
                         lazy_brep = true;
                         let len = usize::try_from(uncompressed_size).unwrap_or(0);
@@ -2062,6 +2160,31 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         lazy: false,
                     });
                 }
+            } else if parallel_inspect_breps
+                && framing.is_none()
+                && solved.is_none()
+                && pooled_member_brep.is_none()
+                && view.is_some()
+                && is_brep
+            {
+                if let Some(buf) = view.map(View::window) {
+                    pending_inspect.push((
+                        entries.len(),
+                        breps.len(),
+                        buf,
+                        scope == ScanScope::Full && !geometry,
+                    ));
+                    breps.push(BrepFacts {
+                        name: name.clone(),
+                        uncompressed_len: uncompressed_size,
+                        kernel: None,
+                        sha256: None,
+                        empty_history: false,
+                        history_boundary: None,
+                        cached_history_header: None,
+                        lazy: false,
+                    });
+                }
             } else if let Some(buf) = solved
                 .as_deref()
                 .or(pooled_member_brep.as_deref())
@@ -2080,56 +2203,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         compute_brep_sha256,
                     )
                 });
-                let solved_record_limit =
-                    kernel.as_ref().and_then(KernelFraming::solved_record_limit);
-                attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
-                if let Some(h) = kernel.as_ref().and_then(KernelFraming::asm_header) {
-                    attributes.insert("asm_width".to_owned(), h.width.to_string());
-                    if let Some(v) = h.metadata.save_format_version {
-                        attributes.insert("acis_save_format_version".to_owned(), v.to_string());
-                    }
-                    if let Some(v) = asm_header::record_count(buf) {
-                        attributes.insert("asm_record_count".to_owned(), v.to_string());
-                    }
-                    if let Some(v) = h.metadata.entity_count {
-                        attributes.insert("asm_entity_count".to_owned(), v.to_string());
-                    }
-                    if let Some(v) = h.metadata.flags {
-                        attributes.insert("asm_flags".to_owned(), v.to_string());
-                    }
-                    if let Some(pf) = &h.metadata.product_family {
-                        attributes.insert("product_family".to_owned(), pf.to_owned());
-                    }
-                    if let Some(pv) = &h.metadata.product_version {
-                        attributes.insert("product_version".to_owned(), pv.to_owned());
-                    }
-                    if let Some(sd) = &h.metadata.save_date {
-                        attributes.insert("save_date".to_owned(), sd.to_owned());
-                    }
-                    if let Some(s) = h.metadata.scale {
-                        attributes.insert("scale".to_owned(), format!("{s}"));
-                    }
-                    if let Some(r) = h.metadata.linear {
-                        attributes.insert("resabs".to_owned(), format!("{r}"));
-                    }
-                    if let Some(r) = h.metadata.angular {
-                        attributes.insert("resnor".to_owned(), format!("{r}"));
-                    }
-                }
-                match solved_record_limit {
-                    Some(offset) => {
-                        attributes
-                            .insert("history_partition_offset".to_owned(), offset.to_string());
-                        attributes.insert("solved_record_len".to_owned(), offset.to_string());
-                    }
-                    None => {
-                        attributes
-                            .insert("history_partition_offset".to_owned(), "none".to_string());
-                    }
-                }
-                if let Some(ref sha) = sha {
-                    attributes.insert("sha256".to_owned(), sha.as_str().to_owned());
-                }
+                fill_brep_attributes(buf, kernel.as_ref(), sha.as_ref(), &mut attributes);
 
                 breps.push(BrepFacts {
                     name: name.clone(),
@@ -2199,6 +2273,41 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
             });
             if let Some(view) = view {
                 inflated_entries.insert(name, view);
+            }
+        }
+    }
+
+    if !pending_inspect.is_empty() {
+        let total_bytes: Option<usize> = pending_inspect
+            .iter()
+            .try_fold(0_usize, |acc, (_, _, buf, _)| acc.checked_add(buf.len()));
+        let avail = cadmpeg_core::parallelism::available_helpers();
+        let inspect_workers = workers
+            .min(avail.checked_add(1).unwrap_or(avail))
+            .min(pending_inspect.len());
+        let schedule = cadmpeg_core::parallelism::Schedule::at_once(inspect_workers)
+            .when(pending_inspect.len() >= 2 && total_bytes.is_none_or(|n| n >= 256 * 1024));
+        let inspected = schedule.map(pending_inspect.len(), |idx| {
+            let (_, _, buf, cache_history_header) = pending_inspect[idx];
+            inspect_brep_with_header(buf, cache_history_header, compute_brep_sha256)
+        });
+        for ((entry_idx, brep_idx, buf, _), facts) in pending_inspect.into_iter().zip(inspected) {
+            let InspectedBrep {
+                kernel,
+                sha,
+                empty_history,
+                history_boundary,
+                cached_history_header,
+            } = facts;
+            if let Some(entry) = entries.get_mut(entry_idx) {
+                fill_brep_attributes(buf, kernel.as_ref(), sha.as_ref(), &mut entry.attributes);
+            }
+            if let Some(brep) = breps.get_mut(brep_idx) {
+                brep.kernel = kernel;
+                brep.sha256 = sha;
+                brep.empty_history = empty_history;
+                brep.history_boundary = history_boundary;
+                brep.cached_history_header = cached_history_header;
             }
         }
     }
