@@ -80,7 +80,6 @@ pub(crate) const TT_MAPPING_MESH_INFO_USERDATA: Uuid = Uuid::from_canonical([
 pub(crate) const TT_RENDER_MESH_INFO_USERDATA: Uuid = Uuid::from_canonical([
     0x49, 0x60, 0xa0, 0x46, 0x82, 0x01, 0x4f, 0x0f, 0x8f, 0x22, 0xfc, 0xb6, 0xf9, 0x1c, 0x76, 0x5d,
 ]);
-const ANONYMOUS: u32 = 0x4000_8000;
 /// The manifold, oriented, and solid bytes of a minor-5 mesh.
 const MESH_STATE_CACHE_BYTES: usize = 3;
 const OPENNURBS4: Uuid = Uuid::from_canonical([
