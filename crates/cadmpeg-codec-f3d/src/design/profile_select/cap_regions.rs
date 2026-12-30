@@ -43,7 +43,7 @@ mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -1067,6 +1067,146 @@ pub(super) fn after_state_selection_with_fallback(
         resolution.profile_work.note(ProfileNotes::CAP_OUTLINE);
     }
     Ok(result)
+}
+
+/// The curves that the stored boundary loops of a region selection name.
+pub(super) struct StoredLoops {
+    /// The curves of each loop that the Sketch still holds.
+    pub(super) named: Vec<HashSet<SketchEntityId>>,
+    /// The curves that the Sketch gained after the selection was stored.
+    pub(super) later: HashSet<SketchEntityId>,
+}
+
+impl StoredLoops {
+    fn names(&self, entity: &SketchEntityId) -> bool {
+        self.named.iter().any(|ring| ring.contains(entity))
+    }
+}
+
+/// The regions that the caps on one travel plane together cover, when the
+/// loops of `stored` no longer bound a region of the Sketch.
+///
+/// A cap counts when its carriers are proven, the outline of the regions
+/// inside it equals its boundary, and that outline holds only named and later
+/// curves. The caps of one plane show the selection when every stored loop has
+/// a curve on their outlines. Planes that show different selections, or no
+/// plane that shows every loop, give `None`. So does a Cut without two end
+/// planes: a face that it leaves beside the picked area is no cap, and only the
+/// second plane tells the two apart.
+pub(super) fn stored_loop_selection(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    state_id: i64,
+    (offsets, operation): (&[f64], DesignExtrudeOperation),
+    stored: &StoredLoops,
+) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+    if stored.named.is_empty()
+        || stored.named.iter().any(HashSet::is_empty)
+        || (operation == DesignExtrudeOperation::Cut && offsets.len() < 2)
+    {
+        return Ok(None);
+    }
+    let Some(topology) = unique_history_state(resolution.histories, state_id)
+        .and_then(|(history, state)| history.topology(state))
+    else {
+        return Ok(None);
+    };
+    let entities = resolution.entities;
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let ctx = resolution.ctx;
+    let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
+        return Ok(None);
+    };
+    let sampled = refined_samples(sketch, resolution, &regions);
+    let frame = PlaneFrame::of_sketch(sketch);
+    let index = HistoricalTopologyIndex::new(&topology);
+    let mut chosen: Option<Vec<usize>> = None;
+    for offset in offsets {
+        let mut plane = BTreeSet::new();
+        let mut on_outline = HashSet::new();
+        for face in &topology.face_surfaces {
+            let face = face.entity;
+            let ParallelPlane::At(origin) = parallel_plane(&index, face, frame.normal) else {
+                continue;
+            };
+            let state = (&*topology, &index);
+            if (frame.height(origin) - offset).abs() > tolerance
+                || bounds_other_material(&frame, state, face, offsets, operation, tolerance)
+            {
+                continue;
+            }
+            let Some(cap) =
+                face_cap_reading(&frame, &index, face, tolerance).filter(|cap| !cap.assumed())
+            else {
+                continue;
+            };
+            if let Some((inside, outline)) = stored_loop_cap(&cap, &sampled, stored, resolution)? {
+                plane.extend(inside);
+                on_outline.extend(outline);
+            }
+        }
+        let shows_every_loop = stored
+            .named
+            .iter()
+            .all(|ring| ring.iter().any(|entity| on_outline.contains(entity)));
+        if !shows_every_loop {
+            continue;
+        }
+        let plane = plane.into_iter().collect::<Vec<_>>();
+        if chosen.as_ref().is_some_and(|previous| *previous != plane) {
+            return Ok(None);
+        }
+        chosen = Some(plane);
+    }
+    Ok(chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work)))
+}
+
+/// The regions inside `cap` and the curves on their outline, when this outline
+/// equals the boundary of the cap and holds only curves of `stored`.
+fn stored_loop_cap<'a>(
+    cap: &Cap,
+    sampled: &'a [Sampled<'_>],
+    stored: &StoredLoops,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<(Vec<usize>, Vec<&'a SketchEntityId>)>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
+    let entities = resolution.entities;
+    let ctx = resolution.ctx;
+    let selected = regions_where(sampled, |point| cap.contains_carriers(point, tolerance));
+    if selected
+        .iter()
+        .any(|index| nested_regions_share_an_edge(sampled, *index))
+    {
+        return Ok(None);
+    }
+    let net = NetOutline::of(sampled, &selected, entities, work, tolerance);
+    let outline = net
+        .uses
+        .iter()
+        .map(|usage| &usage.entity)
+        .collect::<Vec<_>>();
+    let is_stored = outline.iter().any(|entity| stored.names(entity))
+        && outline
+            .iter()
+            .all(|entity| stored.names(entity) || stored.later.contains(*entity));
+    if !is_stored || outlines_agree(cap, &net, entities, work, tolerance, ctx)? != Agreement::Exact
+    {
+        return Ok(None);
+    }
+    Ok(Some((selected, outline)))
+}
+
+/// Whether two regions nested in `outer` have a common edge, so that their
+/// boundaries are not the holes of `outer`.
+fn nested_regions_share_an_edge(sampled: &[Sampled<'_>], outer: usize) -> bool {
+    let mut edges = HashSet::new();
+    sampled[outer]
+        .nested
+        .iter()
+        .flat_map(|nested| &sampled[*nested].region.boundary)
+        .any(|usage| !edges.insert(usage.sorted_interval_key()))
 }
 
 struct PlaneSides {

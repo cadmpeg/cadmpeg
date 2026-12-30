@@ -1073,6 +1073,50 @@ fn section_profile(
     cap_regions::new_body::section_regions(sketch, scoped, states, travel, &named)
 }
 
+/// The profile that the caps on one plane of the travel show together for the
+/// stored loops of a region selection.
+fn stored_loop_profile(
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| own_rings::operand_is_whole(scope, operand, selection));
+    let (Some(operand), Some(sketch), Some(stream), Some(state), Some(offsets)) = (
+        operand,
+        sketch,
+        native_stream(&scope.id),
+        scope.history_state_id(),
+        cap_regions::after_state_cap_offsets(travel),
+    ) else {
+        return Ok(None);
+    };
+    let Some(stored) = region_members::stored_loops(
+        stream,
+        operand,
+        sketch,
+        selection.paths.curve_identities,
+        selection.paths.sketch_entities,
+    ) else {
+        return Ok(None);
+    };
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let selected = cap_regions::stored_loop_selection(
+        sketch,
+        resolution.scoped(histories),
+        state,
+        (&offsets, travel.operation),
+        &stored,
+    )?;
+    let Some(ResolvedProfileSelection::Regions(regions)) = selected else {
+        return Ok(None);
+    };
+    Ok(crate::design::profiles::PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+}
+
 fn parallel_to_sketch_plane(
     sketch: &crate::design::sketches::SpatialSketch,
     profiles: &[u32],
@@ -2479,6 +2523,27 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
                     format!("Feature {feature_id} takes its profile from the regions of its Sketch within its stored rings, which close with curves that are construction geometry now; its stored step changes material over these regions alone (DR-4294).{contradiction}")
+                ));
+            }
+        }
+
+        if stays_native(profile) && !transition_refused && profile_places.is_none() {
+            let (selected, assumptions) = resolution.profile_work.reading(|| {
+                stored_loop_profile(scope, planar_source, travel, curve_resolution, &resolution)
+            });
+            let selected = selected?.map(ProfileRef::Planar);
+            if let Some(selected) = selected.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                    format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                ));
+                losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                    format!("Feature {feature_id} selects the arrangement regions whose boundaries equal the caps of one plane of its travel.")
+                ));
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes the regions under its stored caps, because the loops of its region selection no longer bound a region of its Sketch.")
                 ));
             }
         }
@@ -7398,6 +7463,46 @@ fn own_ring_group_profile(
     Ok(None)
 }
 
+/// The profile that the stored rings of `group` state without the curves that
+/// their Sketch lost, and the losses of this reading.
+fn stale_ring_group_profile(
+    group: &DesignConstructionOperandGroup,
+    operand: Option<&DesignSketchProfileOperand>,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    path: &EntitySelectionPathResolution<'_>,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
+) -> Result<
+    Option<(
+        crate::design::profiles::PlanarProfileRef,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    )>,
+    CodecError,
+> {
+    let work = scoped.profile_work.with_isolated_flags();
+    let isolated = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..scoped
+    };
+    let stale = absent_curves::from_revolve_rings(group, operand, path, isolated, curves)?;
+    if work.skipped() {
+        scoped.profile_work.note_skips_of(&work);
+        scoped.profile_work.finish_selection();
+    }
+    let Some(absent_curves::StaleProfile { selected, reading }) = stale else {
+        return Ok(None);
+    };
+    let before = work.coincident_selections();
+    work.finish_selection();
+    let mut losses = work.coincident_losses(before, &format!("Feature {feature_id}"));
+    losses.push(
+        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+            "Feature {feature_id} takes its profile from its stored rings {reading}."
+        )),
+    );
+    Ok(Some((selected, losses)))
+}
+
 fn unresolved_group_reason(
     scope: &DesignParameterScope,
     profile: &crate::design::profiles::ProfileRef,
@@ -8081,6 +8186,26 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 *profile = ProfileRef::Planar(shown);
                 inferred.insert(revolution.group.clone());
                 losses.push(loss);
+            }
+            if let (
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
+                ),
+                Some(group),
+            ) = (&*profile, group)
+            {
+                if let Some((selected, assumed)) = stale_ring_group_profile(
+                    group,
+                    operand.as_ref(),
+                    &crate::record_ids::neutral_feature_id(revolution.scope),
+                    &resolution.paths,
+                    scoped,
+                    &curve_index,
+                )? {
+                    *profile = ProfileRef::Planar(selected);
+                    inferred.insert(revolution.group.clone());
+                    losses.extend(assumed);
+                }
             }
             if let Some(reason) =
                 unresolved_group_reason(revolution.scope, profile, operand.as_ref(), resolution)

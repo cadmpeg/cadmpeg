@@ -3,6 +3,7 @@
 use super::*;
 use crate::design::profile_select::cap_regions as cap;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
+use crate::test_support::history::PlaneFace;
 use cadmpeg_f3d_native::history_records::AsmHistoricalFaceSense;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
@@ -447,4 +448,150 @@ fn a_join_takes_its_far_cap_and_not_the_face_around_the_boss() {
 #[test]
 fn faces_without_a_stored_sense_leave_both_caps_and_the_pick_native() {
     assert!(pocket_regions(DesignExtrudeOperation::Cut, None).is_none());
+}
+
+/// The regions that `faces` show for a selection with the stored `loops`, when
+/// the Sketch gained the `later` curves after the selection was stored.
+fn stored_loop_regions(
+    operation: DesignExtrudeOperation,
+    (entities, faces): (&[SketchEntity], &[PlaneFace]),
+    offsets: &[f64],
+    loops: &[&[usize]],
+    later: &[usize],
+) -> Option<Vec<SketchProfileRegion>> {
+    let ids = |indices: &[usize]| {
+        indices
+            .iter()
+            .map(|index| entities[*index].id().clone())
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let stored = cap::StoredLoops {
+        named: loops.iter().map(|ring| ids(ring)).collect(),
+        later: ids(later),
+    };
+    let required = ids(&loops.concat());
+    let history = cut_history(AsmHistoricalTopology::default(), plane_faces(faces));
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let work = ProfileGeometryWork::new();
+    let resolution = ScopedExtrudeProfileResolution {
+        entities,
+        spatial_entities: &[],
+        histories: std::slice::from_ref(&history),
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: &work,
+        ctx: &ctx,
+    };
+    let one_cap = cap::after_state_selection_with_fallback(
+        &xy_sketch(),
+        resolution,
+        2,
+        offsets,
+        Some(operation),
+        &required,
+        true,
+    )
+    .unwrap();
+    assert!(one_cap.is_none());
+    let selected =
+        cap::stored_loop_selection(&xy_sketch(), resolution, 2, (offsets, operation), &stored)
+            .unwrap()?;
+    let ResolvedProfileSelection::Regions(regions) = selected else {
+        panic!("regions required");
+    };
+    Some(regions)
+}
+
+fn hole_counts(regions: &[SketchProfileRegion]) -> Vec<usize> {
+    regions
+        .iter()
+        .map(|region| match region {
+            SketchProfileRegion::Trimmed {
+                hole_boundaries, ..
+            } => hole_boundaries.iter().count(),
+            SketchProfileRegion::Loops { .. } => panic!("trimmed region required"),
+        })
+        .collect()
+}
+
+/// Two rectangles that do not touch: curves 0 to 3 and curves 4 to 7.
+fn separate_rectangles() -> (Vec<SketchEntity>, [Vec<(f64, f64)>; 2]) {
+    let left = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+    let right = vec![(6.0, 0.0), (10.0, 0.0), (10.0, 4.0), (6.0, 4.0)];
+    let mut entities = polygon("left", &left);
+    entities.extend(polygon("right", &right));
+    (entities, [left, right])
+}
+
+#[test]
+fn separate_caps_of_one_plane_together_select_the_stored_loops() {
+    let (entities, [left, right]) = separate_rectangles();
+    let faces = [
+        (1, 0.0, vec![left.clone()]),
+        (2, 0.0, vec![right.clone()]),
+        (3, 3.0, vec![left]),
+        (4, 3.0, vec![right]),
+    ];
+    let regions = stored_loop_regions(
+        DesignExtrudeOperation::NewBody,
+        (&entities, &faces),
+        &[0.0, 3.0],
+        &[&[0, 1, 2, 3], &[4, 5, 6, 7]],
+        &[],
+    )
+    .expect("both rectangles");
+    assert_eq!(hole_counts(&regions), [0, 0]);
+}
+
+#[test]
+fn a_cap_selects_the_region_that_a_later_curve_closes_around_a_hole() {
+    let outline = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)];
+    let hole = vec![(4.0, 1.0), (6.0, 1.0), (6.0, 3.0), (4.0, 3.0)];
+    let mut entities = polygon("outline", &outline);
+    entities.extend(polygon("hole", &hole));
+    let faces = [(1, 0.0, vec![outline, hole])];
+    let named: [&[usize]; 2] = [&[0, 1, 2], &[4, 5, 6, 7]];
+    let select = |operation, later: &[usize]| {
+        stored_loop_regions(operation, (&entities, &faces), &[0.0], &named, later)
+    };
+    let regions = select(DesignExtrudeOperation::NewBody, &[3]).expect("the outline and its hole");
+    assert_eq!(hole_counts(&regions), [1]);
+    assert!(
+        select(DesignExtrudeOperation::NewBody, &[]).is_none(),
+        "the outline holds a curve that is neither named nor later"
+    );
+    assert!(
+        select(DesignExtrudeOperation::Cut, &[3]).is_none(),
+        "one end plane does not tell a cap of a Cut from the face beside it"
+    );
+}
+
+#[test]
+fn caps_that_do_not_settle_the_stored_loops_select_no_region() {
+    let (entities, [left, right]) = separate_rectangles();
+    let all: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7];
+    let two_planes = [(1, 0.0, vec![left.clone()]), (2, 3.0, vec![right])];
+    assert!(
+        stored_loop_regions(
+            DesignExtrudeOperation::NewBody,
+            (&entities, &two_planes),
+            &[0.0, 3.0],
+            &[all],
+            &[],
+        )
+        .is_none(),
+        "the two travel planes show different regions"
+    );
+    let one_plane = [(1, 0.0, vec![left])];
+    assert!(
+        stored_loop_regions(
+            DesignExtrudeOperation::NewBody,
+            (&entities, &one_plane),
+            &[0.0],
+            &[&all[..4], &all[4..]],
+            &[],
+        )
+        .is_none(),
+        "no cap shows the second loop"
+    );
 }
