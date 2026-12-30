@@ -1,3 +1,10 @@
+use std::collections::HashSet;
+
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::ids::Identity;
+
 use super::super::component_paths::{component_feature_precedes, path_terminal};
 use super::super::feature_sources::{FeatureIndex, Lookup};
 use super::{CompactEdgePath, ComponentPathReference};
@@ -74,14 +81,49 @@ pub(crate) fn resolve_path(
     OwnerResolution::Resolved(producer.feature.id.clone())
 }
 
+fn names_every_member<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    let Picks::Named(picks) = &selection.picks else {
+        return false;
+    };
+    let mut targets = picks.as_slice().iter().map(|pick| &pick.target);
+    !targets.any(|target| matches!(target, PickTarget::Native { .. }))
+}
+
+/// The native records of the fillets and the chamfers whose edges `features` state by name. The
+/// walk of such a record gives the feature that makes each edge.
+pub(crate) fn records_with_named_edges(features: &[Feature]) -> HashSet<&str> {
+    let named =
+        features.iter().filter(|feature| {
+            match &feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => {
+                !fillet.sets.is_empty()
+                    && fillet.sets.iter().all(|set| {
+                        matches!(set, FilletSet::Edges { edges, .. } if names_every_member(edges))
+                    })
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                !chamfer.sets.is_empty()
+                    && chamfer.sets.iter().all(|set| names_every_member(&set.edges))
+            }
+            _ => false,
+        }
+        });
+    let records = named.filter_map(|feature| feature.native_ref.as_ref());
+    records.map(Identity::as_str).collect()
+}
+
+/// How many edge selections of `lanes` have a refused owner, without those of the records `named`.
 pub(crate) fn refused_selection_count(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    named: &HashSet<&str>,
 ) -> usize {
     let refused = |lane: &FeatureInputLane| {
         let features =
             FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane);
-        let refused = lane.edge_selections.iter().filter(|selection| {
+        let unnamed = lane.edge_selections.iter();
+        let unnamed = unnamed.filter(|selection| !named.contains(selection.feature_ref.as_str()));
+        let refused = unnamed.filter(|selection| {
             usize::try_from(selection.offset).is_ok_and(|marker| {
                 let path = CompactEdgePath::at(&lane.native_payload, marker);
                 let consumer = &selection.feature_ref;

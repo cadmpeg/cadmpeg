@@ -1046,6 +1046,9 @@ fn design_losses(
         Some(native) => crate::resolved_features::selections::edge_owners::refused_selection_count(
             &native.feature_histories,
             &native.feature_input_lanes,
+            &crate::resolved_features::selections::edge_owners::records_with_named_edges(
+                &ir.design.features,
+            ),
         ),
         None => 0,
     };
