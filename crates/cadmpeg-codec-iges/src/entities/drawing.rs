@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::geometry::{entry_transform, ProjectionOutcome};
+use super::geometry::ProjectionOutcome;
 use super::properties::{
     attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
 };
@@ -318,15 +318,17 @@ pub(super) fn project(
                 let target_valid = stated_target(entry.transform, &entries)
                     .is_some_and(|target| target.entity_type == 124 && target.form == 0);
                 if target_valid {
-                    match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                        Ok(transform) => {
-                            view_transforms.insert(entry.sequence, transform);
-                            true
-                        }
-                        Err(error) => {
-                            error.non_resource()?;
-                            false
-                        }
+                    if let Some(transform) = super::try_entry_transform(
+                        entry,
+                        &entries,
+                        &records,
+                        global.matrix_context(),
+                        ctx,
+                    )? {
+                        view_transforms.insert(entry.sequence, transform);
+                        true
+                    } else {
+                        false
                     }
                 } else {
                     false

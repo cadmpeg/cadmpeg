@@ -64,7 +64,7 @@ fn fem_topology_entities(topologies: &[(i64, usize, &str)]) -> Vec<OwnedTestEnti
 fn assert_fem_topologies(global: &[u8], topologies: &[(i64, usize, &str)]) {
     let bytes = owned_test_file_with_global(&fem_topology_entities(topologies), global);
     let result = decode(bytes);
-    let fem = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"];
+    let fem = crate::test_support::iges_arena(&result, "fem_entities");
     assert_eq!(fem.len(), topologies.len() + 1);
 
     for &(topology_type, node_count, element_type) in topologies {
@@ -239,7 +239,7 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
     assert_eq!(record.fields().unwrap()["kind"], "element_results");
     assert!(record.fields().unwrap()["elements"]
         .as_array()
@@ -375,8 +375,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
                 "type {label} depth {depth:?}: {charged:?}"
             );
             if depth == DecodeDepth::Design {
-                let record =
-                    &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+                let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
                 assert!(
                     record.fields().unwrap()[list_field]
                         .as_array()
@@ -421,7 +420,7 @@ fn element_results_unreadable_nested_count_does_not_charge_overdeclared() {
         "unexpected overdeclared loss: {:?}",
         result.report().losses
     );
-    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
     assert!(record.fields().unwrap()["elements"]
         .as_array()
         .unwrap()

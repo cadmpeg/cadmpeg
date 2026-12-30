@@ -808,6 +808,22 @@ fn require_retained_geometry_record<'a>(
     record
 }
 
+fn try_entry_transform(
+    entry: &DirectoryEntry,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    matrices: crate::global::MatrixContext,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    match geometry::entry_transform(entry, entries, records, matrices, ctx) {
+        Ok(transform) => Ok(Some(transform)),
+        Err(error) => {
+            error.non_resource()?;
+            Ok(None)
+        }
+    }
+}
+
 fn require_geometry_transform(
     entry: &DirectoryEntry,
     entries: &crate::directory::SeqIndex<&DirectoryEntry>,

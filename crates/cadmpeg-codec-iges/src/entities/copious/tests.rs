@@ -280,14 +280,12 @@ fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
     ]));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("tuple array is truncated")));
+    assert!(!crate::test_support::mentions(
+        result.report(),
+        "tuple array is truncated",
+    ));
 
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let copious = &native.arenas()["copious_data"][0];
+    let copious = &crate::test_support::iges_arena(&result, "copious_data")[0];
     assert_eq!(copious.fields().unwrap()["declared_tuple_count"], 2);
     assert_eq!(
         copious.fields().unwrap()["tuples"]
@@ -296,8 +294,11 @@ fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
             .len(),
         2
     );
-    let entity =
-        crate::test_support::record_where(&native.arenas()["entities"], "directory_sequence", 1);
+    let entity = crate::test_support::record_where(
+        crate::test_support::iges_arena(&result, "entities"),
+        "directory_sequence",
+        1,
+    );
     assert!(entity.fields().unwrap()["association_links"]
         .as_array()
         .unwrap()

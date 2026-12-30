@@ -407,35 +407,47 @@ fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
 
 #[test]
 fn decode_reports_dropped_alternate_pcurve_for_composite_model_curve() {
-    let bytes = owned_test_file(&[
-        OwnedTestEntity::new(
-            128,
-            0,
-            "SURFACE",
-            "00010000",
-            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,-1,-1,1,1,1,1,1,1,0,-1,0,1,-1,0,0,1,0,1,1,0,0,1,-1,1;",
-        ),
-        OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(110, 0, "L2", "00010000", "110,1,0,0,1,1,0;"),
-        OwnedTestEntity::new(110, 0, "L3", "00010000", "110,1,1,0,0,1,0;"),
-        OwnedTestEntity::new(110, 0, "L4", "00010000", "110,0,1,0,0,0,0;"),
-        OwnedTestEntity::new(102, 0, "COMP", "00010000", "102,4,3,5,7,9;"),
-        OwnedTestEntity::new(
-            126,
-            2,
-            "BADPC",
-            "00010500",
-            "126,1,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0;",
-        ),
-        OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,13,11,2;"),
-        OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,1,0,15;"),
-    ]);
-    let result = decode(bytes);
-    assert_eq!(result.ir().geometry.faces.len(), 1);
+    let bytes = |pcurve_params: &str| {
+        owned_test_file(&[
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURFACE",
+                "00010000",
+                "128,1,1,1,1,0,0,1,0,0,0,0,1,1,-1,-1,1,1,1,1,1,1,0,-1,0,1,-1,0,0,1,0,1,1,0,0,1,-1,1;",
+            ),
+            OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "L2", "00010000", "110,1,0,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "L3", "00010000", "110,1,1,0,0,1,0;"),
+            OwnedTestEntity::new(110, 0, "L4", "00010000", "110,0,1,0,0,0,0;"),
+            OwnedTestEntity::new(102, 0, "COMP", "00010000", "102,4,3,5,7,9;"),
+            OwnedTestEntity::new(126, 2, "ALTPC", "00010500", pcurve_params),
+            OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,13,11,2;"),
+            OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,1,0,15;"),
+        ])
+    };
+    let unreadable = decode(bytes("126,1,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0;"));
+    assert_eq!(unreadable.ir().geometry.faces.len(), 1);
     assert!(
-        code_count(result.report(), IgesLossCode::GeometryNotProjected) > 0,
-        "expected GeometryNotProjected for dropped alternate pcurve, got losses: {:#?}",
-        result.report().losses
+        crate::test_support::code_has_text(
+            unreadable.report(),
+            IgesLossCode::GeometryNotProjected,
+            "no readable NURBS carrier",
+        ),
+        "expected unreadable-carrier loss, got: {:#?}",
+        unreadable.report().losses
+    );
+
+    let readable = decode(bytes("126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,1;"));
+    assert_eq!(readable.ir().geometry.faces.len(), 1);
+    assert!(
+        crate::test_support::code_has_text(
+            readable.report(),
+            IgesLossCode::GeometryNotProjected,
+            "dropped while expanding composite model-space curve",
+        ),
+        "expected unpaired-composite loss (not unreadable), got: {:#?}",
+        readable.report().losses
     );
 }
 
@@ -1141,11 +1153,7 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
 
     let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D11:0:0");
     assert_eq!(coedge.pcurves.len(), 2);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1230,11 +1238,7 @@ fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
         .collect::<Vec<_>>();
     assert!((seam_u[0] - 0.0).abs() < 1.0e-12);
     assert!((seam_u[1] - std::f64::consts::TAU).abs() < 1.0e-12);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1261,11 +1265,7 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
     };
     assert_eq!(vertex_use.vertex.as_str(), "iges:model:vertex#D27:D15:2");
     assert_eq!(vertex_use.after, coedge.id);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);

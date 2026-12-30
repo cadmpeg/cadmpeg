@@ -173,11 +173,11 @@ pub(crate) const COLOR_DEFINITION: (i64, &[i64]) = (314, &[0]);
 pub(crate) const LINE_FONT_DEFINITION: (i64, &[i64]) = (304, &[1, 2]);
 
 /// A Color Definition, which a color field can name.
-pub(crate) const fn color_definition_type(entity_type: i64, form: i64) -> bool {
-    entity_type == COLOR_DEFINITION.0 && form == 0
+pub(crate) fn color_definition_type(entity_type: i64, form: i64) -> bool {
+    entity_type == COLOR_DEFINITION.0 && COLOR_DEFINITION.1.contains(&form)
 }
 
 /// A Line Font Definition, which a line font field can name.
-pub(crate) const fn line_font_definition_type(entity_type: i64, form: i64) -> bool {
-    entity_type == LINE_FONT_DEFINITION.0 && matches!(form, 1 | 2)
+pub(crate) fn line_font_definition_type(entity_type: i64, form: i64) -> bool {
+    entity_type == LINE_FONT_DEFINITION.0 && LINE_FONT_DEFINITION.1.contains(&form)
 }

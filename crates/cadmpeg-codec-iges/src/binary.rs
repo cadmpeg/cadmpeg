@@ -1616,7 +1616,7 @@ mod tests {
             i64::from(offset)
         };
         let mut param_bytes = Vec::new();
-        let note_dir_offset = push_dir(406, 1, 15, b"NAME");
+        let note_dir_offset = push_dir(406, 1, 15, b"NAM\xe9");
         let mut note_param = BitWriter::default();
         note_param.control(1);
         note_param.integer(406, lengths.single_integer);

@@ -21,7 +21,7 @@ use crate::entities::annotation::{
 use crate::global::GlobalTable;
 use crate::graph::expectation::ExpectationLabel;
 use crate::graph::{ParameterResolver, Pointer};
-use crate::parameter::{CountedList, ParameterRecord};
+use crate::parameter::{two_list_counts, CountedList, ParameterRecord};
 use crate::profile::general_note_type;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
@@ -560,15 +560,21 @@ fn general_symbol(
         .and_then(|count| 3_usize.checked_add(count));
     let declared_leader_count = declared_leader_count_index
         .and_then(|index| record.and_then(|record| record.integer(index)));
-    let geometry_count = subject.counted(CountedList::after(2, 1), overdeclared);
-    let (leader_count_index, leader_count) = match (
-        declared_leader_count_index,
-        field_at(3_usize, geometry_count),
-    ) {
-        (Some(declared_index), Some(index)) if declared_index == index => (
-            Some(index),
-            subject.counted(CountedList::after(index, 1), overdeclared),
-        ),
+    let counts = record.and_then(|record| {
+        let mut on_short = overdeclared.charge_short(subject.sequence);
+        two_list_counts(
+            record,
+            2,
+            false,
+            0,
+            false,
+            subject.primary_end,
+            &mut on_short,
+        )
+    });
+    let geometry_count = counts.map_or(0, |(first, _, _, _)| first);
+    let (leader_count_index, leader_count) = match counts {
+        Some((_, index, Some(second), _)) => (Some(index), second),
         _ => (None, 0),
     };
     let note_index = annotation_layout(228, subject.form)

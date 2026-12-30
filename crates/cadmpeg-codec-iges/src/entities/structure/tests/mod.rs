@@ -106,7 +106,7 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
         .expect("ambiguous required group boundary loss");
     assert!(loss.message.contains("2 structural"));
     assert_eq!(source_tag(loss), Some("directory_entry:D3"));
-    let member = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+    let member = crate::test_support::iges_arena(&result, "entities")
         .iter()
         .find(|entity| entity.id() == "iges:entity:directory#3")
         .unwrap();
@@ -206,7 +206,7 @@ fn decode_ignores_nonnegative_attribute_instance_structure_values() {
 #[test]
 fn decode_validates_structure_targets_by_source_entity() {
     let result = decode(structure_target_rules_file());
-    let entities = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
+    let entities = crate::test_support::iges_arena(&result, "entities");
     let reference = |sequence: u32| {
         let entity = entities
             .iter()
@@ -266,7 +266,7 @@ fn decode_admits_v4_region_fill_property() {
         )],
         GLOBAL_V4,
     ));
-    let property = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
+    let property = &crate::test_support::iges_arena(&result, "properties")[0];
     assert_eq!(property.fields().unwrap()["form"], 4);
     assert_eq!(property.fields().unwrap()["property_kind"], "region_fill");
     assert_eq!(property.fields().unwrap()["fill_code"], 1);
@@ -316,7 +316,7 @@ fn decode_rejects_unknown_type406_form24_functional_level_identifier() {
 fn decode_types_grid_group_and_lep_property_forms() {
     let decode = |bytes| decode(bytes);
     let grid = decode(grid_property_file());
-    let property = &grid.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
+    let property = &crate::test_support::iges_arena(&grid, "properties")[0];
     assert_eq!(
         property.fields().unwrap()["property_kind"],
         "uniform_rectangular_grid"
@@ -325,33 +325,20 @@ fn decode_types_grid_group_and_lep_property_forms() {
         property.fields().unwrap()["owners"][0],
         "iges:entity:directory#5"
     );
-    assert!(
-        grid.report().losses.is_empty(),
-        "{:#?}",
-        grid.report().losses
-    );
+    crate::test_support::assert_lossless(&grid);
 
     let group = decode(group_type_property_file());
-    let property = &group.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
+    let property = &crate::test_support::iges_arena(&group, "properties")[0];
     assert_eq!(property.fields().unwrap()["associativity_type"], 5);
     assert_eq!(
         property.fields().unwrap()["owners"][0],
         "iges:entity:directory#3"
     );
-    assert!(
-        group.report().losses.is_empty(),
-        "{:#?}",
-        group.report().losses
-    );
+    crate::test_support::assert_lossless(&group);
 
     let lep = decode(lep_property_forms_file());
-    let properties = &lep.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
-    let property = |form| {
-        properties
-            .iter()
-            .find(|value| value.fields().unwrap()["form"] == form)
-            .unwrap()
-    };
+    let properties = iges_arena(&lep, "properties");
+    let property = |form| record_where(properties, "form", form);
     assert_eq!(
         property(24).fields().unwrap()["definitions"]
             .as_array()
@@ -378,20 +365,8 @@ fn decode_types_grid_group_and_lep_property_forms() {
 fn decode_types_dimension_drawing_text_and_closure_properties() {
     let decode = |bytes| decode(bytes);
     let dimensions = decode(dimension_property_forms_file());
-    let properties = &dimensions
-        .ir()
-        .native
-        .namespace_any("iges")
-        .unwrap()
-        .arenas()["properties"];
-    let property = |form| {
-        properties
-            .iter()
-            .find(|property| property.fields().unwrap()["form"] == form)
-            .expect("dimension property form exists")
-            .fields()
-            .unwrap()
-    };
+    let properties = iges_arena(&dimensions, "properties");
+    let property = |form| record_where(properties, "form", form).fields().unwrap();
     let units = property(28);
     assert_eq!(units["property_kind"], "dimension_units");
     assert_eq!(units["secondary_position"], 0);
@@ -446,13 +421,8 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
     assert_only_code(&dimensions, IgesLossCode::EntityRetainedUnprojected);
 
     let drawing = decode(drawing_metadata_property_forms_file());
-    let properties = &drawing.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
-    let approval = properties
-        .iter()
-        .find(|property| property.fields().unwrap()["form"] == 32)
-        .expect("approval property")
-        .fields()
-        .unwrap();
+    let properties = iges_arena(&drawing, "properties");
+    let approval = record_where(properties, "form", 32).fields().unwrap();
     assert_eq!(approval["property_kind"], "drawing_sheet_approval");
     assert_eq!(
         crate::test_support::native_bytes(&approval["name"]),
@@ -466,53 +436,29 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
         crate::test_support::native_bytes(&approval["date"]),
         b"20260714.123456"
     );
-    let sheet = properties
-        .iter()
-        .find(|property| property.fields().unwrap()["form"] == 33)
-        .expect("sheet-id property")
-        .fields()
-        .unwrap();
+    let sheet = record_where(properties, "form", 33).fields().unwrap();
     assert_eq!(sheet["property_kind"], "drawing_sheet_id");
     assert_eq!(sheet["sheet_number"], 2);
     assert_eq!(crate::test_support::native_bytes(&sheet["revision"]), [67]);
-    assert!(
-        drawing.report().losses.is_empty(),
-        "{:#?}",
-        drawing.report().losses
-    );
+    crate::test_support::assert_lossless(&drawing);
 
     let scores = decode(text_score_property_forms_file());
-    let properties = &scores.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
+    let properties = iges_arena(&scores, "properties");
     for (form, kind, first, last) in [(34, "underscore", 2, 4), (35, "overscore", 3, 5)] {
-        let property = properties
-            .iter()
-            .find(|property| property.fields().unwrap()["form"] == form)
-            .expect("text-score property")
-            .fields()
-            .unwrap();
+        let property = record_where(properties, "form", form).fields().unwrap();
         assert_eq!(property["property_kind"], kind);
         assert_eq!(property["ranges"][0]["text_index"], 1);
         assert_eq!(property["ranges"][0]["first_character"], first);
         assert_eq!(property["ranges"][0]["last_character"], last);
     }
-    assert!(
-        scores.report().losses.is_empty(),
-        "{:#?}",
-        scores.report().losses
-    );
+    crate::test_support::assert_lossless(&scores);
 
     let closure = decode(closure_property_file());
-    let property = closure.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0]
-        .fields()
-        .unwrap();
+    let property = iges_arena(&closure, "properties")[0].fields().unwrap();
     assert_eq!(property["property_kind"], "closure");
     assert_eq!(property["u"], 0);
     assert_eq!(property["v"], 1);
-    assert!(
-        closure.report().losses.is_empty(),
-        "{:#?}",
-        closure.report().losses
-    );
+    crate::test_support::assert_lossless(&closure);
 }
 
 #[test]
@@ -531,13 +477,8 @@ fn decode_preserves_property_defaults_without_coercing_non_boolean_flags() {
         ),
     ]);
     let result = decode(bytes);
-    let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
-    let property = |form| {
-        properties
-            .iter()
-            .find(|property| property.fields().unwrap()["form"] == form)
-            .unwrap()
-    };
+    let properties = iges_arena(&result, "properties");
+    let property = |form| record_where(properties, "form", form);
 
     assert!(property(20).fields().unwrap()["highlighted"].is_null());
     assert!(property(21).fields().unwrap()["pickable"].is_null());

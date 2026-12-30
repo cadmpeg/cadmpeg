@@ -411,7 +411,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
             cadmpeg_ir::math::Point3::new(x, y, 0.0)
         );
     }
-    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
+    let flashes = crate::test_support::iges_arena(&result, "flashes");
     assert_eq!(flashes.len(), 5);
     assert_eq!(flashes[0].fields().unwrap()["form"], 0);
     assert_eq!(
@@ -438,10 +438,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
             global,
         ));
         assert_eq!(result.ir().geometry.points.len(), 1);
-        assert_eq!(
-            result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
-            1
-        );
+        assert_eq!(crate::test_support::iges_arena(&result, "flashes").len(), 1);
         assert_eq!(
             code_count(result.report(), IgesLossCode::EntityOutsideEnvelope),
             0
@@ -510,7 +507,7 @@ fn type125_form0_defining_entity_controls_display_loss() {
             "{name}"
         );
         if !targets.is_empty() {
-            let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
+            let flashes = crate::test_support::iges_arena(&result, "flashes");
             assert_eq!(
                 flashes[0].fields().unwrap()["reference_entity"],
                 "iges:entity:directory#3",

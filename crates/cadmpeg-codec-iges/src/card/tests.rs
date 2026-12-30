@@ -118,10 +118,7 @@ fn terminate_card_remainder_is_retained_after_terminate() {
 
     let result = decode(bytes);
 
-    assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
-        5
-    );
+    assert_eq!(crate::test_support::iges_arena(&result, "cards").len(), 5);
 }
 
 #[test]

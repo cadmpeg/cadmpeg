@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::geometry::{curve_geometry_coplanar, entry_transform, ProjectionOutcome};
+use super::geometry::{curve_geometry_coplanar, ProjectionOutcome};
 use super::presentation::{
     general_note_font_valid_for_global_table, new_general_note_charset_valid,
     new_general_note_font_valid,
@@ -995,19 +995,13 @@ pub(super) fn project(
         let valid = records
             .get(&entry.sequence)
             .map(|record| -> Result<bool, CodecError> {
-                let resolved_transform = match entry_transform(
+                let resolved_transform = super::try_entry_transform(
                     entry,
                     &entries,
                     &records,
                     global.matrix_context(),
                     ctx,
-                ) {
-                    Ok(transform) => Some(transform),
-                    Err(error) => {
-                        error.non_resource()?;
-                        None
-                    }
-                };
+                )?;
                 let transform_valid = resolved_transform.is_some();
                 Ok(use_flag_admitted
                     && transform_valid

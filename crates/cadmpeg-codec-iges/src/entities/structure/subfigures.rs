@@ -25,7 +25,7 @@ use super::super::{
     retained_note,
 };
 use super::{
-    entry_transform, placement_affine, subfigure_definition_directory_fields,
+    placement_affine, subfigure_definition_directory_fields,
     subfigure_definition_label_display_valid, PlacementFailure, PlacementRejection,
     SubfigureDirectoryFields,
 };
@@ -212,19 +212,13 @@ impl<'a> Sources<'a> {
         };
         let directory_fields =
             subfigure_definition_directory_fields(entry, self.global.global_table());
-        let transform = match entry_transform(
+        let transform = super::super::try_entry_transform(
             entry,
             self.entries,
             self.records,
             self.global.matrix_context(),
             ctx,
-        ) {
-            Ok(transform) => Some(transform),
-            Err(error) => {
-                error.non_resource()?;
-                None
-            }
-        };
+        )?;
         let raw_name = record.string(2);
         let name = raw_name
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -410,12 +404,27 @@ pub(super) fn project(
             }
         }
     }
-    let (projected_instances, root_occurrences) = if ctx.container_only() {
-        (BTreeSet::new(), Vec::new())
+    let (projected_defs, projected_instances, root_occurrences) = if ctx.container_only() {
+        (BTreeSet::new(), BTreeSet::new(), Vec::new())
     } else {
         let acyclic = decoded.difference(&looped).copied().collect();
         project_neutral_subfigures(ir, sources, &definitions, &instances, &acyclic, losses, ctx)?
     };
+    if !ctx.container_only() {
+        for kind in Subfigure::ALL {
+            for sequence in definitions
+                .iter()
+                .filter(|(_, row)| row.kind == kind)
+                .map(|(sequence, _)| *sequence)
+            {
+                if decoded.contains(&sequence) && !projected_defs.contains(&sequence) {
+                    if let Some(entry) = entries.get(sequence).copied() {
+                        losses.push(retained_note(entry));
+                    }
+                }
+            }
+        }
+    }
     for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
             let Some(entry) = entries.get(*sequence).copied() else {
@@ -493,7 +502,7 @@ fn project_neutral_subfigures(
     acyclic: &BTreeSet<u32>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<(BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
+) -> Result<(BTreeSet<u32>, BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
     let entries = sources.entries;
     let sequences = sources.sequences;
     let plain_decoded = |sequence: u32| {
@@ -636,7 +645,7 @@ fn project_neutral_subfigures(
         }
     }
     if projected_defs.is_empty() {
-        return Ok((BTreeSet::new(), Vec::new()));
+        return Ok((BTreeSet::new(), BTreeSet::new(), Vec::new()));
     }
 
     let mut projected_instances = BTreeSet::new();
@@ -707,7 +716,7 @@ fn project_neutral_subfigures(
         ir.model.occurrences.push(occurrence);
     }
 
-    Ok((projected_instances, root_occurrences))
+    Ok((projected_defs, projected_instances, root_occurrences))
 }
 
 fn network_connect_points(

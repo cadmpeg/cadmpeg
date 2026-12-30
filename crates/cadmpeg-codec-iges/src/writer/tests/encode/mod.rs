@@ -169,7 +169,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
             "{version:?}"
         );
 
-        let entities = &decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
+        let entities = crate::test_support::iges_arena(&decoded, "entities");
         assert!(entities.iter().any(|record| {
             record.field("entity_type").and_then(|value| value.as_i64()) == Some(108)
         }));
@@ -331,7 +331,7 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
         round_trip.ir().geometry.curves[0].geometry.solved(),
         Some(SolvedCurveGeometry::Line(_))
     ));
-    assert!(round_trip.report().losses.is_empty());
+    crate::test_support::assert_lossless(&round_trip);
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(*u_axis, Vector3::new(1.0, 0.0, 0.0));
     assert_lossless_and_valid(&decoded);
-    let entities = &decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
+    let entities = crate::test_support::iges_arena(&decoded, "entities");
     assert!(entities.iter().any(|record| {
         record.field("entity_type").and_then(|value| value.as_i64()) == Some(190)
     }));
@@ -852,7 +852,7 @@ fn encode_declares_topology_preferences_and_hierarchy_consistently() {
         decode(written)
     };
     let parameter = |result: &cadmpeg_ir::codec::DecodeResult, entity_type: i64, index: usize| {
-        result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+        crate::test_support::iges_arena(&result, "entities")
             .iter()
             .find(|entity| entity.field("entity_type") == Some(entity_type.into()))
             .map(|entity| crate::test_support::native_parameters(result, entity))
@@ -870,7 +870,7 @@ fn encode_declares_topology_preferences_and_hierarchy_consistently() {
     assert_eq!(parameter(&trimmed, 142, 5), 2);
 
     let brep = regenerate(explicit_tetrahedron_solid_file());
-    let edge_list = brep.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+    let edge_list = crate::test_support::iges_arena(&brep, "entities")
         .iter()
         .find(|entity| entity.field("entity_type") == Some(504.into()))
         .expect("generated B-rep has an edge list");
@@ -1199,11 +1199,7 @@ fn encode_preserves_an_unclassified_brep_loop_without_an_outer_marker() {
             .unwrap_or_default(),
         LoopBoundaryRole::Unspecified
     );
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
+    crate::test_support::assert_lossless(&round_trip);
 }
 
 #[test]
@@ -1220,11 +1216,7 @@ fn encode_declares_the_largest_topology_tolerance_as_minimum_resolution() {
     assert_eq!(context.minimum_resolution_mm(), 0.25);
 
     let round_trip = decode(written);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
+    crate::test_support::assert_lossless(&round_trip);
 }
 
 #[test]
@@ -1461,7 +1453,7 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         face[5]["value"]["value"].as_i64(),
         Some(loop_sequences[moved_loop_index])
     );
-    assert!(round_trip.report().losses.is_empty());
+    crate::test_support::assert_lossless(&round_trip);
     let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);

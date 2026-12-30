@@ -419,11 +419,7 @@ fn complete_synthetic_file_decodes_without_framing_or_dialect_loss() {
     assert_eq!(outcome.curves, 0);
     assert_eq!(outcome.framing, 0);
     assert_eq!(outcome.dialect_unverified, 0);
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{:#?}",
-        decoded.report().losses
-    );
+    crate::test_support::assert_lossless(&decoded);
     let complete_bytes = file.bytes();
     let scan = crate::card::scan(&complete_bytes).expect("the complete file scans");
     assert_eq!(scan.recoveries.absent_terminate(), None);
