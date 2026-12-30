@@ -147,23 +147,39 @@ fn an_unspecified_loop_reads_its_declared_side_with_the_complement() {
 }
 
 #[test]
-fn a_hole_that_touches_the_longest_side_stays_outside_the_face() {
+fn a_hole_within_the_step_beside_the_longest_side_stays_outside_the_face() {
     let mut builder = Builder::new();
     let surface = square_patch(&mut builder);
     let outer = square_ring(
         &mut builder,
-        [[0.25, 0.25], [1.75, 0.25], [1.75, 1.75], [0.25, 1.75]],
+        [[0.25, 0.75], [1.75, 0.75], [1.75, 1.25], [0.25, 1.25]],
     );
-    // Clockwise, with one corner on the middle of each side of `outer`, so
-    // the hole touches the longest side, whichever of them that is.
-    let hole = square_ring(
+    // Two clockwise holes, each closer to a long side of `outer` than the
+    // step from a side to the point that reads its region.
+    let gap = 5.0e-7;
+    let lower = square_ring(
         &mut builder,
-        [[1.0, 0.25], [0.25, 1.0], [1.0, 1.75], [1.75, 1.0]],
+        [
+            [0.251, 0.75 + gap],
+            [0.251, 0.9],
+            [1.749, 0.9],
+            [1.749, 0.75 + gap],
+        ],
     );
-    builder.face(&surface, Sense::Forward, &[outer, hole], false);
+    let upper = square_ring(
+        &mut builder,
+        [
+            [0.251, 1.1],
+            [0.251, 1.25 - gap],
+            [1.749, 1.25 - gap],
+            [1.749, 1.1],
+        ],
+    );
+    builder.face(&surface, Sense::Forward, &[outer, lower, upper], false);
     let report = measure(&builder.finish(BodyKind::Sheet), &faces());
     let measures = only_face(&report).measures();
-    assert_measured(measures.area(), 2.25 - 1.125, 4.0);
+    let holes = 2.0 * 1.498 * (0.15 - gap);
+    assert_measured(measures.area(), 0.75 - holes, 4.0);
 }
 
 #[test]

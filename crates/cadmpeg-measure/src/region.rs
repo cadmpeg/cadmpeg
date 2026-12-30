@@ -71,8 +71,8 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
 // resource-cap: MAX_MEMBERSHIP_PATHS = 4
 const MAX_MEMBERSHIP_PATHS: usize = 8;
 
-/// The points just left of the longest sides among `segments` that no other
-/// side comes near, longest first. `offset` gives how far left of side `index`
+/// The points just left of the longest segments among `segments` that no other
+/// segment comes near, longest first. `offset` gives how far left of side `index`
 /// its point lies.
 fn longest_clear_left_points<'a>(
     segments: &'a [([f64; 2], [f64; 2])],
@@ -88,8 +88,8 @@ fn longest_clear_left_points<'a>(
     longest.sort_by(|left, right| right.1.total_cmp(&left.1));
     longest
         .into_iter()
-        .take(MAX_MEMBERSHIP_PATHS)
         .filter_map(move |(index, _)| clear_left_point(segments, index, offset(index)))
+        .take(MAX_MEMBERSHIP_PATHS)
 }
 
 /// The point `offset` to the left of the middle of `segments[index]`, where
