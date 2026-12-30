@@ -9,6 +9,8 @@
 //! every loop. Cylinders, cones and procedural carriers periodic in `u` follow the periodic
 //! rules of [`periodic`], NURBS carriers the finite-domain rules of [`finite`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod closed;
 mod finite;
 mod lifts;
@@ -305,7 +307,7 @@ fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> Measure<bool>) -> Measur
     if nesting.deepest() > 1 {
         return Err(invalid("one hole contains another"));
     }
-    if nesting.inside(outer).len() + 1 != rings.len() {
+    if nesting.inside(outer).len().checked_add(1_usize) != Some(rings.len()) {
         return Err(invalid("no single loop encloses every other loop"));
     }
     Ok(outer)

@@ -10,6 +10,7 @@
 //! geometry of the root definition is the fixed world of an assembly, and the
 //! one part of a document without occurrences. A body that the source states
 //! to be rigid by itself is a part of its own.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -194,7 +195,7 @@ impl Assembly {
         let mut held_in: BTreeMap<&[OccurrenceId], usize> = BTreeMap::new();
         for chain in still {
             let Some(&part) = at.get(chain) else { continue };
-            let above = &chain[..chain.len() - 1];
+            let above = chain.split_last().map_or(&[][..], |(_, rest)| rest);
             let moving = (1..=above.len())
                 .rev()
                 .map(|depth| &above[..depth])
@@ -451,7 +452,7 @@ impl Relations {
     /// Whether the component at `chain` stays in place in the definition that
     /// holds it: it is grounded, or nothing there says how it is held.
     fn holds(&self, chain: &[OccurrenceId]) -> bool {
-        let above = &chain[..chain.len() - 1];
+        let above = chain.split_last().map_or(&[][..], |(_, rest)| rest);
         let beside = |other: &Chain| other.len() == chain.len() && other.starts_with(above);
         self.grounded.contains(chain)
             || !(self.named.contains(chain)

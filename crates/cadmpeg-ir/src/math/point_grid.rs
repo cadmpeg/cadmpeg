@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Points held in a grid of cells, to find the earlier points near a new one.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -191,7 +192,9 @@ pub fn range_cells<const N: usize>(
         next = (0..N).find(|axis| cell[*axis] < high[*axis]).map(|axis| {
             let mut after = cell;
             after[..axis].copy_from_slice(&low[..axis]);
-            after[axis] += 1;
+            if let Some(next_coord) = after[axis].checked_add(1_i64) {
+                after[axis] = next_coord;
+            }
             after
         });
         Some(cell)
@@ -201,8 +204,20 @@ pub fn range_cells<const N: usize>(
 /// Yields `cell` and its immediate neighbors along each axis (up to `3^N`
 /// cells, skipping coordinates outside `i64`).
 pub fn neighbor_cells<const N: usize>(cell: [i64; N]) -> impl Iterator<Item = [i64; N]> {
-    let low = cell.map(|c| c.checked_sub(1).unwrap_or(c));
-    let high = cell.map(|c| c.checked_add(1).unwrap_or(c));
+    let low = cell.map(|c| {
+        let mut out = c;
+        if let Some(prev) = c.checked_sub(1_i64) {
+            out = prev;
+        }
+        out
+    });
+    let high = cell.map(|c| {
+        let mut out = c;
+        if let Some(next) = c.checked_add(1_i64) {
+            out = next;
+        }
+        out
+    });
     range_cells(low, high)
 }
 

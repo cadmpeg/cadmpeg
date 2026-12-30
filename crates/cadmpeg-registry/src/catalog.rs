@@ -7,6 +7,8 @@
 //! format at once — and it settles nothing about a dialect.
 //! [`crate::resolve_and_inspect_with`] opens the resolved container.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -184,12 +186,15 @@ pub enum ResolveSourceError {
 
 const fn every_descriptor_states_an_extension() -> bool {
     let descriptors = crate::descriptors::FORMAT_DESCRIPTORS;
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < descriptors.len() {
         if descriptors[index].input_extensions().is_empty() {
             return false;
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            return false;
+        };
+        index = next;
     }
     true
 }

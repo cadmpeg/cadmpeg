@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 10303-21 string escape decoding and canonical encoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 /// How an octet above the ASCII range that stands in a string without an escape
 /// reads. The edition of the exchange text fixes it.
@@ -48,75 +49,81 @@ fn decode_chars(
     direct_text: DirectText,
     mut emit: impl FnMut(char),
 ) -> Result<(), StringError> {
-    let mut at = 0;
+    let mut at = 0_usize;
     let mut page = b'A';
     while at < input.len() {
-        match input[at] {
-            b'\'' if input.get(at + 1) == Some(&b'\'') => {
+        let rest = &input[at..];
+        match rest[0] {
+            b'\'' if rest.get(1) == Some(&b'\'') => {
                 emit('\'');
-                at += 2;
+                at = advance_by(at, 2_usize)?;
             }
-            b'\\'
-                if matches!(input.get(at + 1), Some(b'N' | b'F'))
-                    && input.get(at + 2) == Some(&b'\\') =>
-            {
-                at += 3;
+            b'\\' if matches!(rest.get(1), Some(b'N' | b'F')) && rest.get(2) == Some(&b'\\') => {
+                at = advance_by(at, 3_usize)?;
             }
-            b'\\' if input.get(at + 1) == Some(&b'\\') => {
+            b'\\' if rest.get(1) == Some(&b'\\') => {
                 emit('\\');
-                at += 2;
+                at = advance_by(at, 2_usize)?;
             }
-            b'\\' if input.get(at + 1) == Some(&b'P') => {
-                if !matches!(input.get(at + 2), Some(b'A'..=b'I'))
-                    || input.get(at + 3) != Some(&b'\\')
-                {
+            b'\\' if rest.get(1) == Some(&b'P') => {
+                let Some(&next_page) = rest.get(2).filter(|byte| matches!(byte, b'A'..=b'I'))
+                else {
+                    return error(at, "invalid page-selection escape");
+                };
+                if rest.get(3) != Some(&b'\\') {
                     return error(at, "invalid page-selection escape");
                 }
-                page = input[at + 2];
-                at += 4;
+                page = next_page;
+                at = advance_by(at, 4_usize)?;
             }
-            b'\\' if input.get(at + 1) == Some(&b'S') => {
-                if input.get(at + 2) != Some(&b'\\') {
+            b'\\' if rest.get(1) == Some(&b'S') => {
+                if rest.get(2) != Some(&b'\\') {
                     return error(at, "invalid S escape");
                 }
-                let Some(&code) = input.get(at + 3) else {
+                let Some(&code) = rest.get(3) else {
                     return error(at, "truncated S escape");
                 };
                 emit(decode_page_byte(page, code | 0x80, at)?);
-                at += 4;
+                at = advance_by(at, 4_usize)?;
             }
-            b'\\' if input.get(at + 1) == Some(&b'X') => match input.get(at + 2) {
+            b'\\' if rest.get(1) == Some(&b'X') => match rest.get(2) {
                 Some(b'\\') => {
-                    let byte = hex_byte(input, at + 3)?;
+                    let byte_offset = advance_by(at, 3_usize)?;
+                    let byte = hex_byte(input, byte_offset)?;
                     emit(char::from(byte));
-                    at += 5;
+                    at = advance_by(at, 5_usize)?;
                 }
-                Some(b'2') if input.get(at + 3) == Some(&b'\\') => {
-                    at = decode_wide(input, at + 4, 4, &mut emit)?;
+                Some(b'2') if rest.get(3) == Some(&b'\\') => {
+                    let wide_start = advance_by(at, 4_usize)?;
+                    at = decode_wide(input, wide_start, 4, &mut emit)?;
                 }
-                Some(b'4') if input.get(at + 3) == Some(&b'\\') => {
-                    at = decode_wide(input, at + 4, 8, &mut emit)?;
+                Some(b'4') if rest.get(3) == Some(&b'\\') => {
+                    let wide_start = advance_by(at, 4_usize)?;
+                    at = decode_wide(input, wide_start, 8, &mut emit)?;
                 }
                 _ => return error(at, "invalid X escape"),
             },
             b'\'' => return error(at, "unpaired apostrophe"),
-            byte if byte.is_ascii_control() => at += 1,
+            byte if byte.is_ascii_control() => at = advance_by(at, 1_usize)?,
             b'\\' => return error(at, "unknown reverse-solidus escape"),
             _ => {
                 let start = at;
-                while at < input.len()
-                    && !matches!(input[at], b'\'' | b'\\')
-                    && !input[at].is_ascii_control()
-                {
-                    at += 1;
+                while let Some(&byte) = input.get(at) {
+                    if matches!(byte, b'\'' | b'\\') || byte.is_ascii_control() {
+                        break;
+                    }
+                    at = advance_by(at, 1_usize)?;
                 }
                 let direct = &input[start..at];
                 match direct_text {
                     DirectText::Utf8 => {
-                        let text = std::str::from_utf8(direct).map_err(|error| StringError {
-                            offset: start + error.valid_up_to(),
-                            message: "invalid UTF-8 direct string bytes".into(),
-                        })?;
+                        let text = match std::str::from_utf8(direct) {
+                            Ok(text) => text,
+                            Err(err) => {
+                                let offset = advance_by(start, err.valid_up_to())?;
+                                return error(offset, "invalid UTF-8 direct string bytes");
+                            }
+                        };
                         for character in text.chars() {
                             emit(character);
                         }
@@ -133,8 +140,16 @@ fn decode_chars(
     Ok(())
 }
 
+fn advance_by(at: usize, delta: usize) -> Result<usize, StringError> {
+    at.checked_add(delta)
+        .ok_or_else(|| StringError::new(at, "string offset overflow"))
+}
+
 fn decode_page_byte(page: u8, byte: u8, offset: usize) -> Result<char, StringError> {
-    let part = page - b'A' + 1;
+    let part = page
+        .checked_sub(b'A')
+        .and_then(|delta| delta.checked_add(1_u8))
+        .ok_or_else(|| StringError::new(offset, "invalid page-selection escape"))?;
     if byte < 0xa0 || part == 1 {
         return Ok(char::from(byte));
     }
@@ -207,19 +222,23 @@ fn decode_wide(
     width: usize,
     emit: &mut impl FnMut(char),
 ) -> Result<usize, StringError> {
-    let Some(relative_end) = input[start..]
-        .windows(4)
-        .position(|bytes| bytes == b"\\X0\\")
+    let Some(relative_end) = input
+        .get(start..)
+        .and_then(|slice| slice.windows(4).position(|bytes| bytes == b"\\X0\\"))
     else {
         return error(start, "unterminated wide escape");
     };
-    let end = start + relative_end;
-    if !(end - start).is_multiple_of(width) {
+    let end = advance_by(start, relative_end)?;
+    if !relative_end.is_multiple_of(width) {
         return error(start, "wide escape has incomplete code unit");
     }
     let mut high_surrogate = None;
     for offset in (start..end).step_by(width) {
-        let raw = std::str::from_utf8(&input[offset..offset + width])
+        let unit_end = advance_by(offset, width)?;
+        let Some(slice) = input.get(offset..unit_end) else {
+            return error(offset, "wide escape has incomplete code unit");
+        };
+        let raw = std::str::from_utf8(slice)
             .ok()
             .and_then(|hex| u32::from_str_radix(hex, 16).ok())
             .ok_or_else(|| StringError {
@@ -240,8 +259,16 @@ fn decode_wide(
                     let Some(high) = high_surrogate.take() else {
                         return error(start, "wide escape contains an isolated surrogate");
                     };
-                    let scalar =
-                        0x10000 + ((u32::from(high) - 0xd800) << 10) + (u32::from(unit) - 0xdc00);
+                    let high_bits = u32::from(high)
+                        .checked_sub(0xd800_u32)
+                        .and_then(|value| value.checked_shl(10_u32));
+                    let low_bits = u32::from(unit).checked_sub(0xdc00_u32);
+                    let scalar = high_bits
+                        .zip(low_bits)
+                        .and_then(|(h, l)| 0x10000_u32.checked_add(h)?.checked_add(l))
+                        .ok_or_else(|| {
+                            StringError::new(start, "wide escape contains an isolated surrogate")
+                        })?;
                     let Some(character) = char::from_u32(scalar) else {
                         return error(start, "wide escape contains an isolated surrogate");
                     };
@@ -268,11 +295,14 @@ fn decode_wide(
     if high_surrogate.is_some() {
         return error(start, "wide escape contains an isolated surrogate");
     }
-    Ok(end + 4)
+    advance_by(end, 4_usize)
 }
 
 fn hex_byte(input: &[u8], offset: usize) -> Result<u8, StringError> {
-    let Some(bytes) = input.get(offset..offset + 2) else {
+    let Some(bytes) = offset
+        .checked_add(2_usize)
+        .and_then(|end| input.get(offset..end))
+    else {
         return error(offset, "truncated byte escape");
     };
     std::str::from_utf8(bytes)

@@ -12,6 +12,8 @@
 //! parameter, a construction with no `resolved`, a kernel, or a state is not
 //! composed, and the cache that needs it is not checked.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::warning;
@@ -132,11 +134,16 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
                 delta[1].as_ref()?.literal()?.get(),
                 delta[2].as_ref()?.literal()?.get(),
             ];
-            translation(
-                Vector3::from(frame.x_axis).scale(x)
-                    + Vector3::from(frame.y_axis).scale(y)
-                    + Vector3::from(frame.z_axis).scale(z),
-            )
+            let (vx, vy, vz) = (
+                Vector3::from(frame.x_axis).scale(x),
+                Vector3::from(frame.y_axis).scale(y),
+                Vector3::from(frame.z_axis).scale(z),
+            );
+            translation(Vector3::new(
+                vx.x + vy.x + vz.x,
+                vx.y + vy.y + vz.y,
+                vx.z + vy.z + vz.z,
+            ))
         }
         TransformStep::PointToPoint { from, to } => {
             translation(to.resolved?.get().vector_from(from.resolved?.get()))
