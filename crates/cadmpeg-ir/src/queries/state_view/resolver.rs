@@ -10,10 +10,10 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::super::EditError;
-use super::chains::{is_usable_root, StateChains};
+use super::chains::{evaluation_holds, is_usable_chain, is_usable_root, StateChains};
 use super::{ResolvedState, StateResolutionError};
 use crate::brep::Topology;
-use crate::design::evaluation::{Evaluation, EvaluationStatus, StateDelta};
+use crate::design::evaluation::{Evaluation, StateDelta};
 use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Evaluated, Position, RecordRef};
@@ -935,11 +935,7 @@ impl<'a> EvaluationResolver<'a> {
     ) -> Result<Option<(&'a Evaluation, ResolvedState)>, ResourceLimit> {
         let refused = |error: StateResolutionError| error.resource_limit().map_or(Ok(()), Err);
         let design = &self.ir.design;
-        let holds = |evaluation: &Evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == configuration
-                && evaluation.status == EvaluationStatus::Current
-        };
+        let holds = |evaluation: &Evaluation| evaluation_holds(scope, configuration, evaluation);
         for position in positions {
             let Some(index) = design.evaluations.iter().position(|evaluation| {
                 matches!(&evaluation.of, Evaluated::State(at) if at == position)
@@ -954,15 +950,14 @@ impl<'a> EvaluationResolver<'a> {
                     continue;
                 }
             };
-            let current = chain.root.is_none_or(|(scope_idx, current_idx)| {
+            if !is_usable_chain(scope, configuration, &chain, |(scope_idx, current_idx)| {
                 is_usable_root(
                     design,
                     scope,
                     configuration,
                     &design.scopes[scope_idx].current[current_idx],
                 )
-            });
-            if !current || !chain.evaluations.iter().copied().all(holds) {
+            }) {
                 continue;
             }
             let evaluation = &design.evaluations[index];

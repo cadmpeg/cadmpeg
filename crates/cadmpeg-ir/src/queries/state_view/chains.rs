@@ -44,6 +44,7 @@ impl<'a, C> StateChain<'a, C> {
 /// Whether `current`, as the root of a state chain for `scope` and
 /// `configuration`, is current and belongs to the active configuration of
 /// `scope`.
+#[must_use]
 pub fn is_usable_root(
     design: &Design,
     scope: &ProductDefinitionId,
@@ -54,6 +55,36 @@ pub fn is_usable_root(
         && design.scopes.iter().any(|held| {
             held.definition == *scope && held.active_configuration.as_ref() == configuration
         })
+}
+
+/// Whether `evaluation` belongs to `scope` and `configuration` and is current.
+#[must_use]
+pub fn evaluation_holds(
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    evaluation: &Evaluation,
+) -> bool {
+    evaluation.scope == *scope
+        && evaluation.configuration.as_ref() == configuration
+        && evaluation.status == EvaluationStatus::Current
+}
+
+/// Whether `chain` is usable for `scope` and `configuration`: its root (when
+/// stated) satisfies `root_ok` and every evaluation in the chain satisfies
+/// [`evaluation_holds`].
+#[must_use]
+pub fn is_usable_chain<C>(
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    chain: &StateChain<'_, C>,
+    root_ok: impl FnOnce(C) -> bool,
+) -> bool {
+    chain.root.is_none_or(root_ok)
+        && chain
+            .evaluations
+            .iter()
+            .copied()
+            .all(|evaluation| evaluation_holds(scope, configuration, evaluation))
 }
 
 /// The base chains of a set of evaluations, each walked once.

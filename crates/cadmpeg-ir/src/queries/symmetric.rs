@@ -11,7 +11,7 @@ use crate::brep::Topology;
 use crate::design::construction::Construction;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
-use crate::design::evaluation::{EvaluationStatus, StateDelta};
+use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ConfigurationId, FeatureId};
 use crate::design::ops::shared::Span;
@@ -819,23 +819,23 @@ impl<'a> StateSources<'a> {
             position,
         );
         if let Some(&evaluation) = self.evaluations.get(&state) {
-            let holds = |evaluation: &crate::design::evaluation::Evaluation| {
-                evaluation.scope == scope.definition
-                    && evaluation.configuration.as_ref() == configuration
-                    && evaluation.status == EvaluationStatus::Current
-            };
             return match evaluation {
                 Some(at)
                     if self.chains.is_current(at)
                         && self.chains.chain(at, self.limits).is_ok_and(|chain| {
-                            chain.root.is_none_or(|(root_scope, root_state)| {
-                                is_usable_root(
-                                    &self.ir.design,
-                                    &scope.definition,
-                                    configuration,
-                                    &self.ir.design.scopes[root_scope].current[root_state],
-                                )
-                            }) && chain.evaluations.iter().copied().all(holds)
+                            crate::queries::state_view::is_usable_chain(
+                                &scope.definition,
+                                configuration,
+                                &chain,
+                                |(root_scope, root_state)| {
+                                    is_usable_root(
+                                        &self.ir.design,
+                                        &scope.definition,
+                                        configuration,
+                                        &self.ir.design.scopes[root_scope].current[root_state],
+                                    )
+                                },
+                            )
                         }) =>
                 {
                     StateSourceLookup::Found(StateSource::Eval(at))

@@ -80,6 +80,7 @@ fn second(current: &[BodyId], second: Vec<RecordRef>, first: Vec<RecordRef>) -> 
             evaluations: states.iter().collect(),
             configuration: None,
             current: (&after("Third"), current),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         },
@@ -135,6 +136,7 @@ fn a_feature_without_a_state_before_it_stays_unread() {
         evaluations: Vec::new(),
         configuration: None,
         current: (&at, &bodies),
+        current_status: EvaluationStatus::Current,
         faces: &[],
         alone: HashSet::new(),
     };
@@ -199,6 +201,7 @@ fn a_feature_that_adds_a_body_and_changes_another_stays_unread() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         },
@@ -238,6 +241,7 @@ fn restated_face(second_loop: &str) -> bool {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[face("now", "1")],
             alone: HashSet::new(),
         },
@@ -277,6 +281,7 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
             evaluations: Vec::new(),
             configuration: None,
             current: (&after("Second"), &[]),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone,
         },
@@ -313,6 +318,7 @@ fn the_stored_states_come_before_the_maker_of_every_face() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::from([id("Second")]),
         },
@@ -354,6 +360,7 @@ fn a_curve_before_a_feature_leaves_the_state_before_the_curve() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &[body("a"), body("b")]),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         },
@@ -406,6 +413,7 @@ fn a_feature_joins_only_a_stored_solid() {
             evaluations: kind.iter().map(|_| &first).collect(),
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         };
@@ -450,6 +458,26 @@ fn a_current_evaluation_on_a_stale_base_is_not_used_for_boolean() {
         evaluations: vec![&stale_base, &leaf],
         configuration: None,
         current: (&at, &bodies),
+        current_status: EvaluationStatus::Current,
+        faces: &[],
+        alone: HashSet::new(),
+    };
+    let limits = ResourceLimits::default();
+    assert!(!super::states_after(&states, &limits).contains_key(&id("Second")));
+}
+
+#[test]
+fn a_current_evaluation_on_a_stale_root_is_not_used_for_boolean() {
+    let scope = super::super::super::root_definition();
+    let at = after("First");
+    let bodies = [body("a")];
+    let leaf = state("Second", StateBase::Current(at.clone()), Vec::new());
+    let states = Settled {
+        scope: &scope,
+        evaluations: vec![&leaf],
+        configuration: None,
+        current: (&at, &bodies),
+        current_status: EvaluationStatus::Stale,
         faces: &[],
         alone: HashSet::new(),
     };
