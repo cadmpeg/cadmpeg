@@ -519,6 +519,18 @@ pub(crate) fn apply(
                         app.name = (!mat.name.is_empty()).then(|| mat.name.clone());
                         app.schema = Some("dwg_material".to_owned());
                         app.base_color = resolve_material_color(&mat.diffuse);
+                        for (channel, color) in
+                            [("ambient", &mat.ambient), ("specular", &mat.specular)]
+                        {
+                            if let Some(Color { r, g, b, a }) = resolve_material_color(color) {
+                                // discarded-value: channel names are non-blank constants and Color components are finite.
+                                let _ = Appearance::set_channel(
+                                    &mut app.properties,
+                                    channel,
+                                    &[Some(r.get()), Some(g.get()), Some(b.get()), Some(a.get())],
+                                );
+                            }
+                        }
                         if let Some(v) = finite_real(mat.opacity_percent) {
                             app.properties
                                 .insert(cadmpeg_core::nonblank_const!("opacity"), v);
@@ -1728,6 +1740,16 @@ mod tests {
                                 factor: 1.0,
                                 rgb: 0x00FF_FFFF,
                             },
+                            ambient: MaterialColor {
+                                flag: 1,
+                                factor: 1.0,
+                                rgb: 0x0011_2233,
+                            },
+                            specular: MaterialColor {
+                                flag: 1,
+                                factor: 1.0,
+                                rgb: 0x0044_5566,
+                            },
                             opacity_percent: 1.0,
                             ..MaterialObject::default()
                         },
@@ -2082,6 +2104,36 @@ mod tests {
                 Some([0x11, 0x22, 0x33, 0xFF])
             );
         }
+        let mat_app = ir
+            .model
+            .appearances
+            .iter()
+            .find(|a| a.name.as_deref() == Some("Global"))
+            .expect("Global appearance");
+        assert!(
+            (mat_app.properties.get("ambient.r").unwrap().get() - (0x11 as f64 / 255.0)).abs()
+                < 1e-9
+        );
+        assert!(
+            (mat_app.properties.get("ambient.g").unwrap().get() - (0x22 as f64 / 255.0)).abs()
+                < 1e-9
+        );
+        assert!(
+            (mat_app.properties.get("ambient.b").unwrap().get() - (0x33 as f64 / 255.0)).abs()
+                < 1e-9
+        );
+        assert!(
+            (mat_app.properties.get("specular.r").unwrap().get() - (0x44 as f64 / 255.0)).abs()
+                < 1e-9
+        );
+        assert!(
+            (mat_app.properties.get("specular.g").unwrap().get() - (0x55 as f64 / 255.0)).abs()
+                < 1e-9
+        );
+        assert!(
+            (mat_app.properties.get("specular.b").unwrap().get() - (0x66 as f64 / 255.0)).abs()
+                < 1e-9
+        );
         ctx.finish_session().unwrap();
     }
 }

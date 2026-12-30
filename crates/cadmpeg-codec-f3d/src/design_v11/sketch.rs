@@ -1130,14 +1130,21 @@ fn relation(
 ) -> (Statement<Planar>, bool) {
     let kind = &constraint.definition;
     let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
-        scope
-            .parameters
-            .iter()
-            .any(|candidate| &candidate.id == parameter && candidate.kind == Some(of.clone()))
-            .then_some(())?;
         let ValueKind::Quantity(quantity) = of else {
             return Some(false);
         };
+        scope
+            .parameters
+            .iter()
+            .any(|candidate| {
+                &candidate.id == parameter
+                    && cadmpeg_ir::design::parameter::dimension_binding(
+                        candidate.kind.as_ref(),
+                        quantity,
+                        false,
+                    ) == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
+            })
+            .then_some(())?;
         let stored = scope.records.stored_value(parameter, quantity)?.get();
         if scalar_close(stored, value) {
             Some(false)

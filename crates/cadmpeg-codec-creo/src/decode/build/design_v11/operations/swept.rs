@@ -21,19 +21,13 @@ use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 
 use super::{selections, Projected, Stated};
 
-fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
+fn output(effect: Effect, solid: Option<BodyForm>) -> SolidOutput {
     let apply = |op| Boolean::Apply {
         op,
         targets: Some(Targets::unread(Anchor::Input)),
     };
     SolidOutput {
-        body: solid.map(|solid| {
-            if solid {
-                BodyForm::Solid
-            } else {
-                BodyForm::Sheet
-            }
-        }),
+        body: solid,
         boolean: match effect {
             Effect::NewBody => Some(Boolean::NewBody),
             Effect::Join => Some(apply(BooleanOp::Join)),

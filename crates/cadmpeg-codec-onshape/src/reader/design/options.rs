@@ -75,7 +75,11 @@ fn drops(row: &Value) -> bool {
                 .is_none_or(|rows| rows.iter().any(drops))
         });
     }
-    value(row).is_none() && row.get("value").is_some_and(|value| !value.is_null())
+    let bad_expression = row
+        .get("expression")
+        .is_some_and(|expr| !expr.is_null() && !expr.is_string());
+    bad_expression
+        || (value(row).is_none() && row.get("value").is_some_and(|value| !value.is_null()))
 }
 
 fn name(key: &str) -> Option<CodecName> {
@@ -173,14 +177,19 @@ mod tests {
             "parameterId": "q4",
             "queries": [{"deterministicIds": 42}]
         });
+        let bad_expression = cadmpeg_core::json!({
+            "parameterId": "q5",
+            "expression": 42
+        });
         assert_eq!(
             unstated([
                 &bad_query_string,
                 &non_array_queries,
                 &non_array_items,
-                &non_array_ids
+                &non_array_ids,
+                &bad_expression
             ]),
-            vec!["q1", "q2", "q3", "q4"]
+            vec!["q1", "q2", "q3", "q4", "q5"]
         );
     }
 }

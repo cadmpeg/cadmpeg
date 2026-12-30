@@ -365,7 +365,7 @@ pub(in crate::decode) fn circular_sweep_operation(
     profile: Profile,
     sweep: &CircularSweepGeometry<'_>,
     effect: Effect,
-    solid: Option<bool>,
+    solid: Option<cadmpeg_ir::design::options::BodyForm>,
 ) -> Operation {
     Operation::Extrude(Extrude {
         profile,

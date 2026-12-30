@@ -483,13 +483,31 @@ impl Projection<'_> {
             .and_then(|selections| selections.face(signature, Some(frame), at))
     }
 
-    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<Vec<Picked>> {
+    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<(Vec<Picked>, bool)> {
         let selections = self.selections.as_ref()?;
-        let picks = signatures
-            .iter()
-            .map(|signature| selections.edge(signature, at))
-            .collect::<Option<Vec<_>>>()?;
-        (!picks.is_empty()).then_some(picks)
+        let mut picks = Vec::with_capacity(signatures.len());
+        let mut any_read = false;
+        let mut any_unread = false;
+        for signature in signatures {
+            match selections.edge(signature, at) {
+                Some(pick) => {
+                    any_read = true;
+                    picks.push(pick);
+                }
+                None => {
+                    any_unread = true;
+                    let mut pick = Picked::new(PickTarget::Native { within: None });
+                    pick.native = Some(cadmpeg_ir::design::names::NativeName {
+                        codec: cadmpeg_ir::codec_id!("alibre"),
+                        value: cadmpeg_ir::design::names::NativeNameValue::Text(signature_text(
+                            signature,
+                        )),
+                    });
+                    picks.push(pick);
+                }
+            }
+        }
+        any_read.then_some((picks, any_unread))
     }
 
     fn fillet_start(&self, at: usize, signatures: &[String]) -> Option<Picked> {
@@ -903,7 +921,7 @@ impl Projection<'_> {
                             .map(|text| signature_text(text))
                             .collect();
                         match self.edge_picks(edge_signatures, at) {
-                            Some(picks) => picks_of(picks, native)?,
+                            Some((picks, _)) => picks_of(picks, native)?,
                             None => unread(native)?,
                         }
                     },
@@ -954,7 +972,7 @@ impl Projection<'_> {
                     .map(|text| signature_text(text))
                     .collect();
                 let edges = match self.edge_picks(edge_signatures, at) {
-                    Some(picks) => picks_of(picks, native)?,
+                    Some((picks, _)) => picks_of(picks, native)?,
                     None => unread(native)?,
                 };
                 let size = match (second, angle) {
@@ -1487,7 +1505,10 @@ pub(crate) fn project(
             }
             | Operation::Chamfer {
                 edge_signatures, ..
-            } if projection.edge_picks(edge_signatures, at).is_none() => {
+            } if projection
+                .edge_picks(edge_signatures, at)
+                .is_none_or(|(_, any_unread)| any_unread) =>
+            {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
                     "state {} selects its edges by topology signature, which names no edge between two faces of the body",
                     feature.name
