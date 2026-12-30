@@ -102,8 +102,8 @@ pub(super) fn unmatched_contours(unmatched: &[(FeatureId, Option<String>)]) -> O
         unmatched,
         format_args!(
             "features take contours of their sketch that name curves which the sketch does not \
-             hold, that close no region of it, or that a sheet or a thin feature takes, and pick \
-             what a feature without contours picks"
+             hold, or that close no region of it, and pick what a feature without contours \
+             picks"
         ),
         |(feature, name)| named(feature, name.as_deref()),
     )

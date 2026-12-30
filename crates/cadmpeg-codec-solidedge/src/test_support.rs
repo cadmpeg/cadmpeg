@@ -1881,6 +1881,7 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
     }
 }
 
+pub(crate) mod documents;
 pub(crate) mod scale;
 
 /// The name and links of an assembly copy definition (§9.16).

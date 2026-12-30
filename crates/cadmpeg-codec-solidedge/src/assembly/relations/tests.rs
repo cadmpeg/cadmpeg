@@ -603,9 +603,20 @@ fn reference_plane_pick_keeps_the_assembly_frame_reference() {
 }
 
 #[test]
+fn an_empty_relation_list_charges_no_unread_relation() {
+    let mut list = vec![0; 8];
+    list[7] = 2;
+    list.extend_from_slice(&[0x60, 0x96, 0xdd, 0x92, 0xb4, 0x37]);
+    let result = decode_list(&occurrences(), Some(list), &[]);
+    assert!(records(&result).is_empty());
+    assert_eq!(count(&result, "assembly.old-list-assumed"), 0);
+    assert_eq!(count(&result, "assembly.relation-unread"), 0);
+}
+
+#[test]
 fn unknown_collection_form_is_read_as_form_3_with_a_loss() {
     let mut list = relation_list_body(&[30]);
-    list[7] = 2;
+    list[7] = 4;
     let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
     assert_eq!(records(&result).len(), 1);
     assert_eq!(count(&result, "assembly.old-list-assumed"), 1);

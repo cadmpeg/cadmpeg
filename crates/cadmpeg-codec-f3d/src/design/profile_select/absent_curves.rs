@@ -29,6 +29,7 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+pub(super) mod construction_curves;
 mod later_curves;
 
 /// The entries of the curves inside the area of `region` that do not lie
@@ -676,6 +677,18 @@ pub(super) fn stored_sketch<'a>(
         .find(|sketch| sketch.id == id)
 }
 
+/// Whether the profile groups of `scope`, if there are any, add nothing to its
+/// counted region selection.
+fn rings_are_whole(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+) -> bool {
+    scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some())
+        .is_none_or(|operand| own_rings::operand_is_whole(scope, operand, selection))
+}
+
 pub(super) fn from_outlines(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
@@ -683,11 +696,7 @@ pub(super) fn from_outlines(
     coincident: Coincident,
     curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    if scope
-        .extrude_profile()
-        .filter(|operand| operand.planar_region_selection().is_some())
-        .is_some_and(|operand| !own_rings::operand_is_whole(scope, operand, selection))
-    {
+    if !rings_are_whole(scope, selection) {
         return Ok(None);
     }
     let Some(stored) = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)
@@ -763,11 +772,7 @@ pub(super) fn from_rings(
     resolution: ScopedExtrudeProfileResolution<'_>,
     curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<StaleProfile>, CodecError> {
-    if scope
-        .extrude_profile()
-        .filter(|operand| operand.planar_region_selection().is_some())
-        .is_some_and(|operand| !own_rings::operand_is_whole(scope, operand, selection))
-    {
+    if !rings_are_whole(scope, selection) {
         return Ok(None);
     }
     let Some(stored) = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)
