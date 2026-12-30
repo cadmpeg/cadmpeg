@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse typed Design body-presentation and browser-node records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
@@ -183,8 +184,9 @@ pub(crate) fn parse_browser_node_from_guid(
     let entity_suffix = if let Some(reference) = take_reference(bytes, &mut cursor) {
         reference.into_local()?.0
     } else {
-        let target = View::u64_le_at(bytes, cursor + 1).filter(|_| bytes[cursor] == 1)?;
-        cursor += 9;
+        let target = View::u64_le_at(bytes, cursor.checked_add(1)?)
+            .filter(|_| bytes.get(cursor) == Some(&1))?;
+        cursor = cursor.checked_add(9)?;
         target
     };
     let mut end_offset = cursor;
@@ -221,11 +223,11 @@ pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePay
 pub(crate) fn typed_browser_node_entities(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-) -> Result<HashMap<String, u64>, CodecError> {
+) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
     let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
     let registered = meta.typed_versions(BROWSER_NODE_TYPE_GUID);
-    let mut entities = HashMap::new();
-    let mut ambiguous = std::collections::HashSet::new();
+    let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut ambiguous = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     for frame in frames {
         let Some(&version) = registered.get(&frame.entity_id) else {
             continue;
@@ -292,7 +294,14 @@ fn browser_node(
         record_index,
         guid: payload.guid,
         entity_suffix: payload.entity_suffix,
-        hidden_offset: u64_from_index(frame.start + payload.hidden_offset),
+        hidden_offset: u64_from_index(frame.start.checked_add(payload.hidden_offset).ok_or_else(
+            || {
+                crate::design::text::malformed_design(format_args!(
+                    "F3D Design browser-node entity {} hidden offset overflow",
+                    frame.entity_id
+                ))
+            },
+        )?),
         hidden: payload.hidden,
     })
 }
@@ -381,11 +390,13 @@ fn rgba_before(
     start: usize,
     reference_at: usize,
 ) -> Option<cadmpeg_ir::topology::Color> {
-    let rgba_at = reference_at.checked_sub(4 * std::mem::size_of::<f32>())?;
+    let rgba_at = reference_at.checked_sub(4_usize.checked_mul(std::mem::size_of::<f32>())?)?;
     if rgba_at < start {
         return None;
     }
-    let component = |index: usize| View::f32_le_at(bytes, rgba_at + index * 4).map(f64::from);
+    let component = |index: usize| {
+        View::f32_le_at(bytes, rgba_at.checked_add(index.checked_mul(4)?)?).map(f64::from)
+    };
     cadmpeg_ir::topology::Color::new(component(0)?, component(1)?, component(2)?, component(3)?)
 }
 
@@ -530,19 +541,28 @@ fn body_presentation(
             material,
         )
     } else {
-        let entity_suffix = View::u64_le_at(framed_bytes, frame.start + 7).ok_or_else(|| {
-            crate::design::text::malformed_design(format_args!(
-                "F3D Design bare body-presentation entity {} has a truncated head",
-                frame.entity_id
-            ))
-        })?;
+        let entity_suffix = frame
+            .start
+            .checked_add(7)
+            .and_then(|offset| View::u64_le_at(framed_bytes, offset))
+            .ok_or_else(|| {
+                crate::design::text::malformed_design(format_args!(
+                    "F3D Design bare body-presentation entity {} has a truncated head",
+                    frame.entity_id
+                ))
+            })?;
         if entity_suffix == 0 || entity_suffix != frame.entity_id {
             return Err(crate::design::text::malformed_design(format_args!(
                 "F3D Design bare body-presentation entity {} has head entity {entity_suffix}",
                 frame.entity_id
             )));
         }
-        let start = frame.start + 15;
+        let start = frame.start.checked_add(15).ok_or_else(|| {
+            crate::design::text::malformed_design(format_args!(
+                "F3D Design bare body-presentation entity {} start overflow",
+                frame.entity_id
+            ))
+        })?;
         let bare = bare_presentation_material(
             framed_bytes,
             start,
@@ -651,10 +671,11 @@ impl LibraryMarkers {
     fn appearance(&self, bytes: &[u8], at: usize) -> Option<(AppearanceLibrary, usize)> {
         let marker_at = skip_zeros(bytes, at, bytes.len())?;
         let end_of = |marker: &[u8], at: usize| {
-            bytes
-                .get(at..)?
-                .starts_with(marker)
-                .then_some(at + marker.len())
+            if bytes.get(at..)?.starts_with(marker) {
+                at.checked_add(marker.len())
+            } else {
+                None
+            }
         };
         if let Some(end) =
             end_of(&self.legacy, marker_at).or_else(|| end_of(&self.physical, marker_at))
@@ -716,7 +737,7 @@ fn presentation_material(
     let material = |physical_at: usize| {
         let prefix = material_envelope_prefix(bytes, start, physical_at)?;
         let (physical_token, token_at, after_token) =
-            physical_token(bytes, physical_at + markers.physical.len())?;
+            physical_token(bytes, physical_at.checked_add(markers.physical.len())?)?;
         let StoredBodyName {
             scene_node,
             name: body_name,
@@ -741,11 +762,11 @@ fn presentation_material(
             (AppearanceLibrary::Legacy, after_markers) => skip_zeros(bytes, after_markers, end)
                 .and_then(|at| {
                     let (value, _) = lp_utf16_bounded(bytes, at, 1..=256)?;
-                    value.starts_with("Prism").then(|| {
-                        cadmpeg_f3d_native::records::identity::Located {
+                    value.starts_with("Prism").then_some(at).and_then(|at| {
+                        Some(cadmpeg_f3d_native::records::identity::Located {
                             value,
-                            offset: u64_from_index(at + 4),
-                        }
+                            offset: u64_from_index(at.checked_add(4)?),
+                        })
                     })
                 }),
             (AppearanceLibrary::Modern, _) => None,
@@ -756,9 +777,9 @@ fn presentation_material(
             physical_guid: Some(prefix.physical_guid),
             body_name: (!body_name.is_empty()).then_some(body_name),
             physical_token,
-            physical_token_offset: u64_from_index(token_at + 4),
+            physical_token_offset: u64_from_index(token_at.checked_add(4)?),
             visual_guid,
-            visual_guid_offset: u64_from_index(visual_at + 4),
+            visual_guid_offset: u64_from_index(visual_at.checked_add(4)?),
             visual_preset,
         })
     };
@@ -784,7 +805,7 @@ fn bare_presentation_material(
     envelope.extend_from_slice(&markers.physical);
     let material = |envelope_at: usize| {
         let (physical_token, token_at, mut cursor) =
-            physical_token(bytes, envelope_at + envelope.len())?;
+            physical_token(bytes, envelope_at.checked_add(envelope.len())?)?;
         local_reference(bytes, &mut cursor)?;
         let node_guid_at = skip_zeros(bytes, cursor, end)?;
         let (node_guid, mut node_reference_at) =
@@ -823,9 +844,9 @@ fn bare_presentation_material(
             physical_guid: None,
             body_name,
             physical_token,
-            physical_token_offset: u64_from_index(token_at + 4),
+            physical_token_offset: u64_from_index(token_at.checked_add(4)?),
             visual_guid,
-            visual_guid_offset: u64_from_index(visual_at + 4),
+            visual_guid_offset: u64_from_index(visual_at.checked_add(4)?),
             visual_preset: None,
         })
     };
@@ -916,7 +937,11 @@ pub(crate) fn scan_names_without_material(
         let framed_bytes = &bytes[..frame.end];
         let names = memchr::memchr_iter(1, &framed_bytes[frame.start..])
             .filter_map(|offset| {
-                stored_body_name(framed_bytes, frame.start + offset, &entity_types)
+                stored_body_name(
+                    framed_bytes,
+                    frame.start.checked_add(offset)?,
+                    &entity_types,
+                )
             })
             .map(|stored| stored.name)
             .filter(|name| !name.is_empty())
@@ -955,9 +980,16 @@ fn local_reference(bytes: &[u8], at: &mut usize) -> Option<u64> {
 
 fn repeated_reference_len(bytes: &[u8], at: usize, target: u32) -> Option<usize> {
     let target_bytes = target.to_le_bytes();
-    let significant = target_bytes.iter().rposition(|byte| *byte != 0)? + 1;
+    let significant = target_bytes
+        .iter()
+        .rposition(|byte| *byte != 0)?
+        .checked_add(1)?;
     let (marker, stored) = bytes.get(at..)?.get(..=significant)?.split_first()?;
-    (*marker == 1 && stored == &target_bytes[..significant]).then_some(1 + significant)
+    if *marker == 1 && stored == &target_bytes[..significant] {
+        significant.checked_add(1)
+    } else {
+        None
+    }
 }
 
 fn record_tail_visual_offset(
@@ -974,7 +1006,7 @@ fn record_tail_visual_offset(
         let gap = bytes.get(name_end..marker_at)?;
         let gap = gap.strip_suffix(&OPACITY_ONE).unwrap_or(gap);
         if zeros_in(gap, 0..gap.len()) {
-            return skip_zeros_capped(bytes, marker_at + len, end, 12);
+            return skip_zeros_capped(bytes, marker_at.checked_add(len)?, end, 12);
         }
     }
     None
@@ -988,24 +1020,30 @@ fn find_all<'a>(
 ) -> impl Iterator<Item = usize> + 'a {
     let range = bytes.get(start..end).unwrap_or_default();
     let (pivot, anchor, tail) = if needle.is_empty() {
-        (0, 0, 0)
+        (0_usize, 0_u8, 0_usize)
     } else {
         let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
-        (pivot, needle[pivot], needle.len() - 1 - pivot)
+        match needle.get(pivot..) {
+            Some([anchor, rest @ ..]) => (pivot, *anchor, rest.len()),
+            _ => (0_usize, 0_u8, 0_usize),
+        }
     };
     let mut pos = 0_usize;
     std::iter::from_fn(move || {
         if needle.is_empty() {
             return None;
         }
-        while pos + needle.len() <= range.len() {
-            let rel = memchr::memchr(anchor, &range[pos + pivot..range.len() - tail])?;
-            let at = pos + rel;
-            if &range[at..at + needle.len()] == needle {
-                pos = at + needle.len();
-                return Some(start + at);
+        while pos.checked_add(needle.len())? <= range.len() {
+            let search_start = pos.checked_add(pivot)?;
+            let search_end = range.len().checked_sub(tail)?;
+            let rel = memchr::memchr(anchor, range.get(search_start..search_end)?)?;
+            let at = pos.checked_add(rel)?;
+            let match_end = at.checked_add(needle.len())?;
+            if range.get(at..match_end)? == needle {
+                pos = match_end;
+                return start.checked_add(at);
             }
-            pos = at + 1;
+            pos = at.checked_add(1)?;
         }
         None
     })
@@ -1017,8 +1055,8 @@ fn skip_zeros(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
 
 fn skip_zeros_capped(bytes: &[u8], start: usize, end: usize, cap: usize) -> Option<usize> {
     let mut at = start;
-    while at < end && at - start < cap && bytes.get(at) == Some(&0) {
-        at += 1;
+    while at < end && at.checked_sub(start)? < cap && bytes.get(at) == Some(&0) {
+        at = at.checked_add(1)?;
     }
     (at <= end && (at == end || bytes.get(at) != Some(&0))).then_some(at)
 }
@@ -1032,7 +1070,7 @@ fn preceding_lp_utf16(bytes: &[u8], start: usize, marker_at: usize) -> Option<(u
         if end < start || !zeros_in(bytes, end..marker_at) {
             continue;
         }
-        for at in (start..end).rev().take(4 + 256 * 2).rev() {
+        for at in (start..end).rev().take(516).rev() {
             let Some(count) =
                 View::u32_le_at(bytes, at).and_then(|count| usize::try_from(count).ok())
             else {

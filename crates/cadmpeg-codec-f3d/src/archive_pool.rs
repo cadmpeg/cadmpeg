@@ -11,6 +11,7 @@
 //! Header discovery (keyed by [`HistoryHeaderKey`]) is maintained independently of
 //! [`RawSabArchive`] outcomes so boundary-`0` and `history_boundary` scans
 //! keep their independent failure semantics.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::RefCell;
 use std::ops::Deref;
@@ -163,13 +164,21 @@ impl PoolCounters {
     fn unpinned_tier1_bytes(&self) -> u64 {
         let resident = self.resident_tier1_bytes.load(Ordering::Acquire);
         let pinned = self.pinned_tier1_bytes.load(Ordering::Acquire);
-        resident - pinned.min(resident)
+        let mut unpinned = 0_u64;
+        if let Some(diff) = resident.checked_sub(pinned) {
+            unpinned = diff;
+        }
+        unpinned
     }
 
     fn unpinned_tier2_bytes(&self) -> u64 {
         let resident = self.resident_tier2_bytes.load(Ordering::Acquire);
         let pinned = self.pinned_tier2_bytes.load(Ordering::Acquire);
-        resident - pinned.min(resident)
+        let mut unpinned = 0_u64;
+        if let Some(diff) = resident.checked_sub(pinned) {
+            unpinned = diff;
+        }
+        unpinned
     }
 }
 
@@ -226,7 +235,7 @@ impl PoolInner {
 
     fn pin_slot(
         pins: &AtomicUsize,
-        resident_bytes: usize,
+        resident_bytes: u64,
         last_used: &AtomicU64,
         counters: &PoolCounters,
         tier: u8,
@@ -687,12 +696,20 @@ impl HistoryArchivePool {
             .values()
             .filter(|slot| slot.bytes.is_some())
             .count();
-        let mut resident_archives = 0;
-        let mut evicted_archives = 0;
+        let mut resident_archives = 0_usize;
+        let mut evicted_archives = 0_usize;
         for slot in inner.archives.values() {
             match slot.state {
-                ArchiveState::Resident { .. } => resident_archives += 1,
-                ArchiveState::Evicted { .. } => evicted_archives += 1,
+                ArchiveState::Resident { .. } => {
+                    if let Some(next) = resident_archives.checked_add(1) {
+                        resident_archives = next;
+                    }
+                }
+                ArchiveState::Evicted { .. } => {
+                    if let Some(next) = evicted_archives.checked_add(1) {
+                        evicted_archives = next;
+                    }
+                }
                 ArchiveState::Empty | ArchiveState::Rejected => {}
             }
         }

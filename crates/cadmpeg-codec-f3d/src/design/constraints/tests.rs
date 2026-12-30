@@ -1389,8 +1389,8 @@ fn circular_pattern_resolves_when_seed_is_not_first_slot() {
         matches!(
             resolved,
             Some(SketchConstraintDefinition::CircularPattern {
-                pattern: cadmpeg_ir::design::sketches::SketchCircularPattern {
-                    step: cadmpeg_ir::design::sketches::CircularStep::PerGap,
+                pattern: SketchCircularPattern {
+                    step: CircularStep::PerGap,
                     ..
                 }
             })

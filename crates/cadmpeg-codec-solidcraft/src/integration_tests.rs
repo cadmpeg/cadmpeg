@@ -952,10 +952,11 @@ fn a_definition_outside_the_root_span_does_not_assign_a_component() {
     let object = document.as_object().unwrap();
     crate::test_support::with_context(|ctx| {
         let mut losses = Vec::new();
+        let defaults = crate::migrate::MigratedDefaults::default();
         crate::history::decode(
             ctx,
             object,
-            57,
+            &defaults,
             &BTreeMap::new(),
             &BTreeMap::new(),
             &mut ir,

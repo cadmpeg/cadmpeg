@@ -524,7 +524,7 @@ mod tests {
             ),
         );
         source_carriers
-            .admit_procedural_surface(&mut ir, &surface_id, surface)
+            .admit_procedural(&mut ir, &surface_id, surface)
             .expect("surface construction admission");
         let curve_id = mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#curve");
         crate::decode::with_service_context(|ctx| {
@@ -566,7 +566,7 @@ mod tests {
             curve_definition,
         );
         source_carriers
-            .admit_procedural_curve(&mut ir, &curve_id, curve)
+            .admit_procedural(&mut ir, &curve_id, curve)
             .expect("curve construction admission");
 
         let surface = &ir.geometry.procedural_surfaces[0];
@@ -755,7 +755,7 @@ mod tests {
                 .expect("extrusion"),
             );
         source_carriers
-            .admit_procedural_surface(
+            .admit_procedural(
                 &mut ir,
                 &surface_id,
                 cadmpeg_ir::geometry::ProceduralSurface::new(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded SVG template subset with explicit refusals for other constructs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -294,7 +295,7 @@ fn numbers(text: &str) -> Option<Vec<f64>> {
 
 fn polyline(node: Node<'_, '_>, height: f64, closed: bool) -> Option<Vec<DrawingCurveGeometry>> {
     let values = numbers(node.attribute("points")?)?;
-    if values.len() < 4 || values.len() % 2 != 0 {
+    if values.len() < 4 || !values.len().is_multiple_of(2) {
         return None;
     }
     let points = values
@@ -344,38 +345,49 @@ fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
 fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
-    let mut i = 0;
+    let mut i: usize = 0;
     while i < bytes.len() {
-        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
-            i += 1;
+        while bytes
+            .get(i)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b',')
+        {
+            i = i.checked_add(1)?;
         }
         if i == bytes.len() {
             break;
         }
         let start = i;
-        if bytes[i].is_ascii_alphabetic() {
-            i += 1;
+        if bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
+            i = i.checked_add(1)?;
         } else {
-            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b',' {
-                if matches!(bytes[i], b'e' | b'E')
-                    && i > start
-                    && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')
-                    && bytes
-                        .get(i + 1)
-                        .is_some_and(|next| next.is_ascii_digit() || matches!(next, b'+' | b'-'))
-                {
-                    i += 1 + usize::from(matches!(bytes[i + 1], b'+' | b'-'));
-                    continue;
-                }
-                if bytes[i].is_ascii_alphabetic() {
+            while let Some(&byte) = bytes.get(i) {
+                if byte.is_ascii_whitespace() || byte == b',' {
                     break;
                 }
-                i += 1;
+                if matches!(byte, b'e' | b'E')
+                    && i > start
+                    && i.checked_sub(1)
+                        .and_then(|prev| bytes.get(prev))
+                        .is_some_and(|prev| prev.is_ascii_digit() || *prev == b'.')
+                {
+                    if let Some(&next) = i.checked_add(1).and_then(|idx| bytes.get(idx)) {
+                        if next.is_ascii_digit() || matches!(next, b'+' | b'-') {
+                            let step =
+                                1_usize.checked_add(usize::from(matches!(next, b'+' | b'-')))?;
+                            i = i.checked_add(step)?;
+                            continue;
+                        }
+                    }
+                }
+                if byte.is_ascii_alphabetic() {
+                    break;
+                }
+                i = i.checked_add(1)?;
             }
         }
-        tokens.push(&text[start..i]);
+        tokens.push(text.get(start..i)?);
     }
-    let mut index = 0;
+    let mut index: usize = 0;
     let mut command = "";
     let mut current = [0.0, 0.0];
     let mut start: Option<[f64; 2]> = None;
@@ -386,7 +398,7 @@ fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
             .all(|character| character.is_ascii_alphabetic())
         {
             command = token;
-            index += 1;
+            index = index.checked_add(1)?;
             if index == tokens.len() && !matches!(command, "Z" | "z") {
                 return None;
             }
@@ -403,7 +415,7 @@ fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
         }
         let mut next_number = || {
             let value = parse_finite(tokens.get(index)?)?;
-            index += 1;
+            index = index.checked_add(1)?;
             Some(value)
         };
         if matches!(command, "A" | "a") {
@@ -489,9 +501,9 @@ fn circular_arc(
         .to_degrees();
     let last = (center[1] - end[1]).atan2(end[0] - center[0]).to_degrees();
     let angle = if sweep {
-        -((first - last).rem_euclid(360.0))
+        -(f64::rem_euclid(first - last, 360.0))
     } else {
-        (last - first).rem_euclid(360.0)
+        f64::rem_euclid(last - first, 360.0)
     };
     if angle == 0.0 {
         return None;

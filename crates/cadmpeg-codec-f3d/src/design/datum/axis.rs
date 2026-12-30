@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
 use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
@@ -344,10 +346,14 @@ pub(crate) fn read(
         ) => Some(inputs),
         _ => None,
     };
-    let count = run.map_or(0, |v| v.references.len()) + 1;
+    let count = run
+        .map_or(0_usize, |v| v.references.len())
+        .checked_add(1_usize)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input count overflow"))?;
     let width = std::mem::size_of::<ConstructionInput>()
-        + std::mem::size_of::<Option<[f64; 3]>>()
-        + std::mem::size_of::<Picked>();
+        .checked_add(std::mem::size_of::<Option<[f64; 3]>>())
+        .and_then(|sum| sum.checked_add(std::mem::size_of::<Picked>()))
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input width overflow"))?;
     let bytes = count
         .checked_mul(width)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input allocation overflow"))?;

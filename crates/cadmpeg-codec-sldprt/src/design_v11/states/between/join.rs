@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
@@ -260,7 +262,7 @@ impl<'a> FeatureIndex<'a> {
             if self.imported[holder] {
                 continue;
             }
-            if rank + 1 == chain.main.len() {
+            if rank.checked_add(1) == Some(chain.main.len()) {
                 tip = Some(feature.clone());
             } else {
                 states.insert(mark, feature.clone());

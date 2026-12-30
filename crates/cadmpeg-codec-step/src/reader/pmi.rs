@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP semantic product-manufacturing information.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -238,7 +239,11 @@ pub(super) fn decode(
         let mut datum_references = Vec::new();
         let mut incomplete = None;
         for (index, constituent) in constituents.iter().enumerate() {
-            let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
+            let Some(precedence) = index
+                .checked_add(1)
+                .and_then(|value| u32::try_from(value).ok())
+                .and_then(NonZeroU32::new)
+            else {
                 continue;
             };
             match datum_references_for_compartment(
@@ -1689,7 +1694,7 @@ fn introduced<'a>(
     index: usize,
 ) -> Option<&'a Value> {
     if record.simple_name() == Some(entity) {
-        record.parameter(inherited + index)
+        record.parameter(inherited.checked_add(index)?)
     } else {
         named_parameter(record, entity, index)
     }

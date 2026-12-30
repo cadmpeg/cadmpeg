@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete surface allocations and their distinct source record ownership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::surface_branches::FeatureSurfaceConstructionBranch;
 use super::{offset_data_block_bytes, FeatureOperationLabel, FeatureSurfaceConstructionReference};
@@ -63,8 +65,9 @@ fn check_consecutive_block_ids<'a>(
         return Err("data_blocks must name one consecutive positive object-index run");
     }
     for (offset, (id, index)) in iter.enumerate() {
-        let Some(expected) = u32::try_from(offset + 1)
-            .ok()
+        let Some(expected) = offset
+            .checked_add(1)
+            .and_then(|step| u32::try_from(step).ok())
             .and_then(|step| first_index.checked_add(step))
         else {
             return Err("data_blocks must name one consecutive positive object-index run");
@@ -151,7 +154,18 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             } => (construction_branches, 8),
         };
         let blocks = wire.content.blocks();
-        if blocks.len() < 14 + branches.0.len() * 2 + post_count {
+        let minimum_blocks = branches
+            .0
+            .len()
+            .checked_mul(2)
+            .and_then(|branch_blocks| branch_blocks.checked_add(14))
+            .and_then(|total| total.checked_add(post_count))
+            .ok_or_else(|| {
+                serde::de::Error::custom(
+                    "data_blocks cannot omit envelope, branch or Studio post-branch storage",
+                )
+            })?;
+        if blocks.len() < minimum_blocks {
             return Err(serde::de::Error::custom(
                 "data_blocks cannot omit envelope, branch or Studio post-branch storage",
             ));
@@ -165,14 +179,22 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
                 )
             })?;
         let first_index = first.1.parse::<u32>().map_err(serde::de::Error::custom)?;
-        check_consecutive_block_ids(blocks.iter().enumerate().map(|(i, b)| {
-            let index = u32::try_from(i)
-                .ok()
-                .and_then(|i| first_index.checked_add(i))
-                .unwrap_or(0);
-            (b.id.as_str(), index)
-        }))
-        .map_err(serde::de::Error::custom)?;
+        let expected_blocks = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let index = u32::try_from(i)
+                    .ok()
+                    .and_then(|offset| first_index.checked_add(offset))
+                    .ok_or_else(|| {
+                        serde::de::Error::custom(
+                            "data_blocks must name one consecutive positive object-index run",
+                        )
+                    })?;
+                Ok((b.id.as_str(), index))
+            })
+            .collect::<Result<Vec<(&str, u32)>, D::Error>>()?;
+        check_consecutive_block_ids(expected_blocks).map_err(serde::de::Error::custom)?;
         for pair in blocks.windows(2) {
             if pair[0].source_offset.checked_add(pair[0].byte_len) != Some(pair[1].source_offset) {
                 return Err(serde::de::Error::custom(

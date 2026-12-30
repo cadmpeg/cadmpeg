@@ -2,6 +2,8 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::psb::{array_header, complete_compact, consume_if, expect, framing};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
@@ -95,10 +97,13 @@ pub(crate) fn dimensions_with_losses(
     match slots_with_error(payload, field) {
         Ok(elements) => elements.into_iter().filter_map(|(_, row)| row).collect(),
         Err(slot) => {
+            let position = base.checked_add(field).map_or_else(
+                || format!("base {base} + {field}"),
+                |offset| offset.to_string(),
+            );
             losses.push(
                 crate::loss::CreoLossCode::DimensionTableUnread.note(format!(
-                    "dim_array at byte {} stopped at slot {slot}; its rows are withheld",
-                    base + field
+                    "dim_array at byte {position} stopped at slot {slot}; its rows are withheld"
                 )),
             );
             Vec::new()
@@ -110,7 +115,7 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
     array_elements(payload).map(|elements| elements.into_iter().map(|(span, _)| span).collect())
 }
 
-fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
+pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
     let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
     let (Some(field), None) = (fields.next(), fields.next()) else {
         return None;
@@ -129,11 +134,17 @@ pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> Ro
     )
 }
 
-pub(crate) fn chamfer_distance(
-    dimensions: &[ModelDimension],
-    feature_id: u32,
-) -> Option<PositiveReal> {
-    sole_owned_dimension(dimensions, feature_id, CHAMFER_DISTANCE_DIMENSION_KIND)
+pub(crate) fn chamfer_size(dimensions: &[ModelDimension], feature_id: u32) -> RoundDimensionRadius {
+    RoundDimensionRadius::from_values(
+        dimensions
+            .iter()
+            .filter(|row| row.feature_id == Some(feature_id))
+            .map(|row| {
+                (row.dim_type == CHAMFER_DISTANCE_DIMENSION_KIND)
+                    .then_some(row.value)
+                    .flatten()
+            }),
+    )
 }
 
 pub(crate) fn shell_thickness(
@@ -153,21 +164,6 @@ fn sole_dimension_of_kind(
         .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == kind);
     let row = owned.next()?;
     owned.next().is_none().then_some(())?;
-    PositiveReal::new(row.value?)
-}
-
-fn sole_owned_dimension(
-    dimensions: &[ModelDimension],
-    feature_id: u32,
-    kind: u32,
-) -> Option<PositiveReal> {
-    let mut owned = dimensions
-        .iter()
-        .filter(|row| row.feature_id == Some(feature_id));
-    let row = owned.next()?;
-    if owned.next().is_some() || row.dim_type != kind {
-        return None;
-    }
     PositiveReal::new(row.value?)
 }
 
@@ -276,7 +272,7 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     let feature_id = if consume_if(view, NULL_FEATURE)? {
         None
     } else {
-        Some(complete_compact(view)?)
+        Some(owner(view)?)
     };
     expect(view, b"\xe0\x01attr_arr\x00")?;
     framing(view)?;
@@ -343,7 +339,7 @@ fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimensi
     let feature_id = if consume_if(view, NULL_FEATURE)? {
         None
     } else {
-        Some(complete_compact(view)?)
+        Some(owner(view)?)
     };
     attribute_values(view, layout.attributes)?;
     expect(view, &[COMPOUND_OPEN])?;
@@ -386,7 +382,31 @@ fn optional_token(view: &mut View<'_>) -> Option<()> {
 
 fn value(view: &mut View<'_>) -> Option<f64> {
     let head = view.u8()?;
-    crate::scalar::frame_scalar(head, view)
+    match head {
+        0x0d => Some(0.25),
+        0x0e => Some(0.5),
+        0x00..=0x02 if view.unread().first() == Some(&0x0e) => {
+            view.skip(1)?;
+            let mut raw = 0.5_f64.to_be_bytes();
+            let low = usize::from(head).checked_add(1)?;
+            raw.get_mut(8_usize.checked_sub(low)?..)?
+                .copy_from_slice(view.take(low)?);
+            // endian-exception: reconstructed-scalar
+            Some(f64::from_be_bytes(raw))
+        }
+        _ => crate::scalar::frame_scalar(head, view),
+    }
+}
+
+fn owner(view: &mut View<'_>) -> Option<u32> {
+    let start = view.position();
+    let value = crate::psb::compact(view)?;
+    let width = view.position().checked_sub(start)?;
+    match width {
+        1 | 2 => Some(value),
+        3 if value >= 0x4000 => Some(value),
+        _ => None,
+    }
 }
 
 fn labeled_byte(view: &mut View<'_>, byte: u8) -> Option<()> {

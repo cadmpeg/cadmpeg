@@ -47,7 +47,7 @@ pub(super) fn operation(
     paired_at: usize,
     references: &[u32],
 ) -> Option<DesignEdgeFlangeOperation> {
-    if references.len() != LAYOUT.reference_count()
+    if Some(references.len()) != LAYOUT.reference_count()
         || references.windows(2).any(|pair| pair[0] >= pair[1])
     {
         return None;

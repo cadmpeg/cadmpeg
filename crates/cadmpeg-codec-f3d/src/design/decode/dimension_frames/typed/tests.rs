@@ -330,14 +330,20 @@ fn dimension_class_tag_and_frame_parsers_require_three_digits_without_leading_ze
         );
         let mut plain = tag_bytes(rejected);
         plain.extend_from_slice(&[0; 64]);
+        let empty = std::collections::HashSet::new();
+        let refs = super::super::FrameReferences {
+            geometry_indices: &empty,
+            sketch_entities: &empty,
+            null_locus: super::super::NullLocus(super::super::AssetSettingsRegistration::Absent),
+        };
         assert!(
             super::super::parse_dimension_annotation_frame(
                 &plain,
                 0,
-                &std::collections::HashSet::new(),
-                &std::collections::HashSet::new(),
-                super::super::NullLocus::default(),
-                &std::collections::HashSet::new(),
+                plain.len(),
+                None,
+                &std::collections::HashMap::new(),
+                refs,
             )
             .is_none(),
             "plain frame parser should reject tag {rejected:?}"

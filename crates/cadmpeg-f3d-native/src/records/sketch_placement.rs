@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch visibility, placement and the frame a sketch is placed on.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{
     require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
@@ -66,7 +67,9 @@ impl DesignSketchVisibility {
     }
 
     pub fn visible_offset(&self) -> u64 {
-        self.stream_ordinal_offset + 5
+        self.stream_ordinal_offset
+            .checked_add(5)
+            .unwrap_or(self.stream_ordinal_offset)
     }
 }
 
@@ -362,7 +365,7 @@ impl DesignSketchFrame {
                 marked_head::TRANSFORM
             }),
         };
-        Some(self.byte_offset + relative)
+        self.byte_offset.checked_add(relative)
     }
     pub(super) fn paired_byte_offset(&self) -> u64 {
         match self.form {
@@ -378,7 +381,10 @@ impl DesignSketchFrame {
             | DesignSketchFrameForm::MemberExplicit {
                 paired_byte_offset, ..
             } => paired_byte_offset,
-            _ => self.byte_offset + self.frame_length(),
+            _ => self
+                .byte_offset
+                .checked_add(self.frame_length())
+                .unwrap_or(self.byte_offset),
         }
     }
 }

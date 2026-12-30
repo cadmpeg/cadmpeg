@@ -137,6 +137,10 @@ pub trait EncoderBackend {
     /// encoder writes such a state.
     const EDIT_SUPPORT: EditSupport;
 
+    /// Whether the format holds the rigid bodies of a simulation and the
+    /// records about them.
+    const HOLDS_PHYSICS: bool = false;
+
     /// Whether this encoder writes its primary payload through a caller-held
     /// [`Spool`] for at least one target.
     const USES_SPOOL: bool = false;
@@ -218,6 +222,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// [`EncoderBackend::EDIT_SUPPORT`].
     fn edit_support(&self) -> EditSupport;
 
+    /// [`EncoderBackend::HOLDS_PHYSICS`].
+    fn holds_physics(&self) -> bool;
+
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
     /// states no root definition. The caller names each one in
@@ -261,6 +268,10 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn edit_support(&self) -> EditSupport {
         E::EDIT_SUPPORT
+    }
+
+    fn holds_physics(&self) -> bool {
+        E::HOLDS_PHYSICS
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
@@ -2171,6 +2182,8 @@ impl EncoderBackend for CadirEncoder {
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+
+    const HOLDS_PHYSICS: bool = true;
     const USES_SPOOL: bool = true;
 
     type Target = DialectFree;

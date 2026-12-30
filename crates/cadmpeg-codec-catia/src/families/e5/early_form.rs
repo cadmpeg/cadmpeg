@@ -6,6 +6,8 @@
 //! the payload fields of the `e5 0d` record of the same class. A wide record
 //! stores a `u32` where the `e5 0d` payload stores a reference token.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use super::conics::MAX_FUNCTION_DEPTH;
@@ -89,16 +91,16 @@ pub(crate) fn read(stream: &[u8]) -> Option<EarlyRecords> {
         unread: 0,
         unread_tail: match trailer(tail, order, integers) {
             Some(()) => 0,
-            None => end - walked,
+            None => end.checked_sub(walked)?,
         },
     };
     for record in records {
         let Some(payload) = canonical_payload(record.class, record.payload, order, integers) else {
-            read.unread += 1;
+            read.unread = read.unread.checked_add(1_usize)?;
             continue;
         };
         let Ok(size) = u16::try_from(payload.len()) else {
-            read.unread += 1;
+            read.unread = read.unread.checked_add(1_usize)?;
             continue;
         };
         read.starts.push((read.bytes.len(), record.at));
@@ -162,7 +164,7 @@ fn walk(
     let mut at = from;
     while at < stream.len() {
         let Some(first) = frame(at).filter(|record| record.identity == FIRST_IDENTITY) else {
-            at += 1;
+            at = at.checked_add(1_usize)?;
             continue;
         };
         let mut end = first.end;
@@ -174,7 +176,7 @@ fn walk(
         if records.len() >= MIN_RECORDS {
             return Some(records);
         }
-        at += 1;
+        at = at.checked_add(1_usize)?;
     }
     None
 }
@@ -567,7 +569,7 @@ fn omits_extrapolation_control(body: &[u8]) -> Option<bool> {
 fn push_token(out: &mut Vec<u8>, value: u32) -> Option<()> {
     if let Ok(small) = u8::try_from(value) {
         if small < 0x80 {
-            out.push(0x80 + small);
+            out.push(0x80_u8.checked_add(small)?);
             return Some(());
         }
     }

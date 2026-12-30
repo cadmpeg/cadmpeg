@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked duplicate coordinate witness adjoining a symbolic-thread mode frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -77,14 +79,21 @@ impl SymbolicThreadWitness {
     }
 
     pub(crate) fn byte_len(&self) -> usize {
-        2 * self.coordinates.iter().map(|c| c.byte_len()).sum::<usize>()
-            + 2
-            + self
-                .tail_references
-                .iter()
-                .map(|t| t.raw().len())
-                .sum::<usize>()
-            + usize::from(self.tail_sentinel)
+        let coords = self.coordinates.iter().map(|c| c.byte_len()).sum::<usize>();
+        let tails = self
+            .tail_references
+            .iter()
+            .map(|t| t.raw().len())
+            .sum::<usize>();
+        [
+            coords,
+            coords,
+            2_usize,
+            tails,
+            usize::from(self.tail_sentinel),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(crate) fn read(
@@ -127,23 +136,26 @@ impl SymbolicThreadWitness {
                 };
                 let tail_sentinel = r.bytes.get(r.at) == Some(&255);
                 if tail_sentinel {
-                    r.at += 1;
+                    r.at = r.at.checked_add(1)?;
                 }
                 (r.at == cut).then_some((first, second, third, tail_sentinel))
             })();
             header
                 .into_iter()
                 .flat_map(move |(first, second, third, tail_sentinel)| {
-                    (3..=24).filter_map(move |width| {
-                        let start = tail.checked_sub(2 * width).filter(|start| *start > 0)?;
-                        let middle = start + width;
-                        if bytes[start..middle] != bytes[middle..tail] {
+                    (3..=24_usize).filter_map(move |width| {
+                        let start = width
+                            .checked_mul(2)
+                            .and_then(|span| tail.checked_sub(span))
+                            .filter(|start| *start > 0)?;
+                        let middle = start.checked_add(width)?;
+                        if bytes.get(start..middle) != bytes.get(middle..tail) {
                             return None;
                         }
                         let mut at = middle;
                         let mut read_coordinate = || {
                             let coordinate = ThreadCoordinate::read(bytes.get(at..tail)?)?;
-                            at += coordinate.byte_len();
+                            at = at.checked_add(coordinate.byte_len())?;
                             Some(coordinate)
                         };
                         let [Some(x), Some(y), Some(z)] =
@@ -161,7 +173,7 @@ impl SymbolicThreadWitness {
                                 tail_references: [first, second, third],
                                 tail_sentinel,
                             },
-                            record.payload_offset() + start,
+                            record.payload_offset().checked_add(start)?,
                         ))
                     })
                 })

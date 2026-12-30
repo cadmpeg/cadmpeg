@@ -502,6 +502,10 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "crc32fast",
+ "flate2",
+ "libm",
+ "memchr",
 ]
 
 [[package]]

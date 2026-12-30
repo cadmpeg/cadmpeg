@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Manufacture workspace definitions from Iron.Document XML.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored B-spline block of planar and spatial sketch members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -32,9 +34,10 @@ impl<P> StoredCurve<P> {
     pub(crate) fn clamped_domain(&self) -> Option<[FiniteReal; 2]> {
         let degree = usize::try_from(self.degree).ok()?;
         let (knots, poles) = (&self.knots, self.poles.len());
+        let expected_knots = poles.checked_add(degree)?.checked_add(1)?;
         if degree == 0
             || poles == 0
-            || knots.len() != poles + degree + 1
+            || knots.len() != expected_knots
             || self.weight_value != 0
             || !self.weights.is_empty()
             || !knots.windows(2).all(|pair| pair[0] <= pair[1])
@@ -42,8 +45,8 @@ impl<P> StoredCurve<P> {
             return None;
         }
         let [first, last] = [knots[degree], knots[poles]];
-        (first < last && knots[0] == first && knots[poles + degree] == last)
-            .then_some([first, last])
+        let last_knot = poles.checked_add(degree).and_then(|idx| knots.get(idx))?;
+        (first < last && knots[0] == first && *last_knot == last).then_some([first, last])
     }
 }
 

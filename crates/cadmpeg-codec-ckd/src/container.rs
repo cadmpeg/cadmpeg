@@ -2,6 +2,8 @@
 //! Kubotek `KeyCreator` / CADKEY (`.ckd`) container detection, strict
 //! disambiguation, CFB directory inspection, and binary header parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
@@ -291,10 +293,11 @@ fn has_foreign_cfb_marker(
         return true;
     }
     any_path(&|path| {
-        if path.len() >= "-ResolvedFeatures".len()
-            && path
-                .get(path.len() - "-ResolvedFeatures".len()..)
-                .is_some_and(|tail| tail.eq_ignore_ascii_case("-ResolvedFeatures"))
+        if path
+            .len()
+            .checked_sub("-ResolvedFeatures".len())
+            .and_then(|start| path.get(start..))
+            .is_some_and(|tail| tail.eq_ignore_ascii_case("-ResolvedFeatures"))
         {
             return true;
         }
@@ -696,7 +699,7 @@ pub(crate) fn parse_binary_header(bytes: &[u8]) -> Option<BinaryHeader> {
         return None;
     }
     let line = std::str::from_utf8(raw_line).ok()?;
-    let after_sep = line.get(prefix_len + 1..)?;
+    let after_sep = line.get(prefix_len.checked_add(1)?..)?;
 
     let tokens: Vec<&str> = after_sep
         .split(|c: char| c.is_ascii_whitespace() || matches!(c, ':' | '-' | '_' | '/'))
@@ -764,7 +767,8 @@ fn parse_vendor_nul_header(
     prefix_len: usize,
 ) -> Option<BinaryHeader> {
     let scan_end = bytes.len().min(MAX_HEADER_LINE_BYTES);
-    let rest = bytes.get(prefix_len + 1..scan_end)?;
+    let rest_start = prefix_len.checked_add(1)?;
+    let rest = bytes.get(rest_start..scan_end)?;
     let first_end = rest.iter().position(|&b| b == 0)?;
     let first_str = std::str::from_utf8(rest.get(..first_end)?).ok()?;
 
@@ -971,15 +975,16 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize) {
     let window = &bytes[..limit];
     for (idx, &b) in window.iter().enumerate() {
         if b == b'\n' {
-            let line_end = if idx > 0 && window[idx - 1] == b'\r' {
-                idx - 1
-            } else {
-                idx
+            let line_end = match idx.checked_sub(1) {
+                Some(prev) if window.get(prev) == Some(&b'\r') => prev,
+                _ => idx,
             };
-            return (&window[..line_end], idx + 1);
+            let next = idx.checked_add(1).unwrap_or(window.len());
+            return (&window[..line_end], next);
         }
         if b == 0 {
-            return (&window[..idx], idx + 1);
+            let next = idx.checked_add(1).unwrap_or(window.len());
+            return (&window[..idx], next);
         }
     }
     (window, limit)

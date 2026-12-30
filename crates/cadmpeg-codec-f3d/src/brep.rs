@@ -2,6 +2,8 @@
 //! Wrap the format-independent ASM B-rep graph with Fusion-derived links,
 //! blob-scoped id qualification, and Design body-map selector resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::brep::attributes::attribute_key;
 #[cfg(test)]
 use cadmpeg_asm::brep::decode_with_purpose;
@@ -425,7 +427,9 @@ fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> 
 
 pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
     attribute_family(attribute, "sketch_attrib_def")
-        .and_then(|family| sketch_link_payload(&attribute.values[family + 1..]))
+        .and_then(|family| family.checked_add(1))
+        .and_then(|start| attribute.values.get(start..))
+        .and_then(sketch_link_payload)
         .is_some()
 }
 
@@ -444,7 +448,7 @@ pub(crate) fn check_links<'a>(
 
 fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {
     let family = attribute_family(attribute, "sketch_attrib_def")?;
-    let payload = sketch_link_payload(&attribute.values[family + 1..])?;
+    let payload = sketch_link_payload(attribute.values.get(family.checked_add(1)?..)?)?;
     Some(SketchCurveLink {
         id: format!("f3d:design:sketch-curve-link#{}", attribute_key(attribute)),
         target: attribute.target.entity.clone(),
@@ -585,9 +589,12 @@ fn parse_persistent_subentity_tags(
     let mut position: usize = 0;
     let mut groups = Vec::new();
     for ordinal in 0..group_count {
+        let Some(reference_start) = position.checked_add(4) else {
+            return Ok(Vec::new());
+        };
         let Some(
             [Some(AttributeValue::Integer(selector)), Some(AttributeValue::String(token)), Some(AttributeValue::Integer(token_integer)), Some(AttributeValue::Integer(reference_count))],
-        ) = rest.get(position..position + 4)
+        ) = rest.get(position..reference_start)
         else {
             return Ok((Vec::new(), true));
         };
@@ -603,7 +610,6 @@ fn parse_persistent_subentity_tags(
         let Ok(reference_count) = usize::try_from(*reference_count) else {
             return Ok((Vec::new(), true));
         };
-        let reference_start = position + 4;
         let Some(reference_end) = reference_start.checked_add(reference_count) else {
             return Ok((Vec::new(), true));
         };
@@ -624,7 +630,10 @@ fn parse_persistent_subentity_tags(
             let Ok(word) = u32::try_from(*word) else {
                 return Ok((Vec::new(), true));
             };
-            position = reference_end + 1;
+            let Some(next_position) = reference_end.checked_add(1) else {
+                return Ok(Vec::new());
+            };
+            position = next_position;
             word
         } else {
             position = reference_end;
@@ -668,7 +677,7 @@ struct GenericTagPayload<'a> {
 
 fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<'_>> {
     let family = attribute_family(attribute, "generic_tag_attrib_def")?;
-    let values = attribute.values.get(family + 1..)?;
+    let values = attribute.values.get(family.checked_add(1)?..)?;
     let [Some(AttributeValue::Integer(left_version)), Some(AttributeValue::Integer(right_version)), Some(AttributeValue::Integer(-1)), Some(AttributeValue::String(marker)), Some(AttributeValue::Integer(group_count)), rest @ ..] =
         values
     else {
@@ -694,7 +703,7 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
 pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
     let family = attribute_family(attribute, "FPM_tracked_attrib_def")?;
     let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(record))] =
-        attribute.values.get(family + 1..)?
+        attribute.values.get(family.checked_add(1)?..)?
     else {
         return None;
     };
@@ -703,11 +712,13 @@ pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
 
 fn creation_timestamp(attribute: &SourceAttribute) -> Option<CreationTimestamp> {
     let family = attribute_family(attribute, "Timestamp_attrib_def")?;
-    let marker = attribute.values.get(family + 1)?;
+    let marker = attribute.values.get(family.checked_add(1)?)?;
     if !matches!(marker, Some(AttributeValue::Integer(1))) {
         return None;
     }
-    let Some(Some(AttributeValue::Float(unix_microseconds))) = attribute.values.get(family + 2)
+    let Some(Some(AttributeValue::Float(unix_microseconds))) = family
+        .checked_add(2)
+        .and_then(|idx| attribute.values.get(idx))
     else {
         return None;
     };

@@ -99,8 +99,7 @@ pub(super) fn project(
             }
             JointBody::Pair { kind, connectors } => {
                 let held = by_owner.get(record.object()).map_or(&[][..], Vec::as_slice);
-                let owned =
-                    |name: &str| held.iter().copied().find(|property| property.name == name);
+                let owned = |name: &str| crate::native::property(held, name);
                 let [first, second] = connectors.as_ref();
                 let float_distance = owned("Distance")
                     .is_some_and(|property| property.type_name == "App::PropertyFloat");

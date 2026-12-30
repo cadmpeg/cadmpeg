@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Closest points on the surfaces beside an edge.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::f64::consts::TAU;
 
@@ -424,7 +426,10 @@ impl<'index, 'ir> Support<'index, 'ir> {
                 let [u, v] = self.bounds();
                 let u = distinct_knots(nurbs.u_knots(), u);
                 let v = distinct_knots(nurbs.v_knots(), v);
-                if u.len() * v.len() > MIDDLE_SEED_SPANS {
+                if u.len()
+                    .checked_mul(v.len())
+                    .is_none_or(|count| count > MIDDLE_SEED_SPANS)
+                {
                     [u, v]
                 } else {
                     [with_middles(&u), with_middles(&v)]
@@ -464,7 +469,8 @@ impl<'index, 'ir> Support<'index, 'ir> {
         let starts = seeds.iter().map(|(uv, at)| {
             let mut arm = point.vector_from(at.point);
             if let Some(ruling) = at.dv.unit().filter(|_| ruled) {
-                arm = arm - ruling.scale(arm.dot(ruling));
+                let along = ruling.scale(arm.dot(ruling));
+                arm = Vector3::new(arm.x - along.x, arm.y - along.y, arm.z - along.z);
             }
             (arm.norm(), *uv)
         });

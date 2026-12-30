@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Fusion `MetaStream` segment framing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
@@ -217,10 +218,13 @@ pub(crate) fn primary_record_frames(
 fn index_frames(
     meta: &MetaStream,
     bulk_len: usize,
-) -> Result<(Vec<PrimaryRecordFrame>, HashMap<u64, usize>), CodecError> {
-    let mut frames = Vec::new();
+) -> Result<(Vec<PrimaryRecordFrame>, FastMap<u64, usize>), CodecError> {
+    let mut frames = Vec::with_capacity(meta.records.len());
 
-    let mut primary_by_entity = HashMap::new();
+    let mut primary_by_entity = FastMap::with_capacity_and_hasher(
+        meta.records.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
 
     for (ordinal, record) in meta.records.iter().enumerate() {
         if primary_by_entity
@@ -233,14 +237,17 @@ fn index_frames(
         }
         let start = usize::try_from(record.bulk_offset)
             .map_err(|_| CodecError::Malformed("F3D primary record offset exceeds usize".into()))?;
-        let end = meta.records.get(ordinal + 1).map_or_else(
-            || Ok(bulk_len),
-            |next| {
-                usize::try_from(next.bulk_offset).map_err(|_| {
-                    CodecError::Malformed("F3D primary record end exceeds usize".into())
-                })
-            },
-        )?;
+        let end = ordinal
+            .checked_add(1)
+            .and_then(|next| meta.records.get(next))
+            .map_or_else(
+                || Ok(bulk_len),
+                |next| {
+                    usize::try_from(next.bulk_offset).map_err(|_| {
+                        CodecError::Malformed("F3D primary record end exceeds usize".into())
+                    })
+                },
+            )?;
         if start >= end || end > bulk_len {
             return Err(CodecError::Malformed(
                 "F3D primary record extents are not nonempty and strictly increasing within the BulkStream"
@@ -257,7 +264,10 @@ fn index_frames(
 
     let mut previous_secondary_offset = None;
 
-    let mut secondary_entities = HashSet::new();
+    let mut secondary_entities = FastSet::with_capacity_and_hasher(
+        meta.secondary_records.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
 
     for record in &meta.secondary_records {
         let secondary = usize::try_from(record.bulk_offset).map_err(|_| {
@@ -301,7 +311,7 @@ pub(crate) struct RecordIndex<'a> {
     bytes: &'a [u8],
     types: &'a [SegmentTypeData],
     frames: Vec<PrimaryRecordFrame>,
-    by_entity: HashMap<u64, usize>,
+    by_entity: FastMap<u64, usize>,
 }
 
 impl<'a> RecordIndex<'a> {
@@ -337,7 +347,7 @@ impl<'a> RecordIndex<'a> {
         module: &str,
         type_guid: &str,
     ) -> impl Iterator<Item = (PrimaryRecordFrame, Option<TypedRecord<'a>>)> + '_ {
-        let mut rows = HashMap::<u64, Vec<usize>>::new();
+        let mut rows = FastMap::<u64, Vec<usize>>::default();
         for (ordinal, row) in self.types.iter().enumerate() {
             if row.module == module && row.is_type(type_guid) {
                 for &entity in row.entities.values() {
@@ -744,7 +754,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     if at < bytes.len() {
         let end = require(at.checked_add(8), "next-entity counter", at)?;
         require(bytes.get(at..end), "next-entity counter", at)?;
-        at += 8;
+        at = end;
     }
     if at < bytes.len() {
         take_version_context(bytes, &mut at)?;
@@ -793,7 +803,10 @@ pub(crate) fn relocate_records(
         .into_iter()
         .zip([meta.records, meta.secondary_records])
     {
-        let lanes = out[index + 4..].chunks_exact_mut(16);
+        let lanes_start = index
+            .checked_add(4)
+            .ok_or_else(|| CodecError::malformed("F3D MetaStream index offset overflows"))?;
+        let lanes = out[lanes_start..].chunks_exact_mut(16);
         for (entry, lane) in records.into_iter().zip(lanes) {
             let offset = relocate(entry.bulk_offset).ok_or_else(|| {
                 CodecError::malformed("F3D Design record offset cannot be relocated")
@@ -824,11 +837,15 @@ pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<Uni
     let tail_start = last_indexed.checked_add(1)?;
     let mut headers = indexed_record_offsets(bulk.get(tail_start..)?);
     let first = headers.next()?;
-    (first.record_index < preceding.record_index).then(|| UnindexedRecordRun {
-        start: tail_start + first.offset,
-        first_record_index: first.record_index,
-        headers: 1 + headers.count(),
-    })
+    (first.record_index < preceding.record_index).then(|| {
+        let start = tail_start.checked_add(first.offset)?;
+        let header_count = 1_usize.checked_add(headers.count())?;
+        Some(UnindexedRecordRun {
+            start,
+            first_record_index: first.record_index,
+            headers: header_count,
+        })
+    })?
 }
 
 #[derive(Clone, Copy)]
@@ -891,9 +908,15 @@ impl IndexedRecordOffsets {
             let start = offsets_pool.len();
             while i < order.len() && order[i].0 == record_index {
                 offsets_pool.push(order[i].1);
-                i += 1;
+                let Some(next) = i.checked_add(1) else {
+                    break;
+                };
+                i = next;
             }
-            let len = offsets_pool.len() - start;
+            let mut len = 0_usize;
+            if let Some(diff) = offsets_pool.len().checked_sub(start) {
+                len = diff;
+            }
             entries.push((record_index, start, len));
             by_record_index.insert(record_index, (start, len));
         }
@@ -916,7 +939,8 @@ impl IndexedRecordOffsets {
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)
-            .map_or(&[], |&(start, len)| &self.offsets_pool[start..start + len])
+            .and_then(|&(start, len)| self.offsets_pool.get(start..start.checked_add(len)?))
+            .unwrap_or(&[])
     }
 
     /// Offset of the live sibling of `record_index`.
@@ -938,9 +962,14 @@ impl IndexedRecordOffsets {
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
-        self.entries.iter().map(|&(record_index, start, len)| {
-            (record_index, &self.offsets_pool[start..start + len])
-        })
+        self.entries
+            .iter()
+            .filter_map(|&(record_index, start, len)| {
+                Some((
+                    record_index,
+                    self.offsets_pool.get(start..start.checked_add(len)?)?,
+                ))
+            })
     }
 
     pub(crate) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
@@ -988,13 +1017,15 @@ pub(crate) fn raw_indexed_record_header_at(
     if View::u32_le_at(bytes, at)? != 3 {
         return None;
     }
-    let tag: [u8; 3] = bytes.get(at + 4..at + 7)?.try_into().ok()?;
+    let tag_start = at.checked_add(4)?;
+    let tag_end = at.checked_add(7)?;
+    let tag: [u8; 3] = bytes.get(tag_start..tag_end)?.try_into().ok()?;
     if !tag.iter().all(u8::is_ascii_digit) {
         return None;
     }
     Some(RawIndexedRecordHeader {
         offset: at,
-        record_index: View::u32_le_at(bytes, at + 7)?,
+        record_index: View::u32_le_at(bytes, tag_end)?,
         class_tag: tag,
     })
 }
@@ -1011,7 +1042,7 @@ pub(crate) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
 pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
     indexed_record_offsets(bytes.get(position..)?)
         .next()
-        .map(|header| position + header.offset)
+        .and_then(|header| position.checked_add(header.offset))
 }
 
 pub(crate) fn indexed_record_offsets(

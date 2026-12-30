@@ -23,6 +23,8 @@
 //!    - Emits `Note`s strictly in baseline order:
 //!      **all edge notes -> all support notes -> all spring replacements**, source by source.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -226,12 +228,24 @@ impl CarrierAdmits {
         !self.stated_matches(construction, expected)
     }
 
+    fn bump_usize(slot: &mut usize, add: bool) {
+        let next = if add {
+            slot.checked_add(1_usize)
+        } else {
+            slot.checked_sub(1_usize)
+        };
+        assert!(next.is_some(), "admission counter overflow");
+        if let Some(next) = next {
+            *slot = next;
+        }
+    }
+
     fn update_conflict(&mut self, before: bool, construction: &str) {
         let after = self.is_conflicting(construction);
         match (before, after) {
-            (false, true) => self.carrier_conflicts += 1,
+            (false, true) => Self::bump_usize(&mut self.carrier_conflicts, true),
             (true, false) => {
-                if let Some(next) = self.carrier_conflicts.checked_sub(1) {
+                if let Some(next) = self.carrier_conflicts.checked_sub(1_usize) {
                     self.carrier_conflicts = next;
                 }
             }
@@ -291,7 +305,7 @@ impl CarrierAdmits {
                 StatedCarriers::One(first) => {
                     let first = first.clone();
                     *entry = StatedCarriers::Many(vec![first, owner.into()]);
-                    self.proc_dups += 1;
+                    Self::bump_usize(&mut self.proc_dups, true);
                 }
                 StatedCarriers::Many(list) => {
                     list.push(owner.into());
@@ -304,9 +318,13 @@ impl CarrierAdmits {
         self.update_conflict(before, construction);
 
         let owner_count = self.owner_counts.entry(owner.into()).or_default();
-        *owner_count += 1;
-        if *owner_count == 2 {
-            self.owner_dups += 1;
+        let next_owner = owner_count.checked_add(1_u32);
+        assert!(next_owner.is_some(), "owner count overflow");
+        if let Some(next_owner) = next_owner {
+            *owner_count = next_owner;
+            if next_owner == 2 {
+                Self::bump_usize(&mut self.owner_dups, true);
+            }
         }
     }
 
@@ -341,9 +359,9 @@ impl CarrierAdmits {
         self.update_conflict(before, construction);
         if let Some(owner_count) = self.owner_counts.get_mut(owner) {
             if *owner_count == 2 {
-                self.owner_dups -= 1;
+                Self::bump_usize(&mut self.owner_dups, false);
             }
-            if let Some(next) = owner_count.checked_sub(1) {
+            if let Some(next) = owner_count.checked_sub(1_u32) {
                 *owner_count = next;
             }
             if *owner_count == 0 {
@@ -532,6 +550,12 @@ impl AdmitsTracker {
 // 3. Ordered Post-Retention `RetentionAdmissionState`
 // ---------------------------------------------------------------------------
 
+fn bump_counter(slot: &mut u64) {
+    if let Some(next) = slot.checked_add(1_u64) {
+        *slot = next;
+    }
+}
+
 /// Instrumentation counters for incremental subset localization and admission (`T13`, `T14`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AdmissionCounters {
@@ -657,7 +681,11 @@ impl<Id: Eq + std::hash::Hash + Clone> OrderedIdSet<Id> {
             return slot;
         }
         let seq = self.next_seq;
-        self.next_seq += 1;
+        let next_seq = self.next_seq.checked_add(1_u64);
+        assert!(next_seq.is_some(), "OrderedIdSet sequence overflow");
+        if let Some(next_seq) = next_seq {
+            self.next_seq = next_seq;
+        }
         let slot = OrderSlot::Seq(seq);
         self.by_slot.insert(slot, id.clone());
         self.slot_by_id.insert(id, slot);
@@ -1054,7 +1082,11 @@ impl RetentionAdmissionState {
             self.localized_edges.remove(id);
             self.admitted_edges.remove(id);
             if let Some(proj) = self.edge_projections.remove(id) {
-                self.projected_ends_total -= proj.projected.min(self.projected_ends_total);
+                let next_total = self.projected_ends_total.checked_sub(proj.projected);
+                assert!(next_total.is_some(), "projected_ends_total underflow");
+                if let Some(next_total) = next_total {
+                    self.projected_ends_total = next_total;
+                }
             }
             self.dirty_edges.remove(id);
             if let Some(slot) = self.edge_order.remove(id) {
@@ -1471,7 +1503,7 @@ impl RetentionAdmissionState {
             if let Some(raw_curve) = self.raw_curves.get(&owner).cloned() {
                 let localized = match shift {
                     Some(shift) => {
-                        self.counters.subset_curve_localizations += 1;
+                        bump_counter(&mut self.counters.subset_curve_localizations);
                         Arc::new(localize_curve_with_shift(&raw_curve, shift)?)
                     }
                     None => raw_curve,
@@ -1496,7 +1528,7 @@ impl RetentionAdmissionState {
                     if let Some(raw_edge) = self.raw_edges.get(&edge_id) {
                         let localized = match shift {
                             Some(shift) => {
-                                self.counters.subset_edge_localizations += 1;
+                                bump_counter(&mut self.counters.subset_edge_localizations);
                                 Arc::new(localize_edge_with_shift(raw_edge, shift)?)
                             }
                             None => Arc::clone(raw_edge),
@@ -1512,7 +1544,7 @@ impl RetentionAdmissionState {
                     if let Some(raw_coedge) = self.raw_coedges.get(&coedge_id) {
                         let localized = match shift {
                             Some(shift) => {
-                                self.counters.subset_coedge_localizations += 1;
+                                bump_counter(&mut self.counters.subset_coedge_localizations);
                                 Arc::new(localize_coedge_with_shift(raw_coedge, shift)?)
                             }
                             None => Arc::clone(raw_coedge),
@@ -1557,7 +1589,7 @@ impl RetentionAdmissionState {
                 self.dirty_edges.remove(&edge_id);
                 continue;
             };
-            self.counters.edge_projections += 1;
+            bump_counter(&mut self.counters.edge_projections);
             let line = localized
                 .curve()
                 .and_then(|cid| self.localized_curves.get(cid))
@@ -1622,7 +1654,7 @@ impl RetentionAdmissionState {
         for pc_id in support_dirty {
             let slot = self.proc_curve_order.slot_of(&pc_id);
             if let Some(entry) = self.proc_curves.get_mut(&pc_id) {
-                self.counters.support_note_evals += 1;
+                bump_counter(&mut self.counters.support_note_evals);
                 entry.support_notes.clear();
                 geometry_admission::support_notes(&entry.raw, &mut entry.support_notes);
                 if let Some(slot) = slot {
@@ -1650,7 +1682,7 @@ impl RetentionAdmissionState {
                     .filter(|cached| !cached.trace.is_refused())
                 {
                     if ctx.accept_trace(&cached.trace) {
-                        self.counters.spring_cache_hits += 1;
+                        bump_counter(&mut self.counters.spring_cache_hits);
                         if self
                             .proc_curves
                             .get(pc_id)
@@ -1712,7 +1744,7 @@ impl RetentionAdmissionState {
                 .filter(|cached| cached.key == key && !cached.trace.is_refused())
             {
                 if ctx.accept_trace(&cached.trace) {
-                    self.counters.spring_cache_hits += 1;
+                    bump_counter(&mut self.counters.spring_cache_hits);
                     cached.replacement.clone()
                 } else {
                     self.evaluate_spring_live(ctx, pc_id, key)?
@@ -2324,12 +2356,16 @@ impl RetentionAdmissionState {
             let mut probe_len = 0_usize;
             if let Some(h) = hint {
                 probe_order[probe_len] = h;
-                probe_len += 1;
+                probe_len = probe_len
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("support probe index overflow"))?;
             }
             for arena in BASELINE_PROBES {
                 if Some(arena) != hint {
                     probe_order[probe_len] = arena;
-                    probe_len += 1;
+                    probe_len = probe_len
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("support probe index overflow"))?;
                 }
             }
 
@@ -2457,7 +2493,7 @@ impl RetentionAdmissionState {
         pc_id: &ProceduralCurveId,
         key: SpringEvalKey,
     ) -> Result<Option<SpringCurvePayload>, CodecError> {
-        self.counters.spring_evals += 1;
+        bump_counter(&mut self.counters.spring_evals);
         let mut minimal = CadIr::empty();
         minimal.tolerances = self.tolerances;
 
@@ -2557,6 +2593,7 @@ fn apply_member_prefix(
         let id = match note {
             Note::LineEndpointOffCarrier { edge, .. } => edge,
             Note::SupportChart { curve, .. } | Note::SpringPcurve { curve } => curve,
+            Note::FramingLoss(_) => continue,
         };
         *id = prefixed_id(prefix, id);
     }

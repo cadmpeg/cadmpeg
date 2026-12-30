@@ -12,9 +12,9 @@ use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::operation::{operands::FaceRead, Operation};
 use super::{
-    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    PropertyParser,
+    PropertyDispatch,
 };
 use crate::pmdc::PmDcReference;
 use crate::units::MM_PER_CM;
@@ -29,11 +29,15 @@ pub(super) const CONTROL_14_TYPE: [u8; 16] = [
     0xc1, 0x1c, 0x7b, 0x63, 0xea, 0x4d, 0x84, 0x0b, 0x68, 0xb7, 0x6e, 0x8c, 0x67, 0xbc, 0xbc, 0x48,
 ];
 
-pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
+pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
     match type_id {
-        SELECTION_TYPE => Some(parse_selection),
-        CONTROL_13_TYPE => Some(parse_control_13),
-        CONTROL_14_TYPE => Some(parse_control_14),
+        SELECTION_TYPE => Some(PropertyDispatch::Full(parse_selection)),
+        CONTROL_13_TYPE => Some(PropertyDispatch::Enumeration(
+            PmDcFeatureEnumFamily::ThickenControl13,
+        )),
+        CONTROL_14_TYPE => Some(PropertyDispatch::Enumeration(
+            PmDcFeatureEnumFamily::ThickenControl14,
+        )),
         _ => None,
     }
 }
@@ -50,42 +54,27 @@ fn parse_selection(
     })
 }
 
-fn parse_control_13(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_enumeration(source, version, PmDcFeatureEnumFamily::ThickenControl13)
-}
-
-fn parse_control_14(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_enumeration(source, version, PmDcFeatureEnumFamily::ThickenControl14)
-}
-
 pub(crate) fn property_kind_matches_class(type_id: &str, kind: &PmDcFeaturePropertyKind) -> bool {
-    match type_id {
-        "68888bbfd11105af000847b00524dc09" => {
-            matches!(kind, PmDcFeaturePropertyKind::ThickenSelection { .. })
-        }
-        "4c40b0a3ac4b9504e719b28a70e0e818" => matches!(
+    if crate::pmdc::type_id_eq(type_id, SELECTION_TYPE) {
+        matches!(kind, PmDcFeaturePropertyKind::ThickenSelection { .. })
+    } else if crate::pmdc::type_id_eq(type_id, CONTROL_13_TYPE) {
+        matches!(
             kind,
             PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::ThickenControl13,
                 ..
             }
-        ),
-        "c11c7b63ea4d840b68b76e8c67bcbc48" => matches!(
+        )
+    } else if crate::pmdc::type_id_eq(type_id, CONTROL_14_TYPE) {
+        matches!(
             kind,
             PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::ThickenControl14,
                 ..
             }
-        ),
-        _ => !matches!(
+        )
+    } else {
+        !matches!(
             kind,
             PmDcFeaturePropertyKind::ThickenSelection { .. }
                 | PmDcFeaturePropertyKind::Enumeration {
@@ -93,7 +82,7 @@ pub(crate) fn property_kind_matches_class(type_id: &str, kind: &PmDcFeaturePrope
                         | PmDcFeatureEnumFamily::ThickenControl14,
                     ..
                 }
-        ),
+        )
     }
 }
 
@@ -178,14 +167,11 @@ pub(crate) fn operation<'a>(
     ) {
         return Err(NativeReason::Slot(9));
     }
-    for (slot, expected) in [
-        (13, "4c40b0a3ac4b9504e719b28a70e0e818"),
-        (14, "c11c7b63ea4d840b68b76e8c67bcbc48"),
-    ] {
+    for (slot, expected) in [(13, CONTROL_13_TYPE), (14, CONTROL_14_TYPE)] {
         let actual = source.properties.references()[slot]
             .record_ordinal()
             .and_then(&record_type_at);
-        if actual != Some(expected) {
+        if !actual.is_some_and(|t| crate::pmdc::type_id_eq(t, expected)) {
             return Err(NativeReason::Slot(slot));
         }
     }

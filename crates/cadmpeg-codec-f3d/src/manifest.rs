@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse the document and asset manifests that assign archive folders to
 //! Fusion assets.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -390,7 +391,10 @@ fn parse_asset_tail(bytes: &[u8], start: usize) -> Result<(AssetTail<'_>, usize)
         .into_iter()
         .flat_map(|last| start..last)
     {
-        if bytes.get(at..at + 4) != Some(36_u32.to_le_bytes().as_slice()) {
+        let Some(end) = at.checked_add(4) else {
+            continue;
+        };
+        if bytes.get(at..end) != Some(36_u32.to_le_bytes().as_slice()) {
             continue;
         }
         let mut cursor = Cursor::from_offset(bytes, at)?;
@@ -797,7 +801,9 @@ fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecE
         let _first_guid = cursor.guid(&field)?;
         let field = format!("revision-10 Fusion asset link {link_count} GUID 2");
         let _second_guid = cursor.guid(&field)?;
-        link_count += 1;
+        link_count = link_count
+            .checked_add(1)
+            .ok_or_else(|| parse_malformed("revision-10 Fusion asset link count", "overflow"))?;
     }
     cursor.expect_u32("revision-10 Fusion asset root marker", 1)?;
     cursor.expect_u32("revision-10 Fusion asset reserved word", 0)?;

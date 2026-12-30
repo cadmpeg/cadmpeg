@@ -3,6 +3,7 @@
 //! `SolidEdge/MNKR_ATTR_CID`), projected into `Design.names` and used to
 //! state `TopoName::Bounded` edge picks and face picks (`docs/formats/solidedge.md`
 //! §7.6 and §12.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
@@ -578,12 +579,13 @@ impl<'a> AmbiguityIndex<'a> {
         let mut edge_pairs = BTreeMap::new();
         for faces in edge_faces.values() {
             let list: Vec<&FaceId> = faces.iter().copied().collect();
-            for i in 0..list.len() {
-                let (Some(&body), Some(n0)) = (face_body.get(list[i]), face_topo.get(list[i]))
-                else {
+            let mut rest = list.as_slice();
+            while let Some((&first, tail)) = rest.split_first() {
+                rest = tail;
+                let (Some(&body), Some(n0)) = (face_body.get(first), face_topo.get(first)) else {
                     continue;
                 };
-                for &other in &list[i + 1..] {
+                for &other in tail {
                     let Some(n1) = face_topo.get(other) else {
                         continue;
                     };
@@ -657,6 +659,13 @@ struct PickResolver<'a> {
     totals: PickCounts,
 }
 
+fn add_count(count: &mut usize, delta: usize, what: &str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::Malformed(format!("{what} count overflows")))?;
+    Ok(())
+}
+
 impl VisitMut for PickResolver<'_> {
     fn selection<O: MemberOrder>(
         &mut self,
@@ -666,10 +675,10 @@ impl VisitMut for PickResolver<'_> {
             return Ok(());
         }
         match &mut selection.picks {
-            Picks::Named(members) => self.members(members),
+            Picks::Named(members) => self.members(members)?,
             Picks::Rule { terms, .. } => {
                 for term in terms {
-                    self.members(&mut term.seeds);
+                    self.members(&mut term.seeds)?;
                 }
             }
             Picks::Unread => {}
@@ -679,31 +688,46 @@ impl VisitMut for PickResolver<'_> {
 }
 
 impl PickResolver<'_> {
-    fn members<O: MemberOrder>(&mut self, members: &mut Members<Picked, O>) {
+    fn members<O: MemberOrder>(
+        &mut self,
+        members: &mut Members<Picked, O>,
+    ) -> Result<(), CodecError> {
         if !members
             .as_slice()
             .iter()
             .any(|pick| moniker(pick).is_some())
         {
-            return;
+            return Ok(());
         }
         let mut picks = members.as_slice().to_vec();
         let mut counts = PickCounts::default();
         for pick in &mut picks {
-            if let Some(name) = moniker(pick).and_then(|raw| self.name(raw, &mut counts)) {
+            let Some(raw) = moniker(pick) else {
+                continue;
+            };
+            if let Some(name) = self.name(raw, &mut counts)? {
                 pick.target = PickTarget::Entity(name);
             }
         }
         if let Ok(named) = Members::new(picks) {
             *members = named;
-            self.totals.missing += counts.missing;
-            self.totals.ambiguous += counts.ambiguous;
-            self.totals.unresolved += counts.unresolved;
+            add_count(&mut self.totals.missing, counts.missing, "missing pick")?;
+            add_count(
+                &mut self.totals.ambiguous,
+                counts.ambiguous,
+                "ambiguous pick",
+            )?;
+            add_count(
+                &mut self.totals.unresolved,
+                counts.unresolved,
+                "unresolved pick",
+            )?;
         }
+        Ok(())
     }
 
     /// The structured name of the edge or face that the moniker `raw` states.
-    fn name(&self, raw: &[u8], counts: &mut PickCounts) -> Option<TopoName> {
+    fn name(&self, raw: &[u8], counts: &mut PickCounts) -> Result<Option<TopoName>, CodecError> {
         if let Some(edge) = parse_edge_moniker(raw) {
             let [side0, side1] = edge
                 .sides
@@ -711,14 +735,16 @@ impl PickResolver<'_> {
                 .map(|pairs| self.face_list(&edge.guids, pairs));
             return self.edge_name(side0, side1, counts);
         }
-        let face = parse_face_moniker(raw)?;
+        let Some(face) = parse_face_moniker(raw) else {
+            return Ok(None);
+        };
         match self.face_list(&face.guids, &face.pairs) {
-            SideState::Named(name, _) => return Some(name),
+            SideState::Named(name, _) => return Ok(Some(name)),
             SideState::Missing if self.removes_faces => {}
-            SideState::Missing => counts.missing += 1,
-            SideState::Unresolved => counts.unresolved += 1,
+            SideState::Missing => add_count(&mut counts.missing, 1, "missing pick")?,
+            SideState::Unresolved => add_count(&mut counts.unresolved, 1, "unresolved pick")?,
         }
-        None
+        Ok(None)
     }
 
     fn edge_name(
@@ -726,26 +752,32 @@ impl PickResolver<'_> {
         side0: SideState,
         side1: SideState,
         counts: &mut PickCounts,
-    ) -> Option<TopoName> {
+    ) -> Result<Option<TopoName>, CodecError> {
         match (side0, side1) {
             (SideState::Named(a, f0), SideState::Named(b, f1)) if a != b => {
                 let ambiguity = self
                     .ambiguity
                     .get_or_init(|| AmbiguityIndex::build(self.geometry, self.face_topo));
                 if ambiguity.is_ambiguous_pair(&a, &b, &f0, &f1) {
-                    counts.ambiguous += 1;
+                    add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;
                 }
-                return Some(TopoName::Bounded {
+                return Ok(Some(TopoName::Bounded {
                     faces: BTreeSet::from([a, b]),
                     ends: BTreeSet::new(),
                     index: None,
-                });
+                }));
             }
-            (SideState::Named(..), SideState::Named(..)) => counts.ambiguous += 1,
-            (SideState::Missing, _) | (_, SideState::Missing) => counts.missing += 1,
-            (SideState::Unresolved, _) | (_, SideState::Unresolved) => counts.unresolved += 1,
+            (SideState::Named(..), SideState::Named(..)) => {
+                add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;
+            }
+            (SideState::Missing, _) | (_, SideState::Missing) => {
+                add_count(&mut counts.missing, 1, "missing pick")?;
+            }
+            (SideState::Unresolved, _) | (_, SideState::Unresolved) => {
+                add_count(&mut counts.unresolved, 1, "unresolved pick")?;
+            }
         }
-        None
+        Ok(None)
     }
 
     fn face_list(&self, guids: &[[u8; GUID_BYTES]], pairs: &[(u32, u32)]) -> SideState {
@@ -799,7 +831,10 @@ fn moniker(pick: &Picked) -> Option<&[u8]> {
 }
 
 pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
-    let sole = &ir.design.features[crate::feature_list::sole_changing_feature(ir)?];
+    let sole = ir
+        .design
+        .features
+        .get(crate::feature_list::sole_changing_feature(ir)?)?;
     let FeatureOperation::Stored {
         bodies: Some(bodies),
         origin: StoredOrigin::Base {},
@@ -883,7 +918,7 @@ pub(crate) fn project(
     let mut unlinked_faces = 0_usize;
     for face_id in &surviving_faces {
         let Some(attrs) = names.faces.get(face_id) else {
-            unlinked_faces += 1;
+            add_count(&mut unlinked_faces, 1, "unlinked face")?;
             continue;
         };
         let native = format_monikers(&attrs.monikers);
@@ -915,7 +950,7 @@ pub(crate) fn project(
         if let Some(ref structured) = name {
             face_topo.insert(face_id.clone(), structured.clone());
         } else {
-            unlinked_faces += 1;
+            add_count(&mut unlinked_faces, 1, "unlinked face")?;
         }
         if name.is_some() || native.is_some() {
             entries.insert(
@@ -1007,7 +1042,7 @@ pub(crate) fn project(
             }
         }
         if unstated {
-            unstated_pattern_faces += 1;
+            add_count(&mut unstated_pattern_faces, 1, "unstated pattern face")?;
         }
     }
     if unlinked_faces > 0 {

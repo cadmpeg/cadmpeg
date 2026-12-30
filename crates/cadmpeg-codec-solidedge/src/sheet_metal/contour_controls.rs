@@ -158,6 +158,27 @@ impl Reader<'_, '_> {
         }
     }
 
+    fn keep_inactive_code(&mut self, after: usize, name: &str) {
+        let value = self.double(after, name).and_then(|value| {
+            let rounded = value.round();
+            if value.is_finite()
+                && rounded >= 0.0
+                && rounded <= f64::from(i32::MAX)
+                && crate::slots::is(value, rounded)
+            {
+                format!("{rounded:.0}")
+                    .parse::<i64>()
+                    .map_err(|_| format!("the {name} {value} is not a code"))
+            } else {
+                Err(format!("the {name} {value} is not a code"))
+            }
+        });
+        if let (Some(code), Some(key)) = (self.take(value), option_key(name)) {
+            self.options
+                .insert(key, NativeOption::Integer(Dimension::Literal(code)));
+        }
+    }
+
     pub(super) fn miter(&mut self, attached: bool) {
         let position_at = if attached {
             attached::MITER_POSITION
@@ -171,7 +192,7 @@ impl Reader<'_, '_> {
             if !attached {
                 self.checked_code(base::MITER_VALUE_KIND_1, "miter_value_kind_1", &[78, 79]);
                 self.checked_code(base::MITER_VALUE_KIND_2, "miter_value_kind_2", &[78, 79]);
-                self.checked_code(base::MITER_CUT_TYPE, "miter_cut_type", &[76, 77, 80, 81]);
+                self.keep_inactive_code(base::MITER_CUT_TYPE, "miter_cut_type");
             }
             return;
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored-body Base features and their current-model body joins.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
@@ -163,11 +164,8 @@ fn carrier_selection(
     };
     reference.index() != 0
         && !reference.qualified()
-        && link.header_value == 0
         && link.selection_source == wrapper.header.source_index
-        && link.identity.segment_token.as_str() == carrier_token
-        && link.body.qualified()
-        && link.body.record_ordinal() == Some(carrier_ordinal)
+        && link.targets_carrier(carrier_token, carrier_ordinal)
 }
 
 fn carrier_link(
@@ -735,7 +733,10 @@ pub(crate) fn project(
                     cadmpeg_ir::codec_name!("inventor:base_derived_document"),
                     document.to_owned(),
                 ));
-                projection.resolved_derived += 1;
+                projection.resolved_derived =
+                    projection.resolved_derived.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor resolved derived count overflow")
+                    })?;
             }
         }
         projection

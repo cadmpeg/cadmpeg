@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! State-block path selection and ordered status/message phases.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::state_message::{OperationStateMessage, StateMessage};
 use super::state_slot_lane::StateSlotLane;
 use super::state_status::{operation_state_opaque_lane_end_at, operation_state_status_row_at};
@@ -10,6 +12,7 @@ use std::num::NonZeroUsize;
 
 pub(super) struct OperationStateBlock<'a> {
     offset: usize,
+    status_end_offset: usize,
     body: BlockBody<'a>,
 }
 
@@ -37,7 +40,11 @@ impl<'a> OperationStateBlock<'a> {
             Some(entries) => BlockBody::Statuses { entries, messages },
             None => BlockBody::Messages(NonEmpty::from_admitted_vec(messages)?),
         };
-        Some(Self { offset, body })
+        Some(Self {
+            offset,
+            status_end_offset: after_status,
+            body,
+        })
     }
     pub(super) fn into_status_table(self) -> Option<OperationStateStatusTable<'a>> {
         match self.body {
@@ -48,12 +55,7 @@ impl<'a> OperationStateBlock<'a> {
         }
     }
     fn status_end_offset(&self) -> usize {
-        match &self.body {
-            BlockBody::Statuses { entries, .. } => entries
-                .iter()
-                .fold(self.offset, |end, entry| end + entry.byte_len()),
-            BlockBody::Messages(_) => self.offset,
-        }
+        self.status_end_offset
     }
     pub(super) fn into_messages(self) -> Option<Vec<OperationStateMessage<'a>>> {
         let offset = self.status_end_offset();
@@ -108,13 +110,13 @@ fn operation_state_status_end_at(
     base_offset: usize,
     opaque_lane_starts: Option<&[usize]>,
 ) -> Option<usize> {
-    if bytes.get(at..at + 3) == Some(&[0x02, 0x01, 0x11]) {
+    if at.checked_add(3).and_then(|stop| bytes.get(at..stop)) == Some(&[0x02, 0x01, 0x11]) {
         let precomputed_end = opaque_lane_starts
             .and_then(|starts| operation_state_opaque_lane_end_at(starts, at, end));
         precomputed_end.or_else(|| StateSlotLane::end_at(bytes, at, end))
     } else {
         operation_state_status_row_at(bytes, at, end, base_offset, opaque_lane_starts)
-            .map(|row| row.end_offset() - base_offset)
+            .and_then(|row| row.end_offset().checked_sub(base_offset))
     }
 }
 
@@ -150,7 +152,7 @@ pub(super) fn operation_state_block_before_boundary(
     let mut opaque_lane_starts = Vec::new();
     let last_pair = end.checked_sub(1)?;
     for at in start..last_pair {
-        if bytes.get(at..at + 2) == Some(&[0x02, 0x11]) {
+        if at.checked_add(2).and_then(|stop| bytes.get(at..stop)) == Some(&[0x02, 0x11]) {
             opaque_lane_starts.push(at);
         }
     }
@@ -159,22 +161,23 @@ pub(super) fn operation_state_block_before_boundary(
     let mut message_paths = Vec::new();
     for at in (start..end).rev() {
         if let Some(message) = OperationStateMessage::read(bytes, at, base_offset) {
-            let next = message.end_offset() - base_offset;
-            if next > at && next <= end {
-                let continuation = (next < end)
-                    .then(|| operation_state_path_at(&message_paths, next))
-                    .flatten();
-                let length =
-                    continuation.map_or(Some(NonZeroUsize::MIN), |path| path.length.checked_add(1));
-                let length = length?;
-                let path_end = continuation.map_or(next, |path| path.end);
-                message_paths.push((
-                    at,
-                    OperationStatePath {
-                        length,
-                        end: path_end,
-                    },
-                ));
+            if let Some(next) = message.end_offset().checked_sub(base_offset) {
+                if next > at && next <= end {
+                    let continuation = (next < end)
+                        .then(|| operation_state_path_at(&message_paths, next))
+                        .flatten();
+                    let length = continuation
+                        .map_or(Some(NonZeroUsize::MIN), |path| path.length.checked_add(1));
+                    let length = length?;
+                    let path_end = continuation.map_or(next, |path| path.end);
+                    message_paths.push((
+                        at,
+                        OperationStatePath {
+                            length,
+                            end: path_end,
+                        },
+                    ));
+                }
             }
         }
 
@@ -254,9 +257,9 @@ pub(super) fn operation_state_block_before_boundary(
                 .as_ref()
                 .is_none_or(|(_, message_length)| length >= message_length)
         }) {
-            if bytes.get(at..at + 3) == Some(&[0x02, 0x01, 0x11]) {
+            if at.checked_add(3).and_then(|stop| bytes.get(at..stop)) == Some(&[0x02, 0x01, 0x11]) {
                 let lane = StateSlotLane::read(bytes, at, end, base_offset)?;
-                let lane_end = lane.end_offset() - base_offset;
+                let lane_end = lane.end_offset().checked_sub(base_offset)?;
                 if lane_end != next {
                     return None;
                 }
@@ -270,7 +273,7 @@ pub(super) fn operation_state_block_before_boundary(
                     base_offset,
                     Some(&opaque_lane_starts),
                 )?;
-                let row_end = row.end_offset() - base_offset;
+                let row_end = row.end_offset().checked_sub(base_offset)?;
                 if row_end != next {
                     return None;
                 }
@@ -279,7 +282,7 @@ pub(super) fn operation_state_block_before_boundary(
             }
         } else {
             let (message, _) = message_candidate?;
-            let next = message.end_offset() - base_offset;
+            let next = message.end_offset().checked_sub(base_offset)?;
             if next <= at || next > path_end {
                 return None;
             }
@@ -290,7 +293,7 @@ pub(super) fn operation_state_block_before_boundary(
     }
     while at < path_end {
         let message = OperationStateMessage::read(bytes, at, base_offset)?;
-        let next = message.end_offset() - base_offset;
+        let next = message.end_offset().checked_sub(base_offset)?;
         if next <= at || next > path_end {
             return None;
         }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native status-row metadata and flat wire admission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::om::state_index::StateIndexToken;
@@ -17,6 +19,7 @@ pub(in crate::native) struct OmOperationStateStatus {
     body: StateStatus<String, NativeBytes>,
     source_entry: String,
     source_offset: u64,
+    end_offset: u64,
 }
 
 #[derive(Serialize)]
@@ -62,7 +65,7 @@ impl OmOperationStateStatus {
         source_entry: String,
         source_offset: u64,
     ) -> Option<Self> {
-        source_offset.checked_add(u64::try_from(body.byte_len()).ok()?)?;
+        let end_offset = source_offset.checked_add(u64::try_from(body.byte_len()).ok()?)?;
         let payload = match body.payload {
             StateStatusPayload::Plain => StateStatusPayload::Plain,
             StateStatusPayload::Linked {
@@ -87,13 +90,14 @@ impl OmOperationStateStatus {
             body,
             source_entry,
             source_offset,
+            end_offset,
         })
     }
     pub(in crate::native) fn source_offset(&self) -> u64 {
         self.source_offset
     }
     fn end_offset(&self) -> u64 {
-        self.source_offset + cadmpeg_core::decode::u64_from_index(self.body.byte_len())
+        self.end_offset
     }
     #[cfg(test)]
     pub(super) fn body(&self) -> &StateStatus<String, NativeBytes> {

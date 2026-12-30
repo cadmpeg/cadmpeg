@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Line styles, tag looks, viewport display styles, and rendering-options fallback.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 

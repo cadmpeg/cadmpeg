@@ -7,6 +7,8 @@
 //! point-on-arc vertices, hidden sides, and child polyline holes) into exact
 //! geometric primitives with zero IR side effects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::drawings::DrawingCurveGeometry;
@@ -414,7 +416,7 @@ impl Curve2d {
                     radius,
                 )
                 .ok()?;
-                let s0 = start_rad.rem_euclid(std::f64::consts::TAU);
+                let s0 = f64::rem_euclid(start_rad, std::f64::consts::TAU);
                 let e0 = s0 + (end_rad - start_rad);
                 let range = IncreasingParameterInterval::new([s0, e0])?;
                 let s = circle_pt(center, radius, s0);
@@ -440,7 +442,7 @@ impl Curve2d {
                 match range {
                     None => Some((InlineCurve::Ellipse(ellipse), None, None)),
                     Some([t0, t1]) => {
-                        let s0 = t0.rem_euclid(std::f64::consts::TAU);
+                        let s0 = f64::rem_euclid(t0, std::f64::consts::TAU);
                         let e0 = s0 + (t1 - t0);
                         let interval = IncreasingParameterInterval::new([s0, e0])?;
                         let s = ellipse_pt(center, major, radii, s0);
@@ -542,9 +544,17 @@ fn check_len(actual: usize, expected: usize) -> Result<(), ShapeError> {
     }
 }
 
+fn add_off(actual: usize, base: usize, delta: usize) -> Result<usize, ShapeError> {
+    base.checked_add(delta).ok_or(ShapeError::LengthMismatch {
+        expected: usize::MAX,
+        actual,
+    })
+}
+
 fn read_f64(payload: &[u8], offset: usize) -> Result<f64, ShapeError> {
+    let expected = add_off(payload.len(), offset, 8)?;
     let value = View::f64_le_at(payload, offset).ok_or(ShapeError::LengthMismatch {
-        expected: offset + 8,
+        expected,
         actual: payload.len(),
     })?;
     if value.is_finite() {
@@ -557,7 +567,7 @@ fn read_f64(payload: &[u8], offset: usize) -> Result<f64, ShapeError> {
 /// Reads a `(y, x)` `f64` LE pair and returns `[x, y]`.
 fn read_yx(payload: &[u8], offset: usize) -> Result<[f64; 2], ShapeError> {
     let y = read_f64(payload, offset)?;
-    let x = read_f64(payload, offset + 8)?;
+    let x = read_f64(payload, add_off(payload.len(), offset, 8)?)?;
     Ok([x, y])
 }
 
@@ -604,9 +614,9 @@ struct RectFrame {
 
 fn read_rect_frame(payload: &[u8], ab: usize) -> Result<RectFrame, ShapeError> {
     let origin = read_yx(payload, ab)?;
-    let dir = read_yx(payload, ab + 0x10)?;
-    let width = read_f64(payload, ab + 0x20)?;
-    let height = read_f64(payload, ab + 0x28)?;
+    let dir = read_yx(payload, add_off(payload.len(), ab, 0x10)?)?;
+    let width = read_f64(payload, add_off(payload.len(), ab, 0x20)?)?;
+    let height = read_f64(payload, add_off(payload.len(), ab, 0x28)?)?;
     let dlen = dir[0].hypot(dir[1]);
     if !(dlen > DIR_LEN_TOL && dlen.is_finite()) {
         return Err(ShapeError::Degenerate);
@@ -657,7 +667,7 @@ impl RectFrame {
 }
 
 fn read_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
-    check_len(payload.len(), ab + 0x30)?;
+    check_len(payload.len(), add_off(payload.len(), ab, 0x30)?)?;
     let frame = read_rect_frame(payload, ab)?;
     let norm = frame.normalized_positive_ccw();
     if norm.width <= DEGENERATE_LEN_TOL || norm.height <= DEGENERATE_LEN_TOL {
@@ -668,11 +678,12 @@ fn read_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
     let p2 = norm.point(norm.width, norm.height);
     let p3 = norm.point(0.0, norm.height);
     let corners = [p0, p1, p2, p3];
-    let segments = (0..4)
-        .map(|i| ShapeSegment {
+    let segments = [(0_usize, 1_usize), (1, 2), (2, 3), (3, 0)]
+        .into_iter()
+        .map(|(i, j)| ShapeSegment {
             curve: Curve2d::Line {
                 start: corners[i],
-                end: corners[(i + 1) % 4],
+                end: corners[j],
             },
             visible: true,
         })
@@ -688,7 +699,7 @@ fn read_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
 }
 
 fn read_oval(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
-    check_len(payload.len(), ab + 0x30)?;
+    check_len(payload.len(), add_off(payload.len(), ab, 0x30)?)?;
     let frame = read_rect_frame(payload, ab)?;
     let rx = 0.5 * frame.width.abs();
     let ry = 0.5 * frame.height.abs();
@@ -730,11 +741,11 @@ fn read_oval(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
 }
 
 fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
-    check_len(payload.len(), ab + 0x40)?;
+    check_len(payload.len(), add_off(payload.len(), ab, 0x40)?)?;
     let frame = read_rect_frame(payload, ab)?;
     // Stored y-first: corner height (y-diameter) precedes corner width (x-diameter).
-    let ch_diam = read_f64(payload, ab + 0x30)?;
-    let cw_diam = read_f64(payload, ab + 0x38)?;
+    let ch_diam = read_f64(payload, add_off(payload.len(), ab, 0x30)?)?;
+    let cw_diam = read_f64(payload, add_off(payload.len(), ab, 0x38)?)?;
     let norm = frame.normalized_positive_ccw();
     if norm.width <= DEGENERATE_LEN_TOL || norm.height <= DEGENERATE_LEN_TOL {
         return Err(ShapeError::Degenerate);
@@ -742,7 +753,12 @@ fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeErr
     let rx = (0.5 * cw_diam.max(0.0)).min(0.5 * norm.width);
     let ry = (0.5 * ch_diam.max(0.0)).min(0.5 * norm.height);
     if rx <= DEGENERATE_LEN_TOL || ry <= DEGENERATE_LEN_TOL {
-        return read_rectangle(&payload[..ab + 0x30], ab);
+        let rect_end = add_off(payload.len(), ab, 0x30)?;
+        let rect_bytes = payload.get(..rect_end).ok_or(ShapeError::LengthMismatch {
+            expected: rect_end,
+            actual: payload.len(),
+        })?;
+        return read_rectangle(rect_bytes, ab);
     }
 
     let w = norm.width;
@@ -812,22 +828,25 @@ fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeErr
 }
 
 fn read_polygon(payload: &[u8], ab: usize, work: &WorkBudget) -> Result<Shape2d, ShapeError> {
-    if payload.len() < ab + 4 {
+    let hdr_end = add_off(payload.len(), ab, 4)?;
+    if payload.len() < hdr_end {
         return Err(ShapeError::LengthMismatch {
-            expected: ab + 4,
+            expected: hdr_end,
             actual: payload.len(),
         });
     }
-    let closed_flag = payload[ab + 1];
-    let count = usize::from(View::u16_le_at(payload, ab + 2).ok_or(
-        ShapeError::LengthMismatch {
-            expected: ab + 4,
-            actual: payload.len(),
-        },
-    )?);
+    let closed_flag = payload[add_off(payload.len(), ab, 1)?];
+    let count = usize::from(
+        View::u16_le_at(payload, add_off(payload.len(), ab, 2)?).ok_or(
+            ShapeError::LengthMismatch {
+                expected: hdr_end,
+                actual: payload.len(),
+            },
+        )?,
+    );
     let expected = count
         .checked_mul(16)
-        .and_then(|bytes| (ab + 4).checked_add(bytes))
+        .and_then(|bytes| hdr_end.checked_add(bytes))
         .ok_or(ShapeError::LengthMismatch {
             expected: usize::MAX,
             actual: payload.len(),
@@ -849,14 +868,29 @@ fn read_polygon(payload: &[u8], ab: usize, work: &WorkBudget) -> Result<Shape2d,
         if !work.charge() {
             return Err(ShapeError::BudgetExceeded);
         }
-        pts.push(read_yx(payload, ab + 4 + i * 16)?);
+        let off = i
+            .checked_mul(16)
+            .and_then(|rel| hdr_end.checked_add(rel))
+            .ok_or(ShapeError::LengthMismatch {
+                expected: usize::MAX,
+                actual: payload.len(),
+            })?;
+        pts.push(read_yx(payload, off)?);
     }
     let is_closed = closed_flag == 1 && count >= 3;
-    let edge_count = if is_closed { count } else { count - 1 };
+    let edge_count = if is_closed {
+        count
+    } else {
+        count.checked_sub(1).ok_or(ShapeError::Degenerate)?
+    };
     let mut segments = Vec::new();
     for i in 0..edge_count {
         let a = pts[i];
-        let b = pts[(i + 1) % count];
+        let next_i = i
+            .checked_add(1)
+            .and_then(|v| v.checked_rem(count))
+            .ok_or(ShapeError::Degenerate)?;
+        let b = pts[next_i];
         if dist(a, b) > DEGENERATE_LEN_TOL {
             segments.push(ShapeSegment {
                 curve: Curve2d::Line { start: a, end: b },
@@ -878,12 +912,12 @@ fn read_polygon(payload: &[u8], ab: usize, work: &WorkBudget) -> Result<Shape2d,
 }
 
 fn read_arc(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
-    check_len(payload.len(), ab + 0x46)?;
-    let start_pt = read_yx(payload, ab + 4)?;
-    let end_pt = read_yx(payload, ab + 0x14)?;
-    let center = read_yx(payload, ab + 0x24)?;
-    let angle_deg = read_f64(payload, ab + 0x34)?;
-    let sweep_deg = read_f64(payload, ab + 0x3c)?;
+    check_len(payload.len(), add_off(payload.len(), ab, 0x46)?)?;
+    let start_pt = read_yx(payload, add_off(payload.len(), ab, 4)?)?;
+    let end_pt = read_yx(payload, add_off(payload.len(), ab, 0x14)?)?;
+    let center = read_yx(payload, add_off(payload.len(), ab, 0x24)?)?;
+    let angle_deg = read_f64(payload, add_off(payload.len(), ab, 0x34)?)?;
+    let sweep_deg = read_f64(payload, add_off(payload.len(), ab, 0x3c)?)?;
 
     let r1 = dist(start_pt, center);
     let r2 = dist(end_pt, center);
@@ -959,7 +993,9 @@ fn read_polyline_with_holes(
             continue;
         };
         if child.rec_type() == kind::POLYLINE {
-            if let Some(hole) = read_shape_2d_depth(tree, child, format_version, work, depth + 1)? {
+            let next_depth = depth.checked_add(1).ok_or(ShapeError::HoleDepthExceeded)?;
+            if let Some(hole) = read_shape_2d_depth(tree, child, format_version, work, next_depth)?
+            {
                 shape.holes.push(hole);
             }
         }
@@ -980,22 +1016,25 @@ fn read_polyline_payload(
     ab: usize,
     work: &WorkBudget,
 ) -> Result<Shape2d, ShapeError> {
-    if payload.len() < ab + 4 {
+    let hdr_end = add_off(payload.len(), ab, 4)?;
+    if payload.len() < hdr_end {
         return Err(ShapeError::LengthMismatch {
-            expected: ab + 4,
+            expected: hdr_end,
             actual: payload.len(),
         });
     }
-    let b1 = payload[ab + 1];
-    let count = usize::from(View::u16_le_at(payload, ab + 2).ok_or(
-        ShapeError::LengthMismatch {
-            expected: ab + 4,
-            actual: payload.len(),
-        },
-    )?);
+    let b1 = payload[add_off(payload.len(), ab, 1)?];
+    let count = usize::from(
+        View::u16_le_at(payload, add_off(payload.len(), ab, 2)?).ok_or(
+            ShapeError::LengthMismatch {
+                expected: hdr_end,
+                actual: payload.len(),
+            },
+        )?,
+    );
     let expected = count
         .checked_mul(36)
-        .and_then(|bytes| (ab + 4).checked_add(bytes))
+        .and_then(|bytes| hdr_end.checked_add(bytes))
         .ok_or(ShapeError::LengthMismatch {
             expected: usize::MAX,
             actual: payload.len(),
@@ -1011,10 +1050,17 @@ fn read_polyline_payload(
         if !work.charge() {
             return Err(ShapeError::BudgetExceeded);
         }
-        let base = ab + 4 + i * 36;
+        let base = i
+            .checked_mul(36)
+            .and_then(|rel| hdr_end.checked_add(rel))
+            .ok_or(ShapeError::LengthMismatch {
+                expected: usize::MAX,
+                actual: payload.len(),
+            })?;
         let pos = read_yx(payload, base)?;
-        let flags = View::u32_le_at(payload, base + 16).ok_or(ShapeError::LengthMismatch {
-            expected: base + 20,
+        let flags_off = add_off(payload.len(), base, 16)?;
+        let flags = View::u32_le_at(payload, flags_off).ok_or(ShapeError::LengthMismatch {
+            expected: add_off(payload.len(), base, 20)?,
             actual: payload.len(),
         })?;
         let Ok(vkind) = u8::try_from((flags >> 8) & 0xff) else {
@@ -1030,11 +1076,14 @@ fn read_polyline_payload(
         let (rad, aux) = match vkind {
             2 => {
                 // Cubic vertices store the quadratic B-spline control point in aux (y first).
-                let aux_y = read_f64(payload, base + 20)?;
-                let aux_x = read_f64(payload, base + 28)?;
+                let aux_y = read_f64(payload, add_off(payload.len(), base, 20)?)?;
+                let aux_x = read_f64(payload, add_off(payload.len(), base, 28)?)?;
                 (aux_y, [aux_x, aux_y])
             }
-            3 => (read_f64(payload, base + 20)?, [0.0, 0.0]),
+            3 => (
+                read_f64(payload, add_off(payload.len(), base, 20)?)?,
+                [0.0, 0.0],
+            ),
             _ => (0.0, [0.0, 0.0]),
         };
         verts.push(PolyVertex {
@@ -1046,7 +1095,8 @@ fn read_polyline_payload(
         });
     }
 
-    let last_vis = verts[count - 1].visible;
+    let last_idx = count.checked_sub(1).ok_or(ShapeError::Degenerate)?;
+    let last_vis = verts.last().ok_or(ShapeError::Degenerate)?.visible;
     if (b1 & 1) != 0 && !last_vis {
         unverified_flags |= UNVERIFIED_PLINE_B1_OPEN;
     }
@@ -1061,7 +1111,7 @@ fn read_polyline_payload(
     for i in 0..count {
         let cur = verts[i];
         let is_start_end = !is_closed && i == 0;
-        let is_final_end = !is_closed && i == count - 1;
+        let is_final_end = !is_closed && i == last_idx;
         if is_start_end || is_final_end {
             pieces.push(Piece {
                 entry: cur.pos,
@@ -1072,8 +1122,17 @@ fn read_polyline_payload(
             });
             continue;
         }
-        let prev = verts[(i + count - 1) % count];
-        let next = verts[(i + 1) % count];
+        let prev_i = if i == 0 {
+            last_idx
+        } else {
+            i.checked_sub(1).ok_or(ShapeError::Degenerate)?
+        };
+        let next_i = i
+            .checked_add(1)
+            .and_then(|v| v.checked_rem(count))
+            .ok_or(ShapeError::Degenerate)?;
+        let prev = verts[prev_i];
+        let next = verts[next_i];
         let piece = match cur.kind {
             0 => Piece {
                 entry: cur.pos,
@@ -1157,7 +1216,7 @@ fn read_polyline_payload(
     }
 
     let mut segments = Vec::new();
-    let edge_count = if is_closed { count } else { count - 1 };
+    let edge_count = if is_closed { count } else { last_idx };
     for i in 0..count {
         if let Some(curve) = pieces[i].curve {
             segments.push(ShapeSegment {
@@ -1166,7 +1225,10 @@ fn read_polyline_payload(
             });
         }
         if i < edge_count {
-            let next_i = (i + 1) % count;
+            let next_i = i
+                .checked_add(1)
+                .and_then(|v| v.checked_rem(count))
+                .ok_or(ShapeError::Degenerate)?;
             let a = pieces[i].exit;
             let b = pieces[next_i].entry;
             if dist(a, b) > GAP_BRIDGE_TOL {
@@ -1323,7 +1385,7 @@ fn circumcircle_arc(
 
 fn positive_delta(a0: f64, a1: f64) -> f64 {
     let tau = std::f64::consts::TAU;
-    let d = (a1 - a0).rem_euclid(tau);
+    let d = f64::rem_euclid(a1 - a0, tau);
     if d == 0.0 {
         tau
     } else {
@@ -1334,7 +1396,7 @@ fn positive_delta(a0: f64, a1: f64) -> f64 {
 fn wrap_angle_rad(angle: f64) -> f64 {
     let pi = std::f64::consts::PI;
     let tau = std::f64::consts::TAU;
-    let mut a = (angle + pi).rem_euclid(tau) - pi;
+    let mut a = f64::rem_euclid(angle + pi, tau) - pi;
     if a <= -pi {
         a += tau;
     }

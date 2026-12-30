@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed SWP104 branch and reference serialization.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::borrowed_wires::{serialize_feature_header, ReferenceMembersView, ReferenceView};
@@ -32,16 +34,21 @@ impl Serialize for FeatureSwp104LeadingBranch {
                 offsets: || self.member_offsets(),
             },
         )?;
+        let successor_ordinal = self
+            .members
+            .declared_count()
+            .checked_sub(1)
+            .ok_or_else(|| serde::ser::Error::custom("SWP104 declared_count underflow"))?;
         wire.serialize_entry(
             "successor",
             &ReferenceView {
-                ordinal: u32::from(self.members.declared_count() - 1),
+                ordinal: u32::from(successor_ordinal),
                 token: &self.successor.0,
                 data_block: self.successor.1.as_deref(),
-                source_offset: self.successor_offset(),
+                source_offset: self.successor_offset,
             },
         )?;
-        wire.serialize_entry("byte_len", &self.byte_len())?;
+        wire.serialize_entry("byte_len", &self.byte_len)?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()
     }

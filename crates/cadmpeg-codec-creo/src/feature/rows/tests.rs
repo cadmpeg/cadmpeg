@@ -538,3 +538,37 @@ fn a_round_replay_steps_over_a_high_cache_index() {
     assert_eq!(super::round_replay_token_end(&body, 0, body.len()), Some(2));
     assert_eq!(super::round_replay_token_end(&body, 2, body.len()), Some(5));
 }
+
+#[test]
+fn straight_hole_depth_choice_requires_its_schema_form_and_complete_choice() {
+    let row = |form, choice: &[u8]| {
+        let mut body = vec![
+            0x90, 0x01, 0xe3, 0xf6, 0x83, 0x8f, 0xe1, form, 0x00, 0xc1, 0x00, 0x00, 0x00, 0xe4,
+            0x04, 0x00, 0xe5, 0x10, 0x00, 0x00, 0x83, 0xdf, 0xf6, 0xe3,
+        ];
+        body.extend_from_slice(choice);
+        let mut payload = b"#AllFeatur\n".to_vec();
+        payload.push(7);
+        payload.extend(body);
+        rows(&payload, &BTreeSet::from([7]), 0)
+            .into_iter()
+            .next()
+            .expect("owned hole row")
+    };
+    assert!(row(1, &[0, 0xd0, 0x10, 0, 0]).hole_through_all());
+    assert!(!row(
+        1,
+        &[0, 0xd0, 0x10, 0, 0, 0x83, 0xdf, 0xf6, 0xe3, 0, 0xc4, 0x10, 0, 0]
+    )
+    .hole_through_all());
+    for (form, choice) in [
+        (2, &[0, 0xd0, 0x10, 0, 0][..]),
+        (1, &[0, 0xc4, 0x10, 0, 0]),
+        (1, &[0, 0xd0, 0x10, 0]),
+    ] {
+        assert!(!row(form, choice).hole_through_all());
+    }
+    let mut other = row(1, &[0, 0xd0, 0x10, 0, 0]);
+    other.root_schema_class = Some(crate::feature::schema::SchemaClass::Cut);
+    assert!(!other.hole_through_all());
+}

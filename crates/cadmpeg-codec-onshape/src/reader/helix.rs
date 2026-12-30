@@ -114,10 +114,10 @@ pub(super) fn read(
     let foot = Point3::from(axis.origin);
     let out = Vector3::from(topology::sub(start, axis.origin));
     let along = Vector3::from(z).scale(out.dot(Vector3::from(z)));
-    let across = <[f64; 3]>::from(out - along);
+    let across = [out.x - along.x, out.y - along.y, out.z - along.z];
     Ok(Helix {
         frame: SketchFrame {
-            origin: (foot + along).into(),
+            origin: [foot.x + along.x, foot.y + along.y, foot.z + along.z],
             normal: z,
             u_axis: topology::unit(across)?,
         },

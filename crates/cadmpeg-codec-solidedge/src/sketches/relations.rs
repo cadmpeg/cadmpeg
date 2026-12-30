@@ -6,6 +6,8 @@
 //! operands and unsupported selector bits stay counted by class in
 //! `sketch.relations-unread`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};

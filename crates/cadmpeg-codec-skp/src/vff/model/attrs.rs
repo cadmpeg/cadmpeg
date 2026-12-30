@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! VFF attribute dictionaries, classifications, and options providers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -21,7 +23,7 @@ use super::super::tags::{
 };
 use super::super::tlv::{read_f64_array, read_i32_exact, read_u32_exact, read_utf8_charged};
 use super::super::MAX_ATTR_ARRAY_DEPTH;
-use super::{ParsedAttrDict, VffBuilder};
+use super::{add_depth, ParsedAttrDict, VffBuilder};
 
 impl VffBuilder {
     pub(super) fn parse_attr_list(
@@ -50,7 +52,13 @@ impl VffBuilder {
         let _d = ctx.enter_nested("skp nested attr list")?;
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "attr list") {
             if tag == TAG_ATTR_LIST {
-                self.collect_attr_dicts(ctx, val, depth + 1, out, uv_out.as_deref_mut())?;
+                self.collect_attr_dicts(
+                    ctx,
+                    val,
+                    add_depth(depth, 1)?,
+                    out,
+                    uv_out.as_deref_mut(),
+                )?;
                 continue;
             }
             if tag != TAG_ATTR_SET {
@@ -58,12 +66,12 @@ impl VffBuilder {
             }
             while let Some((st, sval)) = self.next_tlv(&mut val, "attr set") {
                 if st == TAG_ATTR_DICT {
-                    if let Some(dict) = self.parse_attr_dict(ctx, sval, depth + 2)? {
+                    if let Some(dict) = self.parse_attr_dict(ctx, sval, add_depth(depth, 2)?)? {
                         out.push(dict);
                     }
                 } else if st == TAG_FACE_UV {
                     if let Some(target) = uv_out.as_deref_mut() {
-                        self.parse_face_uv_record(ctx, sval, depth + 2, target)?;
+                        self.parse_face_uv_record(ctx, sval, add_depth(depth, 2)?, target)?;
                     }
                 }
             }
@@ -175,7 +183,8 @@ impl VffBuilder {
                             }
                             TAG_ATTR_VALUE => {
                                 if let Some(key) = pending_key.take() {
-                                    let v = self.parse_attr_value(ctx, eval, depth + 2, 0)?;
+                                    let v =
+                                        self.parse_attr_value(ctx, eval, add_depth(depth, 2)?, 0)?;
                                     if ctx
                                         .admit_optional(
                                             u64_from_index(size_of::<AttrEntry>()),
@@ -270,7 +279,12 @@ impl VffBuilder {
                 let mut items = Vec::new();
                 while let Some((it, ival)) = self.next_tlv(&mut val, "attr array") {
                     if it == TAG_ATTR_VALUE {
-                        let item = self.parse_attr_value(ctx, ival, depth + 1, arr_depth + 1)?;
+                        let item = self.parse_attr_value(
+                            ctx,
+                            ival,
+                            add_depth(depth, 1)?,
+                            add_depth(arr_depth, 1)?,
+                        )?;
                         if ctx
                             .admit_optional(
                                 u64_from_index(size_of::<AttrValue>()),
@@ -347,8 +361,12 @@ impl VffBuilder {
                                         }
                                         TAG_ATTR_VALUE => {
                                             if let Some(key) = pending_key.take() {
-                                                let v =
-                                                    self.parse_attr_value(ctx, eval, depth + 4, 0)?;
+                                                let v = self.parse_attr_value(
+                                                    ctx,
+                                                    eval,
+                                                    add_depth(depth, 4)?,
+                                                    0,
+                                                )?;
                                                 if ctx
                                                     .admit_optional(
                                                         u64_from_index(size_of::<(

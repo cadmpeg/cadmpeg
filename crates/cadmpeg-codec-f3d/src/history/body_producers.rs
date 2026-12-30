@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scopes that produce the bodies a feature names in its input state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -242,7 +244,11 @@ impl<'a> BodyProducerIndex<'a> {
         let hid = history.id.as_str();
         let states = self.oldest_first.get(hid)?;
         let end = effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
-            .and_then(|previous| self.state_pos.get(&(hid, previous)).map(|&pos| pos + 1))
+            .and_then(|previous| {
+                self.state_pos
+                    .get(&(hid, previous))
+                    .and_then(|&pos| pos.checked_add(1))
+            })
             .or_else(|| self.state_pos.get(&(hid, result)).copied())?;
         let writers = self.writers_in_history.get(&(hid, slot))?;
         let idx = writers.partition_point(|&pos| pos < end);

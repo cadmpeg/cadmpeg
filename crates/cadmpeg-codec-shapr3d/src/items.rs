@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Shapr3D` item metadata, folder hierarchy, material binding, placement, and
 //! document display units.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

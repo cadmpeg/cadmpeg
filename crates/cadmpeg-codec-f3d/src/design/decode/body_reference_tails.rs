@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frame whole-body reference tails by stable `MetaStream` registration.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::decode::scopes::shared_frames::zeros;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -112,10 +114,9 @@ fn context(
 }
 
 fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) -> Option<View<'_>> {
+    const PREFIX_ZERO_LEN: usize = fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX;
     indexed_header(&mut view, frame, type_ordinal)?;
-    if view.take(fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX)?
-        != [0; fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX]
-    {
+    if view.take(PREFIX_ZERO_LEN)? != [0; PREFIX_ZERO_LEN] {
         return None;
     }
     let count = view.u32_le()?;
@@ -131,10 +132,12 @@ fn recipe_selection_nodes(
     type_ordinal: usize,
     version: u32,
 ) -> Option<(bool, tail::ReferenceRunSpan)> {
+    const V2_ZERO_RUN_LEN: usize = recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN;
+    const V3_ZERO_RUN_LEN: usize = recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN;
     indexed_header(&mut view, frame, type_ordinal)?;
     let zero_run = match version {
-        2 => recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN,
-        3 => recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN,
+        2 => V2_ZERO_RUN_LEN,
+        3 => V3_ZERO_RUN_LEN,
         _ => return None,
     };
     zeros(&mut view, zero_run)?;

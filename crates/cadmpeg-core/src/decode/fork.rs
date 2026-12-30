@@ -9,6 +9,7 @@
 //! first item whose operations the session does not accept, the items run
 //! again on the session itself, so refusals, their operations and every
 //! charge are those of running the items in order on the session.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -338,9 +339,10 @@ impl DecodeContext<'_> {
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
         let schedule = options.into();
         let options = schedule.options;
-        let workers = options
-            .workers
-            .min(items.len() + usize::from(beside.is_some()));
+        let workers = items
+            .len()
+            .checked_add(usize::from(beside.is_some()))
+            .map_or(options.workers, |total| options.workers.min(total));
         if workers < 2 || self.resource_refusal().is_some() {
             return (Vec::new(), None);
         }
@@ -429,8 +431,10 @@ impl DecodeContext<'_> {
                 }
                 lock(&ran).append(&mut forks);
             };
-            let tasks = heavy_slots + normal.len().min(workers - heavy_slots);
-            workers_pool.join(tasks - usize::from(beside.is_none()), &run, || {
+            let tasks = heavy_slots
+                .checked_add(normal.len().min(workers.abs_diff(heavy_slots)))
+                .unwrap_or(workers);
+            workers_pool.join(tasks.abs_diff(usize::from(beside.is_none())), &run, || {
                 let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
                 run();
                 beside
@@ -442,7 +446,9 @@ impl DecodeContext<'_> {
                 let next = AtomicUsize::new(0);
                 let inflight = options.max_inflight_weight.map(Inflight::new);
                 let run = || work(normal, &next, inflight.as_ref());
-                let helpers = normal.len().min(workers - usize::from(beside.is_none()));
+                let helpers = normal
+                    .len()
+                    .min(workers.abs_diff(usize::from(beside.is_none())));
                 workers_pool.join(helpers, &run, || {
                     let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
                     run();
@@ -452,7 +458,7 @@ impl DecodeContext<'_> {
             if !heavy.is_empty() {
                 let next = AtomicUsize::new(0);
                 let run = || work(heavy, &next, None);
-                workers_pool.join(heavy_slots - 1, &run, run);
+                workers_pool.join(heavy_slots.abs_diff(1), &run, run);
             }
             beside
         };
@@ -498,12 +504,15 @@ pub fn wave_ranges<'a, I>(
     let mut start = 0;
     std::iter::from_fn(move || {
         let mut weight = weigh(items.get(start)?);
-        let mut end = start + 1;
-        while end < items.len() && end - start < max_items {
+        let mut end = start.checked_add(1)?;
+        while end < items.len() && end.abs_diff(start) < max_items {
             match weight.checked_add(weigh(&items[end])) {
                 Some(sum) if sum <= max_weight => {
                     weight = sum;
-                    end += 1;
+                    let Some(next) = end.checked_add(1) else {
+                        break;
+                    };
+                    end = next;
                 }
                 _ => break,
             }

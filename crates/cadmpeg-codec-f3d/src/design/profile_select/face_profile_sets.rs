@@ -25,6 +25,8 @@
 //! Resolved members keep their faces at their member positions. The other
 //! faces fill the remaining positions in face-slot order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use crate::design::scope_members::{Operands, ScopeGroups};
@@ -570,12 +572,11 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
     let mut grouped = vec![false; planar.len()];
     let mut selections: Vec<Vec<i64>> = Vec::new();
     let mut passed = PassedOver::default();
-    for first in 0..planar.len() {
+    for (first, (_, first_plane)) in planar.iter().enumerate() {
         if grouped[first] {
             continue;
         }
-        let Some(frame) = PlaneFrame::of_plane(planar[first].1.origin, planar[first].1.normal)
-        else {
+        let Some(frame) = PlaneFrame::of_plane(first_plane.origin, first_plane.normal) else {
             return CapReading::Disputed("an inserted planar face has no unit normal");
         };
         let mut cap_faces = Vec::new();
@@ -599,7 +600,10 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                 continue;
             }
             if !could_be_profile(&pool) {
-                passed.skipped += 1;
+                let Some(skipped) = passed.skipped.checked_add(1_usize) else {
+                    return CapReading::Capped;
+                };
+                passed.skipped = skipped;
                 continue;
             }
             if pool.len() > limits.pool_faces
@@ -669,7 +673,10 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                 continue;
             }
             if !could_be_profile(&selected) {
-                passed.skipped += 1;
+                let Some(skipped) = passed.skipped.checked_add(1_usize) else {
+                    return CapReading::Capped;
+                };
+                passed.skipped = skipped;
                 continue;
             }
             if unread_oversized {
@@ -844,15 +851,19 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
         });
     let mean = Point2::new(u / count, v / count);
     let inside_the_face = |point: Point2| {
-        let parity = rings
+        let parity = (rings
             .iter()
             .filter(|ring| encloses(ring.iter().copied(), point))
             .count()
-            % 2
-            == 1;
+            & 1_usize)
+            == 1_usize;
         let clearance = rings
             .iter()
-            .flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])))
+            .flat_map(|ring| {
+                ring.iter()
+                    .copied()
+                    .zip(ring.iter().copied().cycle().skip(1))
+            })
             .map(|segment| point_chord_distance(point, segment))
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance

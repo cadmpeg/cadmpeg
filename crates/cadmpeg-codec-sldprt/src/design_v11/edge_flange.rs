@@ -404,7 +404,7 @@ fn picked_edge(
         }
         let mut unclassed = Vec::new();
         for feature in features {
-            if !source_of(feature).is_some_and(|at| wall_source < at && at < source) {
+            if source_of(feature).is_none_or(|at| at <= wall_source || at >= source) {
                 continue;
             }
             match between(feature, inputs.histories) {

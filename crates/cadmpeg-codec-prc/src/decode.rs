@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded L0 decoding for ISO 14739-1 PRC streams and 3D PDF containers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -8,7 +9,9 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::ids::SavedViewId;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::views::SavedView;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
@@ -68,6 +71,48 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 ));
             }
         }
+        if !opened.unsupported_streams.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("prc.pdf_unsupported_stream_count"),
+                opened.unsupported_streams.len().to_string(),
+            );
+        }
+        if opened.failed_stream_count > 0 {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("prc.pdf_failed_stream_count"),
+                opened.failed_stream_count.to_string(),
+            );
+        }
+        if !opened.annotations.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("prc.pdf_annotation_count"),
+                opened.annotations.len().to_string(),
+            );
+        }
+        if !opened.views.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("prc.pdf_view_count"),
+                opened.views.len().to_string(),
+            );
+        }
+        if !opened.callouts.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("prc.pdf_callout_count"),
+                opened.callouts.len().to_string(),
+            );
+        }
+        if opened.unresolved_link_count > 0 {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("prc.pdf_unresolved_link_count"),
+                opened.unresolved_link_count.to_string(),
+            );
+        }
     }
 
     let mut has_geometry_sections = false;
@@ -76,7 +121,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut total_uncompressed_files = 0_usize;
 
     for (stream_idx, stream) in opened.streams.iter().enumerate() {
-        total_uncompressed_files += stream.header.uncompressed_files.len();
+        total_uncompressed_files = total_uncompressed_files
+            .checked_add(stream.header.uncompressed_files.len())
+            .ok_or_else(|| CodecError::malformed("PRC uncompressed file count overflow"))?;
         if stream_idx == 0 {
             record_primary_stream_header(stream, &mut attributes, &mut declared);
         }
@@ -87,7 +134,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     SectionKind::Header => {
                         match prc::parse_structure_header(stream.view, span.start, span.end) {
                             Ok(fs_header) => {
-                                total_uncompressed_files += fs_header.uncompressed_files.len();
+                                total_uncompressed_files = total_uncompressed_files
+                                    .checked_add(fs_header.uncompressed_files.len())
+                                    .ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "PRC uncompressed file count overflow",
+                                        )
+                                    })?;
                             }
                             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                             Err(error) => {
@@ -161,6 +214,38 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut ir = CadIr::empty();
+    if holds_model {
+        for view in &opened.views {
+            let camera = view.to_view_camera();
+            let section = view.to_view_section();
+            if camera.is_none() && section.is_none() {
+                losses.push(PrcLossCode::PdfViewIncomplete.note(format!(
+                    "PDF /Type /3DView obj {} {} lacks complete camera or cross-section data for neutral SavedView",
+                    view.object_id.0, view.object_id.1
+                )));
+                continue;
+            }
+            let view_id = SavedViewId::mint(format!(
+                "prc:model:saved-view#pdf-obj-{}-{}",
+                view.object_id.0, view.object_id.1
+            ))
+            .map_err(|error| CodecError::malformed(format_args!("prc saved view id: {error}")))?;
+            ctx.charge_entities(1, "PRC PDF saved view")?;
+            let mut saved = SavedView::new(view_id, view.is_default);
+            saved.name = view.display_name().map(str::to_owned);
+            saved.camera = camera;
+            saved.section = section;
+            ir.model.saved_views.push(saved);
+        }
+        if !opened.callouts.is_empty() {
+            losses.push(PrcLossCode::PmiSemanticsUnavailable.note(format!(
+                "3D PDF carries {} graphic-only callout annotation(s); no semantic PMI requirement is inferred",
+                opened.callouts.len()
+            )));
+        }
+    } else if !opened.views.is_empty() {
+        body.source_holds(ArenaClass::Model);
+    }
     ir.source = Some(SourceMeta::classified(
         dialect::layers(opened.dialect, declared),
         attributes,

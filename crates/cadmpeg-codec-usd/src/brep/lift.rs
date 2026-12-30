@@ -12,6 +12,8 @@
 //! pieces join at knots of full multiplicity, which are then removed as far
 //! as the curve allows.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
@@ -63,12 +65,19 @@ fn sign_changes(coefficients: &[[f64; 1]], low: f64, high: f64, depth: usize, ou
         return;
     }
     let [left, right] = split(coefficients, 0.5);
-    sign_changes(&left, low, middle, depth - 1, out);
-    sign_changes(&right, middle, high, depth - 1, out);
+    let Some(next_depth) = depth.checked_sub(1) else {
+        out.push(middle);
+        return;
+    };
+    sign_changes(&left, low, middle, next_depth, out);
+    sign_changes(&right, middle, high, next_depth, out);
 }
 
 fn interior_knots(knots: &[f64], order: usize, count: usize) -> Vec<f64> {
-    let (Some(low), Some(high)) = (knots.get(order - 1), knots.get(count)) else {
+    let (Some(low), Some(high)) = (
+        order.checked_sub(1).and_then(|at| knots.get(at)),
+        knots.get(count),
+    ) else {
         return Vec::new();
     };
     let mut values: Vec<f64> = knots
@@ -126,22 +135,22 @@ fn breaks(
 }
 
 /// The Bernstein basis of degree `degree` at `s`.
-fn bernstein(degree: usize, s: f64) -> Vec<f64> {
+fn bernstein(degree: usize, s: f64) -> Option<Vec<f64>> {
     let mut values = vec![1.0];
     for _ in 0..degree {
-        let mut next = Vec::with_capacity(values.len() + 1);
-        next.push((1.0 - s) * values[0]);
+        let mut next = Vec::with_capacity(values.len().checked_add(1)?);
+        next.push((1.0 - s) * *values.first()?);
         for pair in values.windows(2) {
             next.push(s * pair[0] + (1.0 - s) * pair[1]);
         }
-        next.push(s * values[values.len() - 1]);
+        next.push(s * *values.last()?);
         values = next;
     }
-    values
+    Some(values)
 }
 
 fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
-    let basis = bernstein(coefficients.len() - 1, s);
+    let basis = bernstein(coefficients.len().checked_sub(1)?, s)?;
     let mut sum = [0.0; 4];
     for (coefficient, value) in coefficients.iter().zip(basis) {
         for axis in 0..4 {
@@ -186,8 +195,9 @@ impl Composition<'_> {
         agreement: f64,
     ) -> Option<Vec<[f64; 4]>> {
         let degree_value = f64_from_index(degree)?;
-        let mut matrix = Vec::with_capacity(degree + 1);
-        let mut rhs = Vec::with_capacity(degree + 1);
+        let cap = degree.checked_add(1)?;
+        let mut matrix = Vec::with_capacity(cap);
+        let mut rhs = Vec::with_capacity(cap);
         for node in 0..=degree {
             let s = if degree == 0 {
                 0.5
@@ -195,7 +205,7 @@ impl Composition<'_> {
                 0.5 * (1.0
                     - (std::f64::consts::PI * f64_from_index(node)? / degree_value).portable_cos())
             };
-            matrix.push(bernstein(degree, s));
+            matrix.push(bernstein(degree, s)?);
             rhs.push(self.homogeneous(low + s * (high - low), power)?);
         }
         solve_dense(&mut matrix, &mut rhs, 0.0)?;
@@ -239,8 +249,11 @@ pub(crate) fn lifted(
     curve: &Nurbs<2>,
 ) -> Option<NurbsCurveRecord<3>> {
     let domain = curve.domain()?;
-    let power = surface.u_order + surface.v_order - 2;
-    let bound = (curve.degree * power).max(1);
+    let power = surface
+        .u_order
+        .checked_add(surface.v_order)?
+        .checked_sub(2)?;
+    let bound = curve.degree.checked_mul(power)?.max(1);
     if bound > MAX_DEGREE {
         return None;
     }
@@ -262,7 +275,9 @@ pub(crate) fn lifted(
     } else {
         (0..=most).collect()
     };
-    let fits = (breaks.len() - 1)
+    let fits = breaks
+        .len()
+        .checked_sub(1)?
         .checked_mul(bound)?
         .checked_mul(powers.len())?;
     if fits > MAX_FITS {
@@ -277,14 +292,16 @@ pub(crate) fn lifted(
             Some((degree, pieces))
         })
     })?;
-    let mut knots: Vec<f64> = std::iter::repeat_n(breaks[0], degree + 1).collect();
+    let order = degree.checked_add(1)?;
+    let mut knots: Vec<f64> = std::iter::repeat_n(breaks[0], order).collect();
     let mut rows: Vec<[f64; 4]> = Vec::new();
     for (position, piece) in pieces.iter().enumerate() {
         let skip = usize::from(position > 0);
         rows.extend(piece.iter().skip(skip));
-        let end = breaks[position + 1];
-        let multiplicity = if position + 1 == pieces.len() {
-            degree + 1
+        let next_pos = position.checked_add(1)?;
+        let end = *breaks.get(next_pos)?;
+        let multiplicity = if next_pos == pieces.len() {
+            order
         } else {
             degree
         };
@@ -308,7 +325,7 @@ pub(crate) fn lifted(
     }
     .without_knots(agreement);
     Some(NurbsCurveRecord {
-        order: degree + 1,
+        order,
         points: reduced.points,
         weights: reduced.weights,
         knots: reduced.knots,

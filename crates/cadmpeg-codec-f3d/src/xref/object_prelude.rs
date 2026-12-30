@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The object prelude of a compact legacy external placement.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 

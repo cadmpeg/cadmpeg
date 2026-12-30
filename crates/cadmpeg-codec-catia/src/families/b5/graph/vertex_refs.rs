@@ -1,5 +1,7 @@
 //! Vertex tables and admitted edge bindings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::vecmath::coordinates;
 use super::B5LogicalVertex;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -13,10 +15,10 @@ pub(in crate::families) enum B5VertexRef {
 }
 
 impl B5VertexRef {
-    pub(in crate::families::b5) const fn combined_index(self, raw_count: usize) -> usize {
+    pub(in crate::families::b5) const fn combined_index(self, raw_count: usize) -> Option<usize> {
         match self {
-            Self::Raw(index) => index,
-            Self::Logical(index) => raw_count + index,
+            Self::Raw(index) => Some(index),
+            Self::Logical(index) => raw_count.checked_add(index),
         }
     }
 

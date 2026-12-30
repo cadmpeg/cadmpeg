@@ -73,11 +73,11 @@ fn make_streams(spec: TestStreamsSpec<'_>) -> RecordStreams<'_> {
     };
     let strings = version
         .is_at_least_r2007()
-        .then(|| BitReader::new(str_buf, version, codepage));
+        .then(|| BitReader::new(str_buf, version, codepage).expect("string reader"));
     RecordStreams {
-        data: BitReader::new(data_buf, version, codepage),
+        data: BitReader::new(data_buf, version, codepage).expect("data reader"),
         strings,
-        handles: BitReader::new(hdl_buf, version, codepage),
+        handles: BitReader::new(hdl_buf, version, codepage).expect("handle reader"),
         raw_bytes: data_buf,
         version,
         codepage,
@@ -120,6 +120,17 @@ fn cleans_control_codes_unicode_and_cjk_escapes() {
     assert!(!cleaned.plain.contains("%%"));
     assert!(!cleaned.plain.contains("\\H"));
     assert!(!cleaned.plain.contains("\\L"));
+}
+
+#[test]
+fn clean_text_handles_invalid_and_truncated_utf16_surrogates() {
+    assert_eq!(clean_text(r"\U+D83D", 30).plain, r"\U+D83D");
+    assert_eq!(clean_text(r"\U+D83D\U+DE0", 30).plain, r"\U+D83D\U+DE0");
+    assert_eq!(clean_text(r"\U+D83D\U+0041", 30).plain, r"\U+D83DA");
+    assert_eq!(clean_text(r"\U+DE00\U+D83D", 30).plain, r"\U+DE00\U+D83D");
+    assert_eq!(clean_text(r"\U+D83D\U+DE00", 30).plain, "😀");
+    assert_eq!(clean_text("%%999", 30).plain, "%%999");
+    assert_eq!(clean_text("%%065", 30).plain, "A");
 }
 
 #[test]

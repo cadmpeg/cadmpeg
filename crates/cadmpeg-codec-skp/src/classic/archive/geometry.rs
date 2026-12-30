@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draw-base, mesh, curve, definition, instance, guide, and section readers for classic `CArchive`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le};
 
 use crate::classic::objects::{RawBehaviour, RawDrawBase, RawInstanceKind, RawObject, RawSlot};
@@ -52,9 +54,9 @@ impl Archive<'_, '_> {
             let unread = self.view.unread();
             if unread.len() >= 6 {
                 let nlen = usize::from(assemble_u16_le([unread[4], unread[5]]));
-                if unread.len() >= 6 + nlen && &unread[6..6 + nlen] == b"CLayer" {
-                    return true;
-                }
+                return 6_usize
+                    .checked_add(nlen)
+                    .is_some_and(|end| unread.get(6..end) == Some(b"CLayer"));
             }
             return false;
         }
@@ -192,10 +194,12 @@ impl Archive<'_, '_> {
             }
             ObjFrame::FaceLoops { slot, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::FaceLoops {
-                        slot,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::FaceLoops {
+                            slot,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 self.push_frame(ObjFrame::WaitObject {
                     expect: Some("CLoop"),
@@ -220,10 +224,12 @@ impl Archive<'_, '_> {
             }
             ObjFrame::DefLayers { slot, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::DefLayers {
-                        slot,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::DefLayers {
+                            slot,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 self.push_frame(ObjFrame::WaitObject {
                     expect: Some("CLayer"),
@@ -250,10 +256,12 @@ impl Archive<'_, '_> {
             ObjFrame::DefAfterRootLayerGroup { slot } => self.push_def_entities(slot),
             ObjFrame::DefEntities { slot, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::DefEntities {
-                        slot,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::DefEntities {
+                            slot,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 self.push_frame(ObjFrame::WaitObject {
                     expect: None,
@@ -275,10 +283,12 @@ impl Archive<'_, '_> {
             }
             ObjFrame::DefRels { slot, remaining } => {
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::DefRels {
-                        slot,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::DefRels {
+                            slot,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 self.push_frame(ObjFrame::WaitObject {
                     expect: Some("CRelationship"),
@@ -305,7 +315,7 @@ impl Archive<'_, '_> {
                 let beh_bytes = self.take(beh_len)?;
                 let (behaviour, unverified_behaviour) = decode_behaviour(beh_bytes, self.major);
                 if unverified_behaviour {
-                    self.skipped.unverified_behaviour += 1;
+                    self.add_skipped(|s| &mut s.unverified_behaviour, 1)?;
                 }
                 let kind = self.u32()?;
                 if let Some(RawObject::ComponentDefinition {
@@ -692,11 +702,12 @@ pub(super) fn decode_behaviour(bytes: &[u8], major: u32) -> (RawBehaviour, bool)
             beh.set_shadows_face_sun(shadows_face_sun);
         }
     }
-    if major >= 7 && bytes.len() >= 4 {
-        let len = bytes.len();
-        if let Some(tail) = bytes.get(len - 4..len) {
-            if let Ok(raw) = <[u8; 4]>::try_from(tail) {
-                beh.no_scale_mask = assemble_u32_le(raw);
+    if major >= 7 {
+        if let Some(start) = bytes.len().checked_sub(4) {
+            if let Some(tail) = bytes.get(start..) {
+                if let Ok(raw) = <[u8; 4]>::try_from(tail) {
+                    beh.no_scale_mask = assemble_u32_le(raw);
+                }
             }
         }
     }

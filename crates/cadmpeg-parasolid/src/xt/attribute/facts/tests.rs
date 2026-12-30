@@ -735,3 +735,46 @@ fn a_scanned_declaration_with_a_damaged_next_pointer_is_refused() {
         [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
     );
 }
+
+#[test]
+fn non_utf8_char_values_resolve_with_replacement_and_record_offset() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[3]));
+    let raw_offset = bytes.len();
+    bytes.extend_from_slice(&[0x00, 0x54]);
+    bytes.extend_from_slice(&3u32.to_be_bytes());
+    bytes.extend_from_slice(&70u16.to_be_bytes());
+    bytes.extend_from_slice(b"A\xf6B\0");
+    bytes.extend(instance(80, 1, 50, 7, &[70]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert!(facts.unresolved.is_empty());
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Text("A\u{fffd}B".to_owned())]
+    );
+    assert_eq!(facts.non_utf8_string_offsets(), [raw_offset]);
+}
+
+#[test]
+fn valid_utf8_non_ascii_char_values_resolve_without_replacement_offset() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[3]));
+    let value = "L\u{00f6}t".as_bytes();
+    bytes.extend_from_slice(&[0x00, 0x54]);
+    bytes.extend_from_slice(&(u32::try_from(value.len()).unwrap()).to_be_bytes());
+    bytes.extend_from_slice(&70u16.to_be_bytes());
+    bytes.extend_from_slice(value);
+    bytes.push(0);
+    bytes.extend(instance(80, 1, 50, 7, &[70]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert!(facts.unresolved.is_empty());
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Text("L\u{00f6}t".to_owned())]
+    );
+    assert!(facts.non_utf8_string_offsets().is_empty());
+}

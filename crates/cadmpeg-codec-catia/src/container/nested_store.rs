@@ -4,6 +4,7 @@
 //! The store is the content of one stream of the outer directory. Its catalog
 //! offset and its extent offsets count bytes of that logical stream. The file
 //! can hold the stream in several extents.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ use crate::wire::records::{image_ranges, stream_bytes, LogicalExtents};
 
 const EMBEDDED_ENTRY0: u32 = 94;
 const HEADER_FILL: [u8; 8] = [0xff; 8];
+const STORE_HEAD_LEN: usize = header::LEN + HEADER_FILL.len();
 
 pub(crate) fn select(data: &[u8], outer: Option<&InnerDir>) -> Option<InnerDir> {
     select_status(data, outer).0
@@ -84,15 +86,16 @@ fn store_in_stream(
     bounded: Option<&Cell<bool>>,
 ) -> Option<InnerDir> {
     let ranges = || extents.ranges.iter().cloned();
-    let head = stream_bytes(data, ranges(), 0..header::LEN + HEADER_FILL.len())?;
+    let head = stream_bytes(data, ranges(), 0..STORE_HEAD_LEN)?;
     let (words, fill) = head.split_at(header::LEN);
     if !words.starts_with(OUTER_MAGIC) || fill != HEADER_FILL {
         return None;
     }
     let word = |at| View::u32_be_at(words, at).map(index_from_u32);
     let start = word(header::DIRECTORY_OFFSET_DELTA)?;
-    let end = start.checked_add(word(header::DIRECTORY_LENGTH)?)?;
-    if !budget.charge_by(head.len()) || !budget.charge_by(end - start) {
+    let length = word(header::DIRECTORY_LENGTH)?;
+    let end = start.checked_add(length)?;
+    if !budget.charge_by(head.len()) || !budget.charge_by(length) {
         if let Some(bounded) = bounded {
             bounded.set(true);
         }
@@ -102,7 +105,7 @@ fn store_in_stream(
     if extents.contiguous_range().is_some() {
         let catalog = header_offset.checked_add(start)?;
         return (entry0(data.get(catalog..)?) != Some(EMBEDDED_ENTRY0))
-            .then(|| parse_directory_region(data, header_offset, catalog, end - start))
+            .then(|| parse_directory_region(data, header_offset, catalog, length))
             .flatten();
     }
     let catalog = stream_bytes(data, ranges(), start..end)?;
@@ -139,8 +142,8 @@ fn entry0(catalog: &[u8]) -> Option<u32> {
     if !catalog.starts_with(DIR_MAGIC) || catalog.get(at) != Some(&0x01) {
         return None;
     }
-    (View::u32_be_at(catalog, at + 5)? == 0)
-        .then(|| View::u32_be_at(catalog, at + 1))
+    (View::u32_be_at(catalog, at.checked_add(5)?)? == 0)
+        .then(|| View::u32_be_at(catalog, at.checked_add(1)?))
         .flatten()
 }
 

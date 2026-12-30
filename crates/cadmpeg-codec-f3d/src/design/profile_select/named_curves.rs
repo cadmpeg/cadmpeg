@@ -16,7 +16,7 @@ pub(crate) fn named_curves(
     resolution: &SketchProfileResolution<'_>,
 ) -> Option<(SketchId, Vec<SketchEntityId>)> {
     let stream = native_stream(&group.id)?;
-    let index = SketchCurveIndex::with_owners(resolution.paths.curve_identities);
+    let index = SketchCurveIndex::with_owners_for_slice(resolution.paths.curve_identities);
     let listed =
         profile_curve_selection_names_indexed(group, stream, &resolution.paths, &index, true, true);
     if let Some((sketch, entries)) = listed {

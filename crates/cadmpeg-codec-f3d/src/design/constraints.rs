@@ -2,6 +2,8 @@
 #![cfg_attr(test, allow(clippy::needless_range_loop))]
 //! Project sketch constraint relations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{
     CircularStep, NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance,
     SketchConstraint, SketchGeometry, SketchNativeOperand,
@@ -448,8 +450,8 @@ fn rectangular_pattern_directions(
         let spacing = match distance_form {
             RectangularPatternDistanceForm::AdjacentSpacing => source.distance.get(),
             RectangularPatternDistanceForm::SeedToFinalSpan => {
-                if source.count > 1 {
-                    source.distance.get() / f64::from(source.count - 1)
+                if let Some(gaps) = source.count.checked_sub(1_u32).filter(|gaps| *gaps > 0_u32) {
+                    source.distance.get() / f64::from(gaps)
                 } else {
                     0.0
                 }
@@ -507,7 +509,7 @@ fn pattern_instances<'a, T>(
             return None;
         }
     }
-    let active = count - ordinals.len();
+    let active = count.checked_sub(ordinals.len())?;
     if entities.is_empty()
         || active == 0
         || active == 1 && !ordinals.is_empty()
@@ -515,7 +517,8 @@ fn pattern_instances<'a, T>(
     {
         return None;
     }
-    let mut groups = entities.chunks_exact(entities.len() / active);
+    let group_len = entities.len().checked_div(active)?;
+    let mut groups = entities.chunks_exact(group_len);
     (0..count)
         .map(|ordinal| {
             if ordinals.contains(&ordinal) {
@@ -551,14 +554,8 @@ fn exact_rectangular_pattern_instances(
             continue;
         };
         let expected = [
-            match u32::try_from(position % first_count) {
-                Ok(value) => value,
-                Err(_) => return None,
-            },
-            match u32::try_from(position / first_count) {
-                Ok(value) => value,
-                Err(_) => return None,
-            },
+            u32::try_from(position.checked_rem(first_count)?).ok()?,
+            u32::try_from(position.checked_div(first_count)?).ok()?,
         ];
         let mut matched = false;
         for first in 0..counts[0] {
@@ -940,7 +937,7 @@ fn mapped_sketch_geometry_matches(
     linear_tolerance: f64,
 ) -> bool {
     let angle_matches = |first: f64, second: f64, tolerance: f64| {
-        let delta = (first + turn - second).rem_euclid(std::f64::consts::TAU);
+        let delta = f64::rem_euclid(first + turn - second, std::f64::consts::TAU);
         scalar_within(delta, 0.0, tolerance)
             || scalar_within(delta, std::f64::consts::TAU, tolerance)
     };

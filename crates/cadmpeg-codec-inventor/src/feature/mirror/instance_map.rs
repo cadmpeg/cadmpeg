@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Single-entry Mirror instance maps.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -81,7 +82,12 @@ pub(crate) fn parse(
 
 /// Whether the references are qualified, nonzero, and distinct.
 pub(super) fn reference_form(references: &[PmDcReference]) -> bool {
-    references.iter().enumerate().all(|(at, reference)| {
-        reference.qualified() && reference.index() != 0 && !references[at + 1..].contains(reference)
-    })
+    let mut remaining = references;
+    while let Some((reference, rest)) = remaining.split_first() {
+        if !reference.qualified() || reference.index() == 0 || rest.contains(reference) {
+            return false;
+        }
+        remaining = rest;
+    }
+    true
 }

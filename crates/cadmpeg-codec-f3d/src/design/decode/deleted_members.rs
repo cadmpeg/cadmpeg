@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope references that name deleted members.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;

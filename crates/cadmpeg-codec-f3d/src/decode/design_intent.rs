@@ -4,6 +4,8 @@
 //! Phase 2 reads the product prerequisites and the decoded geometry. It does
 //! not write the session; the caller merges [`DesignOutputs`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
@@ -538,7 +540,10 @@ fn open_heavy_concurrency_cap(workers: usize) -> usize {
     if workers <= 1 {
         return 1;
     }
-    (workers / 2).clamp(2, 4).min(workers)
+    let Some(half) = workers.checked_div(2) else {
+        return 1;
+    };
+    half.clamp(2, 4).min(workers)
 }
 
 fn decode_histories(
@@ -564,16 +569,21 @@ fn decode_histories(
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
-    let end = breps
+    let end = match breps
         .iter()
         .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
-        .map_or(0, |last| last + 1);
+    {
+        Some(last) => last
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("F3D history wave end overflow"))?,
+        None => 0,
+    };
     let heavy_concurrent = open_heavy_concurrency_cap(workers);
     let mut held = std::collections::BTreeMap::<
         usize,
         cadmpeg_core::decode::Forked<(Histories, usize, u64)>,
     >::new();
-    let mut committed = 0;
+    let mut committed = 0_usize;
     'waves: while committed < end {
         if let Some(fork) = held.remove(&committed) {
             let (_, work, retained) = &fork.value;
@@ -581,17 +591,30 @@ fn decode_histories(
                 held.clear();
                 break;
             }
-            budget.work -= work;
-            budget.retained -= retained;
+            budget.work = budget
+                .work
+                .checked_sub(*work)
+                .ok_or_else(|| CodecError::malformed("F3D history work budget underflow"))?;
+            budget.retained = budget
+                .retained
+                .checked_sub(*retained)
+                .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
             let (run, _, _) = fork.value;
             histories.decoded.extend(run.decoded);
             histories.given_up.extend(run.given_up);
             histories.archive_keys.extend(run.archive_keys);
-            committed += 1;
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
             continue;
         }
-        let max_end = (committed + WAVE_LIMIT).min(end);
-        let mut batch = Vec::with_capacity(WAVE_LIMIT.min(max_end - committed));
+        let max_end = committed
+            .checked_add(WAVE_LIMIT)
+            .map_or(end, |next| next.min(end));
+        let wave_span = max_end
+            .checked_sub(committed)
+            .ok_or_else(|| CodecError::malformed("F3D history wave span underflow"))?;
+        let mut batch = Vec::with_capacity(WAVE_LIMIT.min(wave_span));
         let mut heavy_in_wave = held
             .keys()
             .filter(|&&idx| breps[idx].uncompressed_len >= HEAVY_HISTORY_BYTES)
@@ -608,7 +631,11 @@ fn decode_histories(
         }
         let mut wave_heavy_count = 0_usize;
         for (idx, brep) in breps.iter().enumerate().take(max_end).skip(committed) {
-            if batch.len() + held.len() >= WAVE_LIMIT {
+            if batch
+                .len()
+                .checked_add(held.len())
+                .is_none_or(|len| len >= WAVE_LIMIT)
+            {
                 break;
             }
             if held.contains_key(&idx) {
@@ -625,8 +652,12 @@ fn decode_histories(
                     continue;
                 }
                 heavy_raw_bytes = next_raw;
-                heavy_in_wave += 1;
-                wave_heavy_count += 1;
+                heavy_in_wave = heavy_in_wave
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D heavy history count overflow"))?;
+                wave_heavy_count = wave_heavy_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D heavy history count overflow"))?;
             } else {
                 let next_normal = held_normal_bytes.and_then(|sum| sum.checked_add(len));
                 if !batch.is_empty() && next_normal.is_none_or(|bytes| bytes > NORMAL_INFLIGHT) {
@@ -645,12 +676,13 @@ fn decode_histories(
                 &snapshots,
                 workers,
             )?;
-            committed += 1;
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
             continue;
         }
         let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
         let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
-        let heavy_inner_workers = (workers / active_heavy).clamp(1, 8);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -666,17 +698,24 @@ fn decode_histories(
             &wave,
             |brep| brep.uncompressed_len,
             |local, brep| {
-                let started = started_outer.fetch_add(1, Relaxed) + 1;
-                let active = active_outer.fetch_add(1, Relaxed) + 1;
+                let prev_started = started_outer.fetch_add(1, Relaxed);
+                let prev_active = active_outer.fetch_add(1, Relaxed);
                 let _guard = OuterGuard(&active_outer);
-                let remaining = wave.len() - started.min(wave.len());
+                let started = prev_started.checked_add(1)?;
+                let active = prev_active.checked_add(1)?;
+                let remaining = wave.len().checked_sub(started.min(wave.len()))?;
                 let work = WorkBudget::drawing_from(&work_pool, budget.work);
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
-                    heavy_inner_workers
+                    let effective_active = if remaining == 0 {
+                        active
+                    } else {
+                        active.max(active_heavy)
+                    };
+                    workers.checked_div(effective_active)?.clamp(1, workers)
                 } else if active < workers && remaining < workers {
-                    (workers / active).clamp(1, 4)
+                    workers.checked_div(active)?.clamp(1, 4)
                 } else {
                     1
                 };
@@ -701,7 +740,7 @@ fn decode_histories(
                 {
                     return None;
                 }
-                Some((run, work.consumed(), budget.retained - retained))
+                Some((run, work.consumed(), budget.retained.checked_sub(retained)?))
             },
         );
         let batch_complete = runs.len() == batch.len();
@@ -714,15 +753,24 @@ fn decode_histories(
                 held.clear();
                 break 'waves;
             }
-            budget.work -= work;
-            budget.retained -= retained;
+            budget.work = budget
+                .work
+                .checked_sub(*work)
+                .ok_or_else(|| CodecError::malformed("F3D history work budget underflow"))?;
+            budget.retained = budget
+                .retained
+                .checked_sub(*retained)
+                .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
             let (run, _, _) = fork.value;
             histories.decoded.extend(run.decoded);
             histories.given_up.extend(run.given_up);
             histories.archive_keys.extend(run.archive_keys);
-            committed += 1;
+            committed = committed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
         }
         if !batch_complete {
+            held.clear();
             break;
         }
     }
@@ -957,6 +1005,15 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     };
     let mut assets = Vec::new();
     let mut losses = Vec::new();
+    let workers = cadmpeg_core::parallelism();
+    let spawn_pre = workers > 1;
+    let history_workers = if spawn_pre {
+        workers
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("F3D history worker count underflow"))?
+    } else {
+        workers
+    };
     let (history_res, pre_sketch_res) = cadmpeg_f3d_native::scoped::scope(|scope| {
         let pre = move || -> Result<_, CodecError> {
             let persistent_references =
@@ -1026,8 +1083,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 given_up_frames,
             ))
         };
-        let workers = cadmpeg_core::parallelism();
-        let h_pre = (workers > 1).then(|| scope.spawn(pre));
+        let h_pre = spawn_pre.then(|| scope.spawn(pre));
         let history_res = decode_histories(
             ctx,
             scan,
@@ -1035,7 +1091,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 work: MAX_HISTORY_BINDING_WORK,
                 retained: prereqs.history_retained_allowance,
             },
-            workers - usize::from(h_pre.is_some()),
+            history_workers,
             &prereqs.design_body_bindings,
         );
         let pre_sketch_res = h_pre.map_or_else(pre, |handle| {
@@ -2115,9 +2171,19 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &other_components,
         &mut losses,
     )?;
+    let limit_places = crate::history::extrude_target::other_component::confirm(
+        &extrusions,
+        &mut design.design_face_operands,
+        &other_components,
+        &mut losses,
+    )?;
+    let other_components = crate::history::extrude_target::other_component::Inputs {
+        places: &limit_places,
+        ..other_components
+    };
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
-        places: &group_places.limits,
+        places: &limit_places,
         operands: &mut design.design_face_operands,
         own_names: &mut own_names,
         histories: &design.asm_histories,
@@ -2170,7 +2236,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &sketches.planar,
         &mut crate::history::former_start::Inputs {
             groups: &design.design_construction_operand_groups,
-            places: &group_places.limits,
+            places: &limit_places,
             operands: &mut design.design_face_operands,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
@@ -2224,7 +2290,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         },
     );
     selected.drop_faces(|group| {
-        crate::history::extrude_target::other_component::is_elsewhere(group, &group_places.limits)
+        crate::history::extrude_target::other_component::is_elsewhere(group, &limit_places)
     });
     losses.extend(
         crate::design::decode::operands::sketch_profiles::sketchless_profile_selection_losses(

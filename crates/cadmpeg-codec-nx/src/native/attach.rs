@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IR-writing attachment of the native object model.
 //! IR-writing attachment of the native object model.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
@@ -179,7 +180,11 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("record"), record_index);
-                    let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
+                    let offset = entry_offset
+                        .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                        .ok_or_else(|| {
+                            CodecError::malformed("NX OM entity record offset overflow")
+                        })?;
                     annotations.note(&id, &annotation_stream, offset, Some("OM_ENTITY_RECORD"));
                     annotations.exactness(&id, Exactness::ByteExact);
                     let record = retained(id, offset, record.bytes, false)?;
@@ -196,7 +201,9 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("block"), record_index);
-                    let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
+                    let offset = entry_offset
+                        .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                        .ok_or_else(|| CodecError::malformed("NX OM data block offset overflow"))?;
                     annotations.note(&id, &annotation_stream, offset, Some("OM_DATA_BLOCK"));
                     annotations.exactness(&id, Exactness::ByteExact);
                     let record = retained(id, offset, record.bytes, record_index == 0)?;
@@ -750,7 +757,9 @@ pub(super) fn attach_rm_appearances(
     let mut missing_definitions = 0_usize;
     for binding in source_bindings {
         let Some(&definition) = definitions.get(binding.color_definition.as_str()) else {
-            missing_definitions += 1;
+            missing_definitions = missing_definitions.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("NX missing display-color definition count overflow")
+            })?;
             continue;
         };
         let appearance_id = ensure_rm_color_appearance(
@@ -956,7 +965,9 @@ fn resolve_rm_source_color_bindings_with_conflicts(
             source_offset,
         } = choice
         else {
-            conflicts += 1;
+            if let Some(next) = conflicts.checked_add(1_usize) {
+                conflicts = next;
+            }
             continue;
         };
         bindings.push(RmSourceColorBinding {
@@ -2338,11 +2349,18 @@ fn attach_feature_operations(
                         neutral: d.neutral.clone(),
                     })
                     .unwrap_or_default();
+                let pattern_record = pattern_records.remove(label.id.as_str());
+                let (pattern_record, mirror_repeats) = if label.value == "Mirror Feature" {
+                    (None, pattern_record)
+                } else {
+                    (pattern_record, None)
+                };
                 let resolved_mirror = MirrorFeatureRecord {
                     plane: model_projection
                         .mirrors
                         .get(&label.source_offset)
                         .map(|m| m.plane.clone()),
+                    repeats: mirror_repeats,
                 };
                 let resolved_cylinder = model_projection
                     .cylinders
@@ -2402,7 +2420,7 @@ fn attach_feature_operations(
                         mirror: resolved_mirror,
                         cylinder: resolved_cylinder,
                         pattern: model_projection.patterns.get(&label.source_offset).cloned(),
-                        pattern_record: pattern_records.remove(label.id.as_str()),
+                        pattern_record,
                         thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )
@@ -2799,7 +2817,7 @@ fn attach_sketch_graph(
     let mut contradictions = 0_usize;
     for &point_use in sources.point_uses {
         if point_use.operation_label != label.id {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         }
         cadmpeg_core::decode::insert_unique(
@@ -2808,10 +2826,11 @@ fn attach_sketch_graph(
             point_use,
         );
     }
-    contradictions += point_uses_by_group
+    let orphan_uses = point_uses_by_group
         .keys()
         .filter(|group| !groups_by_id.contains_key(*group))
         .count();
+    contradictions = contradictions.checked_add(orphan_uses)?;
     let mut points_by_id =
         BTreeMap::<&str, Option<&crate::native::features::FeatureSketchPoint>>::new();
     for point in sources.points {
@@ -2830,13 +2849,13 @@ fn attach_sketch_graph(
             .flatten()
             .is_none()
         {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         }
         let point_use = match point_uses_by_group.get(group.id.as_str()) {
             Some(Some(point_use)) => Some(*point_use),
             Some(None) => {
-                contradictions += 1;
+                contradictions = contradictions.checked_add(1_usize)?;
                 continue;
             }
             None => None,
@@ -2844,7 +2863,7 @@ fn attach_sketch_graph(
         let Some(source_offset) =
             sketch_group_source_offset(label, group, point_use, &points_by_id, &scalars_by_id)
         else {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         };
         let native_ref_source =
@@ -2859,7 +2878,7 @@ fn attach_sketch_graph(
             })
             .unwrap_or(group.id.as_str());
         let Some(entity_id) = sketch_entity_identity("point-", entity_key) else {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         };
         entities.push(SketchEntityRecord {
@@ -3074,31 +3093,61 @@ fn segment_binding_body_indexes<'a>(
 
 fn stream_prefix(ordinal: u32, body_marker: bool) -> Result<([u8; 20], usize), CodecError> {
     let mut decimal = [0u8; 10];
-    let mut digit_count = 0;
-    let mut ordinal = ordinal;
+    let mut digit_count: usize = 0;
+    let mut ordinal: u32 = ordinal;
     loop {
-        decimal[digit_count] = b'0'
-            + u8::try_from(ordinal % 10)
-                .map_err(|_| CodecError::malformed("NX stream ordinal decimal digit exceeds u8"))?;
-        digit_count += 1;
-        ordinal /= 10;
+        let rem = ordinal
+            .checked_rem(10_u32)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal decimal digit overflow"))?;
+        let digit =
+            b'0'.checked_add(u8::try_from(rem).map_err(|_| {
+                CodecError::malformed("NX stream ordinal decimal digit exceeds u8")
+            })?)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal decimal digit overflow"))?;
+        let slot = decimal
+            .get_mut(digit_count)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal exceeds 10 decimal digits"))?;
+        *slot = digit;
+        digit_count = digit_count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal digit count overflow"))?;
+        ordinal = ordinal
+            .checked_div(10_u32)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal division overflow"))?;
         if ordinal == 0 {
             break;
         }
     }
     let mut prefix = [0u8; 20];
-    prefix[..4].copy_from_slice(b"nx:s");
-    for (index, digit) in decimal[..digit_count].iter().rev().enumerate() {
-        prefix[4 + index] = *digit;
+    let header = prefix
+        .get_mut(..4)
+        .ok_or_else(|| CodecError::malformed("NX stream prefix buffer too short"))?;
+    header.copy_from_slice(b"nx:s");
+    let digits = decimal
+        .get(..digit_count)
+        .ok_or_else(|| CodecError::malformed("NX stream ordinal digit slice out of bounds"))?;
+    for (index, digit) in digits.iter().rev().enumerate() {
+        let target = 4_usize
+            .checked_add(index)
+            .and_then(|at| prefix.get_mut(at))
+            .ok_or_else(|| CodecError::malformed("NX stream prefix index out of bounds"))?;
+        *target = *digit;
     }
     let suffix = if body_marker {
         b":body#".as_slice()
     } else {
         b":".as_slice()
     };
-    let suffix_start = 4 + digit_count;
-    let prefix_len = suffix_start + suffix.len();
-    prefix[suffix_start..prefix_len].copy_from_slice(suffix);
+    let suffix_start = 4_usize
+        .checked_add(digit_count)
+        .ok_or_else(|| CodecError::malformed("NX stream prefix suffix start overflow"))?;
+    let prefix_len = suffix_start
+        .checked_add(suffix.len())
+        .ok_or_else(|| CodecError::malformed("NX stream prefix length overflow"))?;
+    let dst = prefix
+        .get_mut(suffix_start..prefix_len)
+        .ok_or_else(|| CodecError::malformed("NX stream prefix suffix out of bounds"))?;
+    dst.copy_from_slice(suffix);
     Ok((prefix, prefix_len))
 }
 

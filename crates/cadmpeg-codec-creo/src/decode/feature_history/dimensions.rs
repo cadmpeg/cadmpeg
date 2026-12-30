@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature dimension parameters, relation tables, and transfer.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -107,7 +108,7 @@ pub(in super::super) fn feature_dimension_parameter_row_id(
     occurrence: Option<usize>,
 ) -> Result<Option<ParameterId>, cadmpeg_core::CodecError> {
     let text = if let Some(occurrence) = occurrence {
-        let ordinal = occurrence.checked_add(1).ok_or_else(|| {
+        let ordinal = occurrence.checked_add(1_usize).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("Creo dimension parameter identity overflows")
         })?;
         format!(
@@ -199,7 +200,9 @@ pub(in super::super) fn feature_relation_table_expected_rows(
     match table.declared_count {
         0 => None,
         1 => Some(0),
-        count => usize::try_from(count - 2).ok(),
+        count => count
+            .checked_sub(2_u32)
+            .and_then(|n| usize::try_from(n).ok()),
     }
 }
 
@@ -225,7 +228,7 @@ pub(in super::super) fn feature_skamp_table_complete(
 
 pub(in super::super) fn feature_dimension_parameter_layout(
     keys: &[(SketchId, u32)],
-) -> Vec<(String, Option<usize>)> {
+) -> Result<Vec<(String, Option<usize>)>, cadmpeg_core::CodecError> {
     let unique_local_ids = cadmpeg_core::decode::unique_keys(keys);
     let mut local_occurrences = BTreeMap::<&(SketchId, u32), usize>::new();
     let mut layout = Vec::new();
@@ -234,13 +237,15 @@ pub(in super::super) fn feature_dimension_parameter_layout(
             layout.push((format!("d{external_id}"), None));
             continue;
         }
-        let next = local_occurrences.entry(key).or_insert(0);
+        let next = local_occurrences.entry(key).or_insert(0_usize);
         let occurrence = *next;
-        *next += 1;
+        *next = next.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo dimension parameter occurrence overflows")
+        })?;
         let name = format!("d{}_{external_id}_{next}", sketch_identity_scope(sketch));
         layout.push((name, Some(occurrence)));
     }
-    layout
+    Ok(layout)
 }
 
 pub(in super::super) fn transfer_feature_dimensions(
@@ -282,7 +287,7 @@ pub(in super::super) fn transfer_feature_dimensions(
     for (sketch, _, _, dimension) in &candidates {
         keys.push((sketch.clone(), dimension.external_id));
     }
-    let layout = feature_dimension_parameter_layout(&keys);
+    let layout = feature_dimension_parameter_layout(&keys)?;
     let unique_external_ids =
         cadmpeg_core::decode::unique_keys(keys.iter().map(|(_, external_id)| *external_id));
     let transferred = layout.len();
