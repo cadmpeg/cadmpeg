@@ -217,4 +217,18 @@ mod tests {
         let parsed_ov = parse_instance_properties(0, overflow).unwrap();
         assert_eq!(parsed_ov.color, MaterialColor::Unset);
     }
+
+    #[test]
+    fn a_base_colour_that_is_not_readable_counts_the_instance_as_unparsed() {
+        for text in [
+            r#"{"baseColor":"red"}"#,
+            r#"{"scale":1.0}"#,
+            r#"{"baseColor":-1}"#,
+        ] {
+            assert!(
+                parse_instance_properties(0, text.as_bytes()).is_none(),
+                "{text}"
+            );
+        }
+    }
 }
