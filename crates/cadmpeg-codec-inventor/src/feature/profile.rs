@@ -411,6 +411,7 @@ pub(super) struct ProfileIndex<'a> {
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
     split_limit_hits: std::cell::Cell<usize>,
+    split_refused_hits: std::cell::Cell<usize>,
 }
 
 impl<'a> ProfileIndex<'a> {
@@ -594,20 +595,33 @@ impl<'a> ProfileIndex<'a> {
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
             split_limit_hits: std::cell::Cell::new(0),
+            split_refused_hits: std::cell::Cell::new(0),
         }
     }
 
-    pub(in crate::feature) fn split_limit_loss(
-        &self,
-    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        crate::loss::InventorLossCode::FeatureProfileSplitLoopLimitReached.counted(
-            self.split_limit_hits.get(),
-            |count| {
-                format!(
-                    "{count} composite profile region(s) exceeded the split-loop cap and stayed unsplit."
-                )
-            },
-        )
+    pub(in crate::feature) fn split_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        let mut losses = Vec::new();
+        losses.extend(
+            crate::loss::InventorLossCode::FeatureProfileSplitLoopLimitReached.counted(
+                self.split_limit_hits.get(),
+                |count| {
+                    format!(
+                        "{count} composite profile region(s) exceeded the split-loop cap and stayed unsplit."
+                    )
+                },
+            ),
+        );
+        losses.extend(
+            crate::loss::InventorLossCode::FeatureProfileSplitRefused.counted(
+                self.split_refused_hits.get(),
+                |count| {
+                    format!(
+                        "{count} composite profile region(s) could not be split around covered unselected loops and stayed unsplit."
+                    )
+                },
+            ),
+        );
+        losses
     }
 
     fn remember_regions(
@@ -644,49 +658,24 @@ impl<'a> ProfileIndex<'a> {
         })
     }
 
-    pub(super) fn regions(
+    pub(super) fn select(
         &self,
         token: &str,
         sketch_ordinal: u32,
         sketch: &ReadSketch,
         links: &[u32],
+        mode: ProfileMode<'_>,
     ) -> Option<ProfileRead> {
-        self.select(token, sketch_ordinal, sketch, links, None, false)
-    }
-
-    pub(super) fn material(
-        &self,
-        token: &str,
-        sketch_ordinal: u32,
-        sketch: &ReadSketch,
-        links: &[u32],
-    ) -> Option<ProfileRead> {
-        self.select(token, sketch_ordinal, sketch, links, None, true)
-    }
-
-    pub(super) fn material_marked(
-        &self,
-        token: &str,
-        sketch_ordinal: u32,
-        sketch: &ReadSketch,
-        links: &[u32],
-        inner: &[bool],
-    ) -> Option<ProfileRead> {
-        if inner.len() != links.len() {
-            return None;
-        }
-        self.select(token, sketch_ordinal, sketch, links, Some(inner), true)
-    }
-
-    fn select(
-        &self,
-        token: &str,
-        sketch_ordinal: u32,
-        sketch: &ReadSketch,
-        links: &[u32],
-        inner: Option<&[bool]>,
-        material: bool,
-    ) -> Option<ProfileRead> {
+        let (inner, material) = match mode {
+            ProfileMode::Regions => (None, false),
+            ProfileMode::Material => (None, true),
+            ProfileMode::MaterialMarked(marks) => {
+                if marks.len() != links.len() {
+                    return None;
+                }
+                (Some(marks), true)
+            }
+        };
         if let [ordinal] = links {
             if let Some(Some((owner, id))) = self.selected_curves.get(&(token, *ordinal)) {
                 if *owner == sketch_ordinal
@@ -888,16 +877,15 @@ impl<'a> ProfileIndex<'a> {
         Self::remember_regions(&sketch.id, &regions, &table)
     }
 
-    fn ring(
+    fn named_wire_edges<'b>(
         &self,
         token: &str,
         sketch_ordinal: u32,
         sketch: &ReadSketch,
-        frame: &SketchFrame,
         link: &PmDcKernelEntityLink,
-        wire: &ProfileWire,
-    ) -> Option<Vec<Piece<'a>>> {
-        let mut named = Vec::new();
+        wire: &'b ProfileWire,
+    ) -> Option<Vec<(&'a ReadEntity, &'b ProfileEdge)>> {
+        let mut named = Vec::with_capacity(wire.edges.len());
         for edge in &wire.edges {
             let name = edge.name?;
             if name.naming_type != i64::from(link.entity_type) {
@@ -913,23 +901,47 @@ impl<'a> ProfileIndex<'a> {
             }
             named.push((entity, edge));
         }
+        Some(named)
+    }
+
+    fn whole_circle_wire(
+        frame: &SketchFrame,
+        named: &[(&'a ReadEntity, &ProfileEdge)],
+    ) -> Option<(&'a ReadEntity, LoopCurve)> {
         let &(first, _) = named.first()?;
-        if let Some(curve @ LoopCurve::Circle { center, radius }) = LoopCurve::new(first, false) {
-            if named.iter().all(|(entity, _)| entity.id == first.id) {
-                for (_, edge) in &named {
-                    on_circle(frame.uv(edge.start)?, center, radius)?;
-                    on_circle(frame.uv(edge.end)?, center, radius)?;
-                }
-                let start = polar_point(curve, 0.0);
-                return Some(vec![Piece {
-                    entity: first,
-                    curve,
-                    range: [0.0, TAU],
-                    whole: true,
-                    ends: [start; 2],
-                    reversed: false,
-                }]);
-            }
+        let curve @ LoopCurve::Circle { center, radius } = LoopCurve::new(first, false)? else {
+            return None;
+        };
+        if !named.iter().all(|(entity, _)| entity.id == first.id) {
+            return None;
+        }
+        for (_, edge) in named {
+            on_circle(frame.uv(edge.start)?, center, radius)?;
+            on_circle(frame.uv(edge.end)?, center, radius)?;
+        }
+        Some((first, curve))
+    }
+
+    fn ring(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        frame: &SketchFrame,
+        link: &PmDcKernelEntityLink,
+        wire: &ProfileWire,
+    ) -> Option<Vec<Piece<'a>>> {
+        let named = self.named_wire_edges(token, sketch_ordinal, sketch, link, wire)?;
+        if let Some((first, curve)) = Self::whole_circle_wire(frame, &named) {
+            let start = polar_point(curve, 0.0);
+            return Some(vec![Piece {
+                entity: first,
+                curve,
+                range: [0.0, TAU],
+                whole: true,
+                ends: [start; 2],
+                reversed: false,
+            }]);
         }
         let mut pieces = named
             .into_iter()
@@ -1093,25 +1105,15 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
         })
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ProfileMode<'a> {
+    Regions,
+    Material,
+    MaterialMarked(&'a [bool]),
+}
+
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
-    Nesting::try_new(rings.len(), |outer, inner| {
-        let mut contained = None;
-        for curve in &rings[inner] {
-            for t in [0.25, 0.5, 0.75] {
-                let point = curve.sample(t);
-                if rings[outer].iter().any(|other| other.touches(point)) {
-                    continue;
-                }
-                let inside = encloses(&rings[outer], point);
-                if contained.is_some_and(|prev| prev != inside) {
-                    return Err(());
-                }
-                contained = Some(inside);
-            }
-        }
-        contained.ok_or(())
-    })
-    .ok()
+    islands::simple_nesting(rings, encloses)
 }
 
 #[derive(Clone, Copy)]

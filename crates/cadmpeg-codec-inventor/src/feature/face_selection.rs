@@ -280,9 +280,7 @@ pub(super) fn selector_links(
 }
 
 fn is_surface(record: &Record, kind: &str) -> bool {
-    record.head() == kind
-        || (KernelFamily::of_history_section_end(&record.name).is_some()
-            && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
+    super::naming_attribute::record_head(record) == kind
 }
 
 fn surface_record<'a>(face: &Record, by_index: &HashMap<i64, &'a Record>) -> Option<&'a Record> {
@@ -330,9 +328,7 @@ fn sample(face: &Record, by_index: &HashMap<i64, &Record>) -> Option<InlineSurfa
     }
     let mut surface = surface_record(face, by_index)?.clone();
     if KernelFamily::of_history_section_end(&surface.name).is_some() {
-        if let Some(Token::Ident(kind)) = surface.tokens.first() {
-            surface.name = kind.to_string();
-        }
+        surface.name = super::naming_attribute::record_name(&surface).to_owned();
     }
     let reversed = match face.chunk(8)? {
         Token::True => true,
@@ -379,9 +375,7 @@ fn surface_signature<'a>(
 }
 
 fn is_face(record: &Record) -> bool {
-    record.head() == "face"
-        || (KernelFamily::of_history_section_end(&record.name).is_some()
-            && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "face"))
+    super::naming_attribute::record_head(record) == "face"
 }
 
 pub(super) fn selected(
@@ -829,7 +823,7 @@ fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     }
 }
 
-pub(super) fn has_native_face(faces: &FaceRead) -> bool {
+pub(crate) fn has_native_face(faces: &FaceRead) -> bool {
     match faces {
         FaceRead::Native(_) => true,
         FaceRead::Historical { unresolved, .. } => !unresolved.is_empty(),
@@ -857,10 +851,17 @@ pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
             matches!(operation, Operation::Thread { face: faces, .. } if has_native_face(faces))
         })
         .count();
+    let delete_count = operations
+        .values()
+        .filter(|operation| {
+            matches!(operation, Operation::DeleteFaces { faces } if has_native_face(faces))
+        })
+        .count();
     let mut notes = Vec::new();
     notes.extend(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.counted(move_count, |count| format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
     notes.extend(crate::loss::InventorLossCode::FeatureShellOperandsNative.counted(shell_count, |count| format!("Retained native face selections on {count} Shell feature(s) whose removed or override faces do not join stored face revisions.")));
     notes.extend(crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(thread_count, |count| format!("Retained native face selections on {count} Thread feature(s) whose faces do not join stored face revisions.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureDeleteFaceOperandsNative.counted(delete_count, |count| format!("Retained native face selections on {count} Delete Face feature(s) whose faces do not join stored face revisions.")));
     for operation in operations.values() {
         for end in super::extrusion::terminations(operation) {
             if matches!(

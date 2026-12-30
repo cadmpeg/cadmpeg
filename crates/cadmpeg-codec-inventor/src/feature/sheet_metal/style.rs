@@ -143,10 +143,5 @@ pub(crate) fn valid<'a>(style: &Style, type_at: impl Fn(u32) -> Option<&'a str>)
         && type_at(style.identity.record_ordinal)
             .is_some_and(|actual| actual == crate::pmdc::type_id_string(TYPE))
         && prefix_len(style.save_version_major) == Some(style.prefix.as_ref().len())
-        && references.into_iter().all(|(reference, expected)| {
-            reference.record_ordinal().is_none_or(|ordinal| {
-                type_at(ordinal)
-                    .is_some_and(|actual| actual == crate::pmdc::type_id_string(expected))
-            })
-        })
+        && super::references_match_types(references, type_at)
 }

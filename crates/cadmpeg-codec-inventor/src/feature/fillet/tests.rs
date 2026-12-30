@@ -160,7 +160,7 @@ fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
     assert_eq!(read.len(), 2);
     assert_eq!(
         edge_set_summary(&source, property_by_reference(&properties)),
-        (0, vec![false, true])
+        (0, vec![false, true], true)
     );
     let collection =
         property_by_reference(&properties)(reference(10)).expect("second edge collection");
@@ -199,7 +199,7 @@ fn fillet_operands_refuse_a_fillet_without_listed_edges() {
     );
     assert_eq!(
         edge_set_summary(&source, property_by_reference(&properties)),
-        (2, Vec::new())
+        (2, Vec::new(), true)
     );
 }
 

@@ -409,9 +409,13 @@ pub(super) fn project(
                     Some((
                         *ordinal,
                         *sketch,
-                        index
-                            .profiles
-                            .regions(token, *ordinal, sketch, &[section_link])?,
+                        index.profiles.select(
+                            token,
+                            *ordinal,
+                            sketch,
+                            &[section_link],
+                            super::super::profile::ProfileMode::Regions,
+                        )?,
                     ))
                 })
                 .collect::<Vec<_>>();

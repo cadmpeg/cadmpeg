@@ -13,7 +13,6 @@ use crate::{
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
 };
-use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 #[cfg(test)]
@@ -113,7 +112,7 @@ fn generated_sources(records: &[Record], schema: u32) -> (HashMap<u32, SourceNam
             continue;
         };
         for source in generators {
-            if owner.head() == "face" {
+            if super::naming_attribute::record_head(owner) == "face" {
                 sources.entry(source).or_default().face_revisions += 1;
             }
             if is_edge(owner) {
@@ -126,7 +125,12 @@ fn generated_sources(records: &[Record], schema: u32) -> (HashMap<u32, SourceNam
             && usize::try_from(*owner)
                 .ok()
                 .and_then(|owner| records.get(owner))
-                .is_some_and(|owner| matches!(owner.head(), "face" | "edge" | "tedge" | "vertex"))
+                .is_some_and(|owner| {
+                    matches!(
+                        super::naming_attribute::record_head(owner),
+                        "face" | "edge" | "tedge" | "vertex"
+                    )
+                })
     });
     (sources, complete)
 }
@@ -402,9 +406,10 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
 }
 
 fn is_edge(record: &Record) -> bool {
-    matches!(record.head(), "edge" | "tedge")
-        || (KernelFamily::of_history_section_end(&record.name).is_some()
-            && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
+    matches!(
+        super::naming_attribute::record_head(record),
+        "edge" | "tedge"
+    )
 }
 
 pub(in crate::feature) struct InventoryLookup<'a> {
@@ -933,23 +938,34 @@ pub(crate) struct ItemCounts {
     pub(crate) empty: usize,
 }
 
-pub(crate) fn count_items<'a>(
+pub(crate) fn item_counts_and_empty<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<ItemCounts> {
-    let items = collection_items(&collection.kind).filter(|items| !items.is_empty())?;
+) -> (Option<ItemCounts>, bool) {
+    let Some(items) = collection_items(&collection.kind).filter(|items| !items.is_empty()) else {
+        return (None, false);
+    };
     let mut counts = ItemCounts {
         listed: 0,
         empty: 0,
     };
+    let mut all_known = true;
     for reference in items {
-        if is_empty_item(property(*reference).map(|p| &p.kind))? {
-            counts.empty += 1;
-        } else {
-            counts.listed += 1;
+        match is_empty_item(property(*reference).map(|p| &p.kind)) {
+            Some(true) => counts.empty += 1,
+            Some(false) => counts.listed += 1,
+            None => all_known = false,
         }
     }
-    Some(counts)
+    let any_empty = counts.empty > 0;
+    (all_known.then_some(counts), any_empty)
+}
+
+pub(crate) fn count_items<'a>(
+    collection: &PmDcFeatureProperty,
+    property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<ItemCounts> {
+    item_counts_and_empty(collection, property).0
 }
 
 pub(crate) fn collection_has_empty_item<'a>(
@@ -1018,19 +1034,21 @@ fn empty_item_losses(
             {
                 return false;
             }
-            let property_at = |reference: crate::pmdc::PmDcReference| {
+            let property = |reference: crate::pmdc::PmDcReference| {
                 properties
                     .get(&(
                         source.identity.segment_token.as_str(),
                         reference.record_ordinal()?,
                     ))?
-                    .map(|property| &property.kind)
+                    .as_ref()
+                    .copied()
             };
             let Some(kind) = source
                 .properties
                 .references()
                 .first()
-                .and_then(|reference| property_at(*reference))
+                .and_then(|reference| property(*reference))
+                .map(|property| &property.kind)
             else {
                 return false;
             };
@@ -1039,22 +1057,16 @@ fn empty_item_losses(
             {
                 return false;
             }
-            if let PmDcFeaturePropertyKind::References {
-                family: super::PmDcFeatureReferenceFamily::FilletEdgeSets,
-                items,
-            } = kind
-            {
-                return items.references().iter().any(|reference| {
-                    let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
-                        property_at(*reference)
-                    else {
-                        return false;
-                    };
-                    property_at(*edges)
-                        .is_some_and(|kind| collection_has_empty_item(kind, &property_at))
-                });
+            if matches!(
+                kind,
+                PmDcFeaturePropertyKind::References {
+                    family: super::PmDcFeatureReferenceFamily::FilletEdgeSets,
+                    ..
+                }
+            ) {
+                return super::fillet::edge_set_summary(source, property).2;
             }
-            collection_has_empty_item(kind, &property_at)
+            collection_has_empty_item(kind, &|reference| property(reference).map(|p| &p.kind))
         })
         .count();
     if count == 0 {
@@ -1101,7 +1113,7 @@ fn empty_set_losses(
         };
         match operations.get(&source.id()) {
             Some(Operation::Fillet { sets: op_sets }) => {
-                let (empty, listed) = super::fillet::edge_set_summary(source, property);
+                let (empty, listed, _) = super::fillet::edge_set_summary(source, property);
                 sets += usize::from(empty > 0);
                 items +=
                     usize::from(listed.into_iter().zip(op_sets).any(|(partial, set)| {

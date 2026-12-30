@@ -55,6 +55,21 @@ impl AttributeFields for Vec<Option<AttributeValue>> {
     }
 }
 
+pub(crate) fn record_name(record: &Record) -> &str {
+    if KernelFamily::of_history_section_end(&record.name).is_some() {
+        match record.tokens.first() {
+            Some(Token::SubIdent(name) | Token::Ident(name)) => return name.as_str(),
+            _ => return "",
+        }
+    }
+    &record.name
+}
+
+pub(crate) fn record_head(record: &Record) -> &str {
+    let name = record_name(record);
+    name.split('-').next().unwrap_or(name)
+}
+
 pub(crate) fn leading_class(record: &Record) -> Option<&str> {
     if KernelFamily::of_history_section_end(&record.name).is_some() {
         match record.tokens.first()? {

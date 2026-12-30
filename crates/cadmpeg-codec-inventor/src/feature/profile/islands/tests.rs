@@ -220,10 +220,13 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
         index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
-    let limit_loss = index.split_limit_loss().expect("split-loop limit loss");
+    let limit_losses = index.split_losses();
     assert_eq!(
-        limit_loss.code.local_code(),
-        "feature.profile-split-loop-limit-reached"
+        limit_losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-loop-limit-reached"]
     );
 }
 
@@ -655,4 +658,40 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
             .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[])
             .is_some());
     }
+}
+
+#[test]
+fn stray_line_inside_material_records_refusal_instead_of_silent_fallback() {
+    let circles = [((10.0, 10.0), 2.0)];
+    let (sketch, mut entities) = square_and_circles(&circles);
+    entities.push(line(50, (5.0, 30.0), (35.0, 30.0)));
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        None
+    );
+    let losses = index.split_losses();
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
+}
+
+#[test]
+fn unrelated_touching_loops_outside_selected_material_emit_no_split_refusal() {
+    let (mut sketch, mut entities) = square_and_circles(&[]);
+    let a = circle(50, (60.0, 20.0), 5.0);
+    let b = circle(51, (65.0, 20.0), 5.0);
+    sketch.profiles.push(vec![use_of(&a)]);
+    sketch.profiles.push(vec![use_of(&b)]);
+    entities.extend([a, b]);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        None
+    );
+    assert!(index.split_losses().is_empty());
 }
