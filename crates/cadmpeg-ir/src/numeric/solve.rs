@@ -456,22 +456,25 @@ pub fn fast_gauss_newton_step_plain(
     let du_s = max3_abs_finite(du_v);
     let dv_s = max3_abs_finite(dv_v);
     let res_s = max3_abs_finite(residual);
-    if (1.0e-70..=1.0e70).contains(&du_s) && (1.0e-70..=1.0e70).contains(&dv_s) && res_s <= 1.0e70 {
+    if (1.0e-70..=1.0e70).contains(&du_s) && (1.0e-70..=1.0e70).contains(&dv_s) {
         if res_s == 0.0 {
             return Some((FiniteReal::ZERO, FiniteReal::ZERO));
         }
-        let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
-        let juv = (du_v.x * dv_v.x + du_v.y * dv_v.y) + du_v.z * dv_v.z;
-        let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
-        let j_det = juu * jvv - juv * juv;
-        if j_det > 1.0e-14 * (juu * jvv) {
-            let gu = (du_v.x * residual.x + du_v.y * residual.y) + du_v.z * residual.z;
-            let gv = (dv_v.x * residual.x + dv_v.y * residual.y) + dv_v.z * residual.z;
-            let step_u = (jvv * gu - juv * gv) / j_det;
-            let step_v = (juu * gv - juv * gu) / j_det;
-            if let (Some(step_u), Some(step_v)) = (FiniteReal::new(step_u), FiniteReal::new(step_v))
-            {
-                return Some((step_u, step_v));
+        if (1.0e-70..=1.0e70).contains(&res_s) {
+            let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
+            let juv = (du_v.x * dv_v.x + du_v.y * dv_v.y) + du_v.z * dv_v.z;
+            let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
+            let j_det = juu * jvv - juv * juv;
+            if j_det > 1.0e-14 * (juu * jvv) {
+                let gu = (du_v.x * residual.x + du_v.y * residual.y) + du_v.z * residual.z;
+                let gv = (dv_v.x * residual.x + dv_v.y * residual.y) + dv_v.z * residual.z;
+                let step_u = (jvv * gu - juv * gv) / j_det;
+                let step_v = (juu * gv - juv * gu) / j_det;
+                if let (Some(step_u), Some(step_v)) =
+                    (FiniteReal::new(step_u), FiniteReal::new(step_v))
+                {
+                    return Some((step_u, step_v));
+                }
             }
         }
     }

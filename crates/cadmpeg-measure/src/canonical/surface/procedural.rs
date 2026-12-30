@@ -256,7 +256,7 @@ fn refine_nurbs<'a>(
                     patch,
                 ) {
                     Ok(Some(partials)) => Ok(partials),
-                    Ok(None) => nurbs.partials_with_patch(eval, uv[0], uv[1], span_hint, patch),
+                    Ok(None) => nurbs.evaluated_partials(eval, uv[0], uv[1]),
                     Err(failure) => Err(failure),
                 }
             } else {

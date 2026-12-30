@@ -547,8 +547,8 @@ impl<K, V: Copy> Default for CompactMemo<K, V> {
 impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
     fn get(&self, key: &K, state: u64) -> Option<V> {
         self.entries.get(key).map(|entry| {
-            if entry.used.load(Ordering::Relaxed) != state {
-                entry.used.store(state, Ordering::Relaxed);
+            if entry.used.load(Ordering::Relaxed) < state {
+                entry.used.fetch_max(state, Ordering::Relaxed);
             }
             entry.value
         })
@@ -1628,7 +1628,7 @@ impl Budget {
         }
         let state = self.state.load(Ordering::Relaxed);
         let hit = read_lock(memo).entries.get(key).map(|entry| {
-            let stale = entry.used.load(Ordering::Relaxed) != state;
+            let stale = entry.used.load(Ordering::Relaxed) < state;
             (entry.result.clone(), Arc::clone(&entry.trace), stale)
         });
         let (result, trace, stale) = hit?;
@@ -1637,8 +1637,8 @@ impl Budget {
         }
         if stale {
             if let Some(entry) = read_lock(memo).entries.get(key) {
-                if entry.used.load(Ordering::Relaxed) != state {
-                    entry.used.store(state, Ordering::Relaxed);
+                if entry.used.load(Ordering::Relaxed) < state {
+                    entry.used.fetch_max(state, Ordering::Relaxed);
                 }
             }
         }
@@ -1748,15 +1748,15 @@ impl Budget {
         };
         let state = self.state.load(Ordering::Relaxed);
         let hit = read_lock(memo).entries.get(&key).map(|entry| {
-            let stale = entry.used.load(Ordering::Relaxed) != state;
+            let stale = entry.used.load(Ordering::Relaxed) < state;
             (entry.result.clone(), Arc::clone(&entry.trace), stale)
         });
         if let Some((result, trace, stale)) = hit {
             if accept(&result, &trace) {
                 if stale {
                     if let Some(entry) = read_lock(memo).entries.get(&key) {
-                        if entry.used.load(Ordering::Relaxed) != state {
-                            entry.used.store(state, Ordering::Relaxed);
+                        if entry.used.load(Ordering::Relaxed) < state {
+                            entry.used.fetch_max(state, Ordering::Relaxed);
                         }
                     }
                 }
@@ -1775,8 +1775,8 @@ impl Budget {
         let accept_shared = |(result, trace): Shared<T>| {
             accept(&result, &trace).then(|| {
                 if let Some(entry) = read_lock(memo).entries.get(&key) {
-                    if entry.used.load(Ordering::Relaxed) != state {
-                        entry.used.store(state, Ordering::Relaxed);
+                    if entry.used.load(Ordering::Relaxed) < state {
+                        entry.used.fetch_max(state, Ordering::Relaxed);
                     }
                 }
                 result

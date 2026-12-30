@@ -704,7 +704,11 @@ fn surface_foot_unshifted<J: SurfaceJet, E>(
         } else {
             distance_rounding
         };
-        let flat = if J::FAST_NORM && (1.0e-120..=1.0e120).contains(&distance) {
+        let flat = if J::FAST_NORM
+            && (1.0e-120..=1.0e120).contains(&distance)
+            && way <= 1.0e120
+            && unsure <= 1.0e120
+        {
             way * way <= (2.0 * unsure) * distance
         } else {
             (way / distance) * way <= 2.0 * unsure
@@ -716,7 +720,7 @@ fn surface_foot_unshifted<J: SurfaceJet, E>(
         };
         let slope = if flat {
             0.0
-        } else if J::FAST_NORM {
+        } else if J::FAST_NORM && way_vec.is_finite() {
             let wm = largest_component_finite(way_vec.x, way_vec.y, way_vec.z);
             let rm = largest_component_finite(here.residual.x, here.residual.y, here.residual.z);
             if wm <= 1.0e120
@@ -956,7 +960,11 @@ fn surface_foot_shifted<J: SurfaceJet, E>(
         } else {
             distance_rounding
         };
-        let flat = if J::FAST_NORM && (1.0e-120..=1.0e120).contains(&distance) {
+        let flat = if J::FAST_NORM
+            && (1.0e-120..=1.0e120).contains(&distance)
+            && way <= 1.0e120
+            && unsure <= 1.0e120
+        {
             way * way <= (2.0 * unsure) * distance
         } else {
             (way / distance) * way <= 2.0 * unsure
@@ -968,7 +976,7 @@ fn surface_foot_shifted<J: SurfaceJet, E>(
         };
         let slope = if flat {
             0.0
-        } else if J::FAST_NORM {
+        } else if J::FAST_NORM && way_vec.is_finite() {
             let wm = largest_component_finite(way_vec.x, way_vec.y, way_vec.z);
             let rm = largest_component_finite(here.residual.x, here.residual.y, here.residual.z);
             if wm <= 1.0e120

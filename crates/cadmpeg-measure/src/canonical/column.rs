@@ -2628,8 +2628,6 @@ pub(crate) struct LocalSurfacePatch<'a> {
     hit_v: [f64; 2],
     u_bezier: Option<DyadicBezier>,
     v_bezier: Option<DyadicBezier>,
-    u_fast_bezier: Option<DyadicBezier>,
-    v_fast_bezier: Option<DyadicBezier>,
     u_local_knots: [f64; 2 * LOCAL_PATCH_MAX_DEGREE],
     v_local_knots: [f64; 2 * LOCAL_PATCH_MAX_DEGREE],
     u_inv_denom: [f64; LOCAL_INV_DENOM_LEN],
@@ -2655,16 +2653,14 @@ impl<'a> LocalSurfacePatch<'a> {
         let hit_v = [*v_knots.get(v_span)?, *v_knots.get(v_span + 1)?];
         let u_bezier = DyadicBezier::detect(u_knots, u_span, u_degree);
         let v_bezier = DyadicBezier::detect(v_knots, v_span, v_degree);
-        let u_fast_bezier = u_bezier;
-        let v_fast_bezier = v_bezier;
         let u_local_knots = copy_local_knots(u_knots, u_span, u_degree)?;
         let v_local_knots = copy_local_knots(v_knots, v_span, v_degree)?;
-        let (u_inv_denom, u_all_inv) = if u_fast_bezier.is_some() {
+        let (u_inv_denom, u_all_inv) = if u_bezier.is_some() {
             ([0.0; LOCAL_INV_DENOM_LEN], false)
         } else {
             compute_inv_denom(&u_local_knots, u_degree)
         };
-        let (v_inv_denom, v_all_inv) = if v_fast_bezier.is_some() {
+        let (v_inv_denom, v_all_inv) = if v_bezier.is_some() {
             ([0.0; LOCAL_INV_DENOM_LEN], false)
         } else {
             compute_inv_denom(&v_local_knots, v_degree)
@@ -2680,8 +2676,6 @@ impl<'a> LocalSurfacePatch<'a> {
         self.hit_v = hit_v;
         self.u_bezier = u_bezier;
         self.v_bezier = v_bezier;
-        self.u_fast_bezier = u_fast_bezier;
-        self.v_fast_bezier = v_fast_bezier;
         self.u_local_knots = u_local_knots;
         self.v_local_knots = v_local_knots;
         self.u_inv_denom = u_inv_denom;
@@ -2703,8 +2697,6 @@ impl<'a> LocalSurfacePatch<'a> {
             hit_v: [0.0; 2],
             u_bezier: None,
             v_bezier: None,
-            u_fast_bezier: None,
-            v_fast_bezier: None,
             u_local_knots: [0.0; 2 * LOCAL_PATCH_MAX_DEGREE],
             v_local_knots: [0.0; 2 * LOCAL_PATCH_MAX_DEGREE],
             u_inv_denom: [0.0; LOCAL_INV_DENOM_LEN],
@@ -3328,7 +3320,7 @@ fn contract_surface_partials_from_patch_fixed<
         assert!(NV <= LOCAL_PATCH_SUPPORT);
     }
     macro_rules! eval_patch_axis {
-        ($n:expr, $p:expr, $dyadic_bezier:expr, $fast_bezier:expr, $k:expr, $inv_d:expr, $all_inv:expr, $t:expr, $vals:expr, $slopes:expr) => {{
+        ($n:expr, $p:expr, $bezier:expr, $k:expr, $inv_d:expr, $all_inv:expr, $t:expr, $vals:expr, $slopes:expr) => {{
             const {
                 assert!($p >= 1 && $p <= 5);
                 assert!($n == $p + 1);
@@ -3343,13 +3335,8 @@ fn contract_surface_partials_from_patch_fixed<
                 $slopes[0] = -ratio;
                 $slopes[1] = ratio;
                 $vals[0].is_finite() && $vals[1].is_finite() && ratio.is_finite()
-            } else if let Some(bez) = $fast_bezier {
-                let res = if $dyadic_bezier.is_some() {
-                    eval_dyadic_bezier_fixed::<$n, $p>(bez, $t, $vals, $slopes)
-                } else {
-                    eval_general_bezier_fixed::<$n, $p>(bez, $t, $vals, $slopes)
-                };
-                match res {
+            } else if let Some(bez) = $bezier {
+                match eval_dyadic_bezier_fixed::<$n, $p>(bez, $t, $vals, $slopes) {
                     Some(ok) => ok,
                     None => eval_bezier_basis_from_patch_fixed::<$n, $p>(
                         None, $k, $inv_d, $all_inv, $t, $vals, $slopes,
@@ -3431,7 +3418,6 @@ fn contract_surface_partials_from_patch_fixed<
         NU,
         PU,
         patch.u_bezier,
-        patch.u_fast_bezier,
         &patch.u_local_knots,
         &patch.u_inv_denom,
         patch.all_inv[0],
@@ -3442,7 +3428,6 @@ fn contract_surface_partials_from_patch_fixed<
         NV,
         PV,
         patch.v_bezier,
-        patch.v_fast_bezier,
         &patch.v_local_knots,
         &patch.v_inv_denom,
         patch.all_inv[1],
@@ -4662,6 +4647,44 @@ const fn fn_curvature_work(degree: usize) -> usize {
     }
 }
 
+const FN_BASIS_MIN_BITS: u64 = (1023 - 250) << 52;
+const FN_BASIS_MAX_BITS: u64 = (1023 + 100) << 52;
+const FN_WEIGHT_MIN_BITS: u64 = (1023 - 200) << 52;
+const FN_WEIGHT_MAX_BITS: u64 = (1023 + 200) << 52;
+const FN_COORD_MIN_BITS: u64 = (1023 - 200) << 52;
+const FN_COORD_MAX_BITS: u64 = (1023 + 400) << 52;
+const FN_ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
+
+#[inline]
+fn fn_in_basis_range_or_zero(value: f64) -> bool {
+    let abs_bits = value.to_bits() & 0x7fff_ffff_ffff_ffff;
+    abs_bits == 0 || (FN_BASIS_MIN_BITS..=FN_BASIS_MAX_BITS).contains(&abs_bits)
+}
+
+#[inline]
+fn fn_in_weight_range(value: f64) -> bool {
+    (FN_WEIGHT_MIN_BITS..=FN_WEIGHT_MAX_BITS).contains(&value.to_bits())
+}
+
+#[inline]
+fn fn_in_coord_range_or_zero(value: f64) -> bool {
+    let abs_bits = value.to_bits() & 0x7fff_ffff_ffff_ffff;
+    abs_bits == 0 || (FN_COORD_MIN_BITS..=FN_COORD_MAX_BITS).contains(&abs_bits)
+}
+
+#[inline]
+fn fn_accepted(vectors: &[[f64; 3]], scales: &[[f64; 3]], acceptance: f64) -> bool {
+    let largest = vectors
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+    let scale = scales
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |scale, value| scale.max(*value));
+    largest >= acceptance * scale
+}
+
 #[inline]
 fn eval_general_bezier_second_fixed<const N: usize, const P: usize>(
     bez: DyadicBezier,
@@ -4670,6 +4693,9 @@ fn eval_general_bezier_second_fixed<const N: usize, const P: usize>(
     slopes: &mut [f64; N],
     curvs: &mut [f64; N],
 ) -> Option<bool> {
+    if !(1.0e-60..=1.0e60).contains(&bez.width) {
+        return None;
+    }
     let right = bez.high - t;
     let left = t - bez.low;
     if !(right.is_finite() && left.is_finite() && right >= 0.0 && left >= 0.0) {
@@ -4727,7 +4753,13 @@ fn eval_general_bezier_second_fixed<const N: usize, const P: usize>(
         let r1 = c1 * bez.inv;
         let r2 = c2 * bez.inv;
         let r3 = c3 * bez.inv;
-        let s2 = 12.0 * (bez.inv * bez.inv);
+        let d0 = 3.0 * q0 * bez.inv;
+        let d1 = 3.0 * q1 * bez.inv;
+        let d2 = 3.0 * q2 * bez.inv;
+        let e0 = 4.0 * (0.0 - d0) * bez.inv;
+        let e1 = 4.0 * (d0 - d1) * bez.inv;
+        let e2 = 4.0 * (d1 - d2) * bez.inv;
+        let e3 = 4.0 * (d2 - 0.0) * bez.inv;
         values[..5].copy_from_slice(&[
             c0 * rem,
             c0 * param + c1 * rem,
@@ -4742,13 +4774,7 @@ fn eval_general_bezier_second_fixed<const N: usize, const P: usize>(
             4.0 * (r2 - r3),
             4.0 * (r3 - 0.0),
         ]);
-        curvs[..5].copy_from_slice(&[
-            s2 * q0,
-            s2 * (q1 - 2.0 * q0),
-            s2 * (q2 - 2.0 * q1 + q0),
-            s2 * (q1 - 2.0 * q2),
-            s2 * q2,
-        ]);
+        curvs[..5].copy_from_slice(&[0.0 - e0, e0 - e1, e1 - e2, e2 - e3, e3 - 0.0]);
         Some(all_finite_triple::<5>(values, slopes, curvs))
     } else {
         None
@@ -4776,104 +4802,87 @@ fn eval_cox_de_boor_second_from_patch<const N: usize, const P: usize>(
     let pm1_f64 = const { [0.0, 0.0, 1.0, 2.0, 3.0, 4.0][P] };
     let mut left = [0.0; N];
     let mut right = [0.0; N];
-    let mut ratios = [0.0; N];
-    let mut ratios_prev = [0.0; N];
     let mut row = [0.0; N];
+    let mut prev1 = [0.0; N];
+    let mut prev2 = [0.0; N];
     row[0] = 1.0;
-    for j in 1..P {
+    for j in 1..=P {
+        if j == P - 1 {
+            prev2[..j].copy_from_slice(&row[..j]);
+        }
+        if j == P {
+            prev1[..j].copy_from_slice(&row[..j]);
+        }
         left[j] = t - k[P - j];
         right[j] = k[P - 1 + j] - t;
-        for r in 0..j {
-            let denom = right[r + 1] + left[j - r];
-            if denom == 0.0 {
-                return false;
-            }
-            ratios[r] = row[r] / denom;
-        }
-        if j == P - 1 {
-            ratios_prev[..j].copy_from_slice(&ratios[..j]);
-        }
         let mut saved = 0.0;
         for r in 0..j {
-            let ratio = ratios[r];
-            row[r] = saved + right[r + 1] * ratio;
-            saved = left[j - r] * ratio;
+            let denom = right[r + 1] + left[j - r];
+            if denom == 0.0 || !denom.is_finite() {
+                return false;
+            }
+            let ratio = row[r] / denom;
+            let right_term = ratio * right[r + 1];
+            let left_term = ratio * left[j - r];
+            row[r] = saved + right_term;
+            saved = left_term;
         }
         row[j] = saved;
     }
-    left[P] = t - k[0];
-    right[P] = k[2 * P - 1] - t;
-    let mut d_ratios = [0.0; N];
+    // Match `cadmpeg_ir::eval::basis::differentiate_window_const` bit-for-bit:
+    // `k[0..2*P]` equals `window[1..=2*P]`.
+    let mut rights1 = [0.0; N];
     for r in 0..P {
-        let denom = right[r + 1] + left[P - r];
-        if denom == 0.0 {
+        let denom = k[P + r] - k[r];
+        if denom == 0.0 || !denom.is_finite() {
             return false;
         }
-        ratios[r] = row[r] / denom;
-        let rising_prev = if r >= 1 { ratios_prev[r - 1] } else { 0.0 };
-        let falling_prev = if r + 1 < P { ratios_prev[r] } else { 0.0 };
-        d_ratios[r] = pm1_f64 * (rising_prev - falling_prev) / denom;
+        rights1[r] = p_f64 * prev1[r] / denom;
     }
-    let mut saved = 0.0;
+    let mut left1 = 0.0;
     for r in 0..P {
-        let ratio = ratios[r];
-        row[r] = saved + right[r + 1] * ratio;
-        saved = left[P - r] * ratio;
+        slopes[r] = left1 - rights1[r];
+        left1 = rights1[r];
     }
-    row[P] = saved;
+    slopes[P] = left1;
+    let mut rights2a = [0.0; N];
+    for r in 0..P - 1 {
+        let denom = k[P + r] - k[r + 1];
+        if denom == 0.0 || !denom.is_finite() {
+            return false;
+        }
+        rights2a[r] = pm1_f64 * prev2[r] / denom;
+    }
+    let mut tmp2 = [0.0; N];
+    let mut left2a = 0.0;
+    for r in 0..P - 1 {
+        tmp2[r] = left2a - rights2a[r];
+        left2a = rights2a[r];
+    }
+    tmp2[P - 1] = left2a;
+    let mut rights2b = [0.0; N];
+    for r in 0..P {
+        let denom = k[P + r] - k[r];
+        if denom == 0.0 || !denom.is_finite() {
+            return false;
+        }
+        rights2b[r] = p_f64 * tmp2[r] / denom;
+    }
+    let mut left2b = 0.0;
+    for r in 0..P {
+        curvs[r] = left2b - rights2b[r];
+        left2b = rights2b[r];
+    }
+    curvs[P] = left2b;
     let mut ok = true;
     for r in 0..=P {
         values[r] = row[r];
-        let rising = if r >= 1 { ratios[r - 1] } else { 0.0 };
-        let falling = if r < P { ratios[r] } else { 0.0 };
-        slopes[r] = p_f64 * (rising - falling);
-        let d_rising = if r >= 1 { d_ratios[r - 1] } else { 0.0 };
-        let d_falling = if r < P { d_ratios[r] } else { 0.0 };
-        curvs[r] = p_f64 * (d_rising - d_falling);
         ok &= values[r].is_finite() && slopes[r].is_finite() && curvs[r].is_finite();
     }
     ok
 }
 
 #[inline]
-fn contract_raw_second_rows<
-    const NU: usize,
-    const NV: usize,
-    const ROWS: usize,
-    const COLS: usize,
->(
-    poles: &[[[f64; 4]; COLS]; ROWS],
-    (u0, u1, u2): (&[f64; NU], &[f64; NU], &[f64; NU]),
-    (v0, v1, v2): (&[f64; NV], &[f64; NV], &[f64; NV]),
-) -> [[f64; 4]; 6] {
-    let mut s = [[0.0; 4]; 6];
-    for a in 0..NU {
-        let row = &poles[a];
-        let mut rv = [0.0; 4];
-        let mut rdv = [0.0; 4];
-        let mut rdvv = [0.0; 4];
-        for b in 0..NV {
-            let h = row[b];
-            let (vb, vsb, vcb) = (v0[b], v1[b], v2[b]);
-            for l in 0..4 {
-                rv[l] += vb * h[l];
-                rdv[l] += vsb * h[l];
-                rdvv[l] += vcb * h[l];
-            }
-        }
-        let (ua, usa, uca) = (u0[a], u1[a], u2[a]);
-        for l in 0..4 {
-            s[0][l] += ua * rv[l];
-            s[1][l] += usa * rv[l];
-            s[2][l] += ua * rdv[l];
-            s[3][l] += uca * rv[l];
-            s[4][l] += usa * rdv[l];
-            s[5][l] += ua * rdvv[l];
-        }
-    }
-    s
-}
-
 fn contract_surface_second_from_patch_fixed<
     const PU: usize,
     const PV: usize,
@@ -4893,7 +4902,7 @@ fn contract_surface_second_from_patch_fixed<
     }
     let (mut u0, mut u1, mut u2) = ([0.0; NU], [0.0; NU], [0.0; NU]);
     let (mut v0, mut v1, mut v2) = ([0.0; NV], [0.0; NV], [0.0; NV]);
-    let u_ok = match patch.u_fast_bezier {
+    let u_ok = match patch.u_bezier {
         Some(bez) => eval_general_bezier_second_fixed::<NU, PU>(bez, u, &mut u0, &mut u1, &mut u2)
             .unwrap_or(false),
         None => eval_cox_de_boor_second_from_patch::<NU, PU>(
@@ -4909,7 +4918,7 @@ fn contract_surface_second_from_patch_fixed<
     if !u_ok {
         return Ok(None);
     }
-    let v_ok = match patch.v_fast_bezier {
+    let v_ok = match patch.v_bezier {
         Some(bez) => eval_general_bezier_second_fixed::<NV, PV>(bez, v, &mut v0, &mut v1, &mut v2)
             .unwrap_or(false),
         None => eval_cox_de_boor_second_from_patch::<NV, PV>(
@@ -4925,6 +4934,186 @@ fn contract_surface_second_from_patch_fixed<
     if !v_ok || !patch.valid {
         return Ok(None);
     }
+    if u0
+        .iter()
+        .chain(&u1)
+        .chain(&u2)
+        .chain(&v0)
+        .chain(&v1)
+        .chain(&v2)
+        .any(|&val| !fn_in_basis_range_or_zero(val))
+    {
+        return Ok(None);
+    }
+    let NurbsPoleGrid::Rational { rows } = patch.surface.pole_grid() else {
+        return Ok(None);
+    };
+    let (Some(u_start), Some(v_start)) =
+        (patch.u_span.checked_sub(PU), patch.v_span.checked_sub(PV))
+    else {
+        return Ok(None);
+    };
+    let Some(active_rows) = rows.get(u_start..=patch.u_span) else {
+        return Ok(None);
+    };
+    for row in active_rows {
+        if row.len() <= patch.v_span {
+            return Ok(None);
+        }
+    }
+    let ref_u = largest_basis_index(&u0);
+    let ref_v = largest_basis_index(&v0);
+    let ref_pt = active_rows[ref_u][v_start + ref_v].point.get();
+    let reference = [ref_pt.x, ref_pt.y, ref_pt.z];
+    let v_ab = [v0.map(f64::abs), v1.map(f64::abs), v2.map(f64::abs)];
+    let mut sums = [[0.0; 4]; 6];
+    let mut mags = [[0.0; 4]; 6];
+    for (row_idx, row) in active_rows.iter().enumerate() {
+        let mut rv = [0.0; 4];
+        let mut rdv = [0.0; 4];
+        let mut rdvv = [0.0; 4];
+        let mut mv = [0.0; 4];
+        let mut mdv = [0.0; 4];
+        let mut mdvv = [0.0; 4];
+        for (col_idx, pole) in row[v_start..=patch.v_span].iter().enumerate() {
+            let pt_pole = pole.point.get();
+            let weight = pole.weight.get();
+            if !fn_in_weight_range(weight)
+                || !fn_in_coord_range_or_zero(pt_pole.x)
+                || !fn_in_coord_range_or_zero(pt_pole.y)
+                || !fn_in_coord_range_or_zero(pt_pole.z)
+            {
+                return Ok(None);
+            }
+            let hom = [
+                (pt_pole.x - reference[0]) * weight,
+                (pt_pole.y - reference[1]) * weight,
+                (pt_pole.z - reference[2]) * weight,
+                weight,
+            ];
+            let mhom = [hom[0].abs(), hom[1].abs(), hom[2].abs(), weight];
+            let (vb, vsb, vcb) = (v0[col_idx], v1[col_idx], v2[col_idx]);
+            let (avb, avsb, avcb) = (v_ab[0][col_idx], v_ab[1][col_idx], v_ab[2][col_idx]);
+            for axis in 0..4 {
+                rv[axis] += vb * hom[axis];
+                rdv[axis] += vsb * hom[axis];
+                rdvv[axis] += vcb * hom[axis];
+                mv[axis] += avb * mhom[axis];
+                mdv[axis] += avsb * mhom[axis];
+                mdvv[axis] += avcb * mhom[axis];
+            }
+        }
+        let (ua, usa, uca) = (u0[row_idx], u1[row_idx], u2[row_idx]);
+        let (aua, ausa, auca) = (ua.abs(), usa.abs(), uca.abs());
+        for axis in 0..4 {
+            sums[0][axis] += ua * rv[axis];
+            sums[1][axis] += usa * rv[axis];
+            sums[2][axis] += ua * rdv[axis];
+            sums[3][axis] += uca * rv[axis];
+            sums[4][axis] += usa * rdv[axis];
+            sums[5][axis] += ua * rdvv[axis];
+            mags[0][axis] += aua * mv[axis];
+            mags[1][axis] += ausa * mv[axis];
+            mags[2][axis] += aua * mdv[axis];
+            mags[3][axis] += auca * mv[axis];
+            mags[4][axis] += ausa * mdv[axis];
+            mags[5][axis] += aua * mdvv[axis];
+        }
+    }
+    let w_sum = sums[0][3];
+    if !w_sum.is_normal() {
+        return Ok(None);
+    }
+    let abs_w = w_sum.abs();
+    let inv_abs_w = 1.0 / abs_w;
+    if !inv_abs_w.is_normal() {
+        return Ok(None);
+    }
+    let ws = mags[0][3];
+    let scale_bound =
+        |val: f64, ns: f64| (ns + val.abs() * ws) * inv_abs_w * (1.0 + 4.0 * f64::EPSILON);
+    let (wu, awu, wsu) = (sums[1][3], sums[1][3].abs(), mags[1][3]);
+    let (wv, awv, wsv) = (sums[2][3], sums[2][3].abs(), mags[2][3]);
+    let (wuu, awuu, wsuu) = (sums[3][3], sums[3][3].abs(), mags[3][3]);
+    let (wuv, awuv, wsuv) = (sums[4][3], sums[4][3].abs(), mags[4][3]);
+    let (wvv, awvv, wsvv) = (sums[5][3], sums[5][3].abs(), mags[5][3]);
+    let mut pt_off = [0.0; 3];
+    let mut pt_sc = [0.0; 3];
+    let mut du = [0.0; 3];
+    let mut du_sc = [0.0; 3];
+    let mut dv = [0.0; 3];
+    let mut dv_sc = [0.0; 3];
+    let mut duu = [0.0; 3];
+    let mut duu_sc = [0.0; 3];
+    let mut duv = [0.0; 3];
+    let mut duv_sc = [0.0; 3];
+    let mut dvv = [0.0; 3];
+    let mut dvv_sc = [0.0; 3];
+    for axis in 0..3 {
+        let p_val = sums[0][axis] / w_sum;
+        let ps = scale_bound(p_val, mags[0][axis]);
+        let ap = p_val.abs();
+        let u_num = sums[1][axis] - wu * p_val;
+        let u_val = u_num / w_sum;
+        let u_s = scale_bound(u_val, mags[1][axis] + awu * ps + wsu * ap);
+        let v_num = sums[2][axis] - wv * p_val;
+        let v_val = v_num / w_sum;
+        let v_s = scale_bound(v_val, mags[2][axis] + awv * ps + wsv * ap);
+        let (au, av) = (u_val.abs(), v_val.abs());
+        let uu_num = sums[3][axis] - wuu * p_val - wu * u_val - wu * u_val;
+        let uu_val = uu_num / w_sum;
+        let uu_s = scale_bound(
+            uu_val,
+            mags[3][axis] + awuu * ps + wsuu * ap + awu * u_s + wsu * au + awu * u_s + wsu * au,
+        );
+        let uv_num = sums[4][axis] - wuv * p_val - wu * v_val - wv * u_val;
+        let uv_val = uv_num / w_sum;
+        let uv_s = scale_bound(
+            uv_val,
+            mags[4][axis] + awuv * ps + wsuv * ap + awu * v_s + wsu * av + awv * u_s + wsv * au,
+        );
+        let vv_num = sums[5][axis] - wvv * p_val - wv * v_val - wv * v_val;
+        let vv_val = vv_num / w_sum;
+        let vv_s = scale_bound(
+            vv_val,
+            mags[5][axis] + awvv * ps + wsvv * ap + awv * v_s + wsv * av + awv * v_s + wsv * av,
+        );
+        pt_off[axis] = p_val;
+        pt_sc[axis] = ps;
+        du[axis] = u_val;
+        du_sc[axis] = u_s;
+        dv[axis] = v_val;
+        dv_sc[axis] = v_s;
+        duu[axis] = uu_val;
+        duu_sc[axis] = uu_s;
+        duv[axis] = uv_val;
+        duv_sc[axis] = uv_s;
+        dvv[axis] = vv_val;
+        dvv_sc[axis] = vv_s;
+    }
+    let pt = [
+        reference[0] + pt_off[0],
+        reference[1] + pt_off[1],
+        reference[2] + pt_off[2],
+    ];
+    let Some(factor) = f64_from_index(2 * (PU + PV) + 30) else {
+        return Ok(None);
+    };
+    let acceptance = factor * FN_ACCEPTANCE_UNIT;
+    if !fn_accepted(&[pt], &[pt_sc], acceptance)
+        || !fn_accepted(&[du], &[du_sc], acceptance)
+        || !fn_accepted(&[dv], &[dv_sc], acceptance)
+        || !fn_accepted(&[duu, duv, dvv], &[duu_sc, duv_sc, dvv_sc], acceptance)
+    {
+        return Ok(None);
+    }
+    if ![pt, du, dv, duu, duv, dvv]
+        .iter()
+        .flatten()
+        .all(|x| x.is_finite())
+    {
+        return Ok(None);
+    }
     // Exact M1 WorkBudget parity with `cadmpeg_ir::eval::fast_nurbs::second_partials`
     // (`value_work + slope_work + curvature_work + 6 * NU * NV * TERM_WORK`).
     let work: usize = fn_value_work(PU)
@@ -4935,53 +5124,6 @@ fn contract_surface_second_from_patch_fixed<
         + fn_curvature_work(PV)
         + 6 * NU * NV * 5
         + span_steps;
-    let s = match &patch.poles {
-        LocalPatchPoles::RatCubic(poles)
-            if NU <= LOCAL_CUBIC_SUPPORT && NV <= LOCAL_CUBIC_SUPPORT =>
-        {
-            contract_raw_second_rows::<NU, NV, LOCAL_CUBIC_SUPPORT, LOCAL_CUBIC_SUPPORT>(
-                poles,
-                (&u0, &u1, &u2),
-                (&v0, &v1, &v2),
-            )
-        }
-        LocalPatchPoles::Rat5x4(poles) if NU == 5 && NV == 4 => {
-            contract_raw_second_rows::<NU, NV, 5, 4>(poles, (&u0, &u1, &u2), (&v0, &v1, &v2))
-        }
-        LocalPatchPoles::Rat4x5(poles) if NU == 4 && NV == 5 => {
-            contract_raw_second_rows::<NU, NV, 4, 5>(poles, (&u0, &u1, &u2), (&v0, &v1, &v2))
-        }
-        LocalPatchPoles::HighDeg(poles) => contract_raw_second_rows::<
-            NU,
-            NV,
-            LOCAL_PATCH_SUPPORT,
-            LOCAL_PATCH_SUPPORT,
-        >(poles, (&u0, &u1, &u2), (&v0, &v1, &v2)),
-        _ => return Ok(None),
-    };
-    let w = s[0][3];
-    if !w.is_normal() {
-        return Ok(None);
-    }
-    let inv_w = 1.0 / w;
-    if !inv_w.is_normal() {
-        return Ok(None);
-    }
-    let pt = [s[0][0] * inv_w, s[0][1] * inv_w, s[0][2] * inv_w];
-    let wu = s[1][3];
-    let wv = s[2][3];
-    let du = [0, 1, 2].map(|l| (s[1][l] - pt[l] * wu) * inv_w);
-    let dv = [0, 1, 2].map(|l| (s[2][l] - pt[l] * wv) * inv_w);
-    let duu = [0, 1, 2].map(|l| (s[3][l] - pt[l] * s[3][3] - 2.0 * wu * du[l]) * inv_w);
-    let duv = [0, 1, 2].map(|l| (s[4][l] - pt[l] * s[4][3] - wu * dv[l] - wv * du[l]) * inv_w);
-    let dvv = [0, 1, 2].map(|l| (s[5][l] - pt[l] * s[5][3] - 2.0 * wv * dv[l]) * inv_w);
-    if ![pt, du, dv, duu, duv, dvv]
-        .iter()
-        .flatten()
-        .all(|x| x.is_finite())
-    {
-        return Ok(None);
-    }
     eval.charge(work)?;
     if placement.class == PlacementClass::Identity {
         return Ok(Some(SecondPartials {
@@ -7182,82 +7324,6 @@ fn all_finite_triple<const N: usize>(a: &[f64], b: &[f64], c: &[f64]) -> bool {
         ok &= a[i].is_finite() && b[i].is_finite() && c[i].is_finite();
     }
     ok
-}
-
-#[inline]
-fn eval_general_bezier_fixed<const N: usize, const P: usize>(
-    bez: DyadicBezier,
-    t: f64,
-    values: &mut [f64],
-    slopes: &mut [f64],
-) -> Option<bool> {
-    let right = bez.high - t;
-    let left = t - bez.low;
-    if !(right.is_finite() && left.is_finite() && right >= 0.0 && left >= 0.0) {
-        return None;
-    }
-    let rem = right * bez.inv;
-    let param = left * bez.inv;
-    if !(0.0..=1.0).contains(&rem) || !(0.0..=1.0).contains(&param) {
-        return None;
-    }
-    if P == 2 {
-        let r2 = rem * rem;
-        let rs2 = 2.0 * rem * param;
-        let s2 = param * param;
-        let f0 = 2.0 * rem * bez.inv;
-        let f1 = 2.0 * param * bez.inv;
-        values[..3].copy_from_slice(&[r2, rs2, s2]);
-        slopes[..3].copy_from_slice(&[-f0, f0 - f1, f1]);
-        Some(all_finite_pair::<3>(values, slopes))
-    } else if P == 3 {
-        let r2 = rem * rem;
-        let rs2 = 2.0 * rem * param;
-        let s2 = param * param;
-        let f0 = 3.0 * r2 * bez.inv;
-        let f1 = 3.0 * rs2 * bez.inv;
-        let f2 = 3.0 * s2 * bez.inv;
-        values[..4].copy_from_slice(&[
-            r2 * rem,
-            r2 * param + rs2 * rem,
-            rs2 * param + s2 * rem,
-            s2 * param,
-        ]);
-        slopes[..4].copy_from_slice(&[-f0, f0 - f1, f1 - f2, f2]);
-        Some(all_finite_pair::<4>(values, slopes))
-    } else if P == 4
-        && (rem.to_bits() == 0 || rem >= 1.0e-60)
-        && (param.to_bits() == 0 || param >= 1.0e-60)
-    {
-        let q0 = rem * rem;
-        let q1 = rem * param + param * rem;
-        let q2 = param * param;
-        let c0 = q0 * rem;
-        let c1 = q0 * param + q1 * rem;
-        let c2 = q1 * param + q2 * rem;
-        let c3 = q2 * param;
-        let r0 = c0 * bez.inv;
-        let r1 = c1 * bez.inv;
-        let r2 = c2 * bez.inv;
-        let r3 = c3 * bez.inv;
-        values[..5].copy_from_slice(&[
-            c0 * rem,
-            c0 * param + c1 * rem,
-            c1 * param + c2 * rem,
-            c2 * param + c3 * rem,
-            c3 * param,
-        ]);
-        slopes[..5].copy_from_slice(&[
-            4.0 * (0.0 - r0),
-            4.0 * (r0 - r1),
-            4.0 * (r1 - r2),
-            4.0 * (r2 - r3),
-            4.0 * (r3 - 0.0),
-        ]);
-        Some(all_finite_pair::<5>(values, slopes))
-    } else {
-        None
-    }
 }
 
 #[inline]

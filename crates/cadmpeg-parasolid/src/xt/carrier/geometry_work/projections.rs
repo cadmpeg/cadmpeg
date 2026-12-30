@@ -46,7 +46,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Surface {
-    entries: RwLock<HashMap<Query, Entry, FastBuildHasher>>,
+    entries: HashMap<Query, Entry, FastBuildHasher>,
     running: Mutex<Flights<Query, Entry>>,
     bytes: u64,
     used: AtomicU64,
@@ -167,14 +167,12 @@ impl Store {
             if surface.used.load(Ordering::Relaxed) != generation {
                 surface.used.store(generation, Ordering::Relaxed);
             }
-            let entries = surface
+            if let Some(entry) = surface
                 .entries
-                .get_mut()
-                .unwrap_or_else(PoisonError::into_inner);
-            if let Some(entry) = entries
                 .get(&query)
                 .or_else(|| {
-                    entries
+                    surface
+                        .entries
                         .get(&completed)
                         .filter(|entry| entry.work <= remaining)
                 })
@@ -284,11 +282,12 @@ pub(in crate::xt::carrier) fn solve(
             if surface.used.load(Ordering::Relaxed) != generation {
                 surface.used.store(generation, Ordering::Relaxed);
             }
-            let entries = read_lock(&surface.entries);
-            if let Some(entry) = entries
+            if let Some(entry) = surface
+                .entries
                 .get(&query)
                 .or_else(|| {
-                    entries
+                    surface
+                        .entries
                         .get(&completed)
                         .filter(|entry| entry.work <= remaining)
                 })
@@ -296,7 +295,6 @@ pub(in crate::xt::carrier) fn solve(
             {
                 Some(Lookup::Hit(entry))
             } else {
-                drop(entries);
                 match lock(&surface.running).claim(completed) {
                     Claim::Run(flight) => Some(Lookup::Run(flight, key)),
                     Claim::Wait(flight) => Some(Lookup::Wait(flight)),
@@ -353,10 +351,7 @@ pub(in crate::xt::carrier) fn solve(
             if store.make_room(entry_bytes) {
                 if let Some(surface) = store.surfaces.get_mut(&key) {
                     let query = if exhausted { query } else { completed };
-                    let entries = surface
-                        .entries
-                        .get_mut()
-                        .unwrap_or_else(PoisonError::into_inner);
+                    let entries = &mut surface.entries;
                     if !entries.contains_key(&query) && entries.try_reserve(1).is_ok() {
                         entries.insert(query, entry.clone());
                         surface.bytes += entry_bytes;
@@ -489,10 +484,7 @@ mod tests {
             assert_eq!(calls.get(), 2);
             let store = read_lock(&shared.store);
             assert_eq!(store.surfaces.len(), 1);
-            assert_eq!(
-                read_lock(&store.surfaces.values().next().unwrap().entries).len(),
-                2
-            );
+            assert_eq!(store.surfaces.values().next().unwrap().entries.len(), 2);
         });
     }
 

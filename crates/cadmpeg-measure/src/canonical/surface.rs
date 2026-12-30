@@ -460,7 +460,12 @@ impl<'ir> NurbsChart<'ir> {
         )
     }
 
-    fn evaluated_partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
+    pub(super) fn evaluated_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Partials> {
         eval_placed_partials(eval, &self.placement, |admission| match self.evaluation {
             Some(surface) => {
                 cadmpeg_ir::eval::model_surface_partials_by_id(admission, eval.index, surface, u, v)
