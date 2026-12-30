@@ -180,20 +180,22 @@ pub(super) fn assumed_over_region(
         let end = limit_height(frame, travel, end).ok()?;
         Some(height_gap(end, limit_height(frame, travel, start).ok()?))
     };
-    let parallel = |gap: LinearForm| steepness(gap) <= EPS_LIMIT_PARALLEL;
-    let holds = match profile {
-        Ok(profile) => profile.chains.iter().all(|chain| {
-            chain.frame.as_ref().and_then(gap).is_some_and(|gap| {
-                parallel(gap)
-                    || profile
-                        .right
-                        .is_some_and(|right| chain.keeps_sign(gap, right))
-            })
-        }),
-        Err(_) => geometry
-            .iter()
-            .all(|profile| gap(&profile.frame).is_some_and(parallel)),
-    };
+    if geometry
+        .iter()
+        .all(|profile| gap(&profile.frame).is_some_and(|gap| steepness(gap) <= EPS_LIMIT_PARALLEL))
+    {
+        return None;
+    }
+    let holds = profile.is_ok_and(|profile| {
+        profile.chains.iter().all(|chain| {
+            chain
+                .frame
+                .as_ref()
+                .and_then(gap)
+                .zip(profile.right)
+                .is_some_and(|(gap, right)| chain.keeps_sign(gap, right))
+        })
+    });
     (!holds).then(|| {
         SolidEdgeLossCode::FeatureLimitOrderAssumed.note(format!(
             "feature object {object:#x}: the profile is open and its region reaches past the sketch curves, where the limiting planes can cross; the order of the planes on the curves is assumed for the whole region"

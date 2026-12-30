@@ -131,12 +131,7 @@ fn the_unsettled_extension_of_an_arc_leaves_the_order_assumed() {
     let arc = vec![Member2d::Arc([0.0, 0.0, 0.01, -FRAC_PI_2, FRAC_PI_2])];
     for side in [LEFT, RIGHT] {
         assert_eq!(
-            read(
-                CUTOUT,
-                std::slice::from_ref(&arc),
-                [FLAT, FALLS_IN_X],
-                side
-            ),
+            read(CUTOUT, std::slice::from_ref(&arc), [FLAT, FALLS_IN_X], side),
             (true, [0.0, 0.6])
         );
     }
