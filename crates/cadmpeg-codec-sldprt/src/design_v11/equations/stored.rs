@@ -17,11 +17,10 @@ use cadmpeg_core::decode::View;
 
 use super::line::{Line, Segment};
 use super::STRING;
-use crate::equation::quoted;
+use crate::equation::{quoted, token_body_at};
 use crate::framed_string::text_at;
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
-use crate::layout::equation_token_words as words;
 use crate::word::is_class_token;
 use cadmpeg_core::bytes::find_from;
 
@@ -167,10 +166,9 @@ fn token(payload: &[u8], at: usize) -> Option<(String, u32, usize)> {
     } else {
         class_end(payload, at)?
     };
-    let (text, end) = text_at(payload, start)?;
-    let lead = View::u32_le_at(payload, end)?;
-    let after = end.checked_add(words::LEN)?;
-    (after <= payload.len()).then_some((text, lead, after))
+    let (range, lead, after) = token_body_at(payload, start)?;
+    let text = cadmpeg_core::decode::utf16le(payload.get(range)?)?;
+    Some((text, lead, after))
 }
 
 fn name_token(payload: &[u8], from: usize, name: &str) -> Option<(usize, usize)> {

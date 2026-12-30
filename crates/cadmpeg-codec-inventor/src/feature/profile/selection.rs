@@ -196,7 +196,13 @@ impl ProfileIndex<'_> {
             return None;
         };
         Some((
-            self.regions(token, sketch_ordinal, sketch, &[ordinal])?,
+            self.select(
+                token,
+                sketch_ordinal,
+                sketch,
+                &[ordinal],
+                super::ProfileMode::Regions,
+            )?,
             radius.get(),
             first.associative_id,
         ))
@@ -444,34 +450,12 @@ impl ProfileIndex<'_> {
                     return None;
                 }
                 matched = true;
-                let mut named = Vec::with_capacity(wire.edges.len());
-                for edge in &wire.edges {
-                    let name = edge.name?;
-                    if name.naming_type != i64::from(link.entity_type) {
-                        return None;
+                let named = self.named_wire_edges(token, sketch_ordinal, sketch, link, wire)?;
+                if let Some((first, _)) = Self::whole_circle_wire(&frame, &named) {
+                    if seen.insert(first.id.clone()) {
+                        curves.push(first.id.clone());
                     }
-                    let id = self
-                        .curves
-                        .get(&(token, sketch_ordinal, name.associative_id))?
-                        .as_deref()?;
-                    let entity = *self.by_id.get(id)?;
-                    if entity.sketch != sketch.id || entity.is_construction() {
-                        return None;
-                    }
-                    named.push((entity, edge));
-                }
-                let &(first, _) = named.first()?;
-                if let Some(LoopCurve::Circle { center, radius }) = LoopCurve::new(first, false) {
-                    if named.iter().all(|(entity, _)| entity.id == first.id) {
-                        for (_, edge) in &named {
-                            super::on_circle(frame.uv(edge.start)?, center, radius)?;
-                            super::on_circle(frame.uv(edge.end)?, center, radius)?;
-                        }
-                        if seen.insert(first.id.clone()) {
-                            curves.push(first.id.clone());
-                        }
-                        continue;
-                    }
+                    continue;
                 }
                 for (entity, edge) in named {
                     let piece = Piece::new(&frame, entity, edge)?;

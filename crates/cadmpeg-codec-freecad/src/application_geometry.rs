@@ -49,6 +49,13 @@ pub(crate) fn transfer(
             )));
         }
         let root_entry = validate_value_root(ctx, property, geometry_kind.value_tag())?;
+        if property.side_entries().is_empty() {
+            if let Some(entry_name) = &root_entry {
+                if !by_name.contains_key(entry_name.as_str()) {
+                    continue;
+                }
+            }
+        }
         let side_entry_matches_root = property.side_entries().len()
             == usize::from(root_entry.is_some())
             && property.side_entries().first() == root_entry.as_ref();

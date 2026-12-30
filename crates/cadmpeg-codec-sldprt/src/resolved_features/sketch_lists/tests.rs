@@ -342,7 +342,7 @@ fn a_helper_line_of_value_zero_joins_points_where_curves_end() {
 }
 
 #[test]
-fn a_curve_record_of_a_deleted_entity_is_a_helper() {
+fn a_curve_record_of_a_deleted_entity_or_an_absent_copy_is_a_helper() {
     let Sample {
         mut payload, line, ..
     } = sample();
@@ -353,7 +353,7 @@ fn a_curve_record_of_a_deleted_entity_is_a_helper() {
     for selector in [1, 9] {
         assert_eq!(helper(selector), Some(Helper::Stated), "{selector}");
     }
-    for selector in [5, 13, 69, 133, 261, 325] {
+    for selector in [0, 5, 13, 69, 133, 261, 325] {
         assert_eq!(helper(selector), Some(Helper::Deleted), "{selector}");
     }
     for selector in [4, 12, 65, 68, 132, 260] {

@@ -149,7 +149,7 @@ class "CadmpegMateAPI" (
     uniform token cadmpeg:mate:coupling (
         allowedTokens = [
             "none", "gear", "belt", "rackPinion", "screw",
-            "native"
+            "linear", "cam", "native"
         ]
         doc = """
         Coupling of two motions.

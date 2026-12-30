@@ -565,11 +565,7 @@ fn stored_shape<'a>(scope: &Scope<'a>, object: &str) -> Result<StoredShape<'a>, 
 }
 
 fn stored_transform(scope: &Scope<'_>, object: &str, name: &str) -> Option<Transform> {
-    match scope.source.property(object, name) {
-        Some(property) => crate::placement::placement_matrix_unreported(property)
-            .map(crate::native::frame::FiniteFrame::transform),
-        None => Some(Transform::identity()),
-    }
+    crate::placement::placement_transform_or_identity(scope.source.property(object, name))
 }
 
 fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {

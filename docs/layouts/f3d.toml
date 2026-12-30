@@ -5449,14 +5449,21 @@ name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+anchor = "Its indexed header is followed by nine zero bytes, the prefix flag at offset 20"
 
 [[record.field]]
-name = "zero_run_10"
+name = "zero_run_9"
 offset = 11
-type = "bytes[10]"
+type = "bytes[9]"
 source = "spec"
-anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+anchor = "Its indexed header is followed by nine zero bytes, the prefix flag at offset 20"
+
+[[record.field]]
+name = "prefix_flag"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "the prefix flag at offset 20"
 
 [[record.field]]
 name = "mesh_count"
@@ -5504,9 +5511,16 @@ type = "bytes[11]"
 source = "spec"
 anchor = "the marked scope reference at offset 77"
 
-[[record.gap]]
+[[record.field]]
+name = "placement_is_identity"
 offset = 88
-size = 21
+type = "u8"
+source = "spec"
+anchor = "the placement flag at offset 88"
+
+[[record.gap]]
+offset = 89
+size = 20
 note = "Bytes that the decoder does not read."
 
 [[record.field]]
@@ -9261,7 +9275,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a `u32 N` with `N >= 4`, and exactly `N` groups."
 size = 18
-note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero follow this fixed header."
+note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header."
 
 [[record.field]]
 name = "zero_run_10"

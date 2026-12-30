@@ -48,6 +48,7 @@ use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
+use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::exactly_one;
 use crate::vecmath::{local_system_lanes, normalize};
@@ -556,21 +557,24 @@ pub(in super::super) fn schema_operation(
     }
     if schema_class == Some(SchemaClass::Round) {
         return Ok(Operation::Round(Round {
-            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
+            edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
+                .unwrap_or(Edges::Unread),
             radius: round_constant_radius(ctx, scan, ir, source_carriers, feature_id)?
                 .and_then(PositiveLength::new),
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        let measured = chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
-            .and_then(PositiveLength::new);
-        let (distance, distance_from_dimension) = chamfer_setback(measured, || {
-            crate::feature::dimensions::chamfer_distance(&scan.features.dimensions, feature_id)
-                .and_then(|distance| PositiveLength::new(distance.get()))
-        });
+        let distance = match chamfer_size(&scan.features.dimensions, feature_id) {
+            RoundDimensionRadius::Constant(distance) => Some(distance.get()),
+            RoundDimensionRadius::Ambiguous => None,
+            RoundDimensionRadius::NotPresent => {
+                chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+            }
+        }
+        .and_then(PositiveLength::new);
         return Ok(Operation::Chamfer(Chamfer {
-            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
-            distance_from_dimension,
+            edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
+                .unwrap_or(Edges::Unread),
             distance,
         }));
     }
@@ -938,20 +942,6 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
         && feature_reference_name(scan, feature_id)
             .and_then(|name| std::str::from_utf8(name).ok())
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
-}
-
-fn chamfer_setback(
-    measured: Option<PositiveLength>,
-    stated: impl FnOnce() -> Option<PositiveLength>,
-) -> (Option<PositiveLength>, bool) {
-    match measured {
-        Some(distance) => (Some(distance), false),
-        None => {
-            let stated = stated();
-            let from_dimension = stated.is_some();
-            (stated, from_dimension)
-        }
-    }
 }
 
 pub(in super::super) fn feature_allows_linear_extrusion_with(

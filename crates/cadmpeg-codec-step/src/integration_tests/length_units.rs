@@ -269,11 +269,9 @@ fn step_reader_exposes_chained_conversion_unit_and_conflicting_contexts() {
     assert_eq!(conflict_json["contexts"].as_array().map(Vec::len), Some(2));
     assert_eq!(conflict_json["contexts"][0]["factor_to_mm"], 1.0);
     assert_eq!(conflict_json["contexts"][1]["factor_to_mm"], 25.4);
-    assert!(conflict_result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::DocumentLengthUnitUnresolved.kind()));
+    assert!(conflict_result.report().losses.iter().any(|loss| loss.code
+        == StepLossCode::DocumentLengthUnitUnresolved.kind()
+        && !loss.message.contains("coordinates are unscaled")));
 }
 
 #[test]

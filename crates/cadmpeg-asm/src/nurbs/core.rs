@@ -404,16 +404,18 @@ pub fn surface_cache_resolving_refs(
                 let cache = scope.and_then(|scope| owned_surface_cache(ctx, scope.tokens()));
                 return Ok(cache.transpose()?.map_or(Lookup::Rejected, Lookup::Found));
             }
-            let cache = toks::OwnedDefs::collect(tokens).and_then(|owned| {
-                let (_, scope, markers) =
-                    toks::cache_scope_with_markers_from_owned(tokens, &owned)?;
-                let block = located_solved_surface_with_markers(scope, markers)?;
-                let block = (block.surface, block.controls.end);
-                Some(match fit {
-                    SurfaceCacheFit::OnConstruction => block.0,
-                    SurfaceCacheFit::OnCache => with_fit(block, scope),
+            let cache = toks::OwnedDefs::collect(tokens)
+                .and_then(|owned| {
+                    let (_, scope, markers) =
+                        toks::cache_scope_with_markers_from_owned(tokens, &owned)?;
+                    let block = located_solved_surface_with_markers(scope, markers)?;
+                    let block = (block.surface, block.controls.end);
+                    Some(match fit {
+                        SurfaceCacheFit::OnConstruction => block.0,
+                        SurfaceCacheFit::OnCache => with_fit(block, scope),
+                    })
                 })
-            });
+                .or_else(|| crate::nurbs::pipe::unstamped_pipe_surface(tokens, table));
             Ok(cache.into())
         },
     )
@@ -428,7 +430,12 @@ pub(super) fn owned_surface_cache_resolving_refs(
     toks::first_through_refs(
         (scope.tokens(), table),
         || Ok(()),
-        |tokens| Ok(owned_surface_cache(ctx, tokens).transpose()?.into()),
+        |tokens| {
+            let cache = owned_surface_cache(ctx, tokens)
+                .transpose()?
+                .or_else(|| crate::nurbs::pipe::unstamped_pipe_surface(tokens, table));
+            Ok(cache.into())
+        },
     )
 }
 

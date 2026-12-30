@@ -274,8 +274,7 @@ pub(crate) fn operands<'a>(
         Some(enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?)
     };
     for (slot, expected) in [(10, true), (12, false)] {
-        if !matches!(&property(slot).ok_or(NativeReason::Slot(slot))?.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if *value == expected)
-        {
+        if property(slot).and_then(super::boolean_value) != Some(expected) {
             return Err(NativeReason::Slot(slot));
         }
     }

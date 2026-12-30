@@ -27,7 +27,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
@@ -424,12 +424,13 @@ pub(crate) fn project(
                         .insert(ordinal, index_references.values().to_vec());
                 }
                 PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } => {
-                    let origin = origin.map(|coordinate| coordinate.get() * MM_PER_CM);
+                    let origin =
+                        crate::units::point_mm(&origin.map(cadmpeg_ir::scalar::FiniteReal::get));
                     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
                     selections.axes.insert(
                         ordinal,
                         Axis {
-                            origin: Point3::from(origin),
+                            origin,
                             span: Vector3::from(span),
                         },
                     );

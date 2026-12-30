@@ -870,6 +870,13 @@ pub(crate) fn project(
                 let component = *components.get(&sketch.owner)?;
                 Some((sketch.id.clone(), component.clone()))
             }));
+        read.sketch_owner_components = scope_sketches
+            .records
+            .iter()
+            .map(|sketch| &sketch.owner)
+            .chain(scope_sketches.spatial.iter().map(|sketch| &sketch.owner))
+            .filter_map(|owner| Some((owner.clone(), (*components.get(owner)?).clone())))
+            .collect();
         let body_projected = body::project(
             ctx,
             &mut projected.features,
@@ -1044,8 +1051,54 @@ pub(crate) fn project(
     let mut pose_gap = None;
     let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
-        (Some(_), _) if !ctx.wants(Product::StoredStates) => {
+        (Some(root), walk) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
+            let empty_histories = HashMap::new();
+            let empty_consumed = BTreeMap::new();
+            let empty_working = BTreeSet::new();
+            let mut cleared = state_picks::resolve(
+                ir,
+                records,
+                &state_picks::ScopePickRequest {
+                    scope_definition: &root.definition,
+                    inputs: state_picks::Inputs {
+                        scope_histories: walk
+                            .map(|walk| walk.scope_histories)
+                            .or(member_scope_histories)
+                            .unwrap_or(&empty_histories),
+                        body_tails: &body_tails,
+                        bound_move_faces: &bound_move_faces,
+                    },
+                    head_consumed: &empty_consumed,
+                    head_working: &empty_working,
+                    placed_sources: &placed_sources,
+                },
+                &ctx.policy().limits,
+                &mut marks,
+                losses,
+            )?;
+            finish_restating(
+                records,
+                &mut ir.design,
+                &mut RestateState {
+                    absent_limits: &mut absent_limits,
+                    marks: &mut marks,
+                    incomplete: &mut incomplete,
+                    native_incomplete: &mut native_incomplete,
+                    cleared: &mut cleared,
+                },
+                None,
+                !retain_member_scopes,
+                losses,
+            );
+            extrude::resolve_symmetric_measures(
+                ir,
+                records,
+                Some(&root.definition),
+                &ctx.policy().limits,
+                &mut marks,
+                losses,
+            );
         }
         (Some(root), Some(walk)) => {
             drop(tails);
@@ -1079,6 +1132,7 @@ pub(crate) fn project(
                         bound_move_faces: &bound_move_faces,
                     },
                     head_consumed: &projection.head_consumed,
+                    head_working: &projection.head_working,
                     placed_sources: &placed_sources,
                 },
                 &ctx.policy().limits,

@@ -419,3 +419,36 @@ fn cluster_zero_with_other_cluster_bits_keeps_cluster_and_refuses_duplicate_ids(
         .iter()
         .any(|loss| loss.code.local_code() == "feature.storage-unread"));
 }
+
+mod work_limit {
+    use super::super::*;
+    use crate::test_support::{cluster_and_map, Object};
+
+    #[test]
+    fn shared_record_reads_charge_one_budget_and_report_one_loss() {
+        let (bytes, map) = cluster_and_map(&[Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 16],
+        }]);
+        let maps = [(0, SpaceMap::parse(&map).unwrap())];
+        let cluster = Cluster::parse_with_work(&bytes, &maps, 24).unwrap();
+        let object = cluster.object(1).unwrap();
+        assert!(cluster.charge_scan(&object).is_ok());
+        let mut losses = Vec::new();
+        cluster.state_losses(&mut losses);
+        assert!(losses.is_empty());
+        let shared = cluster.clone();
+        assert!(shared.charge_scan(&object).is_err());
+        assert!(cluster.reads_exhausted());
+        assert_eq!(cluster.object(1), Some(object));
+        cluster.state_losses(&mut losses);
+        cluster.state_losses(&mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::ObjectReadsCapped.note("").code
+        );
+    }
+}

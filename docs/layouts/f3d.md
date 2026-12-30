@@ -1812,8 +1812,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its indexed header is followed by ten zero bytes, the u32 mesh count `1` |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Its indexed header is followed by ten zero bytes, the u32 mesh count `1` |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its indexed header is followed by nine zero bytes, the prefix flag at offset 20 |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | Its indexed header is followed by nine zero bytes, the prefix flag at offset 20 |
+| 20 | 1 | `prefix_flag` | `u8` | little | spec | the prefix flag at offset 20 |
 | 21 | 4 | `mesh_count` | `u32` | little | spec | the u32 mesh count `1` at offset 21 |
 | 25 | 11 | `mesh_reference` | `bytes[11]` | little | spec | the marked mesh-record reference at offset 25 |
 
@@ -1828,13 +1829,14 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 21 | 48 | `box_corners` | `bytes[48]` | little | spec | as six f64 values at offset 21 |
 | 77 | 11 | `scope_reference` | `bytes[11]` | little | spec | the marked scope reference at offset 77 |
+| 88 | 1 | `placement_is_identity` | `u8` | little | spec | the placement flag at offset 88 |
 | 109 | 4 | `coordinate_count` | `u32` | little | spec | the u32 coordinate count `3v` at offset 109 |
 
 Unstated regions:
 
 - `0..21` (21 B): Bytes that the decoder does not read.
 - `69..77` (8 B): Bytes that the decoder does not read.
-- `88..109` (21 B): Bytes that the decoder does not read.
+- `89..109` (20 B): Bytes that the decoder does not read.
 
 ## `inline_mesh_topology`
 
@@ -3276,7 +3278,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 18 B
 
-Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero follow this fixed header.
+Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

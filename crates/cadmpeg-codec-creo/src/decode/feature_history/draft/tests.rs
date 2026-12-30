@@ -57,6 +57,41 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
     );
 }
 
+#[test]
+fn stored_chamfer_dimensions_decide_the_distance() {
+    use crate::feature::dimensions::ModelDimension;
+    let mut scan = crate::test_support::empty_container_scan();
+    let row = |dim_type, value| ModelDimension {
+        offset: 0,
+        dim_type,
+        feature_id: Some(5),
+        value,
+    };
+    for (rows, expected) in [
+        (vec![row(9, Some(2.5)), row(9, Some(2.5))], Some(2.5)),
+        (vec![row(9, Some(2.5)), row(9, Some(3.0))], None),
+        (vec![row(21, Some(2.5))], None),
+        (Vec::new(), None),
+    ] {
+        scan.features.dimensions = rows;
+        let Operation::Chamfer(chamfer) = service_schema_operation(
+            &scan,
+            &CadIr::empty(),
+            5,
+            Some(SchemaClass::Chamfer),
+            "Chamfer",
+        ) else {
+            panic!("chamfer");
+        };
+        assert_eq!(
+            chamfer
+                .distance
+                .map(cadmpeg_ir::scalar::PositiveLength::get),
+            expected
+        );
+    }
+}
+
 fn datum_operation(scan: &crate::container::ContainerScan<'_>, feature_id: u32) -> Operation {
     service_schema_operation(
         scan,

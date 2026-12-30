@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Single-pass ZIP metadata snapshots with budgeted entry opening.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -321,23 +322,26 @@ impl<'bytes> ZipIndex<'bytes> {
             Admission::Indexed(admitted) => admitted,
             Admission::Unreadable(error) => return Ok(Admission::Unreadable(error)),
         };
-        let archive =
-            match zip::ZipArchive::new(index::NamespaceReader::new(bytes, admitted.end_record)) {
-                Ok(archive) => archive,
-                Err(
-                    error @ (zip::result::ZipError::InvalidArchive(_)
-                    | zip::result::ZipError::Io(_)),
-                ) => {
-                    return Ok(Admission::Unreadable(CodecError::malformed(format_args!(
-                        "not a readable ZIP: {error}"
-                    ))));
-                }
-                Err(error) => {
-                    return Err(CodecError::malformed(format_args!(
-                        "not a readable ZIP: {error}"
-                    )))
-                }
-            };
+        let Some(reader) = index::NamespaceReader::new(bytes, admitted.end_record) else {
+            return Ok(Admission::Unreadable(CodecError::malformed(
+                "not a readable ZIP: end record escapes archive",
+            )));
+        };
+        let archive = match zip::ZipArchive::new(reader) {
+            Ok(archive) => archive,
+            Err(
+                error @ (zip::result::ZipError::InvalidArchive(_) | zip::result::ZipError::Io(_)),
+            ) => {
+                return Ok(Admission::Unreadable(CodecError::malformed(format_args!(
+                    "not a readable ZIP: {error}"
+                ))));
+            }
+            Err(error) => {
+                return Err(CodecError::malformed(format_args!(
+                    "not a readable ZIP: {error}"
+                )))
+            }
+        };
         Ok(Admission::Indexed(Self { archive, admitted }))
     }
 }
@@ -874,7 +878,8 @@ fn directory_admission(
 
 fn central_header_at(bytes: &[u8], offset: u64) -> Option<(CentralHeader, u64)> {
     let header = CentralHeader::read(locate::bytes_at(bytes, offset))?;
-    Some((header, offset + u64_from_index(header.len())))
+    let next = offset.checked_add(u64_from_index(header.len()))?;
+    Some((header, next))
 }
 
 fn central_directory_inventory(
@@ -901,9 +906,11 @@ fn central_directory_inventory(
 fn count_central_names(bytes: &[u8], central_start: u64) -> Result<usize, CodecError> {
     let mut offset = central_start;
     let mut names = BTreeSet::new();
-    let mut entry_count = 0;
+    let mut entry_count = 0_usize;
     while let Some((header, next)) = central_header_at(bytes, offset) {
-        entry_count += 1;
+        entry_count = entry_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("ZIP entry count overflows"))?;
         let name = locate::bytes_at(bytes, offset)
             .get(header.name())
             .ok_or_else(|| CodecError::malformed("truncated ZIP central name"))?;
@@ -1004,7 +1011,9 @@ fn physical_ledger(
             "ZIP central directory begins after the archive".into(),
         ));
     }
-    for (index, entry) in local_order.iter().enumerate() {
+    let mut locals = local_order.as_slice();
+    while let Some((&entry, tail)) = locals.split_first() {
+        locals = tail;
         let Some(data_start) = entry.data_start else {
             let range = entry.stored_range()?;
             push_region(
@@ -1024,9 +1033,28 @@ fn physical_ledger(
                     entry.name
                 ))
             })?;
-        let fixed_end = entry.header_start + u64_from_index(header.name().start);
-        let name_end = entry.header_start + u64_from_index(header.name().end);
-        let extra_end = entry.header_start + u64_from_index(header.extra().end);
+        let offset_overflow = || {
+            CodecError::malformed(format_args!(
+                "local header offset overflows for {}",
+                entry.name
+            ))
+        };
+        let sig_end = entry
+            .header_start
+            .checked_add(4)
+            .ok_or_else(offset_overflow)?;
+        let fixed_end = entry
+            .header_start
+            .checked_add(u64_from_index(header.name().start))
+            .ok_or_else(offset_overflow)?;
+        let name_end = entry
+            .header_start
+            .checked_add(u64_from_index(header.name().end))
+            .ok_or_else(offset_overflow)?;
+        let extra_end = entry
+            .header_start
+            .checked_add(u64_from_index(header.extra().end))
+            .ok_or_else(offset_overflow)?;
         if extra_end != data_start {
             return Err(CodecError::malformed(format_args!(
                 "local header lengths disagree for {}",
@@ -1036,12 +1064,12 @@ fn physical_ledger(
         push_region(
             &mut regions,
             entry.header_start,
-            entry.header_start + 4,
+            sig_end,
             ZipSpanRole::LocalSignature(entry.name.clone()),
         );
         push_region(
             &mut regions,
-            entry.header_start + 4,
+            sig_end,
             fixed_end,
             ZipSpanRole::LocalFields(entry.name.clone()),
         );
@@ -1064,9 +1092,7 @@ fn physical_ledger(
             ZipSpanRole::CompressedPayload(entry.name.clone()),
         );
 
-        let next = local_order
-            .get(index + 1)
-            .map_or(central_begin, |next| next.header_start);
+        let next = tail.first().map_or(central_begin, |next| next.header_start);
         if entry.data_end()? > next {
             return Err(CodecError::malformed(format_args!(
                 "compressed payload overlaps following ZIP record for {}",
@@ -1117,9 +1143,28 @@ fn physical_ledger(
                     entry.name
                 ))
             })?;
-        let fixed_end = entry.central_start + u64_from_index(header.name().start);
-        let name_end = entry.central_start + u64_from_index(header.name().end);
-        let extra_end = entry.central_start + u64_from_index(header.extra().end);
+        let offset_overflow = || {
+            CodecError::malformed(format_args!(
+                "central header offset overflows for {}",
+                entry.name
+            ))
+        };
+        let sig_end = entry
+            .central_start
+            .checked_add(4)
+            .ok_or_else(offset_overflow)?;
+        let fixed_end = entry
+            .central_start
+            .checked_add(u64_from_index(header.name().start))
+            .ok_or_else(offset_overflow)?;
+        let name_end = entry
+            .central_start
+            .checked_add(u64_from_index(header.name().end))
+            .ok_or_else(offset_overflow)?;
+        let extra_end = entry
+            .central_start
+            .checked_add(u64_from_index(header.extra().end))
+            .ok_or_else(offset_overflow)?;
         if record_end > len {
             return Err(CodecError::malformed(format_args!(
                 "truncated central header for {}",
@@ -1129,12 +1174,12 @@ fn physical_ledger(
         push_region(
             &mut regions,
             entry.central_start,
-            entry.central_start + 4,
+            sig_end,
             ZipSpanRole::CentralSignature(entry.name.clone()),
         );
         push_region(
             &mut regions,
-            entry.central_start + 4,
+            sig_end,
             fixed_end,
             ZipSpanRole::CentralFields(entry.name.clone()),
         );
@@ -1171,23 +1216,34 @@ fn parse_data_descriptor(
 ) -> Result<u64, CodecError> {
     let start = entry.data_end()?;
     let descriptor = locate::bytes_at(bytes, start);
-    let signature = descriptor.starts_with(b"PK\x07\x08").then_some(4);
+    let signature = descriptor.starts_with(b"PK\x07\x08").then_some(4_usize);
     let widths = if header.has_wide_sizes() {
         [8_usize, 4]
     } else {
         [4, 8]
     };
-    for values in signature.into_iter().chain([0]) {
+    for values in signature.into_iter().chain([0_usize]) {
         for width in widths {
-            let end = start + u64_from_index(values + 4 + 2 * width);
+            let Some(size_off) = values.checked_add(4) else {
+                continue;
+            };
+            let Some(expanded_off) = size_off.checked_add(width) else {
+                continue;
+            };
+            let Some(desc_len) = expanded_off.checked_add(width) else {
+                continue;
+            };
+            let Some(end) = start.checked_add(u64_from_index(desc_len)) else {
+                continue;
+            };
             let size_at = |at| match width {
                 4 => View::u32_le_at(descriptor, at).map(u64::from),
                 _ => View::u64_le_at(descriptor, at),
             };
             if end <= record_end
                 && View::u32_le_at(descriptor, values) == Some(entry.crc32)
-                && size_at(values + 4) == Some(entry.compressed_size)
-                && size_at(values + 4 + width) == Some(entry.uncompressed_size)
+                && size_at(size_off) == Some(entry.compressed_size)
+                && size_at(expanded_off) == Some(entry.uncompressed_size)
             {
                 return Ok(end);
             }
@@ -1217,7 +1273,10 @@ fn classify_end_records(
                 ZipSpanRole::EndRecord,
                 EndRecord::read(record).map(|record| u64_from_index(record.len())),
             ),
-            _ => (ZipSpanRole::Padding { entry: None }, Some(len - offset)),
+            _ => (
+                ZipSpanRole::Padding { entry: None },
+                len.checked_sub(offset),
+            ),
         };
         let end = size
             .and_then(|size| offset.checked_add(size))
@@ -1251,7 +1310,9 @@ fn partition(len: u64, regions: &[PhysicalSpan]) -> Result<Vec<PhysicalSpan>, Co
             .get(region_index)
             .is_some_and(|region| region.end <= start)
         {
-            region_index += 1;
+            region_index = region_index.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("physical ZIP ledger index overflow".into())
+            })?;
         }
         let owner = ordered_regions
             .get(region_index)

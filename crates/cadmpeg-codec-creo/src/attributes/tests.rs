@@ -99,3 +99,38 @@ fn the_array_opener_can_follow_closes_or_the_label() {
     }
     assert_eq!(read(b"\xf4\xf6", 0xf8), Err(Cause::Undecoded));
 }
+
+#[test]
+fn grouped_form_three_and_four_byte_ieee_prefixes_keep_the_next_field_boundary() {
+    for bytes in [&b"\x2b\xf0\0\0"[..], &b"\xeb\x3f\xf0\0\0"[..]] {
+        let mut view = View::over_retained(bytes);
+        assert!(matches!(super::real(&mut view), Some(Value::Real(Some(value))) if value == 1.0));
+        assert!(view.unread().is_empty());
+        assert!(super::real(&mut View::over_retained(
+            bytes.get(..bytes.len().checked_sub(1).unwrap()).unwrap()
+        ))
+        .is_none());
+    }
+}
+
+#[test]
+fn signed_integers_preserve_null_sign_and_literal_boundaries() {
+    for (bytes, expected) in [
+        (&b"\xf6"[..], None),
+        (b"\x01", Some(1)),
+        (b"\xf5\x01", Some(-1)),
+        (b"\xea\x01\x02\x03", Some(0x01_02_03)),
+        (b"\xeb\x01\x02\x03\x04", Some(0x01_02_03_04)),
+    ] {
+        let mut view = View::over_retained(bytes);
+        assert_eq!(
+            super::signed_integer(&mut view),
+            Some(super::StoredInteger(expected))
+        );
+        assert!(view.unread().is_empty());
+        let end = bytes.len().checked_sub(1).unwrap();
+        assert!(
+            super::signed_integer(&mut View::over_retained(bytes.get(..end).unwrap())).is_none()
+        );
+    }
+}
