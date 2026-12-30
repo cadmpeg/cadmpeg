@@ -365,6 +365,9 @@ const DIM_HANDLE_LEAD: usize = 42;
 
 const DIM_HANDLE_RELATION_LEAD: usize = 56;
 
+/// The bytes of a sketch dimension handle after its first reference.
+const SK_DIM_HANDLE_HEAD: usize = 10;
+
 /// The u32 `8` and u32 `16` before a sketch dimension handle's last values.
 const SK_DIM_HANDLE_END_MARK: [u8; 8] = [8, 0, 0, 0, 16, 0, 0, 0];
 
@@ -448,7 +451,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     } else {
         const SK_DIM_UNIT_LEAD_OBJ: usize = SK_DIM_UNIT_LEAD + 2;
         r.p = r.tag_end(r.p);
-        r.skip(SK_DIM_UNIT_LEAD);
+        r.skip(SK_DIM_HANDLE_HEAD);
         let mut units = Vec::new();
         if r.zeros(r.p, SK_DIM_UNIT_LEAD)
             && r.p
@@ -842,7 +845,7 @@ pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dimhandle_tail, placement_with};
+    use super::{dimhandle_tail, placement_with, skdimhandle, DIM_HANDLE_BARE_ZEROS};
     use crate::framed_string::MARKER as STRING_MARKER;
     use crate::test_support::carchive::read_with;
 
@@ -872,6 +875,31 @@ mod tests {
             r.p
         });
         assert_eq!(end_dimension, body_start + 266 + 44);
+    }
+
+    #[test]
+    fn a_sketch_dimension_handle_holds_ten_bytes_between_its_reference_and_its_strings() {
+        let handle = |head: usize| {
+            let mut bytes = vec![0; DIM_HANDLE_BARE_ZEROS];
+            bytes.extend([0, 0xff, 0xff, 0xff, 0xff]);
+            bytes.extend([0; 6]);
+            bytes.extend([0x34, 0x12]);
+            bytes.extend(vec![7; head]);
+            for _ in 0..4 {
+                bytes.extend(STRING_MARKER);
+                bytes.push(0);
+            }
+            bytes.extend([0; 310]);
+            crate::test_support::carchive::read_with_classes(
+                &bytes,
+                std::collections::HashMap::new(),
+                1,
+                Some(17_000),
+                |reader| skdimhandle(reader).map(|_| reader.p == bytes.len()),
+            )
+        };
+        assert_eq!(handle(10), Ok(true));
+        assert!(handle(6).is_err());
     }
 
     #[test]

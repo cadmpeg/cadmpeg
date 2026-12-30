@@ -49,7 +49,7 @@ fn decode_general_note_defaulted_final_string_claims_no_trailing_property_group(
 fn decode_new_general_note_reads_a_final_string_present_in_part() {
     let bytes = owned_test_file(&[OwnedTestEntity::new(213, 0, "NOTE", "00000200", "213,1,1,0,0,0,0,0,0,0,0,0,2,1,1,1,1,0,1,0,,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,1HA,1,1,1,1,0,1,0,,2;")]);
     let result = decode(bytes);
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let annotation = &crate::test_support::iges_arena(&result, "annotations")[0];
     let fields = annotation.fields().unwrap();
     let strings = fields["strings"].as_array().unwrap();
 
@@ -189,7 +189,7 @@ fn decode_v5_general_note_one_blank_string_as_null() {
     };
 
     let v4 = decode(file(global_v4));
-    let v4_text = &v4.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0]
+    let v4_text = &crate::test_support::iges_arena(&v4, "annotations")[0]
         .fields()
         .unwrap()["strings"][0]["text"];
     assert_eq!(
@@ -198,7 +198,7 @@ fn decode_v5_general_note_one_blank_string_as_null() {
     );
 
     let v5 = decode(file(global_v5));
-    let v5_text = &v5.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0]
+    let v5_text = &crate::test_support::iges_arena(&v5, "annotations")[0]
         .fields()
         .unwrap()["strings"][0];
     assert_eq!(v5_text["declared_character_count"], 1);
@@ -225,8 +225,7 @@ fn decode_general_note_accepts_each_standard_form_at_its_minimum_count() {
         let strings = vec!["X"; count];
         let bytes = note_file_with_form(212, form, general_note_parameters(count, &strings, 0));
         let result = decode(bytes);
-        let annotation =
-            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+        let annotation = &crate::test_support::iges_arena(&result, "annotations")[0];
 
         assert_eq!(annotation.fields().unwrap()["form"], form);
         assert_eq!(
@@ -361,8 +360,7 @@ fn decode_new_general_note_overdeclared_count_reads_no_string_and_charges_the_lo
                 },
             )
             .unwrap();
-        let annotation =
-            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+        let annotation = &crate::test_support::iges_arena(&result, "annotations")[0];
 
         assert_eq!(annotation.fields().unwrap()["declared_string_count"], 2);
         assert!(annotation.fields().unwrap()["strings"]
@@ -434,4 +432,32 @@ fn decode_new_general_note_resolves_only_the_text_font_pointer_that_names_a_type
     assert_eq!(pointers[0]["resolution"], "resolved");
     assert_eq!(pointers[1]["parameter_index"], 44);
     assert_eq!(pointers[1]["resolution"], "dangling");
+}
+
+#[test]
+fn decode_radius_dimension_center_leader_requires_form_4_in_v5() {
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            "00010100",
+            "212,1,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HR;",
+        ),
+        OwnedTestEntity::new(214, 1, "LEAD1", "00010100", "214,1,0.5,0.2,0,1,1,0,0,2,0;"),
+        OwnedTestEntity::new(214, 1, "LEAD2", "00010100", "214,1,0.5,0.2,0,2,2,0,0,3,0;"),
+        OwnedTestEntity::new(222, 1, "RAD", "00000100", "222,1,3,0,0,5;"),
+    ]);
+    let result = decode(bytes);
+    let annotation = crate::test_support::record_where(
+        iges_arena(&result, "annotations"),
+        "kind",
+        "radius_dimension",
+    );
+    let fields = annotation.fields().unwrap();
+    assert_eq!(fields["leaders"][0], "iges:presentation:annotation#D3");
+    assert!(
+        fields["leaders"][1].is_null(),
+        "expected non-form-4 center leader to be rejected in V5, got: {fields:#?}"
+    );
 }

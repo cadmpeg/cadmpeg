@@ -361,15 +361,21 @@ pub(crate) fn reported_count(
         .count()
 }
 
+pub(crate) fn loss_count(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    code: crate::loss::IgesLossCode,
+) -> usize {
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .count()
+}
+
 pub(crate) fn code_count(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
 ) -> usize {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
+    loss_count(&report.losses, code)
 }
 
 pub(crate) fn reports_text(
