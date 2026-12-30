@@ -187,7 +187,9 @@ pub(crate) fn decode(
             has_design || !lowerer.ir.model.tessellations.is_empty() || external_count > 0;
 
         if has_design {
-            if !lowerer.members.is_empty() {
+            if lowerer.members.is_empty() {
+                lowerer.ir.scope_entry(&root_def);
+            } else {
                 let container_id = ContainerId::mint("openscad:design:container#root")
                     .map_err(|err| CodecError::Malformed(format!("invalid container id: {err}")))?;
                 lowerer.ir.add_scope_timeline_members(
@@ -198,8 +200,6 @@ pub(crate) fn decode(
                     Vec::new(),
                     None,
                 );
-            } else {
-                lowerer.ir.scope_entry(&root_def);
             }
         }
 

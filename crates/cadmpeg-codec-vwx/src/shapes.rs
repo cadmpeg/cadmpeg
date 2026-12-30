@@ -1454,7 +1454,7 @@ impl ShapesDecoder<'_, '_, '_> {
     }
 
     fn install_scope_bucket(
-        def_id: ProductDefinitionId,
+        def_id: &ProductDefinitionId,
         timeline_key: &str,
         bucket: ScopeBucket,
         ir: &mut CadIr,
@@ -1485,7 +1485,7 @@ impl ShapesDecoder<'_, '_, '_> {
             let container_id = ContainerId::mint(key)
                 .map_err(|err| CodecError::malformed(format!("invalid timeline id: {err:?}")))?;
             ir.add_scope_timeline_members(
-                &def_id,
+                def_id,
                 container_id.clone(),
                 None,
                 group.members,
@@ -1512,7 +1512,7 @@ impl ShapesDecoder<'_, '_, '_> {
             let container_id = ContainerId::mint(key)
                 .map_err(|err| CodecError::malformed(format!("invalid timeline id: {err:?}")))?;
             ir.add_scope_timeline_members(
-                &def_id,
+                def_id,
                 container_id,
                 None,
                 loose_members,
@@ -1524,7 +1524,7 @@ impl ShapesDecoder<'_, '_, '_> {
         if !installed_any_root {
             return Ok(false);
         }
-        ir.scope_entry(&def_id).current.extend(current);
+        ir.scope_entry(def_id).current.extend(current);
         Ok(true)
     }
 
@@ -1552,7 +1552,7 @@ impl ShapesDecoder<'_, '_, '_> {
                     root_id
                 };
             installed_any |= Self::install_scope_bucket(
-                def_id,
+                &def_id,
                 "timeline",
                 root_bucket,
                 ir,
@@ -1568,7 +1568,7 @@ impl ShapesDecoder<'_, '_, '_> {
             }
             let timeline_key = format!("{stem}.timeline");
             installed_any |= Self::install_scope_bucket(
-                def_id,
+                &def_id,
                 &timeline_key,
                 bucket,
                 ir,

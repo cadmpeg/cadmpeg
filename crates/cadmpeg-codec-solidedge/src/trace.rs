@@ -144,7 +144,7 @@ fn alternate(
             )
         },
     )?
-    .map(|[_, (found, _)]| found))
+    .map(|[_, (found, ())]| found))
 }
 
 fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> {
