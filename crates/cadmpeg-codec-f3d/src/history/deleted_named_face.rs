@@ -53,7 +53,7 @@ pub(super) fn select(
             Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Face operand {} selects preceding face {face}, the only one that repeats every name of the first prefix operand of its recipe: no other rule selects a single face, and the operation deletes this one.",
                 operand.id
-            )))
+            )).about(&operand.id))
         }
         Err(BudgetExhausted) => Some(work_exceeded(operand)),
     }

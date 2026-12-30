@@ -93,10 +93,12 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
         }
         if !bound {
             losses.push(
-                crate::loss::F3dLossCode::FeatureExtrudeSketchTextSkipped.note(format!(
-                    "Feature {owner}: {} sketch-text extrude profile(s) were skipped.",
-                    candidate.picks.len(),
-                )),
+                crate::loss::F3dLossCode::FeatureExtrudeSketchTextSkipped
+                    .note(format!(
+                        "Feature {owner}: {} sketch-text extrude profile(s) were skipped.",
+                        candidate.picks.len(),
+                    ))
+                    .about(&owner),
             );
         }
     }
