@@ -78,8 +78,10 @@ pub(crate) fn project(
             let loss_start = losses.len();
             let edges = match slot(object, end, hem_slots::EDGE)
                 .and_then(|id| named_of_class(cluster, types, id, "edge", PROXY_CLASS))
-                .and_then(|proxy| sheet_edges(&proxy))
-            {
+                .and_then(|proxy| {
+                    cluster.charge_scan(&proxy)?;
+                    sheet_edges(&proxy)
+                }) {
                 Ok((edges, stated)) => {
                     if !stated {
                         unread(losses, entry, UNREAD_EDGE_RECORD);

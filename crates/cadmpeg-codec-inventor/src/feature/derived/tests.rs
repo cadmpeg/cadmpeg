@@ -5,7 +5,7 @@ use cadmpeg_core::serde_erase::json;
 use super::{parse_component, parse_source};
 use crate::feature::PmDcFeaturePropertyPayload;
 use crate::layout::pm_dc_derived_component_fields as fields;
-use crate::test_support::test_fixtures::{content, push_u32};
+use crate::test_support::test_fixtures::{content, content_at, push_u32};
 
 fn component() -> Vec<u8> {
     let mut bytes = content(4);
@@ -205,4 +205,42 @@ fn derived_parser_dispatches_malformed_v19_component_for_issue_reporting() {
         parse_fn.parse(&ctx, root, 19),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
+}
+
+#[test]
+fn null_references_are_read_from_version_18_and_refused_in_version_16() {
+    let read = |bytes: &[u8], source, version| match parsed(bytes, source, version) {
+        Ok(payload) => {
+            let crate::feature::PmDcFeaturePropertyKind::Derived { definition } = payload.kind
+            else {
+                panic!("version {version}: derived record")
+            };
+            let indices = definition.references();
+            Some(indices.iter().map(|reference| reference.index()).collect())
+        }
+        Err(cadmpeg_core::CodecError::Malformed(_)) => None,
+        Err(error) => panic!("version {version}: {error}"),
+    };
+    let mut source = content_at(4, 16, &[]);
+    push_u32(&mut source, 0);
+    assert_eq!(read(&source, true, 16), None::<Vec<u32>>);
+    for version in 18..=31 {
+        let stamps = usize::from(version >= 23) + usize::from(version >= 25);
+        let mut source = content_at(4, version, &[-1, -1][..stamps]);
+        push_u32(&mut source, 0);
+        assert_eq!(read(&source, true, version), Some(vec![0]));
+
+        let mut component = content_at(4, version, &[]);
+        push_u32(&mut component, u32::MAX);
+        for value in [0x8000_0001, 0, 0x8000_0003, 0x8000_0004] {
+            push_u32(&mut component, value);
+        }
+        for value in [fields::MARKER_VALUE, fields::COUNT_VALUE, 0] {
+            push_u32(&mut component, value);
+        }
+        if version >= 21 {
+            push_u32(&mut component, 0);
+        }
+        assert_eq!(read(&component, false, version), Some(vec![1, 0, 3, 4, 0]));
+    }
 }

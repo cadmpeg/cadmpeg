@@ -56,6 +56,7 @@ const COMPONENT_TYPES: [[u8; 16]; 5] = [
         0xdf,
     ],
 ];
+const NULL_REFERENCE: PmDcReference = PmDcReference::from_packed(0);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Property {
@@ -154,7 +155,8 @@ fn parse_source(
     }
     parse_property(source, version, "derived source", |cursor| {
         let component = cursor.reference("derived component")?;
-        if !local_reference(component) {
+        let null = version != 16 && component == NULL_REFERENCE;
+        if !null && !local_reference(component) {
             return Err(CodecError::malformed(
                 "Inventor derived source component reference is invalid",
             ));
@@ -188,7 +190,11 @@ fn parse_component(
             cursor.reference("derived transform")?,
             cursor.reference("derived component reference 3")?,
         ];
-        if !references.into_iter().all(local_reference) {
+        let [first, second, transform, fourth] = references;
+        let null = second == NULL_REFERENCE;
+        if ![first, transform, fourth].into_iter().all(local_reference)
+            || (!null && !local_reference(second))
+        {
             return Err(CodecError::malformed(
                 "Inventor derived component reference is invalid",
             ));
@@ -201,7 +207,7 @@ fn parse_component(
             ));
         }
         let terminal = cursor.reference("derived component terminal")?;
-        if !local_reference(terminal) {
+        if (null && terminal != NULL_REFERENCE) || (!null && !local_reference(terminal)) {
             return Err(CodecError::malformed(
                 "Inventor derived component terminal reference is invalid",
             ));
