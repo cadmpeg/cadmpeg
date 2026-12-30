@@ -792,14 +792,9 @@ fn hole_template_candidates<T>(
     eligible: impl Fn(&FeatureOperationLabel) -> bool,
     mut build: impl FnMut(&FeaturePayloadString, String, String, String) -> Option<T>,
 ) -> Vec<T> {
-    let labels_by_id = labels
-        .iter()
-        .map(|label| (label.id.as_str(), label))
-        .collect::<BTreeMap<_, _>>();
-    let records_by_id = records
-        .iter()
-        .map(|record| (record.id.as_str(), record))
-        .collect::<BTreeMap<_, _>>();
+    let labels_by_id = crate::native::attach::index_last_by_id(labels, |label| label.id.as_str());
+    let records_by_id =
+        crate::native::attach::index_last_by_id(records, |record| record.id.as_str());
     let mut candidates = BTreeMap::new();
     for string in strings {
         let Some(record) = records_by_id.get(string.operation_record.as_str()) else {
@@ -1157,25 +1152,17 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureHolePackageConstructionGroupLane>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut lanes = Vec::new();
-    try_visit_feature_history_operation_records(
+    super::collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "hole-package-construction-group-lane",
+        |_section, record, entry_offset, id, operation_label| {
             let Some(lane) = crate::om::hole_package_construction_group_lane(record.payload_view())
             else {
-                return Ok(());
+                return Ok(None);
             };
             let Some(references) = package_lane_references(&indexed, entry_offset, &lane) else {
-                return Ok(());
+                return Ok(None);
             };
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            let id = format_feature_history_id(
-                "hole-package-construction-group-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
             let source_offset = entry_offset
                 .checked_add(cadmpeg_core::decode::u64_from_index(
                     record.payload_offset(),
@@ -1188,7 +1175,7 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
                         "NX hole package construction group lane source offset overflows",
                     )
                 })?;
-            lanes.push(FeatureHolePackageConstructionGroupLane {
+            Ok(Some(FeatureHolePackageConstructionGroupLane {
                 id,
                 operation_label,
                 selector: lane.selector,
@@ -1196,11 +1183,9 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
                 references,
                 payload_offset: cadmpeg_core::decode::u64_from_index(lane.offset),
                 source_offset,
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(lanes)
+    )
 }
 
 fn simple_hole_group_key(group: &FeatureSimpleHoleConstructionGroup) -> [&str; 4] {
