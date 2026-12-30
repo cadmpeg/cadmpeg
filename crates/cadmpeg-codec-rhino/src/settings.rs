@@ -16,8 +16,8 @@ use cadmpeg_ir::scalar::{
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, open_long_chunk, warn_checksum, ArchiveVersion,
-    BoundedReader, FramingError,
+    checksum_note, open_versioned_anonymous, warn_checksum, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
@@ -880,16 +880,6 @@ pub(crate) struct DocumentMetadata {
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
-fn finite_array<const N: usize>(
-    offset: usize,
-    values: [f64; N],
-    label: &str,
-) -> Result<FiniteVector<N>, FramingError> {
-    FiniteVector::new(values).ok_or_else(|| {
-        FramingError::structural(offset, format!("{label} contains a nonfinite value"))
-    })
-}
-
 pub(crate) fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, FramingError> {
     Ok(Point3(FiniteVector::from(read_finite_array::<
         3,
@@ -905,9 +895,10 @@ pub(crate) fn vector(reader: &mut BoundedReader<'_>) -> Result<Vector3, FramingE
 }
 
 pub(crate) fn interval(reader: &mut BoundedReader<'_>) -> Result<Interval, FramingError> {
-    let offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?];
-    Ok(Interval(finite_array(offset, values, "interval")?))
+    Ok(Interval(FiniteVector::from(read_finite_array::<
+        2,
+        FiniteReal,
+    >(reader, "interval")?)))
 }
 
 pub(crate) fn plane(reader: &mut BoundedReader<'_>) -> Result<Plane, FramingError> {
@@ -915,18 +906,13 @@ pub(crate) fn plane(reader: &mut BoundedReader<'_>) -> Result<Plane, FramingErro
     let xaxis = vector(reader)?;
     let yaxis = vector(reader)?;
     let zaxis = vector(reader)?;
-    let equation_offset = reader.position();
-    let equation = [reader.f64()?, reader.f64()?, reader.f64()?, reader.f64()?];
+    let equation = read_finite_array::<4, FiniteReal>(reader, "plane equation")?;
     Ok(Plane {
         origin: CoordinateLane::Admitted(origin.0),
         xaxis: xaxis.0,
         yaxis: yaxis.0,
         zaxis: zaxis.0,
-        equation: CoordinateLane::Admitted(finite_array(
-            equation_offset,
-            equation,
-            "plane equation",
-        )?),
+        equation: CoordinateLane::Admitted(FiniteVector::from(equation)),
     })
 }
 
@@ -939,12 +925,10 @@ pub(crate) fn bbox(reader: &mut BoundedReader<'_>) -> Result<BoundingBox, Framin
 
 /// Reads a finite row-major transform.
 pub(crate) fn xform(reader: &mut BoundedReader<'_>) -> Result<Xform, FramingError> {
-    let offset = reader.position();
-    let mut values = [0.0; 16];
-    for value in &mut values {
-        *value = reader.f64()?;
-    }
-    Ok(Xform(finite_array(offset, values, "transform")?))
+    Ok(Xform(FiniteVector::from(read_finite_array::<
+        16,
+        FiniteReal,
+    >(reader, "transform")?)))
 }
 
 pub(crate) fn utf16_payload<'a>(reader: &mut BoundedReader<'a>) -> Result<&'a [u8], FramingError> {
@@ -1049,16 +1033,13 @@ fn parse_layer_extensions(
     parent_id: Option<Uuid>,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<LayerPerViewportSettings>, FramingError> {
-    let (outer, mut outer_reader) = open_long_chunk(
+    let (outer, mut outer_reader, (major, minor)) = open_versioned_anonymous(
         data,
         descriptor.payload_range.start,
         descriptor.payload_range.end,
         archive,
-        ANONYMOUS,
         "layer extensions payload is not a long anonymous chunk",
     )?;
-    let major = outer_reader.i32()?;
-    let minor = outer_reader.i32()?;
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             outer.body().start,
@@ -2066,14 +2047,7 @@ fn rendering_chunk(
 }
 
 fn rendering_count(reader: &mut BoundedReader<'_>) -> Result<usize, FramingError> {
-    let count = reader.i32()?;
-    checked_count_bytes(
-        count,
-        1,
-        reader.remaining(),
-        MAX_ARRAY_ITEMS,
-        reader.position(),
-    )
+    reader.checked_count(1, MAX_ARRAY_ITEMS)
 }
 
 fn rendering_checksum(note: Option<String>, warnings: &mut Diagnostics) {
@@ -2311,15 +2285,8 @@ pub(crate) fn read_linetype_segments(
     reader: &mut BoundedReader<'_>,
     mut segment: impl FnMut(FiniteReal, u32),
 ) -> Result<(), FramingError> {
-    let count = reader.i32()?;
-    let bytes = checked_count_bytes(
-        count,
-        12,
-        reader.remaining(),
-        MAX_ARRAY_ITEMS,
-        reader.position(),
-    )?;
-    for _ in 0..bytes / 12 {
+    let count = reader.checked_count(12, MAX_ARRAY_ITEMS)?;
+    for _ in 0..count {
         let length = read_finite(reader, "linetype segment length")?;
         segment(length, reader.u32()?);
     }
@@ -2371,15 +2338,8 @@ pub(crate) fn read_linetype_style(
             item = reader.u8()?;
         }
         if item == 5 {
-            let count = reader.i32()?;
-            let bytes = checked_count_bytes(
-                count,
-                16,
-                reader.remaining(),
-                MAX_ARRAY_ITEMS,
-                reader.position(),
-            )?;
-            for _ in 0..bytes / 16 {
+            let count = reader.checked_count(16, MAX_ARRAY_ITEMS)?;
+            for _ in 0..count {
                 taper([reader.f64()?, reader.f64()?]);
             }
             item = reader.u8()?;

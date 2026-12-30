@@ -43,7 +43,7 @@ use crate::brep::{
     RawTrimIso, RawTrimKind, ValidatedRawBrep,
 };
 use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
-use crate::container::{framing_error, give_up_retained, V1_RECORD_PART};
+use crate::container::{framing_error, give_up_part, V1_RECORD_PART};
 use crate::curves::DecodedGeometry;
 use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
 use crate::decode::ObjectDisplay;
@@ -623,12 +623,11 @@ impl V1Records<'_, '_> {
         message: std::fmt::Arguments<'_>,
     ) -> Result<(), CodecError> {
         self.keep_opaque(chunk)?;
-        self.given_up.push(give_up_retained(
+        self.given_up.push(give_up_part(
             self.ctx,
             self.data,
             V1_RECORD_PART,
             chunk.range(),
-            None,
             cause,
             format_args!("{}: {message}", code.kind()),
         )?);

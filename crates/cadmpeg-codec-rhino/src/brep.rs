@@ -2693,17 +2693,7 @@ fn raw_array_start(
             format!("unsupported {label} array version"),
         ));
     }
-    let count = count(reader, MAX_BREP_ITEMS)?;
-    if count
-        .checked_mul(minimum_record_bytes)
-        .is_none_or(|bytes| bytes > reader.remaining())
-    {
-        return Err(error(
-            reader.position(),
-            format!("{label} count exhausts payload before allocation"),
-        ));
-    }
-    Ok(count)
+    Ok(reader.checked_count(minimum_record_bytes, MAX_BREP_ITEMS)?)
 }
 
 fn anonymous_array_start(reader: &mut BoundedReader<'_>) -> Result<usize, GeometryError> {
@@ -2729,25 +2719,7 @@ fn indexes(reader: &mut BoundedReader<'_>) -> Result<Vec<i32>, GeometryError> {
 }
 
 fn count(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, GeometryError> {
-    let count_offset = reader.position();
-    let value = reader.i32()?;
-    if value < 0 {
-        return Err(error(count_offset, "Brep count exceeds cap"));
-    }
-    let count = usize::try_from(value).map_err(|_| error(reader.position(), "count overflow"))?;
-    if count > cap {
-        return Err(GeometryError::undecoded(
-            count_offset,
-            "Brep count exceeds cap",
-        ));
-    }
-    let minimum = count
-        .checked_mul(4)
-        .ok_or_else(|| error(reader.position(), "count overflow"))?;
-    if minimum > reader.remaining() {
-        return Err(error(reader.position(), "Brep count exhausts payload"));
-    }
-    Ok(count)
+    Ok(reader.checked_count(4, cap)?)
 }
 
 fn position(value: Option<i32>) -> Option<usize> {

@@ -21,7 +21,7 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk,
+    checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk, open_versioned_anonymous,
     warn_checksum, ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
@@ -1946,10 +1946,7 @@ fn parse_texture(
     let border_color = reader.array()?;
     let transparent_color = reader.array()?;
     let transparency = uuid(&mut reader)?;
-    let bump_scale = [
-        read_finite(&mut reader, "bump scale minimum")?,
-        read_finite(&mut reader, "bump scale maximum")?,
-    ];
+    let bump_scale = read_finite_array::<2, FiniteReal>(&mut reader, "bump scale")?;
     let alpha_blend = [
         read_finite(&mut reader, "alpha blend constant")?,
         read_finite(&mut reader, "alpha blend coefficient")?,
@@ -1958,12 +1955,7 @@ fn parse_texture(
         read_finite(&mut reader, "alpha blend coefficient")?,
     ];
     let rgb_blend_constant = reader.array()?;
-    let rgb_blend = [
-        read_finite(&mut reader, "RGB blend coefficient")?,
-        read_finite(&mut reader, "RGB blend coefficient")?,
-        read_finite(&mut reader, "RGB blend coefficient")?,
-        read_finite(&mut reader, "RGB blend coefficient")?,
-    ];
+    let rgb_blend = read_finite_array::<4, FiniteReal>(&mut reader, "RGB blend coefficient")?;
     let blend_order = reader.i32()?;
     let mut file_reference_range = None;
     let file_reference = if version.1 >= 1 {
@@ -2044,15 +2036,13 @@ fn texture_array(
     losses: &mut Vec<LossNote>,
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<TextureRecord>, Range<usize>), FramingError> {
-    let (chunk, mut values) = open_long_chunk(
+    let (chunk, mut values, version) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "texture array is not anonymous",
     )?;
-    let version = (values.i32()?, values.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             values.position(),
@@ -2416,15 +2406,8 @@ fn parse_material(
     };
     let mut channels = Vec::new();
     if minor >= 2 || modern {
-        let count = reader.i32()?;
-        let bytes = crate::chunks::checked_count_bytes(
-            count,
-            20,
-            reader.remaining(),
-            1 << 16,
-            reader.position(),
-        )?;
-        for _ in 0..bytes / 20 {
+        let count = reader.checked_count(20, 1 << 16)?;
+        for _ in 0..count {
             channels.push(MaterialChannelRecord {
                 source_uuid: uuid(&mut reader)?.to_string(),
                 channel: reader.i32()?,
@@ -2794,16 +2777,9 @@ fn hatch_line_fields(reader: &mut BoundedReader<'_>) -> Result<SourceHatchLine, 
         read_finite(reader, "hatch-line offset")?,
         read_finite(reader, "hatch-line offset")?,
     ];
-    let count = reader.i32()?;
-    let bytes = crate::chunks::checked_count_bytes(
-        count,
-        8,
-        reader.remaining(),
-        1 << 16,
-        reader.position(),
-    )?;
+    let count = reader.checked_count(8, 1 << 16)?;
     let mut dashes = Vec::new();
-    for _ in 0..bytes / 8 {
+    for _ in 0..count {
         dashes.push(read_finite(reader, "hatch dash")?);
     }
     Ok(SourceHatchLine {
@@ -3079,15 +3055,13 @@ fn parse_dimstyle_length_value(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<serde_json::Value, FramingError> {
-    let (chunk, mut body) = open_long_chunk(
+    let (chunk, mut body, (major, minor)) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "length-value wrapper is invalid",
     )?;
-    let (major, minor) = (body.i32()?, body.i32()?);
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             body.position(),
@@ -3437,15 +3411,7 @@ fn parse_v5_dimension_style_extra(
         ));
     }
     let parent_style_uuid = uuid(&mut reader)?;
-    let count_offset = reader.position();
-    let count = reader.i32()?;
-    let byte_count = checked_count_bytes(
-        count,
-        1,
-        reader.remaining(),
-        MAX_DIMSTYLE_EXTRA_FIELDS,
-        count_offset,
-    )?;
+    let byte_count = reader.checked_count(1, MAX_DIMSTYLE_EXTRA_FIELDS)?;
     let mut valid_fields = Vec::new();
     for value in reader.take(byte_count)? {
         valid_fields.push(*value != 0);
@@ -4361,15 +4327,13 @@ fn parse_font(
     writer_version: Option<i64>,
     warnings: &mut Diagnostics,
 ) -> Result<(FontRecord, Range<usize>), FramingError> {
-    let (chunk, mut value) = open_long_chunk(
+    let (chunk, mut value, (major, minor)) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "font wrapper is invalid",
     )?;
-    let (major, minor) = (value.i32()?, value.i32()?);
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             value.position(),

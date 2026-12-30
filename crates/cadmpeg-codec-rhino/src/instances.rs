@@ -13,8 +13,8 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, kept, long_chunk_at, open_long_chunk, warn_checksum,
-    ArchiveVersion, BoundedReader, FramingError,
+    chunk_at, kept, long_chunk_at, open_versioned_anonymous, warn_checksum, ArchiveVersion,
+    BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
@@ -314,15 +314,7 @@ fn v6_definition_kind(value: u32) -> DefinitionKind {
 }
 
 fn members(reader: &mut BoundedReader<'_>) -> Result<Vec<Uuid>, FramingError> {
-    let count = reader.i32()?;
-    let bytes = checked_count_bytes(
-        count,
-        16,
-        reader.remaining(),
-        MAX_MEMBERS,
-        reader.position(),
-    )?;
-    let count = bytes / 16;
+    let count = reader.checked_count(16, MAX_MEMBERS)?;
     let mut values = Vec::new();
     for _ in 0..count {
         values.push(uuid(reader)?);
@@ -484,16 +476,13 @@ pub(crate) fn file_reference<'a>(
     }
     let full_path = utf16_retained(ctx, &mut payload, "Rhino file reference full path")?;
     let relative_path = utf16_retained(ctx, &mut payload, "Rhino file reference relative path")?;
-    let (hash, mut hash_payload) = open_long_chunk(
+    let (hash, mut hash_payload, (hash_major, hash_minor)) = open_versioned_anonymous(
         data,
         payload.position(),
         payload.end(),
         archive,
-        ANONYMOUS,
         "missing content-hash chunk",
     )?;
-    let hash_major = hash_payload.i32()?;
-    let hash_minor = hash_payload.i32()?;
     if hash_major != 1 || hash_minor < 0 {
         return Err(FramingError::unsupported(
             hash_payload.position(),

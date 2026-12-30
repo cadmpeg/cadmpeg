@@ -8,7 +8,9 @@ use std::ops::Range;
 
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{
+    chunk_at, open_versioned_anonymous, ArchiveVersion, BoundedReader, FramingError,
+};
 use crate::class_wrapper::{
     parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
@@ -31,7 +33,6 @@ pub(crate) const V5_HATCH_EXTRA: Uuid = Uuid::from_canonical([
 pub(crate) const GRADIENT_COLOR_DATA: Uuid = Uuid::from_canonical([
     0x0c, 0x1a, 0xd6, 0x13, 0x4e, 0xfa, 0x4f, 0x47, 0xa1, 0x47, 0x4d, 0x79, 0xd7, 0x7f, 0xcb, 0x0c,
 ]);
-const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_GRADIENT_STOPS = 2
 const MAX_GRADIENT_STOPS: usize = 1 << 20;
 
@@ -330,17 +331,14 @@ fn parse_gradient_userdata(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Gradient, GeometryError> {
-    let (outer, mut reader) = open_long_chunk(
+    let (outer, mut reader, (major, minor)) = open_versioned_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        ANONYMOUS,
         "gradient userdata payload is not an anonymous chunk",
     )?;
-    let version_offset = reader.position();
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let version_offset = outer.body().start;
     if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: version_offset,
@@ -352,24 +350,19 @@ fn parse_gradient_userdata(
         .ok_or_else(|| GeometryError::malformed(gradient_type_offset, "invalid gradient type"))?;
     let start = gradient_point(&mut reader, scale, "gradient start point")?;
     let end = gradient_point(&mut reader, scale, "gradient end point")?;
-    let repeat_offset = reader.position();
-    let repeat = FiniteReal::new(reader.f64()?)
-        .ok_or_else(|| GeometryError::malformed(repeat_offset, "gradient repeat is not finite"))?;
+    let repeat = crate::wire::read_finite(&mut reader, "gradient repeat")?;
     let count = reader.checked_count(1, MAX_GRADIENT_STOPS)?;
     let mut colors = Vec::new();
     for index in 0..count {
         let stop_offset = reader.position();
-        let (stop, mut stop_reader) = open_long_chunk(
+        let (stop, mut stop_reader, (stop_major, stop_minor)) = open_versioned_anonymous(
             data,
             stop_offset,
             outer.body().end,
             archive,
-            ANONYMOUS,
             format!("gradient color stop {index} is not an anonymous chunk"),
         )?;
-        let stop_version_offset = stop_reader.position();
-        let stop_major = stop_reader.i32()?;
-        let stop_minor = stop_reader.i32()?;
+        let stop_version_offset = stop.body().start;
         if stop_major != 1 || stop_minor < 0 {
             return Err(GeometryError::UnsupportedVersion {
                 offset: stop_version_offset,
@@ -379,13 +372,7 @@ fn parse_gradient_userdata(
             });
         }
         let color = stop_reader.array::<4>()?;
-        let position_offset = stop_reader.position();
-        let position = FiniteReal::new(stop_reader.f64()?).ok_or_else(|| {
-            GeometryError::malformed(
-                position_offset,
-                "gradient color stop position is not finite",
-            )
-        })?;
+        let position = crate::wire::read_finite(&mut stop_reader, "gradient color stop position")?;
         stop_reader.skip_remaining()?;
         reader.advance_past(&stop)?;
         colors.push(GradientColorStop { color, position });
@@ -425,16 +412,13 @@ fn parse_userdata(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<[FiniteReal; 2], GeometryError> {
-    let (payload, mut reader) = open_long_chunk(
+    let (payload, mut reader, (major, minor)) = open_versioned_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        ANONYMOUS,
         "V5 hatch userdata payload is not an anonymous chunk",
     )?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: payload.body().start,
@@ -442,20 +426,8 @@ fn parse_userdata(
         });
     }
     reader.take(16)?;
-    let x_offset = reader.position();
-    let x = crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(GeometryError::malformed(
-            x_offset,
-            "invalid V5 hatch base point",
-        ))
-    })?;
-    let y_offset = reader.position();
-    let y = crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(GeometryError::malformed(
-            y_offset,
-            "invalid V5 hatch base point",
-        ))
-    })?;
+    let x = crate::settings::read_scaled_length(&mut reader, scale, "V5 hatch base point")?;
+    let y = crate::settings::read_scaled_length(&mut reader, scale, "V5 hatch base point")?;
     let basepoint = [x, y];
     reader.skip_remaining()?;
     Ok(basepoint)

@@ -18,7 +18,7 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    finish_anonymous_direct_chunk, open_long_chunk, warn_checksum, warn_unread_bytes,
+    finish_anonymous_direct_chunk, open_versioned_anonymous, warn_checksum, warn_unread_bytes,
     ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
@@ -473,17 +473,14 @@ pub(crate) fn decode_mesh_proxy(
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
-    let (outer, mut reader) = open_long_chunk(
+    let (outer, mut reader, (major, version)) = open_versioned_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        ANONYMOUS,
         "SubD mesh proxy payload is not anonymous",
     )
     .map_err(framing_as_subd)?;
-    let major = reader.i32()?;
-    let version = reader.i32()?;
     if major != 1 || version <= 0 {
         return Err(SubdError::UnsupportedVersion {
             offset: outer.body().start,
@@ -1618,9 +1615,13 @@ fn capped_u32(reader: &mut BoundedReader<'_>, cap: usize, label: &str) -> Result
 
 fn point(reader: &mut BoundedReader<'_>, label: &str) -> Result<FinitePoint3, SubdError> {
     let point_offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    FinitePoint3::new(Point3::new(values[0], values[1], values[2]))
-        .ok_or_else(|| malformed(point_offset, format!("{label} is not finite")))
+    let values = crate::wire::read_finite_array::<3, FiniteReal>(reader, label)?;
+    FinitePoint3::new(Point3::new(
+        values[0].get(),
+        values[1].get(),
+        values[2].get(),
+    ))
+    .ok_or_else(|| malformed(point_offset, format!("{label} is not finite")))
 }
 
 fn read_finite_values(
@@ -1629,10 +1630,7 @@ fn read_finite_values(
     label: &str,
 ) -> Result<(), SubdError> {
     for _ in 0..count {
-        let value_offset = reader.position();
-        if !reader.f64()?.is_finite() {
-            return Err(malformed(value_offset, format!("{label} is not finite")));
-        }
+        crate::wire::read_finite(reader, label)?;
     }
     Ok(())
 }
@@ -1741,19 +1739,11 @@ fn read_symmetry(
     let mut stored = StoredSymmetry::Other;
     match symmetry_type {
         SubdSymmetryType::Reflect => {
-            let plane_offset = transform.position();
-            let equation = [
-                transform.f64()?,
-                transform.f64()?,
-                transform.f64()?,
-                transform.f64()?,
-            ];
-            if !equation.iter().all(|value| value.is_finite()) {
-                return Err(malformed(
-                    plane_offset,
-                    "SubD reflection plane is not finite",
-                ));
-            }
+            let equation = crate::wire::read_finite_array::<4, FiniteReal>(
+                &mut transform,
+                "SubD reflection plane",
+            )?
+            .map(FiniteReal::get);
             stored = StoredSymmetry::Reflection(equation);
         }
         SubdSymmetryType::Rotate { new_prototype } => {
@@ -1828,9 +1818,18 @@ fn read_sha1(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
-    let (chunk, mut reader, _) = versioned_chunk(parent, archive, "SHA-1 hash", "SHA-1 record", 0)?;
-    reader.take(20)?;
-    finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
+    read_versioned_chunk(
+        parent,
+        archive,
+        "SHA-1 hash",
+        "SHA-1 record",
+        ChunkFinish::Direct,
+        warnings,
+        |reader, _| {
+            reader.take(20)?;
+            Ok(())
+        },
+    )?;
     Ok(())
 }
 

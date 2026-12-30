@@ -8,11 +8,13 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
-use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader, Chunk};
+use crate::chunks::{
+    open_versioned_anonymous, warn_checksum, ArchiveVersion, BoundedReader, Chunk,
+};
 use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
-use crate::wire::{Uuid, ANONYMOUS};
+use crate::wire::Uuid;
 
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0xc8, 0xc6, 0x6e, 0xfa, 0xb3, 0xcb, 0x4e, 0x00, 0x94, 0x40, 0x2a, 0xd6, 0x62, 0x03, 0x37, 0x9e,
@@ -34,17 +36,14 @@ fn anonymous<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(Chunk, BoundedReader<'a>, i32), GeometryError> {
-    let (chunk, mut reader) = open_long_chunk(
+    let (chunk, reader, (major, minor)) = open_versioned_anonymous(
         data,
         offset,
         end,
         archive,
-        ANONYMOUS,
         format!("{family} is not anonymous"),
     )?;
-    let version_offset = reader.position();
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let version_offset = chunk.body().start;
     if major != 1 {
         return Err(GeometryError::UnsupportedVersion {
             offset: version_offset,

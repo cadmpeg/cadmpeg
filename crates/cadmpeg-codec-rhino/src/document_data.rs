@@ -14,10 +14,10 @@ use serde::Serialize;
 use std::ops::Range;
 
 use crate::chunks::{
-    open_long_chunk, visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
-    CHECKSUM_CHILD_CAP,
+    open_versioned_anonymous, require_long, visit_children_through_class_end, ArchiveVersion,
+    BoundedReader, FramingError, CHECKSUM_CHILD_CAP,
 };
-use crate::class_wrapper::{parse_userdata, require_long, UserdataDescriptor};
+use crate::class_wrapper::{parse_userdata, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
@@ -31,7 +31,6 @@ const ANNOTATION_SETTINGS: u32 = 0x2000_8034;
 const GRID_DEFAULTS: u32 = 0x2000_803f;
 const RENDER_SETTINGS: u32 = 0x2000_803d;
 const RENDER_USERDATA: u32 = 0x2000_8136;
-const ANONYMOUS: u32 = 0x4000_8000;
 const CLASS_USERDATA: u32 = 0x0002_7ffd;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -463,15 +462,13 @@ fn render_settings(
 ) -> Result<RenderSettingsRecord, FramingError> {
     let modern = data.get(body.start).copied() == Some(0);
     let (mut reader, minor, legacy_version) = if modern {
-        let (_, mut reader) = open_long_chunk(
+        let (_, reader, (major, minor)) = open_versioned_anonymous(
             data,
             body.start,
             body.end,
             archive,
-            ANONYMOUS,
             "render-settings wrapper is invalid",
         )?;
-        let (major, minor) = (reader.i32()?, reader.i32()?);
         if major != 1 || minor < 0 {
             return Err(FramingError::unsupported(
                 reader.position(),

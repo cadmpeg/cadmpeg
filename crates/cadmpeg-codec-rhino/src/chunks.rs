@@ -672,6 +672,37 @@ pub(crate) fn chunk_at(
     })
 }
 
+#[derive(Clone, Copy)]
+enum ChunkForm {
+    Long,
+    ShortZero,
+}
+
+fn require_chunk(chunk: &Chunk, typecode: u32, form: ChunkForm) -> Result<(), FramingError> {
+    let (valid, expected) = match form {
+        ChunkForm::Long => (!chunk.short(), "long"),
+        ChunkForm::ShortZero => (chunk.short() && chunk.value()? == 0, "short zero"),
+    };
+    if chunk.typecode != typecode || !valid {
+        return Err(FramingError::structural(
+            chunk.header_start,
+            format!(
+                "expected {expected} chunk {typecode:#x}, got {:#x}",
+                chunk.typecode
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_long(chunk: &Chunk, typecode: u32) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::Long)
+}
+
+pub(crate) fn require_short_zero(chunk: &Chunk, typecode: u32) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::ShortZero)
+}
+
 pub(crate) fn long_chunk_at(
     bytes: &[u8],
     offset: usize,
@@ -829,7 +860,7 @@ pub(crate) fn checksum_note(
     checksum_note_ranges(data, chunk, &direct)
 }
 
-fn checksum_note_ranges<I, R>(
+pub(crate) fn checksum_note_ranges<I, R>(
     data: &[u8],
     chunk: &Chunk,
     ranges: I,
@@ -1083,12 +1114,12 @@ pub(crate) fn visit_children_through_class_end(
         children.push(child.range());
         reader.advance_past(&child)?;
         if child.typecode == TCODE_CLASS_END {
-            if !child.short() || child.value()? != 0 {
-                return Err(FramingError::structural(
+            require_short_zero(&child, TCODE_CLASS_END).map_err(|_| {
+                FramingError::structural(
                     start,
                     format!("{context} class end must be a short zero chunk"),
-                ));
-            }
+                )
+            })?;
             return Ok(children);
         }
         visit(&child)?;

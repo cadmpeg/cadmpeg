@@ -10,12 +10,13 @@ pub(crate) use pmi::{project, Site};
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     next_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
 use crate::settings::{
-    plane, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane,
+    plane, read_scaled_length, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale,
+    Plane,
 };
 use crate::wire::{read_finite_array, uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
@@ -520,12 +521,7 @@ fn legacy_annotation_fields(
         }
     };
     let initial_style_index = annotation.i32()?;
-    let text_height = scaled_coordinate(annotation.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            field_offset(annotation.position(), 8),
-            "invalid legacy text height",
-        ))
-    })?;
+    let text_height = read_scaled_length(annotation, scale, "legacy text height")?;
     let text_height = NonNegativeReal::from_finite(text_height).ok_or_else(|| {
         FramingError::structural(
             field_offset(annotation.position(), 8),
@@ -679,17 +675,9 @@ pub(crate) fn v2_annotation_direct(
         "scaled dimension plane is invalid",
         "scaled dimension plane is invalid",
     )?;
-    let point_count_offset = reader.position();
-    let point_count = reader.i32()?;
-    let point_bytes = checked_count_bytes(
-        point_count,
-        16,
-        reader.remaining(),
-        1 << 20,
-        point_count_offset,
-    )?;
+    let point_count = reader.checked_count(16, 1 << 20)?;
     let mut points = Vec::new();
-    for _ in 0..point_bytes / 16 {
+    for _ in 0..point_count {
         let point_offset = reader.position();
         let raw_point = point2(reader)?;
         if raw_point
@@ -852,16 +840,12 @@ fn decode_legacy(
     } else if class == V5_RADIAL {
         LegacyDimensionFields::Radial
     } else if class == V5_ANGULAR {
+        let angle_offset = outer.position();
         let angle = outer.f64()?;
-        let radius = scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                field_offset(outer.position(), 8),
-                "invalid legacy angular radius",
-            ))
-        })?;
+        let radius = read_scaled_length(&mut outer, scale, "legacy angular radius")?;
         let Some(angle) = NonNegativeReal::new(angle) else {
             return Err(FramingError::structural(
-                field_offset(outer.position(), 16),
+                angle_offset,
                 "invalid legacy angular angle",
             ));
         };
@@ -870,18 +854,8 @@ fn decode_legacy(
         let direction = outer.i32()?;
         let kink_offsets = if minor >= 1 {
             [
-                scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        field_offset(outer.position(), 8),
-                        "invalid legacy ordinate kink offset",
-                    ))
-                })?,
-                scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        field_offset(outer.position(), 8),
-                        "invalid legacy ordinate kink offset",
-                    ))
-                })?,
+                read_scaled_length(&mut outer, scale, "legacy ordinate kink offset")?,
+                read_scaled_length(&mut outer, scale, "legacy ordinate kink offset")?,
             ]
         } else {
             [FiniteReal::ZERO; 2]
@@ -1292,19 +1266,9 @@ pub(crate) fn decode(
         let first = point2(&mut outer)?;
         let second = point2(&mut outer)?;
         let first_extension_offset =
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "angular extension offset is invalid",
-                ))
-            })?;
+            read_scaled_length(&mut outer, scale, "angular extension offset")?;
         let second_extension_offset =
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "angular extension offset is invalid",
-                ))
-            })?;
+            read_scaled_length(&mut outer, scale, "angular extension offset")?;
         let offset = outer.position();
         let line = point2(&mut outer)?;
         let dimension_line_point = scaled_point(line, scale, offset)?;
@@ -1357,18 +1321,8 @@ pub(crate) fn decode(
             OrdinateAxis::Y
         };
         let kink_offsets = [
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "invalid ordinate kink offset",
-                ))
-            })?,
-            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    field_offset(outer.position(), 8),
-                    "invalid ordinate kink offset",
-                ))
-            })?,
+            read_scaled_length(&mut outer, scale, "ordinate kink offset")?,
+            read_scaled_length(&mut outer, scale, "ordinate kink offset")?,
         ];
         Definition::Ordinate {
             definition_point: CoordinateLane::Admitted(definition_point),
@@ -1475,15 +1429,10 @@ fn angular_extension_offsets(
 ) -> Result<[FiniteReal; 2], FramingError> {
     let payload = &extra.payload_range;
     let (mut reader, _next, _minor) = anonymous(data, payload.start, payload.end, archive)?;
-    let mut offset = || {
-        scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                field_offset(reader.position(), 8),
-                "invalid V5 angular extension offset",
-            ))
-        })
-    };
-    let offsets = [offset()?, offset()?];
+    let offsets = [
+        read_scaled_length(&mut reader, scale, "V5 angular extension offset")?,
+        read_scaled_length(&mut reader, scale, "V5 angular extension offset")?,
+    ];
     reader.skip_remaining()?;
     Ok(offsets)
 }

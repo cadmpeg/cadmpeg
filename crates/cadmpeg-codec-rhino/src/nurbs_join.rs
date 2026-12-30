@@ -53,10 +53,12 @@ pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJo
                     .checked_add(1)
                     .and_then(|next| children.get(next))
                     .map_or(*end_parameter, |(next, _)| *next);
-                let target = [*start, end];
-                if target[0] >= target[1] {
-                    return Err(error(offset, "polycurve segment domain is invalid"));
-                }
+                let target = crate::wire::increasing_interval(
+                    cadmpeg_ir::scalar::FiniteVector::from([*start, end]),
+                    offset,
+                    "polycurve segment domain is invalid",
+                )?
+                .get();
                 let mut piece = exact_nurbs(child, offset)?;
                 warnings.append(&mut piece.warnings);
                 segments.push(remap_nurbs_domain(piece.curve, target, offset)?);

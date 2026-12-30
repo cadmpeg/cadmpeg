@@ -17,11 +17,11 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk,
-    visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
-    TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, kept, long_chunk_at, open_versioned_anonymous, require_long,
+    require_short_zero, visit_children_through_class_end, ArchiveVersion, BoundedReader,
+    FramingError, TCODE_ENDOFTABLE,
 };
-use crate::class_wrapper::{parse_userdata, require_long};
+use crate::class_wrapper::parse_userdata;
 use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART, VIEW_RECORD_PART};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
@@ -815,15 +815,13 @@ fn parse_attributes(
         section_behavior: None,
     };
     if version[1] >= 2 {
-        let (chunk, mut page) = open_long_chunk(
+        let (chunk, mut page, page_version) = open_versioned_anonymous(
             data,
             reader.position(),
             reader.end(),
             archive,
-            0x4000_8000,
             "page-settings wrapper is invalid",
         )?;
-        let page_version = (page.i32()?, page.i32()?);
         if page_version.0 != 1 || page_version.1 < 0 {
             return Err(FramingError::unsupported(
                 page.position(),
@@ -832,19 +830,10 @@ fn parse_attributes(
         }
         let page_number = page.i32()?;
         let page_settings_offset = page.position();
-        let width_mm = page.f64()?;
-        let height_mm = page.f64()?;
-        let margins_mm = [page.f64()?, page.f64()?, page.f64()?, page.f64()?];
-        let (Some(width_mm), Some(height_mm), [Some(left), Some(right), Some(top), Some(bottom)]) = (
-            FiniteReal::new(width_mm),
-            FiniteReal::new(height_mm),
-            margins_mm.map(FiniteReal::new),
-        ) else {
-            return Err(FramingError::structural(
-                page_settings_offset,
-                "page setting is not finite",
-            ));
-        };
+        let [width_mm, height_mm, left, right, top, bottom] =
+            crate::wire::read_finite_array::<6, FiniteReal>(&mut page, "page setting").map_err(
+                |_| FramingError::structural(page_settings_offset, "page setting is not finite"),
+            )?;
         let margins_mm = [left, right, top, bottom];
         let printer_name = utf16_retained(ctx, &mut page, "Rhino view printer name")?;
         page.skip_remaining()?;
@@ -871,28 +860,21 @@ fn parse_attributes(
                 FramingError::structural(count_offset, "clipping-plane count is invalid")
             })?;
         for _ in 0..count {
-            let (chunk, mut plane) = open_long_chunk(
+            let (chunk, mut plane, (major, minor)) = open_versioned_anonymous(
                 data,
                 reader.position(),
                 reader.end(),
                 archive,
-                0x4000_8000,
                 "clipping-plane wrapper is invalid",
             )?;
-            let (major, minor) = (plane.i32()?, plane.i32()?);
             if major != 1 || minor < 0 {
                 return Err(FramingError::unsupported(
                     plane.position(),
                     "clipping-plane version is unsupported",
                 ));
             }
-            let equation = [plane.f64()?, plane.f64()?, plane.f64()?, plane.f64()?];
-            let [Some(a), Some(b), Some(c), Some(source_d)] = equation.map(FiniteReal::new) else {
-                return Err(FramingError::structural(
-                    reader_back(&plane, 32)?,
-                    "clipping equation is invalid",
-                ));
-            };
+            let [a, b, c, source_d] =
+                crate::wire::read_finite_array::<4, FiniteReal>(&mut plane, "clipping equation")?;
             let d = scaled_framing_coordinate(
                 source_d.get(),
                 scale,
@@ -1100,12 +1082,8 @@ fn parse_view_children(
             }
         }
         if child.typecode == TCODE_ENDOFTABLE {
-            if !child.short() || child.value()? != 0 {
-                return Err(FramingError::structural(
-                    offset,
-                    "view end marker is invalid",
-                ));
-            }
+            require_short_zero(&child, TCODE_ENDOFTABLE)
+                .map_err(|_| FramingError::structural(offset, "view end marker is invalid"))?;
             terminated = true;
         }
         let parsed = (|| {
@@ -1442,7 +1420,7 @@ fn parse_list(
                 break;
             }
         };
-        if view.typecode != VIEW_RECORD || view.short() {
+        if require_long(&view, VIEW_RECORD).is_err() {
             let part = give_up_presentation(
                 ctx,
                 data,

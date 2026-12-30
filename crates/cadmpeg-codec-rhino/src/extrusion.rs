@@ -19,7 +19,10 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
 
-use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, Chunk};
+use crate::chunks::{
+    chunk_at, finish_anonymous_direct_chunk, open_versioned_anonymous, ArchiveVersion,
+    BoundedReader, Chunk,
+};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
 use crate::curves::{decode_embedded_curve, points_coincident, scale_decoded_curve, CurveSpace};
 use crate::decoded_curve::DecodedCurve;
@@ -113,17 +116,14 @@ pub(crate) fn decode(
         writer_version,
         scale,
     } = format;
-    let (outer, mut reader) = open_long_chunk(
+    let (outer, mut reader, (major, minor)) = open_versioned_anonymous(
         data,
         range.start,
         range.end,
         archive,
-        ANONYMOUS,
         "invalid extrusion anonymous framing",
     )?;
-    let version_offset = reader.position();
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let version_offset = outer.body().start;
     if major != 1 || minor < 0 {
         return Err(GeometryError::unsupported(
             version_offset,
@@ -777,30 +777,24 @@ fn read_mesh_cache(
             mesh_budget,
             warnings,
         )?);
-        finish_anonymous(
-            data,
+        finish_anonymous_direct_chunk(
             &mut cache_reader,
             &item,
-            item_reader,
-            AnonymousChecksum {
-                children: std::slice::from_ref(&wrapper.range()),
-                name: "mesh-cache item",
-            },
+            &item_reader,
+            std::slice::from_ref(&wrapper.range()),
+            "mesh-cache item",
             warnings,
         )?;
         index = index
             .checked_add(1)
             .ok_or_else(|| error(wrapper_start, "mesh-cache item count overflow"))?;
     }
-    finish_anonymous(
-        data,
+    finish_anonymous_direct_chunk(
         reader,
         &cache,
-        cache_reader,
-        AnonymousChecksum {
-            children: &cache_children,
-            name: "extrusion mesh cache",
-        },
+        &cache_reader,
+        &cache_children,
+        "extrusion mesh cache",
         warnings,
     )?;
     Ok(meshes)
@@ -896,26 +890,6 @@ fn anonymous_chunk(
         archive,
         format!("expected anonymous {name} chunk"),
     )?)
-}
-
-#[derive(Clone, Copy)]
-struct AnonymousChecksum<'a> {
-    children: &'a [std::ops::Range<usize>],
-    name: &'a str,
-}
-
-fn finish_anonymous(
-    data: &[u8],
-    parent: &mut BoundedReader<'_>,
-    chunk: &Chunk,
-    mut child: BoundedReader<'_>,
-    checksum: AnonymousChecksum<'_>,
-    warnings: &mut Diagnostics,
-) -> Result<(), GeometryError> {
-    child.skip_remaining()?;
-    crate::chunks::warn_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
-    parent.advance_past(chunk)?;
-    Ok(())
 }
 
 fn require_anonymous_version(

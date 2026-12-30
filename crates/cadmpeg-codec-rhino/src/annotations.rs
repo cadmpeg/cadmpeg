@@ -15,18 +15,17 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
-use crate::chunks::{kept, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{kept, open_versioned_anonymous, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{repeated_userdata, userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
 use crate::objects::ObjectDescriptor;
 use crate::settings::{
-    scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding,
+    scaled_framing_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding,
 };
 use crate::views::layouts::{Layouts, Space};
 use crate::wire::{uuid, Uuid};
 
-const ANONYMOUS: u32 = 0x4000_8000;
 pub(crate) const TEXT: Uuid = Uuid::from_canonical([
     0x57, 0x37, 0x63, 0x49, 0x62, 0xa9, 0x4a, 0x16, 0xb4, 0x11, 0xa4, 0x6b, 0xcd, 0x54, 0x47, 0x90,
 ]);
@@ -302,15 +301,7 @@ fn parse_v5_text_extra(
     let draw_mask = reader.bool()?;
     let mask_color_source = reader.i32()?;
     let mask_color = reader.array()?;
-    let border_offset_factor = FiniteReal::new(reader.f64()?).ok_or_else(|| {
-        FramingError::structural(
-            reader
-                .position()
-                .checked_sub(8)
-                .unwrap_or(reader.position()),
-            "V5 text mask border offset is not finite",
-        )
-    })?;
+    let border_offset_factor = crate::wire::read_finite(&mut reader, "V5 text mask border offset")?;
     reader.skip_remaining()?;
     Ok(V5TextExtraRecord {
         parent_text_uuid: (!parent_text_uuid.is_nil()).then(|| format!("{parent_text_uuid}")),
@@ -345,46 +336,20 @@ fn decode_annotation(
         "scaled annotation plane is invalid",
         "scaled annotation equation is invalid",
     )?;
-    annotation.text_rectangle_width =
-        scaled_coordinate(annotation.text_rectangle_width.get(), scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                range.start,
-                "scaled text rectangle width is invalid",
-            ))
-        })?;
+    annotation.text_rectangle_width = scaled_framing_coordinate(
+        annotation.text_rectangle_width.get(),
+        scale,
+        range.start,
+        "text rectangle width",
+    )?;
     let mut points = Vec::new();
     if leader {
-        let count = outer.i32()?;
-        let bytes = crate::chunks::checked_count_bytes(
-            count,
-            16,
-            outer.remaining(),
-            1 << 20,
-            outer.position(),
-        )?;
+        let count = outer.checked_count(16, 1 << 20)?;
         points = Vec::new();
-        for _ in 0..bytes / 16 {
-            let point = [outer.f64()?, outer.f64()?];
-            let point = cadmpeg_ir::scalar::FiniteVector::new(point).ok_or_else(|| {
-                FramingError::structural(
-                    outer.position().checked_sub(16).unwrap_or(outer.position()),
-                    "leader point is not finite",
-                )
-            })?;
-            points.push([
-                scaled_coordinate(point[0], scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        outer.position().checked_sub(16).unwrap_or(outer.position()),
-                        "scaled leader point is invalid",
-                    ))
-                })?,
-                scaled_coordinate(point[1], scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        outer.position().checked_sub(8).unwrap_or(outer.position()),
-                        "scaled leader point is invalid",
-                    ))
-                })?,
-            ]);
+        for _ in 0..count {
+            let x = crate::settings::read_scaled_length(&mut outer, scale, "leader point")?;
+            let y = crate::settings::read_scaled_length(&mut outer, scale, "leader point")?;
+            points.push([x, y]);
         }
     }
     outer.skip_remaining()?;
@@ -411,15 +376,14 @@ fn decode_legacy_annotation(
         reader.skip_remaining()?;
         return Ok(value);
     }
-    let (chunk, mut outer) = open_long_chunk(
+    let (chunk, mut outer, version) = open_versioned_anonymous(
         data,
         range.start,
         range.end,
         archive,
-        ANONYMOUS,
         "legacy annotation wrapper is invalid",
     )?;
-    if outer.i32()? != 1 || outer.i32()? < 0 {
+    if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             "legacy annotation wrapper version is unsupported",
@@ -469,36 +433,22 @@ fn v2_record(
         );
     }
     AnnotationRecord {
-        id,
-        source_offset,
-        source_uuid: String::new(),
-        kind,
-        rich_text,
-        plane_origin: base.plane.origin,
-        plane_x_axis: base.plane.xaxis,
-        plane_y_axis: base.plane.yaxis,
-        plane_z_axis: base.plane.zaxis,
-        plane_equation: base.plane.equation,
-        dimstyle_uuid: None,
         annotation_type: base.kind,
-        text_rectangle_width: FiniteReal::ZERO,
-        text_rotation_radians: FiniteReal::ZERO,
-        horizontal_alignment: 0,
-        vertical_alignment: 0,
-        wrapped: false,
-        horizontal_direction: plane_horizontal_direction(base.plane),
-        allow_text_scaling: false,
-        legacy_text_display_mode: None,
         legacy_user_text: Some(base.user_text),
         legacy_user_positioned_text: Some(base.user_positioned_text),
-        legacy_style_index: None,
-        legacy_text_height: None,
-        legacy_justification: None,
         v2_default_text: Some(base.default_text),
         v2_text: text,
-        v5_text_extra: None,
-        leader_points,
-        links: Vec::new(),
+        ..annotation_fields(
+            id,
+            source_offset,
+            String::new(),
+            kind,
+            rich_text,
+            base.plane,
+            None,
+            leader_points,
+            Vec::new(),
+        )
     }
 }
 
@@ -536,27 +486,18 @@ fn decode_v2_annotation(
         }
         let face_name = utf16_retained(ctx, &mut reader, "Rhino V2 text face name")?;
         let font_weight = reader.i32()?;
+        let height_offset = reader.position();
         let raw_text_height = reader.f64()?;
         if !raw_text_height.is_finite()
             || raw_text_height.abs() > crate::dimensions::V2_REALLY_BIG_NUMBER
         {
             return Err(FramingError::structural(
-                reader
-                    .position()
-                    .checked_sub(8)
-                    .unwrap_or(reader.position()),
+                height_offset,
                 "V2 text height is outside the source bound",
             ));
         }
-        let text_height = scaled_coordinate(raw_text_height, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                reader
-                    .position()
-                    .checked_sub(8)
-                    .unwrap_or(reader.position()),
-                "scaled V2 text height is invalid",
-            ))
-        })?;
+        let text_height =
+            scaled_framing_coordinate(raw_text_height, scale, height_offset, "V2 text height")?;
         Some(V2Text {
             face_name,
             font_weight,
@@ -592,12 +533,7 @@ fn decode_dot(
     let raw_center = [reader.f64()?, reader.f64()?, reader.f64()?];
     let mut center = [FiniteReal::ZERO; 3];
     for (target, value) in center.iter_mut().zip(raw_center) {
-        *target = scaled_coordinate(value, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                range.start,
-                "scaled text-dot center is invalid",
-            ))
-        })?;
+        *target = scaled_framing_coordinate(value, scale, range.start, "text-dot center")?;
     }
     let height_points = reader.i32()?;
     let primary_text = utf16_retained(ctx, &mut reader, "Rhino text dot primary text")?;
@@ -645,12 +581,7 @@ fn v2_point(
     let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
     let mut point = [FiniteReal::ZERO; 3];
     for (target, value) in point.iter_mut().zip(raw_point) {
-        *target = scaled_coordinate(value, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                offset,
-                format!("scaled V2 {kind} point is invalid"),
-            ))
-        })?;
+        *target = scaled_framing_coordinate(value, scale, offset, &format!("V2 {kind} point"))?;
     }
     Ok(point)
 }
@@ -692,18 +623,20 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-fn base_annotation(
-    identity: &crate::objects::SourceIdentity,
+#[expect(clippy::too_many_arguments)]
+fn annotation_fields(
+    id: String,
     source_offset: u64,
+    source_uuid: String,
     kind: AnnotationKind,
     rich_text: String,
     plane: Plane,
     v5_text_extra: Option<V5TextExtraRecord>,
     leader_points: Vec<[FiniteReal; 2]>,
+    links: Vec<String>,
 ) -> AnnotationRecord {
-    let (links, key, source_uuid) = record_identity(identity);
     AnnotationRecord {
-        id: format!("rhino:document:annotation#{key}"),
+        id,
         source_offset,
         source_uuid,
         kind,
@@ -734,6 +667,29 @@ fn base_annotation(
         leader_points,
         links,
     }
+}
+
+fn base_annotation(
+    identity: &crate::objects::SourceIdentity,
+    source_offset: u64,
+    kind: AnnotationKind,
+    rich_text: String,
+    plane: Plane,
+    v5_text_extra: Option<V5TextExtraRecord>,
+    leader_points: Vec<[FiniteReal; 2]>,
+) -> AnnotationRecord {
+    let (links, key, source_uuid) = record_identity(identity);
+    annotation_fields(
+        format!("rhino:document:annotation#{key}"),
+        source_offset,
+        source_uuid,
+        kind,
+        rich_text,
+        plane,
+        v5_text_extra,
+        leader_points,
+        links,
+    )
 }
 
 fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {

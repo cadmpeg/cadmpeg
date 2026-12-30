@@ -4,13 +4,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::chunks::{
-    bounded_count, checksum_note, chunk_at, warn_checksum, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
+    bounded_count, checksum_note, chunk_at, require_long, require_short_zero, warn_checksum,
+    ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
-    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor,
-    ClassUserdata, UserdataDescriptor, UserdataSource, CLASS_END, CLASS_USERDATA,
+    parse_class_wrapper_with_userdata, parse_userdata, userdata_records, AttributeUserdata,
+    AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    UserdataSource, CLASS_END, CLASS_USERDATA,
 };
 use crate::loss::Diagnostics;
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, Uuid, ANONYMOUS};

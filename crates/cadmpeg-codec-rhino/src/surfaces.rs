@@ -18,7 +18,9 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader};
+use crate::chunks::{
+    open_long_chunk, open_versioned_anonymous, warn_checksum, ArchiveVersion, BoundedReader,
+};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -284,16 +286,13 @@ fn read_clipping_plane_surface(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let (outer, mut payload) = open_long_chunk(
+    let (outer, mut payload, version) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "invalid clipping-plane outer chunk",
     )?;
-    let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(GeometryError::unsupported(
             outer.body().start,
@@ -334,22 +333,19 @@ fn read_clipping_plane(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let (chunk, mut payload) = open_long_chunk(
+    let (chunk, mut payload, (major, minor)) = open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         "invalid clipping-plane chunk",
     )?;
-    if payload.i32()? != 1 {
+    if major != 1 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
             "unsupported clipping-plane major version",
         ));
     }
-    let minor = payload.i32()?;
     if minor < 0 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
@@ -363,7 +359,7 @@ fn read_clipping_plane(
     let _enabled = payload.bool()?;
     let uuid_list_range = if minor != 0 {
         let (chunk, mut list, count) =
-            open_uuid_list(&mut payload, archive, "clipping viewport list")?;
+            open_uuid_list(&mut payload, archive, "clipping viewport list", 1 << 16)?;
         let skip_bytes = count
             .checked_mul(16)
             .ok_or_else(|| error(list.position(), "clipping viewport list size overflow"))?;
@@ -376,11 +372,7 @@ fn read_clipping_plane(
         None
     };
     if minor >= 2 {
-        let depth_offset = payload.position();
-        let depth = payload.f64()?;
-        if !depth.is_finite() {
-            return Err(error(depth_offset, "invalid clipping depth"));
-        }
+        crate::wire::read_finite(&mut payload, "clipping depth")?;
     }
     if minor >= 4 {
         payload.bool()?;
@@ -896,11 +888,7 @@ fn read_knots(
 ) -> Result<Vec<FiniteReal>, GeometryError> {
     let mut knots = Vec::new();
     for _ in 0..count {
-        let knot_offset = reader.position();
-        let value = reader.f64()?;
-        let Some(value) = FiniteReal::new(value) else {
-            return Err(error(knot_offset, "NURBS knots are invalid"));
-        };
+        let value = crate::wire::read_finite(reader, "NURBS knot")?;
         if knots.last().is_some_and(|last| value < *last) {
             return Err(error(knot_offset, "NURBS knots are invalid"));
         }
