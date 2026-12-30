@@ -50,11 +50,6 @@ pub struct DecodedJt9Mesh {
     pub vertex_flags: Option<Vec<u32>>,
 }
 
-/// Decodes a complete JT 9 tri-strip shape-LOD element body into [`DecodedJt9Mesh`].
-///
-/// Returns `Ok(None)` when the body fails structural or numeric validation
-/// (leaving `work_bound.reached()` set if an arithmetic work cap was hit), and
-/// `Err(CodecError::ResourceLimit(_))` on session ceiling refusal.
 fn take_vertex_array<T>(
     arrays: &[u8],
     cursor: &mut usize,
@@ -73,6 +68,11 @@ fn take_vertex_array<T>(
     Ok(Some(values))
 }
 
+/// Decodes a complete JT 9 tri-strip shape-LOD element body into [`DecodedJt9Mesh`].
+///
+/// Returns `Ok(None)` when the body fails structural or numeric validation
+/// (leaving `work_bound.reached()` set if an arithmetic work cap was hit), and
+/// `Err(CodecError::ResourceLimit(_))` on session ceiling refusal.
 pub fn decode_jt9_tri_strip_mesh(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
