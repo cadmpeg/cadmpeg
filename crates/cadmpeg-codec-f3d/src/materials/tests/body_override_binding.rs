@@ -368,6 +368,9 @@ fn bind_with_body_bindings_keeps_last_act_entity_and_reports_conflict_only_when_
     use cadmpeg_f3d_native::records::identity::Located;
     use std::collections::BTreeMap;
 
+    const GUID_A: &str = "11111111-2222-3333-4444-555555555555";
+    const GUID_B: &str = "22222222-3333-4444-5555-666666666666";
+
     let make_act = |record: u32, entity_id: &str, guid: &str| {
         ActEntity::try_new(
             format!("f3d:ACT1/BulkStream.dat:act-entity#{record}"),
@@ -392,8 +395,6 @@ fn bind_with_body_bindings_keeps_last_act_entity_and_reports_conflict_only_when_
         .unwrap()
     };
 
-    const GUID_A: &str = "11111111-2222-3333-4444-555555555555";
-    const GUID_B: &str = "22222222-3333-4444-5555-666666666666";
     let f3d = f3d_with_appearance_record_and_assets(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         EARLIER_BODY_PRESENTATION,
