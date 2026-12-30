@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     ScalarDimension, Subject,

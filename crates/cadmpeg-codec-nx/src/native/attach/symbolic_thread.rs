@@ -6,7 +6,6 @@ use crate::native::operation::{FaceOperand, SymbolicThread};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;

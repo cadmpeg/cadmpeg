@@ -13,7 +13,7 @@ use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ops::joint::Reversed;
 use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, DriveAxis, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
@@ -539,18 +539,14 @@ fn quantities(
         ids.insert(name);
     }
     for ((turns, axis), pair) in limits {
-        let [min, max] = pair.each_ref().map(|bound| {
-            let bound = bound.as_ref()?;
-            Some((Dimension::Parameter(bound.id.clone()), bound.value))
-        });
         let limit = if turns {
-            Bounds::dimensioned(min, max).map(|limits| AxisLimits::Rotation {
+            parameter_bounds(&pair).map(|limits| AxisLimits::Rotation {
                 axis,
                 limits,
                 rest: None,
             })
         } else {
-            Bounds::dimensioned(min, max).map(|limits| AxisLimits::Translation {
+            parameter_bounds(&pair).map(|limits| AxisLimits::Translation {
                 axis,
                 limits,
                 rest: None,
@@ -575,6 +571,16 @@ fn quantities(
         ids: ids.into_iter().collect(),
         partial,
     })
+}
+
+fn parameter_bounds<Q: PartialOrd>(
+    pair: &[Option<parameter::Parameter>; 2],
+) -> Result<Option<Bounds<Q>>, Reversed> {
+    let [min, max] = pair.each_ref().map(|bound| {
+        let bound = bound.as_ref()?;
+        Some((Dimension::Parameter(bound.id.clone()), bound.value))
+    });
+    Bounds::dimensioned(min, max)
 }
 
 fn name_tokens(name: &str) -> Vec<String> {

@@ -27,7 +27,7 @@ use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
 
 use super::super::names::body_copies;
 use super::super::operation::principal;
-use super::picks::{named, text};
+use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::face_moves::FaceMotion;
