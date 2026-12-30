@@ -526,7 +526,7 @@ impl Plan {
             );
         }
         let mut unwritten_inertias = Vec::new();
-        let materials: BTreeMap<_, _> = model
+        let material_records: BTreeMap<_, _> = model
             .physical_materials
             .iter()
             .map(|material| (&material.id, material))
@@ -535,7 +535,7 @@ impl Plan {
             let material = mass
                 .material
                 .as_ref()
-                .and_then(|id| materials.get(id).copied());
+                .and_then(|id| material_records.get(id).copied());
             let density = cadmpeg_ir::physics::effective_density(mass, material);
             mass_lines(
                 mass,

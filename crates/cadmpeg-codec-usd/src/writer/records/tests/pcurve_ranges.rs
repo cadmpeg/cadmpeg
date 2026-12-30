@@ -300,19 +300,9 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
         )
     };
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let exporter = super::super::Exporter::new(&index);
-    let curve = pcurve_nurbs(
-        &index
-            .pcurves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-            .unwrap()
-            .geometry,
-        None,
-    )
-    .unwrap();
-    let pcurve = index
-        .pcurves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        .unwrap();
-    assert!(!exporter
-        .pcurve_meets_ends(&surface_id, &coedge, pcurve, &curve)
-        .unwrap());
+    let mut exporter = super::super::Exporter::new(&index);
+    assert!(exporter
+        .pcurve(&surface_id, &coedge, super::super::Chart::IDENTITY, true)
+        .is_none());
+    assert_eq!(exporter.unwritten.outside_pcurve_ranges, 1);
 }

@@ -40,7 +40,8 @@ fn effective_density_prefers_mass_override_over_material() {
     let mat_id = PhysicalMaterialId::mint("test:model:material#0").unwrap();
     let d_mass = PositiveReal::new(2.0).unwrap();
     let d_mat = PositiveReal::new(7.8).unwrap();
-    let mat = PhysicalMaterial::new(mat_id, None, Some(d_mat), None, None, None, None);
+    let mut mat = PhysicalMaterial::new(mat_id);
+    mat.density = Some(d_mat);
     let mut mass = MassProperties::new(mass_id, InstanceTarget::new(PhysicsTarget::Body { body }));
     assert_eq!(effective_density(&mass, None), None);
     assert_eq!(effective_density(&mass, Some(&mat)), Some(d_mat));
