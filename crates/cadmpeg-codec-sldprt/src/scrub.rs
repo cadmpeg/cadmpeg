@@ -256,24 +256,22 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         }
     }
     drop(document);
+    // The ranges are in the decoded text; the bytes keep their encoding.
+    if utf16 {
+        let stored_at = |at: usize| {
+            text.get(..at)?
+                .encode_utf16()
+                .count()
+                .checked_mul(2)?
+                .checked_add(2)
+        };
+        ranges = ranges
+            .into_iter()
+            .filter_map(|range| Some(stored_at(range.start)?..stored_at(range.end)?))
+            .collect();
+    }
     let space: &[u8] = if utf16 { &[b' ', 0] } else { b" " };
     for range in ranges {
-        // The ranges are in the decoded text; the bytes keep their encoding.
-        let range = if utf16 {
-            let stored_at = |at: usize| {
-                text.get(..at)?
-                    .encode_utf16()
-                    .count()
-                    .checked_mul(2)?
-                    .checked_add(2)
-            };
-            let (Some(start), Some(end)) = (stored_at(range.start), stored_at(range.end)) else {
-                continue;
-            };
-            start..end
-        } else {
-            range
-        };
         let Some(stored) = bytes.get_mut(range) else {
             continue;
         };

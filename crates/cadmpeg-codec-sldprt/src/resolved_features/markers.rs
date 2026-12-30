@@ -195,9 +195,7 @@ pub(crate) fn spatial_sketches(
                         && candidate
                             .iter()
                             .zip(points)
-                            .all(|((_, left, _), (_, right, _))| {
-                                same_point(left.get(), right.get())
-                            })
+                            .all(|((_, left, _), (_, right, _))| same_point(*left, *right))
                 })
             })
         {
