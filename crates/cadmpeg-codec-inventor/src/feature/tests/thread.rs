@@ -371,3 +371,33 @@ fn thread_projects_parsed_metric_and_inch_sizes_with_native_polarities() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn malformed_thread_definition_records_issue_with_ordinal_and_detail() {
+    use crate::container::InventorContainer;
+    use crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = primary_envelope_fixture_with_design_version(
+        &[],
+        &[(crate::feature::thread::TYPE, vec![0_u8; 4])],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, source) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let container = InventorContainer::open(&ctx, source).expect("container");
+    let history = crate::feature::history_states::History::default();
+    let found = crate::feature::inventory(&ctx, &container.rse, &history).expect("feature inv");
+    assert_eq!(found.thread_definition_layout_native, 1);
+    assert_eq!(
+        found.issues.len(),
+        1,
+        "expected a RecordIssue for malformed thread definition"
+    );
+    assert_eq!(found.issues[0].record_ordinal, 0);
+    assert!(
+        !found.issues[0].detail.is_empty(),
+        "expected parse error detail in RecordIssue"
+    );
+}

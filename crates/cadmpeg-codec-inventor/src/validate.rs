@@ -186,68 +186,37 @@ native_arenas! {
         WIRE_TOPOLOGIES,
     ],
     optional: [
-        // Present when an AmRx segment carries a readable component-instance record.
         COMPONENT_INSTANCES: component_instances => crate::native::ComponentInstanceRecord,
-        // Optional: written when a parsed RSeDb extension holds database references;
-        // databases arena does not store the extension reference count.
         DATABASE_REFERENCES: database_references => crate::native::DatabaseReferenceRecord,
-        // Present when a readable PmDc segment holds a block definition record.
         PM_DC_SKETCH_BLOCK_DEFINITIONS: pm_dc_sketch_block_definitions => crate::sketch::block::PmDcBlockDefinition,
-        // Present when a PmDc/AmDc segment (v15..=31) holds a spatial sketch record.
         PM_DC_SPATIAL_SKETCHES: pm_dc_spatial_sketches => crate::sketch::spatial::Record,
-        // Present when a spatial sketch lists a readable ARC_TYPE member in its segment.
         PM_DC_SPATIAL_SKETCH_ARCS: pm_dc_spatial_sketch_arcs => crate::sketch::spatial::LocatedArc,
-        // Present when a spatial sketch lists a readable spatial constraint member in its segment.
         PM_DC_SPATIAL_SKETCH_CONSTRAINTS: pm_dc_spatial_sketch_constraints => crate::sketch::spatial::LocatedConstraint,
-        // Present when a spatial sketch lists a readable SPLINE_TYPE member in its segment.
         PM_DC_SPATIAL_SKETCH_SPLINES: pm_dc_spatial_sketch_splines => crate::sketch::spatial::LocatedSpline,
-        // Present when a spatial sketch lists a readable ROUTE_TYPE member in its segment.
         PM_DC_SPATIAL_SKETCH_ROUTES: pm_dc_spatial_sketch_routes => crate::sketch::spatial::LocatedRoute,
-        // Present when a spatial sketch lists a readable ELLIPSE_ARC_TYPE member in its segment.
         PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS: pm_dc_spatial_sketch_ellipse_arcs => crate::sketch::spatial::LocatedEllipseArc,
-        // Present when a spatial sketch lists a readable COPIED_CURVE_TYPE member in its segment.
         PM_DC_SPATIAL_SKETCH_COPIED_CURVES: pm_dc_spatial_sketch_copied_curves => crate::sketch::spatial::LocatedCopiedCurve,
-        // Present when a readable PmDc segment holds a thread definition record.
         PM_DC_THREAD_DEFINITIONS: pm_dc_thread_definitions => crate::feature::thread::Definition,
-        // Optional: written only at Design depth when the active carrier's history chain decodes.
         FEATURE_HISTORY_STATES: feature_history_states => crate::feature::history_states::FeatureHistoryState,
-        // Present when a readable PmDc segment holds a sheet-metal style of supported prefix version.
         PM_DC_SHEET_METAL_STYLES: pm_dc_sheet_metal_styles => crate::feature::sheet_metal::style::Style,
-        // Present when a readable PmDc segment holds a flange or contour-flange record.
         PM_DC_SHEET_METAL_FLANGES: pm_dc_sheet_metal_flanges => crate::feature::sheet_metal::flange::Flange,
-        // Optional: written only for FACE_TYPE records referenced as participants of a mirror feature.
         PM_DC_SHEET_METAL_FACES: pm_dc_sheet_metal_faces => crate::feature::sheet_metal::flange::Flange,
-        // Present when a PmApp segment (supported version) holds an unfold-rule record.
         PM_APP_SHEET_METAL_UNFOLD_RULES: pm_app_sheet_metal_unfold_rules => crate::feature::sheet_metal::unfold::Rule,
-        // Optional: unfold::parse_selection returns Ok(None) for non-matching SELECTION_TYPE records.
         PM_APP_SHEET_METAL_UNFOLD_SELECTIONS: pm_app_sheet_metal_unfold_selections => crate::feature::sheet_metal::unfold::Selection,
-        // Optional: written only when a rectangular pattern references operand records.
         PM_DC_PATTERN_OPERANDS: pm_dc_pattern_operands => crate::feature::pattern::NativeOperand,
-        // Optional: written at Geometry depth when a wrapper property joins an external kernel link.
         BODY_WRAPPER_LINKS: body_wrapper_links => crate::feature::body_selection::WrapperLink,
-        // Optional: written when a composite result-set member joins an external kernel link.
         COMPOSITE_MEMBER_LINKS: composite_member_links => crate::feature::composite::MemberLink,
-        // Optional: written at Design depth when evaluations or current states name history states.
         HISTORY_STATES: history_states => crate::design_v11::evaluations::HistoryState,
-        // Present when an AmDc segment holds a readable constraint node record.
         AM_DC_CONSTRAINTS: am_dc_constraints => crate::native::AssemblyConstraintRecord,
-        // Present when a readable AmDc segment holds a feature-item record.
         AM_DC_FEATURE_ITEMS: am_dc_feature_items => crate::record_identity::Located<crate::assembly::features::FeatureItemPayload>,
-        // Present when a readable AmDc segment holds a work-axis record.
         AM_DC_WORK_AXES: am_dc_work_axes => PmDcFeatureProperty,
-        // Present when a readable AmDc segment holds a work-plane record.
         AM_DC_WORK_PLANES: am_dc_work_planes => PmDcWorkPlane,
-        // Present when a readable AmDc segment holds a work-point record.
         AM_DC_WORK_POINTS: am_dc_work_points => PmDcFeatureProperty,
     ],
     optional_ext: [
-        // Optional: written when drawing segments contain recognized drawing records.
         DRAWING_RECORDS,
-        // Optional: written when drawing metadata section 9 contains references.
         DRAWING_METADATA_REFERENCES,
-        // Checked in drawing::validate_native when document_kind is drawing and segments exist.
         DRAWING_REFERENCE_TABLES,
-        // Optional: written only when a drawing record or metadata table is refused.
         DRAWING_RECORD_ISSUES,
     ],
 }
@@ -310,7 +279,6 @@ pub(crate) fn validate_native(
         &data.metadata,
         &data.registry,
         &data.meta_sections,
-        document_kind(ir) == Some("drawing"),
     )?);
     validate_active_carrier(&data, &mut findings);
     for detail in crate::feature::history_states::validate(
@@ -541,16 +509,16 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
     if data.records.is_empty() {
         return;
     }
-    let spatial_version = |v: u8| matches!(v, 15..=31);
     let any_version = |_: u8| true;
-    let style_version = |v: u8| {
-        crate::pmdc::record_version_supported(v)
-            && crate::feature::sheet_metal::style::prefix_len(v).is_some()
-    };
-    let am_dc_version = |v: u8| {
-        crate::pmdc::record_version_supported(v)
-            && !crate::pmdc::class_offsets::stores_class_offsets(v)
-    };
+    let pmdc_readable = |v: u8| crate::rse::readable_version_for("pm_dc", v);
+    let am_dc_readable = |v: u8| crate::rse::readable_version_for("am_dc", v);
+    let style_version =
+        |v: u8| pmdc_readable(v) && crate::feature::sheet_metal::style::prefix_len(v).is_some();
+    let thread_version =
+        |v: u8| pmdc_readable(v) && crate::feature::thread::definition_version_supported(v);
+    let has_constraint_epoch =
+        crate::assembly::constraints::Epoch::of(data.databases.first().map(|db| db.saved_by.major))
+            .is_some();
     let pmdc: &[&str] = &["pm_dc"];
     let amdc: &[&str] = &["am_dc"];
     let pmdc_amdc: &[&str] = &["pm_dc", "am_dc"];
@@ -566,7 +534,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
                 crate::feature::sheet_metal::flange::CONTOUR_TYPE,
             ],
             &data.feature_record_issues,
-            &crate::pmdc::record_version_supported,
+            &pmdc_readable,
             false,
         ),
         (
@@ -584,7 +552,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc,
             &[crate::feature::thread::TYPE],
             &data.feature_record_issues,
-            &crate::pmdc::record_version_supported,
+            &thread_version,
             false,
         ),
         (
@@ -593,7 +561,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc_amdc,
             &[crate::sketch::spatial::TYPE],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             false,
         ),
         (
@@ -602,7 +570,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc_amdc,
             &[crate::sketch::spatial::ARC_TYPE],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             true,
         ),
         (
@@ -615,7 +583,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
                 crate::sketch::spatial::CENTER_POINT_TYPE,
             ],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             true,
         ),
         (
@@ -624,7 +592,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc_amdc,
             &[crate::sketch::spatial::SPLINE_TYPE],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             true,
         ),
         (
@@ -633,7 +601,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc_amdc,
             &[crate::sketch::spatial::ROUTE_TYPE],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             true,
         ),
         (
@@ -642,7 +610,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc_amdc,
             &[crate::sketch::spatial::ELLIPSE_ARC_TYPE],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             true,
         ),
         (
@@ -651,7 +619,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc_amdc,
             &[crate::sketch::spatial::COPIED_CURVE_TYPE],
             &data.sketch_record_issues,
-            &spatial_version,
+            &crate::sketch::spatial::version_supported,
             true,
         ),
         (
@@ -660,7 +628,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             pmdc,
             &[crate::sketch::block::DEFINITION_TYPE],
             &data.sketch_record_issues,
-            &crate::pmdc::record_version_supported,
+            &pmdc_readable,
             false,
         ),
         (
@@ -683,7 +651,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
         ),
         (
             arena::AM_DC_CONSTRAINTS,
-            data.am_dc_constraints.is_empty(),
+            has_constraint_epoch && data.am_dc_constraints.is_empty(),
             amdc,
             &[
                 crate::assembly::constraints::CONSTRAINT_NODE_TYPE,
@@ -700,7 +668,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             amdc,
             &[crate::design::ASSEMBLY_FEATURE_ITEM_TYPE],
             &data.design_record_issues,
-            &am_dc_version,
+            &am_dc_readable,
             false,
         ),
         (
@@ -709,7 +677,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             amdc,
             &[crate::sketch::spatial::WORK_AXIS_TYPE],
             &data.design_record_issues,
-            &am_dc_version,
+            &am_dc_readable,
             false,
         ),
         (
@@ -718,7 +686,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             amdc,
             &[crate::feature::WORK_PLANE_TYPE],
             &data.design_record_issues,
-            &am_dc_version,
+            &am_dc_readable,
             false,
         ),
         (
@@ -727,7 +695,7 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             amdc,
             &[crate::sketch::spatial::WORK_POINT_TYPE],
             &data.design_record_issues,
-            &am_dc_version,
+            &am_dc_readable,
             false,
         ),
     ];
@@ -747,17 +715,20 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             debug_assert!(prev.is_none(), "duplicate optional-arena type ID");
         }
     }
+    let registry_versions = cadmpeg_core::decode::unique_index(
+        data.registry
+            .iter()
+            .map(|entry| (entry.segment_id.as_str(), entry.version_major)),
+    );
     let segments = data
         .metadata
         .iter()
         .map(|meta| {
-            (
-                meta.token.as_str(),
-                (
-                    meta.kind.as_str(),
-                    crate::rse::meta_version_major(&meta.header_values),
-                ),
-            )
+            let version = registry_versions
+                .get(meta.segment_id.as_str())
+                .and_then(|v| *v)
+                .unwrap_or_else(|| crate::rse::meta_version_major(&meta.header_values));
+            (meta.token.as_str(), (meta.kind.as_str(), version))
         })
         .collect::<HashMap<_, _>>();
     let spatial_members = if need_spatial && !data.pm_dc_spatial_sketches.is_empty() {

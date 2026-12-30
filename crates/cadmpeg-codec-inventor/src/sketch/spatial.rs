@@ -308,6 +308,10 @@ pub(crate) struct Inventory {
     pub(crate) issues: Vec<RecordIssue>,
 }
 
+pub(crate) const fn version_supported(version: u8) -> bool {
+    matches!(version, 15..=31)
+}
+
 pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
@@ -315,7 +319,7 @@ pub(crate) fn inventory(
     let mut inventory = Inventory::default();
     for (segment, version, table) in document.record_tables(&[SegmentKind::PmDc, SegmentKind::AmDc])
     {
-        if !matches!(version, 15..=31) {
+        if !version_supported(version) {
             continue;
         }
         let token = segment.pair.token.key();

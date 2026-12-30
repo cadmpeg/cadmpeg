@@ -56,7 +56,6 @@ fn reference_findings(
         &[],
         &[],
         std::slice::from_ref(section),
-        false,
     )?;
     Ok(findings.len())
 }
@@ -97,5 +96,70 @@ fn metadata_reference_ordinals_counts_and_lengths_must_close() -> TestResult {
     let mut wrong = source.clone();
     wrong.payload_len += 1;
     assert!(reference_findings(&records, &wrong)? > 0);
+    Ok(())
+}
+
+fn drawing_meta(kind: &str, seg_id: &str) -> crate::native::SegmentMetaRecord {
+    crate::native::SegmentMetaRecord {
+        id: "inventor:rse:segment-meta#seg".into(),
+        token: "seg".into(),
+        segment_id: seg_id.into(),
+        kind: kind.into(),
+        display_name: "Sheet".into(),
+        header_values: vec![22],
+        sections_present: 0,
+        issue_count: 0,
+    }
+}
+
+fn drawing_registry(kind: &str, seg_id: &str) -> crate::native::SegmentRegistryRecord {
+    crate::native::SegmentRegistryRecord {
+        id: "inventor:rse:segment-registry#0".into(),
+        ordinal: 0,
+        segment_id: seg_id.into(),
+        type_name: kind.into(),
+        version_major: 22,
+        version_minor: 0,
+        version_patch: 0,
+        save_year: 0,
+        flags: 0,
+        tail: 0,
+    }
+}
+
+#[test]
+fn drawing_document_with_only_app_segment_needs_no_drawing_arenas() -> TestResult {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let namespace = NativeNamespace::default();
+    let seg_id = "1".repeat(32);
+    let findings = validate_native(
+        &ctx,
+        &namespace,
+        &[],
+        &[drawing_meta("AppSegmentType", &seg_id)],
+        &[drawing_registry("AppSegmentType", &seg_id)],
+        &[],
+    )?;
+    assert!(
+        findings.is_empty(),
+        "AppSegmentType alone must not require drawing_* arenas, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn non_drawing_document_with_sheet_segment_requires_drawing_arenas() -> TestResult {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let namespace = NativeNamespace::default();
+    let seg_id = "2".repeat(32);
+    let findings = validate_native(
+        &ctx,
+        &namespace,
+        &[],
+        &[drawing_meta("DlSheetDcSegmentType", &seg_id)],
+        &[drawing_registry("DlSheetDcSegmentType", &seg_id)],
+        &[],
+    )?;
+    assert_eq!(findings.len(), 1, "expected missing drawing_* finding");
     Ok(())
 }

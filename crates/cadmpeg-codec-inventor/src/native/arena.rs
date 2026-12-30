@@ -98,7 +98,7 @@ pub(crate) const PM_DC_SPATIAL_SKETCH_ROUTES: &str = "pm_dc_spatial_sketch_route
 pub(crate) const PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS: &str = "pm_dc_spatial_sketch_ellipse_arcs";
 // Present when a spatial sketch lists a readable COPIED_CURVE_TYPE member in its segment.
 pub(crate) const PM_DC_SPATIAL_SKETCH_COPIED_CURVES: &str = "pm_dc_spatial_sketch_copied_curves";
-// Present when a readable PmDc segment holds a thread definition record.
+// Present when a readable PmDc segment with supported thread version holds a thread definition record (failures also emit feature_record_issues).
 pub(crate) const PM_DC_THREAD_DEFINITIONS: &str = "pm_dc_thread_definitions";
 // Optional: written only at Design depth when the active carrier's history chain decodes.
 pub(crate) const FEATURE_HISTORY_STATES: &str = "feature_history_states";
@@ -121,7 +121,7 @@ pub(crate) const BODY_WRAPPER_LINKS: &str = "body_wrapper_links";
 pub(crate) const COMPOSITE_MEMBER_LINKS: &str = "composite_member_links";
 // Optional: written at Design depth when evaluations or current states name history states.
 pub(crate) const HISTORY_STATES: &str = "history_states";
-// Present when an AmDc segment holds a readable constraint node record.
+// Present when an AmDc segment holds a readable constraint node record and Epoch::of(save_major) is Some.
 pub(crate) const AM_DC_CONSTRAINTS: &str = "am_dc_constraints";
 // Present when a readable AmDc segment holds a feature-item record.
 pub(crate) const AM_DC_FEATURE_ITEMS: &str = "am_dc_feature_items";
@@ -135,7 +135,7 @@ pub(crate) const AM_DC_WORK_POINTS: &str = "am_dc_work_points";
 pub(crate) const DRAWING_RECORDS: &str = "drawing_records";
 // Optional: written when drawing metadata section 9 contains references.
 pub(crate) const DRAWING_METADATA_REFERENCES: &str = "drawing_metadata_references";
-// Checked in drawing::validate_native when document_kind is drawing and segments exist.
+// Checked in drawing::validate_native when a parsed non-Application drawing segment exists.
 pub(crate) const DRAWING_REFERENCE_TABLES: &str = "drawing_reference_tables";
 // Optional: written only when a drawing record or metadata table is refused.
 pub(crate) const DRAWING_RECORD_ISSUES: &str = "drawing_record_issues";

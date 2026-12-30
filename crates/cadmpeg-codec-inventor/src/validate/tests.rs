@@ -1215,9 +1215,10 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
         .set_arena(&ctx, "am_dc_constraints", &[valid_constraint])?;
     let findings = super::validate_native(&ctx, token, &ir)?;
     assert!(
-        findings
-            .iter()
-            .any(|f| f.message.contains("AmDc constraint does not resolve")),
+        findings.iter().any(|f| {
+            f.check == cadmpeg_ir::report::check::Check::NativeLinks
+                && f.entity.as_deref() == Some("inventor:amdc:constraint#seg-5")
+        }),
         "expected validate_history_and_am_dc finding for missing RSe record, got {findings:?}"
     );
 
@@ -1272,6 +1273,104 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
             .iter()
             .any(|f| f.message.contains("omits drawing_* arenas")),
         "expected missing drawing_* arenas finding, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn validate_native_skips_am_dc_constraints_outside_epoch() -> TestResult {
+    let record = cadmpeg_core::json!({
+        "id": "inventor:rse:record#seg-0",
+        "token": "seg",
+        "ordinal": 0,
+        "selector": 0,
+        "type_index": 0,
+        "type_id": crate::pmdc::type_id_string(crate::assembly::constraints::CONSTRAINT_NODE_TYPE),
+        "payload_offset": 0,
+        "payload_len": 0,
+        "payload_sha256": "0".repeat(64),
+        "trailing_payload_len": 0,
+        "trailer_len": 0,
+        "trailer_sha256": "0".repeat(64),
+    });
+    for saved_major in [None, Some(14_u8)] {
+        let (ctx, token, mut ir) = empty_native_ir("assembly")?;
+        let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 22);
+        meta.kind = "am_dc".to_owned();
+        if let Some(major) = saved_major {
+            let db = crate::native::DatabaseRecord {
+                id: "inventor:database#0".into(),
+                band: 0,
+                database_id: "0".repeat(32),
+                schema: 0,
+                created_by: crate::native::VersionTupleRecord {
+                    revision: 0,
+                    minor: 0,
+                    major,
+                    state: String::new(),
+                },
+                created_filetime: 0,
+                saved_by: crate::native::VersionTupleRecord {
+                    revision: 0,
+                    minor: 0,
+                    major,
+                    state: String::new(),
+                },
+                saved_filetime: 0,
+                note: String::new(),
+            };
+            ir.native
+                .own_mut(token)
+                .set_arena(&ctx, "databases", &[db])?;
+        }
+        ir.native
+            .own_mut(token)
+            .set_arena(&ctx, "segment_meta", &[meta])?;
+        ir.native
+            .own_mut(token)
+            .set_arena(&ctx, "rse_records", &[record.clone()])?;
+        let findings = super::validate_native(&ctx, token, &ir)?;
+        assert!(
+            findings
+                .iter()
+                .all(|f| !f.message.contains("am_dc_constraints")),
+            "expected no am_dc_constraints finding for saved_major={saved_major:?}, got {findings:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn validate_native_skips_unsupported_thread_definition_version() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 13);
+    meta.kind = "pm_dc".to_owned();
+    let record = cadmpeg_core::json!({
+        "id": "inventor:rse:record#seg-0",
+        "token": "seg",
+        "ordinal": 0,
+        "selector": 0,
+        "type_index": 0,
+        "type_id": crate::pmdc::type_id_string(crate::feature::thread::TYPE),
+        "payload_offset": 0,
+        "payload_len": 0,
+        "payload_sha256": "0".repeat(64),
+        "trailing_payload_len": 0,
+        "trailer_len": 0,
+        "trailer_sha256": "0".repeat(64),
+    });
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_meta", &[meta])?;
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "rse_records", &[record])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .all(|f| !f.message.contains("pm_dc_thread_definitions")),
+        "expected no pm_dc_thread_definitions finding for v13 segment, got {findings:?}"
     );
     Ok(())
 }

@@ -173,7 +173,7 @@ pub(crate) fn inventory<'a>(
     let drawing_document = container.rse.segments.iter().any(|segment| {
         matches!(
             segment.kind,
-            SegmentKind::Drawing(family) if family != Family::Application
+            SegmentKind::Drawing(family) if family.is_drawing_content()
         )
     });
     for segment in &container.rse.segments {

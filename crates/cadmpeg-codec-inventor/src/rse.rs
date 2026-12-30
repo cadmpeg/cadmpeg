@@ -138,6 +138,10 @@ impl Family {
         }
     }
 
+    pub(crate) const fn is_drawing_content(self) -> bool {
+        !matches!(self, Self::Application)
+    }
+
     pub(crate) const fn type_name(self) -> &'static str {
         match self {
             Self::Document => "DlDocDcSegmentType",
@@ -393,12 +397,15 @@ impl<'a> SegmentDescriptor<'a> {
     }
 
     pub(crate) fn readable_version(&self) -> Option<u8> {
-        self.version_major().filter(|&version| {
-            crate::pmdc::record_version_supported(version)
-                && (matches!(self.kind, SegmentKind::PmDc | SegmentKind::PmBRep)
-                    || !crate::pmdc::class_offsets::stores_class_offsets(version))
-        })
+        self.version_major()
+            .filter(|&version| readable_version_for(self.kind.label(), version))
     }
+}
+
+pub(crate) fn readable_version_for(kind: &str, version: u8) -> bool {
+    crate::pmdc::record_version_supported(version)
+        && (matches!(kind, "pm_dc" | "pm_brep")
+            || !crate::pmdc::class_offsets::stores_class_offsets(version))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -854,7 +861,7 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
     let has_drawing = segments.iter().any(|segment| {
         matches!(
             segment.kind,
-            SegmentKind::Drawing(family) if family != Family::Application
+            SegmentKind::Drawing(family) if family.is_drawing_content()
         )
     });
     let has_presentation = segments

@@ -29,16 +29,12 @@ pub(crate) fn validate_native(
     metadata: &[SegmentMetaRecord],
     registry: &[SegmentRegistryRecord],
     sections: &[MetaSectionRecord],
-    drawing_document: bool,
 ) -> Result<Vec<Finding>, CodecError> {
     let mut findings = Vec::new();
     let has_drawing_arenas = namespace
         .arenas()
         .keys()
         .any(|name| name.as_str().starts_with("drawing_"));
-    if !has_drawing_arenas && !drawing_document {
-        return Ok(findings);
-    }
     let registry = cadmpeg_core::decode::unique_index(
         registry
             .iter()
@@ -50,10 +46,12 @@ pub(crate) fn validate_native(
         Some((meta.token.as_str(), meta.segment_id.as_str(), family))
     });
     if !has_drawing_arenas {
-        if valid_meta.clone().next().is_some() {
+        if valid_meta
+            .clone()
+            .any(|(_, _, family)| family.is_drawing_content())
+        {
             findings.push(finding(
-                "Inventor drawing document has parsed drawing segment(s) but omits drawing_* arenas"
-                    .into(),
+                "Inventor document has parsed drawing segment(s) but omits drawing_* arenas".into(),
                 None,
             ));
         }

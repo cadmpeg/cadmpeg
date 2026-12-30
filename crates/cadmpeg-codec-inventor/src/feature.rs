@@ -748,7 +748,7 @@ pub(crate) fn inventory(
                             "admit Inventor thread definition",
                         ),
                         Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
-                        Err(_) => {
+                        Err(error) => {
                             ctx.charge_entities(1, "admit Inventor thread definition")?;
                             inventory.thread_definition_layout_native = inventory
                                 .thread_definition_layout_native
@@ -758,7 +758,7 @@ pub(crate) fn inventory(
                                         "Inventor thread definition count overflows",
                                     )
                                 })?;
-                            Ok(())
+                            Err(error)
                         }
                     }
                 }
