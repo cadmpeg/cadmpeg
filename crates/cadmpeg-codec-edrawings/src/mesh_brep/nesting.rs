@@ -31,6 +31,7 @@ pub(super) struct Component {
     bbox: [V3; 2],
     pub(super) depth: usize,
     pub(super) parent: Option<usize>,
+    unnested: bool,
 }
 
 impl Component {
@@ -45,7 +46,10 @@ impl Component {
     fn wrong_sign(&self, plane_tol: f64) -> bool {
         let thin_void = !self.depth.is_multiple_of(2)
             && self.volume.abs() < THIN_COMPONENT_FACTOR * plane_tol * self.area;
-        self.solid() && !thin_void && (self.volume > 0.0) != self.depth.is_multiple_of(2)
+        self.solid()
+            && !self.unnested
+            && !thin_void
+            && (self.volume > 0.0) != self.depth.is_multiple_of(2)
     }
 }
 
@@ -87,6 +91,7 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
                 bbox: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
                 depth: 0,
                 parent: None,
+                unnested: false,
             });
         }
         let index_u32 = *slot;
@@ -349,6 +354,7 @@ impl Nesting {
             boxes.containing(&self.components, inner_box, self.bbox_slack, &mut outers)?;
             outers.sort_unstable();
             let (mut depth, mut parent, mut parent_volume) = (0, None, f64::INFINITY);
+            let mut exhausted = false;
             for &outer in &outers {
                 let candidate = self.components.slot(outer)?;
                 let volume = candidate.volume.abs();
@@ -361,14 +367,12 @@ impl Nesting {
                 let outer_tris = solid_tris
                     .get(start..end)
                     .ok_or(MeshBrepError::Internal("solid triangle slice"))?;
-                let enclosed = if budget == 0 {
-                    self.budget_exhausted += 1;
-                    false
-                } else if let Some(hit) = Self::inside(mesh, probe, outer_tris, &mut budget) {
-                    hit
-                } else {
-                    self.budget_exhausted += 1;
-                    false
+                let Some(enclosed) = (budget > 0)
+                    .then(|| Self::inside(mesh, probe, outer_tris, &mut budget))
+                    .flatten()
+                else {
+                    exhausted = true;
+                    break;
                 };
                 if enclosed {
                     depth += 1;
@@ -379,8 +383,15 @@ impl Nesting {
                 }
             }
             let component = self.components.slot_mut(inner)?;
-            component.depth = depth;
-            component.parent = parent;
+            if exhausted {
+                self.budget_exhausted += 1;
+                component.depth = 0;
+                component.parent = None;
+                component.unnested = true;
+            } else {
+                component.depth = depth;
+                component.parent = parent;
+            }
         }
         Ok(())
     }

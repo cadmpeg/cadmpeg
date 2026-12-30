@@ -1096,6 +1096,51 @@ fn nesting_budget_exhaustion_does_not_turn_separate_cube_into_void() {
 }
 
 #[test]
+fn partial_nesting_budget_leaves_component_unnested_and_unreversed() {
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    // Three concentric positive-volume cubes: inner (vol 8) sits inside middle (vol 216) and outer (vol 1000).
+    // With budget 12, inner checks one enclosing shell (12 tris) and runs out before the second,
+    // so it must stay unnested (depth 0, parent None) and must not be reversed as a depth-1 void.
+    add_cube(
+        &mut positions,
+        &mut triangles,
+        [-1.0, -1.0, -1.0],
+        2.0,
+        false,
+    );
+    add_cube(
+        &mut positions,
+        &mut triangles,
+        [-3.0, -3.0, -3.0],
+        6.0,
+        false,
+    );
+    add_cube(
+        &mut positions,
+        &mut triangles,
+        [-5.0, -5.0, -5.0],
+        10.0,
+        false,
+    );
+
+    let (mesh, mut nesting) = nesting_of(&positions, &triangles);
+    assert_eq!(nesting.components.len(), 3);
+    nesting.nest_with_budget(&mesh, 12).unwrap();
+    let inner_idx = nesting
+        .components
+        .iter()
+        .position(|c| (c.volume.abs() - 8.0).abs() < 1e-6)
+        .expect("inner cube component");
+    assert_eq!(nesting.components[inner_idx].depth, 0);
+    assert_eq!(nesting.components[inner_idx].parent, None);
+    assert!(
+        nesting.rewrite(&mesh).unwrap().is_none(),
+        "partially tested inner shell must not be reversed by wrong_sign"
+    );
+}
+
+#[test]
 fn large_oblique_box_rounded_to_f32_metres_keeps_six_faces() {
     let shift = 60_000.0_f64;
     let angle = 0.37_f64;
