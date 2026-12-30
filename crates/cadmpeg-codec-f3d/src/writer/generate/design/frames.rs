@@ -145,17 +145,13 @@ impl DesignRecords {
         let from = start
             .checked_add(offset)
             .ok_or_else(|| CodecError::NotImplemented("Design record offset overflow".into()))?;
-        let to = from
-            .checked_add(value.len())
-            .ok_or_else(|| CodecError::NotImplemented("Design record offset overflow".into()))?;
-        let slot = self.bytes.get_mut(from..to).ok_or_else(|| {
-            CodecError::malformed(format_args!(
+        cadmpeg_core::bytes::overwrite(&mut self.bytes, from, value).map_err(|error| match error {
+            cadmpeg_core::bytes::RangeError::Truncated => CodecError::malformed(format_args!(
                 "a {}-byte value at offset {offset} exceeds the template buffer",
                 value.len()
-            ))
-        })?;
-        slot.copy_from_slice(value);
-        Ok(())
+            )),
+            _ => CodecError::NotImplemented("Design record offset overflow".into()),
+        })
     }
 
     pub(super) fn sorted(self) -> Result<Self, CodecError> {
