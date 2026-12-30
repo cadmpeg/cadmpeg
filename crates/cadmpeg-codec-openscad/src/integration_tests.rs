@@ -520,7 +520,7 @@ fn concave_l_shape_polyhedron_face_is_ear_cut_with_correct_area() {
     assert_eq!(mesh.triangles().len(), 4);
     let verts = mesh.vertices();
     let mut area = 0.0_f64;
-    for &[a, b, c] in mesh.triangles() {
+    for [a, b, c] in mesh.triangles() {
         let pa = verts[usize::try_from(a).unwrap()].get();
         let pb = verts[usize::try_from(b).unwrap()].get();
         let pc = verts[usize::try_from(c).unwrap()].get();

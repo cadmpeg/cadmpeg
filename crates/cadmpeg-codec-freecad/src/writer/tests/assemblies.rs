@@ -498,7 +498,7 @@ fn instance_body_overrides_are_named_in_export_losses() {
     let body = ir.model.product_definitions[1].bodies[0].clone();
     place(&mut ir, "box", "top", "box", translation(0.0, 0.0, 0.0));
     let occ_id = ir.model.occurrences[0].id.clone();
-    let path = OccurrencePath::new(vec![PathStep::Instance(StepRef::Occurrence(occ_id))]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occ_id))]);
     ir.model.product_definitions[0]
         .instance_bodies
         .push(InstanceBodies {
