@@ -391,3 +391,61 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
             .get();
     assert!(got_tor.distance(expected_tor) < tol);
 }
+
+#[test]
+fn a_revolution_reads_the_arc_length_of_a_circle_profile() {
+    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+
+    let radius = 100.0_f64;
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut circle = Vec::new();
+    #[rustfmt::skip]
+    let values = [
+        200.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, // center and directions
+        radius, 0.0, radius * quarter, 1.0, 0.0,
+    ];
+    for value in values {
+        circle.extend(f64::to_le_bytes(value));
+    }
+    let mut revolution = vec![0x05];
+    #[rustfmt::skip]
+    let frame = [
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, // origin and frame
+        0.0, quarter, 0.0, radius * quarter, // angular and profile limits
+    ];
+    for value in frame {
+        revolution.extend(f64::to_le_bytes(value));
+    }
+    revolution.extend([0x05, 0x05]);
+    for value in [1.0_f64, 1.0, 1.0, 0.0] {
+        revolution.extend(f64::to_le_bytes(value));
+    }
+    revolution.push(0x01);
+    revolution.extend(f64::to_le_bytes(0.5 * quarter));
+    let mut stream = a5_or_b2_frame(0xb2, 0x0f, 0x05, &circle);
+    stream.extend(a5_or_b2_frame(0xb2, 0x2d, 0x05, &revolution));
+
+    let records = crate::wire::records::consolidated_records(&stream);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+        .expect("context");
+    let journal = AllocationJournal::with_sources(&stream, &[], &records);
+    let tables = CarrierTables::build(&stream, &records);
+    let a5_by_pos = std::collections::HashMap::new();
+    let resolver = tables.resolver(&ctx, &stream, &[], &journal, &a5_by_pos);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let (surface, chart) = resolver
+        .resolve_surface_and_chart(&records[1], None, &mut refusal, 0)
+        .expect("no resource error")
+        .expect("a revolution");
+
+    let along = 0.25 * radius * quarter;
+    let [u, v] = chart.point([along, 0.0]);
+    let point = eval::decode::surface_point(EvaluationAdmission::Standard, &surface, u, v)
+        .expect("surface point")
+        .get();
+    let angle = along / radius;
+    let expected = Point3::new(200.0 + radius * angle.cos(), 0.0, radius * angle.sin());
+    assert!(point.distance(expected) < 1.0e-9, "{point:?}");
+}
