@@ -2416,6 +2416,30 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if stays_native(profile) {
+            let histories =
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let (current, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::construction_curves::profile(
+                    scope,
+                    profile_places.as_ref(),
+                    travel,
+                    curve_resolution,
+                    resolution.scoped(histories),
+                    curves(),
+                )
+            });
+            let current = current?.map(ProfileRef::Planar);
+            if let Some(selected) = current.filter(|selected| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes its profile from the regions of its Sketch within its stored rings, which close with curves that are construction geometry now; its stored step changes material over these regions alone (DR-4294).{contradiction}")
+                ));
+            }
+        }
+
         if let ProfileRef::Planar(whole) = &*profile {
             let histories =
                 histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);

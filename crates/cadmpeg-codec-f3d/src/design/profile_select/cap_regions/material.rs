@@ -22,6 +22,7 @@
 //! run.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -51,6 +52,7 @@ use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 mod half_cylinder;
+pub(in crate::design::profile_select) mod ring_areas;
 
 use half_cylinder::{Cylinder, Edge, HalfCylinder};
 
@@ -760,6 +762,28 @@ struct Change {
 }
 
 impl Change {
+    /// The change between the state `previous` and the state `state` of an
+    /// Extrude, and the topology before it.
+    fn of_step(
+        frame: &PlaneFrame,
+        resolution: ScopedExtrudeProfileResolution<'_>,
+        (state, previous): (i64, i64),
+        travel: &ExtrudeTravel,
+    ) -> Option<(Self, Arc<AsmHistoricalTopology>)> {
+        let adds = match travel.operation {
+            DesignExtrudeOperation::Cut => false,
+            DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
+            DesignExtrudeOperation::Intersect => return None,
+        };
+        let histories = resolution.histories;
+        let (before, after) = unique_state_pair_with_envelopes(histories, previous, state)?;
+        let step = Step::of(histories, (state, previous))?;
+        let delta = &step.transition.topology;
+        let tolerance = resolution.linear_tolerance;
+        let change = Self::of(frame, [&before, &after], delta, adds, tolerance)?;
+        Some((change, before))
+    }
+
     fn of(
         frame: &PlaneFrame,
         [before, after]: [&AsmHistoricalTopology; 2],
@@ -1842,26 +1866,14 @@ impl ChangedRegions {
 pub(in crate::design::profile_select) fn changed_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
-    (state, previous): (i64, i64),
+    states: (i64, i64),
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Result<Option<ChangedRegions>, CodecError> {
-    let adds = match travel.operation {
-        DesignExtrudeOperation::Cut => false,
-        DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
-        DesignExtrudeOperation::Intersect => return Ok(None),
-    };
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
-    let (Some((before, after)), Some(step)) = (
-        unique_state_pair_with_envelopes(resolution.histories, previous, state),
-        Step::of(resolution.histories, (state, previous)),
-    ) else {
-        return Ok(None);
-    };
     let frame = PlaneFrame::of_sketch(sketch);
-    let delta = &step.transition.topology;
-    let Some(change) = Change::of(&frame, [&before, &after], delta, adds, tolerance) else {
+    let Some((change, before)) = Change::of_step(&frame, resolution, states, travel) else {
         return Ok(None);
     };
     let Some(regions) =
