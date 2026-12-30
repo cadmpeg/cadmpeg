@@ -67,6 +67,12 @@ impl<'ir> SurfaceInput<'_, 'ir> {
             )?,
             Err(missing) => Err(missing.clone()),
         };
+        let tau = crate::tolerance::model_tolerance(
+            self.owners.ir.tolerances.linear.get(),
+            faces
+                .iter()
+                .filter_map(|face| face.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get)),
+        );
         let (carrier, unresolved) = match resolved {
             Ok(carrier) => {
                 let unresolved = settle(carrier.chart())?
@@ -78,6 +84,7 @@ impl<'ir> SurfaceInput<'_, 'ir> {
                         surface: carrier.id(),
                         depth: carrier.depth,
                         body: placed_body,
+                        tau,
                     }),
                     unresolved,
                 )
@@ -113,9 +120,9 @@ impl<'ir> SurfaceInput<'_, 'ir> {
         bodies: &BTreeSet<&'ir str>,
     ) -> (Outcome<Placement>, Option<&'ir str>) {
         let transform = self.transform;
-        let mut placed: Option<(Option<Transform>, &'ir str)> = None;
+        let mut placed: Option<(Option<Option<Transform>>, &'ir str)> = None;
         for body in bodies {
-            let own = transform(body);
+            let own = (self.placement)(Some(body)).ok().map(|_| transform(body));
             match placed {
                 None => placed = Some((own, body)),
                 Some((shared, _)) if shared == own => {}
@@ -137,7 +144,7 @@ impl<'ir> SurfaceInput<'_, 'ir> {
             None => (Ok(Placement::identity()), None),
             Some((shared, body)) => (
                 (self.placement)(Some(body)),
-                shared.is_some().then_some(body),
+                shared.flatten().is_some().then_some(body),
             ),
         }
     }
