@@ -185,10 +185,6 @@ fn a_tolerance_that_needs_too_many_segments_is_refused() {
         helix_nurbs(&helix.construction(), tolerance(1.0e-4)),
         Err(HelixNurbsError::ToleranceNotMet)
     );
-    let capped = super::helix_nurbs_capped(&helix.construction(), tolerance(1.0e-4))
-        .expect("capped fit returns curve and achieved error bound");
-    assert_eq!((capped.curve.control_points().len() - 1) / 3, 1 << 16);
-    assert!(capped.error.get() > 1.0e-4);
 }
 
 const SURFACE_SAMPLES: u32 = 97;

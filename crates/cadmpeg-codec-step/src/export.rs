@@ -15,9 +15,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::approximation;
-use cadmpeg_ir::eval::helix_nurbs::{
-    helix_nurbs, helix_nurbs_capped, helix_surface_nurbs, HelixNurbsError,
-};
+use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -5582,32 +5580,13 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         id: &'a str,
         helix: &'a HelixCurveConstruction,
     ) -> Option<NurbsCurve> {
-        let mut capped_error = None;
-        let curve = self.settle_helix_fit(id, |builder, tolerance| {
-            match builder
+        self.settle_helix_fit(id, |builder, tolerance| {
+            builder
                 .helix_curves
                 .fit(id, helix, cadmpeg_core::parallelism(), |h| {
                     helix_nurbs(h, tolerance).map(|fit| fit.curve)
-                }) {
-                Ok(curve) => Ok(curve),
-                Err(HelixNurbsError::ToleranceNotMet) => {
-                    let fit = helix_nurbs_capped(helix, tolerance)?;
-                    capped_error = Some(fit.error.get());
-                    Ok(fit.curve)
-                }
-                Err(error) => Err(error),
-            }
-        });
-        if let Some(error) = capped_error {
-            self.losses.extend(
-                cadmpeg_ir::codec::write::ListedExportLoss::ValueQuantized.note(
-                    "STEP",
-                    &format!("fitted helix curve at segment cap with error bound {error:.3e}"),
-                    std::iter::once(id),
-                ),
-            );
-        }
-        curve
+                })
+        })
     }
 
     fn resolve_curve_fallback(

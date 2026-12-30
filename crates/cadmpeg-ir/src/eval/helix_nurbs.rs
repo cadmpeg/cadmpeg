@@ -76,24 +76,6 @@ pub fn helix_nurbs(
     helix: &HelixCurveConstruction,
     tolerance: PositiveLength,
 ) -> Result<HelixFit, HelixNurbsError> {
-    fit_helix_nurbs(helix, tolerance, false)
-}
-
-/// Like [`helix_nurbs`], but when `tolerance` needs more than
-/// `2^MAX_REFINEMENTS` segments, fits with `2^MAX_REFINEMENTS` segments and
-/// returns the achieved error bound in [`HelixFit::error`].
-pub fn helix_nurbs_capped(
-    helix: &HelixCurveConstruction,
-    tolerance: PositiveLength,
-) -> Result<HelixFit, HelixNurbsError> {
-    fit_helix_nurbs(helix, tolerance, true)
-}
-
-fn fit_helix_nurbs(
-    helix: &HelixCurveConstruction,
-    tolerance: PositiveLength,
-    cap_segments: bool,
-) -> Result<HelixFit, HelixNurbsError> {
     let [start, end] = helix.angle_range().get();
     let span = end - start;
     if span.is_nan() || span <= 0.0 {
@@ -107,12 +89,9 @@ fn fit_helix_nurbs(
         .sqrt()
         .sqrt()
         .min(MAX_SEGMENT_ANGLE);
-    let max_segments = 1 << MAX_REFINEMENTS;
-    let segments = match truncate_f64_to_usize((span / widest).ceil()) {
-        Some(segments) if segments <= max_segments => segments,
-        _ if cap_segments => max_segments,
-        _ => return Err(HelixNurbsError::ToleranceNotMet),
-    };
+    let segments = truncate_f64_to_usize((span / widest).ceil())
+        .filter(|segments| *segments <= 1 << MAX_REFINEMENTS)
+        .ok_or(HelixNurbsError::ToleranceNotMet)?;
     let step = span / f64_from_index(segments).ok_or(HelixNurbsError::ToleranceNotMet)?;
     let error = FitTolerance::try_new(step.powi(4) * fourth_derivative / HERMITE_ERROR_DIVISOR)
         .map_err(|_| HelixNurbsError::NotFinite)?;

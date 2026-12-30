@@ -816,8 +816,28 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
 
     fn enumeration(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
-        self.enumeration_value()
-            .or_else(|error| self.recover_metadata_literal(start, b'.', error))
+        self.enumeration_value().or_else(|error| {
+            if error.resource.is_some()
+                || !matches!(self.literal_admission, LiteralAdmission::Metadata)
+            {
+                return Err(error);
+            }
+            for end in start + 1..self.input.len() {
+                let byte = self.input[end];
+                if byte == b'.' {
+                    self.at = end + 1;
+                    return Ok(TokenKind::UninterpretedLiteral(error.cause));
+                }
+                if byte.is_ascii_control()
+                    || byte.is_ascii_alphanumeric()
+                    || matches!(byte, b'_' | b'-')
+                {
+                    continue;
+                }
+                break;
+            }
+            Err(error)
+        })
     }
 
     fn enumeration_value(&mut self) -> Result<TokenKind, LexError> {

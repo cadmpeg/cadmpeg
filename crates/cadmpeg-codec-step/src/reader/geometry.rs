@@ -5120,9 +5120,8 @@ fn decode_pcurve_geometry(
                     let distance = geometry_or_none!(named_parameter(record, "OFFSET_CURVE_2D", 2)
                         .and_then(Value::number)
                         .and_then(FiniteReal::new));
-                    geometry_or_none!(
-                        named_parameter(record, "OFFSET_CURVE_2D", 3).and_then(Value::logical)
-                    );
+                    geometry_or_none!(named_parameter(record, "OFFSET_CURVE_2D", 3)
+                        .and_then(|value| logical_value(value).ok()));
                     let (basis, basis_records) = geometry_or_none!(decode_pcurve_geometry(
                         basis_id, exchange, sources, losses, active, ctx,
                     )?);

@@ -231,7 +231,7 @@ fn metadata_mode_recovers_closed_malformed_enumeration() {
         while let Some(token) = lexer.next_token()? {
             tokens.push(token);
         }
-        Ok(tokens)
+        Ok::<_, super::LexError>(tokens)
     })
     .expect("metadata enumeration recovery");
     assert_eq!(
