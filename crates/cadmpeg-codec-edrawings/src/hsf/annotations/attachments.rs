@@ -9,10 +9,11 @@
 //! `*.markup` archive members have no neutral type and are counted in a
 //! `annotation.markups-dropped` loss.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{cp437_to_latin1, ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -25,10 +26,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::super::emit::MAX_LISTED;
 use super::super::tree::latin1;
 use crate::loss::EdrawingsLossCode;
+use crate::package::MemberRole;
 
 const ATTACHMENTS_XML: &str = "attachments.xml";
 const ATTACHMENTS_ZIP: &str = "Attachments.zip";
-const MARKUP_SUFFIX: &str = ".markup";
 const ADMIT_ATTACHMENT: &str = "edrawings_attachment";
 const RETAIN_ATTACHMENT: &str = "edrawings_attachment_bytes";
 
@@ -94,176 +95,177 @@ fn insert_unique<'b>(
         .or_insert(Some(entry));
 }
 
-/// Transfers `attachments.xml` / `Attachments.zip` / preview images and
-/// reports `*.markup` archive members.
+/// Transfers `preview.jpg`/`preview.png`, `attachments.xml` /
+/// `Attachments.zip` / `AttachmentPreviews`, and reports `*.markup` archive
+/// members and unreferenced attachment previews.
 pub(crate) fn apply_package_extras<'a>(
     ctx: &DecodeContext<'a>,
     archive: &ArchiveSnapshot<'a>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let markup_count = archive
-        .entries()
-        .iter()
-        .filter(|entry| entry.name.ends_with(MARKUP_SUFFIX))
-        .count();
+    let mut markup_count = 0_usize;
+    let mut preview_names = BTreeSet::new();
+    let mut attachment_previews = BTreeSet::new();
+    for entry in archive.entries() {
+        match MemberRole::of(&entry.name) {
+            MemberRole::Markup => markup_count += 1,
+            MemberRole::Preview => {
+                preview_names.insert(entry.name.as_str());
+            }
+            MemberRole::AttachmentPreview => {
+                attachment_previews.insert(entry.name.as_str());
+            }
+            _ => {}
+        }
+    }
     if markup_count > 0 {
         losses.push(EdrawingsLossCode::MarkupsDropped.note(format!(
             "{markup_count} markup archive members have no neutral IR type and were not transferred"
         )));
     }
-    let has_zip = archive.entry(ATTACHMENTS_ZIP).is_some();
-    let Some(xml_entry) = archive.entry(ATTACHMENTS_XML) else {
-        if has_zip {
-            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(
-                "Attachments.zip is present without an attachments.xml manifest; attachments were not transferred",
-            ));
-        }
-        return Ok(());
-    };
-    let xml_view = match archive.open(ctx, &xml_entry.name) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format!(
-                "the attachment manifest could not be read and was not transferred: {error}"
-            )));
-            return Ok(());
-        }
-    };
-    let (xml_text, encoding_assumed) = match std::str::from_utf8(xml_view.window()) {
-        Ok(text) => (text.to_owned(), false),
-        Err(_) => (latin1(xml_view.window()), true),
-    };
-    if encoding_assumed {
-        losses.push(
-            EdrawingsLossCode::PropertyEncodingAssumed
-                .note("attachments.xml is not valid UTF-8; Latin-1 decoding was assumed"),
-        );
-    }
-    let decls = match parse_attachments_xml(ctx, &xml_text) {
-        Ok(Ok(decls)) => decls,
-        Ok(Err(reason)) => {
-            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format!(
-                "the attachment manifest could not be parsed and was not transferred: {reason}"
-            )));
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
-    if decls.is_empty() {
-        if has_zip {
-            losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(
-                "attachments.xml declares no attachments beside an existing Attachments.zip",
-            ));
-        }
-        return Ok(());
-    }
     let mut admitted = u64_from_index(ir.entity_count());
-    let mut dropped = Vec::new();
-    let nested = if let Some(zip_entry) = archive.entry(ATTACHMENTS_ZIP) {
-        match archive.open(ctx, &zip_entry.name) {
-            Ok(view) => match ArchiveSnapshot::new(ctx, view) {
-                Ok(snapshot) => {
-                    losses.extend(snapshot.recovery_note().map(|note| {
-                        EdrawingsLossCode::ContainerDirectoryRecovered
-                            .note(format!("{ATTACHMENTS_ZIP}: {note}"))
-                    }));
-                    Some(snapshot)
-                }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    dropped.push(format!("archive unreadable ({error})"));
-                    None
-                }
-            },
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                dropped.push(format!("archive unreadable ({error})"));
-                None
-            }
-        }
-    } else {
-        dropped.push("attachment archive missing".to_owned());
-        None
-    };
-    let nested_index = nested.as_ref().map(EntryIndex::new);
-    let root_index = decls
-        .iter()
-        .any(|d| d.preview_image.as_deref().is_some_and(|p| !p.is_empty()))
-        .then(|| EntryIndex::new(archive));
-
     let mut next_asset = ir.model.assets.len();
     let mut next_attr = ir.model.attributes.len();
-    for (index, decl) in decls.iter().enumerate() {
-        'payload: {
-            let Some(path) = decl.archive_path.as_deref().filter(|p| !p.is_empty()) else {
-                dropped.push(format!("attachment {index} names no archive path"));
-                break 'payload;
-            };
-            let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
-                record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                dropped.push(format!("attachment {index} payload unavailable"));
-                break 'payload;
-            };
-            let entry = match n_idx.find(path) {
-                Lookup::Found(entry) => entry,
-                Lookup::Ambiguous => {
-                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                    dropped.push(format!(
-                        "attachment {index} matches multiple archive entries"
-                    ));
-                    break 'payload;
-                }
-                Lookup::Missing => {
-                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
-                    dropped.push(format!("attachment {index} missing from archive"));
-                    break 'payload;
-                }
-            };
-            let size = entry.uncompressed_size;
-            let view = match nested_zip.open(ctx, &entry.name) {
-                Ok(view) => view,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    record_decl_metadata(
-                        ir,
-                        &mut next_attr,
-                        index,
-                        path,
-                        decl,
-                        Some(size),
-                        &mut dropped,
-                    );
-                    dropped.push(format!("attachment {index} unreadable ({error})"));
-                    break 'payload;
-                }
-            };
-            match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
-                PushOutcome::Stored(asset_size) => {
-                    record_decl_metadata(
-                        ir,
-                        &mut next_attr,
-                        index,
-                        path,
-                        decl,
-                        Some(asset_size),
-                        &mut dropped,
-                    );
-                }
+    let mut dropped = Vec::new();
+    for name in preview_names {
+        match readable(archive.open(ctx, name))? {
+            Some(view) => match push_asset(ctx, ir, &mut next_asset, name, view.window())? {
+                PushOutcome::Stored(_) => {}
                 PushOutcome::Empty => {
-                    record_decl_metadata(
-                        ir,
-                        &mut next_attr,
-                        index,
-                        path,
-                        decl,
-                        Some(size),
-                        &mut dropped,
-                    );
-                    dropped.push(format!("attachment {index} payload is empty"));
+                    dropped.push(format!("package preview {name} is empty"));
                 }
                 PushOutcome::Unnamed => {
+                    dropped.push(format!(
+                        "package preview {name} rejected (asset name must not be empty)"
+                    ));
+                }
+            },
+            None => dropped.push(format!("package preview {name} unreadable")),
+        }
+    }
+    let mut matched_previews = BTreeSet::new();
+    let has_zip = archive.entry(ATTACHMENTS_ZIP).is_some();
+    let decls = match archive.entry(ATTACHMENTS_XML) {
+        None => {
+            if has_zip {
+                dropped.push(
+                    "Attachments.zip is present without an attachments.xml manifest".to_owned(),
+                );
+            }
+            None
+        }
+        Some(xml_entry) => match readable(archive.open(ctx, &xml_entry.name))? {
+            None => {
+                dropped.push("the attachment manifest could not be read".to_owned());
+                None
+            }
+            Some(xml_view) => {
+                let (xml_text, encoding_assumed) = match std::str::from_utf8(xml_view.window()) {
+                    Ok(text) => (text.to_owned(), false),
+                    Err(_) => (latin1(xml_view.window()), true),
+                };
+                if encoding_assumed {
+                    losses.push(
+                        EdrawingsLossCode::PropertyEncodingAssumed.note(
+                            "attachments.xml is not valid UTF-8; Latin-1 decoding was assumed",
+                        ),
+                    );
+                }
+                match parse_attachments_xml(ctx, &xml_text)? {
+                    Some(decls) if decls.is_empty() => {
+                        if has_zip {
+                            dropped.push(
+                                "attachments.xml declares no attachments beside an existing Attachments.zip"
+                                    .to_owned(),
+                            );
+                        }
+                        None
+                    }
+                    Some(decls) => Some(decls),
+                    None => {
+                        dropped.push("the attachment manifest could not be parsed".to_owned());
+                        None
+                    }
+                }
+            }
+        },
+    };
+    if let Some(decls) = decls {
+        let nested = if let Some(zip_entry) = archive.entry(ATTACHMENTS_ZIP) {
+            match readable(archive.open(ctx, &zip_entry.name))? {
+                Some(view) => match readable(ArchiveSnapshot::new(ctx, view))? {
+                    Some(snapshot) => {
+                        losses.extend(snapshot.recovery_note().map(|note| {
+                            EdrawingsLossCode::ContainerDirectoryRecovered
+                                .note(format!("{ATTACHMENTS_ZIP}: {note}"))
+                        }));
+                        Some(snapshot)
+                    }
+                    None => {
+                        dropped.push("archive unreadable".to_owned());
+                        None
+                    }
+                },
+                None => {
+                    dropped.push("archive unreadable".to_owned());
+                    None
+                }
+            }
+        } else {
+            dropped.push("attachment archive missing".to_owned());
+            None
+        };
+        let nested_index = nested.as_ref().map(EntryIndex::new);
+        let root_index = decls
+            .iter()
+            .any(|d| d.preview_image.as_deref().is_some_and(|p| !p.is_empty()))
+            .then(|| EntryIndex::new(archive));
+
+        for (index, decl) in decls.iter().enumerate() {
+            'payload: {
+                let Some(path) = decl.archive_path.as_deref().filter(|p| !p.is_empty()) else {
+                    dropped.push(format!("attachment {index} names no archive path"));
+                    break 'payload;
+                };
+                let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
+                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                    dropped.push(format!("attachment {index} payload unavailable"));
+                    break 'payload;
+                };
+                let entry = match n_idx.find(path) {
+                    Lookup::Found(entry) => entry,
+                    Lookup::Ambiguous => {
+                        record_decl_metadata(
+                            ir,
+                            &mut next_attr,
+                            index,
+                            path,
+                            decl,
+                            None,
+                            &mut dropped,
+                        );
+                        dropped.push(format!(
+                            "attachment {index} matches multiple archive entries"
+                        ));
+                        break 'payload;
+                    }
+                    Lookup::Missing => {
+                        record_decl_metadata(
+                            ir,
+                            &mut next_attr,
+                            index,
+                            path,
+                            decl,
+                            None,
+                            &mut dropped,
+                        );
+                        dropped.push(format!("attachment {index} missing from archive"));
+                        break 'payload;
+                    }
+                };
+                let size = entry.uncompressed_size;
+                let Some(view) = readable(nested_zip.open(ctx, &entry.name))? else {
                     record_decl_metadata(
                         ir,
                         &mut next_attr,
@@ -273,45 +275,97 @@ pub(crate) fn apply_package_extras<'a>(
                         Some(size),
                         &mut dropped,
                     );
-                    dropped.push(format!(
-                        "attachment {index} payload rejected (asset name must not be empty)"
-                    ));
+                    dropped.push(format!("attachment {index} unreadable"));
+                    break 'payload;
+                };
+                match push_asset(ctx, ir, &mut next_asset, path, view.window())? {
+                    PushOutcome::Stored(asset_size) => {
+                        record_decl_metadata(
+                            ir,
+                            &mut next_attr,
+                            index,
+                            path,
+                            decl,
+                            Some(asset_size),
+                            &mut dropped,
+                        );
+                    }
+                    PushOutcome::Empty => {
+                        record_decl_metadata(
+                            ir,
+                            &mut next_attr,
+                            index,
+                            path,
+                            decl,
+                            Some(size),
+                            &mut dropped,
+                        );
+                        dropped.push(format!("attachment {index} payload is empty"));
+                    }
+                    PushOutcome::Unnamed => {
+                        record_decl_metadata(
+                            ir,
+                            &mut next_attr,
+                            index,
+                            path,
+                            decl,
+                            Some(size),
+                            &mut dropped,
+                        );
+                        dropped.push(format!(
+                            "attachment {index} payload rejected (asset name must not be empty)"
+                        ));
+                    }
                 }
             }
-        }
-        if let Some(preview_path) = decl.preview_image.as_deref().filter(|p| !p.is_empty()) {
-            let lookup = root_index
-                .as_ref()
-                .map_or(Lookup::Missing, |idx| idx.find(preview_path));
-            match lookup {
-                Lookup::Found(preview_entry) => match archive.open(ctx, &preview_entry.name) {
-                    Ok(view) => {
-                        match push_asset(ctx, ir, &mut next_asset, preview_path, view.window())? {
-                            PushOutcome::Stored(_) => {}
-                            PushOutcome::Empty => {
-                                dropped.push(format!("attachment {index} preview is empty"));
+            if let Some(preview_path) = decl.preview_image.as_deref().filter(|p| !p.is_empty()) {
+                let lookup = root_index
+                    .as_ref()
+                    .map_or(Lookup::Missing, |idx| idx.find(preview_path));
+                match lookup {
+                    Lookup::Found(preview_entry) => {
+                        matched_previews.insert(preview_entry.name.as_str());
+                        match readable(archive.open(ctx, &preview_entry.name))? {
+                            Some(view) => {
+                                match push_asset(
+                                    ctx,
+                                    ir,
+                                    &mut next_asset,
+                                    preview_path,
+                                    view.window(),
+                                )? {
+                                    PushOutcome::Stored(_) => {}
+                                    PushOutcome::Empty => {
+                                        dropped
+                                            .push(format!("attachment {index} preview is empty"));
+                                    }
+                                    PushOutcome::Unnamed => {
+                                        dropped.push(format!(
+                                            "attachment {index} preview rejected (asset name must not be empty)"
+                                        ));
+                                    }
+                                }
                             }
-                            PushOutcome::Unnamed => {
-                                dropped.push(format!(
-                                    "attachment {index} preview rejected (asset name must not be empty)"
-                                ));
+                            None => {
+                                dropped.push(format!("attachment {index} preview unreadable"));
                             }
                         }
                     }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(error) => {
-                        dropped.push(format!("attachment {index} preview unreadable ({error})"));
+                    Lookup::Ambiguous => {
+                        dropped.push(format!(
+                            "attachment {index} preview matches multiple entries"
+                        ));
                     }
-                },
-                Lookup::Ambiguous => {
-                    dropped.push(format!(
-                        "attachment {index} preview matches multiple entries"
-                    ));
-                }
-                Lookup::Missing => {
-                    dropped.push(format!("attachment {index} preview missing"));
+                    Lookup::Missing => {
+                        dropped.push(format!("attachment {index} preview missing"));
+                    }
                 }
             }
+        }
+    }
+    for name in attachment_previews {
+        if !matched_previews.contains(name) {
+            dropped.push(format!("unreferenced attachment preview {name}"));
         }
     }
     if !dropped.is_empty() {
@@ -417,18 +471,13 @@ fn media_type_for_name(name: &str) -> Option<&'static str> {
 fn parse_attachments_xml(
     ctx: &DecodeContext<'_>,
     xml: &str,
-) -> Result<Result<Vec<AttachmentDecl>, String>, CodecError> {
-    let document = match ctx.parse_xml(xml, "eDrawings attachments.xml") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => return Ok(Err(error.to_string())),
+) -> Result<Option<Vec<AttachmentDecl>>, CodecError> {
+    let Some(document) = readable(ctx.parse_xml(xml, "eDrawings attachments.xml"))? else {
+        return Ok(None);
     };
     let root = document.root_element();
     if root.tag_name().name() != "Attachments" {
-        return Ok(Err(format!(
-            "unexpected root element <{}>",
-            root.tag_name().name()
-        )));
+        return Ok(None);
     }
     let decls = root
         .children()
@@ -440,7 +489,7 @@ fn parse_attachments_xml(
             preview_image: node.attribute("Preview_Image").map(str::to_owned),
         })
         .collect();
-    Ok(Ok(decls))
+    Ok(Some(decls))
 }
 
 #[cfg(test)]
@@ -665,5 +714,72 @@ mod tests {
         assert!(losses.iter().any(|loss| {
             loss.code == crate::loss::EdrawingsLossCode::PropertyEncodingAssumed.kind()
         }));
+    }
+
+    #[test]
+    fn reports_unreferenced_and_orphan_attachment_previews() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+
+        // Orphan AttachmentPreviews entry with no attachments.xml and no Attachments.zip.
+        let orphan_pkg = archive(&[RawEntry::stored(
+            "AttachmentPreviews\\orphan.jpg",
+            b"\xff\xd8\xff\xe0img",
+        )]);
+        let (ctx, root) = DecodeContext::from_root_bytes(&orphan_pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        assert!(
+            losses
+                .iter()
+                .any(|l| l.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind()),
+            "expected AttachmentNotTransferred for orphan preview without manifest, got {losses:?}"
+        );
+
+        // Unreferenced AttachmentPreviews entry alongside a valid manifest entry.
+        let nested = archive(&[RawEntry::stored("sample.stp", b"ISO-10303-21;")]);
+        let xml = br#"<Attachments><Attachment Type="2" File_Archive_Path="sample.stp" Preview_Image="AttachmentPreviews\used.jpg"/></Attachments>"#;
+        let extra_pkg = archive(&[
+            RawEntry::stored("attachments.xml", xml),
+            RawEntry::stored("Attachments.zip", &nested),
+            RawEntry::stored("AttachmentPreviews\\used.jpg", b"\xff\xd8\xff\xe0used"),
+            RawEntry::stored("AttachmentPreviews\\extra.jpg", b"\xff\xd8\xff\xe0extra"),
+        ]);
+        let (ctx2, root2) = DecodeContext::from_root_bytes(&extra_pkg, &arena, &policy).unwrap();
+        let snapshot2 = ArchiveSnapshot::new(&ctx2, root2).unwrap();
+        let mut ir2 = CadIr::empty();
+        let mut losses2 = Vec::new();
+        super::apply_package_extras(&ctx2, &snapshot2, &mut ir2, &mut losses2).unwrap();
+        assert!(
+            losses2
+                .iter()
+                .any(|l| l.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind()),
+            "expected AttachmentNotTransferred for unreferenced preview, got {losses2:?}"
+        );
+    }
+
+    #[test]
+    fn embeds_package_preview_image_member() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let pkg = archive(&[RawEntry::stored("preview.jpg", b"\xff\xd8\xff\xe0preview")]);
+        let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        super::apply_package_extras(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+        assert!(
+            ir.model.assets.iter().any(|a| {
+                a.name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some("preview.jpg")
+            }),
+            "expected preview.jpg asset or loss, got assets={:?} losses={:?}",
+            ir.model.assets,
+            losses
+        );
     }
 }
