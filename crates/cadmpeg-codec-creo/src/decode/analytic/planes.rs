@@ -1179,14 +1179,14 @@ fn select_stored_frame_carrier_pcurve_branches(
             let Some(carrier) = carriers.get(&other_face).copied() else {
                 continue;
             };
-            let mut retained = options.iter().copied().filter(|candidate| {
+            let retained = options.iter().copied().filter(|candidate| {
                 plane_candidate_pcurve_lies_on_carrier(
                     *candidate,
                     endpoint_sets[face_index],
                     carrier,
                 )
             });
-            if let (Some(candidate), None) = (retained.next(), retained.next()) {
+            if let Some(candidate) = crate::uniqueness::exactly_one(retained) {
                 let selected = vec![candidate];
                 domains.insert(plane_id, selected);
             }

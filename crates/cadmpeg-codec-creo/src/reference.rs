@@ -1126,9 +1126,8 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
             start,
         )
     });
-    let mut candidates = explicit.chain(diametric);
-    let circle = candidates.next()?;
-    candidates.next().is_none().then_some(circle)
+    let candidates = explicit.chain(diametric);
+    crate::uniqueness::exactly_one(candidates)
 }
 
 pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<Result<ReferenceCircle, UnreadRow>> {

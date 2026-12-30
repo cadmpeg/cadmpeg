@@ -379,7 +379,7 @@ fn feature_relation_triples_accepts_skamp_wrapper_tokens() {
 fn feature_relation_triples_stops_when_last_declared_row_meets_control_byte() {
     let payload = b"triples_ptr\0\xf8\x02\xf7\x42\xfb\xe2\
         rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2\
-        \xe0\x00next\0";
+        \xe0\xe0\xe0\xe0";
     let (rows, _) = super::feature_relation_triples(payload, 0, payload.len());
     assert_eq!(rows.len(), 1);
 }

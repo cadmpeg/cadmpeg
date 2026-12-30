@@ -833,8 +833,7 @@ pub(in super::super) fn section_saved_entity(
             dummy.entity_id == Some(internal_id)
         }
     });
-    let entity = matches.next()?;
-    matches.next().is_none().then_some(entity)
+    crate::uniqueness::exactly_one(matches)
 }
 
 pub(super) fn section_skamp_circular_entity(

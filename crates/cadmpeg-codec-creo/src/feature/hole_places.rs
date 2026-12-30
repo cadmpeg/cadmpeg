@@ -148,8 +148,7 @@ fn transform_start(data: &[u8]) -> Option<usize> {
         };
         read().is_some()
     });
-    let start = starts.next()?;
-    starts.next().is_none().then_some(start)
+    crate::uniqueness::exactly_one(starts)
 }
 
 fn placement(data: &[u8], key: u32) -> Option<HolePlace> {

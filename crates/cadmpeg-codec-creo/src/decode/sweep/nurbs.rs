@@ -514,53 +514,34 @@ pub(in super::super) fn tabulated_extruded_nurbs_surface(
 /// the sweep is split into short rational-quadratic spans whose knots are the
 /// native angles. Each span stays an exact circular arc, while evaluation at
 /// the native angle matches the source chart within stored-sample precision.
-pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
-    ctx: &DecodeContext<'_>,
-    carrier: &crate::surface::fillet::FilletSurfaceCarrier,
-) -> Result<Option<NurbsSurface>, CodecError> {
-    use crate::vecmath::{add, cross, dot, normalize, scale, sub};
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use cadmpeg_ir::math::Point3;
+fn angular_rational_arc_profile(u_bounds: [f64; 2]) -> Option<(Vec<f64>, Vec<(f64, f64, f64)>)> {
+    const ANGLE_STEP: f64 = 0.01;
 
-    const FILLET_ANGLE_STEP: f64 = 0.01;
-
-    let [u0, u1] = carrier.u_bounds;
+    let [u0, u1] = u_bounds;
     let sweep = u1 - u0;
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
-        return Ok(None);
+        return None;
     }
-    let segment_count_f64 = (sweep / FILLET_ANGLE_STEP).ceil();
+    let segment_count_f64 = (sweep / ANGLE_STEP).ceil();
     if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
-        return Ok(None);
+        return None;
     }
-    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
-    else {
-        return Ok(None);
-    };
+    let segments_u16 = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)?;
     let segments = usize::from(segments_u16);
     let delta = sweep / f64::from(segments_u16);
     let half = 0.5 * delta;
     let w_mid = half.cos();
     if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
-        return Ok(None);
+        return None;
     }
     let inv_w_mid = 1.0 / w_mid;
 
-    let Some(u_count) = segments
-        .checked_mul(2)
-        .and_then(|count| count.checked_add(1))
-    else {
-        return Ok(None);
-    };
-    let Some(u_knot_count) = u_count.checked_add(3) else {
-        return Ok(None);
-    };
+    let u_count = segments.checked_mul(2)?.checked_add(1)?;
+    let u_knot_count = u_count.checked_add(3)?;
     let mut u_knots = Vec::with_capacity(u_knot_count);
     u_knots.extend([u0, u0, u0]);
     for segment in 1..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
+        let segment_f64 = f64::from(u16::try_from(segment).ok()?);
         let knot = u0 + segment_f64 * delta;
         u_knots.push(knot);
         u_knots.push(knot);
@@ -569,9 +550,7 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
 
     let mut u_profile = Vec::with_capacity(u_count);
     for segment in 0..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
+        let segment_f64 = f64::from(u16::try_from(segment).ok()?);
         let start_angle = u0 + segment_f64 * delta;
         let mid_angle = u0 + (segment_f64 + 0.5) * delta;
         u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
@@ -582,6 +561,21 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
         ));
     }
     u_profile.push((1.0, u1.cos(), u1.sin()));
+    Some((u_knots, u_profile))
+}
+
+pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
+    ctx: &DecodeContext<'_>,
+    carrier: &crate::surface::fillet::FilletSurfaceCarrier,
+) -> Result<Option<NurbsSurface>, CodecError> {
+    use crate::vecmath::{add, cross, dot, normalize, scale, sub};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::math::Point3;
+
+    let Some((u_knots, u_profile)) = angular_rational_arc_profile(carrier.u_bounds) else {
+        return Ok(None);
+    };
+    let u_count = u_profile.len();
 
     let station_count = carrier.params.len();
     if station_count < 2
@@ -832,66 +826,10 @@ pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
 ) -> Result<Option<NurbsSurface>, CodecError> {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 
-    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
-
-    let [u0, u1] = u_bounds;
-    let sweep = u1 - u0;
-    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
-        return Ok(None);
-    }
-    let segment_count_f64 = (sweep / REVOLUTION_ANGLE_STEP).ceil();
-    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
-        return Ok(None);
-    }
-    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
-    else {
+    let Some((u_knots, u_profile)) = angular_rational_arc_profile(u_bounds) else {
         return Ok(None);
     };
-    let segments = usize::from(segments_u16);
-    let delta = sweep / f64::from(segments_u16);
-    let half = 0.5 * delta;
-    let w_mid = half.cos();
-    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
-        return Ok(None);
-    }
-    let inv_w_mid = 1.0 / w_mid;
-
-    let Some(u_count) = segments
-        .checked_mul(2)
-        .and_then(|count| count.checked_add(1))
-    else {
-        return Ok(None);
-    };
-    let Some(u_knot_count) = u_count.checked_add(3) else {
-        return Ok(None);
-    };
-    let mut u_knots = Vec::with_capacity(u_knot_count);
-    u_knots.extend([u0, u0, u0]);
-    for segment in 1..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
-        let knot = u0 + segment_f64 * delta;
-        u_knots.push(knot);
-        u_knots.push(knot);
-    }
-    u_knots.extend([u1, u1, u1]);
-
-    let mut u_profile = Vec::with_capacity(u_count);
-    for segment in 0..segments {
-        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
-            return Ok(None);
-        };
-        let start_angle = u0 + segment_f64 * delta;
-        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
-        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
-        u_profile.push((
-            w_mid,
-            mid_angle.cos() * inv_w_mid,
-            mid_angle.sin() * inv_w_mid,
-        ));
-    }
-    u_profile.push((1.0, u1.cos(), u1.sin()));
+    let u_count = u_profile.len();
 
     let Some(stations) = normalized_hermite_knots(profile) else {
         return Ok(None);

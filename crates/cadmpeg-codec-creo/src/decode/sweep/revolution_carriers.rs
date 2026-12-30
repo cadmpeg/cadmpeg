@@ -189,7 +189,7 @@ pub(in crate::decode) fn generator_carrier(
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
     let record = boundaries.curves.get(row.id)?;
     matches!(record.type_byte, 0x00 | 0x01 | 0x06 | 0x08).then_some(())?;
-    (record.type_byte == row.type_byte).then_some(())?;
+    crate::curve::record_matches_topology_row(record, row).then_some(())?;
     let [Some(first_face), Some(second_face)] = row.faces else {
         return None;
     };
@@ -220,6 +220,16 @@ pub(in crate::decode) fn native_solid_contains_feature(
         return false;
     }
     let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
+    let solid_bodies: BTreeSet<_> = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| {
+            body.kind == cadmpeg_ir::topology::BodyKind::Solid
+                && body.id.as_str().starts_with("creo:visibgeom:body#")
+        })
+        .map(|body| &body.id)
+        .collect();
     crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
         .into_iter()
         .filter(|row| row.feature_id == feature_id)
@@ -227,12 +237,8 @@ pub(in crate::decode) fn native_solid_contains_feature(
             let Some(face) = crate::decode::source_carriers::visible_face(ir, row.id) else {
                 return false;
             };
-            owners.of_face(face).is_some_and(|id| {
-                let mut bodies = ir.geometry.bodies.iter();
-                id.as_str().starts_with("creo:visibgeom:body#")
-                    && bodies.any(|body| {
-                        &body.id == id && body.kind == cadmpeg_ir::topology::BodyKind::Solid
-                    })
-            })
+            owners
+                .of_face(face)
+                .is_some_and(|id| solid_bodies.contains(id))
         })
 }

@@ -1543,9 +1543,8 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     candidates
         .into_iter()
         .filter_map(|(twin, partners)| {
-            let mut partners = partners.into_iter();
-            let partner = partners.next()?;
-            partners.next().is_none().then_some((twin, partner))
+            let partners = partners.into_iter();
+            crate::uniqueness::exactly_one(partners).map(|partner| (twin, partner))
         })
         .collect()
 }

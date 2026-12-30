@@ -200,7 +200,7 @@ pub(crate) fn dimension_attachments(
 }
 
 fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Option<usize> {
-    let mut ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
+    let ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
         let mut view = element.child(element.start().checked_add(offset)?, element.end())?;
         expect(&mut view, &[COMPOUND_OPEN])?;
         skip_class_ref(&mut view, compact)?;
@@ -216,10 +216,7 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
         }
         (compact(&mut view)? == owner).then_some(view.position())
     });
-    let (Some(end), None) = (ends.next(), ends.next()) else {
-        return None;
-    };
-    Some(end)
+    crate::uniqueness::exactly_one(ends)
 }
 
 pub(crate) fn positional_prefix(mut row: View<'_>) -> Option<GeometricTolerancePrefix<'_>> {
@@ -558,10 +555,8 @@ pub(super) fn class_reference(view: &mut View<'_>) -> Option<u32> {
 }
 
 pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {
-    let mut offsets = find_iter(view.window(), needle);
-    let (Some(offset), None) = (offsets.next(), offsets.next()) else {
-        return None;
-    };
+    let offsets = find_iter(view.window(), needle);
+    let offset = crate::uniqueness::exactly_one(offsets)?;
     view.start().checked_add(offset)
 }
 

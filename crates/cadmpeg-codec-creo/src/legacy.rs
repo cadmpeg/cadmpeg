@@ -24,11 +24,10 @@ fn unique_scalar<'a, K, T>(rows: &'a [ValueRecord<K>], parent: usize, name: &str
 where
     K: LegacyCode<Payload = NumericPayload<T>>,
 {
-    let mut matches = rows
+    let matches = rows
         .iter()
         .filter(|record| record.parent == Some(parent) && record.name == name);
-    let record = matches.next()?;
-    matches.next().is_none().then_some(())?;
+    let record = crate::uniqueness::exactly_one(matches)?;
     record.payload.scalar()
 }
 
@@ -77,13 +76,12 @@ impl<'a> ObjectTree<'a> {
         parent: Option<usize>,
         name: &str,
     ) -> Option<&'a ObjectRecord> {
-        let mut arrays = self
+        let arrays = self
             .children(parent, name)
             .iter()
             .copied()
             .filter(|array| array.payload.is_complete());
-        let array = arrays.next()?;
-        arrays.next().is_none().then_some(array)
+        crate::uniqueness::exactly_one(arrays)
     }
 
     pub(crate) fn object(&self, offset: usize) -> Option<&'a ObjectRecord> {
@@ -113,13 +111,12 @@ impl<'a> ObjectTree<'a> {
         prefix: &str,
     ) -> Option<&'a ObjectRecord> {
         let parent = Some(parent);
-        let mut matches = self
+        let matches = self
             .children
             .range((parent, prefix)..)
             .take_while(|((owner, name), _)| *owner == parent && name.starts_with(prefix))
             .flat_map(|(_, children)| children.iter().copied());
-        let child = matches.next()?;
-        matches.next().is_none().then_some(child)
+        crate::uniqueness::exactly_one(matches)
     }
 
     pub(crate) fn elements(&self, array: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
@@ -926,12 +923,11 @@ impl Persistence {
     }
 
     fn unique_text_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
-        let mut matches = self
+        let matches = self
             .string_values
             .iter()
             .filter(|record| record.parent == Some(parent) && record.name == name);
-        let record = matches.next()?;
-        matches.next().is_none().then_some(())?;
+        let record = crate::uniqueness::exactly_one(matches)?;
         record.payload.scalar()?.text()
     }
 }

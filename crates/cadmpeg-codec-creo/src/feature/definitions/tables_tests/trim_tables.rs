@@ -472,6 +472,8 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
             payload.len(),
             Some(&segments),
             Some(&variables),
+            None,
+            None,
         )
         .expect("named vertex table");
         let expected = (!ambiguous).then_some(cadmpeg_ir::math::Point2::new(6.25, -3.5));
@@ -482,6 +484,71 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
             expected
         );
     }
+}
+
+#[test]
+fn named_trim_vertex_resolves_vertex_entities_through_order_table() {
+    let payload =
+        crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [4, 5]);
+    let segment = |external_id, point_ids| FeatureSegment {
+        construction: false,
+        kind: FeatureSegmentKind::Line(point_ids),
+        directions: [None; 3],
+        center_id: None,
+        arc_orientation: None,
+        vertical_horizontal: None,
+        radius_ref: None,
+        radius2_ref: None,
+        external_id,
+        body: Vec::new(),
+        offset: 0,
+    };
+    let segments =
+        crate::test_support::segment_table(vec![segment(27, [52, 53]), segment(28, [53, 54])]);
+    let order = crate::test_support::order_table(vec![
+        crate::feature::definitions::FeatureOrderRow {
+            external_id: 27,
+            internal_id: 4,
+            bitmask: 0,
+            offset: 0,
+        },
+        crate::feature::definitions::FeatureOrderRow {
+            external_id: 28,
+            internal_id: 5,
+            bitmask: 0,
+            offset: 0,
+        },
+    ]);
+    let variables = with_points(
+        FeatureVariableTable {
+            rows_end: 0,
+            declared_count: 0,
+            entity_ref: None,
+            rows: Vec::new(),
+            offset: 0,
+        },
+        vec![FeatureSectionPoint {
+            point_id: 53,
+            u: Some(6.25),
+            v: Some(-3.5),
+        }],
+    );
+    let table = crate::feature::definitions::trim_vertex_table(
+        &payload,
+        0,
+        payload.len(),
+        Some(&segments),
+        Some(&variables),
+        None,
+        Some(&order),
+    )
+    .expect("named vertex table");
+    assert_eq!(
+        table.rows[0]
+            .section_coordinates
+            .map(cadmpeg_ir::scalar::FinitePoint2::get),
+        Some(cadmpeg_ir::math::Point2::new(6.25, -3.5))
+    );
 }
 
 #[test]

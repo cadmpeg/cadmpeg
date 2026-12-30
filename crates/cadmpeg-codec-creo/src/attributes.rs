@@ -68,8 +68,8 @@ pub(crate) fn attributes<'a>(
     mut section: View<'a>,
 ) -> Result<AttributeTable<'a>, CodecError> {
     const LABEL: &[u8] = b"\xe0\x00attributes\0";
-    let mut hits = find_iter(section.window(), LABEL);
-    let (Some(offset), None) = (hits.next(), hits.next()) else {
+    let hits = find_iter(section.window(), LABEL);
+    let Some(offset) = crate::uniqueness::exactly_one(hits) else {
         return Ok(Err(TableUnread::undecoded(
             "the neutral section holds no single attributes field",
         )));

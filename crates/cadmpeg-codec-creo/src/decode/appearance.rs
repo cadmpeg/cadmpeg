@@ -91,10 +91,8 @@ fn section<'a>(scan: &'a ContainerScan<'_>, name: &str) -> Option<View<'a>> {
 }
 
 fn field<'a>(mut view: View<'a>, label: &[u8]) -> Option<View<'a>> {
-    let mut offsets = cadmpeg_core::bytes::find_iter(view.window(), label);
-    let (Some(offset), None) = (offsets.next(), offsets.next()) else {
-        return None;
-    };
+    let offsets = cadmpeg_core::bytes::find_iter(view.window(), label);
+    let offset = crate::uniqueness::exactly_one(offsets)?;
     view.seek(view.start().checked_add(offset)?.checked_add(label.len())?)?;
     Some(view)
 }

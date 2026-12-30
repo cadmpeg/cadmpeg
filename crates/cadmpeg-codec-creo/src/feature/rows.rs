@@ -1171,7 +1171,7 @@ pub(crate) fn affected_ids(
                 offset: row.body_offset.checked_add(offset)?,
             })
         });
-        if let (Some(record), None) = (candidates.next(), candidates.next()) {
+        if let Some(record) = crate::uniqueness::exactly_one(candidates) {
             parent_owners.insert(record.feature_id);
             result.push(record);
         }
@@ -1896,12 +1896,10 @@ fn to_angle_degrees(
     } else {
         return None;
     };
-    let mut angles = dimensions.iter().filter(|dimension| {
+    let angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
-    let (Some(angle), None) = (angles.next(), angles.next()) else {
-        return None;
-    };
+    let angle = crate::uniqueness::exactly_one(angles)?;
     let value = angle.value?;
     let angle = if symmetric {
         RevolutionAngle::Symmetric(value)

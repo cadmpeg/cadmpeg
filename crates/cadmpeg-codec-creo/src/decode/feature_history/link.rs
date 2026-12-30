@@ -80,7 +80,7 @@ pub(in super::super) fn generated_surface_id_for_feature(
     feature_id: u32,
     source_entity_id: u32,
 ) -> Option<u32> {
-    let mut matches = tables
+    let matches = tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .flat_map(|table| {
@@ -91,8 +91,7 @@ pub(in super::super) fn generated_surface_id_for_feature(
                 .filter(|entry| table.contains_surface_id(entry.entity_id))
                 .map(|entry| entry.entity_id)
         });
-    let surface_id = matches.next()?;
-    matches.next().is_none().then_some(surface_id)
+    crate::uniqueness::exactly_one(matches)
 }
 
 pub(in super::super) fn generated_profile_entry_is_admissible(

@@ -445,11 +445,10 @@ fn item_name_after_timestamp(
     separator: usize,
 ) -> Option<usize> {
     const TIMESTAMP_END_CANDIDATES: usize = TIMESTAMP_YEAR_MAX_BYTES + 1;
-    let mut ends = (family_start..=separator)
+    let ends = (family_start..=separator)
         .take(TIMESTAMP_END_CANDIDATES)
         .filter(|end| timestamp_ends_at(payload, *end));
-    let end = ends.next()?;
-    ends.next().is_none().then_some(end)
+    crate::uniqueness::exactly_one(ends)
 }
 
 /// Decode every NUL-terminated `<Kind> id <N>` operation state and bounded

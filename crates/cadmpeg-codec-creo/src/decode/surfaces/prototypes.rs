@@ -152,8 +152,7 @@ fn prototype_local_frame(
                     })
                     .and_then(|()| normalize(candidate))
             });
-    let second = second_candidates.next()?;
-    second_candidates.next().is_none().then_some(())?;
+    let second = crate::uniqueness::exactly_one(second_candidates)?;
     let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }

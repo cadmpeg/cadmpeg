@@ -488,9 +488,8 @@ impl DefinitionIncidence {
                 evidence.insert(SectionEntityIncidenceFamily::Point);
             }
         }
-        let mut evidence = evidence.iter();
-        let family = evidence.next()?;
-        evidence.next().is_none().then_some(family)
+        let evidence = evidence.iter();
+        crate::uniqueness::exactly_one(evidence)
     }
 }
 

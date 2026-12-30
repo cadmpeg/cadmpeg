@@ -165,9 +165,8 @@ pub(crate) fn unique_surface_row<'a>(
     rows: impl IntoIterator<Item = &'a SurfaceRow>,
     id: u32,
 ) -> Option<&'a SurfaceRow> {
-    let mut matches = rows.into_iter().filter(|row| row.id == id);
-    let row = matches.next()?;
-    matches.next().is_none().then_some(row)
+    let matches = rows.into_iter().filter(|row| row.id == id);
+    crate::uniqueness::exactly_one(matches)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,9 +308,8 @@ pub(crate) struct SurfacePrototypeRecord {
 
 impl SurfacePrototypeRecord {
     pub(crate) fn field(&self, name: &str) -> Option<&SurfaceNamedParameter> {
-        let mut fields = self.parameters.iter().filter(|field| field.name == name);
-        let field = fields.next()?;
-        fields.next().is_none().then_some(field)
+        let fields = self.parameters.iter().filter(|field| field.name == name);
+        crate::uniqueness::exactly_one(fields)
     }
 
     pub(crate) fn tabulated_cylinder_cubic_knots(&self) -> Option<[f64; 8]> {
@@ -1673,12 +1671,11 @@ impl SurfaceParameterRecord {
             } else {
                 return None;
             };
-        let mut frames = self
+        let frames = self
             .scalar_frames
             .iter()
             .filter(|frame| frame.offset == frame_offset);
-        let frame = frames.next()?;
-        frames.next().is_none().then_some(())?;
+        let frame = crate::uniqueness::exactly_one(frames)?;
         let slots = frame.slots.get(leading_count..)?;
         let [a1, a2, b0, b1, b2] = slots else {
             return None;
@@ -2696,11 +2693,10 @@ pub(crate) fn positional_frame_planes(
                 return None;
             }
             let frame_end = record.body.len().checked_sub(2)?;
-            let mut frames = record.scalar_frames.iter().filter(|frame| {
+            let frames = record.scalar_frames.iter().filter(|frame| {
                 (7..=10).contains(&frame.slots.len()) && frame.end() == Some(frame_end)
             });
-            let terminal = frames.next()?;
-            frames.next().is_none().then_some(())?;
+            let terminal = crate::uniqueness::exactly_one(frames)?;
             record.body.ends_with(&[0xf7, 0x0c]).then_some(())?;
             let corners = &terminal.slots[terminal.slots.len().checked_sub(6_usize)?..];
             Some((corners[0].offset, corners))
@@ -2918,11 +2914,11 @@ fn envelope_agrees_with_frames(
         let (Some(origin), Some(normal)) = (frame.origin, frame.normal()) else {
             continue;
         };
-        let mut axes = normal
+        let axes = normal
             .iter()
             .enumerate()
             .filter_map(|(axis, value)| (value.abs() > EPS_AXIS_COMPONENT_NONZERO).then_some(axis));
-        let (Some(axis), None) = (axes.next(), axes.next()) else {
+        let Some(axis) = crate::uniqueness::exactly_one(axes) else {
             let PlaneEnvelope::Standard {
                 bounds_2d: [[Some(_), Some(_)], [Some(_), Some(_)]],
                 ..
@@ -4027,24 +4023,7 @@ struct NamedPrototypeParameterRange<'a> {
     filter_end: usize,
 }
 
-fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
-    let limit = end.min(payload.len());
-    let mut cursor = from;
-    while cursor < limit {
-        let offset = payload
-            .get(cursor..limit)?
-            .iter()
-            .position(|byte| *byte == psb::token::NAMED_RECORD)?;
-        let at = cursor.checked_add(offset)?;
-        if named_record_length(payload, at)
-            .is_some_and(|length| at.checked_add(length).is_some_and(|end| end <= limit))
-        {
-            return Some(at);
-        }
-        cursor = at.checked_add(1_usize)?;
-    }
-    None
-}
+use crate::psb::{named_record_length, next_named_record_header};
 
 #[derive(Debug)]
 struct NamedPrototypeFrame<'a> {
@@ -4626,13 +4605,12 @@ fn unique_cone_half_angle_layout(
     body: &[u8],
     accepts_end: impl Fn(usize) -> bool,
 ) -> Option<ConeHalfAngleLayout> {
-    let mut layouts = (0..body.len()).filter_map(|start| {
+    let layouts = (0..body.len()).filter_map(|start| {
         let (value, end) = scalar::decode_positive_dict(body, start)?;
         let value = ApexConeHalfAngle::new(value)?;
         accepts_end(end).then_some(ConeHalfAngleLayout { value, start, end })
     });
-    let layout = layouts.next()?;
-    layouts.next().is_none().then_some(layout)
+    crate::uniqueness::exactly_one(layouts)
 }
 
 fn terminal_cone_half_angle_layout(body: &[u8]) -> Option<ConeHalfAngleLayout> {
@@ -4810,8 +4788,7 @@ fn first_coordinate_plane_corner_tokens(
             (second_z, second_z_start, end),
         ])
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
+    crate::uniqueness::exactly_one(candidates)
 }
 
 fn opaque_spans(body: &[u8], tokens: &[SurfaceParameterScalar]) -> Vec<SurfaceParameterOpaqueSpan> {
@@ -4899,21 +4876,6 @@ fn split_cylinder_outline_bounds(
         .flatten()
         .all(|value| value.is_finite())
         .then_some(bounds)
-}
-
-fn named_record_length(body: &[u8], offset: usize) -> Option<usize> {
-    (body.get(offset) == Some(&psb::token::NAMED_RECORD)).then_some(())?;
-    let field_type = *body.get(offset.checked_add(1_usize)?)?;
-    (field_type <= 0x24).then_some(())?;
-    let name = body.get(offset.checked_add(2_usize)?..)?;
-    let name_len = name.iter().take(96).position(|byte| *byte == 0)?;
-    let name = name.get(..name_len)?;
-    (!name.is_empty()
-        && name[0].is_ascii_alphabetic()
-        && name
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'(' | b')')))
-    .then_some(name_len.checked_add(3_usize)?)
 }
 
 fn named_record_boundary(
@@ -5696,10 +5658,9 @@ fn decode_inline_selector_cylinder_envelope(
     let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     let axial_span = (second_axial - first_axial).abs();
     let spans = std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
-    let mut axial_axes =
+    let axial_axes =
         (0..3).filter(|axis| spans[*axis].is_some_and(|span| inline_close(span.abs(), axial_span)));
-    let axis_index = axial_axes.next()?;
-    axial_axes.next().is_none().then_some(())?;
+    let axis_index = crate::uniqueness::exactly_one(axial_axes)?;
     let mut radial = (0..3).filter(|axis| *axis != axis_index);
     let radial_axes = [radial.next()?, radial.next()?];
     radial.next().is_none().then_some(())?;
@@ -5921,14 +5882,13 @@ fn inline_suffix_frame_directions(slots: [f64; 12]) -> Option<([f64; 3], [f64; 3
 
 fn inline_frame_directions(slots: [f64; 12]) -> Option<(usize, [f64; 3])> {
     let (first, stored_axis, _) = orthonormal_inline_frame(slots)?;
-    let mut indices = (0..3).filter(|index| {
+    let indices = (0..3).filter(|index| {
         stored_axis[*index].abs() >= 1.0 - EPS_INLINE_FRAME
             && (0..3)
                 .filter(|other| *other != *index)
                 .all(|other| stored_axis[other].abs() <= EPS_INLINE_FRAME)
     });
-    let axis_index = indices.next()?;
-    indices.next().is_none().then_some(())?;
+    let axis_index = crate::uniqueness::exactly_one(indices)?;
     let mut reference_direction = first;
     if reference_direction[axis_index].abs() > EPS_INLINE_FRAME {
         return None;
@@ -6010,7 +5970,7 @@ fn solve_inline_axis_endpoint(
             }
         }
     }
-    let mut stored_direction = direct
+    let stored_direction = direct
         .iter()
         .chain(&crosswise)
         .chain(&containing)
@@ -6018,7 +5978,7 @@ fn solve_inline_axis_endpoint(
         .flatten()
         .filter(|candidate| inline_close(candidate.1, stored_axis_sense))
         .copied();
-    if let (Some(candidate), None) = (stored_direction.next(), stored_direction.next()) {
+    if let Some(candidate) = crate::uniqueness::exactly_one(stored_direction) {
         return Some(candidate);
     }
     for candidates in [direct, crosswise, containing, endpoint_anchored] {
@@ -6935,9 +6895,8 @@ fn decode_compact_matrix_cone_frame(
             }
         }
     }
-    let mut frames = frames.into_iter();
-    let frame = frames.next()?;
-    frames.next().is_none().then_some(frame)
+    let frames = frames.into_iter();
+    crate::uniqueness::exactly_one(frames)
 }
 
 fn compact_cone_body_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {

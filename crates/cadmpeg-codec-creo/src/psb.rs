@@ -583,6 +583,42 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Byte length of the named-record header starting at `offset` (`e0 <type<=0x24> <ident>\0`).
+pub(crate) fn named_record_length(body: &[u8], offset: usize) -> Option<usize> {
+    (body.get(offset) == Some(&token::NAMED_RECORD)).then_some(())?;
+    let field_type = *body.get(offset.checked_add(1_usize)?)?;
+    (field_type <= 0x24).then_some(())?;
+    let name = body.get(offset.checked_add(2_usize)?..)?;
+    let name_len = name.iter().take(96).position(|byte| *byte == 0)?;
+    let name = name.get(..name_len)?;
+    (!name.is_empty()
+        && name[0].is_ascii_alphabetic()
+        && name
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'(' | b')')))
+    .then_some(name_len.checked_add(3_usize)?)
+}
+
+/// First offset in `from..end` that begins a complete named-record header fitting inside `end`.
+pub(crate) fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
+    let limit = end.min(payload.len());
+    let mut cursor = from;
+    while cursor < limit {
+        let offset = payload
+            .get(cursor..limit)?
+            .iter()
+            .position(|byte| *byte == token::NAMED_RECORD)?;
+        let at = cursor.checked_add(offset)?;
+        if named_record_length(payload, at)
+            .is_some_and(|length| at.checked_add(length).is_some_and(|end| end <= limit))
+        {
+            return Some(at);
+        }
+        cursor = at.checked_add(1_usize)?;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

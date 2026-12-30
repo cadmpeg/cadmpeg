@@ -855,13 +855,8 @@ pub(crate) fn expression_records_with_model_name(
                 let Some((dimensions, count, body_start)) = extents else {
                     return Ok(None);
                 };
-                let body_end = cadmpeg_core::bytes::find_byte_in(
-                    payload,
-                    psb::token::NAMED_RECORD,
-                    body_start,
-                    end,
-                )
-                .unwrap_or(end);
+                let body_end =
+                    psb::next_named_record_header(payload, body_start, end).unwrap_or(end);
                 let body = payload
                     .get(body_start..body_end)
                     .ok_or_else(|| {
@@ -6437,10 +6432,9 @@ fn unique_positional_prefix_offset(segment: &[u8]) -> Option<usize> {
     if topology_prefix_fields(segment, 0).is_some() {
         return Some(0);
     }
-    let mut offsets =
+    let offsets =
         (0..segment.len()).filter(|offset| topology_prefix_fields(segment, *offset).is_some());
-    let first = offsets.next()?;
-    offsets.next().is_none().then_some(first)
+    crate::uniqueness::exactly_one(offsets)
 }
 
 fn known_curve_face_ids(
@@ -7400,13 +7394,20 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
-fn topology_row_of<'a>(
+pub(crate) fn record_matches_topology_row(
+    record: &CurveParameterRecord,
+    row: &CurveTopologyRow,
+) -> bool {
+    record.curve_id == row.id && record.type_byte == row.type_byte
+}
+
+pub(crate) fn topology_row_of<'a>(
     record: &CurveParameterRecord,
     topology: &UniqueById<'a, CurveTopologyRow>,
 ) -> Option<&'a CurveTopologyRow> {
     topology
         .get(record.curve_id)
-        .filter(|row| row.type_byte == record.type_byte)
+        .filter(|row| record_matches_topology_row(record, row))
 }
 
 pub(crate) fn pcurve_endpoints(
@@ -8833,8 +8834,7 @@ fn topology_suffix_with_face_ids(
     known_face_ids: Option<&BTreeSet<u32>>,
 ) -> Option<(TopologySuffixCandidate, bool)> {
     let candidates = topology_suffix_candidates(row)?;
-    let mut initial = candidates.iter().flatten().copied();
-    if let (Some(candidate), None) = (initial.next(), initial.next()) {
+    if let Some(candidate) = crate::uniqueness::exactly_one(candidates.iter().flatten().copied()) {
         return Some((candidate, false));
     }
     let legacy = topology_suffix_by_face_ids(&candidates, materialized_face_ids, known_face_ids);
@@ -8864,7 +8864,7 @@ fn topology_suffix_by_complete_body(
     candidates: &[Option<TopologySuffixCandidate>],
     cache: &scalar::ScalarCache,
 ) -> Option<TopologySuffixCandidate> {
-    let mut complete = candidates.iter().flatten().copied().filter(|candidate| {
+    let complete = candidates.iter().flatten().copied().filter(|candidate| {
         let Some(prefix) = topology_prefix(row, 0, candidate.start) else {
             return false;
         };
@@ -8873,8 +8873,7 @@ fn topology_suffix_by_complete_body(
                 .get(prefix.end..candidate.start)
                 .is_some_and(|bytes| body::complete_samples(bytes, cache))
     });
-    let candidate = complete.next()?;
-    complete.next().is_none().then_some(candidate)
+    crate::uniqueness::exactly_one(complete)
 }
 
 fn topology_suffix_by_face_ids(
@@ -8901,15 +8900,14 @@ fn topology_suffix_by_face_ids(
         }
     }
     let ids = known_face_ids.filter(|ids| !ids.is_empty())?;
-    let mut role_matches = candidates.iter().flatten().copied().filter(|candidate| {
+    let role_matches = candidates.iter().flatten().copied().filter(|candidate| {
         candidate
             .faces
             .iter()
             .flatten()
             .all(|id| ids.contains(&id.get()))
     });
-    let candidate = role_matches.next()?;
-    role_matches.next().is_none().then_some(candidate)
+    crate::uniqueness::exactly_one(role_matches)
 }
 
 fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCandidate> {
@@ -8923,8 +8921,7 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
         let Some(candidates) = topology_suffix_candidates(&segment[..row_end]) else {
             continue;
         };
-        let mut unique = candidates.into_iter().flatten();
-        if let (Some(candidate), None) = (unique.next(), unique.next()) {
+        if let Some(candidate) = crate::uniqueness::exactly_one(candidates.into_iter().flatten()) {
             return Some(candidate);
         }
     }

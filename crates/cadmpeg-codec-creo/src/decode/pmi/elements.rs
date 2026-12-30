@@ -158,10 +158,8 @@ fn named_element(prototype: View<'_>) -> Option<Element> {
 }
 
 fn named_integer(mut view: View<'_>, header: &[u8]) -> Option<Integer> {
-    let mut hits = find_iter(view.window(), header);
-    let (Some(offset), None) = (hits.next(), hits.next()) else {
-        return None;
-    };
+    let hits = find_iter(view.window(), header);
+    let offset = crate::uniqueness::exactly_one(hits)?;
     view.seek(
         view.start()
             .checked_add(offset)?
@@ -175,10 +173,8 @@ fn named_integer(mut view: View<'_>, header: &[u8]) -> Option<Integer> {
 
 fn named_attribute_count(mut view: View<'_>) -> Option<usize> {
     const LABEL: &[u8] = b"\xe0\x01AE_Attr\0";
-    let mut hits = find_iter(view.window(), LABEL);
-    let (Some(offset), None) = (hits.next(), hits.next()) else {
-        return None;
-    };
+    let hits = find_iter(view.window(), LABEL);
+    let offset = crate::uniqueness::exactly_one(hits)?;
     view.seek(view.start().checked_add(offset)?.checked_add(LABEL.len())?)?;
     if view.unread().first() == Some(&0xf1) {
         view.skip(1)?;

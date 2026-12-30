@@ -629,43 +629,71 @@ impl ValidatedProfile {
 
 pub(in super::super) type ExtrusionProfile = Vec<ProfileEntity>;
 
+pub(in super::super) fn resolved_sketch_profiles_with_reason(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    sketch_id: &SketchId,
+    minimum_entity_count: usize,
+) -> Result<Result<Vec<ExtrusionProfile>, String>, cadmpeg_core::CodecError> {
+    let Some(section) = source_carriers.section(sketch_id) else {
+        return Ok(Err("sketch has no section carriers".to_owned()));
+    };
+    if section.profiles.is_empty() {
+        return Ok(Err("sketch has no profiles".to_owned()));
+    }
+    let mut profiles = Vec::new();
+    for (profile_index, profile) in section.profiles.iter().enumerate() {
+        let mut geometries = Vec::new();
+        for entity_use in profile {
+            let Some(curve) = section.curve(&entity_use.entity) else {
+                return Ok(Err(format!(
+                    "profile {profile_index} references unresolved curve {}",
+                    entity_use.entity
+                )));
+            };
+            let geometry = curve.stored.geometry.clone();
+            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
+                return Ok(Err(format!(
+                    "profile {profile_index} has an unusable curve {}",
+                    entity_use.entity
+                )));
+            };
+            geometries.push(row);
+        }
+        if geometries.len() < minimum_entity_count {
+            return Ok(Err(format!(
+                "profile {profile_index} has fewer than {minimum_entity_count} curves"
+            )));
+        }
+        let ends = geometries
+            .iter()
+            .map(|entity| [entity.start(), entity.end()]);
+        if uses_close(ends) != Some(true) {
+            return Ok(Err(format!(
+                "profile {profile_index} is not a closed chain of resolved curves"
+            )));
+        }
+        profiles.push(geometries);
+    }
+    Ok(Ok(profiles))
+}
+
+#[cfg(test)]
 pub(in super::super) fn resolved_sketch_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
     minimum_entity_count: usize,
 ) -> Result<Option<Vec<ExtrusionProfile>>, cadmpeg_core::CodecError> {
-    let Some(section) = source_carriers.section(sketch_id) else {
-        return Ok(None);
-    };
-    if section.profiles.is_empty() {
-        return Ok(None);
-    }
-    let mut profiles = Vec::new();
-    for profile in &section.profiles {
-        let mut geometries = Vec::new();
-        for entity_use in profile {
-            let Some(curve) = section.curve(&entity_use.entity) else {
-                return Ok(None);
-            };
-            let geometry = curve.stored.geometry.clone();
-            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
-                return Ok(None);
-            };
-            geometries.push(row);
-        }
-        if geometries.len() < minimum_entity_count {
-            return Ok(None);
-        }
-        let ends = geometries
-            .iter()
-            .map(|entity| [entity.start(), entity.end()]);
-        if uses_close(ends) != Some(true) {
-            return Ok(None);
-        }
-        profiles.push(geometries);
-    }
-    Ok(Some(profiles))
+    Ok(
+        resolved_sketch_profiles_with_reason(
+            ctx,
+            source_carriers,
+            sketch_id,
+            minimum_entity_count,
+        )?
+        .ok(),
+    )
 }
 
 #[cfg(test)]

@@ -118,3 +118,14 @@ fn order_table_keeps_complete_rows_when_last_row_crosses_end() {
     assert_eq!(table.rows.len(), 2);
     assert!(!table.is_complete());
 }
+
+#[test]
+fn order_table_ending_short_at_f2_f7_stays_incomplete() {
+    let payload = b"order_table\0\xf8\x03\xf7\x42\xfb\xe2\xe0\x01\
+        ext_id\0\x04\xe0\x01int_id\0\x00\xe0\x01bitmask\0\x02\
+        \xf1\xf7\x42\xe2\
+        \x05\x01\x00\xf2\xf7\x44";
+    let table = order_table(payload, 0, payload.len()).expect("order table");
+    assert_eq!(table.rows.len(), 2);
+    assert!(!table.is_complete());
+}

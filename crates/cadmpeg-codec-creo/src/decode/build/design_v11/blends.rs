@@ -56,13 +56,12 @@ fn input_edges(
 type EdgeSources = (Option<Vec<u32>>, Option<Vec<u32>>);
 
 fn stored_edges(scan: &ContainerScan<'_>, feature: u32) -> Option<EdgeSources> {
-    let mut rows = scan
+    let rows = scan
         .features
         .rows
         .iter()
         .filter(|row| row.feature_id == feature);
-    let row = rows.next()?;
-    rows.next().is_none().then_some(())?;
+    let row = crate::uniqueness::exactly_one(rows)?;
     let section =
         scan.framing.sections.iter().find(|section| {
             section.name() == "AllFeatur" && section.offset() == row.stream_offset

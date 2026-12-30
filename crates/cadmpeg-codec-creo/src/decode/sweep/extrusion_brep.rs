@@ -23,8 +23,8 @@ use super::nurbs::{
 use super::pcurves::{add_extrusion_pcurve, SweptPcurve};
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
-    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileEntity,
-    ProfileGeometry, ValidatedProfile,
+    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles_with_reason,
+    ProfileEntity, ProfileGeometry, ValidatedProfile,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -215,20 +215,21 @@ fn extrusion_plan(
         SectionGeometry::circle(Point2::new(u, v), Length::new(radius)?).ok()
     });
     let profiles = if let Some(circle) = circle {
-        ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
+        ProfileEntity::new(ctx, circle, false)?
+            .map(|entity| vec![vec![entity]])
+            .ok_or_else(|| "a section profile is not a closed chain of resolved curves".to_owned())
     } else if source_carriers.section(&sketch_id).is_some_and(|section| {
         sketch_profiles_cover_generated_extrusion_sides(scan, feature_id, section)
     }) {
-        resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
+        resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 1)?
     } else {
         return Ok(Err(
             "the section profiles are not the curves of the generated side surfaces".to_owned(),
         ));
     };
-    let Some(profiles) = profiles else {
-        return Ok(Err(
-            "a section profile is not a closed chain of resolved curves".to_owned(),
-        ));
+    let profiles = match profiles {
+        Ok(profiles) => profiles,
+        Err(reason) => return Ok(Err(reason)),
     };
     let mut refusal = LaneRefusals::new();
     let Some(profiles) = ordered_extrusion_profiles(ctx, profiles, &mut refusal)? else {

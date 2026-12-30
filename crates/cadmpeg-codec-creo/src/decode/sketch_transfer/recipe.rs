@@ -216,11 +216,10 @@ pub(in super::super) fn current_feature_operation(
     operations: &[crate::feature::operations::FeatureOperation],
     feature_id: u32,
 ) -> Option<&crate::feature::operations::FeatureOperation> {
-    let mut matches = operations
+    let matches = operations
         .iter()
         .filter(|operation| operation.feature_id == feature_id);
-    let operation = matches.next()?;
-    matches.next().is_none().then_some(operation)
+    crate::uniqueness::exactly_one(matches)
 }
 
 pub(in super::super) struct FeatureSchemaClasses<'a> {

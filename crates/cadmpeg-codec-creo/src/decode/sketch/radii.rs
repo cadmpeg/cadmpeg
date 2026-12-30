@@ -394,7 +394,7 @@ fn unique_section_radius_arc(
     center: u32,
 ) -> Option<&crate::feature::definitions::FeatureSegment> {
     let table = definition.segments.as_ref()?;
-    let mut matching = table.rows.ordinary().filter(|segment| {
+    let matching = table.rows.ordinary().filter(|segment| {
         matches!(
             segment.kind,
             crate::feature::definitions::FeatureSegmentKind::Arc(_)
@@ -404,8 +404,7 @@ fn unique_section_radius_arc(
                 || segment.point_ids() == [second_point, first_point])
             && table.rows.get(segment.external_id).is_some()
     });
-    let segment = matching.next()?;
-    matching.next().is_none().then_some(segment)
+    crate::uniqueness::exactly_one(matching)
 }
 
 #[derive(Clone, Copy)]
@@ -583,39 +582,11 @@ pub(in crate::decode) fn trim_segment_id(
     definition: &crate::feature::definitions::FeatureDefinition,
     row: &crate::feature::definitions::FeatureTrimEntity,
 ) -> Option<u32> {
-    let trim_table = definition.trim_entities.as_ref()?;
-    trim_table.has_complete_bucket_frame().then_some(())?;
-    let trim_ids = trim_table.unique_external_ids()?;
-    let Some(segment_table) = &definition.segments else {
-        return Some(row.external_id);
-    };
-    let trim_rows = &trim_table.rows;
-    trim_ids.contains(&row.external_id).then_some(())?;
-    if segment_table.unique_segment(row.external_id).is_some() {
-        return Some(row.external_id);
-    }
-    segment_table.is_complete().then_some(())?;
-    if segment_table.rows.contains_id(row.external_id) {
-        return None;
-    }
-    let ordinary = || {
-        segment_table
-            .rows
-            .ordinary()
-            .map(|segment| segment.external_id)
-    };
-    let segment_ids = ordinary().collect::<std::collections::BTreeSet<_>>();
-    let unmatched_segment =
-        crate::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = crate::uniqueness::exactly_one(
-        trim_rows
-            .iter()
-            .filter(|trim| !segment_ids.contains(&trim.external_id)),
-    );
-    match (unmatched_segment, unmatched_row) {
-        (Some(segment_id), Some(unmatched)) if std::ptr::eq(unmatched, row) => Some(segment_id),
-        _ => None,
-    }
+    crate::feature::definitions::resolve_trim_segment_id(
+        definition.trim_entities.as_ref()?,
+        definition.segments.as_ref(),
+        row,
+    )
 }
 
 #[cfg(test)]

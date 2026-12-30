@@ -143,8 +143,7 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
                     || outside().all(|distance| distance < -tolerance))
         }
     });
-    let boundary = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let boundary = crate::uniqueness::exactly_one(candidates)?;
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         boundary.curve,
     )))

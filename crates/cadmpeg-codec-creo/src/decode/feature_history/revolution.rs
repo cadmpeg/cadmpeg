@@ -338,18 +338,14 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     })?;
             }
         }
+        let counts = crate::decode::sketch_ids::definition_id_counts(scan);
+        let repeated = crate::decode::sweep::surfaces::repeated_saved_spline_entity_ids(definition);
         for spline in saved_section_entities(definition).filter_map(|entity| match entity {
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
             _ => None,
         }) {
-            let suffix = if let Some(entity_id) = spline.entity_id {
-                format!("{entity_id}")
-            } else {
-                format!("offset{}", spline.offset)
-            };
-            let curve_id = crate::identity::compose_checked::<CurveId>(
-                &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
-                format_args!("{}:{suffix}", definition.identity.id()),
+            let (curve_id, _) = crate::decode::sweep::surfaces::saved_spline_curve_id(
+                &counts, definition, spline, &repeated,
             )?;
             let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix))) = exactly_one(
                 ir.geometry

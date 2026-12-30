@@ -1512,11 +1512,10 @@ fn decode_signed_axis_aligned_cylinder_frame(
     };
     let corners = AxisAlignedCorners::new(corner_pair[0], corner_pair[1], Some(signed_length));
     (auxiliary.abs() < signed_length.abs()).then_some(())?;
-    let mut witnesses = crate::axis::Axis::ALL
+    let witnesses = crate::axis::Axis::ALL
         .into_iter()
         .filter(|axis| corners.close(corners.spans[axis.index()], signed_length.abs()));
-    let model_axis = witnesses.next()?;
-    witnesses.next().is_none().then_some(())?;
+    let model_axis = crate::uniqueness::exactly_one(witnesses)?;
     let axes = corners.axes(model_axis)?;
     (corners.spans[axes.radius] > EPS_SURFACE_NONZERO * corners.scale).then_some(())?;
     corners.frame(axes, orientation, signed_length.abs())
@@ -2031,14 +2030,13 @@ fn axis_aligned_cylinder_from_corners(
     orientation: AxisAlignedCornerOrientation,
 ) -> Option<PositionalCylinderFrame> {
     let corners = AxisAlignedCorners::new(first, second, stored_length.map(PositiveLength::get));
-    let mut candidates = crate::axis::Axis::ALL.into_iter().filter_map(|axis| {
+    let candidates = crate::axis::Axis::ALL.into_iter().filter_map(|axis| {
         let axes = corners.axes(axis)?;
         stored_length
             .is_none_or(|length| corners.close(corners.spans[axes.axis], length.get()))
             .then_some(axes)
     });
-    let axes = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let axes = crate::uniqueness::exactly_one(candidates)?;
     corners.frame(axes, orientation, corners.spans[axes.axis])
 }
 

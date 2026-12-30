@@ -1002,7 +1002,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .count();
     (datum_tables == 1).then_some(())?;
-    let mut tables = entity_tables
+    let tables = entity_tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .filter(|table| {
@@ -1012,11 +1012,10 @@ fn zero_offset_standard_section_plane_equation(
                 .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
                 .eq([204, 203, 200, 200])
         });
-    let table = tables.next()?;
-    tables.next().is_none().then_some(())?;
+    let table = crate::uniqueness::exactly_one(tables)?;
     let cap_id = table.entries[1].entity_id;
     let cap = plane_equation(cap_id, sources)?;
-    let mut candidates = sources.datums.iter().filter_map(|datum| {
+    let candidates = sources.datums.iter().filter_map(|datum| {
         let equation = SignedPlaneEquation::of_datum(datum);
         let cap_alignment = dot(equation.normal, cap.normal).abs();
         let reference_alignment = dot(equation.normal, reference.normal).abs();
@@ -1024,8 +1023,7 @@ fn zero_offset_standard_section_plane_equation(
             && reference_alignment <= EPS_PLACEMENT_EXACT_GEOMETRY)
             .then_some(equation)
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let candidate = crate::uniqueness::exactly_one(candidates)?;
     let aligned_cap_offset = if dot(candidate.normal, cap.normal).is_sign_negative() {
         -cap.offset
     } else {

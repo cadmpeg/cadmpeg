@@ -90,8 +90,8 @@ pub(crate) fn dimensions_with_losses(
     base: usize,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<ModelDimension> {
-    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let (Some(field), None) = (fields.next(), fields.next()) else {
+    let fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let Some(field) = crate::uniqueness::exactly_one(fields) else {
         return Vec::new();
     };
     match slots_with_error(payload, field) {
@@ -116,10 +116,8 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
 }
 
 pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
-    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let (Some(field), None) = (fields.next(), fields.next()) else {
-        return None;
-    };
+    let fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let field = crate::uniqueness::exactly_one(fields)?;
     slots_with_error(payload, field).ok()
 }
 
@@ -159,11 +157,10 @@ fn sole_dimension_of_kind(
     feature_id: u32,
     kind: u32,
 ) -> Option<PositiveReal> {
-    let mut owned = dimensions
+    let owned = dimensions
         .iter()
         .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == kind);
-    let row = owned.next()?;
-    owned.next().is_none().then_some(())?;
+    let row = crate::uniqueness::exactly_one(owned)?;
     PositiveReal::new(row.value?)
 }
 

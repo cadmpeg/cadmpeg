@@ -169,8 +169,7 @@ fn traversed_path(
     accuracy: f64,
     stored_reversed: Option<bool>,
 ) -> Result<Option<ChartPath>, CodecError> {
-    let mut paths = paths.into_iter();
-    let (Some(mut path), None) = (paths.next(), paths.next()) else {
+    let Some(mut path) = crate::uniqueness::exactly_one(paths) else {
         return Ok(None);
     };
     let (Some(&first), Some(&last)) = (path.first(), path.last()) else {

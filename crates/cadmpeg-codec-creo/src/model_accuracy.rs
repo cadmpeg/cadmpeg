@@ -12,12 +12,11 @@ const OWNER: &str = "Sld_BasicData";
 ///
 /// A nonzero `fixed_model_eps` has no reading, so it states no accuracy.
 pub(crate) fn from_text(persistence: &Persistence) -> Option<PositiveReal> {
-    let mut owners = persistence
+    let owners = persistence
         .objects
         .iter()
         .filter(|object| object.name == OWNER);
-    let owner = owners.next()?;
-    owners.next().is_none().then_some(())?;
+    let owner = crate::uniqueness::exactly_one(owners)?;
     let real = |name| {
         persistence
             .unique_real_scalar(owner.offset, name)

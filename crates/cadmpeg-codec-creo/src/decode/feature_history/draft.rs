@@ -1073,11 +1073,10 @@ pub(in super::super) fn class_942_boundary_surface_entity_graph(
         return false;
     }
     let unique_table = |class_id| {
-        let mut matches = tables
+        let matches = tables
             .iter()
             .filter(|table| table.feature_id == feature_id && table.table_class_id == class_id);
-        let table = matches.next()?;
-        matches.next().is_none().then_some(table)
+        crate::uniqueness::exactly_one(matches)
     };
     let Some(generated) = unique_table(29) else {
         return false;

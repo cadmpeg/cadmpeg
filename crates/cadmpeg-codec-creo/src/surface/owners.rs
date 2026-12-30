@@ -96,15 +96,14 @@ fn named_owner(payload: &[u8], start: usize, end: usize) -> Option<SurfaceOwner>
 
 fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<SurfaceOwner> {
     let kind_at = boundary.checked_sub(1)?;
-    let mut matches = (1..=3).filter_map(|width: usize| {
+    let matches = (1..=3).filter_map(|width: usize| {
         let id_at = kind_at.checked_sub(width)?;
         let flip_at = id_at.checked_sub(1)?;
         (flip_at > start && payload.get(flip_at) == Some(&NULL_MEMBER)).then_some(())?;
         let (list_id, after) = list_id_value(payload, id_at)?;
         (after == kind_at).then_some(list_id)
     });
-    let list_id = matches.next()?;
-    matches.next().is_none().then_some(())?;
+    let list_id = crate::uniqueness::exactly_one(matches)?;
     owner(list_id, *payload.get(kind_at)?)
 }
 
