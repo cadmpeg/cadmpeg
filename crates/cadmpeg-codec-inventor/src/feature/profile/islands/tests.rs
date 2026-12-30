@@ -695,3 +695,81 @@ fn unrelated_touching_loops_outside_selected_material_emit_no_split_refusal() {
     );
     assert!(index.split_losses().is_empty());
 }
+
+#[test]
+fn disjoint_region_splits_despite_stray_line_in_other_unsplit_region() {
+    let (mut sketch, mut entities) =
+        square_and_circles(&[((20.0, 20.0), 4.0), ((20.0, 20.0), 8.0)]);
+    let rect_b = rectangle(20, (60.0, 0.0), (100.0, 40.0));
+    let hole_b = circle(24, (80.0, 20.0), 4.0);
+    let stray = line(30, (55.0, 20.0), (105.0, 20.0));
+    sketch
+        .profiles
+        .push(rect_b.iter().map(use_of).collect::<Vec<_>>());
+    sketch.profiles.push(vec![use_of(&hole_b)]);
+    entities.extend(rect_b);
+    entities.push(hole_b);
+    entities.push(stray);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(
+            &sketch,
+            &sketch.profiles,
+            &[0, 1, 3, 4],
+            &[(0, vec![1]), (2, vec![3])],
+            &[]
+        ),
+        Some(vec![region(0, &[2]), region(2, &[1]), region(3, &[4])])
+    );
+    assert!(index.split_losses().is_empty());
+}
+
+#[test]
+fn disjoint_region_splits_despite_overlapping_unrelated_loops() {
+    let (mut sketch, mut entities) = square_and_circles(&[((20.0, 20.0), 4.0)]);
+    let a = circle(50, (70.0, 20.0), 6.0);
+    let b = circle(51, (77.0, 20.0), 6.0);
+    sketch.profiles.push(vec![use_of(&a)]);
+    sketch.profiles.push(vec![use_of(&b)]);
+    entities.extend([a, b]);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        Some(vec![region(0, &[1]), region(1, &[])])
+    );
+    assert!(index.split_losses().is_empty());
+}
+
+#[test]
+fn refused_sibling_stays_unsplit_and_reports_loss_while_clean_region_splits() {
+    let (mut sketch, mut entities) = square_and_circles(&[((20.0, 20.0), 4.0)]);
+    let rect_b = rectangle(20, (60.0, 0.0), (100.0, 40.0));
+    let inner_b = circle(24, (80.0, 20.0), 4.0);
+    let stray = line(30, (55.0, 20.0), (105.0, 20.0));
+    sketch
+        .profiles
+        .push(rect_b.iter().map(use_of).collect::<Vec<_>>());
+    sketch.profiles.push(vec![use_of(&inner_b)]);
+    entities.extend(rect_b);
+    entities.push(inner_b);
+    entities.push(stray);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(
+            &sketch,
+            &sketch.profiles,
+            &[0, 2],
+            &[(0, Vec::new()), (1, Vec::new())],
+            &[]
+        ),
+        Some(vec![region(0, &[1]), region(1, &[]), region(2, &[])])
+    );
+    let losses = index.split_losses();
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
+}
