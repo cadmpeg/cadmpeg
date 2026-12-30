@@ -451,9 +451,12 @@ fn decode_radius_dimension_center_leader_requires_form_4_in_v5() {
         OwnedTestEntity::new(222, 1, "RAD", "00000100", "222,1,3,0,0,5;"),
     ]);
     let result = decode(bytes);
-    let annotation = &iges_arena(&result, "annotations")[0];
+    let annotation = crate::test_support::record_where(
+        iges_arena(&result, "annotations"),
+        "kind",
+        "radius_dimension",
+    );
     let fields = annotation.fields().unwrap();
-    assert_eq!(fields["kind"], "radius_dimension");
     assert_eq!(fields["leaders"][0], "iges:annotation#D3");
     assert!(
         fields["leaders"][1].is_null(),
