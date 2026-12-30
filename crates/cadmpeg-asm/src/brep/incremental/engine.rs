@@ -370,8 +370,7 @@ impl PendingArenaEdits {
             }
             edits.sort_by_key(|(k, _)| *k);
             let mut dirty = ArenaDirtyKeys::default();
-            let mut to_remove = Vec::new();
-            let mut to_insert = Vec::new();
+            let mut net_edits: Vec<(OrderKey, Option<Arc<T>>)> = Vec::with_capacity(edits.len());
             let mut rest = edits.as_slice();
             while let Some((first, _)) = rest.first() {
                 let key = *first;
@@ -403,22 +402,19 @@ impl PendingArenaEdits {
                 }
                 match state {
                     -1 => {
-                        to_remove.push(key);
+                        net_edits.push((key, None));
                         dirty.mark_removed(key);
                     }
                     1 => {
                         if let Some(val) = cur_val {
-                            to_insert.push((key, Arc::clone(val)));
+                            net_edits.push((key, Some(Arc::clone(val))));
                             dirty.mark_upserted(key);
                         }
                     }
                     _ => {}
                 }
             }
-            for key in to_remove {
-                arena.remove(key);
-            }
-            arena.insert_batch_sorted(&to_insert);
+            arena.apply_deduped_sorted_edits(&net_edits, |_, _| {});
             (!dirty.is_empty()).then_some((kind, dirty))
         }
 

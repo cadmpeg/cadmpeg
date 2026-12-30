@@ -268,28 +268,47 @@ impl SlotAdmissionTracker {
                 return;
             }
         }
-        // Coalesce multiple entries for the same slot (last change wins) while
-        // preserving deterministic order.
-        let mut coalesced = std::collections::BTreeMap::<i64, Option<SlotAdmissionEntry>>::new();
-        let mut unresolved_flags = std::collections::BTreeMap::<i64, bool>::new();
-        for change in changes {
-            match change {
+        let coalesced = Self::coalesce_record_changes(changes, subtype_table, reach);
+        self.apply_coalesced(&coalesced);
+    }
+
+    fn coalesce_record_changes(
+        changes: &[AsmSlotChange],
+        subtype_table: &SubtypeTable,
+        reach: &mut TokenReach,
+    ) -> Vec<(i64, Option<Arc<SlotAdmissionEntry>>, bool)> {
+        // Coalesce duplicate slots via a flat index sort + last-write-wins dedup
+        // (zero BTreeMap node allocations, skipping entry builds for overwritten slots).
+        let mut order: Vec<(i64, usize)> = changes
+            .iter()
+            .enumerate()
+            .map(|(idx, ch)| (ch.slot(), idx))
+            .collect();
+        order.sort_by_key(|&(slot, _)| slot);
+        order.dedup_by(|later, earlier| {
+            if later.0 == earlier.0 {
+                earlier.1 = later.1;
+                true
+            } else {
+                false
+            }
+        });
+        let mut coalesced = Vec::with_capacity(order.len());
+        for (_, idx) in order {
+            match &changes[idx] {
                 AsmSlotChange::Upsert { slot, record } => {
                     let entry = SlotAdmissionEntry::of(record.as_record(), subtype_table, reach);
-                    coalesced.insert(*slot, Some(entry));
-                    unresolved_flags.insert(*slot, false);
+                    coalesced.push((*slot, Some(Arc::new(entry)), false));
                 }
                 AsmSlotChange::Remove { slot } => {
-                    coalesced.insert(*slot, None);
-                    unresolved_flags.insert(*slot, false);
+                    coalesced.push((*slot, None, false));
                 }
                 AsmSlotChange::Unresolved { slot } => {
-                    coalesced.insert(*slot, None);
-                    unresolved_flags.insert(*slot, true);
+                    coalesced.push((*slot, None, true));
                 }
             }
         }
-        self.apply_coalesced(&coalesced, &unresolved_flags);
+        coalesced
     }
 
     /// Apply an `O(Δ)` batch of archive-backed changes directly from a
@@ -307,15 +326,37 @@ impl SlotAdmissionTracker {
             return;
         }
         let archive = lease.archive();
-        let mut coalesced = std::collections::BTreeMap::<i64, Option<SlotAdmissionEntry>>::new();
-        let mut unresolved_flags = std::collections::BTreeMap::<i64, bool>::new();
+        let cap = changes
+            .len()
+            .checked_add(unresolved.len())
+            .unwrap_or(changes.len());
+        let mut raw: Vec<(i64, Option<ArchiveRecordKey>, bool)> = Vec::with_capacity(cap);
         for &(slot_id, key_opt) in changes {
-            let slot = slot_id.get();
+            raw.push((slot_id.get(), key_opt, false));
+        }
+        for &slot_id in unresolved {
+            raw.push((slot_id.get(), None, true));
+        }
+        raw.sort_by_key(|&(slot, _, _)| slot);
+        raw.dedup_by(|later, earlier| {
+            if later.0 == earlier.0 {
+                earlier.1 = later.1;
+                earlier.2 = later.2;
+                true
+            } else {
+                false
+            }
+        });
+        let mut coalesced = Vec::with_capacity(raw.len());
+        for (slot, key_opt, is_unresolved) in raw {
+            if is_unresolved {
+                coalesced.push((slot, None, true));
+                continue;
+            }
             match key_opt {
                 Some(key) => {
                     let Some(meta) = archive.meta(key) else {
-                        coalesced.insert(slot, None);
-                        unresolved_flags.insert(slot, true);
+                        coalesced.push((slot, None, true));
                         continue;
                     };
                     let has_subtype_open = meta.has(RevisionMeta::HAS_SUBTYPE_OPEN);
@@ -335,50 +376,40 @@ impl SlotAdmissionTracker {
                         .collect::<Vec<_>>()
                         .into();
                     let record_index = meta.resolved_slot().index();
-                    coalesced.insert(
+                    coalesced.push((
                         slot,
-                        Some(SlotAdmissionEntry {
+                        Some(Arc::new(SlotAdmissionEntry {
                             record_index,
                             nonneg_refs,
                             has_subtype_open,
                             subtype_depth_peak: peak,
-                        }),
-                    );
-                    unresolved_flags.insert(slot, false);
+                        })),
+                        false,
+                    ));
                 }
                 None => {
-                    coalesced.insert(slot, None);
-                    unresolved_flags.insert(slot, false);
+                    coalesced.push((slot, None, false));
                 }
             }
         }
-        for &slot_id in unresolved {
-            let slot = slot_id.get();
-            coalesced.insert(slot, None);
-            unresolved_flags.insert(slot, true);
-        }
-        self.apply_coalesced(&coalesced, &unresolved_flags);
+        self.apply_coalesced(&coalesced);
     }
 
-    fn apply_coalesced(
-        &mut self,
-        coalesced: &std::collections::BTreeMap<i64, Option<SlotAdmissionEntry>>,
-        unresolved_flags: &std::collections::BTreeMap<i64, bool>,
-    ) {
+    fn apply_coalesced(&mut self, coalesced: &[(i64, Option<Arc<SlotAdmissionEntry>>, bool)]) {
         // Snapshot whether each changed slot was live before this delta.
-        let mut was_live = std::collections::BTreeMap::<i64, bool>::new();
+        let mut was_live = Vec::<bool>::with_capacity(coalesced.len());
         let mut old_entries =
-            std::collections::BTreeMap::<i64, Option<Arc<SlotAdmissionEntry>>>::new();
-        for &slot in coalesced.keys() {
+            Vec::<Option<Arc<SlotAdmissionEntry>>>::with_capacity(coalesced.len());
+        for &(slot, _, _) in coalesced {
             let old = self.slots.get(slot).cloned();
             let live_before = old.is_some() || self.unread_slots.contains(slot);
-            was_live.insert(slot, live_before);
-            old_entries.insert(slot, old);
+            was_live.push(live_before);
+            old_entries.push(old);
         }
 
         // Step 1: Unlink outgoing nonnegative refs of old records in `coalesced`,
         // and remove their old subtype-depth peaks.
-        for (&slot, old_opt) in &old_entries {
+        for (&(slot, _, _), old_opt) in coalesced.iter().zip(&old_entries) {
             let Some(old) = old_opt else {
                 continue;
             };
@@ -388,10 +419,10 @@ impl SlotAdmissionTracker {
             }
             for &target in old.nonneg_refs.iter() {
                 self.dec_ref_count(target);
-                let target_live_before = match was_live.get(&target) {
-                    Some(&b) => b,
-                    None => self.is_slot_present(target),
-                };
+                let target_live_before = coalesced
+                    .binary_search_by_key(&target, |&(s, _, _)| s)
+                    .ok()
+                    .map_or_else(|| self.is_slot_present(target), |idx| was_live[idx]);
                 if !target_live_before {
                     self.sub_dangling_refs(1);
                 }
@@ -401,9 +432,8 @@ impl SlotAdmissionTracker {
 
         // Step 2: Account for incoming refs (from slots OUTSIDE `coalesced`) whose
         // target slot transitioned between live and absent.
-        for (&slot, new_opt) in coalesced {
-            let live_before = was_live[&slot];
-            let now_unresolved = unresolved_flags.get(&slot).copied().unwrap_or(false);
+        for (&(slot, ref new_opt, now_unresolved), &live_before) in coalesced.iter().zip(&was_live)
+        {
             let live_after = new_opt.is_some() || now_unresolved;
             let refs = self.ref_count(slot);
             if live_before && !live_after {
@@ -414,8 +444,7 @@ impl SlotAdmissionTracker {
         }
 
         // Step 3: Commit new slot entries, unread flags, and mismatch flags.
-        for (&slot, new_opt) in coalesced {
-            let now_unresolved = unresolved_flags.get(&slot).copied().unwrap_or(false);
+        for &(slot, ref new_opt, now_unresolved) in coalesced {
             if now_unresolved {
                 self.unread_slots.insert(slot);
             } else {
@@ -430,7 +459,7 @@ impl SlotAdmissionTracker {
                         self.subtype_trace_totals
                             .add_depth_peak(entry.subtype_depth_peak);
                     }
-                    self.slots.insert(slot, Arc::new(entry.clone()));
+                    self.slots.insert(slot, Arc::clone(entry));
                 }
                 None => {
                     self.slots.remove(slot);
@@ -439,7 +468,7 @@ impl SlotAdmissionTracker {
         }
 
         // Step 4: Link outgoing nonnegative refs of new records in `coalesced`.
-        for new_opt in coalesced.values() {
+        for (_, new_opt, _) in coalesced {
             let Some(new_entry) = new_opt else {
                 continue;
             };
@@ -548,19 +577,39 @@ impl SlotAdmissionTracker {
 }
 
 fn collect_record_nonneg_refs(record: &Record) -> Arc<[i64]> {
+    static EMPTY: std::sync::OnceLock<Arc<[i64]>> = std::sync::OnceLock::new();
     if !record.tokens.has_ref() {
-        return Arc::from([]);
+        return Arc::clone(EMPTY.get_or_init(|| Arc::from([])));
     }
-    let refs: Vec<i64> = record
-        .tokens
-        .as_slice()
-        .iter()
-        .filter_map(|token| match *token {
-            Token::Ref(v) if v >= 0 => Some(v),
-            _ => None,
-        })
-        .collect();
-    Arc::from(refs)
+    let mut inline = [0_i64; 8];
+    let mut count = 0_usize;
+    let mut overflow: Option<Vec<i64>> = None;
+    for token in record.tokens.as_slice() {
+        if let Token::Ref(v) = *token {
+            if v >= 0 {
+                if let Some(vec) = overflow.as_mut() {
+                    vec.push(v);
+                } else if count < inline.len() {
+                    inline[count] = v;
+                    if let Some(next) = count.checked_add(1) {
+                        count = next;
+                    }
+                } else {
+                    let mut vec = Vec::with_capacity(16);
+                    vec.extend_from_slice(&inline);
+                    vec.push(v);
+                    overflow = Some(vec);
+                }
+            }
+        }
+    }
+    if let Some(vec) = overflow {
+        Arc::from(vec)
+    } else if count == 0 {
+        Arc::clone(EMPTY.get_or_init(|| Arc::from([])))
+    } else {
+        Arc::from(&inline[..count])
+    }
 }
 
 /// Exact `nurbs::toks::subtype_refs` geometry grammar over a materialized token slice:

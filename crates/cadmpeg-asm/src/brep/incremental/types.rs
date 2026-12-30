@@ -566,10 +566,10 @@ const SLOT_CHANGE_CHUNK: usize = 4_096;
 /// in `pairs` order: `Remove` without a revision, `Upsert` where `lease`
 /// holds the revision for `slot` and materializes it under `authority`, and
 /// `Unresolved` otherwise. Each chunk of pairs reads its records into one
-/// token slab under one ledger reservation. Under `GlobalCoordinator`,
-/// large inputs run chunks on up to `workers` threads; under
-/// `SpeculativeWorker`, chunks run in order so concurrent chunks do not
-/// contend on `ledger` and turn valid records into `Unresolved`.
+/// token slab under one ledger reservation. Large inputs run chunks on up to
+/// `workers` threads; under `SpeculativeWorker`, any chunk that hits a ledger
+/// denial is replayed serially once worker reservations drop so output matches
+/// single-threaded execution deterministically.
 #[must_use]
 pub fn materialize_slot_changes(
     lease: &ArchiveLease<'_>,
@@ -578,23 +578,31 @@ pub fn materialize_slot_changes(
     authority: ExecutionAuthority,
     workers: usize,
 ) -> Vec<AsmSlotChange> {
+    let archive = lease.archive();
     let chunk_changes = |chunk: &[(i64, Option<i64>)]| {
         let keys: Vec<Option<ArchiveRecordKey>> = chunk
             .iter()
-            .map(|&(slot, revision)| lease.archive().key_at_slot(revision?, slot))
+            .map(|&(slot, revision)| archive.key_at_slot(revision?, slot))
             .collect();
         let found: Vec<ArchiveRecordKey> = keys.iter().flatten().copied().collect();
         let mut records = lease
             .materialize_untracked(&found, ledger, authority)
             .into_iter();
-        chunk
+        let mut denied = false;
+        let out: Vec<AsmSlotChange> = chunk
             .iter()
             .zip(keys)
             .map(|(&(slot, revision), key)| {
                 if revision.is_none() {
                     return AsmSlotChange::Remove { slot };
                 }
-                match key.and_then(|_| records.next().flatten()) {
+                match key.and_then(|_| match records.next().flatten() {
+                    Some(res) => Some(res),
+                    None => {
+                        denied = true;
+                        None
+                    }
+                }) {
                     Some((archive_id, record)) => AsmSlotChange::Upsert {
                         slot,
                         record: SlotRecord::from_slab_record(Arc::new(record), archive_id),
@@ -602,16 +610,21 @@ pub fn materialize_slot_changes(
                     None => AsmSlotChange::Unresolved { slot },
                 }
             })
-            .collect::<Vec<_>>()
+            .collect();
+        (out, denied)
     };
     let chunks: Vec<&[(i64, Option<i64>)]> = pairs.chunks(SLOT_CHANGE_CHUNK).collect();
-    Schedule::at_once(workers)
-        .when(
-            pairs.len() >= PARALLEL_SLOT_CHANGES
-                && authority == ExecutionAuthority::GlobalCoordinator,
-        )
-        .map(chunks.len(), |at| chunk_changes(chunks[at]))
-        .into_iter()
-        .flatten()
-        .collect()
+    let run_parallel = pairs.len() >= PARALLEL_SLOT_CHANGES && workers > 1;
+    let results = Schedule::at_once(workers)
+        .when(run_parallel)
+        .map(chunks.len(), |at| chunk_changes(chunks[at]));
+    let replay_denied = run_parallel && authority == ExecutionAuthority::SpeculativeWorker;
+    let mut out = Vec::with_capacity(pairs.len());
+    for (at, (mut chunk_out, denied)) in results.into_iter().enumerate() {
+        if replay_denied && denied {
+            chunk_out = chunk_changes(chunks[at]).0;
+        }
+        out.extend(chunk_out);
+    }
+    out
 }
