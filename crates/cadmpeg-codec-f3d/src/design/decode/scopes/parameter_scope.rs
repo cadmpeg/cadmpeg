@@ -1106,6 +1106,7 @@ fn decode_header_chunk(
             if let scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
                 slot.point = construction.map(|hole| {
                     losses.extend(hole.input_loss);
+                    losses.extend(hole.location_loss);
                     hole.construction
                 });
                 slot.extent = extent;

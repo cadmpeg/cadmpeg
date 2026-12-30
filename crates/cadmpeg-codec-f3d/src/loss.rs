@@ -738,6 +738,7 @@ pub(crate) enum F3dLossCode {
     FeatureNoResultActiveAssumed,
     FeatureStateByteAboveOne,
     FeatureHoleSuppressionConflict,
+    FeatureHolePositionUnread,
     FeatureThreadSuppressionConflict,
     FeatureThreadSuppressionUnbound,
     FeatureThreadFlagFormAssumed,
@@ -1822,6 +1823,7 @@ impl F3dLossCode {
             Self::FeatureNoResultActiveAssumed => "feature.no-result-active-assumed",
             Self::FeatureStateByteAboveOne => "feature.state-byte-above-one",
             Self::FeatureHoleSuppressionConflict => "feature.hole-suppression-conflict",
+            Self::FeatureHolePositionUnread => "feature.hole-position-unread",
             Self::FeatureThreadSuppressionConflict => "feature.thread-suppression-conflict",
             Self::FeatureThreadSuppressionUnbound => "feature.thread-suppression-unbound",
             Self::FeatureThreadFlagFormAssumed => "feature.thread-flag-form-assumed",
@@ -2993,6 +2995,7 @@ impl F3dLossCode {
             | Self::FeatureNoResultActiveAssumed
             | Self::FeatureStateByteAboveOne
             | Self::FeatureHoleSuppressionConflict
+            | Self::FeatureHolePositionUnread
             | Self::FeatureThreadSuppressionConflict
             | Self::FeatureThreadSuppressionUnbound
             | Self::FeatureThreadFlagFormAssumed
@@ -3806,6 +3809,7 @@ impl F3dLossCode {
             | Self::FeatureNoResultActiveAssumed
             | Self::FeatureStateByteAboveOne
             | Self::FeatureHoleSuppressionConflict
+            | Self::FeatureHolePositionUnread
             | Self::FeatureThreadSuppressionConflict
             | Self::FeatureThreadSuppressionUnbound
             | Self::FeatureThreadFlagFormAssumed

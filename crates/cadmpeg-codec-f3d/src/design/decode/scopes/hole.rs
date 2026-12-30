@@ -46,6 +46,7 @@ const MAX_HOLE_STANDARD_NAME: usize = 256;
 pub(in crate::design::decode) struct ExactHole {
     pub(in crate::design::decode) construction: DesignHoleConstruction,
     pub(in crate::design::decode) input_loss: Option<LossNote>,
+    pub(in crate::design::decode) location_loss: Option<LossNote>,
 }
 
 pub(in crate::design::decode) fn exact_hole_construction(
@@ -154,6 +155,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 .replace(ExactHole {
                     construction: next,
                     input_loss,
+                    location_loss: None,
                 })
                 .is_some()
             {
@@ -180,7 +182,14 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 }
                 _ => None,
             };
-            candidate.construction.locations = hole_locations(bytes, records, scope, stream_types);
+            let (locations, unread) = hole_locations(bytes, records, scope, stream_types);
+            candidate.construction.locations = locations;
+            candidate.location_loss = (unread != 0).then(|| {
+                crate::loss::F3dLossCode::FeatureHolePositionUnread.note(format!(
+                    "Hole {} omits {unread} positions whose point records are not read.",
+                    scope.id
+                ))
+            });
         }
         candidate
     }))
@@ -191,8 +200,8 @@ fn hole_locations(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Vec<DesignHoleLocation> {
-    scope
+) -> (Vec<DesignHoleLocation>, usize) {
+    let read: Vec<Option<DesignHoleLocation>> = scope
         .reference_members()
         .values()
         .filter_map(|record_index| {
@@ -244,8 +253,9 @@ fn hole_locations(
                 edge,
             })
         })
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default()
+        .collect();
+    let unread = read.iter().filter(|location| location.is_none()).count();
+    (read.into_iter().flatten().collect(), unread)
 }
 
 fn reconstructed_plane(
