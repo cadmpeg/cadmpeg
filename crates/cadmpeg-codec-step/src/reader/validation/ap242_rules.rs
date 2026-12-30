@@ -470,6 +470,33 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "Validates separation of authored design recipes from evaluated shapes, constraint roles, sequence order, inert unsupported expressions, stale pairings, missing operation refs, and broken PMI attachments.",
     },
+    RuleDescriptor {
+        id: "configuration_control_and_effectivity",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "CONFIGURATION_ITEM",
+            "CONFIGURATION_DESIGN",
+            "SERIAL_NUMBERED_EFFECTIVITY",
+            "APPLIED_EFFECTIVITY_ASSIGNMENT",
+            "APPLIED_SECURITY_CLASSIFICATION_ASSIGNMENT",
+            "INTERFACE_CONNECTOR_DESIGN",
+            "INTERFACE_CONNECTOR_DESIGN_TO_PLANNED",
+            "INTERFACE_CONNECTOR_DESIGN_TO_REALIZED",
+            "APPLIED_QUALIFICATION_TYPE_ASSIGNMENT",
+            "APPLIED_APPROVAL_ASSIGNMENT",
+            "RISK_CONSEQUENCE",
+        ],
+        dependencies: &[
+            "PRODUCT",
+            "PRODUCT_DEFINITION_FORMATION",
+            "PRODUCT_DEFINITION",
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
+            "EXECUTED_ACTION",
+            "PERSON",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates serial-number effectivity ambiguity/missing targets, scoped security classifications, interface connector same-product links, E4 qualifications, approval target types, and scoped risk consequences without a source sidecar.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -732,6 +759,12 @@ fn validate_exchange(
     edition_checks::check_manufacturing_operation_links(input, exchange, edition, &mut emitter);
     edition_checks::check_task_method_graph_constraints(input, exchange, edition, &mut emitter);
     edition_checks::check_design_recipe_separation(input, exchange, edition, &mut emitter);
+    edition_checks::check_configuration_control_and_effectivity(
+        input,
+        exchange,
+        edition,
+        &mut emitter,
+    );
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);
