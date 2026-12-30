@@ -111,14 +111,8 @@ impl IgesVersion {
         version::VersionFlag::from_write_version(self).name()
     }
 
-    const fn global_flag(self) -> u8 {
-        match self {
-            Self::V4_0 => 6,
-            Self::V5_0 => 8,
-            Self::V5_1 => 9,
-            Self::V5_2 => 10,
-            Self::V5_3 => 11,
-        }
+    const fn global_flag(self) -> i64 {
+        version::VersionFlag::from_write_version(self).value()
     }
 }
 

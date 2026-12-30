@@ -3,7 +3,6 @@
 use crate::test_support::strict_rejection;
 use cadmpeg_ir::codec::DecodeOptions;
 
-use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 
@@ -59,19 +58,7 @@ fn resolve_global_fields(fields: &[String]) -> ParsedGlobal {
     crate::test_support::parse_global(&crate::card::scan(&bytes).unwrap()).unwrap()
 }
 
-fn code_count(losses: &[cadmpeg_ir::report::loss::LossNote], code: IgesLossCode) -> usize {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
-}
-
-fn report_code_count(
-    report: &cadmpeg_ir::report::decode::DecodeReport,
-    code: IgesLossCode,
-) -> usize {
-    code_count(&report.losses, code)
-}
+use crate::test_support::{code_count as report_code_count, loss_count as code_count};
 
 fn point_file_with_version_flag(flag: &str) -> Vec<u8> {
     let mut fields = valid_global_fields();
