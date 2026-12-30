@@ -114,7 +114,7 @@ pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u
 
 #[track_caller]
 pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
-    crate::test_support::assert_lossless(&decoded);
+    crate::test_support::assert_lossless(decoded);
     let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);

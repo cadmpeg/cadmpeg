@@ -463,11 +463,11 @@ fn a_repeated_directory_sequence_keeps_its_first_record() {
 #[test]
 fn compressed_non_ascii_directory_label_keeps_following_point() {
     let source = compressed_points_file();
-    let needle = b"@18_FIRST";
+    let needle = b"@18_SECOND";
     let start = source
         .windows(needle.len())
         .position(|window| window == needle)
-        .expect("FIRST label");
+        .expect("SECOND label");
     let mut patched = source[..start].to_vec();
     patched.extend_from_slice(b"@18_caf\xe9");
     patched.extend_from_slice(&source[start + needle.len()..]);

@@ -852,7 +852,7 @@ fn encode_declares_topology_preferences_and_hierarchy_consistently() {
         decode(written)
     };
     let parameter = |result: &cadmpeg_ir::codec::DecodeResult, entity_type: i64, index: usize| {
-        crate::test_support::iges_arena(&result, "entities")
+        crate::test_support::iges_arena(result, "entities")
             .iter()
             .find(|entity| entity.field("entity_type") == Some(entity_type.into()))
             .map(|entity| crate::test_support::native_parameters(result, entity))

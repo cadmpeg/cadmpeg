@@ -417,7 +417,7 @@ fn decode_reports_dropped_alternate_pcurve_for_composite_model_curve() {
                 "128,1,1,1,1,0,0,1,0,0,0,0,1,1,-1,-1,1,1,1,1,1,1,0,-1,0,1,-1,0,0,1,0,1,1,0,0,1,-1,1;",
             ),
             OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
-            OwnedTestEntity::new(110, 0, "L2", "00010000", "110,1,0,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "L2", "00010000", "110,1,0.005,0,1,1,0;"),
             OwnedTestEntity::new(110, 0, "L3", "00010000", "110,1,1,0,0,1,0;"),
             OwnedTestEntity::new(110, 0, "L4", "00010000", "110,0,1,0,0,0,0;"),
             OwnedTestEntity::new(102, 0, "COMP", "00010000", "102,4,3,5,7,9;"),
@@ -427,6 +427,12 @@ fn decode_reports_dropped_alternate_pcurve_for_composite_model_curve() {
         ])
     };
     let unreadable = decode(bytes("126,1,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0;"));
+    assert_eq!(
+        code_count(unreadable.report(), IgesLossCode::CompositeCarrierDegraded),
+        1,
+        "expected degraded composite carrier, got: {:#?}",
+        unreadable.report().losses
+    );
     assert_eq!(unreadable.ir().geometry.faces.len(), 1);
     assert!(
         crate::test_support::code_has_text(
@@ -439,6 +445,12 @@ fn decode_reports_dropped_alternate_pcurve_for_composite_model_curve() {
     );
 
     let readable = decode(bytes("126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,1;"));
+    assert_eq!(
+        code_count(readable.report(), IgesLossCode::CompositeCarrierDegraded),
+        1,
+        "expected degraded composite carrier, got: {:#?}",
+        readable.report().losses
+    );
     assert_eq!(readable.ir().geometry.faces.len(), 1);
     assert!(
         crate::test_support::code_has_text(

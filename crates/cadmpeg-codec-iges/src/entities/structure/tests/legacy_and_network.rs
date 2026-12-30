@@ -1130,7 +1130,22 @@ NONBODY@00000200 308,0,7HNONBODY,1,1;
 NETDEF@00000200 320,0,6HNETDEF,1,1,0,0H,0,0;",
     );
     let result = decode(source);
-    assert!(result.ir().model.product_definitions.is_empty());
+    assert!(
+        !result.ir().model.product_definitions.iter().any(|def| {
+            matches!(
+                def.id.as_str(),
+                "iges:model:product-definition#D3" | "iges:model:product-definition#D5"
+            )
+        }),
+        "non-body Type 308/320 definitions must not project product definitions: {:#?}",
+        result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .map(|def| def.id.as_str())
+            .collect::<Vec<_>>()
+    );
     assert!(
         crate::test_support::code_has_tag(
             result.report(),

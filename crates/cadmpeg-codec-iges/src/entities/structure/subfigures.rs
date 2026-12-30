@@ -404,12 +404,17 @@ pub(super) fn project(
             }
         }
     }
-    let (projected_defs, projected_instances, root_occurrences) = if ctx.container_only() {
-        (BTreeSet::new(), BTreeSet::new(), Vec::new())
+    let projection = if ctx.container_only() {
+        NeutralSubfigureProjection::default()
     } else {
         let acyclic = decoded.difference(&looped).copied().collect();
         project_neutral_subfigures(ir, sources, &definitions, &instances, &acyclic, losses, ctx)?
     };
+    let (projected_defs, projected_instances, root_occurrences) = (
+        projection.defs,
+        projection.instances,
+        projection.root_occurrences,
+    );
     if !ctx.container_only() {
         for kind in Subfigure::ALL {
             for sequence in definitions
@@ -490,6 +495,13 @@ pub(super) fn project(
     Ok((rejections, root_occurrences))
 }
 
+#[derive(Default)]
+struct NeutralSubfigureProjection {
+    defs: BTreeSet<u32>,
+    instances: BTreeSet<u32>,
+    root_occurrences: Vec<OccurrenceId>,
+}
+
 /// Projects decoded, acyclic Type 308/408 subfigures whose definitions hold
 /// bodies directly (Type 186), via sewn faces (Type 143/144), or transitively
 /// through nested projected occurrences into neutral `ProductDefinition` and
@@ -502,7 +514,7 @@ fn project_neutral_subfigures(
     acyclic: &BTreeSet<u32>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<(BTreeSet<u32>, BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
+) -> Result<NeutralSubfigureProjection, CodecError> {
     let entries = sources.entries;
     let sequences = sources.sequences;
     let plain_decoded = |sequence: u32| {
@@ -645,7 +657,7 @@ fn project_neutral_subfigures(
         }
     }
     if projected_defs.is_empty() {
-        return Ok((BTreeSet::new(), BTreeSet::new(), Vec::new()));
+        return Ok(NeutralSubfigureProjection::default());
     }
 
     let mut projected_instances = BTreeSet::new();
@@ -716,7 +728,11 @@ fn project_neutral_subfigures(
         ir.model.occurrences.push(occurrence);
     }
 
-    Ok((projected_defs, projected_instances, root_occurrences))
+    Ok(NeutralSubfigureProjection {
+        defs: projected_defs,
+        instances: projected_instances,
+        root_occurrences,
+    })
 }
 
 fn network_connect_points(
