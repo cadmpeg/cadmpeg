@@ -1351,3 +1351,59 @@ where
 {
     T::try_from(format!("vwx:{scope}:{suffix}")).map_err(|e| format!("{e:?}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::fan_triangulate;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+    use cadmpeg_ir::math::Point3;
+
+    #[test]
+    fn concave_l_shape_face_is_ear_cut_with_correct_area() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(4.0, 1.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, 4.0, 0.0),
+            Point3::new(0.0, 4.0, 0.0),
+        ];
+        let ring = [1_u32, 2, 3, 4, 5, 6];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        fan_triangulate(&ctx, &work, &ring, &positions, false, &mut tris).expect("triangulate");
+        ctx.finish_session().expect("finish");
+        assert_eq!(tris.len(), 4);
+        let mut area = 0.0_f64;
+        for [a, b, c] in tris {
+            let pa = positions[usize::try_from(a).unwrap()];
+            let pb = positions[usize::try_from(b).unwrap()];
+            let pc = positions[usize::try_from(c).unwrap()];
+            let cross = pb.vector_from(pa).cross(pc.vector_from(pa));
+            assert!(cross.z > 0.0, "inverted concave triangle: {cross:?}");
+            area += 0.5 * cross.z;
+        }
+        assert!((area - 7.0).abs() < 1.0e-12, "area={area}");
+    }
+
+    #[test]
+    fn degenerate_face_polygon_reports_error() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ];
+        let ring = [1_u32, 2, 3];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        let err = fan_triangulate(&ctx, &work, &ring, &positions, false, &mut tris);
+        ctx.finish_session().expect("finish");
+        assert!(err.is_err());
+    }
+}

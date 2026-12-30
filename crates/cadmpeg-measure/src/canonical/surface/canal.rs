@@ -2056,4 +2056,11 @@ mod tests {
             assert_eq!(r_fast.beta.to_bits(), r_ref.beta.to_bits());
         }
     }
+
+    #[test]
+    fn grid_parameter_handles_span_exceeding_f64_max() {
+        let mid = grid_parameter(-1.0e308, 1.0e308, 1, 2);
+        assert!(mid.is_finite(), "mid={mid}");
+        assert!(mid.abs() < 1.0e292, "expected midpoint near 0, got {mid}");
+    }
 }

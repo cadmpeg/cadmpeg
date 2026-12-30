@@ -497,3 +497,36 @@ polyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],
     assert_eq!(seed_res.ir().model.tessellations.len(), 1);
     assert_eq!(seed_res.ir().design.parameters.len(), 2);
 }
+
+#[test]
+fn concave_l_shape_polyhedron_face_is_ear_cut_with_correct_area() {
+    let codec = OpenScadCodec;
+    let options = DecodeOptions::default();
+    let src = br"polyhedron(
+  points = [[0,0,0],[4,0,0],[4,1,0],[1,1,0],[1,4,0],[0,4,0]],
+  faces = [[0,1,2,3,4,5]]
+);
+";
+    let res = codec
+        .decode(&mut Cursor::new(&src[..]), &options)
+        .expect("decode concave polyhedron");
+    let mesh = res
+        .ir()
+        .model
+        .tessellations
+        .first()
+        .map(|t| t.mesh())
+        .expect("mesh");
+    assert_eq!(mesh.triangles().len(), 4);
+    let verts = mesh.vertices();
+    let mut area = 0.0_f64;
+    for &[a, b, c] in mesh.triangles() {
+        let pa = verts[usize::try_from(a).unwrap()].get();
+        let pb = verts[usize::try_from(b).unwrap()].get();
+        let pc = verts[usize::try_from(c).unwrap()].get();
+        let cross = pb.vector_from(pa).cross(pc.vector_from(pa));
+        assert!(cross.z > 0.0, "inverted concave triangle: {cross:?}");
+        area += 0.5 * cross.z;
+    }
+    assert!((area - 7.0).abs() < 1.0e-12, "area={area}");
+}
