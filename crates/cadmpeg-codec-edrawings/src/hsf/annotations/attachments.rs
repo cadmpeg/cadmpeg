@@ -825,12 +825,13 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
         let nested = archive(&[RawEntry::stored("sample.stp", b"ISO-10303-21;")]);
-        let xml = br#"<Attachments><Attachment Type="2" File_Archive_Path="sample.stp" Preview_Image="AttachmentPreviews/dup.jpg"/></Attachments>"#;
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Attachments><Attachment Type=\"2\" File_Archive_Path=\"sample.stp\" Preview_Image=\"AttachmentPreviews/caf\u{00e9}.jpg\"/></Attachments>".as_bytes();
         let pkg = archive(&[
             RawEntry::stored("attachments.xml", xml),
             RawEntry::stored("Attachments.zip", &nested),
-            RawEntry::stored("AttachmentPreviews\\dup.jpg", b"\xff\xd8\xff\xe0a"),
-            RawEntry::stored("AttachmentPreviews/dup.jpg", b"\xff\xd8\xff\xe0b"),
+            RawEntry::stored("AttachmentPreviews\\caf\u{00e9}.jpg", b"\xff\xd8\xff\xe0a")
+                .with_flags(0x0800),
+            RawEntry::stored("AttachmentPreviews\\caf\u{0398}.jpg", b"\xff\xd8\xff\xe0b"),
         ]);
         let (ctx, root) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
         let snapshot = ArchiveSnapshot::new(&ctx, root).unwrap();
@@ -842,7 +843,8 @@ mod tests {
             .find(|l| l.code == crate::loss::EdrawingsLossCode::AttachmentNotTransferred.kind())
             .expect("expected AttachmentNotTransferred for ambiguous preview");
         assert!(
-            note.message.starts_with("1 attachment items"),
+            note.message.starts_with("1 attachment items")
+                && note.message.contains("matches multiple entries"),
             "ambiguous preview should be reported once without unreferenced duplicates: {}",
             note.message
         );
