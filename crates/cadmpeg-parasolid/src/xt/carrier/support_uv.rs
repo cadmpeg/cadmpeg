@@ -2459,7 +2459,7 @@ fn complete_lane_tasks(
 }
 
 #[cfg(test)]
-pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
+pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send, E>(
     (ctx, workers): (&DecodeContext<'_>, usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
@@ -2470,7 +2470,7 @@ pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
         &'t T,
         Option<Forked<R>>,
     ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<(), E> {
     let projections = super::geometry_work::projections::Projections::current();
     for batch in tasks.chunks(SPECULATIVE_LANES_PER_WORKER * workers.max(1)) {
         let batch_workers = workers.min(batch.len() / 2);
@@ -2552,7 +2552,7 @@ fn invalidate_conflicting_prefetched<'t, T, R>(
     }
 }
 
-fn commit_conflict_aware_step<'t, T, R>(
+fn commit_conflict_aware_step<'t, T, R, E>(
     grids: &mut BlendGrids,
     (task, remaining): (&'t T, &'t [T]),
     prefetched: &mut VecDeque<PrefetchedSlot<R>>,
@@ -2561,12 +2561,8 @@ fn commit_conflict_aware_step<'t, T, R>(
         &impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
         &impl Fn(&BlendGrids, &SurfaceId) -> bool,
     ),
-    take: &mut impl FnMut(
-        &mut BlendGrids,
-        &'t T,
-        Option<Forked<R>>,
-    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
-) -> Result<bool, cadmpeg_core::CodecError> {
+    take: &mut impl FnMut(&mut BlendGrids, &'t T, Option<Forked<R>>) -> Result<TakeOutcome, E>,
+) -> Result<bool, E> {
     let surfaces = conflict_surfaces(task);
     let was_warm = [
         surfaces[0].is_some_and(|surface| is_warm(grids, surface)),
@@ -2588,7 +2584,7 @@ fn commit_conflict_aware_step<'t, T, R>(
     }
 }
 
-pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
+pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send, E>(
     (ctx, workers): (&DecodeContext<'_>, usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
@@ -2598,12 +2594,8 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
         impl Fn(&BlendGrids, &SurfaceId) -> bool,
     ),
     speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
-    take: impl FnMut(
-        &mut BlendGrids,
-        &'t T,
-        Option<Forked<R>>,
-    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
-) -> Result<(), cadmpeg_core::CodecError> {
+    take: impl FnMut(&mut BlendGrids, &'t T, Option<Forked<R>>) -> Result<TakeOutcome, E>,
+) -> Result<(), E> {
     attempt_in_order_conflict_aware_with_speculation(
         ((ctx, workers), (8 * workers).max(32)),
         tasks,
@@ -2615,12 +2607,12 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
     )
 }
 
-pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
+pub(super) fn evaluate_in_order<'t, T: Sync, R: Send, E>(
     (tasks, workers): (&'t [T], usize),
     budget: &GeometryWorkBudget<'_>,
     blend_supports: impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
-    evaluate: impl Fn(&'t T, &GeometryWorkBudget<'_>) -> Result<R, cadmpeg_core::CodecError> + Sync,
-) -> Result<Vec<R>, cadmpeg_core::CodecError> {
+    evaluate: impl Fn(&'t T, &GeometryWorkBudget<'_>) -> Result<R, E> + Sync,
+) -> Result<Vec<R>, E> {
     let mut values = Vec::new();
     attempt_in_order_conflict_aware(
         (budget.ctx, workers.max(1)),
@@ -2659,7 +2651,7 @@ pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
     Ok(values)
 }
 
-pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: Sync, R: Send>(
+pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: Sync, R: Send, E>(
     ((ctx, workers), launch_cap): ((&DecodeContext<'_>, usize), usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
@@ -2672,12 +2664,8 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
         (usize, &impl Fn(&'t T) -> bool),
     ),
     speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
-    mut take: impl FnMut(
-        &mut BlendGrids,
-        &'t T,
-        Option<Forked<R>>,
-    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
-) -> Result<(), cadmpeg_core::CodecError> {
+    mut take: impl FnMut(&mut BlendGrids, &'t T, Option<Forked<R>>) -> Result<TakeOutcome, E>,
+) -> Result<(), E> {
     if workers <= 1 || tasks.len() <= 1 {
         for task in tasks {
             if matches!(take(grids, task, None)?, TakeOutcome::Break) {
@@ -4998,7 +4986,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         let started = (!schedule.runs_serially()).then(std::time::Instant::now);
         let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>,
                          owners: &mut Vec<(&cadmpeg_ir::ids::CoedgeId, usize)>|
-         -> Result<(), cadmpeg_core::CodecError> {
+         -> Result<(), ResourceLimit> {
             measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
             for (statement, (coedge, source_index)) in pending.drain(..).zip(owners.drain(..)) {
                 if let Some(metadata) = statement.metadata() {
@@ -5332,7 +5320,7 @@ pub(super) fn restate_departures_within(
                 Some(std::time::Instant::now()),
                 statement_work,
             )?;
-            Ok::<_, cadmpeg_core::CodecError>(
+            Ok::<_, ResourceLimit>(
                 matched
                     .iter()
                     .map(MatchedPcurve::distance)
@@ -5578,7 +5566,7 @@ fn measure_departures(
     statements: &mut [MatchedPcurve<'_>],
     schedule: Schedule,
     started: Option<std::time::Instant>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<(), ResourceLimit> {
     measure_departures_within(
         index,
         budget,
@@ -5596,7 +5584,7 @@ fn measure_departures_within(
     schedule: Schedule,
     started: Option<std::time::Instant>,
     statement_work: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<(), ResourceLimit> {
     let mut done = 0;
     while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
         statements[done].finish(index, budget, statement_work)?;

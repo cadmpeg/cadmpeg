@@ -254,7 +254,7 @@ impl<'a> GeometryWorkBudget<'a> {
 
     /// Takes what a fork computed, if at least `required` work remains and
     /// `commit` joins the fork to its context, and charges `work`.
-    pub(super) fn commit_charged<T>(
+    pub(crate) fn commit_charged<T>(
         &self,
         required: usize,
         work: usize,

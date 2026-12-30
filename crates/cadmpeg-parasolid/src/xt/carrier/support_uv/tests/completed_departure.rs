@@ -175,16 +175,12 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
             assert!((results[i].unwrap() - OFFSET).abs() < EPS_DISTANCE);
         }
     }
-    let limit = |workers| match run(workers, true) {
-        Err(cadmpeg_core::CodecError::ResourceLimit(limit)) => limit,
-        other => panic!("expected a resource refusal, got {other:?}"),
-    };
-    let refusal = limit(1);
+    let refusal = run(1, true).unwrap_err();
     assert_eq!(
         refusal.dimension,
         cadmpeg_core::decode::ResourceDimension::RecursionDepth
     );
-    assert_eq!(limit(3), refusal);
+    assert_eq!(run(3, true).unwrap_err(), refusal);
 }
 
 const BLEND_RADIUS: f64 = 2.0;
