@@ -14,27 +14,25 @@ use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
 use super::operation::BodyBoolean;
-use super::split::SPLIT_BOOLEAN_TYPE;
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
-    EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-    REVOLVE_EXTENT_FULL, SURFACE_BODY_TYPE,
+    PmDcFeatureReferenceFamily, BOOLEAN_TYPE, OBJECT_COLLECTION_TYPE, REVOLVE_EXTENT_FULL,
+    SURFACE_BODY_TYPE,
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
+use crate::pmdc::class_offsets::{
+    AUXILIARY_ENUM_TYPE, BOUNDARY_PATCH_TYPE, EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE,
+    PART_OPERATION_TYPE, SPLIT_BOOLEAN_TYPE, WORK_AXIS_TYPE,
+};
 use crate::pmdc::{type_id_string, PmDcListMetadata, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::sketch::read::{ReadEntity, ReadSketch};
-use crate::sketch::spatial::WORK_AXIS_TYPE;
 use crate::units::point_mm;
 
 pub(super) const CONTROL_TYPE: [u8; 16] = [
     0xc2, 0x6a, 0xa0, 0xc7, 0x28, 0x41, 0x23, 0x12, 0xab, 0xf0, 0x72, 0x8f, 0x9d, 0x59, 0x8b, 0xc9,
-];
-pub(crate) const DIMENSION_TYPE: [u8; 16] = [
-    0xb1, 0x37, 0x77, 0x79, 0xd2, 0x11, 0x67, 0x94, 0xa0, 0x00, 0x49, 0x80, 0x36, 0x03, 0xc8, 0xc9,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

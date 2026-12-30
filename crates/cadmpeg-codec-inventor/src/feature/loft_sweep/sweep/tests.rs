@@ -51,16 +51,16 @@ impl Fixture {
             test_property(11, selection(102)),
         ];
         for (i, type_id) in [
-            (0, crate::feature::BOUNDARY_PATCH_TYPE),
-            (1, crate::feature::PROFILE_SELECTION_TYPE),
-            (2, crate::feature::PART_OPERATION_TYPE),
+            (0, crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE),
+            (1, crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE),
+            (2, crate::pmdc::class_offsets::PART_OPERATION_TYPE),
             (3, crate::feature::EXTENT_TYPE),
-            (4, crate::feature::FEATURE_DIMENSIONS_TYPE),
+            (4, crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE),
             (5, SWEEP_MODE_TYPE),
             (6, SWEEP_ORIENTATION_TYPE),
             (7, SWEEP_SCALING_TYPE),
             (8, crate::feature::OBJECT_COLLECTION_TYPE),
-            (9, crate::feature::PROFILE_SELECTION_TYPE),
+            (9, crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE),
         ] {
             properties[i].identity.type_id = RecordTypeId::from_bytes(type_id);
         }
@@ -70,7 +70,7 @@ impl Fixture {
                 parameter: reference(4),
                 ..Default::default()
             },
-            RecordTypeId::from_bytes(crate::feature::revolve::DIMENSION_TYPE),
+            RecordTypeId::from_bytes(crate::pmdc::class_offsets::DIMENSION_TYPE),
             parameter.identity.segment_token.clone(),
             20,
         );
