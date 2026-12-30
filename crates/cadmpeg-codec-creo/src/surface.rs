@@ -5979,7 +5979,7 @@ fn solve_inline_axis_endpoint(
         return Some(candidate);
     }
     for candidates in [direct, crosswise, containing, endpoint_anchored] {
-        let populated = candidates.into_iter().flatten().peekable();
+        let mut populated = candidates.into_iter().flatten().peekable();
         if populated.peek().is_some() {
             return cadmpeg_core::decode::exactly_one(populated);
         }
@@ -6881,7 +6881,7 @@ fn decode_compact_matrix_cone_frame(
     if signed_half_angle >= 0.0 {
         return None;
     }
-    let frames = Vec::new();
+    let mut frames = Vec::new();
     for slot_start in local_system_starts(start) {
         let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
             continue;

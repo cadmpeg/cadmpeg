@@ -114,8 +114,8 @@ mod tests {
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     use super::{
-        insert_unique_with, repeated_keys, unique_btree_index, unique_entries, unique_index,
-        unique_keys,
+        exactly_one, insert_unique_with, repeated_keys, unique_btree_index, unique_entries,
+        unique_index, unique_keys,
     };
 
     #[test]

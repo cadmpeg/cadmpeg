@@ -2752,14 +2752,19 @@ pub(super) fn sketch_records<'a>(
         let id = definition_scoped_id(&counts, definition, "creo:featdefs:sketch");
         let source_section = source_section_ref(scan, definition.offset).to_owned();
         let owned_coordinates;
-        let resolved_coordinates =
-            match source_carriers.resolved_section(definition.offset, definition.identity.id()) {
-                Some(section) => &section.coordinates,
-                None => {
-                    owned_coordinates = resolved_section_coordinates(ctx, definition)?;
-                    &owned_coordinates
-                }
-            };
+        let owned_points;
+        let (resolved_coordinates, resolved_points) = match source_carriers
+            .resolved_section(definition.offset, definition.identity.id())
+        {
+            Some(section) => (&section.coordinates, &section.points),
+            None => {
+                owned_coordinates = resolved_section_coordinates(ctx, definition)?;
+                owned_points = super::sketch::coordinates::resolved_section_points_from_coordinates(
+                    &owned_coordinates,
+                );
+                (&owned_coordinates, &owned_points)
+            }
+        };
         let owned_radii;
         let resolved_radii = match source_carriers
             .resolved_section_radii(definition.offset, definition.identity.id())
@@ -2771,7 +2776,7 @@ pub(super) fn sketch_records<'a>(
             }
         };
         let resolved_trim_vertices =
-            resolved_trim_vertex_coordinates(definition, resolved_coordinates, resolved_radii);
+            resolved_trim_vertex_coordinates(definition, resolved_points, resolved_radii);
         let record = CreoSketchRecord {
             id,
             definition_id: definition.identity.id(),
@@ -3537,11 +3542,7 @@ mod tests {
             0x00,
         ]);
         let make_def = |offset| {
-            let mut def = crate::test_support::blank_definition();
-            def.identity = crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(7),
-                owner_feature_id: None,
-            };
+            let mut def = crate::test_support::blank_definition(7, None);
             def.offset = offset;
             def.body = body.clone();
             def

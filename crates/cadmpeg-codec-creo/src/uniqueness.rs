@@ -125,7 +125,8 @@ impl ExactIdPositions {
 
 #[cfg(test)]
 mod tests {
-    use super::{exactly_one, ExactIdPositions, NumberedIdentityPositions, UniqueById};
+    use super::{ExactIdPositions, NumberedIdentityPositions, UniqueById};
+    use cadmpeg_core::decode::exactly_one;
 
     #[test]
     fn unique_by_id_matches_the_per_identifier_scan() {

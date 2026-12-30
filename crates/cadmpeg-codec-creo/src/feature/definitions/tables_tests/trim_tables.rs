@@ -520,7 +520,7 @@ fn named_trim_vertex_does_not_fall_through_on_ambiguous_or_refused_trim_entities
     );
     let trim_row = |external_id| crate::feature::definitions::FeatureTrimEntity {
         external_id,
-        mode: 0,
+        mode: Some(0),
         vertices: [1, 2],
         kind: crate::feature::definitions::TrimEntityKind::Line,
         offset: 0,

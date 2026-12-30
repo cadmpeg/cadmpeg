@@ -2633,7 +2633,7 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     Some((value, view.read_len()))
 }
 
-fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
+pub(crate) fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(data).child(offset, data.len())?;
     let head = view.u8()?;
     let value = decode_grouped_ieee_f64(head, &mut view)?;

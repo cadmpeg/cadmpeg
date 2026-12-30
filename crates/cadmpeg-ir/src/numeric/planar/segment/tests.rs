@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::line_circle_intersections;
 use super::*;
 
 fn positive_radius(value: f64) -> PositiveLength {

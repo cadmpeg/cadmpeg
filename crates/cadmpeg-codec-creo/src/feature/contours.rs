@@ -8,7 +8,7 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 
 use super::helpers::canonical_identifier;
-use crate::psb::{array_header, expect};
+use crate::psb::{self, array_header, expect};
 
 #[derive(Clone, Copy)]
 struct Classes {

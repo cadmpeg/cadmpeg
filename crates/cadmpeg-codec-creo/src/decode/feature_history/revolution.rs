@@ -119,7 +119,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             ),
         );
     }
-    let counts = definition_id_counts(scan);
     let resolved_sections = source_carriers.resolved_sections();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {

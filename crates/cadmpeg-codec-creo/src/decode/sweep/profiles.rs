@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveGeometry};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteReal, PositiveLength};
 
 macro_rules! require_some {
     ($value:expr) => {
