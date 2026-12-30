@@ -32,7 +32,7 @@ use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroupEdges {

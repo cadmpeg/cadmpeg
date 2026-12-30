@@ -13,11 +13,8 @@ use super::{
     EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
 use crate::label::PmDcFeatureLabel;
-use crate::sketch::{PmDcSketchEntityKind, PmDcTransform};
+use crate::sketch::PmDcTransform;
 
-pub(super) const CENTERS_TYPE: [u8; 16] = [
-    0xb1, 0x22, 0x65, 0x93, 0xd2, 0x11, 0x53, 0x59, 0xa0, 0x00, 0x21, 0x80, 0x36, 0x03, 0xc8, 0xc9,
-];
 pub(super) fn termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -130,16 +127,11 @@ pub(super) fn centers(
             if !seen.insert(reference.index()) || !members.contains(&reference.index()) {
                 return None;
             }
-            let point = index
-                .sketch_entities
-                .get(&(token, reference.index().checked_sub(1)?))?
-                .as_ref()?;
+            let (point, position) =
+                crate::sketch::point_record(token, reference.index(), &index.sketch_entities)?;
             if point.sketch.index() != sketch_reference.index() {
                 return None;
             }
-            let PmDcSketchEntityKind::Point { position, .. } = point.kind else {
-                return None;
-            };
             positions.push(position.map(cadmpeg_ir::scalar::FiniteReal::get));
         }
         positions

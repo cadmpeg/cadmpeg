@@ -250,11 +250,15 @@ pub fn sphere_carrier(attr: u16, center: [f64; 3], radius: f64) -> Vec<u8> {
 const COMPACT_MARKER_AT: usize = 18;
 
 pub fn circle_carrier(attr: u16, center: [f64; 3], axis: [f64; 3], radius: f64) -> Vec<u8> {
-    let reference = if axis[0].abs() > 0.9 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
+    let reference = cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(
+        axis,
+    ))
+    .map_or([1.0, 0.0, 0.0], |unit| {
+        let r = *cadmpeg_ir::scalar::reference::ReferenceRule::PARASOLID_AXIS
+            .direction(unit)
+            .as_raw();
+        [r.x, r.y, r.z]
+    });
     compact_carrier(
         0x1f,
         attr,

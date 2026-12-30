@@ -382,6 +382,12 @@ pub struct Finding {
     /// Other document entities a finding about `entity` involves, in message
     /// order. Empty when `entity` is absent.
     pub related: Vec<String>,
+    /// The id that `entity` names and that the document does not hold where
+    /// `entity` needs it, so that a later check does not report it again. The
+    /// wire form leaves it out.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub missing: Option<String>,
 }
 
 /// Content outside the scope of a validation run.
@@ -511,6 +517,23 @@ mod tests {
         assert_eq!(json::to_value(&partial).unwrap(), wire);
         wire["coverage"] = serde_json::Value::Null;
         assert!(json::from_value::<super::ValidationReport>(wire).is_err());
+    }
+
+    #[test]
+    fn the_wire_form_of_a_finding_leaves_out_the_missing_id() {
+        let finding = Finding {
+            missing: Some("test:model:edge#1".to_owned()),
+            ..Finding::new(
+                super::Check::ReferentialIntegrity,
+                crate::rule_name!("topology.edge-ref"),
+                crate::report::Severity::Error,
+                "no such edge".to_owned(),
+            )
+        };
+        let wire = json::to_value(&finding).unwrap();
+        assert_eq!(wire.get("missing"), None);
+        let read: Finding = json::from_value(wire).unwrap();
+        assert_eq!(read.missing, None);
     }
 
     #[test]

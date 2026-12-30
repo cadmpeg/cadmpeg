@@ -460,7 +460,14 @@ mod validated {
         ir.design.evaluations.push(again);
 
         let mut states = FaceStates::new(&ir);
-        let state = states.resolve(1, &ResourceLimits::default()).unwrap();
+        let state = states
+            .resolve(
+                1,
+                &ir.design.evaluations[0].scope,
+                ir.design.evaluations[0].configuration.as_ref(),
+                &ResourceLimits::default(),
+            )
+            .unwrap();
         assert_eq!(state.faces.len(), 1);
         let mut pick = pick();
         let mut losses = Vec::new();

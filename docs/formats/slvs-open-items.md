@@ -6,9 +6,9 @@
 
 **Question.** Which numeric codes beyond the observed values occur for `Group.type`, `Group.subtype`, `Group.meshCombine`, `Request.type`, `Constraint.type`, and `Style.widthAs`?
 
-**Known.** Group records carry decimal `Group.type` codes (`5000`, `5001`, `5100`, `5101`, `5200`, `5201`, `5300`), optional `Group.subtype` (`6000`, `6001`, `7000`, `7001`), and optional `Group.meshCombine` (`1`, `2`). Request records carry `Request.type` (`100`, `101`, `200`, `400`, `500`). Constraint records carry `Constraint.type` codes from `20` through `130` with `ptA.v`, `ptB.v`, `entityA.v`, `entityB.v`, `valA`, `other`, `reference`, and `disp.offset.*`.
+**Known.** Group records carry decimal `Group.type` codes (`5000`, `5001`, `5100`, `5101`, `5200`, `5201`, `5300`), optional `Group.subtype` (`6000`, `6001`, `7000`, `7001`), and optional `Group.meshCombine` (`1`, `2`). Request records carry `Request.type` (`100`, `101`, `200`, `400`, `500`). Constraint records carry `Constraint.type` codes from `20` through `130` with `ptA.v`, `ptB.v`, `entityA.v`, `entityB.v`, `valA`, `other`, `reference`, and `disp.offset.*`. The decoder lowers groups `5000`, `5001`, `5100`, `5101` (with `5300` as external assets), point-to-point distance constraint type `30`, and mapped `Style` fields (`name`, `width`, `color`, `visible`, `exportable`), keeping unverified codes and unmapped fields as explicit pending losses.
 
-**Need.** Author minimal single-feature `.slvs` parts covering each sketch entity, constraint, and group operation (including helix, revolve, mirror, and boolean combinations), then record each numeric code and field signature.
+**Need.** Author minimal single-feature `.slvs` parts covering each sketch entity, constraint, and group operation (including extrude depth/boolean subtypes, lathe axis/angle fields, step/repeat count/spacing fields, helix, mirror, and boolean combinations), verify whether `5200` is rotate or translate across releases, and record each numeric code and field signature.
 
 ### SL-5395A. `Group.remap` row fields and persistent-identity mapping
 
@@ -22,9 +22,9 @@
 
 **Question.** How are `TrimBy` orientation flags, `Surface` knot vectors (when degree exceeds 2 or control points are rational), and `Curve` `is_exact=0` polyline links mapped into connected B-rep shells?
 
-**Known.** Exact `Surface` records carry `(deg_m + 1) * (deg_n + 1)` `SCtrl` entries with degrees in `{(1,1), (1,2), (2,1), (2,2)}` and `TrimBy` lines with `<curve_handle> <flag:0|1> <p0.xyz> <p1.xyz>`. Exact `Curve` records carry `degree + 1` `CCtrl` entries with degrees `1` or `2`, plus `CurvePt` sample rows.
+**Known.** Exact `Surface` records carry `(deg_m + 1) * (deg_n + 1)` `SCtrl` entries with degrees in `{(1,1), (1,2), (2,1), (2,2)}` and `TrimBy` lines with `<curve_handle> <flag:0|1> <p0.xyz> <p1.xyz>`. Exact `Curve` records carry `degree + 1` `CCtrl` entries with degrees `1` or `2`, plus `CurvePt` sample rows. The decoder lowers degree `1`/`2` rational Bézier surfaces and curves, `is_exact=0` polylines, closed trimmed loops with outer/hole classification, shared edges/vertices with `radial_next` rings, and solid promotion for closed orientable 2-manifold shells.
 
-**Need.** Save a minimal box and a minimal cylinder in `.slvs`, verify `TrimBy` loop ordering and normal orientation against `Surface` control points, and confirm whether non-exact curves always carry closed `CurvePt` polylines linking `surf_a` and `surf_b`.
+**Need.** Save a minimal box and a minimal cylinder in `.slvs`, verify `TrimBy` loop ordering and normal orientation against `Surface` control points (including partial trims and non-unit weights), and confirm whether degree > 2 patches or non-exact curves require additional knot or seam handling.
 
 ### SL-5395C. Trailing sections and newer `.slvs` revision tags
 
