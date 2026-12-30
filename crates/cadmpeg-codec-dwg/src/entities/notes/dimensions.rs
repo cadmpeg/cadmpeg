@@ -3,6 +3,8 @@
 //! `DIAMETER`, `LARGE_RADIAL_DIMENSION`, `ARC_DIMENSION`), `DIMSTYLE` with
 //! `ACAD` `"DSTYLE"` extended-data overrides, and `DIMASSOC` associativity.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -741,35 +743,44 @@ fn effective_dimstyle(
             continue;
         }
         let items = eed_items(&chunk.bytes, ver, db.codepage);
-        let mut idx = 0;
-        while idx < items.len() {
-            let is_dstyle =
-                matches!(&items[idx], EedItem::String(s) if s.eq_ignore_ascii_case("DSTYLE"));
+        let mut idx: usize = 0;
+        while let Some(item) = items.get(idx) {
+            let is_dstyle = matches!(item, EedItem::String(s) if s.eq_ignore_ascii_case("DSTYLE"));
+            let Some(next_idx) = idx.checked_add(1) else {
+                break;
+            };
+            idx = next_idx;
             if !is_dstyle {
-                idx += 1;
                 continue;
             }
-            idx += 1;
             if !matches!(items.get(idx), Some(EedItem::Control(0))) {
                 continue;
             }
-            idx += 1;
-            while idx + 1 < items.len() {
-                if matches!(items[idx], EedItem::Control(1)) {
-                    idx += 1;
+            let Some(body_idx) = idx.checked_add(1) else {
+                break;
+            };
+            idx = body_idx;
+            while let Some(val_idx) = idx.checked_add(1) {
+                let (Some(cur), Some(val)) = (items.get(idx), items.get(val_idx)) else {
+                    break;
+                };
+                if matches!(cur, EedItem::Control(1)) {
+                    idx = val_idx;
                     break;
                 }
-                let EedItem::Int16(code) = items[idx] else {
-                    idx += 1;
+                let EedItem::Int16(code) = *cur else {
+                    idx = val_idx;
                     continue;
                 };
-                let val = &items[idx + 1];
-                idx += 2;
-                eff.override_count = eff
-                    .override_count
-                    .checked_add(1)
-                    .unwrap_or(eff.override_count);
+                if let Some(next_count) = eff.override_count.checked_add(1) {
+                    eff.override_count = next_count;
+                }
                 apply_dstyle_override(&mut eff, code, val);
+                let Some(after_idx) = val_idx.checked_add(1) else {
+                    idx = items.len();
+                    break;
+                };
+                idx = after_idx;
             }
         }
     }
@@ -916,8 +927,8 @@ pub(crate) fn compute_measurement(variant: &DimVariant, extrusion: [f64; 3]) -> 
                 let t1 = libm::atan2(v1[1], v1[0]);
                 let t2 = libm::atan2(v2[1], v2[0]);
                 let td = libm::atan2(vd[1], vd[0]);
-                let span = (t2 - t1).rem_euclid(core::f64::consts::TAU);
-                let dp = (td - t1).rem_euclid(core::f64::consts::TAU);
+                let span = f64::rem_euclid(t2 - t1, core::f64::consts::TAU);
+                let dp = f64::rem_euclid(td - t1, core::f64::consts::TAU);
                 if dp <= span + ANGLE_SWEEP_TOL {
                     Some(span)
                 } else {

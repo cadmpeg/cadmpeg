@@ -137,7 +137,7 @@ fn edge_names(
     let matches = MatchedOwners::of(records, schema, 0, |owner| {
         by_index.get(&owner).is_some_and(|record| is_edge(record))
     });
-    names(records, &matches, selectors, schema)
+    names(records, &matches, selectors, schema).expect("valid edge names")
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn a_selector_without_a_match_takes_no_edge_of_another_item_with_its_source_inde
         by_index.get(&owner).is_some_and(|record| is_edge(record))
     });
     let subtypes = SubtypeTable::from_records(&records);
-    let (names, _, _) = names(&records, &matches, &selectors, 44);
+    let (names, _, _) = names(&records, &matches, &selectors, 44).expect("valid edge names");
     assert_eq!(names.keys().collect::<Vec<_>>(), [&NAMED_EDGE]);
     let sampled = geometry::selected(
         &crate::native::test_ctx(),

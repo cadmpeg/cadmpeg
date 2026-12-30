@@ -3,6 +3,8 @@
 //! into neutral CADIR (`Appearance`, `AppearanceBinding`, `Asset`, `SavedView`,
 //! wireframe quads and clips, and `dwg:*` native record arenas).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -303,7 +305,8 @@ fn push_closed_poly_wire(spec: ClosedPolyWire<'_>, ir: &mut CadIr) -> Option<Bod
     if corners.len() < 2 {
         return None;
     }
-    let mut pts = Vec::with_capacity(corners.len() + 1);
+    let cap = corners.len().checked_add(1)?;
+    let mut pts = Vec::with_capacity(cap);
     for c in corners {
         if !c.iter().all(|v| v.is_finite()) {
             return None;
@@ -1139,7 +1142,10 @@ pub(crate) fn apply(
                         }
                     }
                     LooksObject::PointCloud(pc) => {
-                        external_pointclouds += 1;
+                        external_pointclouds =
+                            external_pointclouds.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("point cloud count overflow".to_owned())
+                            })?;
                         let mut json = format!(
                             "{{\"kind\":\"pointcloud\",\"ex\":{},\"handle\":\"{:x}\",\"points\":{}",
                             if pc.is_ex { "true" } else { "false" },
@@ -1358,8 +1364,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
             {
                 let cells = usize::from(min.num_rows.max(1))
                     .checked_mul(usize::from(min.num_cols.max(1)))
-                    .unwrap_or(crate::structure::MAX_MINSERT_CELLS)
-                    .min(crate::structure::MAX_MINSERT_CELLS);
+                    .map_or(crate::structure::MAX_MINSERT_CELLS, |total| {
+                        total.min(crate::structure::MAX_MINSERT_CELLS)
+                    });
                 let mut emitted = 0_usize;
                 for r in 0..min.num_rows.max(1) {
                     if emitted >= cells {
@@ -1371,7 +1378,10 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
                         }
                         occ_to_rec
                             .insert(ids::minsert_occurrence_id(owner_key, rec.key, r, c), rec);
-                        emitted += 1;
+                        let Some(next_emitted) = emitted.checked_add(1) else {
+                            break;
+                        };
+                        emitted = next_emitted;
                     }
                 }
             }

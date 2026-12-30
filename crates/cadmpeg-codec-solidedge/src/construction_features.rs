@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::body_records::RecordedBody;
 use crate::extents::{
     charge_external_vertex, charge_key_point, ends_at_key_points, extrusion, finite_depth,
@@ -187,8 +189,11 @@ fn read_second_limit(
         SECOND_DIRECTION.side,
         SECOND_DIRECTION.extent,
     ] {
+        let rel = after
+            .checked_sub(SLOT_HEADER_LEN)
+            .ok_or_else(|| "second direction slot offset underflow".to_owned())?;
         let headed = end
-            .checked_add(after - SLOT_HEADER_LEN)
+            .checked_add(rel)
             .is_some_and(|at| has_slot_header(object.bytes, at));
         stored |= headed && optional_slot(object, end, after)?.is_some();
     }

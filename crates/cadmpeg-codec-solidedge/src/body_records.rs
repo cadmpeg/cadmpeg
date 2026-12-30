@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -266,7 +268,8 @@ fn records(bytes: &[u8]) -> Option<Vec<Record>> {
     let count_at = table_end.checked_add(record_count::RECORD_COUNT)?;
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let mut at = count_at.checked_add(4)?;
-    if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
+    let stride = record::LEN.checked_add(tail::LEN)?;
+    if count == 0 || stride == 0 || count > bytes.len().checked_sub(at)?.checked_div(stride)? {
         return None;
     }
     let mut out = Vec::with_capacity(count);

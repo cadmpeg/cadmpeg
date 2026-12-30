@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Modern Rhino dimension payload decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod pmi;
 
 pub(crate) use pmi::{project, Site};
@@ -241,7 +243,9 @@ fn anonymous(
     }
     if version < 0 {
         return Err(FramingError::structural(
-            chunk.body().start + 4,
+            chunk.body().start.checked_add(4).ok_or_else(|| {
+                FramingError::structural(chunk.body().start, "dimension chunk body offset overflow")
+            })?,
             "negative dimension content version",
         ));
     }
@@ -271,7 +275,7 @@ fn text_content(
         FiniteReal::new(rotation_radians),
     ) else {
         return Err(FramingError::structural(
-            text.position() - 16,
+            field_offset(text.position(), 16),
             "text layout contains a nonfinite value",
         ));
     };
@@ -279,13 +283,16 @@ fn text_content(
     let vertical_alignment = text.i32()?;
     if !text.f64()?.is_finite() {
         return Err(FramingError::structural(
-            text.position() - 8,
+            field_offset(text.position(), 8),
             "obsolete text height is not finite",
         ));
     }
     let wrapped = text.bool()?;
     text.skip_remaining()?;
-    reader.skip(next - reader.position())?;
+    let skip = next.checked_sub(reader.position()).ok_or_else(|| {
+        FramingError::structural(reader.position(), "chunk end precedes reader position")
+    })?;
+    reader.skip(skip)?;
     Ok(TextContent {
         rich_text,
         rectangle_width,
@@ -352,7 +359,15 @@ pub(crate) fn annotation(
             }
         }
         overrides.skip_remaining()?;
-        annotation.skip(override_next - annotation.position())?;
+        let override_skip = override_next
+            .checked_sub(annotation.position())
+            .ok_or_else(|| {
+                FramingError::structural(
+                    annotation.position(),
+                    "override end precedes reader position",
+                )
+            })?;
+        annotation.skip(override_skip)?;
     }
     let horizontal_direction = if version >= 3 {
         CoordinateLane::Admitted(point2(&mut annotation)?)
@@ -361,7 +376,10 @@ pub(crate) fn annotation(
     };
     let allow_text_scaling = version < 4 || annotation.bool()?;
     annotation.skip_remaining()?;
-    reader.skip(next - reader.position())?;
+    let skip = next.checked_sub(reader.position()).ok_or_else(|| {
+        FramingError::structural(reader.position(), "chunk end precedes reader position")
+    })?;
+    reader.skip(skip)?;
     Ok(Annotation {
         rich_text: text.rich_text,
         text_rectangle_width: text.rectangle_width,
@@ -401,9 +419,16 @@ pub(crate) fn scaled_point(
     .into())
 }
 
+fn field_offset(position: usize, width: usize) -> usize {
+    position.checked_sub(width).unwrap_or(position)
+}
+
 fn angular_measurement(first: [f64; 2], second: [f64; 2]) -> f64 {
     let first = first[1].portable_atan2(first[0]);
-    (second[1].portable_atan2(second[0]) - first).rem_euclid(std::f64::consts::TAU)
+    f64::rem_euclid(
+        second[1].portable_atan2(second[0]) - first,
+        std::f64::consts::TAU,
+    )
 }
 
 pub(crate) struct LegacyAnnotation {
@@ -430,7 +455,10 @@ pub(crate) fn legacy_annotation(
     let (mut annotation, next, minor) = anonymous(data, reader.position(), reader.end(), archive)?;
     let value = legacy_annotation_fields(ctx, &mut annotation, scale, minor, false)?;
     annotation.skip_remaining()?;
-    reader.skip(next - reader.position())?;
+    let skip = next.checked_sub(reader.position()).ok_or_else(|| {
+        FramingError::structural(reader.position(), "chunk end precedes reader position")
+    })?;
+    reader.skip(skip)?;
     Ok(value)
 }
 
@@ -442,7 +470,7 @@ pub(crate) fn legacy_annotation_direct(
     let version = reader.u8()?;
     if version >> 4 != 1 || version & 0x0f != 0 {
         return Err(FramingError::unsupported(
-            reader.position() - 1,
+            field_offset(reader.position(), 1),
             "unsupported direct legacy annotation version",
         ));
     }
@@ -486,7 +514,7 @@ fn legacy_annotation_fields(
         1 => true,
         _ => {
             return Err(FramingError::structural(
-                annotation.position() - 4,
+                field_offset(annotation.position(), 4),
                 "invalid legacy user-positioned-text flag",
             ))
         }
@@ -494,13 +522,13 @@ fn legacy_annotation_fields(
     let initial_style_index = annotation.i32()?;
     let text_height = scaled_coordinate(annotation.f64()?, scale).map_err(|unscaled| {
         unscaled.charge(FramingError::structural(
-            annotation.position() - 8,
+            field_offset(annotation.position(), 8),
             "invalid legacy text height",
         ))
     })?;
     let text_height = NonNegativeReal::from_finite(text_height).ok_or_else(|| {
         FramingError::structural(
-            annotation.position() - 8,
+            field_offset(annotation.position(), 8),
             "invalid legacy annotation text height",
         )
     })?;
@@ -804,7 +832,10 @@ fn decode_legacy(
                 legacy_annotation(ctx, data, &mut wrapper, scale, archive)?
             };
             wrapper.skip_remaining()?;
-            outer.skip(wrapper_next - outer.position())?;
+            let wrapper_skip = wrapper_next.checked_sub(outer.position()).ok_or_else(|| {
+                FramingError::structural(outer.position(), "wrapper end precedes reader position")
+            })?;
+            outer.skip(wrapper_skip)?;
             annotation
         } else {
             legacy_annotation(ctx, data, &mut outer, scale, archive)?
@@ -824,13 +855,13 @@ fn decode_legacy(
         let angle = outer.f64()?;
         let radius = scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
             unscaled.charge(FramingError::structural(
-                outer.position() - 8,
+                field_offset(outer.position(), 8),
                 "invalid legacy angular radius",
             ))
         })?;
         let Some(angle) = NonNegativeReal::new(angle) else {
             return Err(FramingError::structural(
-                outer.position() - 16,
+                field_offset(outer.position(), 16),
                 "invalid legacy angular angle",
             ));
         };
@@ -841,13 +872,13 @@ fn decode_legacy(
             [
                 scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
                     unscaled.charge(FramingError::structural(
-                        outer.position() - 8,
+                        field_offset(outer.position(), 8),
                         "invalid legacy ordinate kink offset",
                     ))
                 })?,
                 scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
                     unscaled.charge(FramingError::structural(
-                        outer.position() - 8,
+                        field_offset(outer.position(), 8),
                         "invalid legacy ordinate kink offset",
                     ))
                 })?,
@@ -1212,7 +1243,7 @@ pub(crate) fn decode(
     let user_text = utf16_retained(ctx, &mut common, "Rhino dimension user text")?;
     if !common.f64()?.is_finite() {
         return Err(FramingError::structural(
-            common.position() - 8,
+            field_offset(common.position(), 8),
             "obsolete text rotation is not finite",
         ));
     }
@@ -1223,13 +1254,19 @@ pub(crate) fn decode(
     let arrow_position = read_arrow_position(&mut common, ArrowFitWire::Modern)?;
     let detail_measured = uuid(&mut common)?;
     let distance_scale = PositiveReal::new(common.f64()?).ok_or_else(|| {
-        FramingError::structural(common.position() - 8, "dimension distance scale is invalid")
+        FramingError::structural(
+            field_offset(common.position(), 8),
+            "dimension distance scale is invalid",
+        )
     })?;
     if common_version >= 1 {
         common.i32()?;
     }
     common.skip_remaining()?;
-    outer.skip(common_next - outer.position())?;
+    let common_skip = common_next.checked_sub(outer.position()).ok_or_else(|| {
+        FramingError::structural(outer.position(), "common end precedes reader position")
+    })?;
+    outer.skip(common_skip)?;
     let definition = if class == LINEAR {
         if !matches!(annotation.kind, 1 | 5) {
             return Err(FramingError::structural(
@@ -1257,14 +1294,14 @@ pub(crate) fn decode(
         let first_extension_offset =
             scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
                 unscaled.charge(FramingError::structural(
-                    outer.position() - 8,
+                    field_offset(outer.position(), 8),
                     "angular extension offset is invalid",
                 ))
             })?;
         let second_extension_offset =
             scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
                 unscaled.charge(FramingError::structural(
-                    outer.position() - 8,
+                    field_offset(outer.position(), 8),
                     "angular extension offset is invalid",
                 ))
             })?;
@@ -1304,7 +1341,7 @@ pub(crate) fn decode(
         let stored_direction = outer.i32()?;
         if !(0..=2).contains(&stored_direction) {
             return Err(FramingError::structural(
-                outer.position() - 4,
+                field_offset(outer.position(), 4),
                 "invalid ordinate measured direction",
             ));
         }
@@ -1322,13 +1359,13 @@ pub(crate) fn decode(
         let kink_offsets = [
             scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
                 unscaled.charge(FramingError::structural(
-                    outer.position() - 8,
+                    field_offset(outer.position(), 8),
                     "invalid ordinate kink offset",
                 ))
             })?,
             scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
                 unscaled.charge(FramingError::structural(
-                    outer.position() - 8,
+                    field_offset(outer.position(), 8),
                     "invalid ordinate kink offset",
                 ))
             })?,
@@ -1347,7 +1384,7 @@ pub(crate) fn decode(
             ));
         }
         let raw_radius = outer.f64()?;
-        let offset = outer.position() - 8;
+        let offset = field_offset(outer.position(), 8);
         let invalid = || FramingError::structural(offset, "invalid center-mark radius");
         let radius = scaled_coordinate(raw_radius, scale)
             .map_err(|unscaled| unscaled.charge(invalid()))
@@ -1441,7 +1478,7 @@ fn angular_extension_offsets(
     let mut offset = || {
         scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
             unscaled.charge(FramingError::structural(
-                reader.position() - 8,
+                field_offset(reader.position(), 8),
                 "invalid V5 angular extension offset",
             ))
         })
@@ -1475,14 +1512,17 @@ fn apply_dimension_extension(
         }
         _ => {
             return Err(FramingError::structural(
-                reader.position() - 4,
+                field_offset(reader.position(), 4),
                 "invalid V5 dimension text rectangle count",
             ))
         }
     }
     let distance_scale = if minor >= 1 { reader.f64()? } else { 1.0 };
     let distance_scale = PositiveReal::new(distance_scale).ok_or_else(|| {
-        FramingError::structural(reader.position() - 8, "invalid V5 dimension distance scale")
+        FramingError::structural(
+            field_offset(reader.position(), 8),
+            "invalid V5 dimension distance scale",
+        )
     })?;
     let detail_measured = if minor >= 2 {
         uuid(&mut reader)?

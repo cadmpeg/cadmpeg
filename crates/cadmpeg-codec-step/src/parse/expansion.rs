@@ -2,6 +2,8 @@
 //! The values that anchors and instances name: a resource that names an
 //! anchor, and an occurrence that the REFERENCE section binds to one.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -598,7 +600,13 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         if nodes > nodes_left {
             return Err(self.limits.node_limit_error());
         }
-        let octets = payload_before - self.limits.payload.remaining;
+        let octets = payload_before
+            .checked_sub(self.limits.payload.remaining)
+            .ok_or_else(|| {
+                ResolveError::Resource(CodecError::malformed(
+                    "STEP expanded payload counter increased during resolve",
+                ))
+            })?;
         let memo = try_clone_value(&value, self.budget)?;
         self.memo.insert(name, (memo, nodes, octets));
         Ok((value, nodes, nodes))
@@ -725,8 +733,10 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         if top_level {
             match &resolved {
                 Ok(_) => {
-                    if let Some(nodes) = remaining.checked_sub(self.limits.remaining_nodes) {
-                        let octets = payload_before - self.limits.payload.remaining;
+                    if let (Some(nodes), Some(octets)) = (
+                        remaining.checked_sub(self.limits.remaining_nodes),
+                        payload_before.checked_sub(self.limits.payload.remaining),
+                    ) {
                         self.used.insert(key, (nodes, octets));
                     }
                 }
@@ -868,5 +878,9 @@ pub(super) fn value_node_count(
 
     let mut remaining = limit;
     visit(value, &mut remaining, limit, budget)?;
-    Ok(limit - remaining)
+    limit.checked_sub(remaining).ok_or_else(|| {
+        ResolveError::Resource(CodecError::malformed(
+            "STEP value node counter increased during count",
+        ))
+    })
 }
