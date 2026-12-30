@@ -119,6 +119,54 @@ fn a_perturbed_chart_along_tangent_cylinders_refines_onto_tangency_line() {
 }
 
 #[test]
+fn a_refused_alternate_tangent_project_leaves_seeds_and_hints_unchanged() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use std::cell::RefCell;
+
+    let nurbs = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                    vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&nurbs), Support::Analytic(&plane)];
+    let initial_seeds = [Some(Point2::new(0.1, 0.1)), None];
+    let initial_hints = [None, None];
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: RefCell::new(initial_seeds),
+        span_hints: RefCell::new(initial_hints),
+        refusal: RefCell::new(None),
+    };
+    let result = super::alternate_tangent_project(&refiner, Point3::new(5.0, 5.0, 0.5));
+    assert_eq!(result, None);
+    assert_eq!(*refiner.seeds.borrow(), initial_seeds);
+    assert_eq!(*refiner.span_hints.borrow(), initial_hints);
+}
+
+#[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
