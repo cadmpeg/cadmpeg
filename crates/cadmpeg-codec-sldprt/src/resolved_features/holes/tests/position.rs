@@ -616,3 +616,31 @@ fn parameter_class_supplies_an_operandless_scalar_unit() {
         Some("6.283185307179586rad")
     );
 }
+
+#[test]
+fn adjacent_source_tie_returns_no_profile_instead_of_falling_through_to_bounded() {
+    let mut history = native_history();
+    let template = history.features[0].clone();
+    history.features[0].source_id = FeatureSource::from_value(7);
+    history.features[0].ordinal = 1;
+    let mut pos = reordered_sketch(&template, 15, 10, None);
+    pos.source_id = FeatureSource::from_value(15);
+    let mut left = reordered_sketch(&template, 14, 20, Some("<MOD-DIAM>4.2"));
+    left.source_id = FeatureSource::from_value(14);
+    let mut right = reordered_sketch(&template, 16, 30, Some("<MOD-DIAM>5.0"));
+    right.source_id = FeatureSource::from_value(16);
+    let mut middle = reordered_sketch(&template, 11, 40, Some("<MOD-DIAM>6.0"));
+    middle.source_id = FeatureSource::from_value(11);
+    history.features.extend([pos, left, right, middle]);
+
+    let lane = lane_with_position_reference(15);
+    let named = super::super::named_lanes(&[lane]);
+    assert!(super::super::hole_profile_from_position_source(
+        &history.features[0],
+        &history,
+        &named,
+        &super::super::is_hole_profile_construction,
+        false,
+    )
+    .is_none());
+}
