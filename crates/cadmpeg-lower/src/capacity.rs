@@ -7,6 +7,8 @@
 //! count the format stores beside the text, and the writer charges
 //! `export:value.unwritable` with [`FittedText::unwritable_entry`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// The code unit a text field's stored count counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextUnit {
@@ -65,10 +67,13 @@ impl TextCapacity {
         let mut units = 0usize;
         let mut end = 0usize;
         for (start, character) in text.char_indices() {
-            match units.checked_add(self.unit.units(character)) {
-                Some(next) if next <= self.width => {
+            match (
+                units.checked_add(self.unit.units(character)),
+                start.checked_add(character.len_utf8()),
+            ) {
+                (Some(next), Some(next_end)) if next <= self.width => {
                     units = next;
-                    end = start + character.len_utf8();
+                    end = next_end;
                 }
                 _ => break,
             }

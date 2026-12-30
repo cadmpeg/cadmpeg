@@ -8,6 +8,8 @@
 //! is walked without a change here. The [`Reader`] also measures the record's
 //! JSON nesting, which the reader bounds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::serde_erase::json;
 use std::cell::RefCell;
 
@@ -293,7 +295,11 @@ impl Reader {
                 self.containers.pop();
             }
             b',' => match self.containers.last_mut() {
-                Some(Container::Array { index }) => *index += 1,
+                Some(Container::Array { index }) => {
+                    if let Some(next) = index.checked_add(1_usize) {
+                        *index = next;
+                    }
+                }
                 Some(Container::Object { expects_key, .. }) => *expects_key = true,
                 None => {}
             },
@@ -324,7 +330,9 @@ impl Reader {
             start: self.text.len(),
         });
         if open.is_some() {
-            self.captures += 1;
+            if let Some(next) = self.captures.checked_add(1_usize) {
+                self.captures = next;
+            }
         }
         self.structs.push(open);
     }
@@ -336,7 +344,9 @@ impl Reader {
         let members = std::str::from_utf8(&self.text[open.start..])
             .ok()
             .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok());
-        self.captures -= 1;
+        if let Some(next) = self.captures.checked_sub(1_usize) {
+            self.captures = next;
+        }
         if self.captures == 0 {
             self.text.clear();
         }
@@ -350,7 +360,8 @@ fn key_text(raw: &[u8]) -> String {
     if !raw.contains(&b'\\') {
         return String::from_utf8_lossy(raw).into_owned();
     }
-    let mut quoted = String::with_capacity(raw.len() + 2);
+    let cap = raw.len().checked_add(2_usize).map_or(raw.len(), |n| n);
+    let mut quoted = String::with_capacity(cap);
     quoted.push('"');
     quoted.push_str(&String::from_utf8_lossy(raw));
     quoted.push('"');

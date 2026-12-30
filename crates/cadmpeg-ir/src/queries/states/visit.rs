@@ -121,7 +121,9 @@ fn visit_branches<'a, S: Sync, B: Default + Send, T: Send>(
             .map(Stored::Evaluation)
             .chain(states.iter().map(Stored::Process))
     };
-    let total_records = evaluations.len() + states.len();
+    let Some(total_records) = evaluations.len().checked_add(states.len()) else {
+        return Ok(false);
+    };
     let eval_forest = Forest::of_evaluations(evaluations);
     let proc_forest = Forest::of_process_states(evaluations, states, &scope);
     let eval_branches = eval_forest.branches();
@@ -249,7 +251,10 @@ fn visit_states<'a>(
             .map(Stored::Evaluation)
             .chain(states.iter().map(Stored::Process))
     };
-    let total_records = evaluations.len() + states.len();
+    let total_records = evaluations
+        .len()
+        .checked_add(states.len())
+        .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
     let holders: HashMap<usize, &'a str, FastBuildHasher> = {
         let mut map = HashMap::with_capacity_and_hasher(total_records, FastBuildHasher::default());
         for record in records() {

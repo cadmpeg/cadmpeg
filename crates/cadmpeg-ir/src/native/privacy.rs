@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native string classification through registered record readers.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use cadmpeg_core::text::hex_value;
 use cadmpeg_core::{bytes, CodecError};
 use serde::de::DeserializeOwned;
@@ -63,7 +65,10 @@ const PROBE_SHAPES: &[ProbeShape] = &[
                 ""
             };
             let tail = if text.ends_with(sep) {
-                &text[text.len() - 1..]
+                text.len()
+                    .checked_sub(1)
+                    .and_then(|start| text.get(start..))
+                    .unwrap_or("")
             } else {
                 ""
             };
@@ -104,7 +109,8 @@ pub(crate) fn has_path_shape(text: &str) -> bool {
 
 fn guid_span(text: &str) -> Option<(usize, &str)> {
     (0..=text.len().checked_sub(36)?).find_map(|start| {
-        let slice = text.get(start..start + 36)?;
+        let end = start.checked_add(36)?;
+        let slice = text.get(start..end)?;
         cadmpeg_core::text::is_guid_hyphenated(slice).then_some((start, slice))
     })
 }
@@ -115,16 +121,15 @@ pub(crate) fn has_guid_shape(text: &str) -> bool {
 
 pub(crate) fn replace_guid(text: &str, replacement: &str) -> Option<String> {
     let (start, guid) = guid_span(text)?;
+    let end = start.checked_add(36)?;
+    let head = text.get(..start)?;
+    let tail = text.get(end..)?;
     let mut replacement = replacement.to_owned();
     if guid.bytes().any(|b| b.is_ascii_uppercase()) && !guid.bytes().any(|b| b.is_ascii_lowercase())
     {
         replacement.make_ascii_uppercase();
     }
-    Some(format!(
-        "{}{replacement}{}",
-        &text[..start],
-        &text[start + 36..]
-    ))
+    Some(format!("{head}{replacement}{tail}"))
 }
 /// A number that neither a byte nor a UTF-16 code unit holds.
 const WIDE_NUMBER: u64 = 1 << 16;
@@ -398,12 +403,16 @@ fn take_probe(bytes: usize) -> bool {
             capture.exceeded = true;
             return false;
         };
-        if work_bytes > 512 * 1024 * 1024 {
+        if work_bytes > const { 512 * 1024 * 1024 } {
             capture.exceeded = true;
             return false;
         }
+        let Some(probes) = capture.probes.checked_add(1) else {
+            capture.exceeded = true;
+            return false;
+        };
         capture.work_bytes = work_bytes;
-        capture.probes += 1;
+        capture.probes = probes;
         capture.payload = false;
         true
     })

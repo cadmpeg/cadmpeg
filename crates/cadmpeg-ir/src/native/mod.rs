@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-format namespaces retained outside the format-neutral model.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::json_text::{replay, Nesting, MAX_NATIVE_NESTING_DEPTH};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -298,13 +300,14 @@ pub struct NativeRecord {
 
 impl NativeRecord {
     const DEPTH_BITS: u32 = (MAX_NATIVE_NESTING_DEPTH + 2).ilog2() + 1;
+    const TWO_DEPTH_BITS: u32 = 2 * Self::DEPTH_BITS;
     const DEPTH_MASK: usize = (1 << Self::DEPTH_BITS) - 1;
 
     fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
         let depth = if nesting.levels <= Self::DEPTH_MASK {
             depth
                 | (nesting.containers << Self::DEPTH_BITS)
-                | (nesting.levels << (2 * Self::DEPTH_BITS))
+                | (nesting.levels << Self::TWO_DEPTH_BITS)
         } else {
             depth
         };
@@ -312,7 +315,7 @@ impl NativeRecord {
     }
 
     pub(crate) fn nesting(&self) -> Nesting {
-        let levels = self.depth >> (2 * Self::DEPTH_BITS);
+        let levels = self.depth >> Self::TWO_DEPTH_BITS;
         if levels == 0 {
             return crate::json_text::pretty::compact_nesting(&self.full_text());
         }
@@ -381,7 +384,7 @@ impl NativeRecord {
                 break;
             }
         }
-        Self::stored(id, text, 1 + usize::from(has_list), nesting)
+        Self::stored(id, text, if has_list { 2 } else { 1 }, nesting)
     }
 
     #[cfg(test)]
@@ -443,7 +446,7 @@ impl NativeRecord {
                 Some(end) => fields_text(json, end).into_boxed_str(),
                 None => json.into(),
             };
-            if out.capacity() > 64 * 1024 {
+            if out.capacity() > const { 64 * 1024 } {
                 *out = Vec::new();
             }
             Ok(Self::stored(id, text, nesting.containers, nesting))
@@ -535,7 +538,7 @@ impl NativeRecord {
         id: crate::ids::Identity,
     ) -> Result<Self, NativeConvertError> {
         let depth = self.depth & Self::DEPTH_MASK;
-        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
             return Err(NativeConvertError::NonObject);
         }
         if !self.text.starts_with(ID_MEMBER) && !needs_escape(id.as_str()) {
@@ -544,7 +547,12 @@ impl NativeRecord {
             ctx.retain_bytes(u64_from_index(full_len), "serialize native record")?;
             return Ok(Self::stored(id, self.text.clone(), depth, self.nesting()));
         }
-        let mut json = String::with_capacity(self.text_len() + id.as_str().len() + 16);
+        let cap = self
+            .text_len()
+            .checked_add(id.as_str().len())
+            .and_then(|n| n.checked_add(16))
+            .unwrap_or(self.text_len());
+        let mut json = String::with_capacity(cap);
         let fields_tail = self.fields_tail();
         json.push_str(ID_MEMBER);
         push_json_str(&mut json, id.as_str());
@@ -569,7 +577,7 @@ impl NativeRecord {
         fields_json: String,
     ) -> Result<Self, NativeConvertError> {
         let depth = self.depth & Self::DEPTH_MASK;
-        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
             return Err(NativeConvertError::NonObject);
         }
         if !needs_escape(id.as_str()) {
@@ -584,8 +592,13 @@ impl NativeRecord {
             ));
         }
         let fields_tail = fields_json.strip_prefix('{').unwrap_or("}");
-        let mut json =
-            String::with_capacity(ID_MEMBER.len() + id.as_str().len() + fields_json.len() + 16);
+        let cap = ID_MEMBER
+            .len()
+            .checked_add(id.as_str().len())
+            .and_then(|n| n.checked_add(fields_json.len()))
+            .and_then(|n| n.checked_add(16))
+            .unwrap_or(fields_json.len());
+        let mut json = String::with_capacity(cap);
         json.push_str(ID_MEMBER);
         push_json_str(&mut json, id.as_str());
         if fields_tail != "}" {
@@ -603,14 +616,25 @@ impl NativeRecord {
             if let Some(rest) = self.text.strip_prefix(ID_MEMBER) {
                 let bytes = rest.as_bytes();
                 if bytes.first() == Some(&b'"') {
-                    let mut i = 1;
-                    while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[i..]) {
-                        let hit = i + offset;
+                    let mut i = 1_usize;
+                    while let Some(offset) = bytes
+                        .get(i..)
+                        .and_then(|slice| memchr::memchr2(b'"', b'\\', slice))
+                    {
+                        let Some(hit) = i.checked_add(offset) else {
+                            break;
+                        };
                         if bytes[hit] == b'"' {
-                            let after = &rest[hit + 1..];
+                            let Some(after_start) = hit.checked_add(1) else {
+                                break;
+                            };
+                            let after = &rest[after_start..];
                             return after.strip_prefix(',').unwrap_or(after);
                         }
-                        i = (hit + 2).min(bytes.len());
+                        i = hit
+                            .checked_add(2)
+                            .filter(|&n| n < bytes.len())
+                            .unwrap_or(bytes.len());
                     }
                 }
             }
@@ -620,13 +644,13 @@ impl NativeRecord {
 
     pub(crate) fn text_len(&self) -> usize {
         match self.text.strip_prefix('{') {
-            Some(fields) if !self.text.starts_with(ID_MEMBER) => {
-                ID_MEMBER.len()
-                    + self.id.as_str().len()
-                    + 2
-                    + usize::from(fields != "}")
-                    + fields.len()
-            }
+            Some(fields) if !self.text.starts_with(ID_MEMBER) => ID_MEMBER
+                .len()
+                .checked_add(self.id.as_str().len())
+                .and_then(|n| n.checked_add(2))
+                .and_then(|n| n.checked_add(usize::from(fields != "}")))
+                .and_then(|n| n.checked_add(fields.len()))
+                .unwrap_or(self.text.len()),
             _ => self.text.len(),
         }
     }
@@ -701,13 +725,19 @@ impl NativeRecord {
             return true;
         }
         if name.len() <= 64 {
-            let mut needle = [0_u8; 67];
-            needle[0] = b'"';
-            needle[1..=name.len()].copy_from_slice(name.as_bytes());
-            needle[name.len() + 1] = b'"';
-            needle[name.len() + 2] = b':';
-            if let Ok(needle) = std::str::from_utf8(&needle[..name.len() + 3]) {
-                return self.text.contains(needle);
+            if let (Some(quote2), Some(colon), Some(end)) = (
+                name.len().checked_add(1),
+                name.len().checked_add(2),
+                name.len().checked_add(3),
+            ) {
+                let mut needle = [0_u8; 67];
+                needle[0] = b'"';
+                needle[1..=name.len()].copy_from_slice(name.as_bytes());
+                needle[quote2] = b'"';
+                needle[colon] = b':';
+                if let Ok(needle) = std::str::from_utf8(&needle[..end]) {
+                    return self.text.contains(needle);
+                }
             }
         }
         self.text.contains(name)
@@ -741,7 +771,7 @@ impl NativeRecord {
         mut json: String,
         depth: usize,
     ) -> Result<Self, NativeConvertError> {
-        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
             return Err(NativeConvertError::NonObject);
         }
         check_depth(ctx, depth)?;
@@ -868,21 +898,21 @@ fn push_json_str_escaped_body(out: &mut String, text: &str) {
             b'\r' => "\\r",
             b'\t' => "\\t",
             0x00..=0x1f => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
                 out.push_str(&text[start..i]);
                 let hi = b >> 4;
                 let lo = b & 0x0f;
-                let hex = |n: u8| char::from(if n < 10 { b'0' + n } else { b'a' + (n - 10) });
                 out.push_str("\\u00");
-                out.push(hex(hi));
-                out.push(hex(lo));
-                start = i + 1;
+                out.push(char::from(HEX[usize::from(hi)]));
+                out.push(char::from(HEX[usize::from(lo)]));
+                start = i.checked_add(1).unwrap_or(text.len());
                 continue;
             }
             _ => continue,
         };
         out.push_str(&text[start..i]);
         out.push_str(esc);
-        start = i + 1;
+        start = i.checked_add(1).unwrap_or(text.len());
     }
     out.push_str(&text[start..]);
 }
@@ -921,11 +951,17 @@ fn needs_escape(text: &str) -> bool {
 
 #[inline]
 fn full_len_for_plain_id(id: &str, fields_json: &str) -> usize {
-    if fields_json == "{}" {
-        ID_MEMBER.len() + id.len() + 2 + 1
+    let extra = if fields_json == "{}" {
+        1
     } else {
-        ID_MEMBER.len() + id.len() + 2 + fields_json.len()
-    }
+        fields_json.len()
+    };
+    ID_MEMBER
+        .len()
+        .checked_add(id.len())
+        .and_then(|n| n.checked_add(2))
+        .and_then(|n| n.checked_add(extra))
+        .unwrap_or(fields_json.len())
 }
 
 fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
@@ -938,20 +974,27 @@ fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
         .strip_prefix('"')?
         .strip_prefix(id)?
         .strip_prefix('"')?;
-    matches!(rest.as_bytes().first(), Some(b',' | b'}')).then(|| json.len() - rest.len())
+    matches!(rest.as_bytes().first(), Some(b',' | b'}'))
+        .then(|| json.len().checked_sub(rest.len()))
+        .flatten()
 }
 
 fn fields_text(json: &str, end: usize) -> String {
     let rest = &json[end..];
     let rest = rest.strip_prefix(',').unwrap_or(rest);
-    let mut text = String::with_capacity(1 + rest.len());
+    let mut text = String::with_capacity(1_usize.checked_add(rest.len()).unwrap_or(rest.len()));
     text.push('{');
     text.push_str(rest);
     text
 }
 
 fn render(id: &crate::ids::Identity, fields: &Map<String, Value>) -> Box<str> {
-    let mut json = String::with_capacity(64 + fields.len() * 24);
+    let cap = fields
+        .len()
+        .checked_mul(24)
+        .and_then(|n| n.checked_add(64))
+        .unwrap_or(64);
+    let mut json = String::with_capacity(cap);
     json.push('{');
     let mut separate = needs_escape(id.as_str());
     if separate {
@@ -1096,9 +1139,10 @@ where
         && arena.len() < 256
         && arena
             .iter()
-            .map(|record| record.borrow().text.len())
-            .sum::<usize>()
-            >= NATIVE_HEAVY_ARENA_BYTES;
+            .try_fold(0_usize, |acc, record| {
+                acc.checked_add(record.borrow().text.len())
+            })
+            .is_none_or(|total| total >= NATIVE_HEAVY_ARENA_BYTES);
     crate::arena_records::records_by_weight(&arena, serializer, heavy)
 }
 
@@ -1183,7 +1227,10 @@ impl NativeNamespace {
                     match error {
                         NativeConvertError::WriteRecord { ordinal, source } => {
                             NativeConvertError::WriteRecord {
-                                ordinal: at * chunk + ordinal,
+                                ordinal: at
+                                    .checked_mul(chunk)
+                                    .and_then(|base| base.checked_add(ordinal))
+                                    .unwrap_or(ordinal),
                                 source,
                             }
                         }
@@ -1336,7 +1383,7 @@ impl NativeNamespace {
             return Ok(Vec::new());
         };
         if workers <= 1
-            || records.len() < 2 * ROWS
+            || records.len() < const { 2 * ROWS }
             || cfg!(target_arch = "wasm32")
             || privacy::capturing()
         {
@@ -1355,12 +1402,14 @@ impl NativeNamespace {
             chunks.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: 2 * workers,
+                items: workers.checked_mul(2).unwrap_or(workers),
                 weight: 32 << 20,
             },
             |at| {
                 let rows = &records[chunks[at].clone()];
-                let bytes = rows.iter().map(NativeRecord::text_len).sum::<usize>();
+                let bytes = rows
+                    .iter()
+                    .try_fold(0_usize, |acc, row| acc.checked_add(row.text_len()))?;
                 let arena = cadmpeg_core::decode::DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 let values = rows
@@ -1655,7 +1704,10 @@ impl Native {
             .iter()
             .take_while(|record| record.id() == id)
             .count();
-        records.drain(start..start + count);
+        let Some(end) = start.checked_add(count) else {
+            return 0;
+        };
+        records.drain(start..end);
         count
     }
 
@@ -1675,7 +1727,9 @@ impl Native {
             .iter()
             .take_while(|record| record.id() == id)
             .count();
-        &records[start..start + length]
+        start
+            .checked_add(length)
+            .map_or(&[][..], |end| &records[start..end])
     }
 
     pub(crate) fn holder(
@@ -1719,7 +1773,10 @@ impl Native {
         };
         records.retain(|record| {
             if ids.contains(record.id()) {
-                *removed.entry(record.id().to_owned()).or_insert(0) += 1;
+                let entry = removed.entry(record.id().to_owned()).or_insert(0_usize);
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
                 false
             } else {
                 true

@@ -15,6 +15,8 @@
 //!   comparison. A sweep along one axis evaluates exactly those pairs.
 //! - Every other body is evaluated against every numeric body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceLimit};
@@ -42,7 +44,15 @@ impl PairWork {
                 "geometry comparison pair allowance",
             ));
         }
-        self.used += 1;
+        self.used = self.used.checked_add(1_usize).ok_or_else(|| {
+            ResourceLimit::budget_exceeded(
+                ResourceDimension::Entities,
+                u64_from_index(self.allowance),
+                u64_from_index(self.used),
+                1,
+                "geometry comparison pair allowance",
+            )
+        })?;
         Ok(())
     }
 }
@@ -117,14 +127,18 @@ pub(super) fn compatible_pairs(
     }
     for members in signatures.values() {
         for (position, first) in members.iter().enumerate() {
-            for second in &members[position + 1..] {
-                evaluate(*first, *second, signatures_agree)?;
+            if let Some(next) = position.checked_add(1_usize) {
+                for second in members.get(next..).into_iter().flatten() {
+                    evaluate(*first, *second, signatures_agree)?;
+                }
             }
         }
     }
     for (position, first) in others.iter().enumerate() {
-        for second in &others[position + 1..] {
-            evaluate(*first, *second, quantities_agree)?;
+        if let Some(next) = position.checked_add(1_usize) {
+            for second in others.get(next..).into_iter().flatten() {
+                evaluate(*first, *second, quantities_agree)?;
+            }
         }
         for second in &sweeps {
             evaluate(*first, second.index, quantities_agree)?;
@@ -136,11 +150,13 @@ pub(super) fn compatible_pairs(
     let reach = sweep_tolerance(&sweeps, context);
     sweeps.sort_by(|left, right| left.min[axis].total_cmp(&right.min[axis]));
     for (position, first) in sweeps.iter().enumerate() {
-        for second in &sweeps[position + 1..] {
-            if second.min[axis] > first.max[axis] + reach {
-                break;
+        if let Some(next) = position.checked_add(1_usize) {
+            for second in sweeps.get(next..).into_iter().flatten() {
+                if second.min[axis] > first.max[axis] + reach {
+                    break;
+                }
+                evaluate(first.index, second.index, quantities_agree)?;
             }
-            evaluate(first.index, second.index, quantities_agree)?;
         }
     }
     Ok(found)

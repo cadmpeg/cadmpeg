@@ -204,9 +204,9 @@ impl FullScanSum {
                 words,
                 SUBNORMAL_UNIT_BIT,
                 highest_bit + 1 - SUBNORMAL_UNIT_BIT,
-            );
+            )?;
         }
-        let guard = bit_is_set(words, SUBNORMAL_UNIT_BIT - 1);
+        let guard = bit_is_set(words, SUBNORMAL_UNIT_BIT - 1)?;
         let sticky = any_bit_below(&magnitude, SUBNORMAL_UNIT_BIT - 1);
         if guard && (sticky || units & 1 != 0) {
             units += 1;
@@ -259,11 +259,11 @@ fn rounded_magnitude(
         words,
         usize::from(highest_bit + 1 - keep),
         usize::from(keep),
-    );
+    )?;
     if keep == 53 {
         let guard_bit = highest_bit
             .checked_sub(keep)
-            .is_some_and(|bit| bit_is_set(words, usize::from(bit)));
+            .is_some_and(|bit| bit_is_set(words, usize::from(bit)).expect("bit index in range"));
         let sticky = highest_bit
             .checked_sub(keep)
             .is_some_and(|bit| any_bit_below(magnitude, usize::from(bit)));

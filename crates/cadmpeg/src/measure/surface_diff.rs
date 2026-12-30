@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
@@ -296,11 +298,9 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
         let mut left = boxes.partition_point(|(bounds, _)| bounds[0].0 < point.x);
         let mut right = left;
         loop {
-            let west = if left > 0 {
-                point.x - prefix[left - 1]
-            } else {
-                f64::INFINITY
-            };
+            let west = left
+                .checked_sub(1_usize)
+                .map_or(f64::INFINITY, |prev| point.x - prefix[prev]);
             let east = boxes
                 .get(right)
                 .map_or(f64::INFINITY, |(bounds, _)| bounds[0].0 - point.x);
@@ -308,11 +308,18 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
                 break;
             }
             let index = if west < east {
-                left -= 1;
+                let Some(next_left) = left.checked_sub(1_usize) else {
+                    break;
+                };
+                left = next_left;
                 left
             } else {
-                right += 1;
-                right - 1
+                let index = right;
+                let Some(next_right) = right.checked_add(1_usize) else {
+                    break;
+                };
+                right = next_right;
+                index
             };
             let (bounds, &triangle) = boxes[index];
             let delta = |i: usize, x: f64| (bounds[i].0 - x).max(0.0).max(x - bounds[i].1);

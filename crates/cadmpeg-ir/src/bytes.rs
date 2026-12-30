@@ -4,6 +4,8 @@
 //! Apply this module with `#[serde(with = "crate::bytes")]` on a `Vec<u8>`
 //! field.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -47,10 +49,19 @@ fn encode_base64<E>(
         return encode_parallel(bytes, workers, triples, write);
     }
     if large_buffer {
-        let mut output = String::with_capacity(4 * triples.min(bytes.len().div_ceil(3)));
-        for chunk in bytes.chunks(3 * triples) {
+        let mut output = triples
+            .min(bytes.chunks(3).len())
+            .checked_mul(4_usize)
+            .map_or_else(String::new, String::with_capacity);
+        if let Some(chunk_len) = triples.checked_mul(3_usize).filter(|&len| len > 0) {
+            for chunk in bytes.chunks(chunk_len) {
+                output.clear();
+                STANDARD.encode_string(chunk, &mut output);
+                write(&output)?;
+            }
+        } else {
             output.clear();
-            STANDARD.encode_string(chunk, &mut output);
+            STANDARD.encode_string(bytes, &mut output);
             write(&output)?;
         }
         return Ok(());
@@ -72,16 +83,31 @@ fn encode_parallel<E>(
     triples: usize,
     mut write: impl FnMut(&str) -> Result<(), E>,
 ) -> Result<(), E> {
-    let size = 3 * bytes.len().div_ceil(12).min(triples);
+    let Some(size) = bytes
+        .chunks(12)
+        .len()
+        .min(triples)
+        .checked_mul(3_usize)
+        .filter(|&size| size > 0)
+    else {
+        return write(&STANDARD.encode(bytes));
+    };
+    let Some(weight) = triples.checked_mul(32_usize) else {
+        return write(&STANDARD.encode(bytes));
+    };
     let mut written = Ok(());
     cadmpeg_core::parallelism::stream(
-        bytes.len().div_ceil(size),
+        bytes.chunks(size).len(),
         workers,
-        cadmpeg_core::parallelism::Window {
-            items: 7,
-            weight: 8 * 4 * triples,
+        cadmpeg_core::parallelism::Window { items: 7, weight },
+        |at| {
+            let start = at.checked_mul(size).unwrap_or(bytes.len());
+            let end = at
+                .checked_add(1_usize)
+                .and_then(|next| next.checked_mul(size))
+                .map_or(bytes.len(), |limit| bytes.len().min(limit));
+            STANDARD.encode(bytes.get(start..end).unwrap_or_default())
         },
-        |at| STANDARD.encode(&bytes[at * size..bytes.len().min((at + 1) * size)]),
         String::len,
         |_, text| {
             written = write(&text);

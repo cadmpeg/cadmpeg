@@ -14,6 +14,8 @@
 //! surface parameters reach no interval takes the line parameters whose surface
 //! points lie nearest the vertices inside the knot rectangle.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -597,7 +599,8 @@ fn doubled_area(
             return Ok(None);
         };
         let next = at.vector_from(*origin.get_or_insert(at));
-        area = area + previous.cross(next);
+        let cross = previous.cross(next);
+        area = Vector3::new(area.x + cross.x, area.y + cross.y, area.z + cross.z);
         previous = next;
     }
     Ok(Some(area))
