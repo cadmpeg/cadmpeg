@@ -2239,6 +2239,45 @@ mod tests {
     }
 
     #[test]
+    fn nurbs_carrier_offset_reads_rounding_noise_as_zero() {
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("valid unit-square surface"),
+        ));
+        let offset = nurbs_carrier_offset(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &surface,
+            &[[0.25, 0.25], [0.75, 0.75]],
+            &[
+                Point3::new(0.25 + 1e-13, 0.25, 0.0),
+                Point3::new(0.75, 0.75, 1e-13),
+            ],
+        )
+        .expect("evaluator allocation succeeds")
+        .expect("zero offset");
+        assert_eq!(offset.get(), 0.0);
+    }
+
+    #[test]
     fn circle_binding_is_relative_to_the_arc_length_span() {
         let span = 1e-200_f64;
         let circle = B2Circle {
