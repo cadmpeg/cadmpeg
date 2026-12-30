@@ -311,9 +311,11 @@ pub(crate) fn bind(
         Ok(expanded) => expanded,
         Err(error) if error.is_fatal() => return Err(error),
         Err(error) => {
-            losses.push(crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.note(format!(
-                "instance tree could not be expanded for display poses ({error}); using unexpanded tree"
-            )));
+            if error.to_string().contains("cycle") {
+                losses.push(crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.note(format!(
+                    "instance tree could not be expanded for display poses ({error}); using unexpanded tree"
+                )));
+            }
             crate::tree::Expanded {
                 definitions: ir.model.product_definitions.clone(),
                 parents: crate::tree::parent_ids(

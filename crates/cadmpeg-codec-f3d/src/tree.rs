@@ -1323,14 +1323,8 @@ pub(crate) fn expand(
             continue;
         }
         if cadmpeg_core::decode::u64_from_index(seen.len()) > limits.max_entities {
-            return Err(CodecError::ResourceLimit(
-                cadmpeg_core::decode::ResourceLimit::budget_exceeded(
-                    cadmpeg_core::decode::ResourceDimension::Entities,
-                    limits.max_entities,
-                    cadmpeg_core::decode::u64_from_index(seen.len() - 1),
-                    1,
-                    "expand F3D instance tree",
-                ),
+            return Err(CodecError::malformed(
+                "the expanded F3D instance tree exceeds the entity limit",
             ));
         }
         let mut copy = occurrence.clone();

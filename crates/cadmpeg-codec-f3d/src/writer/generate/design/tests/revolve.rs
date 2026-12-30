@@ -553,12 +553,16 @@ fn revolve_accepts_negative_full_turn_angle_parameter() {
 }
 
 fn turn_parameter(degrees: f64) -> DesignParameter {
-    let mut turn = parameter(
-        "turn",
-        "Turn",
-        neutral(number(degrees, Some(UnitSymbol::Deg))),
-        Some(degrees.to_radians()),
-    );
+    let value = number(degrees.abs(), Some(UnitSymbol::Deg));
+    let node = if degrees < 0.0 {
+        cadmpeg_ir::design::expr::Node::Unary {
+            op: cadmpeg_ir::design::expr::UnaryOp::Negate,
+            operand: Box::new(value),
+        }
+    } else {
+        value
+    };
+    let mut turn = parameter("turn", "Turn", neutral(node), Some(degrees.to_radians()));
     turn.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     turn
 }

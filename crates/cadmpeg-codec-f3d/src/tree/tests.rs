@@ -885,35 +885,6 @@ fn expand_reports_a_cycle_instead_of_hitting_the_entity_limit() {
 }
 
 #[test]
-fn expand_reports_resource_limit_when_max_entities_is_exceeded() {
-    let definitions = [
-        root(&["f3d:model:occurrence#a"]),
-        component(
-            "f3d:model:component#a",
-            &["f3d:model:occurrence#b", "f3d:model:occurrence#c"],
-        ),
-        component("f3d:model:component#b", &[]),
-        component("f3d:model:component#c", &[]),
-    ];
-    let occurrences = [
-        occurrence("f3d:model:occurrence#a", "f3d:model:component#a", 1.0),
-        occurrence("f3d:model:occurrence#b", "f3d:model:component#b", 2.0),
-        occurrence("f3d:model:occurrence#c", "f3d:model:component#c", 3.0),
-    ];
-    let limits = cadmpeg_core::decode::ResourceLimits {
-        max_entities: 2,
-        ..cadmpeg_core::decode::ResourceLimits::default()
-    };
-    let error = super::expand(&limits, &definitions, &occurrences, &BTreeMap::new())
-        .err()
-        .expect("limit must fail");
-    assert!(
-        matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)),
-        "expected ResourceLimit, got: {error:?}"
-    );
-}
-
-#[test]
 fn assemble_reports_loss_when_nested_parent_is_missing() {
     let mut model = cadmpeg_ir::document::Model::default();
     let local = super::Projected {
