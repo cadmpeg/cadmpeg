@@ -13,7 +13,7 @@
 //! - stream-level document properties (`documentproperties`) and node metadata
 //!   options into [`SourceAttribute`] records;
 //! - sketch picture carriers (`sketchbitmaps/sketchbitmap*`) into embedded
-//!   [`Asset`]s and image presentations without creating geometry bodies;
+//!   [`cadmpeg_ir::assets::Asset`]s and image presentations without creating geometry bodies;
 //! - saved views, cameras, section planes, markups, exploded states,
 //!   animations, unmapped texts, and remaining side geometry/image records as
 //!   explicit per-kind loss notes.
@@ -29,7 +29,7 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
@@ -69,8 +69,8 @@ use super::drawings::{
 use super::images::ImageTable;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::structure::{
-    column_transform, first_segment_matrix, is_identity_matrix, is_numbered, unit_to_mm,
-    NodeMatrix, Structure, RIGID_MATRIX_TOL,
+    column_transform, first_segment_matrix, is_numbered, unit_to_mm, NodeMatrix, Structure,
+    RIGID_MATRIX_TOL,
 };
 use super::tree::{
     apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
@@ -306,20 +306,16 @@ impl Projector<'_, '_> {
     }
 
     fn next_curve_id(&mut self) -> CurveId {
-        let key = format!("annot-curve-{}", self.next_curve);
-        self.next_curve += 1;
         CurveId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "curve"),
-            IdentityKey::encode_segment(&key),
+            next_key(&mut self.next_curve, "annot-curve"),
         )
     }
 
     fn next_point_id(&mut self) -> PointId {
-        let key = format!("annot-point-{}", self.next_point);
-        self.next_point += 1;
         PointId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "point"),
-            IdentityKey::encode_segment(&key),
+            next_key(&mut self.next_point, "annot-point"),
         )
     }
 
@@ -1439,28 +1435,15 @@ impl Projector<'_, '_> {
             return Ok(());
         };
         let image = found.value.image;
-        let Some(media_type) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
-        else {
-            self.counters.dropped_sketch_bitmaps += 1;
-            return Ok(());
-        };
-        self.counters.duplicate_images += usize::from(found.contested);
-        claimed.objects.extend(found.value.reopened_id);
         let asset_id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             IdentityKey::encode_segment(&format!("sketch-{}", self.next_asset)),
         );
-        let name = latin1(image.name);
-        let asset = Asset::embed(
-            self.ctx,
-            RETAIN_IMAGE,
-            asset_id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media_type),
-            image.data,
-        )?;
-        if let Some(asset) = asset {
+        if let Some((asset, _)) =
+            super::images::image_asset(self.ctx, RETAIN_IMAGE, asset_id.clone(), &image, None)?
+        {
+            self.counters.duplicate_images += usize::from(found.contested);
+            claimed.objects.extend(found.value.reopened_id);
             self.next_asset += 1;
             ir.model.assets.push(asset);
             let placement = matrix.and_then(|matrix| {
@@ -1956,7 +1939,14 @@ fn collect_dim_subtree<'t>(
     if name.starts_with("layer") {
         state.layer = Some(name);
     }
-    let mut saw_local_matrix = false;
+    let (first_matrix, extra_mats) = first_segment_matrix(tree, segment);
+    out.extra_matrices += extra_mats;
+    if let Some(m) = first_matrix {
+        state.matrix = out.composed(m, parent_matrix);
+        if name.starts_with("textseg") && out.fallback_matrix.is_none() {
+            out.fallback_matrix = state.matrix;
+        }
+    }
     let version = tree.grammar.version();
     for record in &segment.records {
         if name == "r"
@@ -1981,21 +1971,6 @@ fn collect_dim_subtree<'t>(
             continue;
         }
         match record.kind {
-            RecordKind::ModellingMatrix(span) => {
-                if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
-                    if saw_local_matrix {
-                        if !is_identity_matrix(&m) {
-                            out.extra_matrices += 1;
-                        }
-                        continue;
-                    }
-                    saw_local_matrix = true;
-                    state.matrix = out.composed(m, parent_matrix);
-                    if name.starts_with("textseg") && out.fallback_matrix.is_none() {
-                        out.fallback_matrix = state.matrix;
-                    }
-                }
-            }
             RecordKind::Slot {
                 id, closed_segment, ..
             } => {

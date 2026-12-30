@@ -458,15 +458,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         id
     }
 
-    fn alloc_asset(&mut self) -> AssetId {
-        let id = AssetId::compose(
-            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
-            self.next_asset,
-        );
-        self.next_asset += 1;
-        id
-    }
-
     fn record_layer_visibility(&mut self, name: &str, seg_id: SegmentId) {
         let Some(segment) = self.tree.segment(seg_id) else {
             return;
@@ -580,6 +571,20 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
         let mut child_styles: BTreeMap<SegmentId, StyleState> = BTreeMap::new();
         let mut active_reopen: Vec<(u32, SegmentId)> = Vec::new();
+        if !is_2d_root || apply_root_matrix {
+            let (matrix, extra) = first_segment_matrix(self.tree, segment);
+            self.extra_view_matrices += extra;
+            if let Some(m) = matrix {
+                if let Some(local) = Affine2D::from_hsf(&m) {
+                    if !style.transform_overflowed {
+                        match local.then(style.transform) {
+                            Some(composed) => style.transform = composed,
+                            None => style.transform_overflowed = true,
+                        }
+                    }
+                }
+            }
+        }
         let version = self.tree.grammar.version();
 
         for record in &segment.records {
@@ -605,20 +610,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 continue;
             }
             match record.kind {
-                RecordKind::ModellingMatrix(span) => {
-                    if !is_2d_root || apply_root_matrix {
-                        if let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) {
-                            if let Some(local) = Affine2D::from_hsf(&m) {
-                                if !style.transform_overflowed {
-                                    match local.then(style.transform) {
-                                        Some(composed) => style.transform = composed,
-                                        None => style.transform_overflowed = true,
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                RecordKind::ModellingMatrix(_) => {}
                 RecordKind::Slot {
                     id, closed_segment, ..
                 } => {
@@ -896,27 +888,17 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
     }
 
     fn decode_image_asset(&mut self, image: &Image<'_>) -> Result<Option<AssetId>, CodecError> {
-        if image.compression != 2 {
-            return Ok(None);
-        }
-        let Some(media) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
+        let id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
+            self.next_asset,
+        );
+        let Some((asset, _)) =
+            super::images::image_asset(self.ctx, RETAIN_DRAWING, id.clone(), image, None)?
         else {
             return Ok(None);
         };
-        if image.data.is_empty() {
-            return Ok(None);
-        }
-        let id = self.alloc_asset();
-        let name = latin1(image.name);
-        self.assets.extend(Asset::embed(
-            self.ctx,
-            RETAIN_DRAWING,
-            id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media),
-            image.data,
-        )?);
+        self.next_asset += 1;
+        self.assets.push(asset);
         Ok(Some(id))
     }
 

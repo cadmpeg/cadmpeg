@@ -428,22 +428,8 @@ fn structure_charges_nested_component_paths_to_retained_bytes() {
     );
 }
 
-#[test]
-fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
-    let mut s = Stream::new();
-    s.open("displaystates")
-        .user_option("current=disp0")
-        .open("disp0")
-        .user_option("name=First")
-        .close()
-        .open("disp0")
-        .user_option("name=Second")
-        .close()
-        .open("disp0-2")
-        .user_option("name=Third")
-        .close()
-        .close()
-        .open("includes")
+fn append_shared_body_pair(s: &mut Stream) {
+    s.open("includes")
         .open("assempart0")
         .open("part")
         .open("/include library/m/shared/body0")
@@ -456,77 +442,12 @@ fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
         .open("assempart1")
         .open("part")
         .include("/include library/m/shared/body0")
-        .close()
-        .close()
-        .close()
-        .raw(b"\x01")
-        .shell(
-            0,
-            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            &[vec![0, 1, 2]],
-        )
-        .raw(b"z");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let mut losses = Vec::new();
-    let mut given_up = Vec::new();
-    crate::hsf::decode_body(
-        &ctx,
-        crate::hsf::ModelInput {
-            body: view,
-            materials_xml: None,
-            parsed_header: None,
-            grammar: Grammar::new(19, 10),
-        },
-        &mut ir,
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap()
-    .unwrap();
-    let ids: std::collections::BTreeSet<_> = ir
-        .design
-        .arrangements
-        .iter()
-        .map(|a| a.id.as_str())
-        .collect();
-    assert_eq!(ir.design.arrangements.len(), 3);
-    assert_eq!(ids.len(), 3, "expected 3 distinct arrangement ids: {ids:?}");
-}
-
-#[test]
-fn repeated_config_and_state_names_disambiguate() {
-    let count = 128_usize;
-    let mut s = Stream::new();
-    s.open("config0")
-        .open("displaystates")
-        .user_option("current=disp0");
-    for _ in 0..count {
-        s.open("disp0").close();
-    }
-    s.close()
-        .open("includes")
-        .open("assempart0")
-        .open("part")
-        .open("/include library/m/shared/body0")
-        .shell_placeholder()
-        .slot()
-        .close()
-        .include("/include library/m/shared/body0")
-        .close()
-        .close()
-        .open("assempart1")
-        .open("part")
-        .include("/include library/m/shared/body0")
-        .close()
         .close()
         .close()
         .close();
-    for _ in 1..count {
-        s.open("config0").close();
-    }
+}
+
+fn decode_body_stream(s: &mut Stream) -> cadmpeg_ir::document::CadIr {
     s.raw(b"\x01")
         .shell(
             0,
@@ -554,6 +475,53 @@ fn repeated_config_and_state_names_disambiguate() {
     )
     .unwrap()
     .unwrap();
+    ir
+}
+
+#[test]
+fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
+    let mut s = Stream::new();
+    s.open("displaystates")
+        .user_option("current=disp0")
+        .open("disp0")
+        .user_option("name=First")
+        .close()
+        .open("disp0")
+        .user_option("name=Second")
+        .close()
+        .open("disp0-2")
+        .user_option("name=Third")
+        .close()
+        .close();
+    append_shared_body_pair(&mut s);
+    let ir = decode_body_stream(&mut s);
+    let ids: std::collections::BTreeSet<_> = ir
+        .design
+        .arrangements
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(ir.design.arrangements.len(), 3);
+    assert_eq!(ids.len(), 3, "expected 3 distinct arrangement ids: {ids:?}");
+}
+
+#[test]
+fn repeated_config_and_state_names_disambiguate() {
+    let count = 128_usize;
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("displaystates")
+        .user_option("current=disp0");
+    for _ in 0..count {
+        s.open("disp0").close();
+    }
+    s.close();
+    append_shared_body_pair(&mut s);
+    s.close();
+    for _ in 1..count {
+        s.open("config0").close();
+    }
+    let ir = decode_body_stream(&mut s);
     let config_ids: std::collections::HashSet<_> = ir
         .design
         .configurations

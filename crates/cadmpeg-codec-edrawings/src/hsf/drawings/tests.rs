@@ -1390,3 +1390,52 @@ fn nested_2d_drawing_transforms_preserve_canceling_terms() {
         start.as_raw()[0]
     );
 }
+
+#[test]
+fn nested_2d_segment_keeps_first_matrix_and_charges_extra() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "inner");
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+    );
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 5.0, 0.0, 0.0],
+    );
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 1.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("view");
+    let Some(DrawingCurveGeometry::Line { start, .. }) = view.curves.first().map(|c| &c.geometry)
+    else {
+        panic!("expected decoded line");
+    };
+    assert!(
+        (start.as_raw()[0] - 1000.0).abs() < 1.0e-6,
+        "expected first matrix translation 1000 mm, got {}",
+        start.as_raw()[0]
+    );
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::StructurePlacementIgnored
+    ));
+}

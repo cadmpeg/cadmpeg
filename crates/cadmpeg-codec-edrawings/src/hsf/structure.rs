@@ -1067,8 +1067,42 @@ impl Extractor<'_, '_, '_> {
             Role::Node(index) => Some(index),
             _ => enclosing_node,
         };
-        let mut seen_matrix = false;
         let mut has_texscale = false;
+        let (first_matrix, extra_matrices) = first_segment_matrix(self.tree, segment);
+        let mut ignored_matrix_count = 0_usize;
+        if matches!(role, Role::Part | Role::Node(_)) {
+            if let Some(matrix) = first_matrix {
+                let unusable = node
+                    .and_then(|index| self.structure.nodes.get_mut(index))
+                    .is_some_and(|target| {
+                        let stated = column_transform(&matrix, 1.0);
+                        let placed = match (target.matrix, stated) {
+                            (None, Some(inner)) => Some(NodeMatrix::Finite(inner)),
+                            (None, None) => Some(NodeMatrix::NotFinite),
+                            (Some(NodeMatrix::Finite(outer)), Some(inner)) => {
+                                outer.compose(inner).ok().map(NodeMatrix::Finite)
+                            }
+                            (Some(_), _) => None,
+                        };
+                        let unusable = placed.is_none();
+                        target.matrix = placed.or(target.matrix);
+                        unusable
+                    });
+                if unusable && !is_identity_matrix(&matrix) {
+                    ignored_matrix_count += 1;
+                }
+            }
+            ignored_matrix_count += extra_matrices;
+        } else if !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some()) {
+            ignored_matrix_count =
+                usize::from(first_matrix.is_some_and(|m| !is_identity_matrix(&m))) + extra_matrices;
+        }
+        if ignored_matrix_count > 0 {
+            self.structure.ignored_matrices += ignored_matrix_count;
+            self.structure
+                .ignored_matrix_segments
+                .insert(segment.name.clone());
+        }
         for record in &segment.records {
             if self.user_option(
                 is_root,
@@ -1109,39 +1143,6 @@ impl Extractor<'_, '_, '_> {
                                 target.hidden_by_visibility = true;
                             }
                         }
-                    }
-                }
-                RecordKind::ModellingMatrix(span) => {
-                    let Some(Record::ModellingMatrix(matrix)) = self.tree.parse_record(span) else {
-                        continue;
-                    };
-                    let ignored = if matches!(role, Role::Part | Role::Node(_)) {
-                        node.and_then(|index| self.structure.nodes.get_mut(index))
-                            .is_some_and(|target| {
-                                if std::mem::replace(&mut seen_matrix, true) {
-                                    return true;
-                                }
-                                let stated = column_transform(&matrix, 1.0);
-                                let placed = match (target.matrix, stated) {
-                                    (None, Some(inner)) => Some(NodeMatrix::Finite(inner)),
-                                    (None, None) => Some(NodeMatrix::NotFinite),
-                                    (Some(NodeMatrix::Finite(outer)), Some(inner)) => {
-                                        outer.compose(inner).ok().map(NodeMatrix::Finite)
-                                    }
-                                    (Some(_), _) => None,
-                                };
-                                let unusable = placed.is_none();
-                                target.matrix = placed.or(target.matrix);
-                                unusable
-                            })
-                    } else {
-                        !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some())
-                    };
-                    if ignored && !is_identity_matrix(&matrix) {
-                        self.structure.ignored_matrices += 1;
-                        self.structure
-                            .ignored_matrix_segments
-                            .insert(segment.name.clone());
                     }
                 }
                 RecordKind::Include { path, .. } => {
