@@ -195,14 +195,13 @@ fn revolved_curved_profile_touching_axis_at_both_poles_emits_vertex_loops() {
     // Face 0: semicircle arc of radius 1 centered at (0, 0) from (0, -1) to (0, 1) (sphere poles on axis).
     let sphere_arc = entity(
         &id0,
-        SectionGeometry::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
-            start_angle: cadmpeg_ir::scalar::FiniteReal::new(-std::f64::consts::FRAC_PI_2)
-                .expect("start angle"),
-            end_angle: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::FRAC_PI_2)
-                .expect("end angle"),
-        },
+        SectionGeometry::arc(
+            Point2::new(0.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(1.0).expect("radius"),
+            cadmpeg_ir::scalar::Angle::new(-std::f64::consts::FRAC_PI_2).expect("start angle"),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).expect("end angle"),
+        )
+        .expect("sphere arc"),
     );
     // Face 1: curved NURBS return from (0, 1) to (0, -1) bulging to u = 2.0 so enclosed area > 0.
     let return_curve = entity(

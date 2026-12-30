@@ -1325,7 +1325,7 @@ fn invalid_linear_extrusion_saved_spline_emits_one_loss_across_both_passes() {
             &mut losses,
             &mut carriers,
         )?;
-        crate::decode::sketch_transfer::transfer_sketches(
+        crate::decode::sketch_transfer::transfer::transfer_sketches(
             ctx,
             &scan,
             &mut ir,
