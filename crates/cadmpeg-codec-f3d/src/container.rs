@@ -2060,6 +2060,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             | ContainerRole::Image
                             | ContainerRole::OgsCache
                             | ContainerRole::Other
+                            | ContainerRole::Properties
                             | ContainerRole::BrepSmb
                             | ContainerRole::BrepSmbh
                     ) || matches!(
