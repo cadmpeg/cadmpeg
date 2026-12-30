@@ -153,7 +153,7 @@ pub(crate) fn read(
         issues,
         unread,
     )
-    .unwrap_or_else(|| unread.len() == before_unread);
+    .unwrap_or(unread.len() == before_unread);
     rows.and_then(|rows| {
         Camera {
             rows,
