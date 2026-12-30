@@ -103,12 +103,21 @@ fn drawing_meta(kind: &str, seg_id: &str) -> crate::native::SegmentMetaRecord {
     crate::native::SegmentMetaRecord {
         id: "inventor:rse:segment-meta#seg".into(),
         token: "seg".into(),
-        segment_id: seg_id.into(),
+        version: 8,
         kind: kind.into(),
         display_name: "Sheet".into(),
-        header_values: vec![22],
-        sections_present: 0,
-        issue_count: 0,
+        segment_id: seg_id.into(),
+        header_values: [0, 0, 0, 0, 0x0302, 22, 0, 0],
+        state_words: [0; 3],
+        created: String::new(),
+        modified: String::new(),
+        body_form: 1,
+        expanded_body_len: 0,
+        expanded_body_sha256: String::new(),
+        table_prefix: [0; 7],
+        block_count: 0,
+        type_count: 0,
+        terminal_id: String::new(),
     }
 }
 
@@ -116,14 +125,12 @@ fn drawing_registry(kind: &str, seg_id: &str) -> crate::native::SegmentRegistryR
     crate::native::SegmentRegistryRecord {
         id: "inventor:rse:segment-registry#0".into(),
         ordinal: 0,
+        display_name: "Sheet".into(),
         segment_id: seg_id.into(),
+        revision_id: String::new(),
         type_name: kind.into(),
-        version_major: 22,
-        version_minor: 0,
-        version_patch: 0,
-        save_year: 0,
-        flags: 0,
-        tail: 0,
+        object_count: 0,
+        node_count: 0,
     }
 }
 

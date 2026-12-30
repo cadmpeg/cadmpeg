@@ -715,20 +715,17 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             debug_assert!(prev.is_none(), "duplicate optional-arena type ID");
         }
     }
-    let registry_versions = cadmpeg_core::decode::unique_index(
-        data.registry
-            .iter()
-            .map(|entry| (entry.segment_id.as_str(), entry.version_major)),
-    );
     let segments = data
         .metadata
         .iter()
         .map(|meta| {
-            let version = registry_versions
-                .get(meta.segment_id.as_str())
-                .and_then(|v| *v)
-                .unwrap_or_else(|| crate::rse::meta_version_major(&meta.header_values));
-            (meta.token.as_str(), (meta.kind.as_str(), version))
+            (
+                meta.token.as_str(),
+                (
+                    meta.kind.as_str(),
+                    crate::rse::meta_version_major(&meta.header_values),
+                ),
+            )
         })
         .collect::<HashMap<_, _>>();
     let spatial_members = if need_spatial && !data.pm_dc_spatial_sketches.is_empty() {

@@ -387,7 +387,9 @@ fn malformed_thread_definition_records_issue_with_ordinal_and_detail() {
     let (ctx, source) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
     let container = InventorContainer::open(&ctx, source).expect("container");
-    let history = crate::feature::history_states::History::default();
+    let framing = std::cell::OnceCell::new();
+    let history =
+        crate::feature::history_states::History::new(&container.rse.active_carrier, &framing);
     let found = crate::feature::inventory(&ctx, &container.rse, &history).expect("feature inv");
     assert_eq!(found.thread_definition_layout_native, 1);
     assert_eq!(

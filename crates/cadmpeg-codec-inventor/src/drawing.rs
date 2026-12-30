@@ -24,7 +24,7 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{Family, SegmentKind, SegmentMetaState};
+use crate::rse::{SegmentKind, SegmentMetaState};
 
 pub(crate) use records::{Fields, Record};
 pub(crate) use validate::validate_native;
