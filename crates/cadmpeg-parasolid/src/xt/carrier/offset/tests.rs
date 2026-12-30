@@ -873,3 +873,37 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
     assert!((lane[1].u - (2. * PI - 3.1)).abs() < 1e-12);
     assert_eq!(lane[1].v, -PI);
 }
+
+#[test]
+fn offset_parameter_maps_match_parameterization_support_at_depth_limit() {
+    use cadmpeg_ir::eval::swept::MAX_OFFSET_DEPTH;
+    use std::f64::consts::TAU;
+
+    let (mut ir, mut current) = offset_cylinder_model(0.0, None, 10.0, 1.0);
+    // offset_cylinder_model already added 1 offset over the cylinder.
+    for _ in 1..MAX_OFFSET_DEPTH {
+        (_, current) = push_offset(&mut ir, current, 0.5);
+    }
+    let at_limit = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == current)
+        .unwrap()
+        .geometry
+        .clone();
+    let maps = super::SupportParameterMaps::default();
+    assert!(maps.get(&ir, &at_limit).is_some());
+    assert_eq!(maps.periods(&ir, &at_limit), [Some(TAU), None]);
+
+    let (over_limit, over_id) = push_offset(&mut ir, current, 0.5);
+    let maps = super::SupportParameterMaps::default();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    assert_eq!(super::model_surface_periods(&index, &over_id), [None, None]);
+    assert_eq!(maps.periods(&ir, &over_limit), [None, None]);
+    assert_eq!(
+        maps.get(&ir, &over_limit),
+        None,
+        "SupportParameterMaps::get must stop at the same offset depth as parameterization_support"
+    );
+}

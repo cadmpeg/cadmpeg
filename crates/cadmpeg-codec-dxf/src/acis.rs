@@ -9,7 +9,6 @@
 pub(crate) enum HexError {
     OddLength,
     InvalidDigit,
-    #[cfg(test)]
     CapExceeded,
 }
 
@@ -92,17 +91,27 @@ pub(crate) fn decode_hex_prefix(
 
 /// Decodes all bytes from an ASCII hex string into `out`, failing when adding
 /// them would exceed `max_bytes`.
-#[cfg(test)]
 pub(crate) fn decode_hex_exact(
     hex: &str,
     out: &mut Vec<u8>,
     max_bytes: usize,
 ) -> Result<usize, HexError> {
     let total = hex_decoded_len(hex)?;
-    if out.len().saturating_add(total) > max_bytes {
+    let next = out.len().checked_add(total).ok_or(HexError::CapExceeded)?;
+    if next > max_bytes {
         return Err(HexError::CapExceeded);
     }
     decode_hex_prefix(hex, out, max_bytes)
+}
+
+/// Normalizes a hexadecimal DXF handle string (group codes `5`, `320`, `350`)
+/// into a `u64` for case- and zero-padding-insensitive binding.
+pub(crate) fn parse_hex_handle(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    u64::from_str_radix(trimmed, 16).ok().filter(|&h| h != 0)
 }
 
 const fn hex_nibble(b: u8) -> Option<u8> {

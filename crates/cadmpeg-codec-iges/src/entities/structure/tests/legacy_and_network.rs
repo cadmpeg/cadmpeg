@@ -102,11 +102,7 @@ fn decode_preserves_recalculable_dimension_geometry_points() {
         associativity.fields().unwrap()["geometry"][1]["point"][0],
         4.0
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
@@ -189,7 +185,7 @@ fn decode_rejects_cyclic_solid_assembly_definitions() {
     ]);
     let result = decode(bytes.clone());
     assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"].len(),
+        crate::test_support::iges_arena(&result, "solid_assemblies").len(),
         2
     );
     assert_eq!(
@@ -535,7 +531,7 @@ fn decode_retains_acyclic_non_decreasing_subfigure_depth_and_refuses_cycles() {
                 .contains("acyclic subfigure definition retained")
     }));
     assert_eq!(
-        acyclic.ir().native.namespace_any("iges").unwrap().arenas()["subfigure_definitions"].len(),
+        crate::test_support::iges_arena(&acyclic, "subfigure_definitions").len(),
         2
     );
 
@@ -725,7 +721,7 @@ fn network_null_instance_connect_point_is_v5_only() {
             .contains("network instance definition or count is invalid")
     }));
     assert_eq!(
-        v5.ir().native.namespace_any("iges").unwrap().arenas()["network_instances"].len(),
+        crate::test_support::iges_arena(&v5, "network_instances").len(),
         1
     );
 }
@@ -1122,5 +1118,50 @@ RIGHT/15@00010200 406,1,5Hright;",
     assert_eq!(
         code_count(result.report(), IgesLossCode::OccurrenceNameAmbiguous),
         1
+    );
+}
+
+#[test]
+fn non_body_type_308_and_320_definitions_charge_retained_unprojected() {
+    let source = crate::test_support::test_owned::owned_spec(
+        "\
+PT@00010000 116,0,0,0,0;
+NONBODY@00000200 308,0,7HNONBODY,1,1;
+NETDEF@00000200 320,0,6HNETDEF,0,0,3HREF,0,0;",
+    );
+    let result = decode(source);
+    assert!(
+        !result.ir().model.product_definitions.iter().any(|def| {
+            matches!(
+                def.id.as_str(),
+                "iges:model:product-definition#D3" | "iges:model:product-definition#D5"
+            )
+        }),
+        "non-body Type 308/320 definitions must not project product definitions: {:#?}",
+        result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .map(|def| def.id.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        crate::test_support::code_has_tag(
+            result.report(),
+            IgesLossCode::EntityRetainedUnprojected,
+            "directory_entry:D3",
+        ),
+        "expected non-body Type 308 D3 to charge EntityRetainedUnprojected, got: {:#?}",
+        result.report().losses
+    );
+    assert!(
+        crate::test_support::code_has_tag(
+            result.report(),
+            IgesLossCode::EntityRetainedUnprojected,
+            "directory_entry:D5",
+        ),
+        "expected Type 320 D5 to charge EntityRetainedUnprojected, got: {:#?}",
+        result.report().losses
     );
 }

@@ -279,7 +279,7 @@ impl Inputs<'_, '_> {
     }
 
     fn support(&mut self, id: &SurfaceId, depth: usize) -> Option<()> {
-        if depth > 8 {
+        if depth >= super::MAX_BLEND_SPINE_DEPTH {
             return None;
         }
         let carrier = self.index.surfaces(id.as_str(), StandardIndex)?;
