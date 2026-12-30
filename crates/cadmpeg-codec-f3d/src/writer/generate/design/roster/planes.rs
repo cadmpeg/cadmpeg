@@ -79,21 +79,29 @@ impl PlaneRecords {
             rows.push((index, row));
             Ok::<_, CodecError>(index)
         };
+        let entity = take(types::ORIGIN_PLANE)?;
+        let scope = take(types::WORKPLANE_SCOPE)?;
+        let along = [
+            take(types::PARAMETER)?,
+            take(types::PARAMETER_OWNER)?,
+            take(types::RECORD_TIMESTAMPS)?,
+        ];
+        let (path, path_stamps, path_companion) =
+            super::swept::allocate_stamped(&mut take, types::DIRECT_SELECTION)?;
+        let first_identity = take(types::TRACKED_IDENTITY)?;
+        let (placement, placement_stamps, placement_companion) =
+            super::swept::allocate_stamped(&mut take, types::SKETCH_PLACEMENT)?;
         let records = Self {
-            entity: take(types::ORIGIN_PLANE)?,
-            scope: take(types::WORKPLANE_SCOPE)?,
-            along: [
-                take(types::PARAMETER)?,
-                take(types::PARAMETER_OWNER)?,
-                take(types::RECORD_TIMESTAMPS)?,
-            ],
-            path: take(types::DIRECT_SELECTION)?,
-            path_stamps: take(types::RECORD_TIMESTAMPS)?,
-            path_companion: take(types::ITEM_TAIL_COMPANION)?,
-            first_identity: take(types::TRACKED_IDENTITY)?,
-            placement: take(types::SKETCH_PLACEMENT)?,
-            placement_stamps: take(types::RECORD_TIMESTAMPS)?,
-            placement_companion: take(types::ITEM_TAIL_COMPANION)?,
+            entity,
+            scope,
+            along,
+            path,
+            path_stamps,
+            path_companion,
+            first_identity,
+            placement,
+            placement_stamps,
+            placement_companion,
             scope_stamps: take(types::RECORD_TIMESTAMPS)?,
             scope_companion: take(types::ITEM_TAIL_COMPANION)?,
             tracked: take(types::TRACKED_RESULTS)?,

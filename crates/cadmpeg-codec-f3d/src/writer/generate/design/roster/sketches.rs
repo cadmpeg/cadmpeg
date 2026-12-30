@@ -36,9 +36,9 @@ pub(super) const OWNER_COLLECTION: u32 = 199;
 /// store the curve's (f3d.md §3.1, "Tracked results of a profile with
 /// circular holes" and "Sketch links of the start cap").
 pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
-pub(super) const ORIGIN_POINT: u32 = 25;
-pub(super) const ORIGIN_AXES: u32 = 26;
-pub(super) const ORIGIN_PLANES: u32 = 29;
+pub(in crate::writer::generate::design) const ORIGIN_POINT: u32 = 25;
+pub(in crate::writer::generate::design) const ORIGIN_AXES: u32 = 26;
+pub(in crate::writer::generate::design) const ORIGIN_PLANES: u32 = 29;
 pub(in crate::writer::generate::design) const FAMILY: &str = "Sketch";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const GENESIS: u64 = 2;
@@ -165,6 +165,12 @@ impl SketchRoster {
             .iter()
             .map(|relation| take(relation_row(relation.kind)))
             .collect::<Result<Vec<_>, _>>()?;
+        let (scope, scope_stamps, scope_companion) =
+            super::swept::allocate_stamped(&mut take, types::SKETCH_SCOPE)?;
+        let (path, path_stamps, path_companion) =
+            super::swept::allocate_stamped(&mut take, types::DIRECT_SELECTION)?;
+        let (placement, placement_stamps, placement_companion) =
+            super::swept::allocate_stamped(&mut take, types::SKETCH_PLACEMENT)?;
         let mut records = SketchRecords {
             container,
             frame,
@@ -172,17 +178,17 @@ impl SketchRoster {
             points,
             curves,
             relations,
-            scope: take(types::SKETCH_SCOPE)?,
-            scope_stamps: take(types::RECORD_TIMESTAMPS)?,
-            scope_companion: take(types::ITEM_TAIL_COMPANION)?,
+            scope,
+            scope_stamps,
+            scope_companion,
             tracked: take(types::TRACKED_RESULTS)?,
-            path: take(types::DIRECT_SELECTION)?,
-            path_stamps: take(types::RECORD_TIMESTAMPS)?,
-            path_companion: take(types::ITEM_TAIL_COMPANION)?,
+            path,
+            path_stamps,
+            path_companion,
             first_identity: take(types::TRACKED_IDENTITY)?,
-            placement: take(types::SKETCH_PLACEMENT)?,
-            placement_stamps: take(types::RECORD_TIMESTAMPS)?,
-            placement_companion: take(types::ITEM_TAIL_COMPANION)?,
+            placement,
+            placement_stamps,
+            placement_companion,
             tracking_flag: take(types::PLACEMENT_TRACKING_FLAG)?,
             transform: take(types::PLACEMENT_TRANSFORM)?,
             target: take(types::CARRIER_LINK)?,
@@ -298,6 +304,13 @@ fn sketch_identity_start(sketches: &[PlannedSketch<'_>], sketch: usize) -> Resul
         .ok_or_else(sketch_identity_overflow)
 }
 
+fn identity_at(origin_identity: u64, offset: usize) -> Result<u64, CodecError> {
+    u64::try_from(offset)
+        .ok()
+        .and_then(|offset| origin_identity.checked_add(1)?.checked_add(offset))
+        .ok_or_else(sketch_identity_overflow)
+}
+
 /// The identity `offset` entities after the origin point of `sketch`.
 fn sketch_entity_identity(
     sketches: &[PlannedSketch<'_>],
@@ -308,10 +321,8 @@ fn sketch_entity_identity(
         .get(sketch)
         .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?;
     let start = sketch_identity_start(sketches, sketch)?;
-    offset(planned)
-        .and_then(|offset| u64::try_from(offset).ok())
-        .and_then(|offset| start.checked_add(1)?.checked_add(offset))
-        .ok_or_else(sketch_identity_overflow)
+    let offset = offset(planned).ok_or_else(sketch_identity_overflow)?;
+    identity_at(start, offset)
 }
 
 pub(in crate::writer::generate::design) fn curve_identity(
@@ -429,6 +440,7 @@ impl Item<'_> {
                 }
             }
         }
+        let point_count = self.planned.points.len();
         for (index, (at, [record, companion])) in self
             .planned
             .points
@@ -442,7 +454,7 @@ impl Item<'_> {
                     record: *record,
                     companion: *companion,
                     at: *at,
-                    identity: point_identity(self.ctx.sketches, sketch, index)?,
+                    identity: identity_at(origin_identity, index)?,
                     origin: false,
                 },
                 &curves[index],
@@ -455,12 +467,10 @@ impl Item<'_> {
             .zip(&self.records.curves)
             .enumerate()
         {
-            self.curve(
-                out,
-                curve,
-                *record,
-                curve_identity(self.ctx.sketches, sketch, index)?,
-            )?;
+            let offset = point_count
+                .checked_add(index)
+                .ok_or_else(sketch_identity_overflow)?;
+            self.curve(out, curve, *record, identity_at(origin_identity, offset)?)?;
         }
         let ordinals = self.relations(out)?;
         self.scope(out)?;

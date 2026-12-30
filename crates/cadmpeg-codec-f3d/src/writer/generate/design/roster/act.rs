@@ -319,7 +319,9 @@ pub(super) fn build(ctx: &Context<'_>) -> Result<OwnedSegment, CodecError> {
         table,
         records: out.sorted()?,
         named: NAMED.to_vec(),
-        next_entity: u64::from(highest) + 2,
+        next_entity: u64::from(highest)
+            .checked_add(2)
+            .ok_or_else(|| CodecError::NotImplemented("ACT entity ID overflow".into()))?,
     })
 }
 

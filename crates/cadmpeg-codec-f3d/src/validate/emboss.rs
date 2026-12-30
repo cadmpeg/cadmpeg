@@ -131,8 +131,13 @@ fn links_hold(
         let Some(group) = matching.next() else {
             return false;
         };
+        let role_ok = if ordinal == 2 {
+            super::construction_operands::face_group_role_admitted(scope, group)
+        } else {
+            group.role() == role
+        };
         matching.next().is_none()
-            && group.role() == role
+            && role_ok
             && group.scope_reference_ordinal == ordinal
             && group.members().len() == 1
             && group.members().first().map(|member| &member.value)

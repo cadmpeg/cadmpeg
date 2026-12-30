@@ -2027,7 +2027,7 @@ pub(super) fn validate_parameter_scopes(
                 entity: Some(scope.id.clone()),
                 ..Finding::new(
                     Check::NativeLinks,
-                    cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
+                    super::NATIVE_CONSTANT_RULE,
                     Severity::Error,
                     format!(
                         "Fusion Design parameter scope has an invalid paired frame: {}",

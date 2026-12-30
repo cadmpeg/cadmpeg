@@ -499,12 +499,12 @@ fn timestamp_attribute_ordinal(
     index.timestamp_ordinal(entity)
 }
 
-pub(super) fn timestamp_attribute_ref(
+fn timestamp_ordinal_ref(
     index: &AttributeIndex<'_>,
-    entity: &cadmpeg_ir::attributes::AttributeTarget,
+    ordinal: Option<usize>,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
-    timestamp_attribute_ordinal(index, entity)
+    ordinal
         .map(|ordinal| {
             let record = index
                 .before_timestamps
@@ -517,6 +517,18 @@ pub(super) fn timestamp_attribute_ref(
             native_record_index(attribute_start, record)
         })
         .transpose()
+}
+
+pub(super) fn timestamp_attribute_ref(
+    index: &AttributeIndex<'_>,
+    entity: &cadmpeg_ir::attributes::AttributeTarget,
+    attribute_start: i64,
+) -> Result<Option<i64>, CodecError> {
+    timestamp_ordinal_ref(
+        index,
+        timestamp_attribute_ordinal(index, entity),
+        attribute_start,
+    )
 }
 
 fn persistent_entries<'i, T>(map: &'i HashMap<&str, Vec<T>>, id: &str) -> &'i [T] {
@@ -573,43 +585,91 @@ pub(super) enum AttributeOwner<'a> {
     Face(&'a Face),
 }
 
-/// The `[color, name, persistent, timestamp]` attribute records for `owner`,
-/// in chain order. `last_persistent` picks the tail of a face's tag-group run.
+#[derive(Clone, Copy)]
+enum OwnerSlot {
+    Color,
+    Name,
+    Persistent,
+    Timestamp,
+}
+
+const OWNER_ORDER: [OwnerSlot; 4] = [
+    OwnerSlot::Color,
+    OwnerSlot::Name,
+    OwnerSlot::Persistent,
+    OwnerSlot::Timestamp,
+];
+
+fn owner_slot_ref(
+    index: &AttributeIndex<'_>,
+    owner: AttributeOwner<'_>,
+    ordinal: usize,
+    attribute_start: i64,
+    last_persistent: bool,
+    slot: OwnerSlot,
+) -> Result<Option<i64>, CodecError> {
+    match slot {
+        OwnerSlot::Color => {
+            let (has_color, color_owner) = match owner {
+                AttributeOwner::Body(body) => (body.color.is_some(), ColorOwner::Body),
+                AttributeOwner::Face(face) => (face.color.is_some(), ColorOwner::Face),
+            };
+            has_color
+                .then(|| color_attribute_ref(index, ordinal, color_owner, attribute_start))
+                .transpose()
+        }
+        OwnerSlot::Name => name_attribute_ref(index, owner, attribute_start),
+        OwnerSlot::Persistent => match owner {
+            AttributeOwner::Body(body) => {
+                body_persistent_attribute_ref(index, body, attribute_start)
+            }
+            AttributeOwner::Face(face) => tag_group_ref(
+                &index.face_group_ordinals,
+                index.before_face_groups,
+                face.id.as_str(),
+                attribute_start,
+                last_persistent,
+            ),
+        },
+        OwnerSlot::Timestamp => {
+            let ts_ordinal = match owner {
+                AttributeOwner::Body(body) => index
+                    .body_timestamps
+                    .get(body.id.as_str())
+                    .and_then(|ts| ts.ordinal),
+                AttributeOwner::Face(face) => index
+                    .face_timestamps
+                    .get(face.id.as_str())
+                    .and_then(|ts| ts.ordinal),
+            };
+            timestamp_ordinal_ref(index, ts_ordinal, attribute_start)
+        }
+    }
+}
+
+/// First present attribute record for `owner` checking `slots` in order,
+/// without cloning owner IDs or querying later slots once one matches.
 fn owner_chain(
     index: &AttributeIndex<'_>,
     owner: AttributeOwner<'_>,
     ordinal: usize,
     attribute_start: i64,
     last_persistent: bool,
-) -> Result<[Option<i64>; 4], CodecError> {
-    let (has_color, color_owner, entity) = match owner {
-        AttributeOwner::Body(body) => (
-            body.color.is_some(),
-            ColorOwner::Body,
-            AttributeTarget::Body(body.id.clone()),
-        ),
-        AttributeOwner::Face(face) => (
-            face.color.is_some(),
-            ColorOwner::Face,
-            AttributeTarget::Face(face.id.clone()),
-        ),
-    };
-    let color = has_color
-        .then(|| color_attribute_ref(index, ordinal, color_owner, attribute_start))
-        .transpose()?;
-    let name = name_attribute_ref(index, owner, attribute_start)?;
-    let persistent = match owner {
-        AttributeOwner::Body(body) => body_persistent_attribute_ref(index, body, attribute_start)?,
-        AttributeOwner::Face(face) => tag_group_ref(
-            &index.face_group_ordinals,
-            index.before_face_groups,
-            face.id.as_str(),
+    slots: &[OwnerSlot],
+) -> Result<i64, CodecError> {
+    for &slot in slots {
+        if let Some(reference) = owner_slot_ref(
+            index,
+            owner,
+            ordinal,
             attribute_start,
             last_persistent,
-        )?,
-    };
-    let timestamp = timestamp_attribute_ref(index, &entity, attribute_start)?;
-    Ok([color, name, persistent, timestamp])
+            slot,
+        )? {
+            return Ok(reference);
+        }
+    }
+    Ok(-1)
 }
 
 pub(super) fn owner_attribute_ref(
@@ -618,11 +678,7 @@ pub(super) fn owner_attribute_ref(
     ordinal: usize,
     attribute_start: i64,
 ) -> Result<i64, CodecError> {
-    Ok(owner_chain(index, owner, ordinal, attribute_start, false)?
-        .into_iter()
-        .flatten()
-        .next()
-        .unwrap_or(-1))
+    owner_chain(index, owner, ordinal, attribute_start, false, &OWNER_ORDER)
 }
 
 fn tag_group_count(tags: &[&PersistentSubentityTag]) -> usize {
@@ -743,19 +799,14 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|body| body.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D body {id}")))?;
-            Ok(owner_chain(
+            owner_chain(
                 index,
                 AttributeOwner::Body(body),
                 owner_ordinal,
                 attribute_start,
                 true,
-            )?[..3]
-                .iter()
-                .rev()
-                .flatten()
-                .next()
-                .copied()
-                .unwrap_or(-1))
+                &[OwnerSlot::Persistent, OwnerSlot::Name, OwnerSlot::Color],
+            )
         }
         AttributeTarget::Face(id) => {
             let face = target
@@ -764,19 +815,14 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|face| face.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D face {id}")))?;
-            Ok(owner_chain(
+            owner_chain(
                 index,
                 AttributeOwner::Face(face),
                 owner_ordinal,
                 attribute_start,
                 true,
-            )?[..3]
-                .iter()
-                .rev()
-                .flatten()
-                .next()
-                .copied()
-                .unwrap_or(-1))
+                &[OwnerSlot::Persistent, OwnerSlot::Name, OwnerSlot::Color],
+            )
         }
         AttributeTarget::Edge(id) => {
             let edge = target
@@ -1026,20 +1072,20 @@ pub(super) fn encode_source_less_attributes(
             )));
         }
     }
+    let chain = |owner, ordinal, slots: &[OwnerSlot]| {
+        owner_chain(index, owner, ordinal, attribute_start, false, slots)
+    };
+    let slot_or_none = |owner, ordinal, slot| {
+        owner_slot_ref(index, owner, ordinal, attribute_start, false, slot)
+            .map(|reference| reference.unwrap_or(-1))
+    };
     for (body_ordinal, body, color) in geometry
         .bodies
         .iter()
         .enumerate()
         .filter_map(|(ordinal, body)| Some((ordinal, body, body.color?)))
     {
-        let chain = owner_chain(
-            index,
-            AttributeOwner::Body(body),
-            body_ordinal,
-            attribute_start,
-            false,
-        )?;
-        let next = chain[1..].iter().flatten().next().copied().unwrap_or(-1);
+        let next = chain(AttributeOwner::Body(body), body_ordinal, &OWNER_ORDER[1..])?;
         native_color_attribute(
             records,
             color,
@@ -1054,14 +1100,7 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, face)| Some((ordinal, face, face.color?)))
     {
-        let chain = owner_chain(
-            index,
-            AttributeOwner::Face(face),
-            face_ordinal,
-            attribute_start,
-            false,
-        )?;
-        let next = chain[1..].iter().flatten().next().copied().unwrap_or(-1);
+        let next = chain(AttributeOwner::Face(face), face_ordinal, &OWNER_ORDER[1..])?;
         native_color_attribute(
             records,
             color,
@@ -1076,15 +1115,9 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, body)| Some((ordinal, body, body.name.as_deref()?)))
     {
-        let chain = owner_chain(
-            index,
-            AttributeOwner::Body(body),
-            body_ordinal,
-            attribute_start,
-            false,
-        )?;
-        let next = chain[2..].iter().flatten().next().copied().unwrap_or(-1);
-        let previous = chain[0].unwrap_or(-1);
+        let owner = AttributeOwner::Body(body);
+        let next = chain(owner, body_ordinal, &OWNER_ORDER[2..])?;
+        let previous = slot_or_none(owner, body_ordinal, OwnerSlot::Color)?;
         native_name_attribute(
             records,
             name,
@@ -1100,15 +1133,9 @@ pub(super) fn encode_source_less_attributes(
         .enumerate()
         .filter_map(|(ordinal, face)| Some((ordinal, face, face.name.as_deref()?)))
     {
-        let chain = owner_chain(
-            index,
-            AttributeOwner::Face(face),
-            face_ordinal,
-            attribute_start,
-            false,
-        )?;
-        let next = chain[2..].iter().flatten().next().copied().unwrap_or(-1);
-        let previous = chain[0].unwrap_or(-1);
+        let owner = AttributeOwner::Face(face);
+        let next = chain(owner, face_ordinal, &OWNER_ORDER[2..])?;
+        let previous = slot_or_none(owner, face_ordinal, OwnerSlot::Color)?;
         native_name_attribute(
             records,
             name,
@@ -1123,21 +1150,9 @@ pub(super) fn encode_source_less_attributes(
         if links.is_empty() {
             continue;
         }
-        let chain = owner_chain(
-            index,
-            AttributeOwner::Body(body),
-            body_ordinal,
-            attribute_start,
-            false,
-        )?;
-        let next = chain[3].unwrap_or(-1);
-        let previous = chain[..2]
-            .iter()
-            .rev()
-            .flatten()
-            .next()
-            .copied()
-            .unwrap_or(-1);
+        let owner = AttributeOwner::Body(body);
+        let next = slot_or_none(owner, body_ordinal, OwnerSlot::Timestamp)?;
+        let previous = chain(owner, body_ordinal, &[OwnerSlot::Name, OwnerSlot::Color])?;
         native_persistent_design_attribute(
             records,
             links,
@@ -1152,21 +1167,9 @@ pub(super) fn encode_source_less_attributes(
         if tags.is_empty() {
             continue;
         }
-        let chain = owner_chain(
-            index,
-            AttributeOwner::Face(face),
-            face_ordinal,
-            attribute_start,
-            false,
-        )?;
-        let after_all = chain[3].unwrap_or(-1);
-        let before_all = chain[..2]
-            .iter()
-            .rev()
-            .flatten()
-            .next()
-            .copied()
-            .unwrap_or(-1);
+        let owner = AttributeOwner::Face(face);
+        let after_all = slot_or_none(owner, face_ordinal, OwnerSlot::Timestamp)?;
+        let before_all = chain(owner, face_ordinal, &[OwnerSlot::Name, OwnerSlot::Color])?;
         let (start_ordinal, count) = index.face_group_ordinals[face.id.as_str()];
         let group_base = index
             .before_face_groups

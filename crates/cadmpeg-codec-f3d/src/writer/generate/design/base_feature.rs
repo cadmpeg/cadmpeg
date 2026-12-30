@@ -488,9 +488,9 @@ impl Indices {
             dependencies: 201,
             persistent_ids: 203,
             origin: roster::ORIGIN,
-            origin_point: 25,
-            origin_axes: 26,
-            origin_planes: 29,
+            origin_point: roster::sketches::ORIGIN_POINT,
+            origin_axes: roster::sketches::ORIGIN_AXES,
+            origin_planes: roster::sketches::ORIGIN_PLANES,
             collection: roster::PARAMETER_COLLECTION,
             collection_companion: 18,
             aggregate: roster::AGGREGATE,
@@ -1088,8 +1088,6 @@ impl Writer<'_> {
     fn dependencies(&self) -> (Vec<Dependency>, Vec<Dependency>) {
         let component = self.indices.component;
         let mut inputs = Vec::new();
-        let mut dependents = Vec::new();
-        let mut scopes = Vec::new();
         for item in self.items() {
             match item {
                 TimelineItem::Sketch(sketch) => {
@@ -1097,18 +1095,9 @@ impl Writer<'_> {
                     edges.extend(sketch.owners().map(|owner| (owner, EDGE)));
                     inputs.push((sketch.scope, edges));
                     inputs.push((sketch.placement, vec![(sketch.path, EDGE)]));
-                    dependents.push((sketch.path, vec![(sketch.placement, EDGE)]));
-                    dependents.push((sketch.placement, vec![(sketch.scope, EDGE)]));
-                    dependents.extend(
-                        sketch
-                            .owners()
-                            .map(|owner| (owner, vec![(sketch.scope, EDGE)])),
-                    );
                     if let Some(plane) = sketch.plane_scope {
                         inputs.push((sketch.path, vec![(plane, SKETCH_EDGE)]));
-                        dependents.push((plane, vec![(sketch.path, SKETCH_EDGE)]));
                     }
-                    scopes.push(sketch.scope);
                 }
                 TimelineItem::Plane(plane) => {
                     let [along, extra] = [plane.along[1], plane.extra[1]];
@@ -1120,36 +1109,22 @@ impl Writer<'_> {
                         plane.placement,
                         vec![(along, EDGE), (plane.path, EDGE), (extra, EDGE)],
                     ));
-                    dependents.push((along, vec![(plane.placement, EDGE)]));
-                    dependents.push((plane.path, vec![(plane.placement, EDGE)]));
-                    dependents.push((extra, vec![(plane.placement, EDGE)]));
-                    dependents.push((plane.placement, vec![(plane.scope, EDGE)]));
-                    scopes.push(plane.scope);
                 }
                 TimelineItem::Geometry(item) => {
-                    let (item_inputs, item_dependents) =
-                        item.records.dependencies(component, item.profile);
+                    let (item_inputs, _) = item.records.dependencies(component, item.profile);
                     inputs.extend(item_inputs);
-                    dependents.extend(item_dependents);
-                    scopes.push(item.records.scope());
                 }
             }
         }
         if let Some(item) = &self.indices.item {
             inputs.push((item.scope, vec![(component, COMPONENT_EDGE)]));
             inputs.push((item.result_owner, vec![(item.scope, EDGE)]));
-            dependents.push((item.scope, vec![(item.result_owner, EDGE)]));
-            scopes.push(item.scope);
         }
-        if !scopes.is_empty() {
-            scopes.sort_unstable();
-            dependents.push((
-                component,
-                scopes
-                    .into_iter()
-                    .map(|scope| (scope, COMPONENT_EDGE))
-                    .collect(),
-            ));
+        let mut dependents = Vec::<Dependency>::new();
+        for (source, edges) in &inputs {
+            for &(target, kind) in edges {
+                dependents.push((target, vec![(*source, kind)]));
+            }
         }
         if self.geometry.is_empty() {
             inputs.sort_by_key(|&(record, _)| record);
@@ -1161,6 +1136,9 @@ impl Writer<'_> {
                 Some((last, earlier)) if *last == record => earlier.extend(edges),
                 _ => merged.push((record, edges)),
             }
+        }
+        if let Some((_, edges)) = merged.iter_mut().find(|(record, _)| *record == component) {
+            edges.sort_by_key(|&(source, _)| source);
         }
         (inputs, merged)
     }

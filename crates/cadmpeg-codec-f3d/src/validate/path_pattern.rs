@@ -9,6 +9,7 @@ use crate::layout::{
     path_pattern_start as start_layout,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::entity_header::{registered_row, type_table};
 use cadmpeg_f3d_native::records::feature::patterns::{
     PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };
@@ -20,22 +21,21 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             continue;
         };
         let stream = design_stream(&scope.id);
+        let rows = type_table(&ctx.native.design_types, stream);
         let typed_header = |record_index: u32, (guid, version): (&str, u32)| {
-            let mut headers = ctx.native.design_record_headers.iter().filter(|header| {
-                design_stream(&header.id) == stream && header.record_index == record_index
-            });
-            let header = headers.next()?;
-            (headers.next().is_none()
-                && super::record_type_matches(
-                    &ctx.native.design_types,
-                    stream,
-                    u64::from(record_index),
-                    guid,
-                    Some(version),
-                    None,
-                    None,
-                ))
-            .then_some(header.byte_offset)
+            let mut headers = ctx
+                .native
+                .design_record_headers
+                .iter()
+                .filter_map(|header| {
+                    (design_stream(&header.id) == stream && header.record_index == record_index)
+                        .then(|| registered_row(&rows, &header.class_tag, u64::from(record_index)))
+                        .flatten()
+                        .filter(|row| row.is_type(guid))
+                        .map(|row| (header.byte_offset, row.version))
+                });
+            let (byte_offset, stored) = headers.next()?;
+            (headers.next().is_none() && stored == version).then_some(byte_offset)
         };
         let at = |base: u64, offset: usize| base.checked_add(u64_from_index(offset));
         let settings_valid = match (

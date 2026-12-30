@@ -210,15 +210,13 @@ fn push_unread_operand_finding(
 }
 
 fn record_type_matches(
-    types: &[records::entity_header::SegmentType],
-    stream: &str,
+    rows: &[&records::entity_header::SegmentType],
     index: u64,
     guid: &str,
     version: Option<u32>,
     base: Option<&str>,
     module: Option<&str>,
 ) -> bool {
-    let rows = records::entity_header::type_table(types, stream);
     rows.iter().any(|row| {
         row.is_type(guid)
             && version.is_none_or(|version| row.version == version)

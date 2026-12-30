@@ -1309,6 +1309,9 @@ fn state_at_marker_uses_active_configuration_for_trailing_stateless_features() {
         .clone();
     let mut second_feature = second_feature;
     second_feature.id = second_id.clone();
+    if let FeatureOperation::Extrude(extrude) = &mut second_feature.definition.operation {
+        extrude.output.boolean = Some(Boolean::NewBody);
+    }
     ir.design.features.push(second_feature);
     if let Some(Container::Ordered {
         members, rollback, ..

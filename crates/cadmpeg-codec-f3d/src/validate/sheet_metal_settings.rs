@@ -19,15 +19,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let stream = design_stream(settings.id());
         let rows = type_table(&ctx.native.design_types, stream);
         let typed = |index: u64, guid: &str| {
-            super::record_type_matches(
-                &ctx.native.design_types,
-                stream,
-                index,
-                guid,
-                None,
-                None,
-                None,
-            )
+            super::record_type_matches(&rows, index, guid, None, None, None)
         };
         let unique = indices.insert((stream, settings.record_index));
         let header = u32::try_from(settings.record_index)

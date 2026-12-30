@@ -347,7 +347,6 @@ pub(super) fn validate_face_operands<'a>(
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
                                     )
-                                    .unwrap_or(false)
                                 }) && matches!(
                                     operand.recipe_kind,
                                     records::recipes::ConstructionRecipeKind::Face
@@ -376,7 +375,6 @@ pub(super) fn validate_face_operands<'a>(
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
                                     )
-                                    .unwrap_or(false)
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
@@ -389,14 +387,12 @@ pub(super) fn validate_face_operands<'a>(
                                 super::construction_operands::face_group_role_admitted(
                                     scope, group,
                                 )
-                                .unwrap_or(false)
                             }),
                             Some(design::DesignFeatureFamily::SurfaceTrim) => {
                                 group.is_some_and(|group| {
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
                                     )
-                                    .unwrap_or(false)
                                         && group.members().len() == 1
                                 }) && operand.is_terminal_face_recipe()
                             }
@@ -446,7 +442,6 @@ pub(super) fn validate_face_operands<'a>(
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
                                     )
-                                    .unwrap_or(false)
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
@@ -475,7 +470,6 @@ pub(super) fn validate_face_operands<'a>(
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
                                     )
-                                    .unwrap_or(false)
                                 }) && matches!(operand.recipe_kind,
                                     records::recipes::ConstructionRecipeKind::BoundedFace | records::recipes::ConstructionRecipeKind::Face)
                             }
@@ -501,7 +495,6 @@ pub(super) fn validate_face_operands<'a>(
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
                                     )
-                                    .unwrap_or(false)
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }

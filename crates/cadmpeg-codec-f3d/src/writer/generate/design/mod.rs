@@ -566,9 +566,9 @@ pub(super) fn plan_with_expressions<'a>(
         });
         let first_stateful = match missing_states {
             MissingStateForm::GeometryTrue => None,
-            MissingStateForm::HistoryTrue => features
-                .iter()
-                .position(|feature| !is_stateless(target, feature)),
+            MissingStateForm::HistoryTrue => features.iter().position(|feature| {
+                !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+            }),
         };
         let mut decide = |run: Run<'a, '_>| {
             item::plan(
@@ -933,7 +933,7 @@ fn rolled_back_items<'a>(
     let mut ordinal = ordinal;
     for position in positions {
         let feature = &features[position];
-        if is_stateless(target, feature) {
+        if is_stateless_in(target, feature, scope.active_configuration.as_ref()) {
             continue;
         }
         let planned = ordinal.and_then(|next| {
@@ -976,7 +976,8 @@ fn history_reason(reason: &str) -> String {
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
     let scope = target.root_scope()?;
     scope_features(target, scope).into_iter().find(|feature| {
-        !is_stateless(target, feature) && item::profile_sketch(target, feature) == Some(sketch)
+        !is_stateless_in(target, feature, scope.active_configuration.as_ref())
+            && item::profile_sketch(target, feature) == Some(sketch)
     })
 }
 
@@ -1898,10 +1899,6 @@ fn is_stateless_in(
     target.is_stateless(feature, configuration).unwrap_or(false)
 }
 
-fn is_stateless(target: &CadIr, feature: &FeatureId) -> bool {
-    is_stateless_in(target, feature, None)
-}
-
 /// Every feature of the scope's containers, in container order. Beside the
 /// written timeline the stateless members of a group come first: they have
 /// no place in the timeline (cadir-v11.md §5.2), so no feature of it stands
@@ -1926,7 +1923,8 @@ fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a Feat
             .map(|at| at.feature)
             .collect::<BTreeSet<_>>();
         features.sort_by_cached_key(|feature| {
-            listed.contains(feature) || !is_stateless(target, feature)
+            listed.contains(feature)
+                || !is_stateless_in(target, feature, scope.active_configuration.as_ref())
         });
     }
     features
