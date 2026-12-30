@@ -6846,6 +6846,10 @@ fn unresolved_compact_cone_origin(
     Some(end)
 }
 
+/// The bytes of a half-angle token as [`decode_cone_half_angle_scalar`] reads it:
+/// the prefix, and six bytes after the two that the prefix stands for.
+const CONE_HALF_ANGLE_BYTES: usize = 7;
+
 fn decode_cone_half_angle_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let (value, end) = scalar::decode_positive_dict(data, offset).or_else(|| {
         let head = *data.get(offset)?;
@@ -6915,23 +6919,19 @@ fn decode_compact_matrix_cone_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalConeFrame> {
+    let start = body.len().checked_sub(CONE_HALF_ANGLE_BYTES)?;
+    let (signed_half_angle, _) = decode_cone_half_angle_scalar(body, start)?;
+    if signed_half_angle >= 0.0 {
+        return None;
+    }
     let mut frames = Vec::new();
-    for start in 0..body.len() {
-        let Some((signed_half_angle, angle_end)) = decode_cone_half_angle_scalar(body, start)
-        else {
+    for slot_start in local_system_starts(start) {
+        let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
             continue;
         };
-        if angle_end != body.len() || signed_half_angle >= 0.0 {
-            continue;
-        }
-        for slot_start in local_system_starts(start) {
-            let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
-                continue;
-            };
-            if let Some(frame) = cone_frame_from_local_slots(slots, signed_half_angle) {
-                if !frames.contains(&frame) {
-                    frames.push(frame);
-                }
+        if let Some(frame) = cone_frame_from_local_slots(slots, signed_half_angle) {
+            if !frames.contains(&frame) {
+                frames.push(frame);
             }
         }
     }

@@ -625,6 +625,8 @@ fn a_cone_reads_the_twelve_slots_before_its_half_angle() {
     let cache = crate::scalar::ScalarCache::default();
     let frame = decode_compact_matrix_cone_frame(&body, &cache).expect("cone frame");
     assert_eq!(frame.frame().origin(), [2.0, 3.0, 4.0]);
+    assert!(decode_compact_matrix_cone_frame(&half_angle, &cache).is_none());
+    assert!(decode_compact_matrix_cone_frame(&half_angle[1..], &cache).is_none());
     let closed = [&body[..], &[0xe3]].concat();
     assert_eq!(compact_cone_body_end(&closed, &cache), Some(body.len()));
 }
