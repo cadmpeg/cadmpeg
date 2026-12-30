@@ -4304,6 +4304,9 @@ without a measure selects none, the feature picks
 what a feature without contours and chains picks: the whole sketch, or the regions
 of its stored profile where curves outside that profile divide them. The decoder
 charges `design.profile-contour-unmatched`.
+Where a solid extrusion or revolution states no contour and no chain, and curves
+of the sketch only divide its stored profile into parts, the feature picks the
+regions that the loops of the stored profile bound.
 
 The caps of an extrusion carry the end-face roles (`moEndFaceSurfIdRep_c` 40 or
 `moEndFace3IntSurfIdRep_c` 81) with the extrusion's identifier and end `0` or `1`

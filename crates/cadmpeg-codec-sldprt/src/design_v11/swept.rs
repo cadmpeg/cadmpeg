@@ -332,6 +332,11 @@ fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: 
             None => {}
         }
         let differences = profile_check::check(sketch, loops, &curves)?;
+        if solid && differences == [Difference::InternalEdge] {
+            let regions = profile_check::stored_regions(sketch, loops, &curves);
+            let targets = regions.map(|regions| region_targets(sketch, regions));
+            return Ok((differences, targets));
+        }
         if differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
         }
