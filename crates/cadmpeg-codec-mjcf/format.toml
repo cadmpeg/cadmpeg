@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "mjcf"
+name = "MJCF"
+scopes = ["mjcf", "mujoco"]
+codec = "MjcfCodec"
+extensions = ["mjcf", "xml"]
+
+[write]
+extensions = ["mjcf", "xml"]
+binary = false

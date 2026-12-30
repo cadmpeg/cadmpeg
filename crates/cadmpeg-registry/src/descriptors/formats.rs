@@ -159,6 +159,17 @@ reader!(
     &["m3d", "a3d", "cdw"],
     || Box::new(cadmpeg_codec_kompas::KompasCodec)
 );
+#[cfg(feature = "mjcf")]
+writable!(
+    MJCF,
+    MJCF_OUTPUT,
+    cadmpeg_ir::format_id!("mjcf"),
+    &["mjcf", "xml"],
+    || Box::new(cadmpeg_codec_mjcf::MjcfCodec),
+    &["mjcf", "xml"],
+    super::OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_mjcf::MjcfCodec)
+);
 #[cfg(feature = "nwd")]
 reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
     Box::new(cadmpeg_codec_nwd::NwdCodec)
@@ -374,6 +385,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &JT,
     #[cfg(feature = "kompas")]
     &KOMPAS,
+    #[cfg(feature = "mjcf")]
+    &MJCF,
     #[cfg(feature = "nwd")]
     &NWD,
     #[cfg(feature = "nx")]

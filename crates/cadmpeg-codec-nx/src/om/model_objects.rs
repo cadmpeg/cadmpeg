@@ -21,7 +21,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::pattern::PatternAtom;
 use super::sketch_constraints::{
-    parse_sketch_constraints, GeomEntityKind, ResolvedSketchConstraint,
+    parse_sketch_constraints, GeomEntityEntry, GeomEntityKind, ResolvedSketchConstraint,
+    ResolvedSketchVertex, SketchConstraintInput,
 };
 
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
@@ -494,6 +495,13 @@ pub(super) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             let token = super::state_index::StateIndexToken::read_at(bytes, *at)?;
             *at = at.checked_add(token.raw().len())?;
             Some(ModelRef::Index(usize::try_from(token.value()).ok()?))
+        }
+        0x91..=0x9f => {
+            let b1 = *bytes.get(at.checked_add(1)?)?;
+            let b2 = *bytes.get(at.checked_add(2)?)?;
+            *at = at.checked_add(3)?;
+            let value = (usize::from(b0 & 0x0f) << 16) | (usize::from(b1) << 8) | usize::from(b2);
+            Some(ModelRef::Index(value))
         }
         _ => None,
     }
@@ -992,6 +1000,7 @@ pub(crate) struct ResolvedSketch {
     pub(crate) entities: Vec<ResolvedSketchEntity>,
     pub(crate) geom_list_decoded: bool,
     pub(crate) unprojected_entity_count: usize,
+    pub(crate) vertices: Vec<ResolvedSketchVertex>,
     pub(crate) constraints: Vec<ResolvedSketchConstraint>,
     pub(crate) constraint_list_decoded: bool,
     pub(crate) unread_constraint_count: usize,
@@ -1148,7 +1157,8 @@ fn parse_sketch_new_sketch(
                             }
                             _ => GeomEntityKind::OtherCurve,
                         };
-                        geom_entities.insert(target, (object_id, kind));
+                        let ent_pos = entities.len();
+                        geom_entities.insert(target, (object_id, kind, ent_pos));
                         entities.push(ResolvedSketchEntity {
                             object_id,
                             source_offset,
@@ -1165,14 +1175,31 @@ fn parse_sketch_new_sketch(
         }
     }
 
+    let geom_entries: BTreeMap<usize, GeomEntityEntry<'_>> = geom_entities
+        .into_iter()
+        .filter_map(|(target, (object_id, kind, ent_pos))| {
+            let curve = &entities.get(ent_pos)?.curve;
+            Some((
+                target,
+                GeomEntityEntry {
+                    object_id,
+                    kind,
+                    curve,
+                },
+            ))
+        })
+        .collect();
     let parsed_constraints = parse_sketch_constraints(
         table,
-        index,
-        bytes,
-        [u, v, w],
-        &reference_entities,
-        &geom_entities,
-        length_scale,
+        &SketchConstraintInput {
+            sketch_index: index,
+            sketch_bytes: bytes,
+            basis: [u, v, w],
+            ref_entities: &reference_entities,
+            geom_entities: &geom_entries,
+            length_scale,
+            tolerances,
+        },
     );
 
     Some(ResolvedSketch {
@@ -1181,6 +1208,7 @@ fn parse_sketch_new_sketch(
         entities,
         geom_list_decoded,
         unprojected_entity_count,
+        vertices: parsed_constraints.vertices,
         constraints: parsed_constraints.constraints,
         constraint_list_decoded: parsed_constraints.list_decoded,
         unread_constraint_count: parsed_constraints.unread_count,
@@ -1686,16 +1714,26 @@ fn read_chain_rows(
     Some(())
 }
 
+/// Resolves a unique match across candidate object tables for `oid`.
+pub(crate) fn resolve_unique_oid<Tab, Out>(
+    tables: &[Tab],
+    oid: u32,
+    index: impl Fn(&Tab, u32) -> Option<usize>,
+    mut decode: impl FnMut(&Tab, usize) -> Option<Out>,
+) -> Option<Out> {
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let idx = index(table, oid)?;
+        decode(table, idx)
+    }))
+}
+
 /// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
 pub(crate) fn resolve_unique_model<T>(
     tables: &[ModelObjectTable<'_>],
     oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+    decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    super::unique_candidate(tables.iter().filter_map(|table| {
-        let index = table.index_by_oid(oid)?;
-        decode(table, index)
-    }))
+    resolve_unique_oid(tables, oid, ModelObjectTable::index_by_oid, decode)
 }
 
 #[cfg(test)]

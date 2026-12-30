@@ -1149,18 +1149,7 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
 }
 
 pub(crate) fn create_body(operation: &mut FeatureOperation) {
-    let Some(output) = operation.solid_output_mut() else {
-        return;
-    };
-    if matches!(
-        output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ) {
-        output.boolean = Some(Boolean::NewBody);
-    }
+    operation.promote_leading_new_body();
 }
 
 /// Let the first active feature, and each suppressed one before it, create the

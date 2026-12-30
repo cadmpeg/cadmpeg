@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::projection;
 use super::*;
-use super::{face_placement, projection};
 use cadmpeg_test_support::bytes::push_fields;
 
 fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Vec<u8> {
@@ -114,15 +114,15 @@ fn a_spline_point_on_the_curve_with_empty_maps_is_coincident() {
 }
 
 #[test]
-fn a_face_exclusion_drops_an_off_curve_spline_point_from_the_count() {
-    use crate::sketch::exclude_face_placed;
-
+fn a_spline_point_off_the_curve_stays_native_and_is_counted() {
     let inventory = cubic_with_spline_point(true, false);
-    let mut projected = projection(&inventory);
+    let projected = projection(&inventory);
     assert_eq!(projected.native_spline_points, 1);
-    let face = face_placement(&inventory.sketches[0].header, 1, 30);
-    exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
-    assert!(projected.reads.constraints.is_empty());
-    assert_eq!(projected.assembly_face_constraints, 1);
-    assert_eq!(projected.native_spline_points, 0);
+    assert_eq!(projected.reads.constraints.len(), 1);
+    let relation = &projected.reads.constraints[0].design.relation;
+    assert!(matches!(
+        relation,
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. }
+            if kind.as_str() == "inventor:spline_point"
+    ));
 }

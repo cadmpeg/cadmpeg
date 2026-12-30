@@ -49,11 +49,10 @@ pub(super) fn operation<'a>(
             .is_some_and(|found| crate::pmdc::type_id_eq(found, type_id))
     };
     let mut distinct = HashSet::new();
-    if !items
-        .references()
-        .iter()
-        .all(|member| of_type(member, super::FACE_ITEM_TYPE) && distinct.insert(member.index()))
-    {
+    if !items.references().iter().all(|member| {
+        of_type(member, crate::pmdc::class_offsets::FACE_ITEM_TYPE)
+            && distinct.insert(member.index())
+    }) {
         return Err(FACES);
     }
     let boolean = |reference: &PmDcReference| {

@@ -124,3 +124,22 @@ fn a_repeated_knot_at_the_end_of_an_unclamped_domain_keeps_the_curve() {
         }
     }
 }
+
+#[test]
+fn de_boor_blend_checks_bounds_and_handles_weights_and_zero_spans() {
+    let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let mut work = [[0.0, 0.0], [1.0, 2.0], [2.0, 1.0], [3.0, 0.0]];
+    let mut weights = [1.0, 2.0, 1.0, 1.0];
+    assert!(super::de_boor_blend(3, &knots[..5], 0, 0.25, &mut work, None, 0.0).is_none());
+    assert!(super::de_boor_blend(3, &knots, 0, 0.25, &mut work[..3], None, 0.0).is_none());
+    assert!(
+        super::de_boor_blend(3, &knots, 0, 0.25, &mut work, Some(&mut weights[..3]), 0.0).is_none()
+    );
+    assert!(super::de_boor_blend(3, &knots, 0, 0.5, &mut work, Some(&mut weights), 0.0).is_some());
+    assert_eq!(work[3], [1.5, 1.125]);
+    assert_eq!(weights[3], 1.375);
+    let mut zero_span = [[1.0], [2.0], [4.0]];
+    let repeated = [0.0, 0.0, 0.0, 0.0, 1.0];
+    assert!(super::de_boor_blend(2, &repeated, 0, 0.0, &mut zero_span, None, 0.0).is_some());
+    assert_eq!(zero_span[2], [1.0]);
+}
