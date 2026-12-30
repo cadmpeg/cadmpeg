@@ -17,6 +17,7 @@ use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
 use crate::design::ids::{FeatureId, SheetMetalRuleId};
 use crate::design::options::{NativeOptions, ProfileRef, Thickness};
+use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::selection::{DefinitionRef, OrderedSelection, SetSelection};
 use crate::ids::{Identity, ProductDefinitionId};
 use crate::scalar::{
@@ -100,6 +101,44 @@ pub struct SheetMetalRule {
 }
 
 arena_record!(SheetMetalRule, DesignSheetMetalRule, id);
+
+/// Whether the K-factor `value` keeps the neutral line inside the sheet.
+#[must_use]
+pub fn k_factor_in_sheet(value: f64) -> bool {
+    (0.0..=1.0).contains(&value)
+}
+
+/// Removes from `rules` each K-factor that puts the neutral line outside the
+/// sheet, a literal one or one whose parameter in `parameters` stores such a
+/// value. The parameter stays. Returns what was removed, one text for each rule.
+pub fn refuse_k_factors_outside_sheet(
+    rules: &mut [SheetMetalRule],
+    parameters: &[DesignParameter],
+) -> Vec<String> {
+    rules
+        .iter_mut()
+        .filter_map(|rule| {
+            let factor = match &rule.allowance {
+                Some(BendAllowance::KFactor(Dimension::Literal(factor))) => factor.get(),
+                Some(BendAllowance::KFactor(Dimension::Parameter(id))) => {
+                    match &parameters.iter().find(|held| held.id == *id)?.value {
+                        Some(ParameterValue::Number(factor)) => factor.get(),
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+            if k_factor_in_sheet(factor) {
+                return None;
+            }
+            rule.allowance = None;
+            Some(format!(
+                "sheet-metal rule {}: the K-factor {factor} puts the neutral line outside the sheet; the rule states no bend allowance",
+                rule.id
+            ))
+        })
+        .collect()
+}
 
 /// How the flat length of a bend is found.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]

@@ -404,9 +404,17 @@ pub(crate) fn project_rule<'a>(
         }
     }
     match table.and_then(|table| rule(&table.sheet_metal, definition, &mut notes)) {
-        Ok(Some(rule)) => {
+        Ok(Some(mut rule)) => {
             ctx.charge_entities(1, "project Solid Edge sheet-metal rule")?;
             losses.extend(notes);
+            losses.extend(
+                cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+                    std::slice::from_mut(&mut rule),
+                    &[],
+                )
+                .into_iter()
+                .map(|refused| SolidEdgeLossCode::SheetMetalBendValueUnstated.note(refused)),
+            );
             ir.design.sheet_metal_rules.push(rule);
         }
         Ok(None) => {}

@@ -141,6 +141,21 @@ fn a_rule_with_one_positive_relief_value_states_it_and_keeps_the_zero_native() {
 }
 
 #[test]
+fn a_k_factor_outside_the_sheet_states_no_allowance() {
+    let mut records = records(0.0);
+    for record in &mut records {
+        if record.0 == 8 {
+            record.1 = 1.5;
+        }
+    }
+    let result = base_tab(0.002, 2.0, Some(variable_table(12, &records)));
+    let rules = &result.ir().design.sheet_metal_rules;
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].allowance, None);
+    assert!(codes(&result).contains(&"sheet-metal.bend-value-unstated".to_owned()));
+}
+
+#[test]
 fn twelve_records_state_a_rule() {
     let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(0.0))));
     let rules = &result.ir().design.sheet_metal_rules;

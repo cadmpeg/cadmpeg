@@ -1081,6 +1081,24 @@ pub(super) mod synthetic {
     }
 
     #[test]
+    fn a_k_factor_outside_the_sheet_states_no_allowance() {
+        let mut history = sheet_metal_history(2.0);
+        for parameter in &mut history.parameters {
+            if parameter.name == "AD_KFactor" {
+                parameter.value = 1.5;
+            }
+        }
+        let (ir, losses) = project_of(&history);
+        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+            panic!("one rule");
+        };
+        assert!(rule.allowance.is_none());
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()));
+    }
+
+    #[test]
     fn a_thickness_that_is_no_positive_length_keeps_the_rule_without_thickness() {
         let (ir, losses) = project_of(&sheet_metal_history(0.0));
         let [rule] = ir.design.sheet_metal_rules.as_slice() else {
