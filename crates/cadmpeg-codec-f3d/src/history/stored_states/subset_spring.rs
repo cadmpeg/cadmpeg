@@ -439,7 +439,10 @@ impl AdmitsTracker {
     pub(crate) fn add_curve_carrier(&mut self, curve: &Curve) {
         Self::update_carrier(
             &mut self.curves,
-            curve.geometry.procedural_construction().map(|c| c.as_str()),
+            curve
+                .geometry
+                .procedural_construction()
+                .map(ProceduralCurveId::as_str),
             curve.id.as_str(),
             true,
         );
@@ -448,7 +451,10 @@ impl AdmitsTracker {
     pub(crate) fn remove_curve_carrier(&mut self, curve: &Curve) {
         Self::update_carrier(
             &mut self.curves,
-            curve.geometry.procedural_construction().map(|c| c.as_str()),
+            curve
+                .geometry
+                .procedural_construction()
+                .map(ProceduralCurveId::as_str),
             curve.id.as_str(),
             false,
         );
@@ -473,7 +479,7 @@ impl AdmitsTracker {
             surface
                 .geometry
                 .procedural_construction()
-                .map(|c| c.as_str()),
+                .map(ProceduralSurfaceId::as_str),
             surface.id.as_str(),
             true,
         );
@@ -485,7 +491,7 @@ impl AdmitsTracker {
             surface
                 .geometry
                 .procedural_construction()
-                .map(|c| c.as_str()),
+                .map(ProceduralSurfaceId::as_str),
             surface.id.as_str(),
             false,
         );

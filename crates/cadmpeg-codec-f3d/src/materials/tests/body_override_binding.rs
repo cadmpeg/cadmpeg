@@ -347,7 +347,7 @@ fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
     let mut losses = Vec::new();
     let channels = crate::materials::named_act_channels(
         format_args!("f3d:test:binding#7"),
-        Some(None),
+        crate::materials::ActLookup::Ambiguous,
         &mut losses,
     )
     .expect("ambiguous channels");
@@ -395,13 +395,13 @@ fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
     let meta = MetaStream {
         types: vec![SegmentTypeData {
             byte_offset: 0,
-            type_guid: cadmpeg_f3d_native::records::references::DesignRelaxedGuidText::try_from(
+            type_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 BROWSER_NODE_TYPE_GUID.to_owned(),
             )
             .unwrap(),
             type_guid_offset: 0,
             base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
-                value: cadmpeg_f3d_native::records::references::DesignRelaxedGuidText::try_from(
+                value: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     BROWSER_NODE_BASE_TYPE_GUID.to_owned(),
                 )
                 .unwrap(),

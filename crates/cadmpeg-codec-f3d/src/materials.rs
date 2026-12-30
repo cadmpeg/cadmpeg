@@ -87,20 +87,36 @@ fn asset_scope(id: &str) -> Option<String> {
         .or_else(|| entry.rsplit_once('/').map(|(asset, _)| asset.to_owned()))
 }
 
+enum ActLookup<'a> {
+    Absent,
+    Ambiguous,
+    One(&'a ActEntity),
+}
+
+impl<'a> ActLookup<'a> {
+    fn from_entry(entry: Option<&Option<&'a ActEntity>>) -> Self {
+        match entry {
+            Some(Some(entity)) => Self::One(entity),
+            Some(None) => Self::Ambiguous,
+            None => Self::Absent,
+        }
+    }
+}
+
 fn named_act_channels(
     owner: std::fmt::Arguments<'_>,
-    entity: Option<Option<&&ActEntity>>,
+    entity: ActLookup<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, CodecError> {
     let entity = match entity {
-        Some(Some(entity)) => Some(entity),
-        Some(None) => {
+        ActLookup::One(entity) => Some(entity),
+        ActLookup::Ambiguous => {
             losses.push(F3dLossCode::ActEntityAmbiguous.note(format!(
                 "{owner}: multiple ACT entities share the same entity suffix in this asset scope; ACT channels are omitted."
             )));
             None
         }
-        None => None,
+        ActLookup::Absent => None,
     };
     Ok(cadmpeg_core::text::named_entries(
         owner,
@@ -1376,9 +1392,7 @@ pub(crate) fn bind_with_body_bindings(
                     "f3d:appearance:body#{}:{}",
                     over.entity_suffix, over.visual_guid
                 ),
-                act_map
-                    .get(&(over.asset_scope.clone(), over.entity_suffix))
-                    .map(Option::as_ref),
+                ActLookup::from_entry(act_map.get(&(over.asset_scope.clone(), over.entity_suffix))),
                 &mut losses,
             )?,
             ..AppearanceBinding::new(
@@ -2447,13 +2461,11 @@ fn window_start(library: usize) -> usize {
 fn physical_library_span(strings: &[(usize, String)], index: usize) -> Option<(usize, usize)> {
     if strings[index].1 == cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID {
         Some((index, index))
-    } else if let Some(prev) = index
-        .checked_sub(1)
-        .filter(|&prev| names_physical_material(&strings[prev..=index]))
-    {
-        Some((prev, index))
     } else {
-        None
+        index
+            .checked_sub(1)
+            .filter(|&prev| names_physical_material(&strings[prev..=index]))
+            .map(|prev| (prev, index))
     }
 }
 
@@ -2581,9 +2593,9 @@ fn bind_bodies(
                     assignment.entity_id.as_str(),
                     assignment.visual_guid
                 ),
-                act_map
-                    .get(&(asset_scope(&assignment.id), assignment.entity_id.suffix()))
-                    .map(Option::as_ref),
+                ActLookup::from_entry(
+                    act_map.get(&(asset_scope(&assignment.id), assignment.entity_id.suffix())),
+                ),
                 losses,
             )?,
             ..AppearanceBinding::new(

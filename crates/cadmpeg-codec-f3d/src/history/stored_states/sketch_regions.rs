@@ -223,12 +223,12 @@ impl Bodies {
 
 fn shift_node<Id: Eq + Hash + Clone, ParentId: Eq + Hash + Clone, Node: Default>(
     nodes: &mut FastMap<Id, Node>,
-    id: &Id,
-    change: Change,
-    delta: Tally,
-    tally_mut: impl FnOnce(&mut Node) -> &mut Tally,
-    parents: impl FnOnce(&Node) -> &Multiset<ParentId>,
-    is_vacant: impl FnOnce(&Node) -> bool,
+    (id, change, delta): (&Id, Change, Tally),
+    (tally_mut, parents, is_vacant): (
+        impl FnOnce(&mut Node) -> &mut Tally,
+        impl FnOnce(&Node) -> &Multiset<ParentId>,
+        impl FnOnce(&Node) -> bool,
+    ),
     mut propagate: impl FnMut(&ParentId, Tally) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     if delta.is_zero() {
@@ -248,12 +248,12 @@ fn shift_node<Id: Eq + Hash + Clone, ParentId: Eq + Hash + Clone, Node: Default>
 
 fn link_node<Id: Eq + Hash + Clone, ParentId: Eq + Hash + Clone, Node: Default, T>(
     nodes: &mut FastMap<Id, Node>,
-    id: &Id,
-    parent: &ParentId,
-    change: Change,
-    parents_mut: impl FnOnce(&mut Node) -> &mut Multiset<ParentId>,
-    contribution: impl FnOnce(&Node) -> Result<T, CodecError>,
-    is_vacant: impl FnOnce(&Node) -> bool,
+    (id, parent, change): (&Id, &ParentId, Change),
+    (parents_mut, contribution, is_vacant): (
+        impl FnOnce(&mut Node) -> &mut Multiset<ParentId>,
+        impl FnOnce(&Node) -> Result<T, CodecError>,
+        impl FnOnce(&Node) -> bool,
+    ),
     propagate: impl FnOnce(T) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     let node = nodes.entry(id.clone()).or_default();
@@ -310,12 +310,12 @@ impl Regions {
     fn link(&mut self, region: &RegionId, body: &BodyId, change: Change) -> Result<(), CodecError> {
         link_node(
             &mut self.nodes,
-            region,
-            body,
-            change,
-            |node| &mut node.bodies,
-            |node| Ok(node.tally.verdict()),
-            RegionNode::is_vacant,
+            (region, body, change),
+            (
+                |node| &mut node.bodies,
+                |node| Ok(node.tally.verdict()),
+                RegionNode::is_vacant,
+            ),
             |verdict| {
                 self.bodies
                     .adjust(body, change, 1, u64::from(verdict == Verdict::Fails))
@@ -346,12 +346,12 @@ impl Shells {
     fn shift(&mut self, shell: &ShellId, change: Change, delta: Tally) -> Result<(), CodecError> {
         shift_node(
             &mut self.nodes,
-            shell,
-            change,
-            delta,
-            |node| &mut node.tally,
-            |node| &node.regions,
-            ShellNode::is_vacant,
+            (shell, change, delta),
+            (
+                |node| &mut node.tally,
+                |node| &node.regions,
+                ShellNode::is_vacant,
+            ),
             |region, scaled| self.regions.shift(region, change, scaled),
         )
     }
@@ -367,12 +367,12 @@ impl Shells {
     ) -> Result<(), CodecError> {
         link_node(
             &mut self.nodes,
-            shell,
-            region,
-            change,
-            |node| &mut node.regions,
-            |node| node.tally.changed(Change::Add, own),
-            ShellNode::is_vacant,
+            (shell, region, change),
+            (
+                |node| &mut node.regions,
+                |node| node.tally.changed(Change::Add, own),
+                ShellNode::is_vacant,
+            ),
             |delta| self.regions.shift(region, change, delta),
         )
     }
@@ -409,12 +409,12 @@ impl Faces {
     fn shift(&mut self, face: &FaceId, change: Change, delta: Tally) -> Result<(), CodecError> {
         shift_node(
             &mut self.nodes,
-            face,
-            change,
-            delta,
-            |node| &mut node.loop_tally,
-            |node| &node.shells,
-            FaceNode::is_vacant,
+            (face, change, delta),
+            (
+                |node| &mut node.loop_tally,
+                |node| &node.shells,
+                FaceNode::is_vacant,
+            ),
             |shell, scaled| self.shells.shift(shell, change, scaled),
         )
     }
@@ -439,12 +439,12 @@ impl Faces {
     fn link(&mut self, face: &FaceId, shell: &ShellId, change: Change) -> Result<(), CodecError> {
         link_node(
             &mut self.nodes,
-            face,
-            shell,
-            change,
-            |node| &mut node.shells,
-            FaceNode::tally,
-            FaceNode::is_vacant,
+            (face, shell, change),
+            (
+                |node| &mut node.shells,
+                FaceNode::tally,
+                FaceNode::is_vacant,
+            ),
             |delta| self.shells.shift(shell, change, delta),
         )
     }
@@ -472,12 +472,12 @@ impl Loops {
     fn shift(&mut self, ring: &LoopId, change: Change, delta: Tally) -> Result<(), CodecError> {
         shift_node(
             &mut self.nodes,
-            ring,
-            change,
-            delta,
-            |node| &mut node.tally,
-            |node| &node.faces,
-            LoopNode::is_vacant,
+            (ring, change, delta),
+            (
+                |node| &mut node.tally,
+                |node| &node.faces,
+                LoopNode::is_vacant,
+            ),
             |face, scaled| self.faces.shift(face, change, scaled),
         )
     }
@@ -485,12 +485,12 @@ impl Loops {
     fn link(&mut self, ring: &LoopId, face: &FaceId, change: Change) -> Result<(), CodecError> {
         link_node(
             &mut self.nodes,
-            ring,
-            face,
-            change,
-            |node| &mut node.faces,
-            |node| Ok(node.tally),
-            LoopNode::is_vacant,
+            (ring, face, change),
+            (
+                |node| &mut node.faces,
+                |node| Ok(node.tally),
+                LoopNode::is_vacant,
+            ),
             |delta| self.faces.shift(face, change, delta),
         )
     }
@@ -549,12 +549,12 @@ impl Edges {
     fn coedge(&mut self, edge: &EdgeId, ring: &LoopId, change: Change) -> Result<(), CodecError> {
         link_node(
             &mut self.nodes,
-            edge,
-            ring,
-            change,
-            |node| &mut node.loops,
-            |node| Ok(node.coedge_tally()),
-            EdgeNode::is_vacant,
+            (edge, ring, change),
+            (
+                |node| &mut node.loops,
+                |node| Ok(node.coedge_tally()),
+                EdgeNode::is_vacant,
+            ),
             |delta| self.loops.shift(ring, change, delta),
         )
     }
@@ -633,10 +633,10 @@ pub(crate) struct SketchRegionState<K> {
 fn remove_entry<K: Ord, R>(
     rows: &mut BTreeMap<K, R>,
     graph: &mut Edges,
-    key: K,
+    key: &K,
     apply: impl FnOnce(&mut Edges, &R, Change) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
-    match rows.remove(&key) {
+    match rows.remove(key) {
         Some(row) => apply(graph, &row, Change::Remove),
         None => Ok(()),
     }
@@ -652,7 +652,7 @@ fn upsert_entry<K: Ord + Copy, R: PartialEq>(
     if rows.get(&key) == Some(&next) {
         return Ok(());
     }
-    remove_entry(rows, graph, key, &apply)?;
+    remove_entry(rows, graph, &key, &apply)?;
     apply(graph, &next, Change::Add)?;
     rows.insert(key, next);
     Ok(())
@@ -731,7 +731,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
     }
 
     pub(crate) fn remove_region(&mut self, key: K) -> Result<(), CodecError> {
-        remove_entry(&mut self.regions, &mut self.graph, key, Self::apply_region)
+        remove_entry(&mut self.regions, &mut self.graph, &key, Self::apply_region)
     }
 
     pub(crate) fn upsert_shell(&mut self, key: K, row: &Shell) -> Result<(), CodecError> {
@@ -753,7 +753,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
     }
 
     pub(crate) fn remove_shell(&mut self, key: K) -> Result<(), CodecError> {
-        remove_entry(&mut self.shells, &mut self.graph, key, Self::apply_shell)
+        remove_entry(&mut self.shells, &mut self.graph, &key, Self::apply_shell)
     }
 
     pub(crate) fn upsert_face(&mut self, key: K, row: &Face) -> Result<(), CodecError> {
@@ -771,7 +771,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
     }
 
     pub(crate) fn remove_face(&mut self, key: K) -> Result<(), CodecError> {
-        remove_entry(&mut self.faces, &mut self.graph, key, Self::apply_face)
+        remove_entry(&mut self.faces, &mut self.graph, &key, Self::apply_face)
     }
 
     pub(crate) fn upsert_loop(&mut self, key: K, row: &Loop) -> Result<(), CodecError> {
@@ -789,7 +789,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
     }
 
     pub(crate) fn remove_loop(&mut self, key: K) -> Result<(), CodecError> {
-        remove_entry(&mut self.loops, &mut self.graph, key, Self::apply_loop)
+        remove_entry(&mut self.loops, &mut self.graph, &key, Self::apply_loop)
     }
 
     pub(crate) fn upsert_coedge(&mut self, key: K, row: &Coedge) -> Result<(), CodecError> {
@@ -807,7 +807,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
     }
 
     pub(crate) fn remove_coedge(&mut self, key: K) -> Result<(), CodecError> {
-        remove_entry(&mut self.coedges, &mut self.graph, key, Self::apply_coedge)
+        remove_entry(&mut self.coedges, &mut self.graph, &key, Self::apply_coedge)
     }
 
     pub(crate) fn upsert_attribute(
@@ -829,7 +829,7 @@ impl<K: Ord + Copy> SketchRegionState<K> {
         remove_entry(
             &mut self.attributes,
             &mut self.graph,
-            key,
+            &key,
             Self::apply_attribute,
         )
     }

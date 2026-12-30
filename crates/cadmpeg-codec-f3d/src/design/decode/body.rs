@@ -1785,6 +1785,7 @@ fn node_visibility(
     (out, ambiguous)
 }
 
+#[cfg(test)]
 pub(crate) fn scanned_browser_node_entities(bytes: &[u8], workers: usize) -> FastMap<String, u64> {
     let mut entities = FastMap::default();
     let mut ambiguous = FastSet::default();
@@ -1802,16 +1803,20 @@ pub(crate) fn scanned_browser_node_entities(bytes: &[u8], workers: usize) -> Fas
     entities
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 struct ScannedBrowserNodeIdentity {
     guid: String,
     entity_suffix: u64,
 }
 
+#[cfg(test)]
 const GUID_LEN_NEEDLE: [u8; 4] = [36, 0, 0, 0];
+#[cfg(test)]
 static GUID_LEN_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
     std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&GUID_LEN_NEEDLE));
 
+#[cfg(test)]
 fn has_lp_ascii_guid(bytes: &[u8], start: usize) -> bool {
     let Some(payload) = start.checked_add(4).and_then(|s| {
         s.checked_add(const { 36 * 2 })
@@ -1836,6 +1841,7 @@ fn has_lp_ascii_guid(bytes: &[u8], start: usize) -> bool {
     true
 }
 
+#[cfg(test)]
 fn scan_browser_node_identities(bytes: &[u8], workers: usize) -> Vec<ScannedBrowserNodeIdentity> {
     const MIN_TAIL: usize = 4 + 36 * 2 + 2 + 9;
     const PARALLEL_THRESHOLD: usize = 256 * 1024;

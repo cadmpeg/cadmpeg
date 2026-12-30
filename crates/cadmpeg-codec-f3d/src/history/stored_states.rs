@@ -321,6 +321,46 @@ pub(crate) fn same_records_since(
 
 type Held<'r> = (Option<i64>, Option<&'r Record>);
 
+fn versions_unchanged(
+    states: &[DeltaStateView<'_>],
+    active_count: i64,
+    archived_ids: &[i64],
+    state: i64,
+    each: bool,
+    same: impl Fn(Option<i64>, Option<i64>) -> bool,
+) -> bool {
+    let mut walker = EntityVersionWalker::new(states, active_count, archived_ids);
+    let mut head = FastMap::<i64, Option<i64>>::default();
+    let mut changed = FastSet::default();
+    while let Some(index) = walker.next_step() {
+        let versions = walker.versions();
+        let reached = states[index].state_id == state;
+        if reached || each {
+            let kept = |slot: &i64| {
+                let head = head.get(slot).copied().flatten();
+                same(versions.get(*slot), head)
+            };
+            let equal = if each {
+                changed.iter().all(kept)
+            } else {
+                head.keys().all(kept)
+            };
+            if reached || !equal {
+                return equal;
+            }
+        }
+        changed.clear();
+        for change in &states[index].changes {
+            let slot = change.slot();
+            if !changed.insert(slot) {
+                return false;
+            }
+            head.entry(slot).or_insert_with(|| versions.get(slot));
+        }
+    }
+    false
+}
+
 fn compared_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -333,45 +373,6 @@ fn compared_since(
     let Ok(unbound) = unbound else {
         return Ok(false);
     };
-    fn versions_unchanged(
-        states: &[DeltaStateView<'_>],
-        active_count: i64,
-        archived_ids: &[i64],
-        state: i64,
-        each: bool,
-        same: impl Fn(Option<i64>, Option<i64>) -> bool,
-    ) -> bool {
-        let mut walker = EntityVersionWalker::new(states, active_count, archived_ids);
-        let mut head = FastMap::<i64, Option<i64>>::default();
-        let mut changed = FastSet::default();
-        while let Some(index) = walker.next_step() {
-            let versions = walker.versions();
-            let reached = states[index].state_id == state;
-            if reached || each {
-                let kept = |slot: &i64| {
-                    let head = head.get(slot).copied().flatten();
-                    same(versions.get(*slot), head)
-                };
-                let equal = if each {
-                    changed.iter().all(kept)
-                } else {
-                    head.keys().all(kept)
-                };
-                if reached || !equal {
-                    return equal;
-                }
-            }
-            changed.clear();
-            for change in &states[index].changes {
-                let slot = change.slot();
-                if !changed.insert(slot) {
-                    return false;
-                }
-                head.entry(slot).or_insert_with(|| versions.get(slot));
-            }
-        }
-        false
-    }
     match unbound {
         UnboundHistory::Pooled(pooled) => {
             let archive = pooled.archive();
@@ -2159,6 +2160,62 @@ impl StateDecoder<'_> {
         }
     }
 
+    fn classify_head<'a>(
+        held: &HeadBodies<'_>,
+        current: &BTreeSet<BodyId>,
+        selector: &engine::GraphBodySelector<'_>,
+        raw_bodies: impl IntoIterator<Item = &'a BodyId>,
+        mut is_region: impl FnMut(&BodyId) -> bool,
+        body_native_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
+    ) -> Result<Result<(Head, Vec<BodyId>), String>, CodecError> {
+        let mut graph = BTreeMap::new();
+        let mut regions = BTreeSet::new();
+        for body in raw_bodies {
+            let selected = selector.select(body)?;
+            if is_region(body) {
+                regions.insert(selected.clone());
+            }
+            graph.insert(selected, body.clone());
+        }
+        let bodies = graph.keys().cloned().collect::<BTreeSet<_>>();
+        if let Some(body) = current.iter().find(|body| !bodies.contains(*body)) {
+            return Ok(Err(format!("its head holds no body {body}")));
+        }
+        let mut keyed = BTreeMap::new();
+        for (key, body) in held.key_bodies(body_native_keys) {
+            keyed.insert(key, selector.select(body)?);
+        }
+        let selected = keyed.values().collect::<BTreeSet<_>>();
+        let mut working = BTreeMap::new();
+        let mut unnamed = bodies
+            .iter()
+            .filter(|body| {
+                !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
+            })
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !held.null_keys {
+            for (body, slot) in working_bodies(body_native_keys) {
+                if let Some(body) = unnamed.take(&selector.select(body)?) {
+                    working.insert(body, slot);
+                }
+            }
+        }
+        let kept: Vec<BodyId> = current
+            .iter()
+            .filter_map(|body| graph.get(body).cloned())
+            .collect();
+        Ok(Ok((
+            Head {
+                bodies,
+                consumed: keyed,
+                unnamed,
+                working,
+            },
+            kept,
+        )))
+    }
+
     /// Production hot-path Head decode via `F3dEngineSnapshot` -> `InitialHeadSnapshot`.
     fn head_snapshot(
         &self,
@@ -2179,70 +2236,14 @@ impl StateDecoder<'_> {
             }
         };
 
-        fn classify_head<'a>(
-            held: &HeadBodies<'_>,
-            current: &BTreeSet<BodyId>,
-            selector: &engine::GraphBodySelector<'_>,
-            raw_bodies: impl IntoIterator<Item = &'a BodyId>,
-            mut is_region: impl FnMut(&BodyId) -> bool,
-            body_native_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
-        ) -> Result<Result<(Head, Vec<BodyId>), String>, CodecError> {
-            let mut graph = BTreeMap::new();
-            let mut regions = BTreeSet::new();
-            for body in raw_bodies {
-                let selected = selector.select(body)?;
-                if is_region(body) {
-                    regions.insert(selected.clone());
-                }
-                graph.insert(selected, body.clone());
-            }
-            let bodies = graph.keys().cloned().collect::<BTreeSet<_>>();
-            if let Some(body) = current.iter().find(|body| !bodies.contains(*body)) {
-                return Ok(Err(format!("its head holds no body {body}")));
-            }
-            let mut keyed = BTreeMap::new();
-            for (key, body) in held.key_bodies(body_native_keys) {
-                keyed.insert(key, selector.select(body)?);
-            }
-            let selected = keyed.values().collect::<BTreeSet<_>>();
-            let mut working = BTreeMap::new();
-            let mut unnamed = bodies
-                .iter()
-                .filter(|body| {
-                    !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
-                })
-                .cloned()
-                .collect::<BTreeSet<_>>();
-            if !held.null_keys {
-                for (body, slot) in working_bodies(body_native_keys) {
-                    if let Some(body) = unnamed.take(&selector.select(body)?) {
-                        working.insert(body, slot);
-                    }
-                }
-            }
-            let kept: Vec<BodyId> = current
-                .iter()
-                .filter_map(|body| graph.get(body).cloned())
-                .collect();
-            Ok(Ok((
-                Head {
-                    bodies,
-                    consumed: keyed,
-                    unnamed,
-                    working,
-                },
-                kept,
-            )))
-        }
-
         let result: Result<Result<(Head, row_snapshot::InitialHeadSnapshot), String>, CodecError> =
             match decoded {
                 HotDecoded::Incremental(out) => {
                     let eng = self.engine.borrow();
                     let selector = eng.body_selector(self.blob.namespace, self.prefix);
-                    match classify_head(
+                    match Self::classify_head(
                         held,
-                        &current,
+                        current,
                         &selector,
                         out.arenas().bodies().values().map(|b| &b.id),
                         |id| eng.is_sketch_region_body(id),
@@ -2272,9 +2273,9 @@ impl StateDecoder<'_> {
                         prefix: self.prefix,
                     };
                     let regions = crate::brep::graph_ops::sketch_region_bodies(&asm);
-                    match classify_head(
+                    match Self::classify_head(
                         held,
-                        &current,
+                        current,
                         &selector,
                         asm.bodies.iter().map(|b| &b.id),
                         |id| regions.contains(id),

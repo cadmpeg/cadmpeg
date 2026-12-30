@@ -770,7 +770,9 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
             ));
         }
         None => {
-            return Err(require_field(None::<()>, "registry", "fusion_uuid property").unwrap_err())
+            return Err(CodecError::malformed(
+                "paramesh registry has no fusion_uuid property",
+            ))
         }
     };
     let attribute_name_stream = match properties.remove("attname.amt.autodesk") {
