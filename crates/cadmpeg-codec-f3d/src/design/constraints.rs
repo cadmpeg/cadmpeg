@@ -826,7 +826,7 @@ fn exact_circular_pattern(
                 let mut instances = Vec::new();
                 let mut valid = true;
                 for offset in 1..slots.len() {
-                    let index = (seed_index + offset) % slots.len();
+                    let index = seed_index.checked_add(offset)?.checked_rem(slots.len())?;
                     let instance = slots[index].unwrap_or_default();
                     let step_index = f64_from_index(offset)?;
                     let rotation = evaluated_angle.get() * step_index / divisor;
