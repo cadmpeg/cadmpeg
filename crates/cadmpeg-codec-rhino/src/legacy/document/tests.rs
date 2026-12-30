@@ -551,7 +551,7 @@ fn v1_layer_and_spotlight_drop_only_bad_child_and_keep_siblings() {
         LAYER,
         &[
             chunk(LAYER_NAME, &v1_string("kept-layer")),
-            chunk(LAYER_STATE, &[]),
+            chunk(LAYER_NAME, &[0xff, 0xff, 0xff, 0xff]),
         ],
     );
     let mut spot_body = v1_plane();
@@ -561,7 +561,7 @@ fn v1_layer_and_spotlight_drop_only_bad_child_and_keep_siblings() {
         &[
             spot_body,
             chunk(NAME, &v1_string("kept-spot")),
-            chunk(LAYER_REFERENCE, &[]),
+            chunk(NAME, &[0xff, 0xff, 0xff, 0xff]),
         ],
     );
     let result = decoded(&[bad_layer, bad_spotlight]);

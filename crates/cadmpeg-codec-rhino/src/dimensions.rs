@@ -2398,9 +2398,10 @@ pub(crate) mod tests {
             crate::presentation::DIMSTYLE.to_wire(),
             &style_body,
         );
-        // Corrupt the class wrapper CRC so parse_class_wrapper records an IntegrityFailure warning.
-        let last = style_wrapper.len() - 1;
-        style_wrapper[last] ^= 1;
+        // Corrupt the class-data CRC byte (before the trailing 12-byte TCODE_CLASS_END)
+        // so parse_class_wrapper records an IntegrityFailure warning.
+        let crc_byte = style_wrapper.len() - 12 - 1;
+        style_wrapper[crc_byte] ^= 1;
         let mut override_body = vec![1_u8];
         override_body.extend(style_wrapper);
         let override_chunk = anonymous_chunk(ArchiveVersion::V5, 1, &override_body);

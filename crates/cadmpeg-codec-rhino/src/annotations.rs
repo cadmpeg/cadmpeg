@@ -1573,7 +1573,7 @@ mod tests {
 
     #[test]
     fn legacy_leader_reuses_dimension_annotation_grammar() {
-        let inner = crate::test_support::test_dump::LegacyAnnotation {
+        let mut inner = crate::test_support::test_dump::LegacyAnnotation {
             kind: 7,
             plane: plane(),
             points: &[[1.0, 2.0], [4.0, 8.0]],
@@ -1582,6 +1582,12 @@ mod tests {
             style_index: 12,
         }
         .chunk(ArchiveVersion::V5, 2, true, "formula", [-1, 12]);
+        // Set the legacy leader flag word (right after chunk header + version + kind)
+        // and refresh the chunk CRC.
+        inner[24..28].copy_from_slice(&2_i32.to_le_bytes());
+        let end = inner.len();
+        let crc = crc32fast::hash(&inner[12..end - 4]);
+        inner[end - 4..].copy_from_slice(&crc.to_le_bytes());
         let bytes = anonymous_chunk(ArchiveVersion::V5, 0, &inner);
         let value = decode_legacy(&bytes, ArchiveVersion::V8, "valid legacy leader");
         assert_eq!(value.rich_text, "leader");

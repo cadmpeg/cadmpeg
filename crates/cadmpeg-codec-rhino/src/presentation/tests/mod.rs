@@ -1971,9 +1971,9 @@ fn light_record_without_attributes_drains_wrapper_crc_warning() {
         crate::presentation::LIGHT.to_wire(),
         &[0x10],
     );
-    // Flip a CRC byte in the class wrapper; record has no attributes chunk.
-    let end = wrapper.len();
-    wrapper[end - 1] ^= 1;
+    // Flip the class-data CRC byte (before the trailing 12-byte TCODE_CLASS_END).
+    let crc_byte = wrapper.len() - 12 - 1;
+    wrapper[crc_byte] ^= 1;
     let record = crate::records::Record::long(0x2000_8070, 0..wrapper.len(), 0..wrapper.len());
     let mut losses = Vec::new();
     let parsed = crate::presentation::parse_light_record_attributes(
