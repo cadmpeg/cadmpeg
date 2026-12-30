@@ -77,7 +77,7 @@ fn native_reason(
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct NativeCurveSummary {
     polygon_entities: HashSet<(String, u32)>,
     counts: BTreeMap<(InventorLossCode, String, &'static str), usize>,
@@ -105,7 +105,7 @@ fn bump_reason(
 ) {
     let key = (
         loss_code(entity),
-        entity.identity.type_id.to_string(),
+        entity.identity.type_id.as_str().to_owned(),
         reason,
     );
     let count = counts.entry(key).or_insert(0_usize);
