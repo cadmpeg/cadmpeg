@@ -93,9 +93,13 @@ fn hidden_occurrence_paths(
     if hides.is_empty() {
         return Ok(Vec::new());
     }
-    let mut descent = cadmpeg_core::graph::Descent::new(cadmpeg_core::decode::u64_from_index(
-        MAX_OCCURRENCE_PATH_DEPTH.saturating_add(1),
-    ));
+    let depth_limit = MAX_OCCURRENCE_PATH_DEPTH.checked_add(1).ok_or_else(|| {
+        CodecError::NotImplemented(
+            "hidden occurrence path exceeds the placement depth limit".into(),
+        )
+    })?;
+    let mut descent =
+        cadmpeg_core::graph::Descent::new(cadmpeg_core::decode::u64_from_index(depth_limit));
     descent.start(0_u64);
     while let Some((parent, index)) =
         descent.next_edge(|parent| edges_by_parent.get(&parent).map_or(0, Vec::len))
