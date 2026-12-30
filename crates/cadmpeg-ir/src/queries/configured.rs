@@ -146,15 +146,17 @@ pub(super) fn nested_statements<'a>(
 }
 
 impl Design {
-    /// The configuration that an occurrence selects of `prototype`, its part
-    /// in force, from the `statements` of a configuration and of its base's
-    /// `own`. A selection stated for a part that another took the place of
-    /// does not apply, unless it names a configuration of `prototype` (§8.1).
+    /// The configuration that the occurrence `record` selects of `prototype`,
+    /// its part in force, from the arrangements in force, the `statements` of
+    /// a configuration and its base's `own`. A selection stated for a part
+    /// that another took the place of does not apply, unless it names a
+    /// configuration of `prototype` (§8.1).
     pub(super) fn selected_of<'a>(
         &self,
         prototype: &ProductDefinitionId,
+        arrangements: &[&'a Arrangement],
         statements: &[(&'a OccurrenceOverride, &ProductDefinitionId)],
-        base: &ProductDefinitionId,
+        record: &Occurrence,
         own: Option<&'a OccurrenceDesign>,
     ) -> Option<&'a ConfigurationRef> {
         let holds = |reference: &ConfigurationRef| match reference {
@@ -164,10 +166,16 @@ impl Design {
                 .iter()
                 .any(|candidate| &candidate.id == id && &candidate.scope == prototype),
         };
-        statements
+        arrangements
             .iter()
-            .map(|(entry, part)| (entry.configuration.as_ref(), *part))
-            .chain([(own.and_then(|own| own.configuration.as_ref()), base)])
+            .filter_map(|level| level.overrides.occurrences.get(&record.id))
+            .map(|entry| (entry, prototype))
+            .chain(statements.iter().copied())
+            .map(|(entry, part)| (entry.configuration.as_ref(), part))
+            .chain([(
+                own.and_then(|own| own.configuration.as_ref()),
+                &record.prototype,
+            )])
             .filter_map(|(selected, part)| Some((selected?, part)))
             .find(|(selected, part)| *part == prototype || holds(selected))
             .map(|(selected, _)| selected)
@@ -359,7 +367,7 @@ impl CadIr {
                     .or(record.transform),
                 configuration: self
                     .design
-                    .selected_of(prototype, &statements, &record.prototype, own)
+                    .selected_of(prototype, &levels.arrangements, &statements, record, own)
                     .cloned(),
                 prototype: prototype.clone(),
                 grounded: entries

@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "nwd", "fbx", "cocreate", "ckd", "kompas", "c3d", "topsolid", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "mjcf", "nwd", "fbx", "cocreate", "ckd", "kompas", "c3d", "topsolid", "xt", "3dxml", "jt",
   "onshape",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "cgr", "xt", "3dxml", "jt",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "qif", "brlcad", "xt", "3dxml", "jt",
@@ -57,6 +57,7 @@ dwf = ["dep:cadmpeg-codec-dwf"]
 fbx = ["dep:cadmpeg-codec-fbx"]
 vda = ["dep:cadmpeg-codec-vda"]
 
+mjcf = ["dep:cadmpeg-codec-mjcf"]
 nwd = ["dep:cadmpeg-codec-nwd"]
 ckd = ["dep:cadmpeg-codec-ckd"]
 
@@ -130,6 +131,7 @@ cadmpeg-codec-dwf = { path = "../cadmpeg-codec-dwf", optional = true }
 cadmpeg-codec-fbx = { path = "../cadmpeg-codec-fbx", optional = true }
 cadmpeg-codec-vda = { path = "../cadmpeg-codec-vda", optional = true }
 
+cadmpeg-codec-mjcf = { path = "../cadmpeg-codec-mjcf", optional = true }
 cadmpeg-codec-nwd = { path = "../cadmpeg-codec-nwd", optional = true }
 cadmpeg-codec-ckd = { path = "../cadmpeg-codec-ckd", optional = true }
 
@@ -1141,6 +1143,14 @@ test = false
 doc = false
 bench = false
 required-features = ["vda"]
+
+[[bin]]
+name = "mjcf_codec"
+path = "fuzz_targets/mjcf_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["mjcf"]
 
 [[bin]]
 name = "nwd_codec"

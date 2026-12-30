@@ -972,8 +972,8 @@ impl PathResolver<'_> {
     /// The configuration of its prototype that an occurrence selects,
     /// resolved in the configuration of its scope that applies to it: the
     /// path step's own, else its `OccurrenceDesign.configuration` resolved
-    /// through that configuration (§5.1, §5.11). An arrangement states none
-    /// (part 10).
+    /// through that configuration and then through the arrangements in
+    /// force there (§5.1, §5.11).
     fn selected_reference(
         &self,
         level: &Level<'_>,
@@ -991,8 +991,9 @@ impl PathResolver<'_> {
                 let own = scope.occurrences.get(level.occurrence);
                 let selected = self.design.selected_of(
                     level.prototype,
+                    &level.arrangements,
                     &statements,
-                    &level.record.prototype,
+                    level.record,
                     own,
                 );
                 let stated = own.is_some_and(|own| own.configuration.is_some())
