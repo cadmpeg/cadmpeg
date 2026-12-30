@@ -319,9 +319,11 @@ pub(in super::super) fn unique_feature_revolution_extent(
     records: &[crate::feature::rows::FeatureRevolutionExtent],
     feature_id: u32,
 ) -> Option<&crate::feature::rows::FeatureRevolutionExtent> {
-    records
-        .iter()
-        .find(|record| record.feature_id == feature_id)
+    crate::uniqueness::exactly_one(
+        records
+            .iter()
+            .filter(|record| record.feature_id == feature_id),
+    )
 }
 
 #[cfg(test)]

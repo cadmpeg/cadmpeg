@@ -376,3 +376,46 @@ fn a_saved_retained_table_circle_is_the_profile() {
     });
     assert_retained_circle_is_the_profile(&scan);
 }
+
+#[test]
+fn dropped_duplicate_relation_constraint_emits_a_loss_note() {
+    let mut scan = empty_section_scan();
+    let definition = &mut scan.features.definitions[0];
+    definition.saved_section = None;
+    let relation = |offset| crate::feature::definitions::FeatureRelation {
+        relation_id: 1,
+        used: 1,
+        operands: Vec::new(),
+        operand_vectors: None,
+        sign: 1,
+        dimension_id: None,
+        relation_type: 1,
+        body: Vec::new(),
+        offset,
+    };
+    definition.relations = Some(crate::feature::definitions::FeatureRelationTable {
+        declared_count: 2,
+        entity_ref: None,
+        rows: vec![relation(10), relation(20)],
+        rows_end: Some(30),
+        skamps: None,
+        triples: None,
+        offset: 0,
+    });
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_sketches(
+            ctx,
+            &scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer the sketches");
+    assert!(
+        !losses.is_empty(),
+        "expected a loss note when duplicate relation constraints are dropped"
+    );
+}

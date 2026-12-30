@@ -146,3 +146,18 @@ fn current_material_rows_reject_a_conflicting_creation_recipe() {
         assert_eq!(scan.features.operations[0], audit);
     }
 }
+
+#[test]
+fn duplicate_revolution_extent_records_are_rejected() {
+    let records = [
+        crate::feature::rows::FeatureRevolutionExtent {
+            feature_id: 17,
+            offset: 100,
+        },
+        crate::feature::rows::FeatureRevolutionExtent {
+            feature_id: 17,
+            offset: 200,
+        },
+    ];
+    assert!(super::unique_feature_revolution_extent(&records, 17).is_none());
+}
