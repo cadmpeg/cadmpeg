@@ -12,7 +12,7 @@ use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadab
 use crate::loss::IronCadLossCode;
 use crate::test_support::{
     acis_stream, face_body, face_body_on, node, parasolid_record, plane_face_body,
-    plane_face_body_with_extension, plane_face_body_with_unmapped_support, record, Sab,
+    plane_face_body_with_extension, plane_face_body_with_unmapped_support, record,
 };
 use crate::{dialect, tree};
 

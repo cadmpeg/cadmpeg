@@ -212,7 +212,9 @@ End-of-ACIS-data\n"
         let arena = DecodeArena::new();
         let (ctx, view) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
-        let decoded = decode(&ctx, view, &header, "stream").expect("keeps complete record");
+        let Ok(decoded) = decode(&ctx, view, &header, "stream") else {
+            panic!("keeps complete record");
+        };
         assert!(decoded.unread_tail.is_some());
         assert!(decoded.unread.is_some());
     }
