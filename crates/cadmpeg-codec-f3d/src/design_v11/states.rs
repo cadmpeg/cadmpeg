@@ -4121,10 +4121,8 @@ impl WalkBackend for EagerBackend<'_> {
             |observe, held, counted| {
                 for evaluation in evaluations {
                     if let Some(content) = &evaluation.content {
-                        for removed in &content.delta.removed {
-                            if let RecordRef::Body(body) = removed {
-                                held.remove(body);
-                            }
+                        for body in content.delta.removed_bodies() {
+                            held.remove(body);
                         }
                         let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
                         held.extend(inserted.filter(counted));

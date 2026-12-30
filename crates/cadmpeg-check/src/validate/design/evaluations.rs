@@ -511,15 +511,14 @@ pub(super) fn is_stateless(
     let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
     let chain = index.configuration_chain(scope, configuration)?;
     let levels = chain.iter().map(|configuration| &configuration.overrides);
-    let suppressed: Result<_, std::convert::Infallible> = feature.suppressed_under(
-        Overrides::feature_states(levels, &feature.id),
-        |parameter| Ok(parameters::boolean_in(index, &chain, parameter)),
-    );
-    if suppressed == Ok(Some(true)) {
-        return Some(true);
-    }
-    let definition = index.definition_in(feature, configuration, None)?;
-    Some(definition.operation.cannot_change_state())
+    feature
+        .stateless_under(
+            Overrides::feature_states(levels, &feature.id),
+            |parameter| {
+                Ok::<_, std::convert::Infallible>(parameters::boolean_in(index, &chain, parameter))
+            },
+        )
+        .ok()
 }
 
 pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {

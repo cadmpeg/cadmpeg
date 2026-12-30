@@ -184,7 +184,8 @@ pub struct StateDelta {
 
 impl StateDelta {
     /// The bodies of the base that the state does not hold.
-    pub(crate) fn removed_bodies(&self) -> impl Iterator<Item = &BodyId> {
+    #[doc(hidden)]
+    pub fn removed_bodies(&self) -> impl Iterator<Item = &BodyId> {
         self.removed.iter().filter_map(|record| match record {
             RecordRef::Body(body) => Some(body),
             _ => None,
