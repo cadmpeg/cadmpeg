@@ -9,7 +9,9 @@
 
 use cadmpeg_core::CodecError;
 
-use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
+use super::super::base_feature::{
+    timestamp_table, Dependency, COMPONENT_EDGE, DURATION, EDGE, EPOCH, SKETCH_EDGE,
+};
 use super::super::extrude::profile::ProfileLoop;
 use super::super::frames::DesignRecords;
 use super::super::history::NULL_STATE;
@@ -44,6 +46,82 @@ pub(super) fn open_curve_entry(regions: u32) -> String {
     )
 }
 
+pub(super) fn allocate_stamped(
+    take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
+    row: TypeRow,
+) -> Result<(u32, u32, u32), CodecError> {
+    Ok((
+        take(row)?,
+        take(types::RECORD_TIMESTAMPS)?,
+        take(types::ITEM_TAIL_COMPANION)?,
+    ))
+}
+
+pub(super) fn profile_has_arc(ctx: &Context<'_>, sketch: usize, profile: &[ProfileLoop]) -> bool {
+    profile.iter().any(|profile_loop| {
+        profile_loop.entries.iter().any(|entry| {
+            ctx.sketches
+                .get(sketch)
+                .and_then(|sketch| sketch.curves.get(entry.curve))
+                .is_some_and(|curve| matches!(curve.geometry, CurveGeometry::Arc { .. }))
+        })
+    })
+}
+
+pub(super) struct SweptTopology {
+    pub(super) scope: u32,
+    pub(super) start: u32,
+    pub(super) selections: Vec<(u32, u32)>,
+    pub(super) param_owners: Vec<u32>,
+    pub(super) param_ids: Vec<u32>,
+}
+
+impl SweptTopology {
+    pub(super) fn owners(&self, sort: bool) -> Vec<u32> {
+        let mut owners = Vec::new();
+        for &(group, selection) in &self.selections {
+            owners.extend([group, selection]);
+        }
+        owners.extend(&self.param_owners);
+        owners.push(self.start);
+        if sort {
+            owners.sort_unstable();
+        }
+        owners.push(self.scope);
+        owners
+    }
+
+    pub(super) fn context_members(&self) -> Vec<u32> {
+        let mut members = Vec::new();
+        for &(group, selection) in &self.selections {
+            members.extend([selection, group]);
+        }
+        members.extend(&self.param_owners);
+        members.extend([self.start, self.scope]);
+        members
+    }
+
+    pub(super) fn dependencies(&self, component: u32, profile: u32) -> Vec<Dependency> {
+        let mut inputs = vec![(
+            self.scope,
+            vec![(component, COMPONENT_EDGE), (self.start, EDGE)],
+        )];
+        for &(group, selection) in &self.selections {
+            inputs.push((group, vec![(selection, EDGE)]));
+            inputs.push((selection, vec![(profile, SKETCH_EDGE)]));
+        }
+        inputs.push((
+            self.start,
+            self.selections
+                .iter()
+                .map(|&(g, _)| (g, EDGE))
+                .chain(self.param_owners.iter().map(|&p| (p, EDGE)))
+                .collect(),
+        ));
+        inputs
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct ScopeRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -57,10 +135,11 @@ impl ScopeRecords {
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         row: TypeRow,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, row)?;
         Ok(Self {
-            record: take(row)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             tracked: take(types::TRACKED_RESULTS)?,
         })
     }
@@ -78,10 +157,11 @@ impl GroupRecords {
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, types::OPERAND_GROUP)?;
         Ok(Self {
-            record: take(types::OPERAND_GROUP)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
         })
     }
@@ -100,10 +180,11 @@ impl StartRecords {
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         row: TypeRow,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, row)?;
         Ok(Self {
-            record: take(row)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             identity: take(types::SELECTION_IDENTITY)?,
         })
     }
@@ -122,10 +203,11 @@ impl SelectionRecords {
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, types::PROFILE_SELECTION)?;
         Ok(Self {
-            record: take(types::PROFILE_SELECTION)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             regions: take(types::PROFILE_REGIONS)?,
             identity: take(types::SELECTION_IDENTITY)?,
         })

@@ -320,10 +320,12 @@ impl<'ir> UseFrame<'_, 'ir> {
         };
         let misses = EndMisses::new([a, b], [self.start, self.end]);
         Ok(match misses.within(self.alpha.max(span.fit)) {
-            Some(EndOrder::Either) if !self.closed => Some(match misses.nearer() {
-                Some(Sense::Reversed) => EndOrder::Against,
-                Some(Sense::Forward) | None => EndOrder::Along,
-            }),
+            Some(EndOrder::Either) if !self.closed && self.curve.is_none() => {
+                Some(match misses.nearer() {
+                    Some(Sense::Reversed) => EndOrder::Against,
+                    Some(Sense::Forward) | None => EndOrder::Along,
+                })
+            }
             order => order,
         })
     }

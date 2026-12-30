@@ -95,13 +95,18 @@ fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError
         all: BTreeSet::new(),
         with_result: BTreeSet::new(),
     };
+    let configuration = ir
+        .design
+        .scopes
+        .first()
+        .and_then(|scope| scope.active_configuration.as_ref());
     for feature in &ir.design.features {
         if held.contains(&feature.id) {
             continue;
         }
         outside.all.insert(feature.id.clone());
         if !ir
-            .is_stateless(&feature.id, None)
+            .is_stateless(&feature.id, configuration)
             .map_err(CodecError::malformed)?
         {
             outside.with_result.insert(feature.id.clone());

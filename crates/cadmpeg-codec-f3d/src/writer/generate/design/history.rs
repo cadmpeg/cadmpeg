@@ -24,7 +24,7 @@ pub(super) const NULL_STATE: u32 = u32::MAX;
 /// stores. asm-open-items.md HS-02 leaves open what it counts.
 const HISTORY_ENTRY_COUNT: i64 = 1;
 const SNAPSHOT_FLAGS: u64 = 2;
-const SNAPSHOT_SCALE: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as SNAPSHOT_SCALE;
 
 pub(in crate::writer::generate) fn with_insertion_history(
     smbh: &[u8],

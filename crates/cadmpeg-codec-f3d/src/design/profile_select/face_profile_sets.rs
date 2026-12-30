@@ -156,9 +156,11 @@ impl SetRule {
 }
 
 fn disputed(group: &str, reason: &str) -> LossNote {
-    F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.note(format!(
-        "Extrude profile group {group} stays native: {reason}."
-    ))
+    F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
+        .note(format!(
+            "Extrude profile group {group} stays native: {reason}."
+        ))
+        .about(group)
 }
 
 pub(crate) fn bind_extrude_face_profile_sets(
@@ -359,7 +361,7 @@ fn bind_one(
             let note = F3dLossCode::FeatureExtrudeProfileCapFacesInferred.note(format!(
                 "Extrude profile group {group} takes faces {faces:?}: the transition's end caps at the blind length cover these preceding faces. {}",
                 passed.describe(),
-            ));
+            )).about(&group);
             turned = passed.turned;
             (SetRule::EndCaps, faces, note)
         }
@@ -370,7 +372,7 @@ fn bind_one(
             let note = F3dLossCode::FeatureExtrudeProfileDeletedFacesInferred.note(format!(
                 "Extrude profile group {group} takes faces {:?}: no end cap selects a face set that a member resolves or the transition deletes or updates, and the transition deletes these faces, one per member, on the plane of the resolved faces {resolved:?}. It passes over the coplanar faces {:?} that the transition updates and {:?} that it keeps. {}",
                 deleted.faces, deleted.updated, deleted.kept, passed.describe(),
-            ));
+            )).about(&group);
             (SetRule::DeletedFaces, deleted.faces, note)
         }
         CapReading::Disputed(reason) => return Ok(vec![disputed(&group, reason)]),
@@ -387,7 +389,7 @@ fn bind_one(
                     "Extrude profile group {group} stays native: its end-cap search passed a local cap of {} faces or {} caps on one plane, {} outline points, or {} edges on one face.",
                     limits.pool_faces, limits.cap_faces, limits.outline_points, limits.face_edges,
                 ),
-            )]);
+            ).about(&group)]);
         }
     };
     let Some(ordered) = member_order(&members, &faces) else {
@@ -412,14 +414,14 @@ fn bind_one(
     if !turned.is_empty() && !side_is_stated(scope.extrude_prologue(), scope.byte_offset()) {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.note(format!(
             "Extrude profile group {group} passes over faces {turned:?} at the place of its profile: it assumes that the outward normal of the profile face is the profile normal, which this form of the Extrude leaves open (DR-262)."
-        )));
+        )).about(&group));
     }
     if unresolved > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
             "Extrude profile group {group}: the transition's {} give its {} faces; its {unresolved} unresolved members take the faces left after the resolved members in face-slot order.",
             rule.name(),
             members.len(),
-        )));
+        )).about(&group));
     }
     Ok(losses)
 }

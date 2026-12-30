@@ -56,7 +56,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) entities: &'a [DesignEntitySelectionOperand],
 }
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const EPS_HOLE_PLACEMENT_MM: f64 = 1.0e-6;
 

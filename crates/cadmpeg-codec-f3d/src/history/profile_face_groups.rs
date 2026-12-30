@@ -104,7 +104,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                 .collect();
             if !withdrawals.admits_pairs(&pairs, &topology, &mut topology_queries) {
                 withdrawals.refuse(
-                    &format!("Extrude profile group {}", group.id),
+                    ("Extrude profile group", &group.id),
                     &format!("faces {faces:?} in stable face-slot member order"),
                     "profile-group carrier rule",
                 );
@@ -116,7 +116,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                         "Extrude profile group {}: its {} unresolved members take the faces {faces:?} in ascending face-slot order without evidence pairing each member to its face.",
                         group.id,
                         indices.len()
-                    )),
+                    )).about(&group.id),
                 );
             }
             for (index, face) in indices.into_iter().zip(faces) {

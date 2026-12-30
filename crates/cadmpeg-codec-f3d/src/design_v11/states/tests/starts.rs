@@ -146,10 +146,15 @@ fn reported(items: &[(&'static str, Option<i64>)]) -> Vec<&'static str> {
             DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
         scope.unbound_outputs = vec![first.clone()];
         scopes.push(scope);
-        losses.push(F3dLossCode::FeatureOutputBodyUnbound.note(format!(
-            "{} has 1 affected body slot(s) without a unique active body in its BREP namespace.",
-            feature_id(name)
-        )));
+        losses.push(
+            F3dLossCode::FeatureOutputBodyUnbound
+                .note(format!(
+                    "{} has 1 affected body slot(s) without a unique active body in its BREP namespace.",
+                    feature_id(name)
+                ))
+                .about(feature_id(name))
+                .with_tally(1),
+        );
     }
     let reports = losses.clone();
     let (_, outputs) = project_scopes(&mut design, &tails, &smbh, &[2], scopes);

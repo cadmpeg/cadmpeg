@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::loss::{withdraw, LossNote};
 
 use super::extrude_target::share_plane;
 use super::face_operand_history::{earlier_feature_face, FaceNames, OwnNameFace};
@@ -109,7 +109,6 @@ pub(crate) fn bind(
             continue;
         };
         let group = root.id.clone();
-        let stays_native = format!("Extrude profile group {group} stays native:");
         let takes_faces = format!(
             "Extrude profile group {group} takes the faces {faces:?} that the recipes of its members name:"
         );
@@ -124,14 +123,20 @@ pub(crate) fn bind(
             losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
                 "Extrude profile group {group}: its {} members carry the same names, and the faces {shared:?} repeat them; the members without a face of their own take the faces in face-slot order.",
                 members.len()
-            )));
+            )).about(&group));
         }
         if input.contradicted.contains(&group) {
+            let stays_native = format!("Extrude profile group {group} stays native:");
             for loss in &mut *losses {
                 loss.message = loss.message.replacen(&stays_native, &takes_faces, 1);
             }
         } else {
-            losses.retain(|loss| !loss.message.contains(&stays_native));
+            for code in [
+                F3dLossCode::FeatureExtrudeProfileFaceSetDisputed,
+                F3dLossCode::FeatureExtrudeProfileFaceSearchCapped,
+            ] {
+                withdraw(losses, &code.kind(), &group);
+            }
         }
     }
     Ok(())

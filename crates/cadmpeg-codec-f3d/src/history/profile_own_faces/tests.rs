@@ -171,9 +171,11 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
     extrusion.travel.start = start;
     let mut named = Vec::new();
     let note = |group: &str| -> LossNote {
-        F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.note(format!(
-            "Extrude profile group {group} stays native: a cap cannot be read."
-        ))
+        F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
+            .note(format!(
+                "Extrude profile group {group} stays native: a cap cannot be read."
+            ))
+            .about(group)
     };
     let mut losses = vec![note(GROUP), note("another")];
     crate::test_support::with_decode_context(|ctx| {
