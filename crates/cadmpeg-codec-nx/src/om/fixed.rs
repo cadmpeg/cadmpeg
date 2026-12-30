@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Signed Q1.55 scalars used by datum-CSYS pairs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Q155 {
@@ -16,10 +17,10 @@ impl Q155 {
         let signed = if unsigned & (1_u64 << 55) == 0 {
             signed
         } else {
-            signed - (1_i64 << 56)
+            signed.checked_sub(1_i64 << 56)?
         };
-        let high = i32::try_from(signed.div_euclid(1_i64 << 24)).ok()?;
-        let low = u32::try_from(signed.rem_euclid(1_i64 << 24)).ok()?;
+        let high = i32::try_from(signed.checked_div_euclid(1_i64 << 24)?).ok()?;
+        let low = u32::try_from(signed.checked_rem_euclid(1_i64 << 24)?).ok()?;
         let value = f64::from(high) / 2_147_483_648.0 + f64::from(low) / 36_028_797_018_963_968.0;
         Some(Self {
             raw,

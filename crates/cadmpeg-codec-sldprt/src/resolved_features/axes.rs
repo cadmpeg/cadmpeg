@@ -1,5 +1,7 @@
 //! Line reference directions and revolution axis inputs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::coordinate_rosters::CoordinateRosters;
@@ -125,7 +127,9 @@ pub(super) struct LineBlock {
 const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
 fn is_handle(payload: &[u8], at: usize) -> bool {
-    payload.get(at..at + HANDLE.len()) == Some(HANDLE.as_slice())
+    at.checked_add(HANDLE.len())
+        .and_then(|end| payload.get(at..end))
+        == Some(HANDLE.as_slice())
 }
 
 /// Where the tail of the line block whose first handle word stands at `start`
@@ -141,19 +145,27 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
     if !is_handle(payload, start) || follows_handle() {
         return None;
     }
-    let handle_count = (0..4)
-        .take_while(|index| is_handle(payload, start + index * HANDLE.len()))
+    let handle_count = (0_usize..4)
+        .take_while(|index| {
+            index
+                .checked_mul(HANDLE.len())
+                .and_then(|offset| start.checked_add(offset))
+                .is_some_and(|at| is_handle(payload, at))
+        })
         .count();
     if !(2..=3).contains(&handle_count) {
         return None;
     }
-    let handles_end = start + handle_count * HANDLE.len();
+    let handles_end = start.checked_add(handle_count.checked_mul(HANDLE.len())?)?;
     let version = versioned::VERSION..versioned::VERSION + 4;
     let field = |offset: usize, value: &[u8]| {
-        payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
+        handles_end
+            .checked_add(offset)
+            .and_then(|s| s.checked_add(value.len()).and_then(|e| payload.get(s..e)))
+            == Some(value)
     };
     GAPS.step_by(4).find_map(|gap| {
-        let tail = handles_end + gap;
+        let tail = handles_end.checked_add(gap)?;
         let zero_gap = payload.get(handles_end..tail).is_some_and(|bytes| {
             bytes
                 .iter()
@@ -163,7 +175,7 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
         let versioned_gap = gap == versioned::LEN
             && handle_count == 3
             && field(versioned::ZERO_WORD, &versioned::ZERO_WORD_VALUE)
-            && View::u32_le_at(payload, handles_end + versioned::VERSION)
+            && View::u32_le_at(payload, handles_end.checked_add(versioned::VERSION)?)
                 .is_some_and(|version| version != 0)
             && field(versioned::ZERO_RUN, &versioned::ZERO_RUN_VALUE)
             && field(versioned::MARKER, &versioned::MARKER_VALUE)
@@ -176,13 +188,17 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
 }
 
 fn is_class_boundary(payload: &[u8], at: usize) -> bool {
-    payload.get(at..at + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+    at.checked_add(CLASS_MARKER.len())
+        .and_then(|end| payload.get(at..end))
+        == Some(CLASS_MARKER)
         || View::u16_le_at(payload, at).is_some_and(is_class_token)
 }
 
 fn declares_temporary_axis(payload: &[u8], at: usize) -> bool {
     let field = |offset: usize, value: &[u8]| {
-        payload.get(at + offset..at + offset + value.len()) == Some(value)
+        at.checked_add(offset)
+            .and_then(|s| s.checked_add(value.len()).and_then(|e| payload.get(s..e)))
+            == Some(value)
     };
     field(
         temporary_axis::CLASS_MARKER,
@@ -219,9 +235,11 @@ pub(super) fn line_blocks(
     let block = |start: usize| {
         let (tail, line) = line_block_tail(payload, object_start, start)?;
         let declaration = start.checked_sub(temporary_axis::HANDLES);
-        let after = tail + record_tail::LEN;
+        let after = tail.checked_add(record_tail::LEN)?;
         if declaration.is_some_and(|at| declares_temporary_axis(payload, at))
-            || payload.get(tail + record_tail::ZERO..after)
+            || tail
+                .checked_add(record_tail::ZERO)
+                .and_then(|s| payload.get(s..after))
                 != Some(record_tail::ZERO_VALUE.as_slice())
         {
             return None;
@@ -229,10 +247,14 @@ pub(super) fn line_blocks(
         let terminated = is_class_boundary(payload, after);
         let flagged = !terminated
             && payload.get(after).is_some_and(|flag| *flag <= 1)
-            && payload.get(after + 1..).is_some_and(|bytes| {
-                let padding = bytes.iter().take_while(|byte| **byte == 0).count();
-                is_class_boundary(payload, after + 1 + padding)
-            });
+            && after
+                .checked_add(1)
+                .and_then(|next| payload.get(next..).map(|bytes| (next, bytes)))
+                .is_some_and(|(next, bytes)| {
+                    let padding = bytes.iter().take_while(|byte| **byte == 0).count();
+                    next.checked_add(padding)
+                        .is_some_and(|pos| is_class_boundary(payload, pos))
+                });
         Some(LineBlock {
             start,
             line,
@@ -373,15 +395,17 @@ fn revolution_line_reference_inputs(
     let payload = &payload[..super::DeclaredEnd::of(object_end, payload.len())?.get()];
     let word = |at: usize| View::u32_le_at(payload, at);
     let source_cell = |offset: usize| {
-        let source = word(offset + source_cell::SOURCE)?;
-        let identity = word(offset + source_cell::IDENTITY)?;
-        let token = View::u16_le_at(payload, offset + source_cell::TOKEN)?;
-        let line = View::u16_le_at(payload, offset + source_cell::LINE)?;
-        let marker = offset + source_cell::MARKER;
+        let source = word(offset.checked_add(source_cell::SOURCE)?)?;
+        let identity = word(offset.checked_add(source_cell::IDENTITY)?)?;
+        let token = View::u16_le_at(payload, offset.checked_add(source_cell::TOKEN)?)?;
+        let line = View::u16_le_at(payload, offset.checked_add(source_cell::LINE)?)?;
+        let marker = offset.checked_add(source_cell::MARKER)?;
         (profile_sources.contains(&source)
             && identity != 0
             && is_class_token(token)
-            && payload.get(marker..marker + source_cell::MARKER_VALUE.len())
+            && marker
+                .checked_add(source_cell::MARKER_VALUE.len())
+                .and_then(|stop| payload.get(marker..stop))
                 == Some(&source_cell::MARKER_VALUE))
         .then_some((source, Some(line)))
     };
@@ -391,10 +415,10 @@ fn revolution_line_reference_inputs(
             (cell >= object_start).then(|| source_cell(cell))?
         };
         if word(handles.checked_sub(28)?)? == 0
-            || word(handles - 24)? != 1
-            || word(handles - 20)? != 0
-            || word(handles - 16)? == 0
-            || payload.get(handles - 12..handles) != Some(&[0; 12])
+            || word(handles.checked_sub(24)?)? != 1
+            || word(handles.checked_sub(20)?)? != 0
+            || word(handles.checked_sub(16)?)? == 0
+            || payload.get(handles.checked_sub(12)?..handles) != Some(&[0; 12])
         {
             return None;
         }
@@ -417,28 +441,48 @@ fn revolution_line_reference_inputs(
             continue;
         };
         let own = own_source(start);
-        let record_end = tail + record_tail::ZERO;
+        let Some(record_end) = tail.checked_add(record_tail::ZERO) else {
+            continue;
+        };
         let padding = lookahead[record_end..]
             .iter()
             .take(LONGEST_PADDING)
             .take_while(|byte| **byte == 0)
             .count();
         let nested = || {
-            let end = lookahead.get(record_end..record_end + nested_end::LEN);
+            let end = record_end
+                .checked_add(nested_end::LEN)
+                .and_then(|stop| lookahead.get(record_end..stop));
             end.is_some_and(|end| {
                 end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
                     && end[nested_end::SELECTOR] != 0
             })
         };
         // The low byte of a token can be zero.
-        let bounded = is_class_boundary(lookahead, record_end + padding)
-            || padding > 0 && is_class_boundary(lookahead, record_end + padding - 1);
+        let bounded = record_end.checked_add(padding).is_some_and(|pos| {
+            is_class_boundary(lookahead, pos)
+                || (padding > 0
+                    && pos
+                        .checked_sub(1)
+                        .is_some_and(|prev| is_class_boundary(lookahead, prev)))
+        });
         if !(bounded || own.is_some() && nested()) {
             continue;
         }
         let versioned = || {
-            let handles = (0..3).take_while(|index| is_handle(payload, start + index * 4));
-            word(start + handles.count() * 4 + versioned::VERSION).is_some_and(|word| word != 0)
+            let handles = (0_usize..3)
+                .take_while(|index| {
+                    index
+                        .checked_mul(4)
+                        .and_then(|offset| start.checked_add(offset))
+                        .is_some_and(|at| is_handle(payload, at))
+                })
+                .count();
+            handles
+                .checked_mul(4)
+                .and_then(|offset| start.checked_add(offset)?.checked_add(versioned::VERSION))
+                .and_then(word)
+                .is_some_and(|word| word != 0)
         };
         let source = own.or_else(|| versioned().then(|| object_source(start)).flatten());
         if let Some((source, slot)) = source {
@@ -486,9 +530,15 @@ pub(super) fn temporary_axis_reference(
     let runs = memchr::memmem::find_iter(payload_to_end, &temporary_axis::HANDLES_VALUE);
     unanimous(runs.filter_map(|handles| {
         // Offsets of the layout begin at the declaration, which the handles fix.
-        let at = |offset: usize| handles + offset - temporary_axis::HANDLES;
-        let zero = at(temporary_axis::ZERO_BEFORE_VERSION);
-        if payload.get(zero..zero + temporary_axis::ZERO_BEFORE_VERSION_VALUE.len())
+        let at = |offset: usize| {
+            handles
+                .checked_add(offset)?
+                .checked_sub(temporary_axis::HANDLES)
+        };
+        let zero = at(temporary_axis::ZERO_BEFORE_VERSION)?;
+        if zero
+            .checked_add(temporary_axis::ZERO_BEFORE_VERSION_VALUE.len())
+            .and_then(|stop| payload.get(zero..stop))
             != Some(&temporary_axis::ZERO_BEFORE_VERSION_VALUE)
             || !is_named(handles)
         {
@@ -496,7 +546,7 @@ pub(super) fn temporary_axis_reference(
         }
         let mut frame = [0.0; 9];
         for (index, scalar) in frame.iter_mut().enumerate() {
-            let offset = at(temporary_axis::AXIS_FRAME) + index * 8;
+            let offset = at(temporary_axis::AXIS_FRAME)?.checked_add(index.checked_mul(8)?)?;
             let value = View::f64_le_at(payload, offset)?;
             if !value.is_finite() || value.abs() > 1.0e6 {
                 return None;
@@ -505,7 +555,7 @@ pub(super) fn temporary_axis_reference(
         }
         let origin = millimetres([frame[3], frame[4], frame[5]])?;
         let direction = square_sum_unit_direction([frame[6], frame[7], frame[8]])?;
-        let tail = payload.get(at(temporary_axis::LEN)..end)?;
+        let tail = payload.get(at(temporary_axis::LEN)?..end)?;
         let compact = tail.get(axis_compact_end::ZERO..axis_compact_end::PROLOGUE)
             == Some(axis_compact_end::ZERO_VALUE.as_slice())
             && tail.get(axis_compact_end::PROLOGUE..axis_compact_end::LEN)
@@ -515,7 +565,11 @@ pub(super) fn temporary_axis_reference(
             && tail.get(axis_declared_end::CLASS_MARKER..axis_declared_end::NAME_LENGTH)
                 == Some(axis_declared_end::CLASS_MARKER_VALUE.as_slice())
             && crate::declaration::declaration_at(tail, axis_declared_end::CLASS_MARKER)
-                .is_some_and(|declared| declared.body() >= axis_declared_end::LEN);
+                .is_some_and(|declared| {
+                    declared
+                        .body()
+                        .is_some_and(|body| body >= axis_declared_end::LEN)
+                });
         (compact != declared).then_some(AxisValue { origin, direction })
     }))
 }
@@ -986,7 +1040,9 @@ fn profile_roster_construction_axis(
         if !marker_is_selected_construction_line(&lane.native_payload, offset) {
             continue;
         }
-        marked += 1;
+        if let Some(next) = marked.checked_add(1) {
+            marked = next;
+        }
         let endpoints = roster_curve_endpoint_markers(&lane.native_payload, marker, &markers);
         let [start, end] = endpoints.as_slice() else {
             continue;
@@ -1332,14 +1388,20 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         if marker.feature_ref.as_deref() != Some(profile_native) {
             return false;
         }
-        let current_code_two = lane
-            .native_payload
-            .get(offset..offset + SKETCH_MARKER.len())
+        let current_code_two = offset
+            .checked_add(SKETCH_MARKER.len())
+            .and_then(|end| lane.native_payload.get(offset..end))
             == Some(SKETCH_MARKER)
-            && lane.native_payload.get(offset + 17..offset + 21) == Some(&2u32.to_le_bytes())
+            && offset
+                .checked_add(17)
+                .zip(offset.checked_add(21))
+                .and_then(|(s, e)| lane.native_payload.get(s..e))
+                == Some(&2u32.to_le_bytes())
             && (compact_indexed_curve_endpoint_indices(&lane.native_payload, offset).is_some()
                 || wide_indexed_curve_endpoint_indices(&lane.native_payload, offset).is_some());
-        let detailed_indexed_curve = View::u32_le_at(&lane.native_payload, offset + 17)
+        let detailed_indexed_curve = offset
+            .checked_add(17)
+            .and_then(|at| View::u32_le_at(&lane.native_payload, at))
             .is_some_and(|code| matches!(code, 0 | 2))
             && compact_bounded_curve_tangent(&lane.native_payload, offset).is_some();
         current_code_two || detailed_indexed_curve
@@ -1370,7 +1432,11 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         .copied()
         .filter(|marker| {
             index_from_u64(marker.offset()).is_some_and(|offset| {
-                lane.native_payload.get(offset + 76..offset + 80) == Some(&1u32.to_le_bytes())
+                offset
+                    .checked_add(76)
+                    .zip(offset.checked_add(80))
+                    .and_then(|(s, e)| lane.native_payload.get(s..e))
+                    == Some(&1u32.to_le_bytes())
             })
         })
         .take(3)

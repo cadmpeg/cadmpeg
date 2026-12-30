@@ -1577,7 +1577,9 @@ fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
     }
     std::array::from_fn(|axis| {
         let (sum, largest) = (sum[axis], largest[axis]);
-        let cancelled = largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+        let cancelled = largest != 0.0
+            && sum.abs() < largest * (2.0 * f64::EPSILON)
+            && sum.abs() / largest < f64::EPSILON;
         (settled[axis] && !cancelled).then_some(if sum == 0.0 { 0.0 } else { sum })
     })
 }

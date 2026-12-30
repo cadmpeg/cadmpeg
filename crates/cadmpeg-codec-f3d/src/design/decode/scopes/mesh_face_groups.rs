@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::layout::{mesh_face_group_uuid as uuid, mesh_face_groups_scope_prefix as prefix};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -97,13 +99,15 @@ pub(super) fn decode_prefix(
             },
             "mesh face-group selectors",
         )?;
-        let mut read = 0;
+        let mut read = 0_usize;
         while read < count {
             let Some(group) = group_token(bytes, &mut at) else {
                 break;
             };
             groups[read] = group;
-            read += 1;
+            read = read
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("mesh face-group count overflow"))?;
         }
         groups.truncate(read);
         decoded.groups = groups;
@@ -115,7 +119,7 @@ fn group_token(bytes: &[u8], at: &mut usize) -> Option<Located<String>> {
     let (value, end) = lp_ascii_filtered_view(
         bytes,
         *at,
-        (uuid::LEN - uuid::TEXT)..=(uuid::LEN - uuid::TEXT),
+        (const { uuid::LEN - uuid::TEXT })..=(const { uuid::LEN - uuid::TEXT }),
         |byte| byte.is_ascii_hexdigit() || *byte == b'-',
     )?;
     let offset = u64_from_index(at.checked_add(uuid::TEXT)?);

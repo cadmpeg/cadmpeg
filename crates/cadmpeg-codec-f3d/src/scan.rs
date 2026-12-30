@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature census from Fusion Design timeline tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -245,9 +246,9 @@ fn document(
                 *unread = true;
                 continue;
             }
-            let end = parsed
-                .records
-                .get(ordinal + 1)
+            let end = ordinal
+                .checked_add(1)
+                .and_then(|next| parsed.records.get(next))
                 .map_or(u64_from_index(bytes.len()), |row| row.bulk_offset);
             let frame = usize::try_from(offset)
                 .ok()

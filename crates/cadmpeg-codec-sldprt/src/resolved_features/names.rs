@@ -1,4 +1,5 @@
 //! Object name and class declaration records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{is_class_token, NAME_MARKER};
 use crate::declaration::{schema_one_declarations, Declaration};
@@ -21,7 +22,7 @@ pub(super) fn operand_kind_name(kind: FeatureInputOperandKind) -> NonBlankString
         FeatureInputOperandKind::Native(tag) => {
             let [first, second] = tag.value().to_le_bytes();
             NonBlankString::prefixed(
-                cadmpeg_core::text::NonWhitespaceChar::hex_digit(first >> 4),
+                cadmpeg_core::text::NonWhitespaceChar::hex_digit(first.rotate_right(4) & 0x0f),
                 format_args!("{:x}{second:02x}", first & 0x0f),
             )
         }
@@ -36,11 +37,12 @@ pub(crate) fn object_names(
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut names = Vec::new();
     for (offset, object_id, units) in payload_name_candidates(payload) {
-        let decoded = match cadmpeg_core::decode::utf16le_text(units, units.len() / 2, false) {
-            Ok(text) => text,
-            Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
-            Err(error) => return Err(error),
-        };
+        let decoded =
+            match cadmpeg_core::decode::utf16le_text(units, units.chunks_exact(2).len(), false) {
+                Ok(text) => text,
+                Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
+                Err(error) => return Err(error),
+            };
         if decoded.chars().any(char::is_control) {
             continue;
         }
@@ -89,8 +91,11 @@ const NAME_UNITS_MAX: usize = 128;
 
 /// The code units of the name behind the two bytes of the class token at `token_at`.
 pub(super) fn object_name(payload: &[u8], token_at: usize) -> Option<Range<usize>> {
-    text_range(payload, token_at.checked_add(size_of::<u16>())?)
-        .filter(|text| (1..=NAME_UNITS_MAX).contains(&(text.len() / 2)))
+    text_range(payload, token_at.checked_add(size_of::<u16>())?).filter(|text| {
+        text.len()
+            .checked_div(2)
+            .is_some_and(|units| (1..=NAME_UNITS_MAX).contains(&units))
+    })
 }
 
 /// Where the name behind the class token at `token_at` ends.
@@ -105,8 +110,8 @@ fn payload_name_candidates(
     let mut cursor = 0usize;
     std::iter::from_fn(move || {
         let relative = finder.find(payload.get(cursor..)?)?;
-        let offset = cursor + relative;
-        cursor = offset + 1;
+        let offset = cursor.checked_add(relative)?;
+        cursor = offset.checked_add(1)?;
         Some(offset)
     })
     .filter_map(move |offset| {
@@ -196,7 +201,7 @@ pub(crate) fn first_object_name_value_mismatch<'a>(
 /// UTF-16 name prefix `ff fe ff`.
 fn name_class_token(payload: &[u8]) -> Option<u16> {
     schema_one_declarations(payload).find_map(|declaration| {
-        let token_offset = declaration.body();
+        let token_offset = declaration.body()?;
         let token = View::u16_le_at(payload, token_offset)?;
         if !is_class_token(token) {
             return None;
@@ -240,11 +245,14 @@ pub(crate) fn renumbered_section(section: &str, configuration: &str) -> Option<S
 }
 
 fn configuration_span(section: &str) -> Option<std::ops::Range<usize>> {
-    let start = section.find("Config-")? + "Config-".len();
+    let start = section.find("Config-")?.checked_add("Config-".len())?;
     let tail = &section[start..];
     let end = tail
         .find("-ResolvedFeatures")
         .or_else(|| tail.find('/'))
         .unwrap_or(tail.len());
-    (end > 0).then_some(start..start + end)
+    start
+        .checked_add(end)
+        .filter(|_| end > 0)
+        .map(|stop| start..stop)
 }

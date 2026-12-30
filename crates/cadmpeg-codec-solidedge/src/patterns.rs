@@ -883,6 +883,11 @@ fn read_curve_pattern(
     })
 }
 
+fn same_seed_set(a: &[u32], b: &[u32]) -> bool {
+    a.len() == b.len()
+        && a.iter().copied().collect::<BTreeSet<_>>() == b.iter().copied().collect::<BTreeSet<_>>()
+}
+
 /// The pattern of a listed `JMSmartPatternFunction` group (§8.3).
 fn read_smart_pattern(
     seeds: &Seeds<'_, '_>,
@@ -893,7 +898,7 @@ fn read_smart_pattern(
     let Seeds { cluster, types, .. } = *seeds;
     match carrier_seed_list(group, smart.name_end, FAST_PATTERN_SEED_LAYOUT) {
         CarrierSeedList::Absent => {}
-        CarrierSeedList::Seeds(ids) if ids == smart.seeds => {}
+        CarrierSeedList::Seeds(ids) if same_seed_set(&ids, &smart.seeds) => {}
         _ => losses.push(SolidEdgeLossCode::FeaturePatternSeedsAssumed.note(format!(
             "smart pattern {:#x}: the seed list after its function name does not read or differs; the seed list of the group entries is assumed",
             group.id

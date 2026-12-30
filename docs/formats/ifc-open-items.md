@@ -10,45 +10,62 @@
 project into neutral CADIR product definitions and assembly occurrences?
 
 **Known.** `IFCPROJECT`, `IFCSITE`, `IFCBUILDING`, `IFCBUILDINGSTOREY`,
-`IFCSPACE`, and facility entities carry `GlobalId`, `Name`, `Description`, and
-`ObjectPlacement` references linked through `IFCRELAGGREGATES` and
-`IFCRELCONTAINEDINSPATIALSTRUCTURE`.
+`IFCSPACE`, facility entities, and building product elements now project into
+deterministic CADIR `ProductDefinition` and `Occurrence` trees under
+`UpAxis::Z`, preserving `ifc.class`, `ifc.global_id`, `ifc.name`,
+`ifc.description`, `ifc.object_type`, and `ifc.tag`, composing relative
+`IFCLOCALPLACEMENT` chains with cycle detection (`ifc/placement.cycle` and
+`ifc/hierarchy.cycle`), and normalizing units from `IFCUNITASSIGNMENT` (with
+`ifc/units.unrecognized` fallback to metres and radians).
 
-**Need.** Define deterministic CADIR mapping rules for IFC spatial containment,
-relative `IFCLOCALPLACEMENT` chains, and `GlobalId` preservation across `IFC2X3`,
-`IFC4`, and `IFC4X3`.
+**Need.** Decide whether `IFCRELVOIDSELEMENT` / `IFCRELFILLSELEMENT`
+relationships, linear referencing / alignment placement
+(`IFCLINEARPLACEMENT`), and multi-project exchanges need dedicated neutral
+records or occurrence groupings beyond the current tree projection.
 
 ### IF-5399A. Solid, swept, boolean, and tessellated geometry decoding
 
-**Question.** Which geometry representation items (`IFCEXTRUDEDAREASOLID`,
-`IFCREVOLVEDAREASOLID`, `IFCSWEPTDISKSOLID`, `IFCADVANCEDBREP`,
-`IFCFACETEDBREP`, `IFCTRIANGULATEDFACESET`, `IFCPOLYGONALFACESET`,
-`IFCBOOLEANCLIPPINGRESULT`, `IFCMAPPEDITEM`) should decode directly to neutral
-CADIR B-rep solids and triangle meshes?
+**Question.** Which remaining geometry representation items should decode
+directly to neutral CADIR B-rep solids or triangle meshes?
 
-**Known.** `IFCPRODUCTDEFINITIONSHAPE` binds `IFCSHAPEREPRESENTATION` items to
-products, sharing `IFCAXIS2PLACEMENT3D` frames and length/angle units from
-`IFCUNITASSIGNMENT`.
+**Known.** `IFCTRIANGULATEDFACESET`, `IFCPOLYGONALFACESET` (including
+`IFCINDEXEDPOLYGONALFACEWITHVOIDS` and `PnIndex`), `IFCFACETEDBREP` (and outer
+shell of `IFCFACETEDBREPWITHVOIDS`), `IFCEXTRUDEDAREASOLID`
+(`IFCRECTANGLEPROFILEDEF`, `IFCCIRCLEPROFILEDEF`, `IFCCIRCLEHOLLOWPROFILEDEF`,
+`IFCARBITRARYCLOSEDPROFILEDEF` via `IFCPOLYLINE` and line-segmented
+`IFCINDEXEDPOLYCURVE` tessellated to closed meshes), and `IFCMAPPEDITEM`
+(reusing shared `IFCREPRESENTATIONMAP` definitions) now decode across `IFC2X3`,
+`IFC4`, and `IFC4X3`. Unsupported items emit `ifc/geometry.unsupported`.
 
-**Need.** Specify unit normalization, profile-to-sketch/extrusion lowering,
-boolean clipping boundaries, and indexed face-set triangulation order with
-synthetic regression fixtures covering `IFC2X3`, `IFC4`, and `IFC4X3`.
+**Need.** Add lowering for `IFCBOOLEANCLIPPINGRESULT`, `IFCBOOLEANRESULT`,
+`IFCHALFSPACESOLID`, `IFCADVANCEDBREP`, `IFCREVOLVEDAREASOLID`,
+`IFCSWEPTDISKSOLID`, `IFCSURFACECURVESWEPTAREASOLID`, arc segments inside
+`IFCINDEXEDPOLYCURVE`, inner voids on `IFCFACETEDBREPWITHVOIDS` and
+`IFCARBITRARYPROFILEDEFWITHVOIDS`, and optional exact analytic B-rep emission
+for planar/cylindrical extrusions.
 
 ### IF-5399B. Property sets, quantities, materials, and surface styles
 
-**Question.** How should `IFCPROPERTYSET`, `IFCELEMENTQUANTITY`,
-`IFCRELDEFINESBYPROPERTIES`, `IFCRELDEFINESBYTYPE`,
-`IFCRELASSOCIATESMATERIAL`, and `IFCSTYLEDITEM` attach to decoded CADIR
-products and bodies?
+**Question.** How should remaining property, quantity, material, and
+presentation-style entities attach to decoded CADIR products and bodies?
 
-**Known.** Properties and quantities bind through relationship entities and
-carry typed values (`IFCLABEL`, `IFCLENGTHMEASURE`, `IFCREAL`, etc.); surface
-colors and materials bind via `IFCSTYLEDITEM` and material layer or
-constituent sets.
+**Known.** `IFCPROPERTYSET` (`IFCPROPERTYSINGLEVALUE`), `IFCELEMENTQUANTITY`
+(`IFCQUANTITYLENGTH`, `IFCQUANTITYAREA`, `IFCQUANTITYVOLUME`,
+`IFCQUANTITYWEIGHT`, `IFCQUANTITYCOUNT`), `IFCRELDEFINESBYPROPERTIES`,
+`IFCRELDEFINESBYTYPE` (instance-over-type precedence),
+`IFCRELASSOCIATESMATERIAL` (`IFCMATERIAL`, `IFCMATERIALLAYERSET`,
+`IFCMATERIALLAYERSETUSAGE`, `IFCMATERIALCONSTITUENTSET`, `IFCMATERIALLIST`),
+and `IFCSTYLEDITEM` (`IFCPRESENTATIONSTYLEASSIGNMENT`, `IFCSURFACESTYLE`,
+`IFCSURFACESTYLERENDERING`, `IFCSURFACESTYLESHADING`, `IFCCOLOURRGB`,
+`Transparency`, including `IFCMATERIALDEFINITIONREPRESENTATION` material
+styles with instance-over-type-over-material precedence) now decode to CADIR
+`SourceAttribute`, `Appearance`, and `AppearanceBinding` records.
 
-**Need.** Establish neutral attribute naming, unit conversion rules for
-property measures, and appearance precedence between type-level and
-instance-level material styles.
+**Need.** Handle `IFCPROPERTYENUMERATEDVALUE`, `IFCPROPERTYLISTVALUE`,
+`IFCPROPERTYBOUNDEDVALUE`, `IFCPROPERTYTABLEVALUE`, `IFCCOMPLEXPROPERTY`,
+`IFCQUANTITYTIME`, `IFCPROPERTYSINGLEVALUE` unit overrides beyond the exchange
+default, `IFCMATERIALPROFILE` / `IFCMATERIALPROFILESET`, and physical material
+properties (for example density into `PhysicalMaterial`).
 
 ### IF-5399C. `ifcXML` alternate encoding grammar
 

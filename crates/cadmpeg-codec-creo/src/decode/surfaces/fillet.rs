@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of decoded type-41 (`0x29`, `fillet_srf`) surfaces into IR.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -26,7 +28,7 @@ pub(in super::super) fn transfer_fillet_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
     let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for row in crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id) {
         if row.kind != SurfaceKind::Fillet {
             continue;
@@ -61,7 +63,9 @@ pub(in super::super) fn transfer_fillet_surfaces(
                 object: format_args!("VisibGeom:{}", row.id),
             },
         )? {
-            transferred += 1;
+            transferred = transferred.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Creo fillet surface transfer count overflows")
+            })?;
         }
     }
     Ok(transferred)

@@ -8,6 +8,7 @@
 //! only the first record that declares them is read. A mirror whose seed or
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
@@ -88,7 +89,12 @@ pub(super) struct Streams<'a> {
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
     crate::declaration::declarations(bytes.get(from..)?)
         .find(|declaration| declaration.name == class)
-        .map(|declaration| (from + declaration.offset, from + declaration.body()))
+        .and_then(|declaration| {
+            Some((
+                from.checked_add(declaration.offset)?,
+                from.checked_add(declaration.body()?)?,
+            ))
+        })
 }
 
 /// The name units and object identifier of the named object whose class
@@ -98,11 +104,13 @@ fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     let text = text_range(bytes, at.checked_add(2)?)?;
     let after = text.end;
     let raw = bytes.get(text)?;
-    if raw.len() % 2 != 0 {
+    let chunks = raw.chunks_exact(2);
+    if !chunks.remainder().is_empty() {
         return None;
     }
-    let units: Vec<u16> = (0..raw.len() / 2)
-        .map(|index| View::u16_le_at(raw, index * 2))
+    let mut view = View::over_retained(raw);
+    let units: Vec<u16> = (0..chunks.len())
+        .map(|_| view.u16_le())
         .collect::<Option<_>>()?;
     if char::decode_utf16(units.iter().copied()).any(|unit| unit.is_err()) {
         return None;
@@ -110,8 +118,8 @@ fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
-    let id = View::u32_le_at(bytes, after + 8)?;
-    Some((units, id, after + 12))
+    let id = View::u32_le_at(bytes, after.checked_add(8)?)?;
+    Some((units, id, after.checked_add(12)?))
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -133,24 +141,24 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    let frame = at + stored_plane::ROTATION;
+    let frame = at.checked_add(stored_plane::ROTATION)?;
     let (columns, translation, scale) = match flag {
         0 => (
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             View::f64s_le_at::<3>(bytes, frame)?,
-            frame + 24,
+            frame.checked_add(24)?,
         ),
         1 => {
             let rows = [
                 View::f64s_le_at::<3>(bytes, frame)?,
-                View::f64s_le_at::<3>(bytes, frame + 24)?,
-                View::f64s_le_at::<3>(bytes, frame + 48)?,
+                View::f64s_le_at::<3>(bytes, frame.checked_add(24)?)?,
+                View::f64s_le_at::<3>(bytes, frame.checked_add(48)?)?,
             ];
             let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
             (
                 [column(0), column(1), column(2)],
-                View::f64s_le_at::<3>(bytes, at + stored_plane::TRANSLATION)?,
-                at + stored_plane::SCALE,
+                View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::TRANSLATION)?)?,
+                at.checked_add(stored_plane::SCALE)?,
             )
         }
         _ => return None,
@@ -190,7 +198,10 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
     let seed_stamps = (0..count)
-        .map(|index| View::u32_le_at(bytes, words + 2 + 4 * index))
+        .map(|index| {
+            let offset = words.checked_add(2)?.checked_add(index.checked_mul(4)?)?;
+            View::u32_le_at(bytes, offset)
+        })
         .collect::<Option<Vec<_>>>()?;
     Some(Record {
         feature,
@@ -205,17 +216,20 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     let (name, component, header) = named_object(bytes, class)?;
     let (item, _) = declaration(bytes, PATTERN_ITEM_CLASS, header)?;
     let link = item.checked_sub(12)?;
-    if bytes.get(link..link + 8)? != [0xff; 8] {
+    let link_end = link.checked_add(8)?;
+    if bytes.get(link..link_end)? != [0xff; 8] {
         return None;
     }
-    let feature = View::u32_le_at(bytes, link + 8)?;
+    let feature = View::u32_le_at(bytes, link_end)?;
     let mut instance = crate::framed_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
+    let window_len = instance.len().checked_add(2)?;
+    let after_gap = at.checked_add(2)?;
     let named = bytes
         .get(header..link)?
-        .windows(instance.len() + 2)
-        .any(|window| window[..at] == instance[..at] && window[at + 2..] == instance[at..]);
+        .windows(window_len)
+        .any(|window| window[..at] == instance[..at] && window[after_gap..] == instance[at..]);
     named.then_some((feature, component))
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entry-relative `RMFastLoad` physical storage and opaque terminal triples.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -79,16 +80,16 @@ impl<'de> Deserialize<'de> for TerminalAtom {
                         "terminal token width must be one through four bytes",
                     ));
                 }
-                let digit = |b| match b {
-                    b'0'..=b'9' => Some(b - b'0'),
-                    b'a'..=b'f' => Some(b - b'a' + 10),
+                let digit = |b: u8| match b {
+                    b'0'..=b'9' => b.checked_sub(b'0'),
+                    b'a'..=b'f' => b.checked_sub(b'a').and_then(|n| n.checked_add(10)),
                     _ => None,
                 };
                 let mut bytes = [0_u8; 4];
                 for (target, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
                     *target = digit(pair[0])
                         .zip(digit(pair[1]))
-                        .map(|(a, b)| a * 16 + b)
+                        .and_then(|(a, b)| a.checked_mul(16)?.checked_add(b))
                         .ok_or_else(|| {
                             E::custom("terminal token must use lowercase hexadecimal")
                         })?;
@@ -123,7 +124,8 @@ impl<'a> Storage<'a> {
     pub(crate) fn read(bytes: &'a [u8], class_count: usize) -> Option<Self> {
         let head = (|| {
             if bytes.get(..8)? != prefix::SIGNATURE_VALUE
-                || bytes.get(prefix::MARKER..prefix::MARKER + 4)? != prefix::MARKER_VALUE
+                || bytes.get(prefix::MARKER..prefix::MARKER.checked_add(4)?)?
+                    != prefix::MARKER_VALUE
                 || index_from_u32(View::u32_be_at(bytes, prefix::PAYLOAD_LEN)?).checked_add(12)?
                     != bytes.len()
             {
@@ -167,16 +169,19 @@ impl<'a> Storage<'a> {
                 let end = count
                     .checked_mul(4)
                     .and_then(|n| at.checked_add(4)?.checked_add(n))?;
-                if start < header_offset + header::LEN
+                if start < header_offset.checked_add(header::LEN)?
                     || end > terminal_offset
                     || View::u32_le_at(bytes, start) != Some(0)
-                    || View::u32_le_at(bytes, start + 4).is_none_or(|n| n == 0)
+                    || View::u32_le_at(bytes, start.checked_add(4)?).is_none_or(|n| n == 0)
                 {
                     return None;
                 }
                 let mut previous = 0;
                 let monotone = (0..=count).all(|i| {
-                    let Some(value) = View::u32_le_at(bytes, start + i * 4) else {
+                    let Some(slot) = i.checked_mul(4).and_then(|o| start.checked_add(o)) else {
+                        return false;
+                    };
+                    let Some(value) = View::u32_le_at(bytes, slot) else {
                         return false;
                     };
                     let valid = value >= previous && index_from_u32(value) <= terminal_offset;
@@ -186,13 +191,10 @@ impl<'a> Storage<'a> {
                 monotone.then_some((start, at, end))
             }))?;
         let row_count = index_from_u32(header_words[4]);
-        bounded_len(
-            u64::from(header_words[4]),
-            6,
-            bytes.len() - terminal_offset - 24,
-        )?;
-        let row_start = terminal_offset + 12;
-        let mut view = View::over_retained(&bytes[row_start..]);
+        let row_space = bytes.len().checked_sub(terminal_offset)?.checked_sub(24)?;
+        bounded_len(u64::from(header_words[4]), 6, row_space)?;
+        let row_start = terminal_offset.checked_add(12)?;
+        let mut view = View::over_retained(bytes.get(row_start..)?);
         for _ in 0..row_count {
             if view.take(2) != Some(&[0x05, 0x00]) {
                 return None;
@@ -215,25 +217,37 @@ impl<'a> Storage<'a> {
             count_offset,
             table_end,
             terminal_offset,
-            trailer_offset: bytes.len() - 12,
+            trailer_offset: bytes.len().checked_sub(12)?,
         })
     }
 
     pub(crate) fn boundaries(self) -> impl Iterator<Item = u32> + 'a {
-        let mut view = View::over_retained(&self.bytes[self.boundary_offset..self.count_offset]);
+        let slice = self
+            .bytes
+            .get(self.boundary_offset..self.count_offset)
+            .unwrap_or(&[]);
+        let mut view = View::over_retained(slice);
         std::iter::from_fn(move || view.u32_le())
     }
 
     pub(crate) fn table_words(self) -> impl Iterator<Item = u32> + 'a {
-        let mut view = View::over_retained(&self.bytes[self.count_offset + 4..self.table_end]);
+        let slice = self
+            .count_offset
+            .checked_add(4)
+            .and_then(|start| self.bytes.get(start..self.table_end))
+            .unwrap_or(&[]);
+        let mut view = View::over_retained(slice);
         std::iter::from_fn(move || view.u32_le())
     }
 
     pub(crate) fn triples(self) -> impl Iterator<Item = Triple> + 'a {
-        let start = self.terminal_offset + 12;
-        let mut view = View::over_retained(&self.bytes[start..self.trailer_offset]);
+        let start = self.terminal_offset.checked_add(12);
+        let slice = start
+            .and_then(|start| self.bytes.get(start..self.trailer_offset))
+            .unwrap_or(&[]);
+        let mut view = View::over_retained(slice);
         std::iter::from_fn(move || {
-            let offset = start + view.position();
+            let offset = start?.checked_add(view.position())?;
             view.skip(2)?;
             let atoms = [
                 TerminalAtom::read(&mut view)?,

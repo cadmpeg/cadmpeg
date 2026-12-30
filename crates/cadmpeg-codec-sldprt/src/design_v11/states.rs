@@ -25,6 +25,8 @@
 //! has no evaluation, which §5.4 reads as not read, and charges a loss of
 //! its configuration.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -87,7 +89,7 @@ pub(super) fn configuration_states(
 ) -> Result<States, CodecError> {
     let current = scope.current.iter().collect::<HashSet<_>>();
     let mut evaluations = Vec::new();
-    let mut records = 0;
+    let mut records = 0_usize;
     let mut inactive = Inactive::default();
     for configuration in scope.configurations {
         if Some(&configuration.id) == scope.active {
@@ -116,7 +118,12 @@ pub(super) fn configuration_states(
                 let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
                     .link(evaluation_id(&configuration.id))?;
                 let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
-                records += topology_len(&topology) + table.len();
+                let added = topology_len(&topology)
+                    .and_then(|n| n.checked_add(table.len()))
+                    .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
+                records = records
+                    .checked_add(added)
+                    .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
                 topology_ids(&topology, |id| {
                     inactive.hold(id.as_str(), &configuration.id);
                 });
@@ -434,9 +441,11 @@ fn take_state(geometry: Topology, bodies: &[BodyId]) -> Result<Topology, CodecEr
         .map_err(CodecError::malformed)
 }
 
-fn topology_len(topology: &Topology) -> usize {
+fn topology_len(topology: &Topology) -> Option<usize> {
     macro_rules! count {
-        ($($field:ident $arm:ident),*) => { 0 $(+ topology.$field.len())* };
+        ($($field:ident $arm:ident),*) => {
+            Some(0_usize) $(.and_then(|n| n.checked_add(topology.$field.len())))*
+        };
     }
     cadmpeg_ir::topology_arenas!(count)
 }

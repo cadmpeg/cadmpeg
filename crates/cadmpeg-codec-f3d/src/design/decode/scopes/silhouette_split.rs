@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::point_direction::{indexed_single_input_carrier, selector_identity};
 use crate::design::decode::text::fixed_guid_end;
@@ -53,7 +54,8 @@ pub(super) fn decode(
 fn prefix(bytes: &[u8], scope: &DesignParameterScope) -> Option<(u32, u32, u32)> {
     let count_at = scope.reference_count_offset();
     let first_offset = count_at.checked_add(5)?;
-    let last_offset = first_offset.checked_add(u64_from_index(3 * LOCAL_REFERENCE_LEN))?;
+    let last_offset =
+        first_offset.checked_add(u64_from_index(const { 3 * LOCAL_REFERENCE_LEN }))?;
     if !scope
         .reference_members()
         .offsets()

@@ -2,6 +2,8 @@
 //! Splines of the class-`16` and class-`21` records of the A and B families
 //! (`docs/formats/catia.md` §6.3 and §6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -69,7 +71,7 @@ pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSp
     if !axis.is_clamped() {
         return Some(Err(NurbsError::Structure(format!(
             "end knots that are not repeated {} times",
-            axis.degree + 1
+            axis.degree.checked_add(1)?
         ))));
     }
     let range = axis.lane.limits(ordinals, [lower, upper]);
@@ -278,7 +280,9 @@ impl ChartSpline {
                 let trailing = index_from_u32(counted(TRAILING_SPANS)?.unwrap_or(0));
                 let terminal = counted(TERMINAL_CONTROL)?;
                 let leading = axis.lane.first_active;
-                if leading.checked_add(spans)?.checked_add(trailing)? != knots.len() - 1 {
+                if leading.checked_add(spans)?.checked_add(trailing)?
+                    != knots.len().checked_sub(1_usize)?
+                {
                     return None;
                 }
                 let terminal_inferred = match terminal {

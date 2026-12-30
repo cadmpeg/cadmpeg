@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section-equation coordinate constraints and linear solvers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 
@@ -694,16 +695,18 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
         if component_distances.is_empty() {
             continue;
         }
-        if cadmpeg_core::decode::u64_from_index(component_distances.len()) >= u64::from(usize::BITS)
-            || (1usize << component_distances.len()) > MAX_SIGNED_BRANCHES
-        {
+        let Some(branch_count) = u32::try_from(component_distances.len())
+            .ok()
+            .and_then(|bits| 1_usize.checked_shl(bits))
+            .filter(|&count| count <= MAX_SIGNED_BRANCHES)
+        else {
             let message = format!(
                 "skipped a section distance component with {} distances because MAX_SIGNED_BRANCHES ({MAX_SIGNED_BRANCHES}) bounds the sign-branch search",
                 component_distances.len()
             );
             losses.push(crate::loss::CreoLossCode::SectionSignBranchesCapped.note(message));
             continue;
-        }
+        };
         let mut component_equations = Vec::new();
         for equation in equations {
             if equation
@@ -769,12 +772,23 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
             "creo section branch coordinate agreement",
         )?;
         let mut have_solution = false;
-        for signs in 0..(1usize << component_distances.len()) {
+        for signs in 0..branch_count {
             for (target, equation) in rhs.iter_mut().zip(&component_equations) {
                 *target = equation.rhs;
             }
             for (index, &(_, _, _, magnitude)) in component_distances.iter().enumerate() {
-                rhs[component_equations.len() + index] = if signs & (1usize << index) == 0 {
+                let slot = component_equations
+                    .len()
+                    .checked_add(index)
+                    .and_then(|at| rhs.get_mut(at))
+                    .ok_or_else(|| {
+                        CodecError::malformed("section branch equation index out of bounds")
+                    })?;
+                let mask = u32::try_from(index)
+                    .ok()
+                    .and_then(|bit| 1_usize.checked_shl(bit))
+                    .ok_or_else(|| CodecError::malformed("section branch mask shift overflows"))?;
+                *slot = if signs & mask == 0 {
                     magnitude
                 } else {
                     -magnitude

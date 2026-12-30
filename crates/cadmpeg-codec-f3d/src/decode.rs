@@ -11,6 +11,7 @@
 //! metadata-only document. The report marks geometry and topology as blocking,
 //! and retained source data remains available for native replay.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
@@ -2991,14 +2992,26 @@ impl<'a> F3dDecodeSession<'a> {
                         },
                         model_body_maps_explicitly_empty: inputs.model_body_maps_explicitly_empty,
                         text_brep_streams: container::text_brep_names(scan).count(),
-                        declared_bodies: self.native.design_body_bindings.len()
-                            + if inputs.model_body_maps_explicitly_empty {
+                        declared_bodies: self
+                            .native
+                            .design_body_bindings
+                            .len()
+                            .checked_add(if inputs.model_body_maps_explicitly_empty {
                                 0
                             } else {
                                 self.native.design_body_members.len()
-                            },
-                        sketch_entities: self.sketches.entities.len()
-                            + self.sketches.spatial_entities.len(),
+                            })
+                            .ok_or_else(|| {
+                                CodecError::malformed("F3D declared body count overflow")
+                            })?,
+                        sketch_entities: self
+                            .sketches
+                            .entities
+                            .len()
+                            .checked_add(self.sketches.spatial_entities.len())
+                            .ok_or_else(|| {
+                                CodecError::malformed("F3D sketch entity count overflow")
+                            })?,
                         reference_images: self.native.design_canvas_images.len(),
                         rolled_back_scopes: self
                             .native
@@ -3033,8 +3046,11 @@ impl<'a> F3dDecodeSession<'a> {
         };
 
         if geometry.is_some() {
+            let entity_count = u64_from_index(self.ir.entity_count())
+                .checked_add(u64_from_index(self.joints.len()))
+                .ok_or_else(|| CodecError::malformed("F3D entity count overflow"))?;
             ctx.admit_entities(
-                u64_from_index(self.ir.entity_count() + self.joints.len()),
+                entity_count,
                 &mut self.admitted_entities,
                 "admit F3D entities",
             )?;
@@ -3342,7 +3358,7 @@ fn standalone(
         &frame_transforms,
         &posed,
         &mut decoded.body.losses,
-    );
+    )?;
     let has_scene =
         crate::scene::collect(ctx, token, scan, &mut decoded.ir, &mut decoded.body.losses)?;
     if has_scene {
@@ -3737,7 +3753,10 @@ fn decode_scanned_document<'a>(
                         }
                         body_visibilities.extend(stream.visibilities);
                         brep.append(part);
-                        decoded_brep_count += 1;
+                        decoded_brep_count =
+                            decoded_brep_count.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3D decoded BREP stream count overflow")
+                            })?;
                     } else if !past {
                         undecoded_candidates.push(&candidate.name);
                     }
@@ -4118,7 +4137,10 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::<_, usize>::new();
     let projection = MeshProjection {
-        count: bodies.len() + inline,
+        count: bodies
+            .len()
+            .checked_add(inline)
+            .ok_or_else(|| CodecError::malformed("F3D mesh body count overflow"))?,
         unjoined: if decoded.joined { unjoined } else { 0 },
     };
     for body in bodies {
@@ -4144,7 +4166,10 @@ fn project_mesh_bodies(
             }));
         }
         for (domain, count) in body.unresolved_attributes {
-            *unresolved.entry(domain).or_default() += count;
+            let entry = unresolved.entry(domain).or_default();
+            *entry = entry.checked_add(count).ok_or_else(|| {
+                CodecError::malformed("F3D unresolved mesh attribute count overflow")
+            })?;
         }
         let tessellation = body
             .tessellation
@@ -4185,18 +4210,21 @@ fn mesh_texture_assignments(
     if texture_ids.len() != triangle_count {
         return Ok((Vec::new(), triangle_count));
     }
-    let mut unresolved = 0;
+    let mut unresolved = 0_usize;
     let mut triangles =
         ctx.alloc_filled(textures.len(), Vec::new(), "f3d mesh texture assignments")?;
     for (triangle, texture_id) in texture_ids.iter().enumerate() {
         if *texture_id == 0 {
             continue;
         }
-        let assigned = usize::try_from(*texture_id - 1)
-            .ok()
+        let assigned = texture_id
+            .checked_sub(1)
+            .and_then(|id| usize::try_from(id).ok())
             .and_then(|index| triangles.get_mut(index));
         let Some(assigned) = assigned else {
-            unresolved += 1;
+            unresolved = unresolved.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("F3D unresolved mesh texture count overflow")
+            })?;
             continue;
         };
         assigned.push(u32::try_from(triangle).map_err(|_| {
@@ -4756,11 +4784,10 @@ fn decode_result(
     retained: RetainedArtifacts,
     admitted_entities: &mut u64,
 ) -> Result<AuthoredDecoded, CodecError> {
-    ctx.admit_entities(
-        u64_from_index(ir.entity_count() + retained.joints.len()),
-        admitted_entities,
-        "admit F3D entities",
-    )?;
+    let entity_count = u64_from_index(ir.entity_count())
+        .checked_add(u64_from_index(retained.joints.len()))
+        .ok_or_else(|| CodecError::malformed("F3D entity count overflow"))?;
+    ctx.admit_entities(entity_count, admitted_entities, "admit F3D entities")?;
     if ctx.depth() == DecodeDepth::Design
         && !ctx.wants(Product::StoredStates)
         && source_has_history_records(scan)
@@ -4980,10 +5007,28 @@ fn note_source_family<R: Sync>(
     min_chunk: usize,
 ) -> Result<(), CodecError> {
     let workers = cadmpeg_core::parallelism();
-    let chunk = rows.len().div_ceil(workers).max(min_chunk).max(1);
-    let batches = Schedule::at_once(workers).map(rows.len().div_ceil(chunk), |index| {
-        let start = index * chunk;
-        let rows = &rows[start..rows.len().min(start + chunk)];
+    let div_ceil = |n: usize, d: usize| -> Result<usize, CodecError> {
+        if d == 0 {
+            return Err(CodecError::malformed("F3D annotation divisor is zero"));
+        }
+        if n == 0 {
+            return Ok(0);
+        }
+        n.checked_sub(1)
+            .and_then(|v| v.checked_div(d))
+            .and_then(|q| q.checked_add(1))
+            .ok_or_else(|| CodecError::malformed("F3D annotation chunk calculation overflow"))
+    };
+    let chunk = div_ceil(rows.len(), workers)?.max(min_chunk).max(1);
+    let batch_count = div_ceil(rows.len(), chunk)?;
+    let batches = Schedule::at_once(workers).map(batch_count, |index| {
+        let start = index
+            .checked_mul(chunk)
+            .ok_or_else(|| CodecError::malformed("F3D annotation batch start overflow"))?;
+        let end = start
+            .checked_add(chunk)
+            .map_or(rows.len(), |next| rows.len().min(next));
+        let rows = &rows[start..end];
         let mut batch = ProvenanceBatch::with_capacity(rows.len());
         for (offset, row) in rows.iter().enumerate() {
             let source_id = id(row);
@@ -4991,7 +5036,10 @@ fn note_source_family<R: Sync>(
             if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(source_id)
                 .and_then(|scope| streams.get(scope))
             {
-                batch.note(u64_from_index(start + offset), key, stream, None, Some(tag));
+                let ordinal = start
+                    .checked_add(offset)
+                    .ok_or_else(|| CodecError::malformed("F3D annotation row ordinal overflow"))?;
+                batch.note(u64_from_index(ordinal), key, stream, None, Some(tag));
             }
         }
         batch.sort();
@@ -5503,9 +5551,11 @@ pub(crate) fn compact_root_source_backed_except(
     token: NativeToken,
     ir: &mut CadIr,
     except: &[&str],
-    mut annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
+    annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
 ) {
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
+    let mut dropped_ids: Vec<String> = Vec::new();
+    let track_dropped = annotations.is_some();
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             let arena_name = name.as_str();
@@ -5516,8 +5566,8 @@ pub(crate) fn compact_root_source_backed_except(
                 let id = record.id();
                 let is_root = cadmpeg_f3d_native::ids::is_root_identity(id);
                 if is_root && !linked.contains(id) {
-                    if let Some(annotations) = annotations.as_deref_mut() {
-                        annotations.remove_record(id);
+                    if track_dropped {
+                        dropped_ids.push(id.to_owned());
                     }
                     false
                 } else {
@@ -5526,6 +5576,13 @@ pub(crate) fn compact_root_source_backed_except(
             });
             !records.is_empty()
         });
+    }
+    if let Some(annotations) = annotations {
+        if !dropped_ids.is_empty() {
+            let dropped: cadmpeg_f3d_native::history_records::fast_map::FastSet<&str> =
+                dropped_ids.iter().map(String::as_str).collect();
+            annotations.remove_records_batch(&dropped);
+        }
     }
     if ir
         .native
@@ -6070,19 +6127,25 @@ impl SelectedBreps {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
-        let inner_workers_for = |wave_len: usize| {
-            let wave_concurrent = wave_len.min(workers).max(1);
+        let inner_workers_for = |wave: &[&BrepFacts]| {
             if workers <= 1 {
-                1
-            } else if wave_concurrent == 1 {
-                workers
-            } else {
-                1
+                return 1;
+            }
+            let threshold = u64_from_index(PARALLEL_BREP_BYTES);
+            let large_in_wave = wave
+                .iter()
+                .filter(|brep| brep.uncompressed_len >= threshold)
+                .count();
+            match large_in_wave {
+                0 => 1,
+                1 => workers,
+                2..=4 => workers.checked_div(large_in_wave).unwrap_or(1).max(1),
+                _ => 1,
             }
         };
         if let [range] = waves.as_slice() {
             let wave = &breps[range.clone()];
-            let item_workers = inner_workers_for(wave.len());
+            let item_workers = inner_workers_for(wave);
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
@@ -6126,7 +6189,7 @@ impl SelectedBreps {
             let mut wave_err = None;
             for range in waves {
                 let wave = &breps[range];
-                let item_workers = inner_workers_for(wave.len());
+                let item_workers = inner_workers_for(wave);
                 let forks = ctx.fork_each_with(
                     schedule,
                     wave,

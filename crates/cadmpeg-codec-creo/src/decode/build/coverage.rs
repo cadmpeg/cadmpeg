@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-coverage counters for transferred features and numeric carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -231,12 +232,21 @@ pub(super) fn collect_feature_coverage(
         tally.feature = record.id.to_string();
         tally_feature(&mut tally, scan, record);
     }
-    let [sweeps, _, surface_operations, other_constructions, recognized, native, unresolved] =
+    let [sweeps, _, surface_operations, other_constructions, recognized, _, unresolved] =
         FEATURE_LOSSES.map(|(code, text, keys)| {
             let names = tally.names(keys);
             losses.extend(code.notes_naming(text, &names));
             names.len()
         });
+    let typed = records
+        .iter()
+        .filter(|record| {
+            !matches!(
+                record.operation,
+                Operation::CurveEquation { .. } | Operation::Native { .. }
+            )
+        })
+        .count();
     coverage.extend(
         tally
             .named
@@ -245,7 +255,7 @@ pub(super) fn collect_feature_coverage(
     );
     coverage.extend([
         (key::TRANSFERRED_FEATURE_COUNT, records.len()),
-        (key::TRANSFERRED_TYPED_FEATURE_COUNT, records.len() - native),
+        (key::TRANSFERRED_TYPED_FEATURE_COUNT, typed),
         (
             key::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT,
             geometry_generator_feature_count,
@@ -598,6 +608,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
         | Operation::StoredGeometry
+        | Operation::ClassStep(_)
         | Operation::TreeNode(_)
         | Operation::Helix(Helix {
             axis: HelixAxis::Placed { .. },
@@ -659,10 +670,16 @@ where
     let mut counts = LegacyNumericCoverage::default();
     for record in records {
         match record.payload {
-            crate::legacy::NumericPayload::Scalar { .. } => counts.scalars += 1,
+            crate::legacy::NumericPayload::Scalar { .. } => {
+                counts.scalars = counts.scalars.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("Creo legacy numeric scalar count overflows")
+                })?;
+            }
             crate::legacy::NumericPayload::Array(_)
             | crate::legacy::NumericPayload::Empty { .. } => {
-                counts.arrays += 1;
+                counts.arrays = counts.arrays.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("Creo legacy numeric array count overflows")
+                })?;
             }
         }
         counts.elements = counts

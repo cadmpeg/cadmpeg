@@ -2,6 +2,8 @@
 //! The values of implementor-defined Property Entities (Type 406 Forms 5001
 //! through 9999) as attributes of the neutral records of their owners.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -97,7 +99,7 @@ fn property_values(record: &ParameterRecord) -> Option<Vec<Option<AttributeValue
     let count = record.count(1)?;
     (0..count)
         .map(|index| {
-            Some(match record.value(2 + index)? {
+            Some(match record.value(2_usize.checked_add(index)?)? {
                 TokenValue::Omitted => None,
                 TokenValue::Integer(value) => Some(AttributeValue::Integer(*value)),
                 TokenValue::Real(value) => Some(AttributeValue::Float(*value)),

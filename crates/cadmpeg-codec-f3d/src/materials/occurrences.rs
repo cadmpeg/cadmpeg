@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Appearances that a design sets on component occurrences.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -28,6 +29,7 @@ use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
 pub(super) const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 const TYPE_VERSION: u32 = 2;
+const RGBA_F32_BYTES: usize = 4 * size_of::<f32>();
 // resource-cap: MAX_BOUND_INSTANCES = 4
 pub(crate) const MAX_BOUND_INSTANCES: usize = 1 << 20;
 const OCCURRENCE_TYPE_VERSION: u32 = 2;
@@ -277,7 +279,7 @@ pub(super) fn read_stream(
 
 fn u32_at(record: &[u8], at: &mut usize) -> Option<u32> {
     let value = View::u32_le_at(record, *at)?;
-    *at += 4;
+    *at = at.checked_add(4)?;
     Some(value)
 }
 
@@ -307,7 +309,7 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let mut members = Vec::new();
     let mut components = Vec::new();
     for _ in 0..u32_at(record, &mut at)? {
@@ -321,12 +323,13 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
             return None;
         }
     }
-    if record.get(at..at + 2)? != [0; 2] {
+    let zeros_end = at.checked_add(2)?;
+    if record.get(at..zeros_end)? != [0; 2] {
         return None;
     }
-    at += 2 + 4 * size_of::<f32>();
+    at = zeros_end.checked_add(RGBA_F32_BYTES)?;
     local_target(record, &mut at)?;
-    at += 1;
+    at = at.checked_add(1)?;
     let (visual, end) = lp_visual_token(record, at)?;
     at = end;
     let visual = DesignVisualToken::try_from(visual).ok()?;
@@ -338,10 +341,11 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
     for expected in [0.0_f32, 1.0] {
-        if record.get(at..at + 4)? != expected.to_le_bytes() {
+        let next = at.checked_add(4)?;
+        if record.get(at..next)? != expected.to_le_bytes() {
             return None;
         }
-        at += 4;
+        at = next;
     }
 
     let mut path = Vec::new();
@@ -352,7 +356,7 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     let occurrences = match (path.is_empty(), record.get(at)?) {
         (false, 1 | 2) => NamedOccurrences::Path(path),
         (true, 3) => {
-            at += 1;
+            at = at.checked_add(1)?;
             let count = index_from_u32(u32_at(record, &mut at)?);
             if count == 0 || count != members.len() {
                 return None;
@@ -571,7 +575,10 @@ pub(crate) fn bind(
     } in &placed
     {
         for body in *bodies {
-            *instances.entry(body).or_default() += 1;
+            let count = instances.entry(body).or_default();
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         }
         let keys = path
             .iter()
@@ -641,7 +648,9 @@ pub(crate) fn bind(
                 partial.insert(nearest);
                 continue;
             }
-            bound += 1;
+            if let Some(next) = bound.checked_add(1) {
+                bound = next;
+            }
             match appearances.own.get(body).filter(|_| has_look) {
                 Some(OwnAppearance::Undecoded) => {
                     undecoded.insert(body);

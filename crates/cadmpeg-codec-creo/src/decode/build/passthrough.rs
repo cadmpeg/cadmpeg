@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preserve passthrough PSB sections and emit legacy persistence arenas.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::SectionRole;
 
@@ -126,7 +127,9 @@ pub(super) fn preserve_passthrough_sections(
             {
                 (
                     &section_bytes[marker_offset..],
-                    section.offset() + marker_offset,
+                    section.offset().checked_add(marker_offset).ok_or_else(|| {
+                        CodecError::malformed("thumbnail marker offset exceeds usize")
+                    })?,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,
                 )
