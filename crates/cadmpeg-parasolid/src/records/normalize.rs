@@ -4,6 +4,8 @@
 //! layout so the shared topology graph and carrier readers decode them without
 //! changing fixed-record offsets.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -62,7 +64,7 @@ pub fn normalize_pre11004(
     let geometry = FinOrientationContext::collect(primary);
     let mut fin_senses = BTreeMap::<u32, u8>::new();
     let mut assumed_fin_senses = 0_usize;
-    geometry.resolve_fin_senses(primary, &mut fin_senses, &mut assumed_fin_senses);
+    geometry.resolve_fin_senses(primary, &mut fin_senses, &mut assumed_fin_senses)?;
     let mut topology = RegionSynthesis::collect(primary)?;
     let legacy_surfaces = LegacySurfaceSynthesis::collect(primary, &mut topology.next_xmt)?;
 
@@ -430,7 +432,10 @@ impl RegionSynthesis {
                     .checked_sub(1)
                     .and_then(|idx| region_xmts.get(idx).copied())
                     .unwrap_or(NULL_XMT);
-                let next = region_xmts.get(i + 1).copied().unwrap_or(NULL_XMT);
+                let next = i
+                    .checked_add(1)
+                    .and_then(|idx| region_xmts.get(idx).copied())
+                    .unwrap_or(NULL_XMT);
                 out.shell_region.insert(shell_xmt, region_xmt);
                 out.regions.push(SyntheticRegion {
                     xmt: region_xmt,
@@ -658,8 +663,12 @@ fn transpose_v_major_to_u_major(
     let mut dst = Vec::with_capacity(expected);
     for iu in 0..n_u {
         for iv in 0..n_v {
-            let start = (iv * n_u + iu) * vertex_dim;
-            let pole = src.get(start..start + vertex_dim)?;
+            let start = iv
+                .checked_mul(n_u)?
+                .checked_add(iu)?
+                .checked_mul(vertex_dim)?;
+            let end = start.checked_add(vertex_dim)?;
+            let pole = src.get(start..end)?;
             if !pole.iter().all(|v| v.is_finite()) {
                 return None;
             }
@@ -845,6 +854,71 @@ fn poles_agree(a: &[f64], b: &[f64]) -> bool {
     d2.is_finite() && d2 <= SPLIT_PATCH_SEAM_TOL * SPLIT_PATCH_SEAM_TOL
 }
 
+fn merge_split_patch_vertices(
+    split_dir: u8,
+    u_order: usize,
+    v_order: usize,
+    vertex_dim: usize,
+    first_v: &[f64],
+    last_v: &[f64],
+) -> Option<(usize, usize, Vec<f64>)> {
+    if u_order == 0 || v_order == 0 || vertex_dim == 0 {
+        return None;
+    }
+    let patch_len = u_order.checked_mul(v_order)?.checked_mul(vertex_dim)?;
+    if first_v.len() != patch_len || last_v.len() != patch_len {
+        return None;
+    }
+    let row_width = u_order.checked_mul(vertex_dim)?;
+    match split_dir {
+        b'U' => {
+            let u_deg = u_order.checked_sub(1)?;
+            let n_u = u_order.checked_mul(2)?.checked_sub(1)?;
+            let merged_len = n_u.checked_mul(v_order)?.checked_mul(vertex_dim)?;
+            let f_seam_offset = u_deg.checked_mul(vertex_dim)?;
+            let mut merged_v_major = Vec::new();
+            merged_v_major.try_reserve_exact(merged_len).ok()?;
+            for iv in 0..v_order {
+                let row_off = iv.checked_mul(row_width)?;
+                let row_end = row_off.checked_add(row_width)?;
+                let f_seam_start = row_off.checked_add(f_seam_offset)?;
+                let f_seam = first_v.get(f_seam_start..row_end)?;
+                let l_seam_end = row_off.checked_add(vertex_dim)?;
+                let l_seam = last_v.get(row_off..l_seam_end)?;
+                if !poles_agree(f_seam, l_seam) {
+                    return None;
+                }
+                merged_v_major.extend_from_slice(first_v.get(row_off..row_end)?);
+                merged_v_major.extend_from_slice(last_v.get(l_seam_end..row_end)?);
+            }
+            Some((n_u, v_order, merged_v_major))
+        }
+        b'V' => {
+            let v_deg = v_order.checked_sub(1)?;
+            let n_v = v_order.checked_mul(2)?.checked_sub(1)?;
+            let f_seam_start = v_deg.checked_mul(row_width)?;
+            for iu in 0..u_order {
+                let l_start = iu.checked_mul(vertex_dim)?;
+                let l_end = l_start.checked_add(vertex_dim)?;
+                let f_start = f_seam_start.checked_add(l_start)?;
+                let f_end = f_seam_start.checked_add(l_end)?;
+                let f_pole = first_v.get(f_start..f_end)?;
+                let l_pole = last_v.get(l_start..l_end)?;
+                if !poles_agree(f_pole, l_pole) {
+                    return None;
+                }
+            }
+            let merged_len = u_order.checked_mul(n_v)?.checked_mul(vertex_dim)?;
+            let mut merged_v_major = Vec::new();
+            merged_v_major.try_reserve_exact(merged_len).ok()?;
+            merged_v_major.extend_from_slice(first_v);
+            merged_v_major.extend_from_slice(last_v.get(row_width..)?);
+            Some((u_order, n_v, merged_v_major))
+        }
+        _ => None,
+    }
+}
+
 fn extract_split_patch(
     split_node: &Node<'_>,
     u_order: usize,
@@ -861,79 +935,40 @@ fn extract_split_patch(
     let last = unique_node(bezier_patches, split_node.pointer("last")?)?;
     let first_v = first.reals("bezier_vertices")?;
     let last_v = last.reals("bezier_vertices")?;
-    let patch_len = u_order.checked_mul(v_order)?.checked_mul(vertex_dim)?;
-    if first_v.len() != patch_len || last_v.len() != patch_len {
-        return None;
-    }
     let u_ord_u16 = u16::try_from(u_order).ok()?;
     let v_ord_u16 = u16::try_from(v_order).ok()?;
-    match split_dir {
-        b'U' => {
-            let n_u = 2 * u_order - 1;
-            let mut merged_v_major = Vec::with_capacity(n_u * v_order * vertex_dim);
-            for iv in 0..v_order {
-                let row_off = iv * u_order * vertex_dim;
-                let f_seam = first_v
-                    .get(row_off + (u_order - 1) * vertex_dim..row_off + u_order * vertex_dim)?;
-                let l_seam = last_v.get(row_off..row_off + vertex_dim)?;
-                if !poles_agree(f_seam, l_seam) {
-                    return None;
-                }
-                merged_v_major
-                    .extend_from_slice(first_v.get(row_off..row_off + u_order * vertex_dim)?);
-                merged_v_major.extend_from_slice(
-                    last_v.get(row_off + vertex_dim..row_off + u_order * vertex_dim)?,
-                );
-            }
-            let vertices = transpose_v_major_to_u_major(&merged_v_major, n_u, v_order, vertex_dim)?;
-            Some(LegacySurfaceData {
-                u_periodic: false,
-                v_periodic: false,
-                u_order,
-                v_order,
-                n_u,
-                n_v: v_order,
-                vertex_dim,
-                vertices,
-                u_mult: vec![u_ord_u16, u_ord_u16 - 1, u_ord_u16],
-                v_mult: vec![v_ord_u16, v_ord_u16],
-                u_knots: vec![0.0, split, 1.0],
-                v_knots: vec![0.0, 1.0],
-            })
-        }
-        b'V' => {
-            let n_v = 2 * v_order - 1;
-            let row_width = u_order * vertex_dim;
-            let f_seam_start = (v_order - 1) * row_width;
-            for iu in 0..u_order {
-                let f_pole = first_v
-                    .get(f_seam_start + iu * vertex_dim..f_seam_start + (iu + 1) * vertex_dim)?;
-                let l_pole = last_v.get(iu * vertex_dim..(iu + 1) * vertex_dim)?;
-                if !poles_agree(f_pole, l_pole) {
-                    return None;
-                }
-            }
-            let mut merged_v_major = Vec::with_capacity(u_order * n_v * vertex_dim);
-            merged_v_major.extend_from_slice(&first_v);
-            merged_v_major.extend_from_slice(last_v.get(row_width..)?);
-            let vertices = transpose_v_major_to_u_major(&merged_v_major, u_order, n_v, vertex_dim)?;
-            Some(LegacySurfaceData {
-                u_periodic: false,
-                v_periodic: false,
-                u_order,
-                v_order,
-                n_u: u_order,
-                n_v,
-                vertex_dim,
-                vertices,
-                u_mult: vec![u_ord_u16, u_ord_u16],
-                v_mult: vec![v_ord_u16, v_ord_u16 - 1, v_ord_u16],
-                u_knots: vec![0.0, 1.0],
-                v_knots: vec![0.0, split, 1.0],
-            })
-        }
-        _ => None,
-    }
+    let (n_u, n_v, merged_v_major) =
+        merge_split_patch_vertices(split_dir, u_order, v_order, vertex_dim, &first_v, &last_v)?;
+    let vertices = transpose_v_major_to_u_major(&merged_v_major, n_u, n_v, vertex_dim)?;
+    let (u_mult, v_mult, u_knots, v_knots) = match split_dir {
+        b'U' => (
+            vec![u_ord_u16, u_ord_u16.checked_sub(1)?, u_ord_u16],
+            vec![v_ord_u16, v_ord_u16],
+            vec![0.0, split, 1.0],
+            vec![0.0, 1.0],
+        ),
+        b'V' => (
+            vec![u_ord_u16, u_ord_u16],
+            vec![v_ord_u16, v_ord_u16.checked_sub(1)?, v_ord_u16],
+            vec![0.0, 1.0],
+            vec![0.0, split, 1.0],
+        ),
+        _ => return None,
+    };
+    Some(LegacySurfaceData {
+        u_periodic: false,
+        v_periodic: false,
+        u_order,
+        v_order,
+        n_u,
+        n_v,
+        vertex_dim,
+        vertices,
+        u_mult,
+        v_mult,
+        u_knots,
+        v_knots,
+    })
 }
 
 fn write_legacy_b_surface(
@@ -1237,7 +1272,7 @@ impl FinOrientationContext {
         primary: &PrimaryRecords<'_>,
         out: &mut BTreeMap<u32, u8>,
         assumed: &mut usize,
-    ) {
+    ) -> Result<(), CodecError> {
         // First pass: vertex-loop fins and fins whose endpoints determine sense.
         for node in primary.nodes().filter(|n| n.kind() == node_type::FIN) {
             let xmt = node.index();
@@ -1280,8 +1315,11 @@ impl FinOrientationContext {
             if fin.other != NULL_XMT && fin.other != xmt && !out.contains_key(&fin.other) {
                 out.insert(fin.other, b'-');
             }
-            *assumed += 1;
+            *assumed = assumed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("assumed FIN sense count overflow"))?;
         }
+        Ok(())
     }
 
     fn sense_from_endpoints(&self, fin: &FinInfo) -> Option<u8> {
@@ -1317,5 +1355,60 @@ impl FinOrientationContext {
         };
         // `FIN.sense` is relative to the curve's oriented direction (`parasolid.md` §5.3).
         Some(if along_raw == reversed { b'-' } else { b'+' })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_split_patch_vertices;
+
+    #[test]
+    fn merge_split_patch_vertices_rejects_zero_orders_and_overflow() {
+        assert_eq!(merge_split_patch_vertices(b'U', 0, 2, 3, &[], &[]), None);
+        assert_eq!(merge_split_patch_vertices(b'V', 2, 0, 3, &[], &[]), None);
+        assert_eq!(merge_split_patch_vertices(b'U', 2, 0, 3, &[], &[]), None);
+        assert_eq!(merge_split_patch_vertices(b'V', 0, 2, 3, &[], &[]), None);
+        assert_eq!(merge_split_patch_vertices(b'U', 2, 2, 0, &[], &[]), None);
+        assert_eq!(
+            merge_split_patch_vertices(b'U', usize::MAX, 2, 3, &[], &[]),
+            None
+        );
+        assert_eq!(
+            merge_split_patch_vertices(b'V', 2, usize::MAX, 3, &[], &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn merge_split_patch_vertices_merges_valid_u_and_v_seams() {
+        let first_u = [
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, // row 0
+            0.0, 1.0, 0.0, 1.0, 1.0, 0.0, // row 1
+        ];
+        let last_u = [
+            1.0, 0.0, 0.0, 2.0, 0.0, 0.0, // row 0
+            1.0, 1.0, 0.0, 2.0, 1.0, 0.0, // row 1
+        ];
+        let Some((n_u, n_v, merged_u)) =
+            merge_split_patch_vertices(b'U', 2, 2, 3, &first_u, &last_u)
+        else {
+            panic!("expected valid U split merge");
+        };
+        assert_eq!((n_u, n_v, merged_u.len()), (3, 2, 18));
+
+        let first_v = [
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, // row 0
+            0.0, 1.0, 0.0, 1.0, 1.0, 0.0, // row 1
+        ];
+        let last_v = [
+            0.0, 1.0, 0.0, 1.0, 1.0, 0.0, // row 0 (shared seam)
+            0.0, 2.0, 0.0, 1.0, 2.0, 0.0, // row 1
+        ];
+        let Some((n_u, n_v, merged_v)) =
+            merge_split_patch_vertices(b'V', 2, 2, 3, &first_v, &last_v)
+        else {
+            panic!("expected valid V split merge");
+        };
+        assert_eq!((n_u, n_v, merged_v.len()), (2, 3, 18));
     }
 }

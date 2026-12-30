@@ -13,6 +13,7 @@
 //! proxies of its vertices. Stored lengths are metres and stored angles are
 //! radians; the design states millimetres, except the inline thread diameters
 //! and thread depth, which use the unit of the thread standard.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -420,7 +421,9 @@ fn positions(
                 return Err("a hole position is not finite".to_owned());
             }
         }
-        count += 1;
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| "the hole position count overflows".to_owned())?;
     }
     if count == 0 {
         return Err("its profile holds no hole position".to_owned());
@@ -753,7 +756,9 @@ fn round(
                 let (radius, assumed) = set_radius(cluster, types, object, end, radius_at)?
                     .ok_or_else(|| "it has no radius".to_owned())?;
                 let radius = positive_length(radius, "radius")?;
-                radii_assumed += usize::from(assumed);
+                radii_assumed = radii_assumed
+                    .checked_add(usize::from(assumed))
+                    .ok_or_else(|| "the assumed round-radius count overflows".to_owned())?;
                 Ok(FilletSize::Radius(radius))
             } else if is(kind, SET_VARIABLE_RADIUS) && count == 1 {
                 let vertices_at = stride(ROUND_VERTICES_BASE, count, ROUND_VERTICES_PER_SET)?;
@@ -1001,11 +1006,50 @@ pub(crate) fn project(
                         | FeatureOperation::Chamfer(_)
                         | FeatureOperation::Shell(_)
                 );
-            selections += usize::from(read.selection_unread);
-            threads += usize::from(read.thread.unread);
-            depths += usize::from(read.thread.depth_assumed);
-            radii += read.radii_assumed;
-            edge_stops += read.edge_stops_assumed;
+            let next_selections = selections
+                .checked_add(usize::from(read.selection_unread))
+                .ok_or_else(|| {
+                    (
+                        SolidEdgeLossCode::FeatureDressupUnread,
+                        "the unread selection count overflows".to_owned(),
+                    )
+                })?;
+            let next_threads = threads
+                .checked_add(usize::from(read.thread.unread))
+                .ok_or_else(|| {
+                    (
+                        SolidEdgeLossCode::FeatureDressupUnread,
+                        "the unread thread count overflows".to_owned(),
+                    )
+                })?;
+            let next_depths = depths
+                .checked_add(usize::from(read.thread.depth_assumed))
+                .ok_or_else(|| {
+                    (
+                        SolidEdgeLossCode::FeatureDressupUnread,
+                        "the assumed thread-depth count overflows".to_owned(),
+                    )
+                })?;
+            let next_radii = radii.checked_add(read.radii_assumed).ok_or_else(|| {
+                (
+                    SolidEdgeLossCode::FeatureDressupUnread,
+                    "the assumed round-radius count overflows".to_owned(),
+                )
+            })?;
+            let next_edge_stops =
+                edge_stops
+                    .checked_add(read.edge_stops_assumed)
+                    .ok_or_else(|| {
+                        (
+                            SolidEdgeLossCode::FeatureDressupUnread,
+                            "the assumed edge-stop count overflows".to_owned(),
+                        )
+                    })?;
+            selections = next_selections;
+            threads = next_threads;
+            depths = next_depths;
+            radii = next_radii;
+            edge_stops = next_edge_stops;
             Ok((
                 read.operation,
                 !read.unread.is_empty()

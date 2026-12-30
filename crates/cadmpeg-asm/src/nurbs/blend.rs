@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Blend spline-surface decoders (cylindrical, rolling-ball, variable, vertex, and rb blends).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::nurbs::core::{
     owned_curve_cache, owned_curve_cache_resolving_refs, owned_surface_cache,
     owned_surface_cache_resolving_refs, solved_surface_block, surface_block,
@@ -177,12 +179,12 @@ pub(crate) struct ExtrusionFields {
 
 pub(crate) fn extrusion_fields(toks: &[Token]) -> Option<ExtrusionFields> {
     let (start, _, _) = toks::find_owned_subtype_scope(toks, &EXTRUSION_NAMES)?;
-    let first = start + 2;
+    let first = start.checked_add(2)?;
     compact_extrusion(&mut Cur::at(toks, first))?;
     Some(ExtrusionFields {
-        parameter_interval: [first, first + 1],
-        direction: first + 2,
-        native_position: first + 3,
+        parameter_interval: [first, first.checked_add(1)?],
+        direction: first.checked_add(2)?,
+        native_position: first.checked_add(3)?,
     })
 }
 
@@ -501,13 +503,13 @@ pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
     if cur.take_long().is_some() {
         read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
         read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
-        let curve_pos = start + cur.pos();
+        let curve_pos = start.checked_add(cur.pos())?;
         read_rolling_ball_curve(&mut cur, SupportCaches::Skip)?.ok()?;
         return Some(curve_pos);
     }
     let head_start = cur.pos();
     if let Some((_, curve_pos)) = compact_rolling_ball_head_pos(&mut cur) {
-        return Some(start + curve_pos);
+        return start.checked_add(curve_pos);
     }
     if name == "sss_blend_spl_sur" || name == "sssblndsur" {
         return None;
@@ -515,7 +517,7 @@ pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
     cur.set_pos(head_start);
     read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
     read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
-    let curve_pos = start + cur.pos();
+    let curve_pos = start.checked_add(cur.pos())?;
     take_bounded_base_curve(&mut cur)?;
     Some(curve_pos)
 }
@@ -628,10 +630,12 @@ fn variable_blend_value(
             radius: cur.take_f64()? * LEN_TO_MM,
             variable_chamfer: cur.take_enum()?,
             chamfer_type: cur.take_enum()?,
-            nested: Box::new(match variable_blend_value(ctx, cur, depth + 1)? {
-                Ok(value) => value,
-                Err(error) => return Some(Err(error)),
-            }),
+            nested: Box::new(
+                match variable_blend_value(ctx, cur, depth.checked_add(1)?)? {
+                    Ok(value) => value,
+                    Err(error) => return Some(Err(error)),
+                },
+            ),
         },
         "interp" => {
             let parameter = cur.take_f64()?;
@@ -1165,8 +1169,10 @@ pub(super) fn vertex_blend_spl_sur(
     // string, a revision integer by the count integer. Only the modern name
     // stores the revision layout.
     let revision = if matches!(span.get(cur.pos()), Some(Token::Long(_)))
-        && matches!(span.get(cur.pos() + 1), Some(Token::Long(_)))
-    {
+        && matches!(
+            cur.pos().checked_add(1).and_then(|pos| span.get(pos)),
+            Some(Token::Long(_))
+        ) {
         (name == "VBL_SURF").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         Some(revision)
@@ -1215,7 +1221,7 @@ pub(crate) fn rolling_ball_radii_fields(toks: &[Token]) -> Option<[usize; 2]> {
     } else {
         compact_rolling_ball_head(&mut cur)?;
     }
-    let end = start + cur.pos();
+    let end = start.checked_add(cur.pos())?;
     Some([end.checked_sub(2)?, end.checked_sub(1)?])
 }
 
@@ -1328,7 +1334,7 @@ fn compact_rolling_ball_head_pos(cur: &mut Cur<'_>) -> Option<(CompactRollingBal
             embedded_surface(cur)?
         };
         supports[support_count] = Some(surface);
-        support_count += 1;
+        support_count = support_count.checked_add(1)?;
     }
     let curve_pos = cur.pos();
     let spine = cur.take_curve_block()?;

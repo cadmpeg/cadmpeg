@@ -5,6 +5,8 @@
 //! followed by a zlib member of `packed_len` bytes, terminated by `(0, 0)` and
 //! four `0xED` bytes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
@@ -59,28 +61,35 @@ pub(crate) fn decode_packed(
     let total = source.window().len();
     let mut out = Vec::new();
     loop {
-        if pos.checked_add(8).is_none_or(|end| end > total) {
+        let Some(header_end) = pos.checked_add(8) else {
+            return Ok(Err(PackedError::Truncated));
+        };
+        if header_end > total {
             return Ok(Err(PackedError::Truncated));
         }
         let Some(plain_len) = View::u32_le_at(source.window(), pos) else {
             return Ok(Err(PackedError::Truncated));
         };
-        let Some(packed_len) = View::u32_le_at(source.window(), pos + 4) else {
+        let Some(packed_len_at) = pos.checked_add(4) else {
             return Ok(Err(PackedError::Truncated));
         };
-        pos += 8;
+        let Some(packed_len) = View::u32_le_at(source.window(), packed_len_at) else {
+            return Ok(Err(PackedError::Truncated));
+        };
+        pos = header_end;
         if plain_len == 0 && packed_len == 0 {
-            let trailer = &source.window()[pos..];
-            if trailer.len() < TRAILER_LEN
-                || !trailer[..TRAILER_LEN]
-                    .iter()
-                    .all(|&byte| byte == TRAILER_BYTE)
-            {
+            let Some(trailer) = source.window().get(pos..) else {
+                return Ok(Err(PackedError::BadTrailer));
+            };
+            let Some((prefix, rest)) = trailer.split_at_checked(TRAILER_LEN) else {
+                return Ok(Err(PackedError::BadTrailer));
+            };
+            if !prefix.iter().all(|&byte| byte == TRAILER_BYTE) {
                 return Ok(Err(PackedError::BadTrailer));
             }
             return Ok(Ok(PackedStream {
                 bytes: out,
-                extra_trailer_bytes: trailer.len() - TRAILER_LEN,
+                extra_trailer_bytes: rest.len(),
             }));
         }
         if plain_len == 0 || packed_len == 0 {
@@ -101,7 +110,10 @@ pub(crate) fn decode_packed(
         if block_end > total {
             return Ok(Err(PackedError::Truncated));
         }
-        let block_view = View::over_retained(&source.window()[pos..block_end]);
+        let Some(block_slice) = source.window().get(pos..block_end) else {
+            return Ok(Err(PackedError::Truncated));
+        };
+        let block_view = View::over_retained(block_slice);
         let mut chunk = match inflate_zlib_exact_owned(
             ctx,
             block_view,

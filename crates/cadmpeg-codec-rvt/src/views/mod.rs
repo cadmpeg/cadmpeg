@@ -36,7 +36,7 @@ pub(crate) use types::ViewsData;
 /// Handler signature for one registered Revit element class.
 pub(crate) type ViewClassHandler = fn(&ElementSummary, &ObjectGraph, &mut ViewsData);
 
-/// Returns the `(class_name, handler)` pairs owned by the `views` slice.
+/// Returns the `(class_name, handler)` pairs owned by the `views` module.
 pub(crate) fn dispatch_entries() -> &'static [(&'static str, ViewClassHandler)] {
     records::ENTRIES
 }
@@ -50,7 +50,7 @@ pub(crate) struct ViewEmitInputs<'a> {
 }
 
 /// Emits CADIR drawings, saved views, PMI annotations, assets, and truthful
-/// losses for all view-slice records collected in `inputs.views`.
+/// losses for all views-module records collected in `inputs.views`.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
     inputs: &ViewEmitInputs<'_>,

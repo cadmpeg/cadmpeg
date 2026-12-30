@@ -3,6 +3,8 @@
 //! unit rescaling, qualifies identities per entity handle, and transfers the
 //! resulting B-rep into neutral [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
@@ -387,7 +389,12 @@ pub(crate) fn omit_inconsistent_pcurves(
     for coedge in &mut ir.geometry.coedges {
         if let Some((src_idx, mismatch)) = failing.get(coedge.id.as_str()) {
             let entry = summaries.entry(*src_idx).or_default();
-            entry.uses += coedge.pcurves.len();
+            entry.uses = entry
+                .uses
+                .checked_add(coedge.pcurves.len())
+                .ok_or_else(|| {
+                    CodecError::Malformed("omitted pcurve use count overflow".to_owned())
+                })?;
             if mismatch.is_finite() {
                 entry.max_mismatch = entry.max_mismatch.max(*mismatch);
             } else {
@@ -419,17 +426,28 @@ pub(crate) fn omit_inconsistent_pcurves(
         }
     }
 
+    let mut carrier_overflow = false;
     ir.geometry.pcurves.retain(|pcurve| {
         if referenced.contains(&pcurve.id) {
             return true;
         }
         if let Some(src_idx) = source_for(pcurve.id.as_str()) {
-            summaries.entry(src_idx).or_default().carriers += 1;
+            let entry = summaries.entry(src_idx).or_default();
+            if let Some(next) = entry.carriers.checked_add(1) {
+                entry.carriers = next;
+            } else {
+                carrier_overflow = true;
+            }
             false
         } else {
             true
         }
     });
+    if carrier_overflow {
+        return Err(CodecError::Malformed(
+            "omitted pcurve carrier count overflow".to_owned(),
+        ));
+    }
 
     for (src_idx, summary) in summaries {
         if summary.uses == 0 && summary.carriers == 0 {

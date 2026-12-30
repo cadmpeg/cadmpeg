@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The layout of an ASM history stream and the index of its state headers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_asm::history::{delta_state_offsets, read_delta_state, DeltaStateHeader};
 use cadmpeg_asm::kernel_header::RefWidth;
@@ -123,7 +124,12 @@ impl HistoryHeaderIndex {
 
     #[must_use]
     pub fn resident_bytes(&self) -> u64 {
-        u64_from_index(std::mem::size_of::<Self>() + std::mem::size_of_val(self.states.as_slice()))
+        [
+            u64_from_index(std::mem::size_of::<Self>()),
+            u64_from_index(std::mem::size_of_val(self.states.as_slice())),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub fn history(&self, stream: &str) -> AsmHistory {
@@ -159,18 +165,15 @@ pub struct HistoryFraming {
 
 impl HistoryFraming {
     pub fn scan(bytes: &[u8], width: RefWidth, history_boundary: usize) -> Self {
-        let start = if history_boundary > 0 {
-            history_boundary - 1
-        } else {
-            0
-        }
-        .min(bytes.len());
+        let start = history_boundary
+            .checked_sub(1)
+            .map_or(0, |at| at.min(bytes.len()));
         let tail = &bytes[start..];
         let preamble_offset =
-            cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset);
+            cadmpeg_core::bytes::find(tail, PREAMBLE).and_then(|offset| start.checked_add(offset));
         let delta_offsets = delta_state_offsets(tail, width)
             .into_iter()
-            .map(|offset| start + offset)
+            .filter_map(|offset| start.checked_add(offset))
             .collect();
         Self {
             preamble_offset,
@@ -183,17 +186,14 @@ impl HistoryFraming {
     /// matching [`Self::scan`] bit-for-bit.
     #[must_use]
     pub fn slice_for_boundary(&self, bytes: &[u8], history_boundary: usize) -> Self {
-        let start = if history_boundary > 0 {
-            (history_boundary - 1).min(bytes.len())
-        } else {
-            0
-        };
+        let start = history_boundary
+            .checked_sub(1)
+            .map_or(0, |at| at.min(bytes.len()));
         let preamble_offset = match self.preamble_offset {
             Some(offset) if offset >= start => Some(offset),
             None => None,
-            Some(_) => {
-                cadmpeg_core::bytes::find(&bytes[start..], PREAMBLE).map(|offset| start + offset)
-            }
+            Some(_) => cadmpeg_core::bytes::find(&bytes[start..], PREAMBLE)
+                .and_then(|offset| start.checked_add(offset)),
         };
         let first = self.delta_offsets.partition_point(|&offset| offset < start);
         Self {
@@ -216,7 +216,7 @@ impl HistoryFraming {
     }
 
     pub fn preamble(&self, bytes: &[u8], width: RefWidth) -> Option<AsmPreamble> {
-        let mut position = self.preamble_offset? + PREAMBLE.len();
+        let mut position = self.preamble_offset?.checked_add(PREAMBLE.len())?;
         let stream_size = take_tagged_int(bytes, &mut position, 0x04, width)?;
         let duplicate = take_tagged_int(bytes, &mut position, 0x04, width)?;
         let zero = take_tagged_int(bytes, &mut position, 0x04, width)?;

@@ -2,6 +2,8 @@
 //! Page interstitial removal and checksum-verified gzip member inflation for
 //! Revit `Formats/Latest`, `Global/*`, and `Partitions/*` streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::io::Read;
 
@@ -137,7 +139,7 @@ pub(crate) fn gzip_header_len(data: &[u8], offset: usize) -> Result<usize, Membe
     if pos > data.len() {
         return Err(MemberError::TruncatedHeader);
     }
-    Ok(pos - offset)
+    pos.checked_sub(offset).ok_or(MemberError::TruncatedHeader)
 }
 
 fn skip_c_string(data: &[u8], start: usize) -> Result<usize, MemberError> {
@@ -229,12 +231,17 @@ pub(crate) fn inflate_member(
     );
     let crc_ok = actual_crc == expected_crc;
     let isize_ok = actual_len == expected_len;
-    let consumed = trailer_end - offset;
+    let Some(consumed) = trailer_end.checked_sub(offset) else {
+        return Ok(Err(MemberError::MissingTrailer));
+    };
 
     if require_exact_end && trailer_end != data.len() {
+        let Some(available) = data.len().checked_sub(offset) else {
+            return Ok(Err(MemberError::MissingTrailer));
+        };
         return Ok(Err(MemberError::UnexpectedTrailingBytes {
             consumed,
-            available: data.len() - offset,
+            available,
         }));
     }
 
@@ -268,7 +275,7 @@ pub(crate) fn inflate_single_stream(
         0
     } else {
         let probe_len = bytes.len().min(64);
-        find_gzip_magic(&bytes[..probe_len]).unwrap_or(preferred_offset)
+        find_gzip_magic(bytes.get(..probe_len).unwrap_or(bytes)).unwrap_or(preferred_offset)
     };
     match inflate_member(ctx, bytes, offset, max_output_bytes, false)? {
         Ok(member) => {
@@ -296,13 +303,16 @@ pub(crate) fn has_gzip_at(data: &[u8], offset: usize) -> bool {
 
 fn find_gzip_magic(data: &[u8]) -> Option<usize> {
     let mut i = 0_usize;
-    while i + GZIP_MAGIC.len() <= data.len() {
-        let rel = memchr::memchr(GZIP_MAGIC[0], &data[i..])?;
-        let at = i + rel;
+    while let Some(end) = i.checked_add(GZIP_MAGIC.len()) {
+        if end > data.len() {
+            break;
+        }
+        let rel = memchr::memchr(GZIP_MAGIC[0], data.get(i..)?)?;
+        let at = i.checked_add(rel)?;
         if has_gzip_at(data, at) {
             return Some(at);
         }
-        i = at + 1;
+        i = at.checked_add(1)?;
     }
     None
 }

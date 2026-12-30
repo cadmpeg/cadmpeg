@@ -10,6 +10,55 @@
 
 require_all_crates = false
 
+[cadmpeg-asm]
+modules = [
+    "src/acis_header.rs",
+    "src/analytic.rs",
+    "src/brep/annotations.rs",
+    "src/brep/attributes.rs",
+    "src/brep/carrier_order.rs",
+    "src/brep/carriers.rs",
+    "src/brep/dense.rs",
+    "src/brep/emit.rs",
+    "src/brep/entity.rs",
+    "src/brep/geometry.rs",
+    "src/brep/identity_rewrite.rs",
+    "src/brep/incremental/admission.rs",
+    "src/brep/incremental/engine.rs",
+    "src/brep/incremental/graph.rs",
+    "src/brep/incremental/paged.rs",
+    "src/brep/incremental/subphases.rs",
+    "src/brep/incremental/types.rs",
+    "src/brep/line_pcurves.rs",
+    "src/brep/predecode.rs",
+    "src/brep/stats.rs",
+    "src/brep/subsets.rs",
+    "src/brep/topology/intcurve_recovery.rs",
+    "src/edit.rs",
+    "src/history.rs",
+    "src/history/archive/lease.rs",
+    "src/history/archive/ledger.rs",
+    "src/history/archive/raw.rs",
+    "src/history/archive/subtypes.rs",
+    "src/history/archive/symbolic.rs",
+    "src/history/content.rs",
+    "src/kernel_header.rs",
+    "src/nurbs/blend.rs",
+    "src/nurbs/blend/cacheless_support.rs",
+    "src/nurbs/core.rs",
+    "src/nurbs/pcurve.rs",
+    "src/nurbs/proc_curve.rs",
+    "src/nurbs/proc_surface.rs",
+    "src/nurbs/support_chart.rs",
+    "src/nurbs/toks.rs",
+    "src/nurbs/two_section_skin.rs",
+    "src/sab.rs",
+    "src/sat.rs",
+    "src/sat/legacy.rs",
+    "src/sat/plane_pcurves.rs",
+    "src/sat/segments.rs",
+]
+
 [cadmpeg-brep]
 modules = [
     "src/geometry_records.rs",
@@ -23,9 +72,881 @@ modules = [
     "src/triangulation.rs",
 ]
 
+[cadmpeg-codec-3dxml]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-alibre]
+modules = [
+    "src/assembly.rs",
+    "src/autograph.rs",
+    "src/constraint_check.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/design.rs",
+    "src/dimension_check.rs",
+    "src/drawing.rs",
+    "src/equation.rs",
+    "src/expand.rs",
+    "src/faces.rs",
+    "src/frame.rs",
+    "src/history.rs",
+    "src/hole_stream.rs",
+    "src/light_config.rs",
+    "src/loft_shape.rs",
+    "src/nested.rs",
+    "src/parameter_stream.rs",
+    "src/part21.rs",
+    "src/presentation.rs",
+    "src/properties.rs",
+    "src/radius_law.rs",
+    "src/references.rs",
+    "src/selections.rs",
+    "src/stored_body.rs",
+    "src/sweep_shape.rs",
+    "src/units.rs",
+]
+
+[cadmpeg-codec-brep]
+modules = [
+    "src/decode.rs",
+]
+
+[cadmpeg-codec-brlcad]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/v4.rs",
+    "src/v5.rs",
+]
+
+[cadmpeg-codec-c3d]
+modules = [
+    "src/header.rs",
+    "src/streams.rs",
+]
+
+[cadmpeg-codec-catiav4]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ebcdic.rs",
+]
+
+[cadmpeg-codec-cgr]
+modules = [
+    "src/container.rs",
+    "src/metadata.rs",
+    "src/scene_graph.rs",
+]
+
+[cadmpeg-codec-ckd]
+modules = [
+    "src/acis.rs",
+    "src/container.rs",
+    "src/metadata.rs",
+]
+
+[cadmpeg-codec-cocreate]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/lzw.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-dgn]
+modules = [
+    "src/v7.rs",
+    "src/v8.rs",
+]
+
+[cadmpeg-codec-dwf]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/stream.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-dwg]
+modules = [
+    "src/acds.rs",
+    "src/bits.rs",
+    "src/checksum.rs",
+    "src/compress.rs",
+    "src/container.rs",
+    "src/database.rs",
+    "src/decode.rs",
+    "src/entities/curves/map.rs",
+    "src/entities/curves/spline.rs",
+    "src/entities/hatch/map.rs",
+    "src/entities/mesh/map.rs",
+    "src/entities/notes/dimensions.rs",
+    "src/entities/notes/leaders.rs",
+    "src/entities/notes/mod.rs",
+    "src/entities/notes/tables.rs",
+    "src/entities/notes/text.rs",
+    "src/entities/solids/decode_acis.rs",
+    "src/entities/solids/mod.rs",
+    "src/entities/solids/parser.rs",
+    "src/legacy/entities.rs",
+    "src/legacy/header.rs",
+    "src/legacy/mod.rs",
+    "src/legacy/tables.rs",
+    "src/legacy/to_model.rs",
+    "src/looks/map.rs",
+    "src/looks/parse.rs",
+    "src/metadata.rs",
+    "src/proxy/graphics.rs",
+    "src/proxy/mod.rs",
+    "src/record.rs",
+    "src/structure/blocks.rs",
+    "src/structure/layers.rs",
+    "src/structure/layouts.rs",
+    "src/structure/metadata_objs.rs",
+    "src/structure/mod.rs",
+]
+
+[cadmpeg-codec-dxf]
+modules = [
+    "src/acis.rs",
+    "src/sections.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-edrawings]
+modules = [
+    "src/detect.rs",
+    "src/header.rs",
+    "src/hsf.rs",
+    "src/hsf/annotations.rs",
+    "src/hsf/annotations/attachments.rs",
+    "src/hsf/annotations/views.rs",
+    "src/hsf/appearance.rs",
+    "src/hsf/appearance/materials_xml.rs",
+    "src/hsf/drawings.rs",
+    "src/hsf/drawings/geometry.rs",
+    "src/hsf/drawings/text.rs",
+    "src/hsf/emit.rs",
+    "src/hsf/mesh_decode.rs",
+    "src/hsf/shape.rs",
+    "src/hsf/structure.rs",
+    "src/hsf/tree.rs",
+    "src/hsf/walk.rs",
+    "src/hsf/walk/records.rs",
+    "src/mesh_brep.rs",
+    "src/mesh_brep/adjacency.rs",
+    "src/mesh_brep/emit.rs",
+    "src/mesh_brep/loops.rs",
+    "src/mesh_brep/mesh.rs",
+    "src/mesh_brep/nesting.rs",
+    "src/mesh_brep/regions.rs",
+    "src/mesh_brep/repair.rs",
+    "src/mesh_brep/runs.rs",
+    "src/mesh_brep/simplify.rs",
+    "src/mesh_brep/weld.rs",
+    "src/package.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-fbx]
+modules = [
+    "src/ascii.rs",
+    "src/binary.rs",
+    "src/decode.rs",
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-freecad]
+modules = [
+    "src/application_geometry.rs",
+    "src/brep/pipeline.rs",
+    "src/builder.rs",
+    "src/container.rs",
+    "src/design/bend_wall.rs",
+    "src/design/cell_content.rs",
+    "src/design/cell_content/formula.rs",
+    "src/design/neutral.rs",
+    "src/design/sketch_cache.rs",
+    "src/design/v11/joints/saved.rs",
+    "src/design/v11/operations/combine.rs",
+    "src/design/v11/states/key.rs",
+    "src/drawing_content/svg.rs",
+    "src/element_map.rs",
+    "src/gui/plan.rs",
+    "src/gui/property_value.rs",
+    "src/gui/shape_appearance.rs",
+    "src/gui/shape_index.rs",
+    "src/gui/tip_colors.rs",
+    "src/native/element_map.rs",
+    "src/native/entry_read.rs",
+    "src/process.rs",
+    "src/writer/raw_member.rs",
+]
+
+[cadmpeg-codec-idf]
+modules = [
+    "src/decode.rs",
+    "src/lower.rs",
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-idx]
+modules = [
+    "src/container.rs",
+    "src/lower.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-ifc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/parse.rs",
+]
+
+[cadmpeg-codec-inventor]
+modules = [
+    "src/annotation.rs",
+    "src/annotation/names.rs",
+    "src/annotation/records.rs",
+    "src/assembly.rs",
+    "src/assembly/changed_solids.rs",
+    "src/assembly/constraints.rs",
+    "src/assembly/work_geometry.rs",
+    "src/compact_matrix.rs",
+    "src/container.rs",
+    "src/database.rs",
+    "src/decode.rs",
+    "src/decode/design_records.rs",
+    "src/design.rs",
+    "src/design/scope/annotation_layout.rs",
+    "src/design_v11/assembly/constraints.rs",
+    "src/design_v11/assembly/features.rs",
+    "src/design_v11/loft.rs",
+    "src/design_v11/sketches.rs",
+    "src/design_v11/sketches/spatial.rs",
+    "src/design_v11/sweep.rs",
+    "src/drawing.rs",
+    "src/external_reference.rs",
+    "src/feature.rs",
+    "src/feature/base.rs",
+    "src/feature/bend_part.rs",
+    "src/feature/body_selection.rs",
+    "src/feature/boundary_patch.rs",
+    "src/feature/chamfer/oriented.rs",
+    "src/feature/circpat.rs",
+    "src/feature/composite.rs",
+    "src/feature/derived.rs",
+    "src/feature/edge_selection.rs",
+    "src/feature/edge_selection/archive.rs",
+    "src/feature/edge_selection/geometry.rs",
+    "src/feature/edge_selection/historical.rs",
+    "src/feature/edge_selection/historical/state.rs",
+    "src/feature/extrusion.rs",
+    "src/feature/face_draft.rs",
+    "src/feature/face_selection.rs",
+    "src/feature/fillet.rs",
+    "src/feature/history.rs",
+    "src/feature/history_bodies.rs",
+    "src/feature/history_states.rs",
+    "src/feature/history_views.rs",
+    "src/feature/loft_sweep.rs",
+    "src/feature/loft_sweep/projection/evidence.rs",
+    "src/feature/mirror/instance_map.rs",
+    "src/feature/mirror/plane_reference.rs",
+    "src/feature/mirror/plane_result.rs",
+    "src/feature/naming_attribute.rs",
+    "src/feature/pattern.rs",
+    "src/feature/profile.rs",
+    "src/feature/profile/islands.rs",
+    "src/feature/profile/selection.rs",
+    "src/feature/sheet_metal.rs",
+    "src/feature/sheet_metal/corner.rs",
+    "src/feature/sheet_metal/inputs.rs",
+    "src/feature/sheet_metal/joint.rs",
+    "src/feature/sheet_metal/projection.rs",
+    "src/feature/shell.rs",
+    "src/feature/step_effects.rs",
+    "src/feature/tagging.rs",
+    "src/feature/thread.rs",
+    "src/kernel.rs",
+    "src/label.rs",
+    "src/native/ufrx.rs",
+    "src/pmdc.rs",
+    "src/pmdc/class_offsets.rs",
+    "src/presentation.rs",
+    "src/property_set.rs",
+    "src/protein.rs",
+    "src/records/long_references.rs",
+    "src/records/references.rs",
+    "src/rse.rs",
+    "src/sketch.rs",
+    "src/sketch/block.rs",
+    "src/sketch/box_member.rs",
+    "src/sketch/curve.rs",
+    "src/sketch/point_tail.rs",
+    "src/sketch/polygon.rs",
+    "src/sketch/read.rs",
+    "src/sketch/spatial.rs",
+    "src/sketch/spline.rs",
+    "src/sketch/stored_curve.rs",
+    "src/validate.rs",
+]
+
+[cadmpeg-codec-ironcad]
+modules = [
+    "src/animation.rs",
+    "src/appearance.rs",
+    "src/binding.rs",
+    "src/document_properties.rs",
+    "src/drawing.rs",
+    "src/feature_objects.rs",
+    "src/frame.rs",
+    "src/history.rs",
+    "src/hsf.rs",
+    "src/image_data.rs",
+    "src/legacy.rs",
+    "src/parameter_table.rs",
+    "src/placement.rs",
+    "src/preview.rs",
+    "src/shape_contents.rs",
+    "src/shared_objects.rs",
+    "src/sweep.rs",
+    "src/tree.rs",
+    "src/units.rs",
+    "src/vba.rs",
+    "src/view.rs",
+]
+
+[cadmpeg-codec-jt]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/inspect.rs",
+]
+
+[cadmpeg-codec-kompas]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ole2.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-nwd]
+modules = [
+    "src/header.rs",
+    "src/streams.rs",
+]
+
+[cadmpeg-codec-onshape]
+modules = [
+    "src/archive.rs",
+    "src/reader.rs",
+    "src/reader/assembly.rs",
+    "src/reader/assembly/index.rs",
+    "src/reader/assembly/mates.rs",
+    "src/reader/derived.rs",
+    "src/reader/design.rs",
+    "src/reader/design/assembly.rs",
+    "src/reader/design/operation.rs",
+    "src/reader/design/operation/planes.rs",
+    "src/reader/design/sketches.rs",
+    "src/reader/expression.rs",
+    "src/reader/external.rs",
+    "src/reader/features.rs",
+    "src/reader/query.rs",
+    "src/reader/query/script.rs",
+    "src/reader/regions.rs",
+    "src/reader/snapshot.rs",
+    "src/reader/topology.rs",
+    "src/reader/topology/evaluations.rs",
+    "src/reader/topology/next.rs",
+    "src/reader/variables.rs",
+]
+
+[cadmpeg-codec-openscad]
+modules = [
+    "src/decode.rs",
+    "src/eval.rs",
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-plasticity]
+modules = [
+    "src/bodies.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/manifest.rs",
+]
+
+[cadmpeg-codec-pln]
+modules = [
+    "src/container.rs",
+    "src/metadata.rs",
+    "src/quicklz.rs",
+]
+
+[cadmpeg-codec-prc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pdf.rs",
+    "src/prc.rs",
+]
+
+[cadmpeg-codec-pvz]
+modules = [
+    "src/brep/emit.rs",
+    "src/brep/eval.rs",
+    "src/brep/frames.rs",
+    "src/brep/records.rs",
+    "src/brep/residue.rs",
+    "src/brep/resolve.rs",
+    "src/brep/topology.rs",
+    "src/decode.rs",
+    "src/model.rs",
+    "src/ol.rs",
+    "src/ol/attributes.rs",
+    "src/ol/edges.rs",
+    "src/ol/surface.rs",
+    "src/package.rs",
+    "src/pvs.rs",
+    "src/pvs/atom.rs",
+    "src/pvs/element.rs",
+    "src/pvs/properties.rs",
+    "src/pvs/structure.rs",
+    "src/pvs/xml.rs",
+    "src/read.rs",
+    "src/tlv.rs",
+]
+
+[cadmpeg-codec-qif]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-rhino]
+modules = [
+    "src/annotations.rs",
+    "src/annotations/pmi.rs",
+    "src/brep.rs",
+    "src/cage.rs",
+    "src/chunks.rs",
+    "src/class_wrapper.rs",
+    "src/container.rs",
+    "src/curves.rs",
+    "src/curves/curve_on_surface.rs",
+    "src/decode.rs",
+    "src/decode/annotations.rs",
+    "src/decode/object_presentation.rs",
+    "src/decode/unplaced.rs",
+    "src/detail.rs",
+    "src/dimensions.rs",
+    "src/dimensions/pmi.rs",
+    "src/document_data.rs",
+    "src/extrusion.rs",
+    "src/fuzz.rs",
+    "src/hatch.rs",
+    "src/history.rs",
+    "src/history/v11.rs",
+    "src/history/v11/objects.rs",
+    "src/history/v11/options.rs",
+    "src/instances.rs",
+    "src/legacy.rs",
+    "src/legacy/document.rs",
+    "src/mesh.rs",
+    "src/mesh_modifiers.rs",
+    "src/morph.rs",
+    "src/nurbs_join.rs",
+    "src/objects.rs",
+    "src/polyedge.rs",
+    "src/presentation.rs",
+    "src/rich_text.rs",
+    "src/settings.rs",
+    "src/subd.rs",
+    "src/surfaces.rs",
+    "src/views.rs",
+    "src/wire.rs",
+]
+
+[cadmpeg-codec-rvt]
+modules = [
+    "src/basic_file_info.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/preview.rs",
+]
+
+[cadmpeg-codec-sat]
+modules = [
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-scdoc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/geometry.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-shapr3d]
+modules = [
+    "src/bodies.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/history/dispatch.rs",
+    "src/history/expr.rs",
+    "src/history/json_nodes.rs",
+    "src/history/mp_nodes.rs",
+    "src/history/ops.rs",
+    "src/history/ops_bodies.rs",
+    "src/history/ops_faces.rs",
+    "src/history/refs.rs",
+    "src/items.rs",
+    "src/material.rs",
+    "src/msgpack.rs",
+    "src/names.rs",
+    "src/sketch/curves.rs",
+    "src/sketch/mod.rs",
+    "src/sqlite.rs",
+]
+
+[cadmpeg-codec-skp]
+modules = [
+    "src/classic/archive/attrs.rs",
+    "src/classic/archive/dispatch.rs",
+    "src/classic/archive/geometry.rs",
+    "src/classic/archive/looks.rs",
+    "src/classic/archive/mod.rs",
+    "src/classic/archive/scene.rs",
+    "src/classic/convert.rs",
+    "src/classic/mod.rs",
+    "src/classic/sections.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/geometry/curves.rs",
+    "src/geometry/face.rs",
+    "src/geometry/mod.rs",
+    "src/looks/materials.rs",
+    "src/looks/mod.rs",
+    "src/looks/styles.rs",
+    "src/mfc.rs",
+    "src/model/mod.rs",
+    "src/model/normalise.rs",
+    "src/notes/annotations.rs",
+    "src/notes/datums.rs",
+    "src/notes/mod.rs",
+    "src/notes/views.rs",
+    "src/structure/attrs.rs",
+    "src/structure/layers.rs",
+    "src/structure/mod.rs",
+    "src/vff/mod.rs",
+    "src/vff/model/attrs.rs",
+    "src/vff/model/geometry.rs",
+    "src/vff/model/looks.rs",
+    "src/vff/model/mod.rs",
+    "src/vff/model/notes.rs",
+    "src/vff/resolve.rs",
+    "src/vff/tlv.rs",
+    "src/vff/xml.rs",
+]
+
 [cadmpeg-codec-sldprt]
 modules = [
     "src/swift.rs",
+]
+
+[cadmpeg-codec-slvs]
+modules = [
+    "src/decode.rs",
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-solidcraft]
+modules = [
+    "src/cache.rs",
+    "src/cache/emit.rs",
+    "src/cache/mesh.rs",
+    "src/cache/value.rs",
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/history.rs",
+    "src/history/assembly.rs",
+    "src/history/bind.rs",
+    "src/history/constraints.rs",
+    "src/history/expr.rs",
+    "src/history/motion.rs",
+    "src/history/names.rs",
+    "src/history/operations.rs",
+    "src/history/routes.rs",
+    "src/history/rules.rs",
+    "src/look.rs",
+    "src/points.rs",
+]
+
+[cadmpeg-codec-solidedge]
+modules = [
+    "src/assembly.rs",
+    "src/assembly/attachments.rs",
+    "src/assembly/mirror.rs",
+    "src/assembly/pattern.rs",
+    "src/assembly/relations.rs",
+    "src/assembly/visibility.rs",
+    "src/body_records.rs",
+    "src/body_records/older.rs",
+    "src/body_targets.rs",
+    "src/body_targets/recorded.rs",
+    "src/body_targets/unrecorded.rs",
+    "src/brep.rs",
+    "src/brep/surface_carriers.rs",
+    "src/chart.rs",
+    "src/collection.rs",
+    "src/construction_features.rs",
+    "src/coord_system.rs",
+    "src/decode.rs",
+    "src/dimension.rs",
+    "src/display/cache.rs",
+    "src/display/library.rs",
+    "src/display/mod.rs",
+    "src/draft_move.rs",
+    "src/drawing.rs",
+    "src/dressup.rs",
+    "src/embedded.rs",
+    "src/extent_proofs.rs",
+    "src/extents.rs",
+    "src/extents/external_vertex.rs",
+    "src/extents/open_join.rs",
+    "src/extents/open_side.rs",
+    "src/face_names.rs",
+    "src/family.rs",
+    "src/feature_list.rs",
+    "src/features/unlisted.rs",
+    "src/helix.rs",
+    "src/lofts.rs",
+    "src/material.rs",
+    "src/packed.rs",
+    "src/part_groups.rs",
+    "src/partition.rs",
+    "src/parts_lite.rs",
+    "src/patterns.rs",
+    "src/patterns/occurrences.rs",
+    "src/placement.rs",
+    "src/polyline.rs",
+    "src/proxy.rs",
+    "src/proxy/monikers.rs",
+    "src/psm.rs",
+    "src/reference_planes.rs",
+    "src/reference_planes/parents.rs",
+    "src/scale.rs",
+    "src/settings.rs",
+    "src/sheet_metal.rs",
+    "src/sheet_metal/attached_contour.rs",
+    "src/sheet_metal/flange.rs",
+    "src/sheet_metal/lofted.rs",
+    "src/sheet_metal/unfold/bends.rs",
+    "src/sketches.rs",
+    "src/sketches/current_members.rs",
+    "src/sketches/loft_guides.rs",
+    "src/sketches/member_chain.rs",
+    "src/sketches/pattern_profile.rs",
+    "src/sketches/relations.rs",
+    "src/sketches/relations/dimensions.rs",
+    "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/origin_proxy.rs",
+    "src/slots.rs",
+    "src/sp_curve.rs",
+    "src/spatial_sketch.rs",
+    "src/sweeps.rs",
+    "src/thread.rs",
+    "src/trace.rs",
+    "src/variables.rs",
+]
+
+[cadmpeg-codec-step]
+modules = [
+    "src/archive/recovery.rs",
+    "src/codec.rs",
+    "src/encodings.rs",
+    "src/geometry.rs",
+    "src/geometry/parabola.rs",
+    "src/locally_refined.rs",
+    "src/parse.rs",
+    "src/parse/expansion.rs",
+    "src/parse/parallel.rs",
+    "src/parse/records.rs",
+    "src/parse/recovery.rs",
+    "src/parse/reference.rs",
+    "src/parse/signature.rs",
+    "src/reader/anchors.rs",
+    "src/reader/byte_classes.rs",
+    "src/reader/claims.rs",
+    "src/reader/composites.rs",
+    "src/reader/csg/brep.rs",
+    "src/reader/csg/profile.rs",
+    "src/reader/dependencies/documents.rs",
+    "src/reader/drawing.rs",
+    "src/reader/drawing/curves.rs",
+    "src/reader/drawing/saved.rs",
+    "src/reader/geometry.rs",
+    "src/reader/locally_refined.rs",
+    "src/reader/management.rs",
+    "src/reader/manufacturing.rs",
+    "src/reader/measures.rs",
+    "src/reader/mod.rs",
+    "src/reader/plant_dimensions.rs",
+    "src/reader/pmi.rs",
+    "src/reader/pmi/aspects.rs",
+    "src/reader/pmi/counts.rs",
+    "src/reader/pmi/dimensions.rs",
+    "src/reader/pmi/notes.rs",
+    "src/reader/pmi/presentations.rs",
+    "src/reader/pmi/zones.rs",
+    "src/reader/presentation.rs",
+    "src/reader/product.rs",
+    "src/reader/product/bodies.rs",
+    "src/reader/tessellation.rs",
+    "src/reader/topology.rs",
+    "src/reader/topology/outer_bounds.rs",
+    "src/reader/topology/representation_bodies.rs",
+    "src/reader/topology/seam.rs",
+    "src/reader/user_attributes.rs",
+    "src/reader/validation.rs",
+    "src/reader/validation/ap242_rules.rs",
+    "src/reader/validation/ap242_rules/controls_and_careful.rs",
+    "src/reader/validation/ap242_rules/edition_checks.rs",
+    "src/reader/validation/ap242_rules/relationship_checks.rs",
+    "src/stpx/mod.rs",
+    "src/stpx/pmi.rs",
+    "src/stpx/write.rs",
+    "src/stpx/xml.rs",
+    "src/target.rs",
+]
+
+[cadmpeg-codec-svg]
+modules = [
+    "src/decode.rs",
+    "src/parse.rs",
+    "src/path.rs",
+    "src/transform.rs",
+    "src/units.rs",
+]
+
+[cadmpeg-codec-topsolid]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/parasolid.rs",
+]
+
+[cadmpeg-codec-u3d]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pdf.rs",
+    "src/u3d.rs",
+]
+
+[cadmpeg-codec-usd]
+modules = [
+    "src/brep.rs",
+    "src/brep/convert.rs",
+    "src/brep/convert/sphere_cap.rs",
+    "src/brep/convert/torus_band.rs",
+    "src/brep/lift.rs",
+    "src/brep/nurbs.rs",
+    "src/brep/patch.rs",
+    "src/brep/primitive.rs",
+    "src/brep/scale.rs",
+    "src/brep/solid.rs",
+    "src/brep/solid/exact.rs",
+    "src/color.rs",
+    "src/design.rs",
+    "src/design/record.rs",
+    "src/design/sketch.rs",
+    "src/design/table.rs",
+    "src/inspect.rs",
+    "src/intrinsic.rs",
+    "src/joint.rs",
+    "src/layers.rs",
+    "src/model.rs",
+    "src/model/brep.rs",
+    "src/model/design.rs",
+    "src/model/physics.rs",
+    "src/model/physics/primitive.rs",
+    "src/model/physx.rs",
+    "src/schema/curves.rs",
+    "src/schema/intrinsic.rs",
+    "src/schema/mesh.rs",
+    "src/schema/patch.rs",
+    "src/schema/physics.rs",
+    "src/schema/physx.rs",
+    "src/schema/texture.rs",
+    "src/schema/xform.rs",
+    "src/stage.rs",
+    "src/text/grammar.rs",
+    "src/text/half.rs",
+    "src/text/value.rs",
+    "src/usdc/compression.rs",
+    "src/usdc/integers.rs",
+    "src/usdc/layer.rs",
+    "src/usdc/sections.rs",
+    "src/usdc/value.rs",
+    "src/usdz.rs",
+]
+
+[cadmpeg-codec-vda]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/parser.rs",
+    "src/polynomial.rs",
+]
+
+[cadmpeg-codec-vwx]
+modules = [
+    "src/curves.rs",
+    "src/decode.rs",
+    "src/records.rs",
+    "src/shapes.rs",
+    "src/sheets/annotations.rs",
+    "src/sheets/drawings.rs",
+    "src/sheets/offsets.rs",
+    "src/sheets/resources.rs",
+    "src/snappy.rs",
+    "src/solids/mod.rs",
+    "src/solids/parasolid.rs",
+    "src/solids/primitives.rs",
+    "src/solids/profile_brep.rs",
+    "src/structure.rs",
+    "src/tables.rs",
+]
+
+[cadmpeg-codec-wire]
+modules = [
+    "src/container.rs",
+]
+
+[cadmpeg-codec-xt]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-zw3d]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
 ]
 
 [cadmpeg-container]
@@ -73,6 +994,77 @@ modules = [
     "src/text.rs",
 ]
 
+[cadmpeg-f3d-native]
+modules = [
+    "src/bytes/property_block.rs",
+    "src/bytes/utf16.rs",
+    "src/history_records.rs",
+    "src/history_records/chain.rs",
+    "src/history_records/framing.rs",
+    "src/history_records/keyed_rows.rs",
+    "src/history_records/states.rs",
+    "src/history_records/surface_rows.rs",
+    "src/history_records/tail.rs",
+    "src/ids.rs",
+    "src/native.rs",
+    "src/native/arenas.rs",
+    "src/native/history.rs",
+    "src/records/act.rs",
+    "src/records/bodies.rs",
+    "src/records/body_ownership.rs",
+    "src/records/body_ownership/roster.rs",
+    "src/records/body_reference_tail.rs",
+    "src/records/canvas.rs",
+    "src/records/configuration.rs",
+    "src/records/configuration/table.rs",
+    "src/records/decal.rs",
+    "src/records/dimensions.rs",
+    "src/records/entity_header.rs",
+    "src/records/feature/assembly.rs",
+    "src/records/feature/assembly_features.rs",
+    "src/records/feature/base_feature.rs",
+    "src/records/feature/chamfer_set.rs",
+    "src/records/feature/derived_base.rs",
+    "src/records/feature/derived_context.rs",
+    "src/records/feature/emboss.rs",
+    "src/records/feature/extrude.rs",
+    "src/records/feature/fillet_set.rs",
+    "src/records/feature/occurrence_transfer.rs",
+    "src/records/feature/path_features.rs",
+    "src/records/feature/path_features/pipe.rs",
+    "src/records/feature/patterns.rs",
+    "src/records/feature/position.rs",
+    "src/records/feature/scope.rs",
+    "src/records/feature/scope_layout.rs",
+    "src/records/feature/sheet_metal.rs",
+    "src/records/feature/sheet_metal/edge.rs",
+    "src/records/feature/split_face.rs",
+    "src/records/feature/surface_ops.rs",
+    "src/records/feature/work_geometry.rs",
+    "src/records/feature/work_geometry/joint_origin.rs",
+    "src/records/frame_chain.rs",
+    "src/records/identity.rs",
+    "src/records/mesh.rs",
+    "src/records/mesh/serialize.rs",
+    "src/records/parameters.rs",
+    "src/records/placement_construction.rs",
+    "src/records/placement_construction/fields.rs",
+    "src/records/presentation.rs",
+    "src/records/references.rs",
+    "src/records/sheet_metal_settings.rs",
+    "src/records/sketch_geometry.rs",
+    "src/records/sketch_placement.rs",
+    "src/records/sketch_relations.rs",
+    "src/records/topology.rs",
+    "src/records/topology/body_recipe.rs",
+    "src/records/topology/construction.rs",
+    "src/records/topology/edge_identity.rs",
+    "src/records/topology/edge_recipe.rs",
+    "src/records/topology/entity_selection.rs",
+    "src/records/topology/extrude_selection.rs",
+    "src/records/topology/face.rs",
+]
+
 [cadmpeg-jt]
 modules = [
     "src/container.rs",
@@ -82,6 +1074,36 @@ modules = [
     "src/topology.rs",
     "src/topology/face_slots.rs",
     "src/version.rs",
+]
+
+[cadmpeg-parasolid]
+modules = [
+    "src/deltas/replay.rs",
+    "src/deltas/replay/history.rs",
+    "src/geometry/nurbs.rs",
+    "src/pointer.rs",
+    "src/records.rs",
+    "src/records/base.rs",
+    "src/records/base/v30000.rs",
+    "src/records/deltas.rs",
+    "src/records/deltas/census.rs",
+    "src/records/deltas/pmark_state.rs",
+    "src/records/normalize.rs",
+    "src/records/primary.rs",
+    "src/records/primary/node.rs",
+    "src/records/text.rs",
+    "src/records/transcode.rs",
+    "src/records/transcode/little_endian.rs",
+    "src/stream.rs",
+    "src/xt/attribute/entity_references.rs",
+    "src/xt/attribute/readers.rs",
+    "src/xt/attribute/value_records.rs",
+    "src/xt/file.rs",
+    "src/xt/framing.rs",
+    "src/xt/give_up.rs",
+    "src/xt/lane.rs",
+    "src/xt/layout_profile.rs",
+    "src/xt/record.rs",
 ]
 
 [cadmpeg-protein]

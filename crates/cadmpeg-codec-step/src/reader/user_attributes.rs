@@ -3,6 +3,7 @@
 //! of the same name is associated with, whose representation holds the
 //! attribute's value. The owner is a part, an occurrence, or the geometry that
 //! a shape aspect identifies.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -193,7 +194,8 @@ pub(super) fn decode(
             Some(Ok(Some(name))) => name,
             Some(Err(_)) => {
                 if let Some(part) = part {
-                    *found.entry(part).or_default() += 1;
+                    let count = found.entry(part).or_default();
+                    *count = count.checked_add(1).unwrap_or(*count);
                 }
                 losses.push(StepLossCode::UserAttributeUnread.note(format!(
                     "user-defined attribute of property #{property} is not read: its name is not valid text"
@@ -214,7 +216,8 @@ pub(super) fn decode(
             ))
         };
         if let Some(part) = part {
-            *found.entry(part).or_default() += 1;
+            let count = found.entry(part).or_default();
+            *count = count.checked_add(1).unwrap_or(*count);
         }
         if !linked
             .iter()

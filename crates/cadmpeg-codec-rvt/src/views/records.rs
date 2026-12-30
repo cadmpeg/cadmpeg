@@ -31,7 +31,7 @@ const PARAM_VIEW_DISCIPLINE: i64 = -1_005_163;
 const AXIS_TOLERANCE: f64 = 1.0e-6;
 const SHORTEST_GRID_FEET: f64 = 1.0e-3;
 
-/// Registered element classes handled by the `views` slice.
+/// Registered element classes handled by the `views` module.
 pub(super) static ENTRIES: &[(&str, ViewClassHandler)] = &[
     ("DBViewPlan", handle_view),
     ("DBView3d", handle_view),

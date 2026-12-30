@@ -321,6 +321,7 @@ fn hole_direction_requires_agreement_of_all_placements() {
             diameter: Some(positive(5.0)),
             depth: Some(depth(10.0)),
             flat_bottom: true,
+            extent: crate::decode::operation::HoleExtent::Stored,
         }));
         assert!(projected.partial);
         let FeatureOperation::Hole(hole) = projected.operation else {
@@ -374,6 +375,7 @@ fn hole_direction_tolerates_tiny_normalization_drift() {
         diameter: Some(positive(5.0)),
         depth: Some(depth(10.0)),
         flat_bottom: true,
+        extent: crate::decode::operation::HoleExtent::Stored,
     }));
     let FeatureOperation::Hole(hole) = projected.operation else {
         panic!("hole");
@@ -385,4 +387,42 @@ fn hole_direction_tolerates_tiny_normalization_drift() {
             .is_some(),
         "parallel hole axes differing by 1e-15 should keep their direction"
     );
+}
+
+#[test]
+fn through_all_hole_has_no_blind_extent_or_bottom() {
+    for through_all in [true, false] {
+        let projected = project(Operation::Hole(Hole {
+            entry: None,
+            placements: Vec::new(),
+            direction_from_axis: false,
+            form: HoleForm::Simple,
+            diameter: Some(positive(5.0)),
+            depth: Some(depth(10.0)),
+            flat_bottom: true,
+            extent: if through_all {
+                crate::decode::operation::HoleExtent::ThroughAll
+            } else {
+                crate::decode::operation::HoleExtent::Stored
+            },
+        }));
+        let FeatureOperation::Hole(hole) = projected.operation else {
+            panic!("hole");
+        };
+        assert_eq!(
+            hole.extent,
+            Some(if through_all {
+                Limit::ThroughAll
+            } else {
+                Limit::Amount(Dimension::Literal(Length::new(10.0).expect("length")))
+            })
+        );
+        let cadmpeg_ir::design::ops::dressup::HoleShape::Bore(bore) = hole.shape else {
+            panic!("bore");
+        };
+        assert_eq!(
+            bore.bottom,
+            (!through_all).then_some(cadmpeg_ir::design::ops::dressup::HoleBottom::Flat)
+        );
+    }
 }

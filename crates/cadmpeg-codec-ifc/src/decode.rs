@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 16739 IFC container inspection, dialect classification, and decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -461,16 +463,28 @@ fn append_semantic_losses(
             inv.property_count
         )));
     }
-    let spatial_total = inv.projects.len()
-        + inv.site_count
-        + inv.building_count
-        + inv.storey_count
-        + inv.space_count
-        + inv.facility_count;
-    if spatial_total > 0 {
-        losses.push(IfcLossCode::SpatialPending.note(format!(
-            "{spatial_total} spatial-structure entity(s) found; CADIR product/assembly projection is pending"
-        )));
+    let spatial_total = [
+        inv.projects.len(),
+        inv.site_count,
+        inv.building_count,
+        inv.storey_count,
+        inv.space_count,
+        inv.facility_count,
+    ]
+    .into_iter()
+    .try_fold(0usize, usize::checked_add);
+    match spatial_total {
+        Some(total) if total > 0 => {
+            losses.push(IfcLossCode::SpatialPending.note(format!(
+                "{total} spatial-structure entity(s) found; CADIR product/assembly projection is pending"
+            )));
+        }
+        Some(_) => {}
+        None => {
+            losses.push(IfcLossCode::SpatialPending.note(
+                "spatial-structure entities found (count overflowed usize); CADIR product/assembly projection is pending",
+            ));
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed intermediate model populated by the shared Revit reader and consumed
-//! by every domain slice (`building`, `structure`, `family`, `params`,
+//! by every domain module (`building`, `structure`, `family`, `params`,
 //! `looks`, `views`).
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -6,6 +6,12 @@
 
 A Parasolid transmit stream serializes one modelling-kernel partition as a binary transmit header and a node sequence. Siemens NX `.prt` files carry these streams as described in [`siemens_nx.md`](siemens_nx.md) §3. SolidWorks `.sldprt` files carry them as described in [`sldprt.md`](sldprt.md) §3. Solid Edge documents carry these streams as described in [`solidedge.md`](solidedge.md) §2. This document gives the stream grammar, record framing, topology, and carrier semantics that the hosts share.
 
+A transmit file carries `GUISE=transmit;`. A preamble declaring
+`GUISE=journal;` (body description `: JOURNAL FILE created ...`) or
+`GUISE=schema;` (body description `: SCHEMA FILE created ...`) identifies a
+session journal or schema definition file rather than a transmit model and
+carries no geometry.
+
 ## 1. Neutral-binary encoding
 
 The binary transmit header begins with `PS`, a big-endian u32 description
@@ -1906,7 +1912,10 @@ XMT and reference fields use the compact or extended XMT encoding. A reference
 value `1` is the null token.
 
 A type-79 record is an independent node. `name` is non-empty printable ASCII,
-and the record carries no other field.
+and the record carries no other field. A type-84 `CHAR_VALUES` payload may
+carry non-ASCII printable bytes (without control characters); the transmit
+header declares no character encoding, so valid UTF-8 is kept verbatim and
+invalid byte sequences are decoded with U+FFFD replacement.
 
 In a type-80 declaration, `field_count` is the declared field count and `xmt`
 is the declaration identity. `next` and `field_names` admit the null token;

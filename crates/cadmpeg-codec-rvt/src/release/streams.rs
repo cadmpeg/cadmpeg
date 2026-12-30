@@ -3,6 +3,8 @@
 //! `Global/History`, `Global/PartitionTable`, `Global/ContentDocuments`, and
 //! `Global/DocumentIncrementTable`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{utf16le_lossy, View};
@@ -120,7 +122,7 @@ pub(crate) fn parse_history_header(bytes: &[u8]) -> Result<HistoryHeaderMetadata
 
     let mut list_episode_count = None;
     let mut counts_agree = false;
-    let mut terminator_counts = BTreeMap::new();
+    let mut terminator_counts: BTreeMap<u8, usize> = BTreeMap::new();
     if let Some(raw_lc) = View::u32_le_at(bytes, list_at) {
         let lc = usize::try_from(raw_lc).map_err(|_| "history list count overflow")?;
         if lc > MAX_HISTORY_HEADER_EPISODES {
@@ -136,7 +138,10 @@ pub(crate) fn parse_history_header(bytes: &[u8]) -> Result<HistoryHeaderMetadata
         if let Some(list_bytes) = bytes.get(start..end) {
             for entry in list_bytes.chunks_exact(HISTORY_ENTRY_LEN) {
                 let term = entry[16];
-                *terminator_counts.entry(term).or_insert(0) += 1;
+                let count = terminator_counts.entry(term).or_insert(0);
+                *count = (*count)
+                    .checked_add(1)
+                    .ok_or("history terminator count overflow")?;
             }
         } else {
             return Err(format!(
@@ -282,20 +287,30 @@ pub(crate) fn parse_content_documents(
         if markers.len() >= MAX_CONTENT_DOC_MARKERS {
             break;
         }
-        let hit = pos + rel;
-        let payload_at = hit + pattern.len();
-        if let (Some(count), Some(key)) = (
+        let Some(hit) = pos.checked_add(rel) else {
+            break;
+        };
+        let Some(payload_at) = hit.checked_add(pattern.len()) else {
+            break;
+        };
+        if let (Some(key_at), Some(next_pos), Some(count)) = (
+            payload_at.checked_add(4),
+            payload_at.checked_add(20),
             View::u32_le_at(bytes, payload_at),
-            read_guid16(bytes, payload_at + 4),
         ) {
-            markers.push(ContentDocEntry {
-                content_key: key,
-                element_count: count,
-            });
-            pos = payload_at + 20;
-        } else {
-            pos = hit + 2;
+            if let Some(key) = read_guid16(bytes, key_at) {
+                markers.push(ContentDocEntry {
+                    content_key: key,
+                    element_count: count,
+                });
+                pos = next_pos;
+                continue;
+            }
         }
+        let Some(next_pos) = hit.checked_add(2) else {
+            break;
+        };
+        pos = next_pos;
     }
 
     Ok(ContentDocumentsMetadata {

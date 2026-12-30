@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded section and database inventory scanner for `AutoCAD` `.dxf`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
@@ -169,7 +171,7 @@ pub(crate) fn scan(
     let mut header_var: Option<String> = None;
     let mut in_layer_table = false;
     let mut in_acis_entity = false;
-    let mut acis_sat_line_index: usize = 0;
+    let mut acis_sat_header_seen = false;
     let mut sat_scratch = Vec::new();
     let mut acds_in_record = false;
     let mut acds_prop_name: Option<String> = None;
@@ -333,7 +335,7 @@ pub(crate) fn scan(
                             &mut doc.losses,
                             &mut counter_overflow_noted,
                         );
-                        acis_sat_line_index = 0;
+                        acis_sat_header_seen = false;
                     }
                 }
                 ActiveSection::Entities => {
@@ -356,7 +358,7 @@ pub(crate) fn scan(
                             &mut doc.losses,
                             &mut counter_overflow_noted,
                         );
-                        acis_sat_line_index = 0;
+                        acis_sat_header_seen = false;
                     }
                 }
                 ActiveSection::Objects => {
@@ -419,16 +421,13 @@ pub(crate) fn scan(
                                 &mut doc.losses,
                                 &mut counter_overflow_noted,
                             );
-                            if code == 1
-                                && acis_sat_line_index == 0
-                                && doc.acis_sat_version.is_none()
+                            if code == 1 && !acis_sat_header_seen && doc.acis_sat_version.is_none()
                             {
                                 doc.acis_sat_version =
                                     acis::extract_sat_header_version(&sat_scratch);
                             }
                             if code == 1 {
-                                acis_sat_line_index =
-                                    acis_sat_line_index.checked_add(1).unwrap_or(1);
+                                acis_sat_header_seen = true;
                             }
                         } else {
                             bump_counter(
@@ -484,8 +483,10 @@ pub(crate) fn scan(
                     let chunk_len = match &value {
                         crate::stream::GroupValue::Bytes(raw) => {
                             if acds_sab_head.len() < 32 {
-                                let take = (32 - acds_sab_head.len()).min(raw.len());
-                                acds_sab_head.extend_from_slice(&raw[..take]);
+                                let take = 32_usize.abs_diff(acds_sab_head.len()).min(raw.len());
+                                if let Some(prefix) = raw.get(..take) {
+                                    acds_sab_head.extend_from_slice(prefix);
+                                }
                             }
                             Some(raw.len())
                         }

@@ -3,6 +3,8 @@
 //! `0x05221962` archive header parsing, and secondary global stream metadata
 //! across Autodesk Revit releases 2008 through 2027+.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod archive;
 pub(crate) mod elem_table_compat;
 pub(crate) mod streams;

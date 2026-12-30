@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared deterministic CADIR identities for Autodesk Revit entities.
 //!
-//! Every slice derives CADIR IDs through these helpers parameterized by
+//! Every module derives CADIR IDs through these helpers parameterized by
 //! [`DocKey`] (`Main` or an embedded `Family` content key), Revit `ElementId`,
 //! and part/ordinal so embedded family documents never collide with the host
-//! project and slices can cross-reference objects before they are emitted.
+//! project and modules can cross-reference objects before they are emitted.
 
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::ids::{

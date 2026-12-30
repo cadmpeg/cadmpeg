@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reusable field extraction, bounded RTF parsing, and curve conversion helpers
-//! for the `views` slice.
+//! for the `views` module.
 
 use cadmpeg_core::text::hex_value;
 

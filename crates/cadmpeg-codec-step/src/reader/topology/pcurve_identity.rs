@@ -149,7 +149,13 @@ fn circle_matches(
     circle: &CircleCurve,
     bound: f64,
 ) -> bool {
-    let tilt = (axis - *circle.frame().axis().as_raw()).norm();
+    let circle_axis = *circle.frame().axis().as_raw();
+    let tilt = Vector3::new(
+        axis.x - circle_axis.x,
+        axis.y - circle_axis.y,
+        axis.z - circle_axis.z,
+    )
+    .norm();
     let apart = center.distance(circle.center().get())
         + (radius - circle.radius().get()).abs()
         + radius * tilt;
@@ -160,9 +166,15 @@ fn image(surface: &SolvedSurfaceGeometry, pcurve: &PcurveGeometry) -> Option<Ima
     match (surface, pcurve) {
         (SolvedSurfaceGeometry::Plane(plane), PcurveGeometry::Line(line)) => {
             let direction = line.direction().as_raw();
+            let reference = plane.frame().reference().as_raw();
+            let binormal = plane.frame().binormal();
+            let binormal = binormal.as_raw();
             Some(Image::Line {
-                direction: plane.frame().reference().as_raw().scale(direction.u)
-                    + plane.frame().binormal().as_raw().scale(direction.v),
+                direction: Vector3::new(
+                    reference.x * direction.u + binormal.x * direction.v,
+                    reference.y * direction.u + binormal.y * direction.v,
+                    reference.z * direction.u + binormal.z * direction.v,
+                ),
             })
         }
         (SolvedSurfaceGeometry::Plane(plane), PcurveGeometry::Circle(circle)) => {
@@ -250,18 +262,21 @@ fn pcurve_bezier_spans(nurbs: &PcurveNurbs) -> Option<Vec<HomogeneousBezierSpan<
 /// not finite.
 fn product_coefficients(
     [first, second]: [usize; 2],
-    term: impl Fn(usize, usize) -> f64,
+    term: impl Fn(usize, usize) -> Option<f64>,
 ) -> Option<Vec<f64>> {
-    let mut sums = std::iter::repeat_n(0.0, first + second + 1).collect::<Vec<_>>();
+    let degree = first.checked_add(second)?;
+    let len = degree.checked_add(1_usize)?;
+    let mut sums = std::iter::repeat_n(0.0, len).collect::<Vec<_>>();
     for i in 0..=first {
         let factor = binomial(first, i)?;
         for j in 0..=second {
-            sums[i + j] += factor * binomial(second, j)? * term(i, j);
+            let slot = sums.get_mut(i.checked_add(j)?)?;
+            *slot += factor * binomial(second, j)? * term(i, j)?;
         }
     }
     sums.iter()
         .enumerate()
-        .map(|(index, sum)| Some(sum / binomial(first + second, index)?))
+        .map(|(index, sum)| Some(sum / binomial(degree, index)?))
         .collect::<Option<Vec<_>>>()
         .filter(|coefficients| coefficients.iter().all(|value| value.is_finite()))
 }
@@ -280,9 +295,13 @@ fn rational_span_monotone(values: &[f64], weights: &[f64], sign: f64) -> Option<
             .fold(1.0_f64, |acc, &w| acc.max(w.abs()))
             .powi(2);
     let eps = EPS_TOPOLOGY_READ_EXACT_GEOMETRY * scale;
-    let coefficients = product_coefficients([d, d - 1], |i, j| {
-        weights[i]
-            * (weights[j + 1] * (values[j + 1] - values[i]) - weights[j] * (values[j] - values[i]))
+    let coefficients = product_coefficients([d, d.checked_sub(1_usize)?], |i, j| {
+        let next = j.checked_add(1_usize)?;
+        Some(
+            *weights.get(i)?
+                * (*weights.get(next)? * (*values.get(next)? - *values.get(i)?)
+                    - *weights.get(j)? * (*values.get(j)? - *values.get(i)?)),
+        )
     })?;
     if coefficients.iter().any(|&value| sign * value < -eps) {
         return None;
@@ -316,7 +335,7 @@ fn constant_nurbs_parameter(nurbs: &PcurveNurbs) -> Option<(SurfaceParameterAxis
         (false, true) => (SurfaceParameterAxis::V, v_min.midpoint(v_max), 0),
         _ => return None,
     };
-    let last = rows.point_at(count - 1)?.get();
+    let last = rows.point_at(count.checked_sub(1_usize)?)?.get();
     let delta = if free_axis == 1 {
         last.v - first.v
     } else {
@@ -364,7 +383,12 @@ fn plane_nurbs_is_line(
         let p3 = plane.point(p2);
         let offset = Vector3::new(p3.x - origin.x, p3.y - origin.y, p3.z - origin.z);
         let proj = offset.dot(dir);
-        let perp = (offset - dir.scale(proj)).norm();
+        let perp = Vector3::new(
+            offset.x - dir.x * proj,
+            offset.y - dir.y * proj,
+            offset.z - dir.z * proj,
+        )
+        .norm();
         if !perp.is_finite() || perp > bound {
             return false;
         }
@@ -435,9 +459,12 @@ fn plane_nurbs_is_circle(
             Some(d) if d > 0 && d <= ALGEBRAIC_PROOF_DEGREE_LIMIT => d,
             _ => return false,
         };
-        let mut xs = Vec::with_capacity(d + 1);
-        let mut ys = Vec::with_capacity(d + 1);
-        let mut ws = Vec::with_capacity(d + 1);
+        let Some(cap) = d.checked_add(1_usize) else {
+            return false;
+        };
+        let mut xs = Vec::with_capacity(cap);
+        let mut ys = Vec::with_capacity(cap);
+        let mut ws = Vec::with_capacity(cap);
         let mut w_min = f64::INFINITY;
         let mut w_max = 0.0_f64;
         for c in &span.controls {
@@ -457,7 +484,11 @@ fn plane_nurbs_is_circle(
         // Global radial error bound via exact degree-2d Bernstein polynomial
         // E(t) = X(t)^2 + Y(t)^2 - R^2 W(t)^2.
         let Some(radial) = product_coefficients([d, d], |i, j| {
-            ws[i] * ws[j] * (xs[i] * xs[j] + ys[i] * ys[j] - radius_sq)
+            Some(
+                *ws.get(i)?
+                    * *ws.get(j)?
+                    * (*xs.get(i)? * *xs.get(j)? + *ys.get(i)? * *ys.get(j)? - radius_sq),
+            )
         }) else {
             return false;
         };
@@ -475,10 +506,14 @@ fn plane_nurbs_is_circle(
 
         // Global counterclockwise direction proof via exact degree-(2d-1)
         // Bernstein polynomial A(t) = X(t) Y'(t) - Y(t) X'(t).
-        let Some(turning) = product_coefficients([d, d - 1], |i, j| {
-            let cross_next = xs[i] * ys[j + 1] - ys[i] * xs[j + 1];
-            let cross_curr = xs[i] * ys[j] - ys[i] * xs[j];
-            ws[i] * (ws[j + 1] * cross_next - ws[j] * cross_curr)
+        let Some(prev_d) = d.checked_sub(1_usize) else {
+            return false;
+        };
+        let Some(turning) = product_coefficients([d, prev_d], |i, j| {
+            let next = j.checked_add(1_usize)?;
+            let cross_next = *xs.get(i)? * *ys.get(next)? - *ys.get(i)? * *xs.get(next)?;
+            let cross_curr = *xs.get(i)? * *ys.get(j)? - *ys.get(i)? * *xs.get(j)?;
+            Some(*ws.get(i)? * (*ws.get(next)? * cross_next - *ws.get(j)? * cross_curr))
         }) else {
             return false;
         };
@@ -532,7 +567,12 @@ fn nurbs_curve_is_line(curve: &NurbsCurve, line: &LineCurve, sign: f64, bound: f
         }
         let offset = Vector3::new(p.x - origin.x, p.y - origin.y, p.z - origin.z);
         let proj = offset.dot(dir);
-        let perp = (offset - dir.scale(proj)).norm();
+        let perp = Vector3::new(
+            offset.x - dir.x * proj,
+            offset.y - dir.y * proj,
+            offset.z - dir.z * proj,
+        )
+        .norm();
         if !perp.is_finite() || perp > bound {
             return false;
         }

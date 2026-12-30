@@ -4,6 +4,8 @@
 //! Handles tagged segments (2012+), tagless segments (2011, header word `6`),
 //! and single-member three-section partitions (2008-2010, header words `4`/`5`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
@@ -109,22 +111,35 @@ pub(crate) fn group_records(
     bytes: &[u8],
     release_year: Option<u32>,
 ) -> Result<Vec<FramedRecord>, String> {
-    let id_bytes = if release_year.is_some_and(|y| y >= 2024) {
+    let id_bytes: usize = if release_year.is_some_and(|y| y >= 2024) {
         8
     } else {
         4
     };
-    let header_len = match group.channel {
-        101 => id_bytes + 4,
-        102 | 103 => id_bytes + 8,
+    let header_len: usize = match group.channel {
+        101 => id_bytes
+            .checked_add(4)
+            .ok_or("record header length overflow")?,
+        102 | 103 => id_bytes
+            .checked_add(8)
+            .ok_or("record header length overflow")?,
         other => return Err(format!("unsupported partition channel {other}")),
     };
+    let min_record_len = header_len
+        .checked_add(4)
+        .ok_or("record minimum length overflow")?;
+    let len_rel = header_len
+        .checked_sub(4)
+        .ok_or("record length offset overflow")?;
     let mut pos = 0_usize;
     let mut out = Vec::new();
     let mut body_sum = 0_u64;
     while pos < bytes.len() {
-        let remaining = bytes.len() - pos;
-        if remaining < header_len + 4 {
+        let remaining = bytes
+            .len()
+            .checked_sub(pos)
+            .ok_or("record offset overflow")?;
+        if remaining < min_record_len {
             return Err(format!("truncated record header at {pos}"));
         }
         let id = if id_bytes == 4 {
@@ -132,7 +147,7 @@ pub(crate) fn group_records(
         } else {
             View::u64_le_at(bytes, pos).ok_or("truncated 64-bit record id")?
         };
-        let Some(len_at) = pos.checked_add(header_len - 4) else {
+        let Some(len_at) = pos.checked_add(len_rel) else {
             return Err(format!("record length offset overflow at {pos}"));
         };
         let body_len =
@@ -315,7 +330,7 @@ pub(crate) fn walk_partition_prepared(
             let Some(channel) = view.u64_le() else {
                 return Ok(Err(format!("truncated segment channel at {off}")));
             };
-            let Ok(comp_len) = usize::try_from(size - 8) else {
+            let Some(comp_len) = size.checked_sub(8).and_then(|v| usize::try_from(v).ok()) else {
                 return Ok(Err(format!("segment payload length overflow at {off}")));
             };
             let Some(compressed) = view.take(comp_len) else {
@@ -502,7 +517,16 @@ fn walk_single_member(
         (102, with_ids, true),
         (103, with_ids, true),
     ] {
-        let header = 4 * (usize::from(wid) + usize::from(has_word) + 1);
+        let Some(header) = usize::from(wid)
+            .checked_add(usize::from(has_word))
+            .and_then(|n| n.checked_add(1))
+            .and_then(|n| n.checked_mul(4))
+        else {
+            return Ok(Err("single-member record header overflow".into()));
+        };
+        let Some(len_rel) = header.checked_sub(4) else {
+            return Ok(Err("single-member record header overflow".into()));
+        };
         let start = pos;
         let mut recs = 0_u64;
         let mut body_sum = 0_u64;
@@ -515,7 +539,7 @@ fn walk_single_member(
             } else {
                 None
             };
-            let Some(len_off) = pos.checked_add(header - 4) else {
+            let Some(len_off) = pos.checked_add(len_rel) else {
                 return Ok(Err("single-member record header offset overflow".into()));
             };
             let Some(len_u32) = View::u32_le_at(buf, len_off) else {
@@ -542,15 +566,20 @@ fn walk_single_member(
                 usize::try_from(recs).ok() == Some(ids.len())
             };
             if closing {
+                let Some(first_marker_offset) = start.checked_add(8) else {
+                    return Ok(Err("single-member offset overflow".into()));
+                };
                 let meta = GroupMeta {
                     content_key: None,
                     channel,
-                    first_marker_offset: 8 + start,
+                    first_marker_offset,
                     segment_count: 1,
                     declared_objects: recs,
                     declared_body_bytes: body_sum,
                 };
-                let sec = &buf[start..pos];
+                let Some(sec) = buf.get(start..pos) else {
+                    return Ok(Err("single-member section out of bounds".into()));
+                };
                 if !want_group(None, channel) {
                     // Still collect channel-101 IDs below when `with_ids` is false.
                 } else if wid {
@@ -564,7 +593,10 @@ fn walk_single_member(
                     let mut rebuilt = Vec::with_capacity(cap);
                     let mut sp = 0_usize;
                     for &rid in &ids {
-                        let Some(rl_u32) = View::u32_le_at(sec, sp + 4) else {
+                        let Some(rl_off) = sp.checked_add(4) else {
+                            return Ok(Err("2008 record offset overflow".into()));
+                        };
+                        let Some(rl_u32) = View::u32_le_at(sec, rl_off) else {
                             return Ok(Err("truncated 2008 record".into()));
                         };
                         let Ok(rl) = usize::try_from(rl_u32) else {

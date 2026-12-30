@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loft section references and sweep controls.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -21,21 +22,15 @@ pub(crate) fn retained_control_losses(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use slots::Family;
 
-    let mut sweeps = 0_usize;
-    let mut lofts = 0_usize;
-    let mut surface_lofts = 0_usize;
-    for (node, kind) in nodes.native() {
-        if refused.contains(&node.record) {
-            continue;
-        }
-        if kind == Family::Sweep.native_name() {
-            sweeps += 1;
-        } else if kind == Family::SolidLoft.native_name() {
-            lofts += 1;
-        } else if kind == Family::SurfaceLoft.native_name() {
-            surface_lofts += 1;
-        }
-    }
+    let count_kind = |target: Family| {
+        nodes
+            .native()
+            .filter(|(node, kind)| !refused.contains(&node.record) && *kind == target.native_name())
+            .count()
+    };
+    let sweeps = count_kind(Family::Sweep);
+    let lofts = count_kind(Family::SolidLoft);
+    let surface_lofts = count_kind(Family::SurfaceLoft);
     let mut losses = Vec::new();
     losses.extend(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.counted(sweeps, |sweeps| format!(
             "Retained {sweeps} native Inventor sweep feature(s): the operands, controls, or complete per-feature result topology do not close the neutral sweep construction."
@@ -60,27 +55,40 @@ pub(crate) fn native_path_losses<'a>(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::{Operation, PathRead};
 
-    let (mut native_paths, mut wire_paths) = (0_usize, 0_usize);
+    let mut native_paths = Some(0_usize);
+    let mut wire_paths = Some(0_usize);
     for operation in operations {
         match operation {
             Operation::Sweep {
                 path: PathRead::Native(_),
                 ..
-            } => native_paths += 1,
+            } => native_paths = native_paths.and_then(|count| count.checked_add(1)),
             Operation::Sweep {
                 path: PathRead::Wire { .. },
                 ..
-            } => wire_paths += 1,
+            } => wire_paths = wire_paths.and_then(|count| count.checked_add(1)),
             _ => {}
         }
     }
     let mut losses = Vec::new();
-    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathNative.counted(native_paths, |native_paths| format!(
+    let native_loss = match native_paths {
+        Some(count) => crate::loss::InventorLossCode::FeatureSweepPathNative.counted(count, |native_paths| format!(
             "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
-        )));
-    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(wire_paths, |wire_paths| format!(
+        )),
+        None => Some(crate::loss::InventorLossCode::FeatureSweepPathNative.note(
+            "Retained native Inventor sweep path(s) (count overflows usize): the selected wire requires a complete directed sketch curve or input body edge join (DE-06).",
+        )),
+    };
+    let wire_loss = match wire_paths {
+        Some(count) => crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(count, |wire_paths| format!(
             "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
-        )));
+        )),
+        None => Some(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(
+            "Retained Inventor sweep path(s) (count overflows usize) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06).",
+        )),
+    };
+    losses.extend(native_loss);
+    losses.extend(wire_loss);
     losses
 }
 

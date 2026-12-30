@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Design identities and library markers for body presentation records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::{is_guid_prefix, lp_utf16_bounded};
 
@@ -11,10 +12,10 @@ pub fn visual_token(value: &str) -> Option<usize> {
         return None;
     }
     let mut suffix = &value[GUID_LEN..];
-    let mut post_2015_revisions = 0;
+    let mut post_2015_revisions: usize = 0;
     while let Some(rest) = suffix.strip_prefix(POST_2015_SUFFIX) {
         suffix = rest;
-        post_2015_revisions += 1;
+        post_2015_revisions = post_2015_revisions.checked_add(1)?;
     }
     suffix.is_empty().then_some(post_2015_revisions)
 }

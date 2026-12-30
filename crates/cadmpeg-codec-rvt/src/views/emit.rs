@@ -346,7 +346,7 @@ fn compute_sheet_sizes(
     out.into_iter().map(|(k, (_, sz))| (k, sz)).collect()
 }
 
-/// Emits every view-slice record into `ir` and appends truthful diagnostics to `losses`.
+/// Emits every views-module record into `ir` and appends truthful diagnostics to `losses`.
 pub(super) fn emit_all(
     ctx: &DecodeContext<'_>,
     inputs: &super::ViewEmitInputs<'_>,

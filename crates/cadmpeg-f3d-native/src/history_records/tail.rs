@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record content comparison and compacted tail records for revision checks.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::archive::HistoricalRecordArchive;
 use super::fast_map::FastMap;
@@ -193,13 +194,27 @@ fn compact_with<B: TailBackend>(backend: &B) -> FastMap<i64, TailRecord> {
     let workers = cadmpeg_core::parallelism();
     let mut out = FastMap::with_capacity_and_hasher(rows.len(), FastBuildHasher::default());
     if workers > 1 && rows.len() >= 16_384 {
-        let target = rows.len().div_ceil(workers * 2).max(2048);
+        let target = workers
+            .checked_mul(2)
+            .and_then(|divisor| super::checked_div_ceil(rows.len(), divisor))
+            .map_or(2048, |t| t.max(2048));
         let mut ranges = Vec::new();
         let mut start = 0_usize;
         while start < rows.len() {
-            let mut end = (start + target).min(rows.len());
-            while end < rows.len() && rows[end].0 == rows[end - 1].0 {
-                end += 1;
+            let mut end = start
+                .checked_add(target)
+                .map_or(rows.len(), |at| at.min(rows.len()));
+            while end < rows.len() {
+                let Some(prev) = end.checked_sub(1) else {
+                    break;
+                };
+                if rows[end].0 != rows[prev].0 {
+                    break;
+                }
+                let Some(next) = end.checked_add(1) else {
+                    break;
+                };
+                end = next;
             }
             ranges.push(&rows[start..end]);
             start = end;
@@ -395,7 +410,7 @@ fn stream_tail_content_hash(
     for item in cursor {
         let token = item.ok()?;
         hash_token(&mut hasher, &token)?;
-        count += 1;
+        count = count.checked_add(1)?;
     }
     hasher.write_usize(count);
     Some(hasher.finish())

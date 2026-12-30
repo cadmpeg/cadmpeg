@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Current-model identities of persistent surface-body wrappers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -534,13 +535,19 @@ pub(crate) fn native_losses(
         results.iter().map(|result| (&result.output_of, result)),
     );
     let ambiguous_results = owners.values().filter(|owner| owner.is_none()).count();
-    let count = result_count + selection_count + ambiguous_results;
-    if count == 0 {
+    if result_count == 0 && selection_count == 0 && ambiguous_results == 0 {
         Vec::new()
     } else {
-        vec![crate::loss::InventorLossCode::FeatureBodySelectionNative.note(format!(
-            "Retained {count} feature result body wrapper(s) or selection(s) without a complete distinct current-model body join."
-        ))]
+        let message = match result_count
+            .checked_add(selection_count)
+            .and_then(|sum| sum.checked_add(ambiguous_results))
+        {
+            Some(count) => format!(
+                "Retained {count} feature result body wrapper(s) or selection(s) without a complete distinct current-model body join."
+            ),
+            None => "Retained feature result body wrapper(s) or selection(s) (count overflows usize) without a complete distinct current-model body join.".to_owned(),
+        };
+        vec![crate::loss::InventorLossCode::FeatureBodySelectionNative.note(message)]
     }
 }
 

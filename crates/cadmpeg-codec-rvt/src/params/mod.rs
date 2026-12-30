@@ -31,7 +31,7 @@ pub(crate) fn colorref_to_rgb(val: u64) -> Option<[u8; 3]> {
 
 /// Captures element-level parameters, type links, default category, and
 /// Extensible Storage entities from every decoded element record regardless of
-/// which slice owns its class handler.
+/// which module owns its class handler.
 pub(crate) fn capture_element_data(
     elem: &mut ElementSummary,
     graph: &ObjectGraph,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decoding of `Shapr3D` sketches, constraints, and construction geometry.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod constraints;
 mod curves;

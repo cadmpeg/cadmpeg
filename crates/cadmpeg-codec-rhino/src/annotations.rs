@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! General Rhino text, leader, and text-dot annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod pmi;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -302,7 +304,10 @@ fn parse_v5_text_extra(
     let mask_color = reader.array()?;
     let border_offset_factor = FiniteReal::new(reader.f64()?).ok_or_else(|| {
         FramingError::structural(
-            reader.position() - 8,
+            reader
+                .position()
+                .checked_sub(8)
+                .unwrap_or(reader.position()),
             "V5 text mask border offset is not finite",
         )
     })?;
@@ -361,18 +366,21 @@ fn decode_annotation(
         for _ in 0..bytes / 16 {
             let point = [outer.f64()?, outer.f64()?];
             let point = cadmpeg_ir::scalar::FiniteVector::new(point).ok_or_else(|| {
-                FramingError::structural(outer.position() - 16, "leader point is not finite")
+                FramingError::structural(
+                    outer.position().checked_sub(16).unwrap_or(outer.position()),
+                    "leader point is not finite",
+                )
             })?;
             points.push([
                 scaled_coordinate(point[0], scale).map_err(|unscaled| {
                     unscaled.charge(FramingError::structural(
-                        outer.position() - 16,
+                        outer.position().checked_sub(16).unwrap_or(outer.position()),
                         "scaled leader point is invalid",
                     ))
                 })?,
                 scaled_coordinate(point[1], scale).map_err(|unscaled| {
                     unscaled.charge(FramingError::structural(
-                        outer.position() - 8,
+                        outer.position().checked_sub(8).unwrap_or(outer.position()),
                         "scaled leader point is invalid",
                     ))
                 })?,
@@ -533,13 +541,19 @@ fn decode_v2_annotation(
             || raw_text_height.abs() > crate::dimensions::V2_REALLY_BIG_NUMBER
         {
             return Err(FramingError::structural(
-                reader.position() - 8,
+                reader
+                    .position()
+                    .checked_sub(8)
+                    .unwrap_or(reader.position()),
                 "V2 text height is outside the source bound",
             ));
         }
         let text_height = scaled_coordinate(raw_text_height, scale).map_err(|unscaled| {
             unscaled.charge(FramingError::structural(
-                reader.position() - 8,
+                reader
+                    .position()
+                    .checked_sub(8)
+                    .unwrap_or(reader.position()),
                 "scaled V2 text height is invalid",
             ))
         })?;

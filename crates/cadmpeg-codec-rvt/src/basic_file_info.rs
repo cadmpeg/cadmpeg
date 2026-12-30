@@ -3,6 +3,8 @@
 //! record versions (version 1 through 14+) and dual-alignment
 //! UTF-16LE text recovery.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{utf16le_lossy, ParseError, View};
 
 // resource-cap: MAX_BASIC_FILE_INFO_BYTES = 2
@@ -499,7 +501,9 @@ fn parse_text_slice(mut bytes: &[u8], info: &mut BasicFileInfo) {
     let mut start = 0_usize;
     while start < bytes.len() && lines_seen < MAX_BASIC_FILE_INFO_LINES {
         let end = find_utf16_crlf(bytes, start).unwrap_or(bytes.len());
-        let line_bytes = &bytes[start..end];
+        let Some(line_bytes) = bytes.get(start..end) else {
+            break;
+        };
         if let Some((key, value)) = decode_kv_line(line_bytes) {
             merge_property(info, key.trim(), value.trim());
         }
@@ -519,7 +523,7 @@ fn parse_kv_aligned(bytes: &[u8], align: usize) -> Vec<(String, String)> {
         return Vec::new();
     };
     let even_len = body.len() & !1;
-    let text = utf16le_lossy(&body[..even_len]);
+    let text = utf16le_lossy(body.get(..even_len).unwrap_or_default());
     let mut out = Vec::new();
     for line in text.split(['\r', '\n', '\u{0a0d}']) {
         if out.len() >= MAX_BASIC_FILE_INFO_LINES {
@@ -584,8 +588,11 @@ fn unpack_narrow_bool(value: &str) -> Option<String> {
 fn find_utf16_crlf(bytes: &[u8], from: usize) -> Option<usize> {
     let tail = bytes.get(from..)?;
     let mut offset = 0_usize;
-    while offset + 4 <= tail.len() {
-        if &tail[offset..offset + 4] == b"\r\x00\n\x00" {
+    while let Some(end) = offset.checked_add(4) {
+        if end > tail.len() {
+            break;
+        }
+        if tail.get(offset..end) == Some(b"\r\x00\n\x00".as_slice()) {
             return from.checked_add(offset);
         }
         offset = offset.checked_add(2)?;
@@ -596,8 +603,9 @@ fn find_utf16_crlf(bytes: &[u8], from: usize) -> Option<usize> {
 fn decode_kv_line(line_bytes: &[u8]) -> Option<(String, String)> {
     const SEP: &[u8] = b":\x00";
     let colon = memchr::memmem::find(line_bytes, SEP)?;
-    let key = cadmpeg_core::decode::utf16le(&line_bytes[..colon])?;
-    let mut value_bytes = &line_bytes[colon + SEP.len()..];
+    let key = cadmpeg_core::decode::utf16le(line_bytes.get(..colon)?)?;
+    let after_colon = colon.checked_add(SEP.len())?;
+    let mut value_bytes = line_bytes.get(after_colon..)?;
     if let Some(rest) = value_bytes.strip_prefix(b" \x00") {
         value_bytes = rest;
     }
@@ -713,19 +721,21 @@ fn parse_release_year(value: &str) -> Option<u32> {
 fn extract_standalone_year(text: &str) -> Option<u32> {
     let bytes = text.as_bytes();
     let mut i = 0_usize;
-    while i < bytes.len() {
-        if !bytes[i].is_ascii_digit() {
-            i += 1;
+    while let Some(&byte) = bytes.get(i) {
+        if !byte.is_ascii_digit() {
+            i = i.checked_add(1)?;
             continue;
         }
         let start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i = i.checked_add(1)?;
         }
-        if i - start == 4 {
-            if let Ok(s) = std::str::from_utf8(&bytes[start..i]) {
-                if let Some(year) = parse_release_year(s) {
-                    return Some(year);
+        if i.checked_sub(start) == Some(4) {
+            if let Some(window) = bytes.get(start..i) {
+                if let Ok(s) = std::str::from_utf8(window) {
+                    if let Some(year) = parse_release_year(s) {
+                        return Some(year);
+                    }
                 }
             }
         }
@@ -737,16 +747,18 @@ fn extract_standalone_year(text: &str) -> Option<u32> {
 /// omits an explicit release year (as in Revit 2008 and 2009 saves).
 fn release_from_build(build: &str) -> Option<u32> {
     let bytes = build.as_bytes();
-    if bytes.len() < 13 {
-        return None;
-    }
-    for i in 0..=bytes.len() - 13 {
-        let w = &bytes[i..i + 13];
-        if w[..8].iter().all(u8::is_ascii_digit)
-            && w[8] == b'_'
-            && w[9..13].iter().all(u8::is_ascii_digit)
+    let max_start = bytes.len().checked_sub(13)?;
+    for i in 0..=max_start {
+        let end = i.checked_add(13)?;
+        let Some(w) = bytes.get(i..end) else {
+            break;
+        };
+        if w.get(..8).is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+            && w.get(8) == Some(&b'_')
+            && w.get(9..13)
+                .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
         {
-            let year_str = std::str::from_utf8(&w[..4]).ok()?;
+            let year_str = std::str::from_utf8(w.get(..4)?).ok()?;
             let build_year = year_str.parse::<u32>().ok()?;
             let release = build_year.checked_add(1)?;
             return (MIN_RELEASE_YEAR..=MAX_RELEASE_YEAR)

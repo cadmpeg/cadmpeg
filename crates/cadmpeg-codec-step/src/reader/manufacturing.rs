@@ -2,6 +2,7 @@
 //! STEP Part 21 reader for manufacturing operation histories, work-instruction
 //! document links, inspection evidence, and AP242 Edition 4 task-method graphs
 //! (`#5802`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -502,12 +503,14 @@ fn split_top_level_params(args: &str) -> Vec<&str> {
     let mut start = 0usize;
     let bytes = args.as_bytes();
     let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
+    while let Some(&b) = bytes.get(i) {
         if in_str {
             if b == b'\'' {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
-                    i += 1;
+                if let Some((&b'\'', next_i)) = i
+                    .checked_add(1)
+                    .and_then(|idx| bytes.get(idx).map(|byte| (byte, idx)))
+                {
+                    i = next_i;
                 } else {
                     in_str = false;
                 }
@@ -515,7 +518,12 @@ fn split_top_level_params(args: &str) -> Vec<&str> {
         } else {
             match b {
                 b'\'' => in_str = true,
-                b'(' => depth += 1,
+                b'(' => {
+                    let Some(next) = depth.checked_add(1) else {
+                        return parts;
+                    };
+                    depth = next;
+                }
                 b')' => {
                     let Some(next) = depth.checked_sub(1) else {
                         return parts;
@@ -523,13 +531,21 @@ fn split_top_level_params(args: &str) -> Vec<&str> {
                     depth = next;
                 }
                 b',' if depth == 0 => {
-                    parts.push(args[start..i].trim());
-                    start = i + 1;
+                    if let Some(part) = args.get(start..i) {
+                        parts.push(part.trim());
+                    }
+                    let Some(next_start) = i.checked_add(1) else {
+                        return parts;
+                    };
+                    start = next_start;
                 }
                 _ => {}
             }
         }
-        i += 1;
+        let Some(next_i) = i.checked_add(1) else {
+            return parts;
+        };
+        i = next_i;
     }
     if start <= args.len() {
         parts.push(args[start..].trim());
@@ -578,7 +594,13 @@ fn recover_omitted_manufacturing(
             continue;
         }
         let entity = rhs[..open].trim().to_ascii_uppercase();
-        let params = split_top_level_params(&rhs[open + 1..close]);
+        let Some(param_start) = open.checked_add(1) else {
+            continue;
+        };
+        let Some(param_slice) = rhs.get(param_start..close) else {
+            continue;
+        };
+        let params = split_top_level_params(param_slice);
         match entity.as_str() {
             "ID_ATTRIBUTE" => {
                 if let (Some(text), Some(target)) = (

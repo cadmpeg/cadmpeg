@@ -2,7 +2,7 @@
 //! Shared unit conversion and rigid/mirrored transform helpers for Revit.
 //!
 //! Revit stores internal lengths in feet and internal angles in radians.
-//! CADIR stores lengths in millimetres and angles in radians. Every slice uses
+//! CADIR stores lengths in millimetres and angles in radians. Every module uses
 //! this module instead of writing its own scale factor or transform builder.
 
 use cadmpeg_ir::math::{Point3, Vector3};

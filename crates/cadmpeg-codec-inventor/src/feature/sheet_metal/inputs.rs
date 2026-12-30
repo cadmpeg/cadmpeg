@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical attachment edges selected through exact stored revisions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
@@ -91,10 +92,12 @@ pub(in crate::feature) fn project(
                     native: native.clone(),
                 };
             }
-            ctx.charge_entities(
-                1 + cadmpeg_core::decode::u64_from_index(edges.len()),
-                "project Inventor historical attachment edges",
-            )?;
+            let charge = 1_u64
+                .checked_add(cadmpeg_core::decode::u64_from_index(edges.len()))
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor historical attachment charge overflow")
+                })?;
+            ctx.charge_entities(charge, "project Inventor historical attachment edges")?;
         }
     }
     Ok(())

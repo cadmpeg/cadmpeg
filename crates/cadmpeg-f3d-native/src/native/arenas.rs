@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native arenas of a Fusion model: how each is stored, read, and kept with
 //! a model that is written back over its source file.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{parallelism, Schedule};
@@ -171,7 +172,8 @@ fn store_rows<T: Serialize + Sync>(
     rows: &[T],
 ) -> Result<(), NativeConvertError> {
     const BATCH: usize = 256;
-    let batch = if rows.len() < 2 * BATCH { 1 } else { BATCH };
+    const TWO_BATCHES: usize = 2 * BATCH;
+    let batch = if rows.len() < TWO_BATCHES { 1 } else { BATCH };
     namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), name, rows, batch)
 }
 

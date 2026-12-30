@@ -2,6 +2,8 @@
 //! Parsers for `Global/History`, `Global/ElemTable`, and
 //! `Global/DocumentIncrementTable`, plus current-copy partition routing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -359,20 +361,24 @@ fn fixed_layout(schema: &Schema, tag: u16) -> Result<(usize, Vec<FixedLeaf>), St
             return Err("ElemRec layout recursion limit".into());
         }
         let cls = schema.class(tag).ok_or("ElemRec class absent")?;
-        *steps = steps
-            .checked_add(1 + cls.fields.len())
+        *steps = cls
+            .fields
+            .len()
+            .checked_add(1)
+            .and_then(|n| steps.checked_add(n))
             .ok_or("ElemRec step overflow")?;
         if *steps > MAX_SCHEMA_LAYOUT_STEPS {
             return Err("ElemRec layout step limit exceeded".into());
         }
         if cls.parent_tag >= FIRST_CLASS_TAG {
+            let next_depth = depth.checked_add(1).ok_or("ElemRec depth overflow")?;
             visit(
                 schema,
                 cls.parent_tag,
                 prefix,
                 pos,
                 leaves,
-                depth + 1,
+                next_depth,
                 steps,
             )?;
         }
@@ -392,13 +398,14 @@ fn fixed_layout(schema: &Schema, tag: u16) -> Result<(usize, Vec<FixedLeaf>), St
                 if f.references.len() != 1 {
                     return Err("ElemRec inline reference count mismatch".into());
                 }
+                let next_depth = depth.checked_add(1).ok_or("ElemRec depth overflow")?;
                 visit(
                     schema,
                     f.references[0].tag,
                     &path,
                     pos,
                     leaves,
-                    depth + 1,
+                    next_depth,
                     steps,
                 )?;
             } else {

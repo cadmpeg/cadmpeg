@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The expression of a parameter that a `FreeCAD` formula sets.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::num::NonZeroI8;
@@ -153,8 +154,9 @@ impl<R: Clone + PartialEq> Operands<R> {
                 .iter()
                 .position(|known| known.reference == operand.reference)
                 .unwrap_or_else(|| {
+                    let index = operands.len();
                     operands.push(operand);
-                    operands.len() - 1
+                    index
                 });
             Some(match &operand.number {
                 Some(unit) => format!("(${index} / {})", one(unit)),
