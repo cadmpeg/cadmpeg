@@ -21,7 +21,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
 use crate::native::{
-    malformed, parse_bool, properties_by_owner, ContainerNode,
+    malformed, properties_by_owner, property_bool_word, ContainerNode,
     CopyOnChangePolicy as NativeCopyOnChangePolicy, LinkArrayCardinality, LinkOccurrence,
     ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord,
 };
@@ -2450,7 +2450,7 @@ pub(super) fn single_parsed_value<T>(
 }
 
 fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {
-    single_parsed_value(property, "App::PropertyBool", name, parse_bool)
+    single_parsed_value(property, "App::PropertyBool", name, property_bool_word)
 }
 
 fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {

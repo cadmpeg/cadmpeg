@@ -2435,7 +2435,7 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
         return None;
     }
     let degree = node.attribute("Degree")?.parse::<u32>().ok()?;
-    let periodic = crate::native::parse_bool(node.attribute("IsPeriodic")?)?;
+    let periodic = crate::native::parse_int_flag(node.attribute("IsPeriodic")?)?;
     let pole_count = node.attribute("PolesCount")?.parse::<usize>().ok()?;
     let knot_count = node.attribute("KnotsCount")?.parse::<usize>().ok()?;
     if pole_count > MAX_SKETCH_RECORDS || knot_count > MAX_SKETCH_RECORDS {
@@ -2597,7 +2597,7 @@ fn bool_property(
     Ok(required!(scalar_text(
         ctx,
         required!(property(properties, name)),
-        crate::native::parse_bool
+        crate::native::property_bool_word
     )?))
 }
 
@@ -2685,7 +2685,7 @@ fn direct_bool_value(
     if property.type_name != "App::PropertyBool" {
         return Ok(None);
     }
-    direct_parsed_value(ctx, property, "Bool", crate::native::parse_bool)
+    direct_parsed_value(ctx, property, "Bool", crate::native::property_bool_word)
 }
 
 struct ParsedConstraints {
@@ -2953,11 +2953,11 @@ fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<S
 }
 
 fn bool_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    crate::native::parse_bool(node.attribute(name)?)
+    crate::native::parse_int_flag(node.attribute(name)?)
 }
 
 fn finite_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
-    FiniteReal::new(node.attribute(name)?.parse().ok()?)
+    FiniteReal::new(crate::native::parse_finite(node.attribute(name)?)?)
 }
 
 fn nonempty_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
@@ -3281,7 +3281,11 @@ fn sketch_geometry(
     if !kind.chars().any(|character| !character.is_whitespace()) {
         return Err(CodecError::malformed("native_kind must not be empty"));
     }
-    let number = |name: &str| attributes.get(name).and_then(|value| value.parse().ok());
+    let number = |name: &str| {
+        attributes
+            .get(name)
+            .and_then(|value| crate::native::parse_finite(value))
+    };
     let native = || -> Result<SketchCurve, CodecError> {
         let native_kind = cadmpeg_core::text::NonBlankString::new(kind.to_owned())
             .ok_or_else(|| CodecError::malformed("native_kind must not be empty"))?;
@@ -3688,13 +3692,15 @@ fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
 }
 
 fn scalar_value(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
 ) -> Result<Option<FiniteReal>, CodecError> {
-    let tag = required!(value_tag(&property.type_name, &["Integer", "Float"]));
-    direct_parsed_value(ctx, property, tag, |text| {
-        crate::native::parse_finite(text).and_then(FiniteReal::new)
-    })
+    let Some(tag) = value_tag(&property.type_name, &["Integer", "Float"]) else {
+        return Ok(None);
+    };
+    Ok(crate::facts::attribute(property, tag)
+        .and_then(crate::native::parse_finite)
+        .and_then(FiniteReal::new))
 }
 
 fn direct_parsed_value<T>(
@@ -4091,13 +4097,7 @@ fn read_open_conic_frame(
     fallback_angle_attr: &str,
     losses: &mut Vec<LossNote>,
 ) -> Option<(f64, f64, f64, Option<[f64; 2]>)> {
-    let number = |name: &str| {
-        attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-    };
+    let number = |name: &str| crate::native::parse_finite(attributes.get(name)?);
     let sense = ConicSense::read_reported(attributes, losses);
     let bounds = if is_arc {
         number("StartAngle")

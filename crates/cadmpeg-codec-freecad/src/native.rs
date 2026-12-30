@@ -2102,16 +2102,6 @@ pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
     CodecError::Malformed(message.into())
 }
 
-pub(crate) fn parse_bool(value: &str) -> Option<bool> {
-    if value == "1" || value.eq_ignore_ascii_case("true") {
-        Some(true)
-    } else if value == "0" || value.eq_ignore_ascii_case("false") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
 /// `App::PropertyBool::Restore` (`src/App/PropertyStandard.cpp`): only
 /// exact `"true"` is true. Other boolean-like tokens (`"false"`, `"0"`, `"1"`,
 /// case variants) read false; non-boolean text yields `None`.
@@ -2267,7 +2257,7 @@ impl PropertyRecord {
     }
 
     pub(crate) fn sole_flag(&self) -> Option<bool> {
-        parse_bool(self.sole_value("Bool")?.attributes.get("value")?)
+        property_bool_word(self.sole_value("Bool")?.attributes.get("value")?)
     }
 
     pub(crate) fn links(&self) -> &[Option<LinkTarget>] {

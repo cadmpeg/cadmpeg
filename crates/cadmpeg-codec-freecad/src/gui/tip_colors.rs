@@ -22,7 +22,7 @@ use super::shape_index::GuiLookups;
 use super::subelements::{Spread, Subelement, Subelements};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::loss::FreecadLossCode;
-use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord, PropertyRecord};
+use crate::native::{property_bool_word, GuiPropertyRecord, ObjectRecord, PropertyRecord};
 use cadmpeg_brep::location_identity::{LocationIdentity, LocationIdentityError};
 use cadmpeg_brep::{Tables, TextShapeKind, TextTShapeGeometry};
 
@@ -52,7 +52,7 @@ impl<'g> Provider<'g> {
 
     fn visible(&self) -> bool {
         self.value("Visibility", "App::PropertyBool")
-            .and_then(parse_bool)
+            .and_then(property_bool_word)
             == Some(true)
     }
 

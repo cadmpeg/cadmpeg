@@ -89,8 +89,7 @@ fn read_flat(
         _ => return Ok(Err("the standard of its K-factor is not known")),
     }
     let k_factor = stated!(
-        super::component_parameters::dynamic_scalar_named(owned, "KFactor")
-            .filter(|value| value.get() >= 0.0),
+        super::scalar_named(ctx, owned, "KFactor")?.filter(|value| value.get() >= 0.0),
         "its K-factor is not a number of zero or more"
     );
     let face = links.selection(stated!(property(owned, "baseObject"), "it names no face"));

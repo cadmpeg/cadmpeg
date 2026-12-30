@@ -6,8 +6,7 @@ use cadmpeg_core::CodecError;
 use roxmltree::Node;
 
 use super::property_value::{gui_list_count, validate_gui_records};
-use crate::drawing_formats::{fields, geometry_kind, parse_i64, Field, Form, Place};
-use crate::native::parse_bool;
+use crate::drawing_formats::{fields, geometry_kind, parse_i64, techdraw_bool, Field, Form, Place};
 
 pub(super) fn validate_gui_techdraw_list(
     property: Node<'_, '_>,
@@ -122,7 +121,7 @@ impl Record<'_> {
             Form::Choice(last) => (0..=last).contains(&self.integer(node)?),
             Form::Real => finite("value"),
             Form::Vector => ["X", "Y", "Z"].into_iter().all(finite),
-            Form::Bool => node.attribute("value").and_then(parse_bool).is_some(),
+            Form::Bool => node.attribute("value").and_then(techdraw_bool).is_some(),
             Form::Text => node.attribute("value").is_some(),
             Form::Color => node.attribute("value").is_some_and(is_color),
             Form::Guid => node.attribute("value").is_some_and(is_guid_hyphenated),

@@ -93,14 +93,12 @@ fn read_cut(
         }
     }
     let size = stated!(
-        super::component_parameters::dynamic_scalar_named(owned, "Size")
-            .and_then(PositiveLength::from_assigned_real),
+        super::scalar_named(ctx, owned, "Size")?.and_then(PositiveLength::from_assigned_real),
         "its size is not a positive number"
     );
     let measure = stated!(form.measure(size), "its size is not a positive number");
     let k_factor = stated!(
-        super::component_parameters::dynamic_scalar_named(owned, "kfactor")
-            .filter(|value| value.get() >= 0.0),
+        super::scalar_named(ctx, owned, "kfactor")?.filter(|value| value.get() >= 0.0),
         "its K-factor is not a number of zero or more"
     );
     let selection = links.selection(stated!(property(owned, "baseObject"), "it names no edge"));

@@ -542,7 +542,7 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
         && value
             .attributes
             .get("value")
-            .and_then(|value| crate::native::parse_bool(value))
+            .and_then(|value| crate::native::property_bool_word(value))
             == Some(false)
         && value
             .text

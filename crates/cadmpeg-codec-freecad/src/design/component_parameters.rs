@@ -100,21 +100,6 @@ pub(super) fn component<'a>(
     })
 }
 
-/// Reads a numeric dynamic property from its pre-parsed values without
-/// re-parsing XML (angles remain in degrees).
-pub(super) fn dynamic_scalar(source: &PropertyRecord) -> Option<FiniteReal> {
-    let tag = crate::property_type::property_type(&source.type_name)?.root?;
-    if !matches!(tag, "Float" | "Integer") {
-        return None;
-    }
-    let text = crate::facts::attribute(source, tag)?;
-    FiniteReal::new(crate::native::parse_finite(text)?)
-}
-
-pub(super) fn dynamic_scalar_named(owned: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
-    dynamic_scalar(property(owned, name)?)
-}
-
 pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
     let tag = crate::property_type::property_type(&source.type_name)?.root?;
     match source.type_name.as_str() {

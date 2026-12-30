@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use roxmltree::Node;
 
 use crate::facts::codec_name;
-use crate::native::{parse_bool, parse_finite};
+use crate::native::parse_finite;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Form {
@@ -229,22 +229,21 @@ pub(crate) fn geometry_kind(
     Some((shape, BASE_GEOMETRY, fields))
 }
 
-pub(crate) fn field_scalar(node: Node<'_, '_>, name: &str) -> Option<f64> {
-    parse_finite(child(node, name)?.attribute("value")?)
-}
-
-pub(crate) fn field_i64(node: Node<'_, '_>, name: &str) -> Option<i64> {
-    parse_i64(child(node, name)?)
+/// Boolean value grammar of TechDraw cosmetic/format records, which store
+/// either `"0"`/`"1"` or case-insensitive `"true"`/`"false"`.
+pub(crate) fn techdraw_bool(value: &str) -> Option<bool> {
+    if value == "1" || value.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if value == "0" || value.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn vector_coords(node: Node<'_, '_>) -> Option<[f64; 3]> {
     let [x, y, z] = ["X", "Y", "Z"].map(|name| parse_finite(node.attribute(name)?));
     Some([x?, y?, z?])
-}
-
-pub(crate) fn point_2d(node: Node<'_, '_>) -> Option<[f64; 2]> {
-    let [x, y, z] = vector_coords(node)?;
-    (z == 0.0).then_some([x, y])
 }
 
 pub(crate) fn parse_i64(node: Node<'_, '_>) -> Option<i64> {
@@ -301,7 +300,9 @@ fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
         Form::Real => parse_finite(text)
             .and_then(FiniteReal::new)
             .map(|value| NativeOption::Real(Dimension::Literal(value))),
-        Form::Bool => parse_bool(text).map(|value| NativeOption::Bool(Dimension::Literal(value))),
+        Form::Bool => {
+            techdraw_bool(text).map(|value| NativeOption::Bool(Dimension::Literal(value)))
+        }
         Form::Text | Form::Color | Form::Guid => None,
         Form::Vector => return vector(node),
         Form::Items { form, .. } => {

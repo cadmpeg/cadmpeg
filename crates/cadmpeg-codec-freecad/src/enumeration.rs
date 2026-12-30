@@ -141,7 +141,7 @@ pub(crate) fn check(property: Node<'_, '_>) -> Result<(), EnumerationFault> {
     }
     let marked = match integer.attribute("CustomEnum") {
         None => false,
-        Some(value) if crate::native::property_bool_word(value) == Some(true) => true,
+        Some("true") => true,
         Some(_) => return Err(EnumerationFault::Marker),
     };
     if marked != list.is_some() {

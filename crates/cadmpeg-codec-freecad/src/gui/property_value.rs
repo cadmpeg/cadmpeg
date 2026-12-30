@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 
 use super::techdraw::validate_gui_techdraw_list;
 use crate::drawing_formats::record_tag;
-use crate::native::parse_bool;
+use crate::native::property_bool_word;
 use crate::property_type::property_type;
 
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
@@ -94,7 +94,7 @@ pub(super) fn validate_gui_property(
     };
     match expected_tag {
         "Bool" => {
-            if parse_bool(scalar("value")?).is_none() {
+            if property_bool_word(scalar("value")?).is_none() {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid Boolean"
                 )));
@@ -570,7 +570,11 @@ fn validate_visual_layer_list(
         )));
     }
     for layer in root.children().filter(roxmltree::Node::is_element) {
-        if layer.attribute("visible").and_then(parse_bool).is_none() {
+        if layer
+            .attribute("visible")
+            .and_then(property_bool_word)
+            .is_none()
+        {
             return Err(CodecError::malformed(format_args!(
                 "GUI property {property_name} VisualLayer has an invalid visible value"
             )));

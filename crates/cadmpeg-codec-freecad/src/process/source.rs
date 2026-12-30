@@ -197,7 +197,7 @@ pub(super) fn integer(property: &PropertyRecord) -> Option<i64> {
 }
 
 pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
-    crate::native::parse_bool(value(property)?)
+    crate::native::property_bool_word(value(property)?)
 }
 
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {

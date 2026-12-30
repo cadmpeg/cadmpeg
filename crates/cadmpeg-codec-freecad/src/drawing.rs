@@ -12,7 +12,7 @@ use crate::annotation::is_annotation_type;
 use crate::drawing_roles::role_of;
 use crate::facts::vector_value;
 use crate::native::{
-    parse_bool, stored_property, DrawingRecord, LinkTarget, ObjectRecord, PropertyBody,
+    property_bool_word, stored_property, DrawingRecord, LinkTarget, ObjectRecord, PropertyBody,
     PropertyRecord, TechDrawKind, ValueRecord,
 };
 use crate::property_type::{link_form, property_type};
@@ -198,7 +198,7 @@ fn admit(owner: &str, property: &PropertyRecord) -> Result<(), String> {
                 && items.iter().all(|item| leaf(item, "String", &["value"]))
         }
         _ if !items.is_empty() => false,
-        "Bool" => stated.is_some_and(|text| parse_bool(text).is_some()),
+        "Bool" => stated.is_some_and(|text| property_bool_word(text).is_some()),
         "Float" => {
             value.attributes.values().all(|text| real(text).is_some())
                 && (name != "Scale" || stated.and_then(real).is_some_and(|scale| scale.get() > 0.0))

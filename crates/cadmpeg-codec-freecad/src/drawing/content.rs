@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::{FiniteVector, PositiveLength};
 
 use crate::drawing_formats::child;
 use crate::loss::FreecadLossCode;
-use crate::native::PropertyRecord;
+use crate::native::{parse_finite, PropertyRecord};
 
 pub(crate) fn enrich(
     ctx: &DecodeContext<'_>,
@@ -151,20 +151,21 @@ pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
 }
 
 fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
-    crate::drawing_formats::field_scalar(node, name)
+    parse_finite(child(node, name)?.attribute("value")?)
 }
 
 /// An integer code. `1.0` and `1e0` are not codes.
 fn integer(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
-    crate::drawing_formats::field_i64(node, name)
+    crate::drawing_formats::parse_i64(child(node, name)?)
 }
 
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
-    FiniteVector::new(crate::drawing_formats::point_2d(node)?)
+    let [x, y, z] = crate::drawing_formats::vector_coords(node)?;
+    (z == 0.0).then(|| FiniteVector::new([x, y]))?
 }
 
 fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    crate::native::parse_bool(child(node, name)?.attribute("value")?)
+    crate::drawing_formats::techdraw_bool(child(node, name)?.attribute("value")?)
 }
 
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {

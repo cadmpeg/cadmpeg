@@ -702,8 +702,10 @@ fn parse_properties(
                         group: group.to_owned(),
                         documentation: node.attribute("doc").map(str::to_owned),
                         attributes: node.attribute("attr").and_then(|value| value.parse().ok()),
-                        read_only: node.attribute("ro").and_then(crate::native::parse_bool),
-                        hidden: node.attribute("hide").and_then(crate::native::parse_bool),
+                        read_only: node.attribute("ro").and_then(crate::native::parse_int_flag),
+                        hidden: node
+                            .attribute("hide")
+                            .and_then(crate::native::parse_int_flag),
                     }),
                 }
             },

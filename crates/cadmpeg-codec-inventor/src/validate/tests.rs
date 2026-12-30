@@ -1089,31 +1089,56 @@ fn a_circular_count_word_is_not_a_record_link() -> TestResult {
 }
 
 #[test]
-fn distinct_native_defects_emit_distinct_rule_names() {
-    let mut identity_findings = Vec::new();
-    super::unique(
-        &mut identity_findings,
-        ["dup-id", "dup-id"],
-        "Protein asset id",
+fn distinct_native_defects_emit_distinct_rule_names() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let unknown = cadmpeg_ir::NativeUnknownRecord::new(cadmpeg_ir::ids::UnknownId::mint(
+        "inventor:unknown#dup",
+    )?);
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "unknowns", &[unknown.clone(), unknown])?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "body_native_keys",
+        &[cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: 1,
+            body: cadmpeg_ir::ids::BodyId::mint("inventor:geometry:body#missing")?,
+            body_ordinal: 0,
+            source_brep: None,
+            asm_body_key: Some(7),
+        }],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    let rules = findings
+        .iter()
+        .map(|f| f.rule.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        rules.contains("inventor/validate.native-identity"),
+        "expected native-identity finding, got {findings:?}"
     );
-    let record_finding = super::finding(
-        cadmpeg_ir::report::check::Check::NativeLinks,
-        "missing segment_registry".into(),
-        Some("inventor:rse:structural-issue#segment_registry".into()),
+    assert!(
+        rules.contains("inventor/validate.native-records"),
+        "expected native-records finding, got {findings:?}"
     );
-    let arena_finding = super::finding_with_rule(
-        super::NATIVE_ARENAS,
-        cadmpeg_ir::report::check::Check::NativeLinks,
-        "missing arenas".into(),
-        None,
+
+    let (ctx, token, mut missing) = empty_native_ir("part")?;
+    missing
+        .native
+        .own_mut(token)
+        .arenas_mut()
+        .remove("segment_pairs");
+    let arena_findings = super::validate_native(&ctx, token, &missing)?;
+    assert!(
+        arena_findings
+            .iter()
+            .any(|f| f.rule.as_str() == "inventor/validate.native-arenas"),
+        "expected native-arenas finding, got {arena_findings:?}"
     );
-    assert_eq!(identity_findings.len(), 1);
-    let identity_rule = identity_findings[0].rule.as_str();
-    let arena_rule = arena_finding.rule.as_str();
-    let record_rule = record_finding.rule.as_str();
-    assert_ne!(identity_rule, arena_rule);
-    assert_ne!(identity_rule, record_rule);
-    assert_ne!(arena_rule, record_rule);
+    Ok(())
 }
 
 fn empty_native_ir(
