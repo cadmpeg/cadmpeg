@@ -356,10 +356,6 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         RenderError::Serialize(err)
     }
 
-    pub(crate) fn refused(&self) -> Option<f64> {
-        self.refused
-    }
-
     #[inline]
     fn enter_depth(&mut self) -> Result<(), SerError> {
         self.hooks.enter()?;
