@@ -37,18 +37,34 @@ pub struct DesignOffsetFacesOperation {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_shell_group, u32, "group_record_index");
+cadmpeg_core::named_optional_field!(
+    deserialize_shell_thickness,
+    cadmpeg_ir::scalar::PositiveReal,
+    "thickness"
+);
+cadmpeg_core::named_optional_field!(deserialize_shell_thickness_offset, u64, "thickness_offset");
 cadmpeg_core::named_optional_field!(deserialize_outside_wall, DesignShellOutsideWall, "outside");
 cadmpeg_core::named_optional_field!(deserialize_rounded_corners, bool, "rounded_corners");
 
 /// Exact `Shell` construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignShellOperation {
-    /// Wall thickness in source centimetres.
-    pub thickness: cadmpeg_ir::scalar::PositiveReal,
+    /// Wall thickness in source centimetres, where the scalar record states it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shell_thickness"
+    )]
+    pub thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
     /// Referenced scalar record.
     pub thickness_record_index: u32,
     /// Byte offset of the scalar.
-    pub thickness_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shell_thickness_offset"
+    )]
+    pub thickness_offset: Option<u64>,
     /// Whether the wall grows outward from the original boundary.
     pub outward: bool,
     /// Byte offset of the first present wall slot.
@@ -84,12 +100,22 @@ pub struct DesignShellOperation {
 /// Outside wall of a `Shell` scope that stores both walls.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignShellOutsideWall {
-    /// Wall thickness in source centimetres.
-    pub thickness: cadmpeg_ir::scalar::PositiveReal,
+    /// Wall thickness in source centimetres, where the scalar record states it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shell_thickness"
+    )]
+    pub thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
     /// Referenced scalar record.
     pub thickness_record_index: u32,
     /// Byte offset of the scalar.
-    pub thickness_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shell_thickness_offset"
+    )]
+    pub thickness_offset: Option<u64>,
 }
 
 /// Exact `Thicken` construction.
@@ -493,9 +519,9 @@ mod tests {
 
     fn operation(outside: Option<DesignShellOutsideWall>) -> DesignShellOperation {
         DesignShellOperation {
-            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.1).unwrap(),
+            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.1),
             thickness_record_index: 291,
-            thickness_offset: 100,
+            thickness_offset: Some(100),
             outward: false,
             outward_offset: 23,
             tangent_chain: true,
@@ -509,9 +535,9 @@ mod tests {
     #[test]
     fn optional_shell_fields_are_present_or_their_keys_are_absent() {
         let both = operation(Some(DesignShellOutsideWall {
-            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.3).unwrap(),
+            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.3),
             thickness_record_index: 294,
-            thickness_offset: 200,
+            thickness_offset: Some(200),
         }));
         let one = operation(None);
         let without_corners = DesignShellOperation {

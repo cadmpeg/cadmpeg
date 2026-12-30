@@ -935,6 +935,7 @@ pub(crate) enum F3dLossCode {
     SurfaceRuledInputAssumed,
     ThickenFrameAssumed,
     ThickenThicknessUnresolved,
+    FeatureShellThicknessUnresolved,
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
@@ -2166,6 +2167,7 @@ impl F3dLossCode {
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
             Self::ThickenFrameAssumed => "feature.thicken-frame-assumed",
             Self::ThickenThicknessUnresolved => "feature.thicken-thickness-unresolved",
+            Self::FeatureShellThicknessUnresolved => "feature.shell-thickness-unresolved",
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
             Self::FeatureShellRemovedFacesAssumed => "feature.shell-removed-faces-assumed",
             Self::FeatureShellGroupRolesAssumed => "feature.shell-group-roles-assumed",
@@ -3168,6 +3170,7 @@ impl F3dLossCode {
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
+            | Self::FeatureShellThicknessUnresolved
             | Self::ThickenFrameAssumed
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
@@ -3982,6 +3985,7 @@ impl F3dLossCode {
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
+            | Self::FeatureShellThicknessUnresolved
             | Self::ThickenFrameAssumed
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed

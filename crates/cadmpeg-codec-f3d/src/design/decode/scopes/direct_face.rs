@@ -717,6 +717,29 @@ fn move_transform_at(
     })
 }
 
+/// The loss of each wall of a `Shell` whose scalar record states no thickness.
+pub(super) fn shell_thickness_losses(
+    scope: &DesignParameterScope,
+    operation: &direct_face::DesignShellOperation,
+) -> Vec<LossNote> {
+    let inside = (operation.thickness, operation.thickness_record_index);
+    let outside = operation
+        .outside
+        .as_ref()
+        .map(|wall| (wall.thickness, wall.thickness_record_index));
+    [Some(inside), outside]
+        .into_iter()
+        .flatten()
+        .filter(|(thickness, _)| thickness.is_none())
+        .map(|(_, record)| {
+            crate::loss::F3dLossCode::FeatureShellThicknessUnresolved.note(format!(
+                "Shell {} retains scalar reference {record} as its unresolved wall thickness because its definition is missing, ambiguous or outside the scalar grammar.",
+                scope.id
+            ))
+        })
+        .collect()
+}
+
 pub(super) fn shell_auxiliary_references_loss(
     scope: &DesignParameterScope,
     operation: &direct_face::DesignShellOperation,
@@ -1666,9 +1689,9 @@ mod tests {
         )
         .unwrap();
         let mut operation = direct_face::DesignShellOperation {
-            thickness: PositiveReal::new(0.2).unwrap(),
+            thickness: PositiveReal::new(0.2),
             thickness_record_index: 20,
-            thickness_offset: 0,
+            thickness_offset: Some(0),
             outward: false,
             outward_offset: 0,
             tangent_chain: false,

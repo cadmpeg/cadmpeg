@@ -1152,11 +1152,14 @@ fn decode_header_chunk(
         }
         {
             let construction = exact_direct_face_operation(bytes, records, &scope);
-            let auxiliary = match &construction {
+            let shell_losses = match &construction {
                 Some(direct_face::DesignDirectFaceOperation::Shell(value)) => {
                     super::direct_face::shell_auxiliary_references_loss(&scope, value)
+                        .into_iter()
+                        .chain(super::direct_face::shell_thickness_losses(&scope, value))
+                        .collect()
                 }
-                _ => None,
+                _ => Vec::new(),
             };
             match (scope.payload_mut(), construction) {
                 (
@@ -1167,7 +1170,7 @@ fn decode_header_chunk(
                     scope::DesignScopePayloadMut::Shell(slot),
                     Some(direct_face::DesignDirectFaceOperation::Shell(value)),
                 ) => {
-                    losses.extend(auxiliary);
+                    losses.extend(shell_losses);
                     *slot = Some(value);
                 }
                 _ => {}

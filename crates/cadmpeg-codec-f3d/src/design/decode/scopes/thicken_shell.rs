@@ -377,18 +377,19 @@ pub(super) fn exact_shell_wall_slots(
         return None;
     }
     let wall = |record: u32| {
-        let scalar = exact_fixed_scalar(bytes, records, record)?;
-        Some((
-            cadmpeg_ir::scalar::PositiveReal::new(scalar.value.get())?,
-            record,
-            scalar.value_offset,
-        ))
+        let read = exact_fixed_scalar(bytes, records, record).and_then(|scalar| {
+            Some((
+                cadmpeg_ir::scalar::PositiveReal::new(scalar.value.get())?,
+                scalar.value_offset,
+            ))
+        });
+        (read.map(|read| read.0), record, read.map(|read| read.1))
     };
     let (first_record, first_at) = walls.first().copied()?;
-    let (thickness, thickness_record_index, thickness_offset) = wall(first_record)?;
+    let (thickness, thickness_record_index, thickness_offset) = wall(first_record);
     let outside = match (frame.inside, frame.outside) {
         (Some(_), Some((record, _))) => {
-            let (thickness, thickness_record_index, thickness_offset) = wall(record)?;
+            let (thickness, thickness_record_index, thickness_offset) = wall(record);
             Some(direct_face::DesignShellOutsideWall {
                 thickness,
                 thickness_record_index,
