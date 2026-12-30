@@ -59,6 +59,14 @@ impl LostReferences {
         }
     }
 
+    /// Whether the selection `record` of `stream` uses the geometry that the
+    /// design cached for the lost entity.
+    pub(crate) fn uses_cache(&self, stream: &str, record: u32) -> bool {
+        self.of_stream(stream)
+            .and_then(|selections| selections.get(&record))
+            .is_some_and(|markers| markers.iter().any(|marker| marker.ends_with(CACHE_SUFFIX)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -66,12 +74,6 @@ impl LostReferences {
     pub(crate) fn of_stream(&self, stream: &str) -> Option<&BTreeMap<u32, BTreeSet<String>>> {
         self.0.get(stream)
     }
-}
-
-/// Whether `marker` states that the design uses the geometry that it cached
-/// for the lost entity.
-pub(crate) fn uses_cache(marker: &str) -> bool {
-    marker.ends_with(CACHE_SUFFIX)
 }
 
 fn lost_selections<'a>(bytes: &'a [u8], records: &IndexedRecordOffsets) -> Selections<&'a str> {

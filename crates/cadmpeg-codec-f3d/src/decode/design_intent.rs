@@ -1979,7 +1979,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
         },
     )?;
-    let group_places = crate::design::decode::operands::limit_places::read(
+    let mut group_places = crate::design::decode::operands::limit_places::read(
         scan,
         &design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -2159,6 +2159,14 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut face_profile_losses,
     )?;
     losses.extend(face_profile_losses);
+    crate::history::extrude_target::cached_profile::withdraw(
+        &mut extrusions,
+        &mut design.design_face_operands,
+        &design.design_construction_operand_groups,
+        &crate::design::decode::operands::lost_references::LostReferences::read(scan)?,
+        &mut group_places.recipe_profiles,
+        &mut losses,
+    );
     crate::design::profile_select::absent_curves::bind_absent_profile_curves(
         scan,
         &mut extrusions,

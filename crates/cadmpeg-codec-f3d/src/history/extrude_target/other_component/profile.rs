@@ -106,7 +106,7 @@ fn placed_group<'g, 'p>(
 
 /// Whether `message` holds `name`, and not as the start of a longer record
 /// number.
-fn names(message: &str, name: &str) -> bool {
+pub(in crate::history::extrude_target) fn names(message: &str, name: &str) -> bool {
     message
         .split_once(name)
         .is_some_and(|(_, rest)| !rest.starts_with(|next: char| next.is_ascii_digit()))

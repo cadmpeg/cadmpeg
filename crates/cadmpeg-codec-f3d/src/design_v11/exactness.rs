@@ -8,7 +8,7 @@ use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, Annotations};
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::PickTarget;
@@ -32,27 +32,6 @@ pub(crate) struct Mark {
     pub(crate) owner: MarkOwner,
     pub(crate) field: String,
     pub(crate) exactness: Exactness,
-}
-
-/// Drop the marks of `feature` on a witness or a resolution that its picks no
-/// longer hold.
-pub(super) fn drop_absent_pick_marks(
-    feature: &Feature,
-    marks: &mut Vec<Mark>,
-) -> Result<(), CodecError> {
-    let operation = to_value(&feature.definition.operation).map_err(CodecError::malformed)?;
-    let owner = MarkOwner::Feature(feature.id.clone());
-    marks.retain(|mark| {
-        mark.owner != owner
-            || !mark
-                .field
-                .split('.')
-                .any(|part| matches!(part, "witness" | "resolved"))
-            || operation
-                .pointer(&format!("/{}", mark.field.replace('.', "/")))
-                .is_some()
-    });
-    Ok(())
 }
 
 /// State `marks` in `annotations`, and the labels of the definitions

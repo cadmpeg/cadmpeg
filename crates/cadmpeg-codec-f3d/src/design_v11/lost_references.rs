@@ -9,26 +9,22 @@ use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, PickContext, PickResolution, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
+use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::exactness::{self, Mark};
-use crate::design::decode::operands::lost_references::{uses_cache, LostReferences};
+use crate::design::decode::operands::lost_references::LostReferences;
 use crate::loss::F3dLossCode;
 
-/// Withdraw the face of each pick whose selection uses cached geometry, and
-/// charge each pick that stays native and whose selection is in `lost`. The
+/// Charge each pick that stays native and whose selection is in `lost`. The
 /// picks of the features in `history_faces` name ASM faces and no records.
-pub(crate) fn settle(
+pub(crate) fn charge(
     ctx: &DecodeContext<'_>,
     lost: &LostReferences,
     history_faces: &BTreeSet<FeatureId>,
-    features: &mut [Feature],
-    marks: &mut Vec<Mark>,
+    features: &[Feature],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     if lost.is_empty() {
@@ -47,21 +43,6 @@ pub(crate) fn settle(
         else {
             continue;
         };
-        let cached = selections
-            .iter()
-            .filter(|(_, markers)| markers.iter().any(|marker| uses_cache(marker)))
-            .map(|(record, _)| *record)
-            .collect::<BTreeSet<_>>();
-        if !cached.is_empty() {
-            let mut faces = CachedFaces {
-                records: &cached,
-                withdrawn: false,
-            };
-            feature.definition.walk_mut(ctx, &mut faces)?;
-            if faces.withdrawn {
-                exactness::drop_absent_pick_marks(feature, marks)?;
-            }
-        }
         let mut picks = RecordPicks::default();
         feature.definition.walk(ctx, &mut picks)?;
         for record in picks.native.difference(&picks.found) {
@@ -109,7 +90,19 @@ struct RecordPicks {
 
 impl RecordPicks {
     fn take(&mut self, pick: &Picked) {
-        let Some(record) = selection_record(pick) else {
+        // A pick in a definition names a record of that definition's document.
+        if matches!(pick.context, Some(PickContext::Definition(_))) {
+            return;
+        }
+        let Some(NativeNameValue::Integers(values)) =
+            pick.native.as_ref().map(|native| &native.value)
+        else {
+            return;
+        };
+        let &[value] = values.as_slice() else {
+            return;
+        };
+        let Ok(record) = u32::try_from(value) else {
             return;
         };
         if stays_native(pick) {
@@ -117,63 +110,6 @@ impl RecordPicks {
         } else {
             self.found.insert(record);
         }
-    }
-}
-
-fn selection_record(pick: &Picked) -> Option<u32> {
-    // A pick in a definition names a record of that definition's document.
-    if matches!(pick.context, Some(PickContext::Definition(_))) {
-        return None;
-    }
-    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-        return None;
-    };
-    let &[value] = values.as_slice() else {
-        return None;
-    };
-    u32::try_from(value).ok()
-}
-
-/// Takes the face from each pick of the selection records `records`.
-struct CachedFaces<'a> {
-    records: &'a BTreeSet<u32>,
-    withdrawn: bool,
-}
-
-impl CachedFaces<'_> {
-    fn names_face(&self, pick: &Picked) -> bool {
-        matches!(pick.target, PickTarget::Native { .. })
-            && selection_record(pick).is_some_and(|record| self.records.contains(&record))
-            && pick.resolved.as_ref().is_some_and(|entities| {
-                !entities.is_empty()
-                    && entities
-                        .iter()
-                        .all(|entity| matches!(entity, EntityRef::Face(_)))
-            })
-    }
-}
-
-impl VisitMut for CachedFaces<'_> {
-    fn selection<O: MemberOrder>(
-        &mut self,
-        selection: &mut Selection<O>,
-    ) -> Result<(), CodecError> {
-        let Picks::Named(members) = &mut selection.picks else {
-            return Ok(());
-        };
-        if !members.as_slice().iter().any(|pick| self.names_face(pick)) {
-            return Ok(());
-        }
-        let mut picks = std::mem::take(members).into_vec();
-        for pick in &mut picks {
-            if self.names_face(pick) {
-                pick.resolved = None;
-                pick.witness = None;
-                self.withdrawn = true;
-            }
-        }
-        *members = Members::new(picks).map_err(CodecError::malformed)?;
-        Ok(())
     }
 }
 

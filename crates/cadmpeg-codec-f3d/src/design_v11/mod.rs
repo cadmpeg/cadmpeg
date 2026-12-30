@@ -1178,12 +1178,11 @@ pub(crate) fn project(
     }
     if !retain_member_scopes {
         if ctx.wants(Product::StoredStates) {
-            lost_references::settle(
+            lost_references::charge(
                 ctx,
                 &records.lost_references,
                 &bound_move_faces,
-                &mut ir.design.features,
-                &mut marks,
+                &ir.design.features,
                 losses,
             )?;
         }

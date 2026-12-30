@@ -118,7 +118,7 @@ fn selected_slot(operand: &DesignFaceOperand) -> Option<i64> {
     }
 }
 
-fn clear(operand: &mut DesignFaceOperand) {
+pub(super) fn clear(operand: &mut DesignFaceOperand) {
     operand.resolved_face_slots.clear();
     operand.resolved_active_face = None;
 }
