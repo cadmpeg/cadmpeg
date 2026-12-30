@@ -482,11 +482,7 @@ fn bounded_evaluable_curve<'a>(
 }
 
 fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Line(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_line_carrier(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 fn source_parameter_interval(geometry: &CurveGeometry, carrier_interval: [f64; 2]) -> [f64; 2] {

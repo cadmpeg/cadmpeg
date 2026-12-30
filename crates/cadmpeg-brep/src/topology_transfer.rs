@@ -3013,11 +3013,7 @@ fn occt_subset_local_range(
 }
 
 fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Parabola(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_parabola(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Parabola(_))
 }
 
 /// The OCCT parameters `u = 2ft` of the neutral `range` of `parabola`, whose

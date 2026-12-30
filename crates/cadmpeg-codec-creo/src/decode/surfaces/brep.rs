@@ -1687,17 +1687,14 @@ fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
 }
 
 fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) => true,
-        SolvedCurveGeometry::Ellipse(_) => true,
-        SolvedCurveGeometry::Parabola(_) => true,
-        SolvedCurveGeometry::Hyperbola(_) => true,
-        SolvedCurveGeometry::Nurbs(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => {
-            curve_geometry_is_typed_nonlinear(placed.basis())
-        }
-        _ => false,
-    }
+    matches!(
+        geometry.unplaced(),
+        SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+            | SolvedCurveGeometry::Nurbs(_)
+    )
 }
 
 fn scalar_values_agree(first: f64, second: f64) -> bool {
