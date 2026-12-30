@@ -2152,7 +2152,7 @@ fn valid_schema_population(
         if decoded_bytes(address, implementation_level).is_none()
             || !valid_optional_string(time_stamp, implementation_level, valid_timestamp_text)
             || !valid_optional_string(digest, implementation_level, |text| {
-                valid_base64_text(text.as_bytes())
+                cadmpeg_ir::part21::lex::valid_base64_text(text.as_bytes())
             })
         {
             return false;
@@ -2399,38 +2399,6 @@ fn parse_ascii_digits(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .fold(0, |value, byte| value * 10 + usize::from(byte - b'0'))
-}
-
-fn valid_base64_text(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return false;
-    }
-    let mut quantum_len = 0;
-    let mut padding = 0;
-    let mut finished = false;
-    for &byte in bytes {
-        let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
-        if finished || (padding != 0 && is_alphabet) {
-            return false;
-        }
-        if is_alphabet {
-            quantum_len += 1;
-        } else if byte == b'=' {
-            if quantum_len < 2 || padding == 2 {
-                return false;
-            }
-            padding += 1;
-            quantum_len += 1;
-        } else {
-            return false;
-        }
-        if quantum_len == 4 {
-            finished = padding != 0;
-            quantum_len = 0;
-            padding = 0;
-        }
-    }
-    quantum_len == 0
 }
 
 fn decoded_string(value: &Value, implementation_level: ImplementationLevel) -> Option<String> {

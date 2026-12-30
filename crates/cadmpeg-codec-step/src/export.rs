@@ -15,7 +15,9 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::approximation;
-use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
+use cadmpeg_ir::eval::helix_nurbs::{
+    helix_nurbs, helix_nurbs_capped, helix_surface_nurbs, HelixNurbsError,
+};
 use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -3067,6 +3069,13 @@ impl<'a> Builder<'a> {
                 format!("instance path '{path}' names no occurrence of the document; its bodies and placement were not applied"),
             );
         }
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::DependencyCycleBroken.note(
+            "STEP",
+            "breaks cyclic product-definition occurrence references",
+            graph.cyclic_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         for (definition, bodies) in &graph.omitted {
             if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
@@ -3164,6 +3173,7 @@ impl<'a> Builder<'a> {
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
         let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
+        let mut unplaced_occurrences = Vec::<OccurrenceId>::new();
         for occurrence in &occurrences {
             let Some(parent_product) = owners
                 .get(&occurrence.id)
@@ -3178,6 +3188,9 @@ impl<'a> Builder<'a> {
             let Some(&from) = product_origins.get(child_product) else {
                 continue;
             };
+            if occurrence.transform.is_none() {
+                unplaced_occurrences.push(occurrence.id.clone());
+            }
             let transform = occurrence.transform.unwrap_or_default();
             if let Some(frame) = transform.proper_rigid_frame() {
                 let rows = transform.rows();
@@ -3339,6 +3352,13 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "STEP",
+            "places occurrences without a stated placement at the origin",
+            unplaced_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
         for product in &products {
             if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
@@ -5562,13 +5582,32 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         id: &'a str,
         helix: &'a HelixCurveConstruction,
     ) -> Option<NurbsCurve> {
-        self.settle_helix_fit(id, |builder, tolerance| {
-            builder
+        let mut capped_error = None;
+        let curve = self.settle_helix_fit(id, |builder, tolerance| {
+            match builder
                 .helix_curves
                 .fit(id, helix, cadmpeg_core::parallelism(), |h| {
                     helix_nurbs(h, tolerance).map(|fit| fit.curve)
-                })
-        })
+                }) {
+                Ok(curve) => Ok(curve),
+                Err(HelixNurbsError::ToleranceNotMet) => {
+                    let fit = helix_nurbs_capped(helix, tolerance)?;
+                    capped_error = Some(fit.error.get());
+                    Ok(fit.curve)
+                }
+                Err(error) => Err(error),
+            }
+        });
+        if let Some(error) = capped_error {
+            self.losses.extend(
+                cadmpeg_ir::codec::write::ListedExportLoss::ValueQuantized.note(
+                    "STEP",
+                    &format!("fitted helix curve at segment cap with error bound {error:.3e}"),
+                    std::iter::once(id),
+                ),
+            );
+        }
+        curve
     }
 
     fn resolve_curve_fallback(
@@ -6382,6 +6421,8 @@ impl Builder<'_> {
                         .as_deref()
                         .is_some_and(|schema| schema != "step_surface_style")
                     || appearance.category.is_some()
+                    || !appearance.textures.is_empty()
+                    || appearance.library_id.is_some()
                     || !appearance.properties.is_empty()
                     || alpha_unwritable
                     || bindings.is_empty()
@@ -6405,7 +6446,7 @@ impl Builder<'_> {
             .model
             .appearance_bindings
             .iter()
-            .filter(|binding| !binding.channels.is_empty())
+            .filter(|binding| !binding.channels.is_empty() || binding.precedence.is_some())
             .count();
         if lossy_binding_metadata > 0 {
             self.loss(

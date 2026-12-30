@@ -164,6 +164,111 @@ pub fn print_control_end(input: &[u8], at: usize) -> Option<usize> {
         .or_else(|| match_exact_ignoring_controls(input, at, b"\\F\\"))
 }
 
+/// If a Part 21 comment (`/* ... */`, or `!* ... *!` when `draft` is true)
+/// starts at `at`, returns `Some(Ok(end))` for the byte offset after its
+/// closing delimiter inside `..limit`, or `Some(Err(at))` if unterminated.
+/// Control octets inside opening and closing delimiters are ignored.
+pub fn comment_end(
+    input: &[u8],
+    at: usize,
+    limit: usize,
+    draft: bool,
+) -> Option<Result<usize, usize>> {
+    let slice = &input[..limit];
+    let (mut cursor, close) = if let Some(after) = match_exact_ignoring_controls(slice, at, b"/*") {
+        (after, b"*/".as_slice())
+    } else if draft {
+        let after = match_exact_ignoring_controls(slice, at, b"!*")?;
+        (after, b"*!".as_slice())
+    } else {
+        return None;
+    };
+    while cursor < limit {
+        if let Some(end) = match_exact_ignoring_controls(slice, cursor, close) {
+            return Some(Ok(end));
+        }
+        cursor += 1;
+    }
+    Some(Err(at))
+}
+
+/// Why a Base64 text fails structural validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base64Error {
+    /// A byte outside the standard Base64 alphabet and `=`.
+    InvalidCharacter,
+    /// Padding appears before the third byte of a quantum or before more bytes.
+    InvalidPadding,
+    /// No Base64 content byte was seen.
+    Empty,
+    /// The final quantum has fewer than four bytes.
+    IncompleteQuantum,
+}
+
+/// Streaming validator for standard Base64 alphabet, 4-byte quanta, and
+/// terminal `=` padding.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Base64Check {
+    quantum_len: usize,
+    padding: usize,
+    finished: bool,
+    saw_content: bool,
+}
+
+impl Base64Check {
+    /// Validates the next Base64 content byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Base64Error`] when `byte` violates Base64 syntax or padding.
+    pub fn push(&mut self, byte: u8) -> Result<(), Base64Error> {
+        self.saw_content = true;
+        let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
+        if self.finished || (self.padding != 0 && is_alphabet) {
+            return Err(Base64Error::InvalidPadding);
+        }
+        if is_alphabet {
+            self.quantum_len += 1;
+        } else if byte == b'=' {
+            if self.quantum_len < 2 || self.padding == 2 {
+                return Err(Base64Error::InvalidPadding);
+            }
+            self.padding += 1;
+            self.quantum_len += 1;
+        } else {
+            return Err(Base64Error::InvalidCharacter);
+        }
+        if self.quantum_len == 4 {
+            self.finished = self.padding != 0;
+            self.quantum_len = 0;
+            self.padding = 0;
+        }
+        Ok(())
+    }
+
+    /// Checks that content was non-empty and ended on a 4-byte boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Base64Error::Empty`] or [`Base64Error::IncompleteQuantum`].
+    pub fn finish(self) -> Result<(), Base64Error> {
+        if !self.saw_content {
+            return Err(Base64Error::Empty);
+        }
+        if self.quantum_len != 0 {
+            return Err(Base64Error::IncompleteQuantum);
+        }
+        Ok(())
+    }
+}
+
+/// Whether `bytes` is a non-empty standard Base64 string without trivia.
+#[must_use]
+pub fn valid_base64_text(bytes: &[u8]) -> bool {
+    let mut check = Base64Check::default();
+    bytes.iter().all(|&byte| check.push(byte).is_ok()) && check.finish().is_ok()
+}
+
 impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     /// A lexer over `input` in the grammar of the standard.
     pub fn new(input: &'a [u8], ctx: &'ctx DecodeContext<'arena>) -> Self {
@@ -303,23 +408,13 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             if byte == b';' {
                 return Ok(at + 1);
             }
-            let close = match input.get(at..at + 2) {
-                Some(b"/*") => Some(b"*/"),
-                Some(b"!*") if self.is_draft() => Some(b"*!"),
-                _ => None,
-            };
-            if let Some(close) = close {
-                at += 2;
-                while input.get(at..at + 2) != Some(close) {
-                    if at >= input.len() {
-                        return Err(Self::error(
-                            start,
-                            "statement recovery cannot establish a boundary: unterminated comment",
-                        ));
-                    }
-                    at += 1;
-                }
-                at += 2;
+            if let Some(comment) = comment_end(input, at, input.len(), self.is_draft()) {
+                at = comment.map_err(|_| {
+                    Self::error(
+                        start,
+                        "statement recovery cannot establish a boundary: unterminated comment",
+                    )
+                })?;
                 continue;
             }
             let delimiter = match byte {
@@ -361,13 +456,9 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         let mut at = start;
         let mut boundary_allowed = true;
         while at + name_len <= self.input.len() {
-            if self.input.get(at..at + 2) == Some(b"/*") {
-                let comment_start = at;
-                at += 2;
-                let Some(end) = self.input[at..].windows(2).position(|w| w == b"*/") else {
-                    return Err(Self::error(comment_start, "unterminated comment"));
-                };
-                at += end + 2;
+            if let Some(comment) = comment_end(self.input, at, self.input.len(), false) {
+                at = comment
+                    .map_err(|comment_start| Self::error(comment_start, "unterminated comment"))?;
                 boundary_allowed = true;
                 continue;
             }
@@ -411,98 +502,54 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     }
 
     fn validate_signature_payload(&self, start: usize, end: usize) -> Result<(), LexError> {
-        let mut quantum_len = 0;
-        let mut padding = 0;
-        let mut finished = false;
-        let mut saw_content = false;
+        let mut check = Base64Check::default();
         let mut trailing_separator = false;
         let mut relative = 0;
         while relative < end - start {
-            let byte = self.input[start + relative];
+            let offset = start + relative;
+            let byte = self.input[offset];
             if byte.is_ascii_control() {
                 relative += 1;
                 continue;
             }
             if byte == b' ' {
-                trailing_separator |= saw_content;
+                trailing_separator |= check.saw_content;
                 relative += 1;
                 continue;
             }
-            if let Some(separator_end) = self.print_control_end(start + relative) {
+            if let Some(separator_end) = self.print_control_end(offset) {
                 if separator_end > end {
-                    return Err(Self::error(
-                        start + relative,
-                        "invalid SIGNATURE base64 character",
-                    ));
+                    return Err(Self::error(offset, "invalid SIGNATURE base64 character"));
                 }
-                trailing_separator |= saw_content;
+                trailing_separator |= check.saw_content;
                 relative = separator_end - start;
                 continue;
             }
-            if self.input.get(start + relative..start + relative + 2) == Some(b"/*") {
-                let comment_start = start + relative;
-                let comment_body = comment_start + 2;
-                let Some(comment_end) = self.input[comment_body..end]
-                    .windows(2)
-                    .position(|window| window == b"*/")
-                else {
-                    return Err(Self::error(comment_start, "unterminated comment"));
-                };
-                trailing_separator |= saw_content;
-                relative = comment_body + comment_end + 2 - start;
+            if let Some(comment) = comment_end(self.input, offset, end, false) {
+                let comment_end = comment
+                    .map_err(|comment_start| Self::error(comment_start, "unterminated comment"))?;
+                trailing_separator |= check.saw_content;
+                relative = comment_end - start;
                 continue;
             }
             if trailing_separator {
-                return Err(Self::error(
-                    start + relative,
-                    "invalid SIGNATURE base64 character",
-                ));
+                return Err(Self::error(offset, "invalid SIGNATURE base64 character"));
             }
-            saw_content = true;
-            let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
-            if finished || (padding != 0 && is_alphabet) {
+            if let Err(error) = check.push(byte) {
                 return Err(Self::error(
-                    start + relative,
-                    "invalid SIGNATURE base64 padding",
+                    offset,
+                    match error {
+                        Base64Error::InvalidPadding => "invalid SIGNATURE base64 padding",
+                        _ => "invalid SIGNATURE base64 character",
+                    },
                 ));
-            }
-            if is_alphabet {
-                quantum_len += 1;
-            } else if byte == b'=' {
-                if quantum_len < 2 || padding == 2 {
-                    return Err(Self::error(
-                        start + relative,
-                        "invalid SIGNATURE base64 padding",
-                    ));
-                }
-                padding += 1;
-                quantum_len += 1;
-            } else {
-                return Err(Self::error(
-                    start + relative,
-                    "invalid SIGNATURE base64 character",
-                ));
-            }
-            if quantum_len == 4 {
-                finished = padding != 0;
-                quantum_len = 0;
-                padding = 0;
             }
             relative += 1;
         }
-        if !saw_content {
-            return Err(Self::error(
-                start,
-                "SIGNATURE section has empty base64 content",
-            ));
-        }
-        if quantum_len != 0 {
-            return Err(Self::error(
-                end,
-                "SIGNATURE base64 content has incomplete quantum",
-            ));
-        }
-        Ok(())
+        check.finish().map_err(|error| match error {
+            Base64Error::Empty => Self::error(start, "SIGNATURE section has empty base64 content"),
+            _ => Self::error(end, "SIGNATURE base64 content has incomplete quantum"),
+        })
     }
 
     fn skip_trivia(&mut self) -> Result<bool, LexError> {
@@ -528,17 +575,11 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 self.at += 1;
                 continue;
             }
-            let close = match self.input.get(self.at..self.at + 2) {
-                Some(b"/*") => b"*/",
-                Some(b"!*") if self.is_draft() => b"*!",
-                _ => return Ok(self.at < self.input.len()),
+            let Some(comment) = comment_end(self.input, self.at, self.input.len(), self.is_draft())
+            else {
+                return Ok(self.at < self.input.len());
             };
-            let start = self.at;
-            self.at += 2;
-            let Some(end) = self.input[self.at..].windows(2).position(|w| w == close) else {
-                return Err(Self::error(start, "unterminated comment"));
-            };
-            self.at += end + 2;
+            self.at = comment.map_err(|start| Self::error(start, "unterminated comment"))?;
         }
     }
 
@@ -774,6 +815,12 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     }
 
     fn enumeration(&mut self) -> Result<TokenKind, LexError> {
+        let start = self.at;
+        self.enumeration_value()
+            .or_else(|error| self.recover_metadata_literal(start, b'.', error))
+    }
+
+    fn enumeration_value(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
         self.at += 1;
         self.skip_ignored();
@@ -1088,7 +1135,10 @@ impl HexDigit {
     }
 }
 
-fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+/// Matches `expected` starting at `at` in `input`, ignoring ASCII control
+/// octets between bytes.
+#[must_use]
+pub fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 

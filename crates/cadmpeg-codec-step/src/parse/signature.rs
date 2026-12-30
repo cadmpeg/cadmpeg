@@ -45,15 +45,9 @@ pub(super) fn decode_payload(
                 continue;
             }
         }
-        if input.get(at..at + 2) == Some(b"/*") {
-            let body = at + 2;
-            if let Some(end) = input[body..payload.end]
-                .windows(2)
-                .position(|window| window == b"*/")
-            {
-                at = body + end + 2;
-                continue;
-            }
+        if let Some(Ok(end)) = cadmpeg_ir::part21::lex::comment_end(input, at, payload.end, false) {
+            at = end;
+            continue;
         }
 
         compact.push(input[at]);

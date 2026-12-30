@@ -100,19 +100,16 @@ fn skip_part21_trivia(bytes: &[u8], at: &mut usize) -> bool {
         {
             *at += 1;
         }
-        if bytes.get(*at..*at + 2) == Some(b"/*") {
-            *at += 2;
-            let Some(rel) = bytes[*at..].windows(2).position(|window| window == b"*/") else {
+        if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, *at, bytes.len(), false)
+        {
+            let Ok(next) = comment else {
                 return false;
             };
-            *at += rel + 2;
+            *at = next;
             continue;
         }
-        if bytes
-            .get(*at..*at + 3)
-            .is_some_and(|prefix| prefix == b"\\N\\" || prefix == b"\\F\\")
-        {
-            *at += 3;
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(bytes, *at) {
+            *at = end;
             continue;
         }
         return *at < bytes.len();
@@ -181,7 +178,10 @@ pub(crate) fn draft_exchange_offset(bytes: &[u8]) -> Option<usize> {
         .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
         .count();
     (bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        && matches!(bytes.get(prefix_end..prefix_end + 2), Some(b"/*" | b"!*"))
+        && matches!(
+            cadmpeg_ir::part21::lex::comment_end(bytes, prefix_end, bytes.len(), true),
+            Some(Ok(_))
+        )
         && starts_with_exchange_magic(&bytes[prefix_end..], b"STEP;", true))
     .then_some(prefix_end)
 }
@@ -195,21 +195,15 @@ fn starts_with_exchange_magic(bytes: &[u8], magic: &[u8], draft: bool) -> bool {
         {
             at += 1;
         }
-        if bytes.get(at..at + 2) == Some(b"/*") || (draft && bytes.get(at..at + 2) == Some(b"!*")) {
-            let close = if bytes[at] == b'/' { b"*/" } else { b"*!" };
-            at += 2;
-            let Some(relative_end) = bytes[at..].windows(2).position(|window| window == close)
-            else {
+        if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, at, bytes.len(), draft) {
+            let Ok(next) = comment else {
                 return false;
             };
-            at += relative_end + 2;
+            at = next;
             continue;
         }
-        if bytes
-            .get(at..at + 3)
-            .is_some_and(|prefix| prefix == b"\\N\\" || prefix == b"\\F\\")
-        {
-            at += 3;
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(bytes, at) {
+            at = end;
             continue;
         }
         break;

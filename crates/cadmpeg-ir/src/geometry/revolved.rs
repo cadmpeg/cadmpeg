@@ -207,19 +207,31 @@ const EPS_APEX: f64 = 6.3e-12;
 const EPS_POLE: f64 = 1.0e-7;
 
 impl RevolvedForm {
+    /// The radius threshold within which a ruled cone end is treated as the
+    /// apex, matching [`Self::end_radius`]. `None` for non-conical forms.
+    #[must_use]
+    pub fn apex_tolerance(&self) -> Option<f64> {
+        match self.profile {
+            RevolvedProfile::Ruled { radius, slope, .. } if slope != 0.0 => {
+                Some(EPS_APEX * radius.abs().max(1.0))
+            }
+            RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => None,
+        }
+    }
+
     /// The signed radius at `v` where a patch ends there: [`Self::radius_at`],
     /// and zero at the apex of a cone, whose parameter is known to rounding
     /// only. The residue there would turn the tip over.
     #[must_use]
     pub fn end_radius(&self, v: f64) -> f64 {
         let end = self.radius_at(v);
-        match self.profile {
-            RevolvedProfile::Ruled { radius, slope, .. }
-                if slope != 0.0 && end.abs() <= EPS_APEX * radius.abs().max(1.0) =>
-            {
-                0.0
-            }
-            RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => end,
+        if self
+            .apex_tolerance()
+            .is_some_and(|tolerance| end.abs() <= tolerance)
+        {
+            0.0
+        } else {
+            end
         }
     }
 

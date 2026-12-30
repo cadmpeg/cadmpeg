@@ -51,6 +51,8 @@ pub(super) struct AssemblyPlan {
     pub hidden_occurrences: Vec<Vec<u64>>,
     /// The occurrence of each hidden state whose path has a step without a record.
     pub unwritten_hides: Vec<OccurrenceId>,
+    /// Occurrences that state no placement transform and were placed at the origin.
+    pub unplaced_occurrences: Vec<OccurrenceId>,
     /// Suppressed occurrences, and the occurrences inside omitted components.
     pub omitted_occurrences: BTreeSet<OccurrenceId>,
     /// Components that only suppressed occurrences reach. Each keeps its id in
@@ -215,6 +217,7 @@ impl AssemblyPlan {
         };
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
+        let mut unplaced_occurrences = Vec::new();
         let grounded_ids: BTreeSet<_> = ir
             .design
             .scopes
@@ -262,6 +265,9 @@ impl AssemblyPlan {
                 .entry(parent)
                 .or_default()
                 .push(OccurrenceEdge { id, component });
+            if occurrence.transform.is_none() {
+                unplaced_occurrences.push(occurrence.id.clone());
+            }
             let rows = occurrence.transform.unwrap_or_default().affine_rows();
             let matrix = [0, 1, 2, 3].map(|column| {
                 [
@@ -310,6 +316,7 @@ impl AssemblyPlan {
             has_grounded_occurrence,
             hidden_occurrences,
             unwritten_hides,
+            unplaced_occurrences,
             omitted_occurrences,
             omitted_components,
         })
@@ -401,6 +408,13 @@ impl AssemblyPlan {
             ))
             .with_entity(id.as_str())
         }));
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "SolidCraft",
+                "places occurrences without a stated placement at the origin",
+                self.unplaced_occurrences.iter().map(OccurrenceId::as_str),
+            ),
+        );
         for product in &ir.model.product_definitions {
             if self.writes(product) {
                 continue;

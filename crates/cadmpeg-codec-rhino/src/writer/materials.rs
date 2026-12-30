@@ -115,6 +115,8 @@ impl<'a> MaterialPlan<'a> {
                 "targets a nested instance path, which a shared 3DM instance definition does not \
                  override"
                     .to_owned()
+            } else if binding.precedence.is_some() {
+                "carries a binding precedence, which 3DM does not hold".to_owned()
             } else if matches!(
                 binding.target.entity,
                 AppearanceTarget::Edge(_)

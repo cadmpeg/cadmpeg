@@ -122,6 +122,12 @@ struct LocalMember<'bytes> {
     payload: &'bytes [u8],
 }
 
+/// The member names read from local ZIP headers in `prefix`, without needing
+/// the central directory footer.
+pub fn local_member_names(prefix: &[u8]) -> impl Iterator<Item = Cow<'_, str>> {
+    local_members(prefix).map(|member| member.name)
+}
+
 /// The members of `prefix`, the first bytes of a ZIP, up to the first name that
 /// the prefix cuts. The next member starts at the first header signature after
 /// the stated data of a member, or after its header where that states no size.

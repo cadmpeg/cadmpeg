@@ -100,3 +100,51 @@ fn whole_body_styles_follow_body_arena_order() {
         assert_eq!(write(), text);
     }
 }
+
+#[test]
+fn appearance_textures_library_id_and_binding_precedence_charge_losses() {
+    use cadmpeg_ir::appearance::{
+        Appearance, AppearanceBinding, AppearanceTarget, TextureAssetId, TextureRef,
+    };
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
+    use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
+    use cadmpeg_ir::topology::Color;
+
+    let mut ir = unit_cube().expect("unit cube");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let app_id = AppearanceId::mint("test:model:appearance#tex").expect("appearance id");
+    let tex = TextureRef::new(
+        TextureAssetId::Guid(cadmpeg_core::text::NonBlankString::new("tex-1").expect("guid")),
+        "generic_diffuse".to_owned(),
+        "UnifiedBitmapSchema".to_owned(),
+        cadmpeg_ir::appearance::TextureMap2d::new(),
+    );
+    ir.model.appearances.push(Appearance {
+        base_color: Some(Color::new(0.2, 0.4, 0.6, 1.0).expect("color")),
+        textures: vec![tex],
+        library_id: Some("lib".to_owned()),
+        ..Appearance::new(app_id.clone())
+    });
+    let binding_id =
+        AppearanceBindingId::mint("test:model:appearance-binding#tex").expect("binding id");
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        precedence: Some(AppearancePrecedence::Outer),
+        ..AppearanceBinding::new(binding_id, AppearanceTarget::Body(body_id), app_id)
+    });
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::StepLossCode::AppearanceReducedToBaseColor.kind()),
+        "{:?}",
+        report.losses
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == crate::loss::StepLossCode::AppearanceBindingMetadataReduced.kind()
+        }),
+        "{:?}",
+        report.losses
+    );
+}

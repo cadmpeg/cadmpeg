@@ -27,10 +27,12 @@ enum Square {
 enum RuleKind {
     Seeded { seed: Seed, square: Square },
     AlongXFallback,
+    StepAxis,
 }
 
 const NEAR_X: f64 = 0.9;
 const ALONG_X: f64 = 1.0e-6;
+const STEP_AXIS_PARALLEL: f64 = 1.0e-12;
 /// Above `1/√3`, so one of three axes always lies below it.
 const AWAY_FROM_NORMAL: f64 = 0.6;
 
@@ -84,6 +86,11 @@ impl ReferenceRule {
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a STEP CSG primitive. The rule gives +y for +z.
     pub const STEP_CSG: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
+    /// The default reference axis of a STEP placement (ISO 10303-42
+    /// `first_proj_axis`): projects +x unless `|axis.x| >= 1 - 1e-12`, else +y.
+    pub const STEP_AXIS: Self = Self {
+        kind: RuleKind::StepAxis,
+    };
 
     const fn new(seed: Seed, square: Square) -> Self {
         Self {
@@ -138,6 +145,14 @@ impl ReferenceRule {
                 } else {
                     normal.0.cross(Vector3::new(0.0, 1.0, 0.0))
                 }
+            }
+            RuleKind::StepAxis => {
+                let seed = if normal.0.x.abs() >= 1.0 - STEP_AXIS_PARALLEL {
+                    Vector3::new(0.0, 1.0, 0.0)
+                } else {
+                    Vector3::new(1.0, 0.0, 0.0)
+                };
+                normal.perpendicular_part(seed)
             }
         };
         UnitVector3(divided_by_norm(perpendicular))

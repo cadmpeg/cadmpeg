@@ -311,7 +311,7 @@ fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
             .lines()
             .find(|line| line.contains("OFFSET_CURVE_2D("))
             .expect("the record of the offset");
-        assert!(record.contains(&format!(",{stated},.F.")), "{record}");
+        assert!(record.contains(&format!(",{stated},.U.")), "{record}");
     }
 
     let record = ParabolaPcurve::with_curve_parameter(
