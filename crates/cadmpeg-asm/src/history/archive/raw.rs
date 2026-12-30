@@ -1355,14 +1355,24 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         scan_start: usize,
         avail_helpers: usize,
     ) -> Option<(DeltaStateParts, SnapshotCensus)> {
-        let bytes = self.bytes;
-        let width = self.width;
-        let headroom = usize::try_from(self.ctx.nesting_headroom()).ok();
-        let entity_cap = usize::try_from(self.ctx.policy().limits.max_entities).ok()?;
         let workers = cadmpeg_core::parallelism()
             .min(avail_helpers.checked_add(1).unwrap_or(avail_helpers))
             .min(8)
             .min(offsets.len());
+        self.frame_delta_states_parallel_with_workers(offsets, scan_start, workers)
+    }
+
+    fn frame_delta_states_parallel_with_workers(
+        &mut self,
+        offsets: &[usize],
+        scan_start: usize,
+        workers: usize,
+    ) -> Option<(DeltaStateParts, SnapshotCensus)> {
+        let bytes = self.bytes;
+        let width = self.width;
+        let headroom = usize::try_from(self.ctx.nesting_headroom()).ok();
+        let entity_cap = usize::try_from(self.ctx.policy().limits.max_entities).ok()?;
+        let workers = workers.min(8).min(offsets.len());
         if workers < 2 {
             return None;
         }
@@ -2730,7 +2740,7 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &par_arena, &policy).expect("parallel ctx");
         let mut par_builder = Builder::new(&par_ctx, &bytes, RefWidth::Four, 0);
         let (par_parts, par_census) = par_builder
-            .frame_delta_states_parallel(&offsets, 0, 4)
+            .frame_delta_states_parallel_with_workers(&offsets, 0, 4)
             .expect("parallel parts");
 
         assert_eq!(par_parts.states.len(), 12);
@@ -2764,7 +2774,7 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight).expect("tight ctx");
         let mut tight_builder = Builder::new(&tight_ctx, &bytes, RefWidth::Four, 0);
         assert!(tight_builder
-            .frame_delta_states_parallel(&offsets, 0, 4)
+            .frame_delta_states_parallel_with_workers(&offsets, 0, 4)
             .is_none());
         assert!(tight_builder.tables.kind_names.is_empty());
         assert!(tight_ctx.resource_refusal().is_none());
