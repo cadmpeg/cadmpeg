@@ -446,30 +446,19 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
-#[derive(Default)]
-struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
-
-impl EncoderBackend for PlannedDocuments {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+super::synthesized_backend!(
+    #[derive(Default)]
+    PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
+    format = "cadir",
+    name = "CADIR",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::EvaluatedOnly,
+    per_file = true,
+    body = |self, input| {
         self.0.lock().unwrap().push(input.ir.clone());
         Ok(synthesized_body(input.ir))
     }
-}
+);
 
 fn ids_of(document: &CadIr, arena: &str) -> Vec<String> {
     document
@@ -497,28 +486,17 @@ fn two_names() -> OutputNames {
     ])
 }
 
-struct LoweringPerFile {
-    reporting: &'static [&'static str],
-    refused: &'static [&'static str],
-}
-
-impl EncoderBackend for LoweringPerFile {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+super::synthesized_backend!(
+    LoweringPerFile {
+        reporting: &'static [&'static str],
+        refused: &'static [&'static str],
+    };
+    format = "cadir",
+    name = "CADIR",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::VerifiedHistory,
+    per_file = true,
+    body = |self, input| {
         let mut body = held_records_body(self.refused, input)?;
         let feature = &input.ir.design.features[0].id;
         if self.reporting.contains(&key(feature.as_str())) {
@@ -530,7 +508,7 @@ impl EncoderBackend for LoweringPerFile {
         }
         Ok(body)
     }
-}
+);
 
 #[test]
 fn an_encode_set_keeps_file_local_targets_and_identifies_each_files_rows() {

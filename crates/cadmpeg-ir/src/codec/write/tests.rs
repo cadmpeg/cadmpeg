@@ -326,7 +326,25 @@ fn a_dialect_free_encoder_refuses_an_explicit_target() {
 /// reusing the source.
 macro_rules! synthesized_backend {
     (
+        $(#[$meta:meta])*
         $name:ident $(($field:ty))? ;
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        struct $name$(($field))?;
+        synthesized_backend!(@impl $name; $($rest)*);
+    };
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($fname:ident: $fty:ty),* $(,)? } ;
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        struct $name { $($fname: $fty,)* }
+        synthesized_backend!(@impl $name; $($rest)*);
+    };
+    (
+        @impl $name:ident;
         format = $format:literal,
         name = $display:literal,
         demand = $demand:expr,
@@ -334,8 +352,6 @@ macro_rules! synthesized_backend {
         per_file = $per_file:expr,
         body = |$self_:ident, $input:ident| $body:expr
     ) => {
-        struct $name$(($field))?;
-
         impl EncoderBackend for $name {
             const FORMAT: FormatId = $crate::format_id!($format);
             const NAME: &'static str = $display;

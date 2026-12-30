@@ -1513,10 +1513,10 @@ fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
 fn narrow_sharp_bend_between_probes_exceeds_sampled_tolerance() {
     use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 
-    // Place a narrow Gaussian ridge strictly between PROBES (0, 0.125, 0.5, 0.875, 1.0)
-    // of every seed patch on [0, 1].
-    let center = 0.25 * 0.31;
-    let sigma = 0.008;
+    // Place a narrow Gaussian ridge strictly between both the cubic fitting samples
+    // (0, 1/3, 2/3, 1) and PROBES (0, 0.125, 0.5, 0.875, 1.0) on the first seed patch.
+    let center = 0.25 * 0.23;
+    let sigma = 0.003;
     let height = 0.01;
     let tol = 1.0e-4;
     let mut bump = |u: f64, v: f64| {
