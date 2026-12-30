@@ -72,6 +72,7 @@ pub(super) struct Out {
     raised_wraps: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
+    split_line_lengths: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
     /// The body moves whose mates do not tell the connector on a moved body.
@@ -444,6 +445,15 @@ impl Out {
                 "{} body moves have a mate of which not exactly one entity is known to be on a \
                  moved body. Assumed: the first entity of such a mate is on a moved body: {}",
                 self.body_mate_sides.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.split_line_lengths.is_empty() {
+            let features = self.split_line_lengths.iter();
+            notes.push(SldprtLossCode::DesignSplitLineLengthRetained.note(format!(
+                "{} split lines have a dimension of their own, which is read as the length of the \
+                 projection and kept as the native option `sldprt:projection_length` (DI-5040): {}",
+                self.split_line_lengths.len(),
                 NamedCount::of(features)
             )));
         }
@@ -904,21 +914,17 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 if let Some(operation) = operation {
                     feature.definition.operation = operation;
                     let offset = context.read.datums.offsets.contains_key(&record.id);
-                    let shown = !record.parameters.is_empty()
-                        && context.read.children(record).iter().any(|sketch| {
-                            let mut own = record.parameters.iter();
-                            own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
-                        });
                     let mut names = record.parameters.keys().map(NonBlankString::as_str);
-                    let free = !shown
-                        && names.any(|name| {
-                            let parameter = context.entries.owned(&feature.id, name);
-                            let parameter = parameter.filter(|own| !context.entries.repeats(own));
-                            parameter.is_some_and(|parameter| {
-                                let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                                !((offset && name == "D1") || held.any(|held| held == parameter))
-                            })
-                        });
+                    let free = names.any(|name| {
+                        let parameter = context.entries.owned(&feature.id, name);
+                        let parameter = parameter.filter(|own| !context.entries.repeats(own));
+                        parameter.is_some_and(|parameter| {
+                            let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                            !((offset && name == "D1")
+                                || held.any(|held| held == parameter)
+                                || context.read.shows_sketch_dimension(record, name))
+                        })
+                    });
                     if free {
                         let operand = "a dimension that no operand holds";
                         out.unread.push((feature.id.clone(), operand));
