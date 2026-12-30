@@ -462,7 +462,7 @@ pub(super) fn retained_baseline<'a>(
     };
     let mut omitted = Omissions::default();
     let (records, unreadable) = read_entries(ctx, namespace)?;
-    let omitted_members = entry_names(ctx, namespace, &unreadable);
+    let omitted_members = entry_names(ctx, namespace, &unreadable)?;
     for id in unreadable {
         omitted.push(super::UNREADABLE_ENTRY, id);
     }
@@ -584,22 +584,20 @@ fn entry_names(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
     ids: &[String],
-) -> HashSet<String> {
+) -> Result<HashSet<String>, CodecError> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
     #[derive(serde::Deserialize)]
     struct Named {
         name: String,
     }
     let ids = ids.iter().map(String::as_str).collect::<HashSet<_>>();
-    namespace
-        .arenas()
-        .get("entries")
+    Ok(super::read_arena_each::<Named>(ctx, namespace, "entries")?
         .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id)
-        .zip(namespace.arena_iter_as_for_decode::<Named>(ctx, "entries"))
         .filter(|(id, _)| ids.contains(id))
-        .filter_map(|(_, named)| named.ok().map(|named| named.name))
-        .collect()
+        .filter_map(|(_, named)| named.map(|named| named.name))
+        .collect())
 }
 
 fn read_declaration(

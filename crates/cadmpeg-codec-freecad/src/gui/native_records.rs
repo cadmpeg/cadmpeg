@@ -35,17 +35,6 @@ pub(super) fn gui_state(
     })
 }
 
-pub(super) fn unique_child<'a, 'input>(
-    parent: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    crate::persistence::unique_child_element(
-        parent,
-        tag,
-        "GUI record has multiple child containers",
-    )
-}
-
 pub(super) fn append_native_provider(
     xml: &XmlDocument<'_>,
     provider: roxmltree::Node<'_, '_>,
@@ -73,7 +62,12 @@ pub(super) fn append_native_provider(
         order,
         raw_xml: crate::persistence::source_xml(xml, provider).to_owned(),
     });
-    let Some(container) = unique_child(provider, "Properties")? else {
+    let Some(container) = crate::native::unique_child_element(
+        provider,
+        "Properties",
+        "GUI record has multiple child containers",
+    )?
+    else {
         return Err(CodecError::malformed(format_args!(
             "ViewProvider {name} has no Properties"
         )));

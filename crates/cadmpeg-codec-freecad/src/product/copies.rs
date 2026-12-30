@@ -13,7 +13,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{
     bool_list, bool_value, object_placement, parse_placement_list, parse_vector_list,
-    product_cycle_nodes, product_kind, scale_property, single_link, single_value, stored,
+    product_cycle_nodes, product_kind, scale_property, single_link, single_parsed_value, stored,
     ParentMap, Placed, ProductKind, ProductNodes, Stored, MAX_LINK_ARRAY_ELEMENTS,
 };
 use crate::loss::FreecadLossCode;
@@ -75,21 +75,13 @@ impl<'a> Document<'a> {
     }
 
     fn placement(&self, ctx: &DecodeContext<'_>, object: &str) -> Result<Transform, Refusal> {
-        let Some(property) = self
-            .owned(object)
-            .iter()
-            .find(|property| property.name == "Placement")
-        else {
+        let Some(property) = crate::native::property(self.owned(object), "Placement") else {
             return Ok(Transform::identity());
         };
         if let Some(frame) = crate::placement::own_placement_matrix(property)? {
             return Ok(frame.transform());
         }
-        let Some(shape) = self
-            .owned(object)
-            .iter()
-            .find(|property| property.name == "Shape")
-        else {
+        let Some(shape) = crate::native::property(self.owned(object), "Shape") else {
             return Ok(Transform::identity());
         };
         let payload = crate::brep::stored_payload(ctx, shape, self.shapes)?
@@ -521,14 +513,20 @@ fn flag(owned: &[&PropertyRecord], name: &str) -> Result<bool, Refusal> {
 }
 
 fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
-    let stored = single_value(property, "App::PropertyInteger", "Count", "Integer")?;
-    stored
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|count| (1..=MAX_LINK_ARRAY_ELEMENTS).contains(count))
-        .map(u64_from_index)
-        .ok_or_else(|| malformed("Count is no admitted number of copies"))
+    single_parsed_value(
+        property,
+        "App::PropertyInteger",
+        "Count",
+        "Integer",
+        |value| {
+            value
+                .parse::<usize>()
+                .ok()
+                .filter(|count| (1..=MAX_LINK_ARRAY_ELEMENTS).contains(count))
+                .map(u64_from_index)
+        },
+    )
+    .map_err(|_| malformed("Count is no admitted number of copies"))
 }
 
 fn refuse_unstated_bases<'a>(

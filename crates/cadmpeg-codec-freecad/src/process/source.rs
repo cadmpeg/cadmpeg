@@ -227,13 +227,11 @@ pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
 }
 
 fn axis_coordinate(property: &PropertyRecord, axis: &str, attrs: [&str; 3]) -> Option<f64> {
-    let index = match axis {
-        "x" => 0,
-        "y" => 1,
-        "z" => 2,
-        _ => return None,
-    };
-    parse_finite(property.values().first()?.attributes.get(attrs[index])?)
+    parse_finite(crate::facts::axis_text(
+        property.values().first()?,
+        axis,
+        attrs,
+    )?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {

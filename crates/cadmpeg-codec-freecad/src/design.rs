@@ -3675,17 +3675,10 @@ fn vector_property(
         property,
         "PropertyVector",
         |root| {
-            let component = |name: &str| {
-                root.attribute(name)?
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(FiniteReal::new)
-            };
-            Some(cadmpeg_ir::scalar::FiniteVector3::from_components(
-                component("valueX")?,
-                component("valueY")?,
-                component("valueZ")?,
-            ))
+            let [x, y, z] = crate::facts::vector_components(|name| root.attribute(name))?.get();
+            Some(cadmpeg_ir::scalar::FiniteVector3::new(
+                cadmpeg_ir::math::Vector3::new(x, y, z),
+            )?)
         }
     )?))
 }

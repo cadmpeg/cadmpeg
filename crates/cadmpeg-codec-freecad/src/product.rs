@@ -605,17 +605,13 @@ fn linked_target<'a>(
 }
 
 fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
-    let value = single_value(property, "App::PropertyInteger", "_LinkOwner", "Integer")?;
-    value
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "product property {} has no integer value",
-                property.id
-            ))
-        })
+    single_parsed_value(
+        property,
+        "App::PropertyInteger",
+        "_LinkOwner",
+        "Integer",
+        |raw| raw.parse().ok(),
+    )
 }
 
 fn placement_value<T>(
@@ -2015,10 +2011,7 @@ impl<'a> ParentMap<'a> {
                     Some(ProductNode::Part(container)) => {
                         map.parts.insert(id);
                         (
-                            owned
-                                .iter()
-                                .copied()
-                                .find(|property| property.name == "Group"),
+                            crate::native::property(owned, "Group"),
                             container.members.iter().map(String::as_str).collect(),
                         )
                     }
@@ -2420,7 +2413,7 @@ fn product_kind(kind: &str) -> Option<ProductKind> {
 }
 
 fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String> {
-    let property = properties.iter().find(|property| property.name == name)?;
+    let property = crate::native::property(properties, name)?;
     if property.type_name != "App::PropertyString" {
         return None;
     }
@@ -2428,38 +2421,30 @@ fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String>
     value.attributes.get("value").cloned()
 }
 
-fn single_parsed_value<T>(
+pub(super) fn single_parsed_value<T>(
     property: &PropertyRecord,
     type_name: &str,
     name: &str,
     tag: &str,
-    kind: &str,
     parse: impl FnOnce(&str) -> Option<T>,
 ) -> Result<T, CodecError> {
     let value = single_value(property, type_name, name, tag)?;
     let Some(value) = value.attributes.get("value") else {
         return Err(CodecError::malformed(format_args!(
-            "product property {} has no {kind} value",
+            "product property {} has no {tag} value",
             property.id
         )));
     };
     parse(value).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has an invalid {kind} value",
+            "product property {} has an invalid {tag} value",
             property.id
         ))
     })
 }
 
 fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {
-    single_parsed_value(
-        property,
-        "App::PropertyBool",
-        name,
-        "Bool",
-        "Bool",
-        parse_bool,
-    )
+    single_parsed_value(property, "App::PropertyBool", name, "Bool", parse_bool)
 }
 
 fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
@@ -2467,7 +2452,6 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
         property,
         "App::PropertyIntegerConstraint",
         "ElementCount",
-        "Integer",
         "Integer",
         |raw| raw.parse::<i64>().ok(),
     )?;
@@ -2511,14 +2495,9 @@ fn scale_property<'a>(
         return Stored::Read(vector);
     }
     match stored(owned, "Scale", |property| {
-        let value = single_value(property, "App::PropertyFloat", "Scale", "Float")?;
-        let Some(value) = value.attributes.get("value") else {
-            return Err(CodecError::malformed(format_args!(
-                "product property {} has no Float value",
-                property.id
-            )));
-        };
-        parse_finite(value, property, "Scale")
+        single_parsed_value(property, "App::PropertyFloat", "Scale", "Float", |raw| {
+            raw.parse::<f64>().ok().and_then(FiniteReal::new)
+        })
     }) {
         Stored::Absent => Stored::Read(restore_uniform.then_some([FiniteReal::ONE; 3].into())),
         Stored::Read(value) => Stored::Read(Some([value; 3].into())),
@@ -2541,40 +2520,19 @@ fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecEr
     })
 }
 
-fn parse_finite(
-    value: &str,
-    property: &PropertyRecord,
-    name: &str,
-) -> Result<FiniteReal, CodecError> {
-    let Some(value) = value.parse::<f64>().ok().and_then(FiniteReal::new) else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid finite value for {name}",
-            property.id
-        )));
-    };
-    Ok(value)
-}
-
 fn bool_list(property: &PropertyRecord, name: &str) -> Result<Vec<bool>, CodecError> {
-    let value = single_value(property, "App::PropertyBoolList", name, "BoolList")?;
-    let Some(encoded) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no BoolList value",
-            property.id
-        )));
-    };
-    if encoded.bytes().any(|byte| !matches!(byte, b'0' | b'1')) {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid BoolList bit string",
-            property.id
-        )));
-    }
-    // FreeCAD writes the most-significant bit first: the rightmost source bit
-    // belongs to element zero. The raw XML remains on the property record;
-    // this projection follows the element order used by the other carriers.
-    let mut values = Vec::new();
-    values.extend(encoded.bytes().rev().map(|byte| byte == b'1'));
-    Ok(values)
+    single_parsed_value(
+        property,
+        "App::PropertyBoolList",
+        name,
+        "BoolList",
+        |encoded| {
+            encoded
+                .bytes()
+                .all(|byte| matches!(byte, b'0' | b'1'))
+                .then(|| encoded.bytes().rev().map(|byte| byte == b'1').collect())
+        },
+    )
 }
 
 pub(crate) fn product_cycle_nodes<'a>(
