@@ -476,7 +476,7 @@ fn design_decode_extracts_inventory_product_structure_and_pending_losses() {
     assert_eq!(rows[2], [0.0, 0.0, 1.0, 30.0]);
 
     let losses = &result.report().losses;
-    assert!(losses
+    assert!(!losses
         .iter()
         .any(|loss| ThreeDxmlLossCode::BodyDecodePending.matches(loss)));
     assert!(losses

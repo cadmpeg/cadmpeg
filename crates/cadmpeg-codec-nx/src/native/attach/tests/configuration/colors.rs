@@ -127,3 +127,80 @@ fn attach_rm_appearances_charges_losses_for_conflicts_and_missing_definitions() 
     );
     assert!(ir.model.appearance_bindings.is_empty());
 }
+
+#[test]
+fn rm_display_color_missing_palette_entry_and_absent_target_charge_loss() {
+    use crate::loss::NxLossCode;
+    use crate::native::attach::attach_rm_appearances;
+    use crate::test_support::decode_prt;
+    use crate::test_support::test_prt::prt_with_named_payloads;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::AnnotationBuilder;
+
+    // (i) RMFastLoad target-index row with a valid color index token (201) and no palette.
+    let mut rm = crate::test_support::test_om::segment_om_record_area_payload();
+    let row: &[u8] = &[
+        1, 0xc0, 0x44, 4, 0, 0x80, 201, 0x02, 0x01, 0x01, 0x01, 0x16, 2, 0xff, 0xff, 0x90, 0xfe, 3,
+        4, 5, 0, 0x47, 3, 4, 1, 0xc0, 0x44, 4, 0,
+    ];
+    rm.extend_from_slice(row);
+    let payload_len = u32::try_from(rm.len() - 32 - 16).unwrap();
+    rm[32 + 8..32 + 12].copy_from_slice(&payload_len.to_be_bytes());
+    let prt = prt_with_named_payloads(&[("/Root/FastLoad/RMFastLoad", rm)]);
+    let container = crate::container::scan_bytes(prt.as_slice()).unwrap();
+    assert!(
+        container
+            .om_sections()
+            .unwrap()
+            .iter()
+            .any(|(entry, section)| {
+                entry.name == "/Root/FastLoad/RMFastLoad" && section.record_area.is_some()
+            }),
+        "fixture must parse as an RMFastLoad OM section with a record_area"
+    );
+
+    let decoded = decode_prt(prt);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == NxLossCode::DisplayColorUnresolved.kind()),
+        "expected DisplayColorUnresolved for missing palette entry, got: {:?}",
+        decoded.report().losses
+    );
+
+    // (ii) Assignment with absent target_object_id.
+    let color_index = crate::om::color::PaletteIndex::new(201).unwrap();
+    let absent_target = [RmDisplayColorAssignment {
+        id: "a-none".into(),
+        ordinal: 0,
+        frame: DisplayColorFrame::new(
+            RmDisplayColorAssignmentEncoding::Target(
+                crate::om::column_row::TargetRow::<(), u64>::new(
+                    CompactIndexAtom::read(&[7]).unwrap().into(),
+                    [1, 2, 3].map(|value| CompactIndexAtom::read(&[value]).unwrap().into()),
+                    crate::om::discriminators::IndexRowMode::Form04,
+                    10 + u64::from(color_index.display_byte_len()),
+                )
+                .unwrap(),
+            ),
+            color_index,
+        )
+        .unwrap(),
+        target_object_id: None,
+        color_definition: "color-a".into(),
+        source_entry: "/Root/FastLoad/RMFastLoad".into(),
+    }];
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let mut losses = Vec::new();
+    attach_rm_appearances(&mut ir, &absent_target, &[], &mut annotations, &mut losses).unwrap();
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == NxLossCode::DisplayColorUnresolved.kind()),
+        "expected DisplayColorUnresolved for absent target_object_id, got: {losses:?}"
+    );
+    assert!(ir.model.appearance_bindings.is_empty());
+}

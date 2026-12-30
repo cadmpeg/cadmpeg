@@ -114,7 +114,7 @@ impl<O: Copy + From<u16> + std::ops::Add<Output = O>> OperationStateGroup<O> {
 impl OperationStateGroup {
     pub(crate) fn into_absolute(self, base: u64) -> Option<OperationStateGroup<u64>> {
         OperationStateGroup::new(
-            base.checked_add(u64::try_from(self.offset).ok()?)?,
+            super::checked_relocate(base, self.offset)?,
             self.opener,
             self.members,
         )

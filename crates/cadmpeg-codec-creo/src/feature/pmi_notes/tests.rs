@@ -184,3 +184,36 @@ fn symbol_text_elements_and_empty_or_f2_closed_notes_sections_read() {
     assert!(table.rows.is_empty());
     assert!(table.unread_slots.is_empty());
 }
+
+#[test]
+fn typed_081_runs_and_txt_attrib_height_scalars_read() {
+    let mut param_run = vec![0xe2, 0x80, 0x81];
+    param_run.extend_from_slice(b"10-24\0");
+    param_run.extend_from_slice(&[0xf7, 0x10, 0x01, 0xe2, 0x10, 0x10]);
+
+    let mut plain_no_height = vec![0xe2, 0x12];
+    plain_no_height.extend_from_slice(b" UNC\0");
+    plain_no_height.extend_from_slice(&[0xf7, 0x11, 0xe2, 0x10, 0x10]);
+
+    let mut with_height = vec![0xe2, 0x88, 0x45, 0xe8];
+    with_height.extend_from_slice("⌓".as_bytes());
+    with_height.extend_from_slice(&[
+        0, 0xf5, 0xeb, 0x80, 0, 0, 0, 0, 0x24, 0xf7, 0x10, 0x00, 0x0c, 0x9a, 0xe2, 0x10, 0x10,
+    ]);
+
+    let bytes = section(
+        2,
+        &row(
+            true,
+            &[vec![param_run, plain_no_height, with_height]],
+            absent_leader(),
+        ),
+        &[],
+    );
+    let table = note_rows(View::over_retained(&bytes)).expect("0x81 and height scalar table");
+    assert!(table.unread_slots.is_empty());
+    let row = table.rows.get(&1).expect("slot 1");
+    assert_eq!(row.text, "10-24 UNC⌓");
+    assert!(row.dimensions.is_empty());
+    assert!(!row.unread_dimensions);
+}

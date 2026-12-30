@@ -35,11 +35,7 @@ impl<S: AsRef<str>, O: Copy + From<u8>, T> NameField<S, O, T> {
             Form::Leading => None,
             Form::Typed {
                 code_offset, code, ..
-            } => Some(PositionedIndex {
-                atom: code.atom,
-                target: &code.target,
-                offset: *code_offset,
-            }),
+            } => Some(code.positioned(*code_offset)),
         }
     }
 

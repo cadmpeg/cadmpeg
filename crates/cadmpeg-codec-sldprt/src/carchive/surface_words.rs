@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
-use super::reader::{Reader, Trace};
+use super::reader::{Reader, Trace, WalkedFaceHop};
 use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
 
 /// What the closing words of one surface feature state.
@@ -49,6 +49,8 @@ pub(crate) struct PieceBox {
     pub(crate) center_m: [f64; 3],
     /// The `FACE_ID_2001` lists of the faces on the edges around the piece.
     pub(crate) faces: Vec<Vec<u32>>,
+    /// The identities of the faces on those edges that have no such list.
+    pub(crate) identities: Vec<WalkedFaceHop>,
     /// The number of the body of the result that the piece is part of.
     pub(crate) number: u32,
     /// How many pieces the list counts that this one starts.
@@ -292,6 +294,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
                 at: object.at,
                 center_m: [value(0)?, value(1)?, value(2)?],
                 faces: reader.faces_in(chooser..object.at),
+                identities: reader.unlisted_faces_in(chooser..object.at),
                 number: reader.pu32(object.body.checked_add(36_usize)?).ok()?,
                 count: count.take(),
             })
@@ -305,7 +308,7 @@ mod tests {
         deletion, knit, offset, ruled, shell, surfaces, thicken, PieceBox, SurfaceWords,
         ARRAY_CLASS, DIRECTION_CLASS, HANDLE_CLASS,
     };
-    use crate::carchive::reader::Trace;
+    use crate::carchive::reader::{Trace, WalkedFaceHop};
     use crate::test_support::carchive::read_with;
 
     fn words(values: &[u32]) -> Vec<u8> {
@@ -481,6 +484,7 @@ mod tests {
                 let own = u32::to_le_bytes(entity).to_vec();
                 reader.note_id_rep("moFromSktEntSurfIdRep_c", 12, 34, own);
                 reader.note_id_rep("moTopEdgeIdRep_c", 12, 34, Vec::new());
+                reader.note_id_rep("moPLineSurfIdRep_c", entity, 34, vec![1]);
             }
             surfaces(reader)
         });
@@ -488,6 +492,14 @@ mod tests {
             at: 4,
             center_m: [0.1, 0.2, 0.3],
             faces: vec![vec![74, 12, 34, 0, 9]],
+            // The identity has no list.
+            identities: vec![WalkedFaceHop {
+                class: "moPLineSurfIdRep_c".into(),
+                fid: 9,
+                ts: 34,
+                own: vec![1],
+                wraps: None,
+            }],
             number: 2,
             count: Some(3),
         };
