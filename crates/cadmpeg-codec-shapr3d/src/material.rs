@@ -23,15 +23,13 @@ pub(crate) enum MaterialColor {
     DefaultGrey,
     /// The `0xCAFEBABE` placeholder referring to the material definition.
     DefinitionRequired,
-    /// No readable color value was stored.
-    Unset,
 }
 
 impl MaterialColor {
     pub(crate) fn to_ir_color(self) -> Option<Color> {
         match self {
             Self::Rgba { r, g, b, a } => Some(Color::from_rgba8(r, g, b, a)),
-            Self::DefaultGrey | Self::DefinitionRequired | Self::Unset => None,
+            Self::DefaultGrey | Self::DefinitionRequired => None,
         }
     }
 }
@@ -132,8 +130,7 @@ fn parse_instance_properties(definition_id: i64, bytes: &[u8]) -> Option<Materia
     if first_non_ws == Some(b'{') {
         let text = std::str::from_utf8(bytes).ok()?;
         let json: JsonValue = serde_json::from_str(text).ok()?;
-        let base_color = json.get("baseColor").and_then(JsonValue::as_u64);
-        let color = base_color.map_or(MaterialColor::Unset, decode_rgba_u64);
+        let color = decode_rgba_u64(json.get("baseColor")?.as_u64()?)?;
         return Some(MaterialInstance {
             definition_id,
             color,
@@ -142,8 +139,7 @@ fn parse_instance_properties(definition_id: i64, bytes: &[u8]) -> Option<Materia
 
     let val = msgpack::decode(bytes).ok()?;
     let arr = val.as_array()?;
-    let base_color = arr.first().and_then(MsgPackValue::as_u64);
-    let color = base_color.map_or(MaterialColor::Unset, decode_rgba_u64);
+    let color = decode_rgba_u64(arr.first()?.as_u64()?)?;
     Some(MaterialInstance {
         definition_id,
         color,
@@ -158,22 +154,21 @@ fn parse_definition_color(bytes: &[u8]) -> Option<MaterialColor> {
         return None;
     }
     let rgba = first.get(1)?.as_u64()?;
-    Some(decode_rgba_u64(rgba))
+    decode_rgba_u64(rgba)
 }
 
-fn decode_rgba_u64(raw: u64) -> MaterialColor {
-    let Ok(packed) = u32::try_from(raw) else {
-        return MaterialColor::Unset;
-    };
+/// `None` when the value does not fit the stored 32-bit colour.
+fn decode_rgba_u64(raw: u64) -> Option<MaterialColor> {
+    let packed = u32::try_from(raw).ok()?;
     if packed == OWN_COLOR_PLACEHOLDER {
-        return MaterialColor::DefinitionRequired;
+        return Some(MaterialColor::DefinitionRequired);
     }
     let rgb = packed >> 8;
     if rgb == DEFAULT_GREY_RGB {
-        return MaterialColor::DefaultGrey;
+        return Some(MaterialColor::DefaultGrey);
     }
     let [r, g, b, a] = packed.to_be_bytes();
-    MaterialColor::Rgba { r, g, b, a }
+    Some(MaterialColor::Rgba { r, g, b, a })
 }
 
 #[cfg(test)]
@@ -214,8 +209,7 @@ mod tests {
         assert_eq!(parsed_ph.color, MaterialColor::DefinitionRequired);
 
         let overflow = br#"{"baseColor":4294967296}"#;
-        let parsed_ov = parse_instance_properties(0, overflow).unwrap();
-        assert_eq!(parsed_ov.color, MaterialColor::Unset);
+        assert!(parse_instance_properties(0, overflow).is_none());
     }
 
     #[test]
