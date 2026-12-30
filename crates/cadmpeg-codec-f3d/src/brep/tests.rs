@@ -203,7 +203,8 @@ fn a_body_group_links_its_design_id_and_tells_whether_it_states_its_length() {
                 })
                 .collect(),
         );
-        let read = body_link_groups(&attribute).unwrap();
+        let (read, loss) = body_link_groups(&attribute).unwrap();
+        assert!(loss.is_none());
         assert_eq!(
             read.iter()
                 .map(|group| (
@@ -783,4 +784,34 @@ fn malformed_generic_tag_group_records_framing_loss() {
         "model_graph with ModelingHistory should emit PersistentSubentityTagUnreadable, got {:?}",
         graph.framing_losses
     );
+
+    // body_link_groups reports negative group_count through the same framing loss.
+    let negative_body = generic_tag_attribute(
+        AttributeTarget::Body(BodyId::mint("f3d:test:body#1").unwrap()),
+        (3, 3),
+        -1,
+        Vec::new(),
+    );
+    let (groups, body_loss) = body_link_groups(&negative_body).unwrap();
+    assert!(groups.is_empty());
+    assert_eq!(
+        body_loss.as_ref().map(|loss| loss.code.clone()),
+        Some(crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "body_link_groups should report negative group_count, got {body_loss:?}"
+    );
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![negative_body.clone()],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    assert!(
+        brep.framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "Brep::from_asm should collect negative body group_count loss, got {:?}",
+        brep.framing_losses
+    );
+    let shared_loss = super::generic_tag_framing_loss(&negative_body).unwrap();
+    assert_eq!(shared_loss, body_loss);
 }

@@ -76,9 +76,11 @@ impl Brep {
             if let Some(link) = sketch_curve_link(attribute) {
                 sketch_curve_links.push(link);
             }
-            for link in self::persistent_design_links(attribute)? {
-                persistent_design_links.push(link);
+            let (groups, body_loss) = body_link_groups(attribute)?;
+            if let Some(loss) = body_loss {
+                framing_losses.push(loss);
             }
+            persistent_design_links.extend(groups.into_iter().map(|group| group.link));
             collect_persistent_subentity_tags(
                 attribute,
                 &mut persistent_subentity_tags,
@@ -193,6 +195,9 @@ fn model_graph(
     };
     if ctx.wants(cadmpeg_core::decode::Product::ModelingHistory) {
         for attribute in &brep.asm.attributes {
+            if let Some(loss) = body_link_groups(attribute)?.1 {
+                brep.framing_losses.push(loss);
+            }
             collect_persistent_subentity_tags(
                 attribute,
                 &mut brep.persistent_subentity_tags,
@@ -434,13 +439,14 @@ pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
 }
 
 /// Checks fatal link/tag overflows on `attributes`. Non-fatal malformed tag
-/// groups are reported via `Brep::framing_losses` in `Brep::from_asm` and
-/// `model_graph`.
+/// groups are reported uniformly via [`generic_tag_framing_loss`] in
+/// `Brep::from_asm`, `model_graph`, `body_link_groups`, and stored-state
+/// decoding.
 pub(crate) fn check_links<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
 ) -> Result<(), CodecError> {
     for attribute in attributes {
-        persistent_design_links(attribute)?;
+        body_link_groups(attribute)?;
         parse_persistent_subentity_tags(attribute)?;
     }
     Ok(())
@@ -466,20 +472,39 @@ pub(crate) struct BodyLinkGroup {
     pub(crate) states_length: bool,
 }
 
-pub(crate) fn persistent_design_links(
+fn generic_tag_framing_loss_note(
     attribute: &SourceAttribute,
-) -> Result<Vec<PersistentDesignLink>, CodecError> {
-    Ok(body_link_groups(attribute)?
-        .into_iter()
-        .map(|group| group.link)
-        .collect())
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.note(format!(
+        "generic_tag_attrib_def attribute {} has a malformed tag group payload; its tags were omitted",
+        attribute_key(attribute)
+    ))
+}
+
+/// Returns the non-fatal framing loss for a malformed or negative-count
+/// `generic_tag_attrib_def` attribute (body link groups or face/edge tags).
+pub(crate) fn generic_tag_framing_loss(
+    attribute: &SourceAttribute,
+) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let (_, body_loss) = body_link_groups(attribute)?;
+    if body_loss.is_some() {
+        return Ok(body_loss);
+    }
+    let (_, malformed) = parse_persistent_subentity_tags(attribute)?;
+    Ok(malformed.then(|| generic_tag_framing_loss_note(attribute)))
 }
 
 pub(crate) fn body_link_groups(
     attribute: &SourceAttribute,
-) -> Result<Vec<BodyLinkGroup>, CodecError> {
+) -> Result<
+    (
+        Vec<BodyLinkGroup>,
+        Option<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    CodecError,
+> {
     let AttributeTarget::Body(_) = &attribute.target.entity else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let Some(GenericTagPayload {
         version,
@@ -487,17 +512,17 @@ pub(crate) fn body_link_groups(
         rest,
     }) = generic_tag_payload(attribute)
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let Ok(group_count) = usize::try_from(group_count) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute))));
     };
     let group_width = match version {
         GenericTagVersion::V2 => 4,
         GenericTagVersion::V3 => 5,
     };
     if group_count.checked_mul(group_width) != Some(rest.len()) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute))));
     }
     let mut groups = Vec::new();
     for values in rest.chunks_exact(group_width) {
@@ -506,7 +531,7 @@ pub(crate) fn body_link_groups(
             | [Some(AttributeValue::Integer(id_length)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(0))] => {
                 (*id_length, design_id, *design_reference)
             }
-            _ => return Ok(Vec::new()),
+            _ => return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute)))),
         };
         let design_id_text = design_id.to_owned();
         let Ok(design_id) =
@@ -514,7 +539,7 @@ pub(crate) fn body_link_groups(
                 design_id_text,
             )
         else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute))));
         };
         let states_length = i64::try_from(design_id.as_str().len()).ok() == Some(id_length);
         let ordinal = u32::try_from(groups.len()).map_err(|_| {
@@ -535,7 +560,7 @@ pub(crate) fn body_link_groups(
             states_length,
         });
     }
-    Ok(groups)
+    Ok((groups, None))
 }
 
 fn collect_persistent_subentity_tags(
@@ -545,12 +570,7 @@ fn collect_persistent_subentity_tags(
 ) -> Result<(), CodecError> {
     let (tags, malformed) = parse_persistent_subentity_tags(attribute)?;
     if malformed {
-        losses.push(
-            crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.note(format!(
-                "generic_tag_attrib_def attribute {} has a malformed tag group payload; its tags were omitted",
-                attribute_key(attribute)
-            )),
-        );
+        losses.push(generic_tag_framing_loss_note(attribute));
     }
     out.extend(tags);
     Ok(())

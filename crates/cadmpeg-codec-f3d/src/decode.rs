@@ -6762,7 +6762,7 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         .attributes
         .iter()
         .filter_map(|attribute| crate::brep::body_link_groups(attribute).ok())
-        .flatten()
+        .flat_map(|(groups, _)| groups)
         .filter(|group| !group.states_length)
         .count();
     if assumed_links > 0 {
