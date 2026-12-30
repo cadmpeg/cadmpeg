@@ -3720,6 +3720,8 @@ fn project_extrusion(
         extent,
         plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
+    let (mut profile_normal, mut direction, mut plane_side_assumed) =
+        (profile_normal, direction, plane_side_assumed);
     let slots = if compact_cut {
         ResultSlots::COMPACT_CUT
     } else {
@@ -3732,9 +3734,6 @@ fn project_extrusion(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    if plane_side_assumed {
-        losses.push(plane_side_loss());
-    }
     let profile = match boundary {
         Some(boundary) => boundary.resolve(index),
         None => {
@@ -3742,6 +3741,20 @@ fn project_extrusion(
             open_sketch_regions(source, label, index).unwrap_or(native)
         }
     };
+    if plane_side_assumed {
+        plane_side_assumed = extrusion::refine_plane_side(
+            source,
+            label,
+            &profile,
+            &extent,
+            &mut direction,
+            &mut profile_normal,
+            index,
+        );
+    }
+    if plane_side_assumed {
+        losses.push(plane_side_loss());
+    }
     let bodies = body_targets(source, slots, op, index);
     let operation = Operation::Extrude {
         profile_normal,
@@ -3963,12 +3976,25 @@ fn project_surface_extrusion(
         extent,
         plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
+    let (mut profile_normal, mut direction, mut plane_side_assumed) =
+        (profile_normal, direction, plane_side_assumed);
     let result = match body_result(ctx, source, 16, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
+    }
+    if plane_side_assumed {
+        plane_side_assumed = extrusion::refine_plane_side(
+            source,
+            label,
+            &profile,
+            &extent,
+            &mut direction,
+            &mut profile_normal,
+            index,
+        );
     }
     if plane_side_assumed {
         losses.push(plane_side_loss());
