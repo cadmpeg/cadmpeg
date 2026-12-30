@@ -17,6 +17,9 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::{
 use cadmpeg_f3d_native::records::sheet_metal_settings::{
     DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
 };
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
