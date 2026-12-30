@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{instance_number, instance_places, owned_objects, pattern_seeds, Owned};
+use super::{instance_number, instance_places, mirror_seeds, owned_objects, pattern_seeds, Owned};
 use crate::om::operation_record::OperationPayload;
 use crate::om::pattern::tests::transform_lane;
 use crate::om::pattern_payload_transform_lane;
@@ -91,6 +91,108 @@ fn the_head_of_a_pattern_lists_its_seeds() {
         Some(vec![0x68d, HOLDER - 1])
     );
     assert_eq!(pattern_seeds(&payload[..10], HOLDER), None);
+}
+
+#[test]
+fn the_head_of_a_mirror_repeats_its_matching_seed_list() {
+    let payload = [
+        0x47, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x03, 0x86, 0x8d, 0x3f, 0x01, 0x03, 0x86, 0x8d,
+        0x3f, 0x00,
+    ];
+    assert_eq!(
+        mirror_seeds(&payload, HOLDER),
+        Some(vec![0x68d, HOLDER - 1])
+    );
+    let mut mismatch = payload;
+    mismatch[15] = 0x3e;
+    assert_eq!(mirror_seeds(&mismatch, HOLDER), None);
+    assert_eq!(mirror_seeds(&payload[..14], HOLDER), None);
+}
+
+#[test]
+fn mirror_copies_require_one_owned_instance_feature() {
+    let ops = [
+        (0usize, "EXTRUDE"),
+        (100, "Mirror Feature"),
+        (200, "Instance Feature"),
+        (300, "EXTRUDE"),
+    ];
+    let owned_bytes = |results: &[u8]| -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0xff; 9]);
+        out.extend_from_slice(&[0x00, 0x00, 0x00]); // empty ref lists + inputs
+        if results.is_empty() {
+            out.extend_from_slice(&[0x00, 0x00]);
+        } else {
+            out.push(0x01);
+            out.push(u8::try_from(results.len() + 1).unwrap());
+            for &rel in results {
+                out.push(0x1e);
+                out.push(rel);
+                out.push(0x02);
+                out.extend_from_slice(&STATE);
+            }
+        }
+        out
+    };
+    let seed_payload = owned_bytes(&[]);
+    let mirror_payload = [
+        &[
+            0x47, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x02, 0x3f, 0x01, 0x02, 0x3f, 0x00,
+        ][..],
+        &owned_bytes(&[0x41]),
+    ]
+    .concat();
+    let instance_payload = owned_bytes(&[0x41]);
+    let copy_payload = owned_bytes(&[]);
+
+    let payloads = [
+        OperationPayload::new(&seed_payload, 0, ops[0].1).unwrap(),
+        OperationPayload::new(&mirror_payload, 100, ops[1].1).unwrap(),
+        OperationPayload::new(&instance_payload, 200, ops[2].1).unwrap(),
+        OperationPayload::new(&copy_payload, 300, ops[3].1).unwrap(),
+    ];
+    let operations = [
+        (0, payloads[0]),
+        (100, payloads[1]),
+        (200, payloads[2]),
+        (300, payloads[3]),
+    ];
+    let history = super::History {
+        operations: &operations,
+        holders: vec![Some(0), Some(1), Some(2), Some(3)],
+        places: BTreeMap::from([(0, 0), (1, 1), (2, 2), (3, 3)]),
+    };
+    let members = history.mirror_members(1).expect("mirror members");
+    assert_eq!(members.seeds, vec![0]);
+    let copies = members.copies.expect("mirror copies");
+    assert_eq!(copies.originals, [0].into_iter().collect());
+    assert_eq!(copies.members.len(), 1);
+    assert_eq!(copies.members[0].place, [1, 0]);
+    assert_eq!(copies.members[0].instances, [2].into_iter().collect());
+    assert_eq!(copies.members[0].copies, [3].into_iter().collect());
+
+    // If object 2 is not an Instance Feature, copies must stay None while seeds survive.
+    let non_instance_payloads = [
+        OperationPayload::new(&seed_payload, 0, "EXTRUDE").unwrap(),
+        OperationPayload::new(&mirror_payload, 100, "Mirror Feature").unwrap(),
+        OperationPayload::new(&instance_payload, 200, "EXTRUDE").unwrap(),
+        OperationPayload::new(&copy_payload, 300, "EXTRUDE").unwrap(),
+    ];
+    let non_instance_ops = [
+        (0, non_instance_payloads[0]),
+        (100, non_instance_payloads[1]),
+        (200, non_instance_payloads[2]),
+        (300, non_instance_payloads[3]),
+    ];
+    let bad_history = super::History {
+        operations: &non_instance_ops,
+        holders: vec![Some(0), Some(1), Some(2), Some(3)],
+        places: BTreeMap::from([(0, 0), (1, 1), (2, 2), (3, 3)]),
+    };
+    let bad_members = bad_history.mirror_members(1).expect("seeds still read");
+    assert_eq!(bad_members.seeds, vec![0]);
+    assert_eq!(bad_members.copies, None);
 }
 
 #[test]
