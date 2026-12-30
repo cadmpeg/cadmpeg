@@ -399,6 +399,7 @@ mod tests {
                 "carrier.mesh-not-transferred",
                 "carrier.polyline-not-transferred",
                 "geometry.not-transferred",
+                "geometry.carrier-not-transferred",
                 "part.bodyless",
                 "topology.loop-ring-unresolved",
                 "topology.fin-link-unpaired-assumed",

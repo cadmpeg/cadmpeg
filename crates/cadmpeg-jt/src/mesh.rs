@@ -55,6 +55,24 @@ pub struct DecodedJt9Mesh {
 /// Returns `Ok(None)` when the body fails structural or numeric validation
 /// (leaving `work_bound.reached()` set if an arithmetic work cap was hit), and
 /// `Err(CodecError::ResourceLimit(_))` on session ceiling refusal.
+fn take_vertex_array<T>(
+    arrays: &[u8],
+    cursor: &mut usize,
+    decode: impl FnOnce(&[u8]) -> Result<Option<DecodedVertexArray<T>>, CodecError>,
+) -> Result<Option<Vec<T>>, CodecError> {
+    let Some(DecodedVertexArray {
+        values, byte_len, ..
+    }) = decode(arrays.get(*cursor..).unwrap_or_default())?
+    else {
+        return Ok(None);
+    };
+    let Some(next) = cursor.checked_add(byte_len) else {
+        return Ok(None);
+    };
+    *cursor = next;
+    Ok(Some(values))
+}
+
 pub fn decode_jt9_tri_strip_mesh(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -265,24 +283,6 @@ pub fn decode_jt9_tri_strip_mesh(
         }
         component_ranges[component] = range;
         component_bits[component] = bits;
-    }
-
-    fn take_vertex_array<T>(
-        arrays: &[u8],
-        cursor: &mut usize,
-        decode: impl FnOnce(&[u8]) -> Result<Option<DecodedVertexArray<T>>, CodecError>,
-    ) -> Result<Option<Vec<T>>, CodecError> {
-        let Some(DecodedVertexArray {
-            values, byte_len, ..
-        }) = decode(arrays.get(*cursor..).unwrap_or_default())?
-        else {
-            return Ok(None);
-        };
-        let Some(next) = cursor.checked_add(byte_len) else {
-            return Ok(None);
-        };
-        *cursor = next;
-        Ok(Some(values))
     }
 
     let mut array_cursor = 32usize;

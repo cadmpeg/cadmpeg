@@ -138,31 +138,28 @@ fn rm_display_color_missing_palette_entry_and_absent_target_charge_loss() {
     use cadmpeg_ir::AnnotationBuilder;
 
     // (i) RMFastLoad target-index row with a valid color index token (201) and no palette.
-    let mut rm = vec![0; 31];
-    rm[..4].fill(0xff);
-    rm[12..16].copy_from_slice(b"OM\x01\x01");
-    for text in [b"x", b"p"] {
-        rm.extend_from_slice(&1_u32.to_le_bytes());
-        rm.extend_from_slice(text);
-    }
-    let record_area: &[u8] = &[
+    let mut rm = crate::test_support::test_om::segment_om_record_area_payload();
+    let row: &[u8] = &[
         1, 0xc0, 0x44, 4, 0, 0x80, 201, 0x02, 0x01, 0x01, 0x01, 0x16, 2, 0xff, 0xff, 0x90, 0xfe, 3,
         4, 5, 0, 0x47, 3, 4, 1, 0xc0, 0x44, 4, 0,
     ];
-    let rec_len = u32::try_from(record_area.len()).unwrap();
-    let header_end = u32::try_from(rm.len() + 9 * 4).unwrap();
-    let total_offset = header_end + rec_len;
-    for word in [3_u32, 7, 0, 0, 2, 0, 0, 0, total_offset] {
-        rm.extend_from_slice(&word.to_le_bytes());
-    }
-    rm.extend_from_slice(record_area);
-    let payload_len = u32::try_from(rm.len() - 12).unwrap();
-    rm[8..12].copy_from_slice(&payload_len.to_be_bytes());
+    rm.extend_from_slice(row);
+    let payload_len = u32::try_from(rm.len() - 32 - 16).unwrap();
+    rm[32 + 8..32 + 12].copy_from_slice(&payload_len.to_be_bytes());
+    let prt = prt_with_named_payloads(&[("/Root/FastLoad/RMFastLoad", rm)]);
+    let container = crate::container::scan_bytes(prt.as_slice()).unwrap();
+    assert!(
+        container
+            .om_sections()
+            .unwrap()
+            .iter()
+            .any(|(entry, section)| {
+                entry.name == "/Root/FastLoad/RMFastLoad" && section.record_area.is_some()
+            }),
+        "fixture must parse as an RMFastLoad OM section with a record_area"
+    );
 
-    let decoded = decode_prt(prt_with_named_payloads(&[(
-        "/Root/FastLoad/RMFastLoad",
-        rm,
-    )]));
+    let decoded = decode_prt(prt);
     assert!(
         decoded
             .report()
