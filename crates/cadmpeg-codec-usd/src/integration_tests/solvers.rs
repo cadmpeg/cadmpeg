@@ -418,6 +418,7 @@ def Xform "Sub"
         rel physics:body1 = </Sub/B>
         rel newton:mimicJoint = [</Sub/Leader>, </Other/Leader>]
         rel physxMimicJoint:rotZ:referenceJoint = [</Sub/Leader>, </Other/Leader>]
+        float newton:mimicCoef1 = 3
     }
     def PhysicsPrismaticJoint "OnlyUnmapped" (
         prepend apiSchemas = ["NewtonMimicAPI"]

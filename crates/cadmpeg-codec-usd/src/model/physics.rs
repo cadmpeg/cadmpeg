@@ -198,23 +198,33 @@ impl super::Builder<'_, '_, '_, '_> {
         if schemas.contains("PhysicsMassAPI") {
             let data = crate::schema::physics::mass(prim, &mut self.issues);
             let kilograms = self.kilograms_per_unit;
-            let density = |value: f64| value * kilograms / self.scale.powi(3);
+            let density = |value: f64| value * (kilograms / self.scale.powi(3));
+            let mut principal_axes_dropped = false;
             let inertia = data.diagonal_inertia.and_then(|moments| {
                 let factor = kilograms * self.scale * self.scale;
                 let moments = [0, 1, 2]
                     .map(|axis| NonNegativeReal::new(moments[axis] * factor))
                     .into_iter()
                     .collect::<Option<Vec<_>>>()?;
-                let axes = data
+                let axes = match data
                     .principal_axes
                     .filter(|axes| *axes != [1.0, 0.0, 0.0, 0.0])
-                    .and_then(ProperRigidTransform::from_quaternion)
-                    .map(Transform::from);
+                {
+                    Some(axes) => match ProperRigidTransform::from_quaternion(axes) {
+                        Some(rotation) => Some(Transform::from(rotation)),
+                        None => {
+                            principal_axes_dropped = true;
+                            None
+                        }
+                    },
+                    None => None,
+                };
                 Some(PrincipalInertia {
                     axes,
                     ..PrincipalInertia::new([moments[0], moments[1], moments[2]])
                 })
             });
+            principal_axes_dropped |= data.principal_axes.is_some() && inertia.is_none();
             let mass = data
                 .mass
                 .and_then(|value| PositiveReal::new(value * kilograms));
@@ -244,6 +254,7 @@ impl super::Builder<'_, '_, '_, '_> {
                         data.diagonal_inertia.is_some(),
                         inertia.is_some(),
                     ),
+                    ("physics:principalAxes", principal_axes_dropped, false),
                 ],
             );
             self.ir.model.mass_properties.push(MassProperties {
@@ -419,7 +430,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             };
             let density = data.density.and_then(|value| {
-                PositiveReal::new(value * self.kilograms_per_unit / self.scale.powi(3))
+                PositiveReal::new(value * (self.kilograms_per_unit / self.scale.powi(3)))
             });
             report_physics_drops(
                 &mut self.tallies.physics_properties,
@@ -914,7 +925,11 @@ const PHYSICS_BINDING: &str = "material:binding:physics";
 /// The material that `material:binding:physics` of `prim` binds. A binding
 /// binds only where it has one target.
 fn physics_binding<'s, 'l>(stage: &'s Stage<'l>, prim: &Prim<'_>) -> Option<&'s Prim<'l>> {
-    match prim.relationship_targets(PHYSICS_BINDING).as_slice() {
+    let (targets, unmapped) = prim.relationship_targets_checked(PHYSICS_BINDING);
+    if unmapped {
+        return None;
+    }
+    match targets.as_slice() {
         [target] => physical_material(stage, target),
         _ => None,
     }

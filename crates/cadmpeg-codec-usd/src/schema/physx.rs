@@ -458,13 +458,15 @@ fn resolve(
                 None => {
                     let (targets, unmapped) =
                         prim.relationship_targets_checked("newton:mimicJoint");
+                    if unmapped {
+                        return Err(UnitMissing::UnmappedLeader);
+                    }
                     match targets.first() {
                         Some(leader) => stage
                             .find(leader)
                             .and_then(Prim::type_name)
                             .and_then(JointType::of)
                             .map_or(follower, JointType::freedom),
-                        None if unmapped => return Err(UnitMissing::UnmappedLeader),
                         None => follower,
                     }
                 }

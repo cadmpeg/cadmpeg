@@ -974,9 +974,80 @@ def Scope "Looks"
 }
 "#;
     let decoded = decode_with(layer, &files());
-    let (exported, _) = encode(decoded.ir());
+    let (exported, report) = encode(decoded.ir());
     assert!(
         exported.contains("float inputs:scale = 0.5"),
         "exported MaterialX missing normal map scale:\n{exported}"
     );
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == UsdLossCode::ExportAppearanceReduced.kind()),
+        "expected ExportAppearanceReduced for UsdPreviewSurface normal scale: {:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn connected_usd_uv_texture_scale_and_bias_without_values_are_reported() {
+    let layer = r#"#usda 1.0
+def Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </Looks/Wood>
+}
+def Scope "Looks"
+{
+    def Material "Wood"
+    {
+        token outputs:surface.connect = </Looks/Wood/Surface.outputs:surface>
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Looks/Wood/Tex.outputs:rgb>
+            token outputs:surface
+        }
+        def Shader "Factor"
+        {
+            uniform token info:id = "ND_constant_color4"
+            color4f outputs:out
+        }
+        def Shader "Tex"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./wood.png@
+            float4 inputs:scale.connect = </Looks/Wood/Factor.outputs:out>
+            float4 inputs:bias.connect = </Looks/Wood/Factor.outputs:out>
+            float2 inputs:st.connect = </Looks/Wood/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+}
+"#;
+    let decoded = decode_with(layer, &files());
+    let losses = &decoded.report().losses;
+    for input in ["inputs:scale", "inputs:bias"] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::TextureValueApproximated.kind()
+                    && loss.message.contains(input)
+            }),
+            "expected TextureValueApproximated naming {input}: {losses:?}"
+        );
+    }
 }

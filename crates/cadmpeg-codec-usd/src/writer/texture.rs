@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::CompanionError;
 use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureRef};
 use cadmpeg_ir::assets::AssetContent;
+use cadmpeg_ir::math::normalize_zero;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::text::{float, floats, identifier, quoted};
@@ -419,8 +420,10 @@ impl<'ir> Writer<'ir, '_> {
                         .and_then(|bump| bump.normal_scale)
                         .filter(|scale| scale.get() != 1.0)
                     {
-                        self.out
-                            .line(&format!("float inputs:scale = {}", float(scale.get())));
+                        self.out.line(&format!(
+                            "float inputs:scale = {}",
+                            float(normalize_zero(scale.get()))
+                        ));
                     }
                     self.out.line("vector3f outputs:out");
                     self.out.close();

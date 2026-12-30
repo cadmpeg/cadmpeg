@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::table::at;
 use crate::schema::xform::{local_transform, XformError};
-use crate::schema::{token, vector, Issues};
+use crate::schema::{choice, vector, Issues};
 use crate::stage::Prim;
 
 pub(crate) const CAMERA: &str = "Camera";
@@ -117,6 +117,7 @@ pub(crate) fn read(
     prim: &Prim<'_>,
     millimetres: f64,
     issues: &mut Issues,
+    unread: &mut Vec<String>,
 ) -> Result<Value, String> {
     let local = local_transform(prim, issues).map_err(|error| match error {
         XformError::Malformed(reason) | XformError::Unread(reason) => reason,
@@ -144,7 +145,15 @@ pub(crate) fn read(
     let focus_distance = real("focusDistance", 0.0);
     let focal_length = real("focalLength", 50.0);
     let vertical_aperture = real("verticalAperture", 15.2908);
-    let perspective = token(prim, "projection", issues).is_none_or(|kind| kind == "perspective");
+    let before_unread = unread.len();
+    let perspective = choice(
+        prim,
+        "projection",
+        &[("perspective", true), ("orthographic", false)],
+        issues,
+        unread,
+    )
+    .unwrap_or_else(|| unread.len() == before_unread);
     rows.and_then(|rows| {
         Camera {
             rows,

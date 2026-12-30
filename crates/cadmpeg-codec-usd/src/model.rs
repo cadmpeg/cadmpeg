@@ -408,7 +408,10 @@ pub(crate) fn build<'a>(
             };
             let (mut targets, has_unmapped) = prim.relationship_targets_checked(name);
             let unmapped = (targets.is_empty() || has_unmapped)
-                && matches!(name, "material:binding" | "material:binding:preview");
+                && matches!(
+                    name,
+                    "material:binding" | "material:binding:preview" | "material:binding:physics"
+                );
             if dropped || (preview && name == "material:binding") || unmapped {
                 if targets.is_empty() || has_unmapped {
                     targets = prim.authored_relationship_targets(name);

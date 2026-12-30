@@ -110,6 +110,8 @@ pub(crate) struct Texture {
     bias: [f64; 4],
     pub(crate) normal_scale: Option<f64>,
     normal_scale_unread: bool,
+    scale_unread: bool,
+    bias_unread: bool,
 }
 
 impl Texture {
@@ -128,6 +130,8 @@ impl Texture {
             bias: [0.0; 4],
             normal_scale: None,
             normal_scale_unread: false,
+            scale_unread: false,
+            bias_unread: false,
         }
     }
 
@@ -158,14 +162,28 @@ impl Texture {
         };
         let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
         let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);
-        if self.normal_scale_unread || (kind != SlotKind::Normal && self.normal_scale.is_some()) {
+        if self.normal_scale_unread
+            || self.scale_unread
+            || (kind != SlotKind::Normal && self.normal_scale.is_some())
+        {
             out.push("inputs:scale".to_owned());
+        }
+        if self.bias_unread {
+            out.push("inputs:bias".to_owned());
         }
         if kind == SlotKind::Normal && is(scale, 2.0) && is(bias, -1.0) {
             return out;
         }
-        for (input, values, neutral) in [("inputs:scale", scale, 1.0), ("inputs:bias", bias, 0.0)] {
-            if !is(values, neutral) {
+        for (input, values, neutral, already_reported) in [
+            (
+                "inputs:scale",
+                scale,
+                1.0,
+                self.normal_scale_unread || self.scale_unread,
+            ),
+            ("inputs:bias", bias, 0.0, self.bias_unread),
+        ] {
+            if !already_reported && !is(values, neutral) {
                 out.push(input.to_owned());
             }
         }
@@ -265,10 +283,7 @@ pub(crate) fn connected(
                     }
                     _ => normal_scale_unread = true,
                 }
-            } else if matches!(
-                source(stage, node, "inputs:scale"),
-                Source::Output { .. } | Source::Endless
-            ) {
+            } else if connected_unvalued(stage, node, "inputs:scale") {
                 normal_scale_unread = true;
             }
             (node, output) = driver(stage, node, "inputs:in")?;
@@ -296,9 +311,13 @@ pub(crate) fn connected(
         texture.wrap(stage, node, ["inputs:wrapS", "inputs:wrapT"], issues);
         if let Some(scale) = reals(stage, node, "inputs:scale", issues) {
             texture.scale = scale;
+        } else if connected_unvalued(stage, node, "inputs:scale") {
+            texture.scale_unread = true;
         }
         if let Some(bias) = reals(stage, node, "inputs:bias", issues) {
             texture.bias = bias;
+        } else if connected_unvalued(stage, node, "inputs:bias") {
+            texture.bias_unread = true;
         }
         coordinates(stage, node, "inputs:st", &mut texture, issues);
         return Some(texture);
@@ -328,6 +347,13 @@ pub(crate) fn connected(
         return Some(texture);
     }
     None
+}
+
+fn connected_unvalued(stage: &Stage<'_>, node: &Prim<'_>, name: &str) -> bool {
+    matches!(
+        source(stage, node, name),
+        Source::Output { .. } | Source::Endless
+    )
 }
 
 fn operand(
