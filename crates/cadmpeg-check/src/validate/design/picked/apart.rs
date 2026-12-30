@@ -167,7 +167,7 @@ impl Sheet {
             },
             SolvedSurfaceGeometry::Cylinder(cylinder) => Self::Cylinder {
                 origin: point(cylinder.origin().get())?,
-                axis: cadmpeg_ir::scalar::UnitVector3::new(vector(
+                axis: cadmpeg_ir::scalar::UnitVector3::normalized(vector(
                     *cylinder.frame().axis().as_raw(),
                 )?)?,
                 radius: cylinder.radius().get(),
