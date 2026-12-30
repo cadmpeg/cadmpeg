@@ -356,8 +356,9 @@ mod tests {
             with: Cow::Borrowed(b"x"),
         }];
         assert_eq!(splice_str("é", &mut bad), Err(SpliceError::Utf8));
+        let (start, end) = (2, 1);
         let mut oob = [Splice {
-            range: 2..1,
+            range: start..end,
             with: Cow::Borrowed(b""),
         }];
         assert_eq!(splice(b"ab", &mut oob), Err(SpliceError::OutOfBounds));

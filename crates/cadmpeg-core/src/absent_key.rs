@@ -257,7 +257,9 @@ mod tests {
         let err = serde_json::from_str::<Required>(r#"{"count":0}"#).unwrap_err();
         assert!(err.to_string().contains("count must be nonzero"), "{err}");
 
-        let err = super::named_field::<_, u32>(serde_json::json!("bad"), "operation").unwrap_err();
+        let err =
+            super::named_field::<_, u32>(serde_json::Value::String("bad".into()), "operation")
+                .unwrap_err();
         assert!(err.to_string().starts_with("operation: "), "{err}");
     }
 }

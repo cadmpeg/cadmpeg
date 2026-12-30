@@ -201,7 +201,7 @@ fn marked(
             with: std::borrow::Cow::Owned(replacement.into_bytes()),
         })
         .collect::<Vec<_>>();
-    let output = cadmpeg_core::bytes::splice_str(&text, &mut splices).ok()?;
+    let output = cadmpeg_core::bytes::splice_str(text, &mut splices).ok()?;
     Some((crate::container::xml_bytes(payload, &output), marked))
 }
 
