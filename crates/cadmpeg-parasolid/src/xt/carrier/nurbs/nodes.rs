@@ -12,7 +12,6 @@ use crate::records::primary::Node;
 use crate::records::{DataType, PrimaryRecords};
 use crate::xmt::NonNullXmt;
 use crate::xt::lane::{finite_f64_bytes, ArrayValues, Payload};
-use std::collections::BTreeMap;
 
 pub(super) struct RawLanes<'a> {
     pub(super) arrays: Arrays<'a>,
@@ -79,7 +78,7 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
     let vertices = |nurbs_kind: u16, nurbs: u32| {
         let definition = by_index.get(&(nurbs_kind, nurbs)).copied().flatten()?;
         let reference = definition.pointer("bspline_vertices")?;
-        (*raw.vertices.get(&reference)?)
+        *raw.vertices.get(&reference)?
     };
     let payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
         carrier_payloads(
