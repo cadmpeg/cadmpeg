@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::history::History;
 use super::resolve::ParameterRecords;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, OccurrenceOverride, Overrides, ParameterCaches, Stated,
+    nearest_parameter, Arrangement, DesignConfiguration, OccurrenceOverride, Overrides,
+    ParameterCaches, ParameterLookup, Stated,
 };
 use crate::design::expr::Expression;
 use crate::design::feature::{Feature, FeatureDefinition};

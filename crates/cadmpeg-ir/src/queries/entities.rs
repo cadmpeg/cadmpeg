@@ -1031,23 +1031,6 @@ impl<'t> ReachGraph<'t> {
     }
 }
 
-/// Pushes the records that name the record at `idx` as their parent.
-fn push_children(
-    head: &[u32],
-    next: &[u32],
-    child_slots: &[u32],
-    idx: usize,
-    push: &mut dyn FnMut(u32),
-) -> Result<(), EditError> {
-    let mut edge = head[idx];
-    while edge != u32::MAX {
-        let at = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-        push(child_slots[at]);
-        edge = next[at];
-    }
-    Ok(())
-}
-
 fn reach_in_blocks<'t>(
     topology: &'t Topology,
     bodies: &[BodyId],
@@ -1087,15 +1070,14 @@ fn reach_in_blocks<'t>(
     }
 
     let count = graph.record_slots.len();
-    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, num_slots.div_ceil(64)).collect();
-    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    let mut seeds: Vec<u32> = Vec::with_capacity(bodies.len());
     let mut hashed = graph.hashed;
     for body in bodies {
         hashed = hashed
             .checked_add(1_usize)
             .ok_or_else(|| malformed("topology hash count overflow"))?;
         if let Some(&slot) = graph.slots.get(body.as_str()) {
-            stack.push(slot);
+            seeds.push(slot);
         }
     }
 
@@ -1162,7 +1144,7 @@ fn reach_in_blocks<'t>(
                 return Err(malformed(error));
             }
         }
-        graph.visit_children(idx, |child| stack.push(child))?;
+        graph.visit_children(idx, &mut *push)?;
         let start = at.checked_sub(1).map_or(0, |before| blk.ends[before]);
         for &named_slot in &blk.names[start..blk.ends[at]] {
             push(named_slot);
@@ -1173,8 +1155,8 @@ fn reach_in_blocks<'t>(
         slots: graph.slots,
         ids: graph.ids,
         record_slots: graph.record_slots,
-        visited,
-        whole: reached_count == num_slots,
+        visited: walked.visited,
+        whole: walked.reached.len() == num_slots,
         hashed,
     })
 }
