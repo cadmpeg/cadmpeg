@@ -3002,9 +3002,11 @@ impl<'ir> Writer<'ir, '_> {
                 curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
             ) {
                 let query = cadmpeg_ir::index::StandardIndex;
-                let reach = edge.tolerance.map_or(brep::DEFAULT_TOLERANCE, |tol| {
-                    tol.get().max(brep::DEFAULT_TOLERANCE)
-                });
+                let reach = edge
+                    .tolerance
+                    .map_or(crate::brep::DEFAULT_TOLERANCE, |tol| {
+                        tol.get().max(crate::brep::DEFAULT_TOLERANCE)
+                    });
                 let reach = [edge.start(), edge.end()]
                     .into_iter()
                     .flatten()
@@ -3012,7 +3014,7 @@ impl<'ir> Writer<'ir, '_> {
                     .filter_map(|v| v.tolerance)
                     .fold(reach, |acc, tol| acc.max(tol.get()));
                 let record = records::nurbs_curve_record(spline)?;
-                let nurbs = brep::nurbs::Nurbs::from_record(&record)?;
+                let nurbs = crate::brep::nurbs::Nurbs::from_record(&record)?;
                 let (_, start_sq) = nurbs.nearest_with_distance([start.x, start.y, start.z])?;
                 let (_, end_sq) = nurbs.nearest_with_distance([end.x, end.y, end.z])?;
                 if start_sq.sqrt() > reach || end_sq.sqrt() > reach {
