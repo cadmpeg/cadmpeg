@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curve operations the B-rep writer needs: reversal and extraction of a
 //! parameter segment.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
@@ -88,16 +90,26 @@ impl<const N: usize> OwnedSeeds<N> {
 }
 
 fn build_seed_blocks<const N: usize>(coords: &[[f64; N]]) -> Vec<SeedBlock<N>> {
-    if coords.len() < 2 * SEED_BLOCK_SIZE {
+    if coords.len() < const { 2 * SEED_BLOCK_SIZE } {
         return Vec::new();
     }
-    let mut blocks = Vec::with_capacity(coords.len().div_ceil(SEED_BLOCK_SIZE));
-    let mut start = 0;
+    let mut blocks = coords
+        .len()
+        .checked_sub(1)
+        .and_then(|last| last.checked_div(SEED_BLOCK_SIZE))
+        .and_then(|index| index.checked_add(1))
+        .map_or_else(Vec::new, Vec::with_capacity);
+    let mut start = 0_usize;
     while start < coords.len() {
-        let end = coords.len().min(start + SEED_BLOCK_SIZE);
+        let end = start
+            .checked_add(SEED_BLOCK_SIZE)
+            .map_or(coords.len(), |end| coords.len().min(end));
         let mut min = coords[start];
         let mut max = coords[start];
-        for point in &coords[start + 1..end] {
+        let Some(rest_start) = start.checked_add(1) else {
+            break;
+        };
+        for point in coords.get(rest_start..end).unwrap_or_default() {
             for axis in 0..N {
                 if point[axis] < min[axis] {
                     min[axis] = point[axis];
@@ -166,8 +178,18 @@ fn bracket_owned<const N: usize>(
             if block.min_dist_sq(target) > best_sq {
                 continue;
             }
-            for (offset, point) in coords[block.start + 1..block.end].iter().enumerate() {
-                let idx = block.start + 1 + offset;
+            let Some(rest_start) = block.start.checked_add(1) else {
+                continue;
+            };
+            for (offset, point) in coords
+                .get(rest_start..block.end)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+            {
+                let Some(idx) = rest_start.checked_add(offset) else {
+                    break;
+                };
                 let value = squared_distance(*point, target);
                 if limit_sq_lo.is_some_and(|lo| value <= lo) {
                     return None;
@@ -252,22 +274,50 @@ fn de_boor_blend(
 ) {
     for level in 1..=degree {
         for j in (level..=degree).rev() {
-            let index = first + j;
-            let denominator = knots[index + degree + 1 - level] - knots[index];
+            let Some(index) = first.checked_add(j) else {
+                return;
+            };
+            let Some(hi_index) = index
+                .checked_add(degree)
+                .and_then(|v| v.checked_add(1))
+                .and_then(|v| v.checked_sub(level))
+            else {
+                return;
+            };
+            let denominator = knots[hi_index] - knots[index];
             let alpha = if denominator == 0.0 {
                 0.0
             } else {
                 (t - knots[index]) / denominator
             };
             let one_minus = 1.0 - alpha;
-            let (prev, curr) = work.split_at_mut(j * stride);
-            let prev_row = &prev[(j - 1) * stride..j * stride];
-            let curr_row = &mut curr[..stride];
+            let Some(prev_idx) = j.checked_sub(1) else {
+                return;
+            };
+            let Some(prev_start) = prev_idx.checked_mul(stride) else {
+                return;
+            };
+            let Some(cur_start) = j.checked_mul(stride) else {
+                return;
+            };
+            let Some(prev_end) = prev_start.checked_add(stride) else {
+                return;
+            };
+            if cur_start > work.len() || prev_end > cur_start {
+                return;
+            }
+            let (prev, curr) = work.split_at_mut(cur_start);
+            let Some(prev_row) = prev.get(prev_start..prev_end) else {
+                return;
+            };
+            let Some(curr_row) = curr.get_mut(..stride) else {
+                return;
+            };
             for (dst, prev_val) in curr_row.iter_mut().zip(prev_row) {
                 *dst = alpha * *dst + one_minus * *prev_val;
             }
             if let Some(ww) = weights.as_deref_mut() {
-                ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
+                ww[j] = alpha * ww[j] + one_minus * ww[prev_idx];
             }
         }
     }
@@ -375,7 +425,11 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
                 .get(first..=span)
                 .is_some_and(|w| w.iter().all(|v| *v == 1.0));
             let lo = knots[span];
-            let hi = knots.get(span + 1).copied().unwrap_or(self.high);
+            let hi = span
+                .checked_add(1)
+                .and_then(|at| knots.get(at))
+                .copied()
+                .unwrap_or(self.high);
             let mut homog = [[0.0; N]; 4];
             let mut homog_w = [0.0; 4];
             if !poly {
@@ -513,8 +567,8 @@ pub(crate) fn point_at<const N: usize>(
     {
         return de_boor_poly_fixed(degree, knots, points, first, span, t);
     }
-    let width = N + 1;
-    let len = (degree + 1) * width;
+    let width = const { N + 1 };
+    let len = degree.checked_add(1)?.checked_mul(width)?;
     let mut stack = [0.0; STACK_VALUES];
     let mut heap = Vec::new();
     let work = if len <= STACK_VALUES {
@@ -525,14 +579,16 @@ pub(crate) fn point_at<const N: usize>(
     };
     for (row, index) in (first..=span).enumerate() {
         let weight = *weights.get(index)?;
-        let values = &mut work[row * width..(row + 1) * width];
+        let row_start = row.checked_mul(width)?;
+        let row_end = row_start.checked_add(width)?;
+        let values = work.get_mut(row_start..row_end)?;
         for (value, coordinate) in values.iter_mut().zip(points.get(index)?) {
             *value = coordinate * weight;
         }
         values[N] = weight;
     }
     de_boor_blend(degree, knots, first, t, width, work, None);
-    let row = work.get(degree * width..)?;
+    let row = work.get(degree.checked_mul(width)?..)?;
     let weight = *row.get(N)?;
     if weight == 0.0 {
         return None;
@@ -565,47 +621,51 @@ fn remove_knot(
     tolerance: f64,
 ) -> Option<usize> {
     let value = *knots.get(last)?;
-    let order = degree + 1;
+    let order = degree.checked_add(1)?;
     let mut first = last.checked_sub(degree)?;
     let mut end = last.checked_sub(multiplicity)?;
-    if first == 0 || end + 1 >= rows.len() {
+    if first == 0 || end.checked_add(1)? >= rows.len() {
         return Some(0);
     }
-    let mut removed = 0;
+    let mut removed = 0_usize;
     while removed < multiplicity {
-        let offset = first - 1;
-        let mut temp = rows[offset..=end + 1].to_vec();
+        let offset = first.checked_sub(1)?;
+        let mut temp = rows.get(offset..=end.checked_add(1)?)?.to_vec();
         let (mut i, mut j) = (first, end);
-        let (mut ii, mut jj) = (1, end - offset);
-        while j > i + removed {
-            let alpha_i = (value - knots[i]) / (knots[i + order + removed] - knots[i]);
-            let alpha_j = (value - knots[j - removed]) / (knots[j + order] - knots[j - removed]);
+        let (mut ii, mut jj) = (1_usize, end.checked_sub(offset)?);
+        while j > i.checked_add(removed)? {
+            let hi_i = i.checked_add(order)?.checked_add(removed)?;
+            let lo_j = j.checked_sub(removed)?;
+            let hi_j = j.checked_add(order)?;
+            let alpha_i = (value - *knots.get(i)?) / (*knots.get(hi_i)? - *knots.get(i)?);
+            let alpha_j = (value - *knots.get(lo_j)?) / (*knots.get(hi_j)? - *knots.get(lo_j)?);
             temp[ii] = combined(
                 1.0 / alpha_i,
                 &rows[i],
                 -(1.0 - alpha_i) / alpha_i,
-                &temp[ii - 1],
+                temp.get(ii.checked_sub(1)?)?,
             );
             temp[jj] = combined(
                 1.0 / (1.0 - alpha_j),
                 &rows[j],
                 -alpha_j / (1.0 - alpha_j),
-                &temp[jj + 1],
+                temp.get(jj.checked_add(1)?)?,
             );
-            i += 1;
-            ii += 1;
-            j -= 1;
-            jj -= 1;
+            i = i.checked_add(1)?;
+            ii = ii.checked_add(1)?;
+            j = j.checked_sub(1)?;
+            jj = jj.checked_sub(1)?;
         }
-        let removable = if j < i + removed {
-            row_distance(&temp[ii - 1], &temp[jj + 1]) <= tolerance
+        let removable = if j < i.checked_add(removed)? {
+            row_distance(temp.get(ii.checked_sub(1)?)?, temp.get(jj.checked_add(1)?)?) <= tolerance
         } else {
-            let alpha_i = (value - knots[i]) / (knots[i + order + removed] - knots[i]);
+            let hi_i = i.checked_add(order)?.checked_add(removed)?;
+            let alpha_i = (value - *knots.get(i)?) / (*knots.get(hi_i)? - *knots.get(i)?);
             let blend = combined(
                 alpha_i,
-                temp.get(ii + removed + 1)?,
+                temp.get(ii.checked_add(removed)?.checked_add(1)?)?,
                 1.0 - alpha_i,
-                &temp[ii - 1],
+                temp.get(ii.checked_sub(1)?)?,
             );
             row_distance(&rows[i], &blend) <= tolerance
         };
@@ -613,30 +673,35 @@ fn remove_knot(
             break;
         }
         let (mut i, mut j) = (first, end);
-        while j > i + removed {
-            rows[i] = temp[i - offset];
-            rows[j] = temp[j - offset];
-            i += 1;
-            j -= 1;
+        while j > i.checked_add(removed)? {
+            rows[i] = *temp.get(i.checked_sub(offset)?)?;
+            rows[j] = *temp.get(j.checked_sub(offset)?)?;
+            i = i.checked_add(1)?;
+            j = j.checked_sub(1)?;
         }
-        removed += 1;
+        removed = removed.checked_add(1)?;
         first = first.checked_sub(1)?;
-        end += 1;
-        if first == 0 || end + 1 >= rows.len() {
+        end = end.checked_add(1)?;
+        if first == 0 || end.checked_add(1)? >= rows.len() {
             break;
         }
     }
     if removed == 0 {
         return Some(0);
     }
-    knots.drain(last + 1 - removed..=last);
-    let fout = (2 * last - multiplicity - degree) / 2;
+    let drain_start = last.checked_add(1)?.checked_sub(removed)?;
+    knots.drain(drain_start..=last);
+    let fout = last
+        .checked_mul(2)?
+        .checked_sub(multiplicity)?
+        .checked_sub(degree)?
+        / 2;
     let (mut i, mut j) = (fout, fout);
     for step in 1..removed {
         if step % 2 == 1 {
-            i += 1;
+            i = i.checked_add(1)?;
         } else {
-            j -= 1;
+            j = j.checked_sub(1)?;
         }
     }
     rows.drain(j..=i);
@@ -733,26 +798,32 @@ impl<const N: usize> Nurbs<N> {
             .filter(|knot| low < *knot && *knot < high)
             .collect();
         interior.dedup();
-        let mut removed = 0;
+        let mut removed = 0_usize;
         for value in interior {
             let first = knots.partition_point(|k| *k < value);
             let end = knots.partition_point(|k| *k <= value);
             let last = end.checked_sub(1)?;
-            let multiplicity = end - first;
-            removed += remove_knot(
+            let multiplicity = end.checked_sub(first)?;
+            removed = removed.checked_add(remove_knot(
                 self.degree,
                 &mut knots,
                 &mut rows,
                 last,
                 multiplicity,
                 row_tolerance,
-            )?;
+            )?)?;
         }
         if removed == 0 {
             return None;
         }
         let reduced = Self::from_homogeneous(self.degree, knots, &rows)?;
-        if reduced.knots.len() != reduced.points.len() + self.degree + 1 {
+        if Some(reduced.knots.len())
+            != reduced
+                .points
+                .len()
+                .checked_add(self.degree)?
+                .checked_add(1)
+        {
             return None;
         }
         let spans = self.points.len().checked_sub(self.degree)?.max(1);
@@ -840,9 +911,11 @@ impl<const N: usize> Nurbs<N> {
 
     fn seed_samples(&self) -> Option<SeedSamples<N>> {
         let [low, high] = self.domain()?;
-        let samples = 4 * (self.points.len() + 1) * (self.degree + 1);
+        let samples = 4_usize
+            .checked_mul(self.points.len().checked_add(1)?)?
+            .checked_mul(self.degree.checked_add(1)?)?;
         let step = (high - low) / cadmpeg_core::convert::f64_from_index(samples)?;
-        let mut points = Vec::with_capacity(samples + 1);
+        let mut points = Vec::with_capacity(samples.checked_add(1)?);
         points.push((low, self.point_at(low)?));
         for sample in 1..=samples {
             let t = low + step * cadmpeg_core::convert::f64_from_index(sample)?;
@@ -869,8 +942,13 @@ impl<const N: usize> Nurbs<N> {
             || self.weights.len() < self.points.len()
             || !self.knots.iter().all(|knot| knot.is_finite())
             || !self.knots.windows(2).all(|pair| pair[0] <= pair[1])
-            || !(self.knots[self.knots.len() - 1] - self.knots[0]).is_finite()
         {
+            return false;
+        }
+        let (Some(&last), Some(&first)) = (self.knots.last(), self.knots.first()) else {
+            return false;
+        };
+        if !(last - first).is_finite() {
             return false;
         }
         self.weights

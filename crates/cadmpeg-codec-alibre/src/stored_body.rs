@@ -4,6 +4,7 @@
 //! A setting that no record is known to state can still show in the faces that
 //! the feature made. The faces show the feature alone only where no other
 //! feature can have changed them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 
@@ -111,7 +112,9 @@ pub(crate) fn faces_of<'a>(
 }
 
 pub(crate) fn placed(frame: &Frame, [u, v]: Vec2) -> Point3 {
-    Point3::from(frame.origin) + Vector3::from(frame.x).scale(u) + Vector3::from(frame.y).scale(v)
+    Point3::from(frame.origin)
+        .translated(Vector3::from(frame.x), u)
+        .translated(Vector3::from(frame.y), v)
 }
 
 pub(crate) fn height(frame: &Frame, point: Point3) -> f64 {

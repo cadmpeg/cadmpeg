@@ -2,6 +2,8 @@
 //! The `UsdPhysics` schemas (spec §16): joints, rigid bodies, mass,
 //! collision, articulation roots, and physics materials, in scene units.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::schema::physx::Freedom;
@@ -121,7 +123,10 @@ pub(crate) struct JointData {
     pub(crate) drives: Vec<Drive>,
     pub(crate) limits: BTreeMap<String, Limit>,
     pub(crate) real_options: Vec<(String, f64)>,
-    pub(crate) bool_options: Vec<(String, bool)>,
+    /// The value of `physics:collisionEnabled`.
+    pub(crate) collision: Option<bool>,
+    /// The value of `physics:excludeFromArticulation`.
+    pub(crate) outside_articulation: Option<bool>,
     pub(crate) ratio: Option<f64>,
     pub(crate) coupled: Vec<Option<String>>,
     pub(crate) coupled_ambiguous: bool,
@@ -332,14 +337,8 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         .filter_map(|name| real(prim, name, issues).map(|value| (name.to_owned(), value)))
         .filter(|(_, value)| value.is_finite())
         .collect(),
-        bool_options: [
-            "physics:collisionEnabled",
-            "physics:excludeFromArticulation",
-        ]
-        .into_iter()
-        .filter(|name| prim.property_names().contains(name))
-        .filter_map(|name| boolean(prim, name, issues).map(|value| (name.to_owned(), value)))
-        .collect(),
+        collision: boolean(prim, "physics:collisionEnabled", issues),
+        outside_articulation: boolean(prim, "physics:excludeFromArticulation", issues),
         ratio: match kind {
             JointType::Gear => checked(prim, "physics:gearRatio", issues, all_finite),
             JointType::RackPinion => checked(prim, "physics:ratio", issues, all_finite),

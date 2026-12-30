@@ -10,6 +10,8 @@
 //! edge. A pcurve that is farther from its edge than the edge and the face allow
 //! is written when it stays within its own fit tolerance.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -28,7 +30,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs, PcurveNu
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
@@ -388,7 +390,7 @@ fn compared_shares(curve: &SolvedCurveGeometry, on_edge: [f64; 2]) -> Vec<f64> {
         .collect::<Vec<_>>();
     if shares.is_empty() {
         (1..=INTERIOR_SAMPLES)
-            .map(|sample| f64::from(sample) / f64::from(INTERIOR_SAMPLES + 1))
+            .map(|sample| f64::from(sample) / (f64::from(INTERIOR_SAMPLES) + 1.0))
             .collect()
     } else {
         shares
@@ -468,8 +470,11 @@ fn fitted_to_edge(
         };
         let fitted = PcurveGeometry::Nurbs { nurbs };
         let mut worst = 0.0_f64;
-        for part in 1..u16::from(spans) * 4 {
-            let share = f64::from(part) / f64::from(u16::from(spans) * 4);
+        let Some(parts) = u16::from(spans).checked_mul(4_u16) else {
+            return Ok(None);
+        };
+        for part in 1_u16..parts {
+            let share = f64::from(part) / f64::from(parts);
             let (on_pcurve, on_edge) = (between(written, share), between(on_edge, share));
             let Some(miss) = miss_at(&fitted, surface, curve, on_pcurve, on_edge)? else {
                 return Ok(None);
@@ -529,7 +534,9 @@ fn foot(
         };
         let (along_u, along_v) = (partials.du, partials.dv);
         if step < steps {
-            let moves = along_u.scale(tangent.u) + along_v.scale(tangent.v);
+            let du = along_u.scale(tangent.u);
+            let dv = along_v.scale(tangent.v);
+            let moves = Vector3::new(du.x + dv.x, du.y + dv.y, du.z + dv.z);
             let gap = target.vector_from(partials.point);
             let next = parameter + gap.dot(moves) / moves.dot(moves);
             if !next.is_finite() {

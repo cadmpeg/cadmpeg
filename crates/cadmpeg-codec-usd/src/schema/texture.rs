@@ -3,6 +3,8 @@
 //! `UsdUVTexture` network of the universal render context, the `MaterialX`
 //! image nodes, and the texture inputs of an `OmniPBR` material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 
 use crate::schema::shading::{source, Source, MAX_CONNECTION_HOPS};

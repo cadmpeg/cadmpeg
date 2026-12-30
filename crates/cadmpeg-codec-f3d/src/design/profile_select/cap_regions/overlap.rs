@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
@@ -133,11 +135,9 @@ fn interior_margin(
             return rings
                 .iter()
                 .flat_map(|ring| {
-                    (0..ring.len()).map(|index| {
-                        let next = ring[(index + 1) % ring.len()];
-                        let point = ring[index];
-                        (next.u - point.u).hypot(next.v - point.v)
-                    })
+                    ring.iter()
+                        .zip(ring.iter().skip(1).chain(ring.first()))
+                        .map(|(point, next)| (next.u - point.u).hypot(next.v - point.v))
                 })
                 .fold(0.0, f64::max)
                 .max(tolerance);
@@ -175,10 +175,12 @@ pub(super) fn interiors_are_disjoint(
                 .total_cmp(&regions[b][0].bounds.min_u)
                 .then_with(|| a.cmp(&b))
         });
-        for (pos, &first_index) in order.iter().enumerate() {
+        let mut remaining = order.as_slice();
+        while let Some((&first_index, rest)) = remaining.split_first() {
+            remaining = rest;
             let first = &regions[first_index];
             let first_max_u = first[0].bounds.max_u;
-            for &second_index in &order[pos + 1..] {
+            for &second_index in rest {
                 let second = &regions[second_index];
                 if second[0].bounds.min_u >= first_max_u {
                     break;
@@ -189,8 +191,10 @@ pub(super) fn interiors_are_disjoint(
             }
         }
     } else {
-        for (first_index, first) in regions.iter().enumerate() {
-            for second in &regions[first_index + 1..] {
+        let mut remaining = regions.as_slice();
+        while let Some((first, rest)) = remaining.split_first() {
+            remaining = rest;
+            for second in rest {
                 if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
                     return false;
                 }
@@ -204,6 +208,7 @@ pub(super) fn interiors_are_disjoint(
 struct PairScratch<'a> {
     heights: Vec<f64>,
     crossings: Vec<f64>,
+    tagged_crossings: Vec<(f64, u64)>,
     ring_refs: Vec<&'a [Point2]>,
     ring_boxes: Vec<super::Aabb2>,
 }
@@ -247,6 +252,22 @@ fn pair_is_disjoint<'a>(
     {
         return false;
     }
+    let all_finite = first.iter().chain(second).all(|r| {
+        r.vertices
+            .iter()
+            .all(|p| p.u.is_finite() && p.v.is_finite())
+    });
+    if first
+        .len()
+        .checked_add(second.len())
+        .is_some_and(|total| total <= 64)
+        && all_finite
+    {
+        if let Some(found) = pair_scanline_overlap(first, second, overlap, scratch, shared_interior)
+        {
+            return !found;
+        }
+    }
     scratch.ring_refs.clear();
     scratch.ring_boxes.clear();
     for ring in first.iter().chain(second) {
@@ -270,4 +291,123 @@ fn pair_is_disjoint<'a>(
         },
     );
     disjoint
+}
+
+/// Relative slack around a crossing coordinate where linear interpolation can
+/// disagree with exact `orientation` ray-crossing polarity.
+const SCANLINE_CROSSING_TIE_SLACK: f64 = 1.0e-12;
+
+fn ring_bit(idx: usize) -> Option<u64> {
+    1_u64.checked_shl(u32::try_from(idx).ok()?)
+}
+
+fn low_bits_mask(count: usize) -> u64 {
+    match ring_bit(count) {
+        Some(bit) => bit.abs_diff(1_u64),
+        None => u64::MAX,
+    }
+}
+
+fn pair_scanline_overlap(
+    first: &[ScanRing<'_>],
+    second: &[ScanRing<'_>],
+    overlap: super::Aabb2,
+    scratch: &mut PairScratch<'_>,
+    shared_interior: impl Fn(Point2) -> bool,
+) -> Option<bool> {
+    scratch.heights.clear();
+    for ring in first.iter().chain(second) {
+        scratch
+            .heights
+            .extend(ring.vertices.iter().map(|point| point.v));
+    }
+    scratch.heights.sort_by(f64::total_cmp);
+    scratch.heights.dedup();
+    if scratch.heights.len() < 2 {
+        return Some(false);
+    }
+    let first_outer_bit = 1_u64;
+    let first_holes_mask = if first.len() > 1 {
+        low_bits_mask(first.len()) & !first_outer_bit
+    } else {
+        0_u64
+    };
+    let second_shift = first.len();
+    let second_outer_bit = ring_bit(second_shift)?;
+    let second_holes_mask = if second.len() > 1 {
+        let total = first.len().checked_add(second.len())?;
+        (low_bits_mask(total) ^ low_bits_mask(second_shift)) & !second_outer_bit
+    } else {
+        0_u64
+    };
+    let max_u_abs = first.iter().chain(second).fold(0.0_f64, |m, r| {
+        m.max(r.bounds.min_u.abs()).max(r.bounds.max_u.abs())
+    });
+    let eps = SCANLINE_CROSSING_TIE_SLACK * (1.0 + max_u_abs);
+    for pair in scratch.heights.windows(2) {
+        let row = 0.5 * (pair[0] + pair[1]);
+        if row < overlap.min_v || row > overlap.max_v {
+            continue;
+        }
+        scratch.tagged_crossings.clear();
+        let mut row_exact = false;
+        let mut saw_first_outer = false;
+        let mut saw_second_outer = false;
+        for (idx, ring) in first.iter().chain(second).enumerate() {
+            if row < ring.bounds.min_v || row > ring.bounds.max_v {
+                continue;
+            }
+            let bit = ring_bit(idx)?;
+            ring.visit_row(row, |start, end| {
+                if start.v == row || end.v == row {
+                    row_exact = true;
+                } else if (start.v > row) != (end.v > row) {
+                    if (start.v - row) * (end.v - row) < 0.0 {
+                        let x = start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v);
+                        if !x.is_finite() {
+                            row_exact = true;
+                        }
+                        if bit == first_outer_bit {
+                            saw_first_outer = true;
+                        } else if bit == second_outer_bit {
+                            saw_second_outer = true;
+                        }
+                        scratch.tagged_crossings.push((x, bit));
+                    } else {
+                        row_exact = true;
+                    }
+                }
+            });
+        }
+        if !row_exact && (!saw_first_outer || !saw_second_outer) {
+            continue;
+        }
+        if scratch.tagged_crossings.len() < 2 {
+            continue;
+        }
+        scratch.tagged_crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut inside_mask = 0_u64;
+        for span in scratch.tagged_crossings.windows(2) {
+            inside_mask ^= span[0].1;
+            let x0 = span[0].0;
+            let x1 = span[1].0;
+            let mid_u = 0.5 * (x0 + x1);
+            if mid_u < overlap.min_u || mid_u > overlap.max_u {
+                continue;
+            }
+            let in_first =
+                (inside_mask & first_outer_bit) != 0 && (inside_mask & first_holes_mask) == 0;
+            let in_second =
+                (inside_mask & second_outer_bit) != 0 && (inside_mask & second_holes_mask) == 0;
+            if ((in_first && in_second)
+                || row_exact
+                || (mid_u - x0).abs() <= eps
+                || (x1 - mid_u).abs() <= eps)
+                && shared_interior(Point2::new(mid_u, row))
+            {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
 }

@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
 
@@ -15,7 +14,6 @@ use super::{
 };
 use crate::label::PmDcFeatureLabel;
 use crate::sketch::{PmDcSketchEntityKind, PmDcTransform};
-use crate::units::MM_PER_CM;
 
 pub(super) const CENTERS_TYPE: [u8; 16] = [
     0xb1, 0x22, 0x65, 0x93, 0xd2, 0x11, 0x53, 0x59, 0xa0, 0x00, 0x21, 0x80, 0x36, 0x03, 0xc8, 0xc9,
@@ -23,11 +21,11 @@ pub(super) const CENTERS_TYPE: [u8; 16] = [
 pub(super) fn termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-    depth: Length,
+    depth: impl FnOnce() -> Option<Length>,
 ) -> Option<HoleEnd> {
     match super::enum16(source, 9, PmDcFeatureEnumFamily::Extent, index)? {
         EXTENT_DISTANCE => Some(HoleEnd::Blind(
-            cadmpeg_ir::scalar::PositiveLength::try_from(depth).ok()?,
+            cadmpeg_ir::scalar::PositiveLength::try_from(depth()?).ok()?,
         )),
         // Hole extent 4 shares the extrusion code but keeps the through-next
         // meaning: no stored hole settles a first-face end.
@@ -83,12 +81,7 @@ pub(super) fn centers(
 ) -> Option<Vec<FinitePoint3>> {
     let refs = source.properties.references();
     for slot in [26, 27] {
-        if source.slot_is_set(slot)
-            && !matches!(
-                slot_property(source, slot, index)?.kind,
-                PmDcFeaturePropertyKind::Boolean { value: false, .. }
-            )
-        {
+        if source.slot_is_set(slot) && index.slot_boolean(source, slot) != Some(false) {
             return None;
         }
     }
@@ -155,9 +148,10 @@ pub(super) fn centers(
     positions
         .into_iter()
         .map(|[u, v]| {
-            let coordinate =
-                |row: usize| (rows[row][0] * u + rows[row][1] * v + rows[row][3]) * MM_PER_CM;
-            FinitePoint3::new(Point3::new(coordinate(0), coordinate(1), coordinate(2)))
+            let point = crate::units::point_mm(
+                &[0, 1, 2].map(|row| rows[row][0] * u + rows[row][1] * v + rows[row][3]),
+            );
+            FinitePoint3::new(point)
         })
         .collect()
 }

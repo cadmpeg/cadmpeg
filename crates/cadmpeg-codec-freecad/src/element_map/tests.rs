@@ -80,6 +80,50 @@ fn restores_absolute_and_relative_string_table_headers() {
 }
 
 #[test]
+fn parse_hex_and_string_table_reject_double_signs_and_handle_i64_min() {
+    assert_eq!(
+        super::parse_hex("-8000000000000000", "string id").expect("i64::MIN"),
+        i64::MIN
+    );
+    assert_eq!(
+        super::parse_hex("7fffffffffffffff", "string id").expect("i64::MAX"),
+        i64::MAX
+    );
+    for bad in [
+        "",
+        "-",
+        "+1",
+        "--1",
+        "-+1",
+        "--8000000000000000",
+        "8000000000000000",
+    ] {
+        assert!(
+            super::parse_hex(bad, "string id").is_err(),
+            "expected parse_hex to reject {bad:?}"
+        );
+    }
+    for table in [
+        b"--1.c x\n".as_slice(),
+        b"-+1.c x\n".as_slice(),
+        b"+1.c x\n".as_slice(),
+        b"-.c x\n".as_slice(),
+        b"-8000000000000000.c x\n".as_slice(),
+        b"--8000000000000000.c x\n".as_slice(),
+        b"1.c.--8000000000000000 x\n".as_slice(),
+    ] {
+        assert!(
+            test_parse_string_table(table, 1, false).is_err(),
+            "expected string table to reject {:?}",
+            std::str::from_utf8(table)
+        );
+    }
+    let min_component = test_parse_string_table(b"1.c.-8000000000000000 x\n", 1, false)
+        .expect("single-sign i64::MIN component");
+    assert_eq!(min_component[0].components, [i64::MIN]);
+}
+
+#[test]
 fn parses_map_nodes_and_mapped_name_chains() {
     let input = b"7 PostfixCount 1 :tag MapCount 1\n\
             ElementMap 1 7 1 Face ChildCount 0 NameCount 2\n\

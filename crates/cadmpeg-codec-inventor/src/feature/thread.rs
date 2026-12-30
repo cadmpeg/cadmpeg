@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Thread-definition text and exact nominal sizing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -195,15 +196,15 @@ pub(crate) struct Decimal {
 
 pub(crate) fn parse_decimal(text: &str) -> Option<Decimal> {
     let mut separator = None;
-    let mut digits = 0usize;
+    let mut has_digit = false;
     for (index, byte) in text.bytes().enumerate() {
         match byte {
-            b'0'..=b'9' => digits += 1,
+            b'0'..=b'9' => has_digit = true,
             b'.' | b',' if separator.is_none() => separator = Some((index, byte)),
             _ => return None,
         }
     }
-    if digits == 0 {
+    if !has_digit {
         return None;
     }
     let normalized = if matches!(separator, Some((_, b','))) {
@@ -217,7 +218,13 @@ pub(crate) fn parse_decimal(text: &str) -> Option<Decimal> {
     }
     let ambiguous_comma = matches!(
         separator,
-        Some((index, b',')) if index > 0 && text.len() - index - 1 == 3
+        Some((index, b','))
+            if index > 0
+                && text
+                    .len()
+                    .checked_sub(index)
+                    .and_then(|rest| rest.checked_sub(1))
+                    == Some(3)
     );
     Some(Decimal {
         value,

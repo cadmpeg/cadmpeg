@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence that a pin names (f3d.md §3.1, "Occurrence pins").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use std::collections::HashSet;
 
@@ -53,13 +55,15 @@ impl ItemTails<'_> {
     }
 
     fn pinned_path(&self, pin: u64, types: &[SegmentTypeData]) -> Option<Vec<DesignOccurrenceKey>> {
+        const BASE_PROLOGUE_LEN: usize = prefix::EXTENSION + 1;
+        const ZERO_TAIL_LEN: usize = locator_tail::LEN - locator_tail::ZERO_TAIL;
         let record = self.record(pin)?;
-        let shift = empty_prologue_end(record, 0)? - (prefix::EXTENSION + 1);
-        if record.get(prefix::MARKER + shift) != Some(&prefix::MARKER_VALUE) {
+        let shift = empty_prologue_end(record, 0)?.checked_sub(BASE_PROLOGUE_LEN)?;
+        if record.get(prefix::MARKER.checked_add(shift)?) != Some(&prefix::MARKER_VALUE) {
             return None;
         }
         let locator = self.typed(
-            local_reference_target(record, prefix::LOCATOR_REFERENCE + shift, false)?,
+            local_reference_target(record, prefix::LOCATOR_REFERENCE.checked_add(shift)?, false)?,
             OPERAND_PATH_LOCATOR_TYPE_GUID,
             None,
             types,
@@ -71,11 +75,7 @@ impl ItemTails<'_> {
         {
             return None;
         }
-        zero_run_end(
-            tail,
-            locator_tail::ZERO_TAIL,
-            locator_tail::LEN - locator_tail::ZERO_TAIL,
-        )?;
+        zero_run_end(tail, locator_tail::ZERO_TAIL, ZERO_TAIL_LEN)?;
         let holder = self.typed(
             local_reference_target(tail, locator_tail::WRAPPER_REFERENCE, false)?,
             PATH_WRAPPER_TYPE_GUID,

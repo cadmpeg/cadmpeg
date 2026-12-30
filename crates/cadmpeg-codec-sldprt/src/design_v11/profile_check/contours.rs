@@ -2,6 +2,8 @@
 //! The regions of a sketch that a profile feature names by their curves, their bounding boxes and
 //! the chains of the sketch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashSet};
 use std::f64::consts::TAU;
 
@@ -283,8 +285,8 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         let track = Track::of_planar(curve)?.whole();
         let [start, end] = ends?.map(|end| track.nearest([end.u, end.v, 0.0]));
         let (start, end) = (start?, end?);
-        let start = first + (start - first).rem_euclid(TAU);
-        let sweep = (end - start).rem_euclid(TAU);
+        let start = first + f64::rem_euclid(start - first, TAU);
+        let sweep = f64::rem_euclid(end - start, TAU);
         Some([start, start + if sweep == 0.0 { TAU } else { sweep }])
     };
     match curve {
@@ -303,7 +305,7 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         PlanarCurve::Arc { start, end, .. } => {
             let whole = [
                 start.get(),
-                start.get() + (end.get() - start.get()).rem_euclid(TAU),
+                start.get() + f64::rem_euclid(end.get() - start.get(), TAU),
             ];
             ends.map_or(Some(whole), |_| turned(start.get()))
         }
@@ -313,7 +315,9 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         PlanarCurve::Nurbs(curve) => {
             let knots = curve.knots().as_slice();
             let degree = usize::try_from(curve.degree()).ok()?;
-            let last = knots.len().checked_sub(degree + 1)?;
+            let last = degree
+                .checked_add(1)
+                .and_then(|n| knots.len().checked_sub(n))?;
             Some([*knots.get(degree)?, *knots.get(last)?])
         }
         PlanarCurve::Ellipse { range, .. } if ends.is_some() => {
@@ -321,7 +325,7 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
         }
         PlanarCurve::Ellipse { range, .. } => Some(match range {
             Some([start, end]) => {
-                let sweep = (end.get() - start.get()).rem_euclid(TAU);
+                let sweep = f64::rem_euclid(end.get() - start.get(), TAU);
                 [
                     start.get(),
                     start.get() + if sweep == 0.0 { TAU } else { sweep },

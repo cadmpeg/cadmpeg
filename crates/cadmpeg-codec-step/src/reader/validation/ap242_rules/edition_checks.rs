@@ -6,6 +6,7 @@
 //!   matrix across AP242 E1..E4)
 //! - `datum_reference_modifier_positive_length_wr1` (shared measure recheck)
 //! - `e4_non_uniform_zone_definition_form` (E4-only MIM check)
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -631,11 +632,16 @@ fn resolve_dependent_requirements(
         if visits >= budget.max_visits || depth > budget.max_depth || !visited.insert(current) {
             continue;
         }
-        visits += 1;
+        visits = match visits.checked_add(1) {
+            Some(next) => next,
+            None => break,
+        };
         if let Some(parents) = reverse_refs.get(&current) {
-            for &parent in parents {
-                found.push(parent);
-                stack.push((parent, depth + 1));
+            if let Some(next_depth) = depth.checked_add(1) {
+                for &parent in parents {
+                    found.push(parent);
+                    stack.push((parent, next_depth));
+                }
             }
         }
     }
@@ -750,6 +756,774 @@ pub(super) fn check_e4_non_uniform_zone_definition(
                 path_of("NON_UNIFORM_ZONE_DEFINITION", zd_id),
                 RuleOutcome::Fail,
                 format!("linked TOLERANCE_ZONE_FORM #{form_id} ('{form_name}') is incompatible with NON_UNIFORM_ZONE_DEFINITION"),
+            );
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 locally refined spline
+/// entities (`LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_{CURVE,SURFACE,VOLUME}`,
+/// and `RATIONAL_LOCALLY_REFINED_SPLINE_*`).
+///
+/// Validates received Part 21 bytes directly against the declared edition
+/// without access to any source sidecar.
+pub(super) fn check_locally_refined_splines(
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    use crate::locally_refined::{
+        validate_domain, validate_knot_values, validate_local_basis, validate_scaling_factors,
+        validate_weights, LocalBSplineBasis, LocallyRefinedIssue, LocallyRefinedKind,
+    };
+    use crate::reader::ValueExt;
+
+    let rule = "locally_refined_spline_constraints";
+    let local_basis_ids = sorted_entity_ids(exchange, "LOCAL_B_SPLINE");
+    let families = [
+        (LocallyRefinedKind::Curve, "LOCALLY_REFINED_SPLINE_CURVE"),
+        (
+            LocallyRefinedKind::Surface,
+            "LOCALLY_REFINED_SPLINE_SURFACE",
+        ),
+        (LocallyRefinedKind::Volume, "LOCALLY_REFINED_SPLINE_VOLUME"),
+    ];
+    let mut spline_ids: Vec<(LocallyRefinedKind, &'static str, u64)> = Vec::new();
+    for (kind, entity_name) in families {
+        for id in sorted_entity_ids(exchange, entity_name) {
+            spline_ids.push((kind, entity_name, id));
+        }
+    }
+
+    if !edition.supports_locally_refined_splines() {
+        if local_basis_ids.is_empty() && spline_ids.is_empty() {
+            out.emit(
+                rule,
+                "LOCALLY_REFINED_SPLINE",
+                RuleOutcome::Unsupported,
+                format!(
+                    "locally refined spline entities are not defined in {}",
+                    edition.label()
+                ),
+            );
+            return;
+        }
+        for id in local_basis_ids {
+            out.emit(
+                rule,
+                path_of("LOCAL_B_SPLINE", id),
+                RuleOutcome::Fail,
+                format!(
+                    "LOCAL_B_SPLINE #{id} is not defined in declared schema {}",
+                    edition.label()
+                ),
+            );
+        }
+        for (_, entity_name, id) in spline_ids {
+            out.emit(
+                rule,
+                path_of(entity_name, id),
+                RuleOutcome::Fail,
+                format!(
+                    "{entity_name} #{id} is not defined in declared schema {}",
+                    edition.label()
+                ),
+            );
+        }
+        return;
+    }
+
+    if local_basis_ids.is_empty() && spline_ids.is_empty() {
+        out.emit(
+            rule,
+            "LOCALLY_REFINED_SPLINE",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no locally refined spline instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+
+    let parse_ints = |value: Option<&Value>| -> Option<Vec<i64>> {
+        value?
+            .list()?
+            .iter()
+            .map(Value::integer)
+            .collect::<Option<Vec<_>>>()
+    };
+    let parse_reals = |value: Option<&Value>| -> Option<Vec<f64>> {
+        value?
+            .list()?
+            .iter()
+            .map(Value::number)
+            .collect::<Option<Vec<_>>>()
+    };
+    let parse_refs = |value: Option<&Value>| -> Option<Vec<u64>> {
+        value?
+            .list()?
+            .iter()
+            .map(Value::reference)
+            .collect::<Option<Vec<_>>>()
+    };
+    let parse_domain = |value: Option<&Value>| -> Option<[f64; 2]> {
+        let list = value?.list()?;
+        if list.len() != 2 {
+            return None;
+        }
+        Some([list[0].number()?, list[1].number()?])
+    };
+
+    let mut bases = std::collections::BTreeMap::<u64, LocalBSplineBasis>::new();
+    for id in local_basis_ids {
+        let Some(record) = exchange.records().get(id) else {
+            continue;
+        };
+        let Some(partial) = record.partial("LOCAL_B_SPLINE") else {
+            continue;
+        };
+        let offset = usize::from(record.partials.len() == 1);
+        let (Some(degree), Some(knots), Some(multiplicities)) = (
+            partial.parameters.get(offset).and_then(Value::integer),
+            offset
+                .checked_add(1)
+                .and_then(|idx| parse_ints(partial.parameters.get(idx))),
+            offset
+                .checked_add(2)
+                .and_then(|idx| parse_ints(partial.parameters.get(idx))),
+        ) else {
+            out.emit(
+                rule,
+                path_of("LOCAL_B_SPLINE", id),
+                RuleOutcome::Fail,
+                format!("LOCAL_B_SPLINE #{id} is missing degree, knots, or multiplicities"),
+            );
+            continue;
+        };
+        bases.insert(
+            id,
+            LocalBSplineBasis {
+                name: String::new(),
+                degree,
+                knots,
+                multiplicities,
+            },
+        );
+    }
+
+    for (kind, entity_name, id) in spline_ids {
+        let Some(record) = exchange.records().get(id) else {
+            continue;
+        };
+        let Some(partial) = record.partial(entity_name) else {
+            continue;
+        };
+        let offset = usize::from(record.partials.len() == 1);
+        let path = path_of(entity_name, id);
+        let mut issues: Vec<LocallyRefinedIssue> = Vec::new();
+        let axis_count = kind.axis_count();
+
+        let (cp_delta, scale_delta, domain_delta, knot_start_delta): (usize, usize, usize, usize) =
+            match kind {
+                LocallyRefinedKind::Curve => (2, 3, 7, 1),
+                LocallyRefinedKind::Surface => (4, 5, 11, 2),
+                LocallyRefinedKind::Volume => (6, 7, 10, 3),
+            };
+        let (Some(cp_idx), Some(scale_idx), Some(domain_idx), Some(knot_start_idx)) = (
+            offset.checked_add(cp_delta),
+            offset.checked_add(scale_delta),
+            offset.checked_add(domain_delta),
+            offset.checked_add(knot_start_delta),
+        ) else {
+            continue;
+        };
+        let cp_count = parse_refs(partial.parameters.get(cp_idx)).map_or(0, |r| r.len());
+        if cp_count < kind.min_control_points() {
+            issues.push(LocallyRefinedIssue {
+                rule: "control_points_list.min_size",
+                position: "control_points_list".to_owned(),
+                message: format!(
+                    "{entity_name} requires at least {} control points, got {cp_count}",
+                    kind.min_control_points()
+                ),
+            });
+        }
+
+        for axis_idx in 0..axis_count {
+            let label = LocallyRefinedKind::axis_label(axis_idx);
+            let knot_field = if kind == LocallyRefinedKind::Curve {
+                "knot_values".to_owned()
+            } else {
+                format!("{label}_knots")
+            };
+            let knot_values = knot_start_idx
+                .checked_add(axis_idx)
+                .and_then(|idx| parse_reals(partial.parameters.get(idx)));
+            let knot_count = match knot_values.as_deref() {
+                Some(knots) => {
+                    validate_knot_values(knots, &knot_field, &mut issues);
+                    knots.len()
+                }
+                None => {
+                    issues.push(LocallyRefinedIssue {
+                        rule: "spline_knot_values.WR1",
+                        position: knot_field,
+                        message: "missing real knot list".to_owned(),
+                    });
+                    0
+                }
+            };
+            let domain_val = if kind == LocallyRefinedKind::Curve {
+                parse_domain(partial.parameters.get(domain_idx))
+            } else {
+                partial
+                    .parameters
+                    .get(domain_idx)
+                    .and_then(Value::list)
+                    .and_then(|list| list.get(axis_idx))
+                    .and_then(|v| parse_domain(Some(v)))
+            };
+            let domain_field = if kind == LocallyRefinedKind::Curve {
+                "domain".to_owned()
+            } else {
+                format!("domain[{axis_idx}]")
+            };
+            match domain_val {
+                Some(domain) => validate_domain(domain, &domain_field, &mut issues),
+                None => issues.push(LocallyRefinedIssue {
+                    rule: "domain.increasing",
+                    position: domain_field,
+                    message: "missing [min, max] domain interval".to_owned(),
+                }),
+            }
+            match offset
+                .checked_add(axis_idx)
+                .and_then(|idx| parse_refs(partial.parameters.get(idx)))
+            {
+                Some(b_refs) => {
+                    if b_refs.len() != cp_count {
+                        issues.push(LocallyRefinedIssue {
+                            rule: "b_splines.size",
+                            position: format!("{label}_b_splines"),
+                            message: format!(
+                                "{label}_b_splines length ({}) must equal control_points_list length ({cp_count})",
+                                b_refs.len()
+                            ),
+                        });
+                    }
+                    for (b_idx, b_id) in b_refs.into_iter().enumerate() {
+                        if let Some(basis) = bases.get(&b_id) {
+                            validate_local_basis(basis, label, b_idx, knot_count, &mut issues);
+                        } else {
+                            issues.push(LocallyRefinedIssue {
+                                rule: "b_splines.ref",
+                                position: format!("{label}_b_splines[{b_idx}]"),
+                                message: format!(
+                                    "references missing or invalid LOCAL_B_SPLINE #{b_id}"
+                                ),
+                            });
+                        }
+                    }
+                }
+                None => issues.push(LocallyRefinedIssue {
+                    rule: "b_splines.size",
+                    position: format!("{label}_b_splines"),
+                    message: "missing list of LOCAL_B_SPLINE references".to_owned(),
+                }),
+            }
+        }
+
+        match parse_reals(partial.parameters.get(scale_idx)) {
+            Some(scales) => validate_scaling_factors(&scales, cp_count, &mut issues),
+            None => issues.push(LocallyRefinedIssue {
+                rule: "scaling_factors.size",
+                position: "scaling_factors".to_owned(),
+                message: "missing scaling_factors list".to_owned(),
+            }),
+        }
+
+        if let Some(rat) = record.partial(kind.rational_entity_name()) {
+            match parse_reals(rat.parameters.first()) {
+                Some(weights) => validate_weights(&weights, cp_count, &mut issues),
+                None => issues.push(LocallyRefinedIssue {
+                    rule: "weights_data.size",
+                    position: "weights_data".to_owned(),
+                    message: "missing weights_data list".to_owned(),
+                }),
+            }
+        }
+
+        if issues.is_empty() {
+            out.emit(
+                rule,
+                path,
+                RuleOutcome::Pass,
+                format!(
+                    "{entity_name} #{id} satisfies {} local spline constraints",
+                    edition.label()
+                ),
+            );
+        } else {
+            for issue in issues {
+                out.emit(
+                    rule,
+                    format!("{path}.{}", issue.position),
+                    RuleOutcome::Fail,
+                    format!("[{}] {}", issue.rule, issue.message),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for manufacturing operation histories,
+/// work-instruction links, and declared precedence graphs (`#5802`).
+pub(super) fn check_manufacturing_operation_links(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "manufacturing_operation_links";
+    let decoded = crate::reader::manufacturing::decode(input, exchange, 1.0);
+    if decoded.histories.is_empty() {
+        out.emit(
+            rule,
+            "ACTION",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no manufacturing operation instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for history in &decoded.histories {
+        if history.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("MANUFACTURING_HISTORY({})", history.part_scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} operation(s), {} relationship(s), {} document(s) pass {}",
+                    history.operations.len(),
+                    history.relationships.len(),
+                    history.documents.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &history.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    history.part_scope.clone()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 Edition 4 task-method control
+/// graphs (`#5802`). Keeps legal `LOOPING_ELEMENT` constructs strictly distinct
+/// from illegal cycles in action precedence graphs.
+pub(super) fn check_task_method_graph_constraints(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "task_method_graph_constraints";
+    let decoded = crate::reader::manufacturing::decode(input, exchange, 1.0);
+    if !edition.supports_task_method_graph() {
+        if decoded.task_graphs.is_empty() {
+            out.emit(
+                rule,
+                "TASK_METHOD",
+                RuleOutcome::Unsupported,
+                format!(
+                    "AP242-E4 task-method graph entities are not defined in {}",
+                    edition.label()
+                ),
+            );
+            return;
+        }
+        for graph in &decoded.task_graphs {
+            out.emit(
+                rule,
+                format!("TASK_METHOD_GRAPH({})", graph.id),
+                RuleOutcome::Fail,
+                format!(
+                    "task-method graph entities are not defined in declared schema {} (retained opaque)",
+                    edition.label()
+                ),
+            );
+        }
+        return;
+    }
+    if decoded.task_graphs.is_empty() {
+        out.emit(
+            rule,
+            "TASK_METHOD",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no task-method graph instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for graph in &decoded.task_graphs {
+        if graph.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("TASK_METHOD_GRAPH({})", graph.id),
+                RuleOutcome::Pass,
+                format!(
+                    "{} task method(s), {} version(s), {} element(s), {} relationship(s) pass {}",
+                    graph.task_methods.len(),
+                    graph.task_method_versions.len(),
+                    graph.elements.len(),
+                    graph.relationships.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &graph.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    graph.id.as_str().to_owned()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for authored design recipes kept
+/// separate from evaluated/baked shapes (`#5801`).
+pub(super) fn check_design_recipe_separation(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "design_recipe_separation";
+    if !edition.supports_design_recipes() {
+        out.emit(
+            rule,
+            "PROCEDURAL_SHAPE_REPRESENTATION",
+            RuleOutcome::Unsupported,
+            format!("design recipes are not defined in {}", edition.label()),
+        );
+        return;
+    }
+    let decoded = crate::reader::design_recipe::decode(input, exchange, 1.0);
+    if decoded.recipes.is_empty() {
+        out.emit(
+            rule,
+            "PROCEDURAL_SHAPE_REPRESENTATION",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no design-recipe instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for recipe in &decoded.recipes {
+        if recipe.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("DESIGN_RECIPE({}:{})", recipe.part_scope, recipe.recipe_key),
+                RuleOutcome::Pass,
+                format!(
+                    "rev={}, {} param(s), {} expr(s), {} constraint(s), {} op(s), {} evaluated shape(s), {} PMI link(s) pass {}",
+                    recipe.revision,
+                    recipe.parameters.len(),
+                    recipe.expressions.len(),
+                    recipe.constraints.len(),
+                    recipe.operations.len(),
+                    recipe.evaluated_shapes.len(),
+                    recipe.pmi_attachments.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &recipe.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    recipe.recipe_key.clone()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for configuration control,
+/// serial-number effectivity, scoped access classifications, delivery
+/// integrity, interface connector version links, person qualifications,
+/// approval target scopes, and risk consequences (`#5567`).
+pub(super) fn check_configuration_control_and_effectivity(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "configuration_control_and_effectivity";
+    let decoded = crate::reader::configuration_control::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "CONFIGURATION_CONTROL",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no configuration-control instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.has_e4_governance_links() && edition != Ap242Edition::E4 {
+            out.emit(
+                rule,
+                format!("CONFIGURATION_CONTROL({})", record.scope),
+                RuleOutcome::Fail,
+                format!(
+                    "E4 governance links are not defined in declared schema {}",
+                    edition.label()
+                ),
+            );
+        }
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("CONFIGURATION_CONTROL({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} version(s), {} effectivity(ies), {} occurrence(s), {} classification(s), {} interface link(s), {} qualification(s), {} approval(s), {} risk(s) pass {}",
+                    record.versions.len(),
+                    record.effectivities.len(),
+                    record.occurrences.len(),
+                    record.security_classifications.len(),
+                    record.interface_links.len(),
+                    record.qualification_assignments.len(),
+                    record.approvals.len(),
+                    record.risk_assessments.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    record.scope.clone()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 assembly constraints,
+/// kinematic links, joint frames, units, couplings, loops, poses, and motion (`#5568`).
+pub(super) fn check_kinematic_and_assembly_constraints(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "kinematic_and_assembly_constraints";
+    let decoded = crate::reader::kinematics::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "KINEMATICS",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no kinematic or assembly constraint instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("KINEMATICS({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} link(s), {} joint(s), {} loop(s), {} constraint(s), {} pose(s), {} motion(s), {} actuation(s) pass {}",
+                    record.links.len(),
+                    record.joints.len(),
+                    record.loops.len(),
+                    record.constraints.len(),
+                    record.poses.len(),
+                    record.motions.len(),
+                    record.xml_actuations.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, diag.affected_path),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 electrical wire harness
+/// definitions, connector occurrences, contact/pin resolution, route segments,
+/// supplied cut lengths, and groupings (`#5573`).
+pub(super) fn check_electrical_wire_harness(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "electrical_wire_harness";
+    let decoded = crate::reader::harness::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "ELECTRICAL_WIRE_HARNESS",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no electrical wire harness instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("HARNESS({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} connector def(s), {} occurrence(s), {} node(s), {} segment(s), {} wire(s), {} grouping(s) pass {}",
+                    record.connector_definitions.len(),
+                    record.connector_occurrences.len(),
+                    record.route_nodes.len(),
+                    record.route_segments.len(),
+                    record.wires.len(),
+                    record.groupings.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, diag.affected_path),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
+
+/// Edition-scoped standalone validation for AP242 additive manufacturing build
+/// setups (`#5574`). Flags AP242-E3/E4 additive build entities when declared
+/// under `AP242-E1` or `AP242-E2` and validates placement targets, ambiguous or
+/// duplicate support references, and distinct exact vs tessellated shape roles.
+pub(super) fn check_additive_manufacturing_build_setup(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "additive_manufacturing_build_setup";
+    let decoded = crate::reader::additive_manufacturing::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "ADDITIVE_MANUFACTURING_SETUP",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no additive manufacturing build setup instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        let mut failed = false;
+        if !edition.supports_additive_manufacturing() {
+            failed = true;
+            out.emit(
+                rule,
+                format!("additive.schema-mismatch[setup:{}]", record.setup_id),
+                RuleOutcome::Fail,
+                format!(
+                    "additive manufacturing setup '{}' requires AP242-E3 or AP242-E4 but exchange declares {}",
+                    record.setup_id,
+                    edition.label()
+                ),
+            );
+        }
+        for diag in &record.diagnostics {
+            // Avoid double-reporting schema mismatch already emitted above.
+            if diag.code == "additive.schema-mismatch" && !edition.supports_additive_manufacturing()
+            {
+                continue;
+            }
+            failed = true;
+            out.emit(
+                rule,
+                format!("{}[{}]", diag.code, diag.affected_object),
+                RuleOutcome::Fail,
+                diag.message.clone(),
+            );
+        }
+        if !failed {
+            out.emit(
+                rule,
+                format!("ADDITIVE_MANUFACTURING_SETUP({})", record.setup_id),
+                RuleOutcome::Pass,
+                format!(
+                    "{} product(s), {} placement(s), {} platform(s), {} support(s) pass {}",
+                    record.product_definitions.len(),
+                    record.build_placements.len(),
+                    record.build_platforms.len(),
+                    record.support_relationships.len(),
+                    edition.label()
+                ),
             );
         }
     }

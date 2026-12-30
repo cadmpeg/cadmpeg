@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrude operations, extents, starts and the extrude prologue.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -789,7 +791,7 @@ impl DesignExtrudePrologue {
         use crate::layout::offset_23_extrude_prologue as prefix;
 
         let absolute = |offset| start.checked_add(u64_from_index(offset));
-        let operation_field = |offset| absolute(prefix::OPERATION + offset);
+        let operation_field = |offset| prefix::OPERATION.checked_add(offset).and_then(absolute);
         Some(Self::ReferenceAware {
             reference: None,
             common: ExtrudeShiftedCommon {

@@ -2,6 +2,8 @@
 //! Source-less pre-write validators for the neutral `CadIr` and its F3D native
 //! extension.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -44,7 +46,12 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
                 recipe.id, recipe.recipe_index
             )));
         }
-        *expected += 1;
+        *expected = expected.checked_add(1_u64).ok_or_else(|| {
+            CodecError::InvalidInput(format!(
+                "F3D construction recipe {} group index overflows u64",
+                recipe.id
+            ))
+        })?;
     }
     Ok(())
 }
@@ -826,7 +833,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             }
             Some(SketchCurveGeometry::Ellipse { .. }) | None => None,
         };
-        if !expected.is_some_and(|expected| curve_type.is_registered_as(expected)) {
+        if expected.is_none_or(|expected| !curve_type.is_registered_as(expected)) {
             other_form.insert(id);
             continue;
         }

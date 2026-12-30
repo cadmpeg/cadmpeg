@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Physical material extraction from `PhysMatSchema` records and their
 //! connected `Structural*` / `Thermal*` aspect records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 

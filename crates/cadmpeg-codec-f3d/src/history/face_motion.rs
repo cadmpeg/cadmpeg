@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face motion classification and historical transition face binding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::{Transform, Turn};
@@ -46,7 +48,13 @@ pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> 
         let direction = *axis.as_raw();
         if translation.dot(direction) == 0.0 {
             let cotangent = (angle.get() * 0.5).tan().recip();
-            let center = (translation + direction.cross(translation).scale(cotangent)).scale(0.5);
+            let turned_translation = direction.cross(translation).scale(cotangent);
+            let center = Vector3::new(
+                translation.x + turned_translation.x,
+                translation.y + turned_translation.y,
+                translation.z + turned_translation.z,
+            )
+            .scale(0.5);
             if let Some(axis_origin) = FinitePoint3::new(Point3::new(center.x, center.y, center.z))
             {
                 let turned = Turn::new(axis, angle.get()).transform(axis_origin.get());

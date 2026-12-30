@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bodies and indexed subelements of the displayed shapes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,7 +20,7 @@ pub(super) fn unbound_topology(
     property: &PropertyRecord,
     indexed: bool,
 ) -> Result<HashMap<&'static str, usize>, CodecError> {
-    let mut counts = HashMap::new();
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
     let Some(name) = crate::brep::direct_shape_entry(ctx, property)? else {
         return Ok(counts);
     };
@@ -64,7 +65,7 @@ fn placed_counts(
     use std::rc::Rc;
 
     let locations = tables.location_identities(ctx)?;
-    let mut counts = HashMap::new();
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
     let mut visited = HashSet::new();
     let mut stack = vec![(tables.roots.iter(), Rc::new(LocationIdentity::identity()))];
     while let Some((uses, parent)) = stack.last_mut() {
@@ -92,7 +93,10 @@ fn placed_counts(
             TextShapeKind::Face => "Face",
             _ => continue,
         };
-        *counts.entry(kind).or_default() += 1;
+        let entry = counts.entry(kind).or_default();
+        *entry = entry
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("GUI shape subelement count overflows".into()))?;
     }
     Ok(counts)
 }

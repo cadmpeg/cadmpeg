@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-24 parameter domains, stored sites, and accuracy closure.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
@@ -74,15 +76,17 @@ pub(crate) fn parse(payload: &[u8]) -> Option<Class24DomainRelation> {
     if payload.first() != Some(&0x82) {
         return None;
     }
-    let mut at = 1;
+    let mut at = 1_usize;
     let source_operand = compact_int(payload, &mut at)?;
     let target_operand = compact_int(payload, &mut at)?;
     let lead = *payload.get(at)?;
     if !matches!(lead, 0x0a | 0x0b) {
         return None;
     }
-    let selector = Class24Selector::try_from(View::u16_le_at(payload, at + 1)?).ok()?;
-    let mut view = View::over_retained(payload.get(at + 3..)?);
+    let selector_at = at.checked_add(1)?;
+    let body_at = at.checked_add(3)?;
+    let selector = Class24Selector::try_from(View::u16_le_at(payload, selector_at)?).ok()?;
+    let mut view = View::over_retained(payload.get(body_at..)?);
     let target_range = interval(&mut view)?;
     let signed_accuracy = FiniteReal::new(view.f64_le()?)?;
     let source = match selector.0 {

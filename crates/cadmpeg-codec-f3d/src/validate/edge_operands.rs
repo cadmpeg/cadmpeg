@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of edge operands, face boundaries, and edge treatment groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::operand_groups::recipe_reference_frames_match;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};

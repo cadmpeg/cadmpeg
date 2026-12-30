@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(in crate::design) mod named_pieces;
 
 use super::curve_pieces::CurvePieces;
@@ -438,7 +440,7 @@ pub(in crate::design) fn members_of_lengthened_lines(
                 (Some(1), [true, false]) | (Some(2), [true, true]) => 1,
                 _ => return None,
             };
-            *ordinal += before;
+            *ordinal = ordinal.checked_add(before)?;
             *count = pieces;
             lengthened = true;
         }
@@ -456,7 +458,7 @@ fn same_curve_param(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     if periodic {
-        let difference = (left - right).rem_euclid(TAU);
+        let difference = f64::rem_euclid(left - right, TAU);
         return Ok(difference.min(TAU - difference) <= parameter_tolerance);
     }
     if (left - right).abs() <= parameter_tolerance {
@@ -756,8 +758,8 @@ pub(super) fn coincident_interval_overlap(
             if d_f <= MIN_PARAMETER_SPAN_TOLERANCE || d_m <= MIN_PARAMETER_SPAN_TOLERANCE {
                 return Ok(Vec::new());
             }
-            let phi0 = (f0.v - c.v).atan2(f0.u - c.u).rem_euclid(TAU);
-            let theta0 = (m0.v - c.v).atan2(m0.u - c.u).rem_euclid(TAU);
+            let phi0 = f64::rem_euclid((f0.v - c.v).atan2(f0.u - c.u), TAU);
+            let theta0 = f64::rem_euclid((m0.v - c.v).atan2(m0.u - c.u), TAU);
             let min_overlap = MIN_OVERLAP_FRACTION_TOLERANCE * d_f.min(d_m);
             let mut overlaps = Vec::new();
             for shift in [-TAU, 0.0, TAU] {

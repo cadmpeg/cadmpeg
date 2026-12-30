@@ -18,6 +18,8 @@ mod decode;
 mod dialect;
 mod loss;
 mod pdf;
+#[cfg(test)]
+mod review;
 mod u3d;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};

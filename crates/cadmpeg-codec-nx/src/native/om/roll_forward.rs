@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native roll-forward metadata and flat wire admission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::state_index_wire;
@@ -75,12 +77,20 @@ impl Serialize for RollForwardRows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let rows = self.0.members().rows();
         let mut sequence = serializer.serialize_seq(Some(rows.len()))?;
-        let mut offset =
-            self.0.offset() + 3 + u64::from(self.0.members().count().prefix().is_some());
+        let mut offset = self
+            .0
+            .offset()
+            .checked_add(3_u64)
+            .and_then(|offset| {
+                offset.checked_add(u64::from(self.0.members().count().prefix().is_some()))
+            })
+            .ok_or_else(|| serde::ser::Error::custom("roll-forward header extent overflows"))?;
         for (ordinal, row) in rows.iter().enumerate() {
             let ordinal = u32::try_from(ordinal).map_err(serde::ser::Error::custom)?;
             sequence.serialize_element(&RollForwardRowRef::from_row(ordinal, offset, row))?;
-            offset += u64::from(row.byte_len());
+            offset = offset
+                .checked_add(u64::from(row.byte_len()))
+                .ok_or_else(|| serde::ser::Error::custom("roll-forward row extent overflows"))?;
         }
         sequence.end()
     }
@@ -153,7 +163,8 @@ impl TryFrom<OmRollForwardStateGroupWire> for OmRollForwardStateGroup {
         };
         let mut offset = wire
             .source_offset
-            .checked_add(3 + u64::from(count.prefix().is_some()))
+            .checked_add(3_u64)
+            .and_then(|offset| offset.checked_add(u64::from(count.prefix().is_some())))
             .ok_or("source_offset: roll-forward header extent overflows")?;
         let members = StateGroupMembers::new(count, wire.rows)?.try_map_rows(|ordinal, row| {
             let row = row.into_row(ordinal, offset)?;

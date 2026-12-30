@@ -28,8 +28,11 @@ pub mod design;
 pub(crate) mod effective;
 #[doc(hidden)]
 pub mod entities;
+pub mod followers;
 pub mod formulas;
 pub mod history;
+pub mod joint_sides;
+pub mod joint_trees;
 pub mod listed;
 pub mod outputs;
 pub mod placed;

@@ -6,6 +6,8 @@
 //! feature before another one. The second prefix field names each one. An
 //! `ANGLE` is in degrees.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
@@ -335,7 +337,7 @@ fn stated_features(
         }
     }
     let mut open = tree.sets.iter().collect::<Vec<_>>();
-    let mut set = 0;
+    let mut set = 0_usize;
     while let Some(listing) = open.pop() {
         let body = listing.kind == SetKind::Body;
         let mut listed = Vec::new();
@@ -354,7 +356,9 @@ fn stated_features(
         if body {
             stated.bodies.push(listed);
         }
-        set += 1;
+        set = set
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("CATIA feature tree set count overflows usize"))?;
     }
     Ok(stated)
 }

@@ -6,6 +6,8 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::history::ExecutionAuthority;
 use cadmpeg_core::decode::{wave_ranges, ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -823,7 +825,12 @@ fn finalize_result(
                         &mut job_losses,
                     )?;
                     projected.carried.extend(projection.carried);
-                    projected.line_endpoints += projection.projected_ends;
+                    projected.line_endpoints = projected
+                        .line_endpoints
+                        .checked_add(projection.projected_ends)
+                        .ok_or_else(|| {
+                            CodecError::malformed("F3Z projected line endpoint count overflow")
+                        })?;
                     projected.stated_outputs.extend(projection.stated_outputs);
                     pending_picks.push(CommittedMember {
                         job_index,
@@ -930,21 +937,32 @@ fn finalize_result(
             'member_waves: while committed < jobs.len() {
                 let (wave_end, outer_workers, inner_workers, inflight_weight) =
                     if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                        let next_job = committed.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("F3Z member wave index overflow")
+                        })?;
                         let moderate_pair = job_weights[committed] < MODERATE_HEAVY_MEMBER_BYTES
-                            && committed + 1 < jobs.len()
-                            && job_weights[committed + 1] >= HEAVY_MEMBER_WORKING_BYTES
-                            && job_weights[committed + 1] < MODERATE_HEAVY_MEMBER_BYTES;
+                            && next_job < jobs.len()
+                            && job_weights[next_job] >= HEAVY_MEMBER_WORKING_BYTES
+                            && job_weights[next_job] < MODERATE_HEAVY_MEMBER_BYTES;
                         if moderate_pair {
-                            (
-                                committed + 2,
-                                2,
-                                (workers / 2).max(1),
-                                Some(MODERATE_HEAVY_MEMBER_BYTES * 2),
-                            )
+                            let wave_end = committed.checked_add(2).ok_or_else(|| {
+                                CodecError::malformed("F3Z member wave end overflow")
+                            })?;
+                            let inner = workers
+                                .checked_div(2)
+                                .ok_or_else(|| CodecError::malformed("F3Z worker count is zero"))?
+                                .max(1);
+                            let inflight =
+                                MODERATE_HEAVY_MEMBER_BYTES.checked_mul(2).ok_or_else(|| {
+                                    CodecError::malformed("F3Z inflight weight overflow")
+                                })?;
+                            (wave_end, 2, inner, Some(inflight))
                         } else {
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
-                            committed += 1;
+                            committed = committed.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3Z committed member index overflow")
+                            })?;
                             continue;
                         }
                     } else {
@@ -953,8 +971,11 @@ fn finalize_result(
                             .take(max_light_wave)
                             .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
                             .count();
+                        let light_end = committed
+                            .checked_add(light)
+                            .ok_or_else(|| CodecError::malformed("F3Z light wave end overflow"))?;
                         let wave_count = wave_ranges(
-                            &job_weights[committed..committed + light],
+                            &job_weights[committed..light_end],
                             max_light_wave,
                             LIGHT_WAVE_WORKING_BYTES,
                             |&weight| weight,
@@ -964,17 +985,22 @@ fn finalize_result(
                         if wave_count < 2 {
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
-                            committed += 1;
+                            committed = committed.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3Z committed member index overflow")
+                            })?;
                             continue;
                         }
                         let outer = wave_count.min(max_light_wave);
-                        let inner = (workers / outer).clamp(1, 4);
-                        (
-                            committed + wave_count,
-                            outer,
-                            inner,
-                            Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
-                        )
+                        let inner = workers
+                            .checked_div(outer)
+                            .ok_or_else(|| {
+                                CodecError::malformed("F3Z light wave worker count is zero")
+                            })?
+                            .clamp(1, 4);
+                        let wave_end = committed
+                            .checked_add(wave_count)
+                            .ok_or_else(|| CodecError::malformed("F3Z light wave end overflow"))?;
+                        (wave_end, outer, inner, Some(LIGHT_WAVE_INFLIGHT_WEIGHT))
                     };
                 let wave: Vec<usize> = (committed..wave_end).collect();
                 #[cfg(test)]
@@ -1027,8 +1053,17 @@ fn finalize_result(
                             // Deterministically drop uncommitted later-index member payloads
                             // (highest index first) if ledger pressure persists, so dropped
                             // later members re-queue cleanly into subsequent parallel waves.
-                            let spill_threshold = (pool_ledger.budget_bytes() / 4) * 3;
-                            let evict_threshold = pool_ledger.budget_bytes() / 2;
+                            let spill_threshold = pool_ledger
+                                .budget_bytes()
+                                .checked_div(4)
+                                .and_then(|quarter| quarter.checked_mul(3))
+                                .ok_or_else(|| {
+                                    CodecError::malformed("F3Z spill threshold overflow")
+                                })?;
+                            let evict_threshold =
+                                pool_ledger.budget_bytes().checked_div(2).ok_or_else(|| {
+                                    CodecError::malformed("F3Z evict threshold overflow")
+                                })?;
                             for (_, pending) in &mut held {
                                 if pool_ledger.live_bytes() < spill_threshold {
                                     break;
@@ -1048,7 +1083,9 @@ fn finalize_result(
                             }
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
-                            committed += 1;
+                            committed = committed.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3Z committed member index overflow")
+                            })?;
                         }
                         crate::design_v11::states::MemberOutcome::Complete(_) => {
                             let pre_checkpoint = ctx.checkpoint();
@@ -1063,7 +1100,9 @@ fn finalize_result(
                                     pending.set_pre_checkpoint(pre_checkpoint);
                                 }
                                 settle(&mut ir, &mut held, committed, res)?;
-                                committed += 1;
+                                committed = committed.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed("F3Z committed member index overflow")
+                                })?;
                             }
                         }
                     }
@@ -1156,6 +1195,67 @@ fn finalize_result(
                 .restated
                 .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             cleared.extend(resolved);
+        }
+        crate::design_v11::finish_restating(
+            &records,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
+            &mut body.losses,
+        );
+        crate::design_v11::lost_references::charge(
+            ctx,
+            &records.lost_references,
+            &projected.bound_move_faces,
+            &ir.design.features,
+            &mut body.losses,
+        )?;
+    } else if root.is_some() {
+        let records = match projected.loaded_records.take() {
+            Some(loaded) => loaded,
+            None => ir
+                .native
+                .own(token)
+                .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        let empty_consumed = std::collections::BTreeMap::new();
+        let empty_working = std::collections::BTreeSet::new();
+        let requests: Vec<_> = projected
+            .member_scopes
+            .iter()
+            .map(
+                |(_, scope)| crate::design_v11::state_picks::ScopePickRequest {
+                    scope_definition: &scope.definition,
+                    inputs: crate::design_v11::state_picks::Inputs {
+                        scope_histories: &member_scope_histories,
+                        body_tails: &member_body_tails,
+                        bound_move_faces: &projected.bound_move_faces,
+                    },
+                    head_consumed: &empty_consumed,
+                    head_working: &empty_working,
+                    placed_sources: &projected.placed_sources,
+                },
+            )
+            .collect();
+        let mut cleared = std::collections::BTreeSet::new();
+        if !requests.is_empty() {
+            for picks in crate::design_v11::state_picks::resolve_scopes(
+                &mut ir,
+                &records,
+                &requests,
+                &ctx.policy().limits,
+            )? {
+                cleared.extend(picks.settle(&mut projected.marks, &mut body.losses));
+            }
         }
         crate::design_v11::finish_restating(
             &records,

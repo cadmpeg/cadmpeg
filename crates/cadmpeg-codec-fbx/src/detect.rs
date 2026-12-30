@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Strict content detection for Autodesk FBX binary and ASCII streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::assemble_u32_le;
 use cadmpeg_ir::codec::Confidence;
 
@@ -179,13 +181,18 @@ fn probe_ascii(bytes: &[u8]) -> bool {
         }
     }
 
-    let section_count = usize::from(has_header_extension)
-        + usize::from(has_objects)
-        + usize::from(has_global_settings)
-        + usize::from(has_connections)
-        + usize::from(has_definitions)
-        + usize::from(has_documents)
-        + usize::from(has_takes);
+    let section_count = [
+        has_header_extension,
+        has_objects,
+        has_global_settings,
+        has_connections,
+        has_definitions,
+        has_documents,
+        has_takes,
+    ]
+    .into_iter()
+    .filter(|&present| present)
+    .count();
 
     if has_header_extension && (has_header_field || has_fbx_comment || section_count >= 2) {
         return true;

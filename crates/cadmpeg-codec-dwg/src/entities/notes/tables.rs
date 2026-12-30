@@ -2,6 +2,8 @@
 //! Tables (`ACAD_TABLE`), `TABLECONTENT`, `TABLEGEOMETRY`, `TABLESTYLE`, and
 //! `CELLSTYLEMAP`, including merged cells, cell values, and `CMTC` colors.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::options::NativeOption;
@@ -189,7 +191,7 @@ pub(crate) fn read_table_value(rec: &mut RecordStreams<'_>) -> Result<TableValue
                         return Err(BitError::InvalidLength);
                     }
                     let raw = rec.data.read_bytes(sz)?;
-                    let units = raw.len() / 2;
+                    let units = raw.len().checked_div(2).ok_or(BitError::LengthOverflow)?;
                     let text = cadmpeg_core::decode::utf16le_lossy_text(&raw, units, true)
                         .map_err(|_| BitError::InvalidLength)?;
                     value = TableValueKind::Text(text);
@@ -817,8 +819,9 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
                     }
                 }
             }
-            let r = idx / ncols.max(1);
-            let c = idx % ncols.max(1);
+            let denom: usize = ncols.max(1);
+            let r = idx.checked_div(denom).ok_or(BitError::LengthOverflow)?;
+            let c = idx.checked_rem(denom).ok_or(BitError::LengthOverflow)?;
             cells.push(TableCellSummary {
                 row: u32::try_from(r).unwrap_or(0),
                 col: u32::try_from(c).unwrap_or(0),
@@ -876,24 +879,27 @@ pub(crate) fn parse_table(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, 
         }
         if rec.data.read_b()? {
             let bcf = rec.data.read_bl()?;
-            for bit in 0..18 {
-                if (bcf & (1 << bit)) != 0 {
+            for bit in 0_u32..18 {
+                let mask = 1_u32.checked_shl(bit).ok_or(BitError::LengthOverflow)?;
+                if (bcf & mask) != 0 {
                     read_cmtc(rec)?;
                 }
             }
         }
         if rec.data.read_b()? {
             let blf = rec.data.read_bl()?;
-            for bit in 0..18 {
-                if (blf & (1 << bit)) != 0 {
+            for bit in 0_u32..18 {
+                let mask = 1_u32.checked_shl(bit).ok_or(BitError::LengthOverflow)?;
+                if (blf & mask) != 0 {
                     rec.data.read_bs()?;
                 }
             }
         }
         if rec.data.read_b()? {
             let bvf = rec.data.read_bl()?;
-            for bit in 0..18 {
-                if (bvf & (1 << bit)) != 0 {
+            for bit in 0_u32..18 {
+                let mask = 1_u32.checked_shl(bit).ok_or(BitError::LengthOverflow)?;
+                if (bvf & mask) != 0 {
                     rec.data.read_bs()?;
                 }
             }
@@ -986,8 +992,12 @@ pub(crate) fn emit_table(
         let c = usize::try_from(cell.col).unwrap_or(0);
         if let Some(txt) = resolved {
             if r < rows && c < cols {
-                max_row = max_row.max(r + 1);
-                max_col = max_col.max(c + 1);
+                if let Some(next_r) = r.checked_add(1) {
+                    max_row = max_row.max(next_r);
+                }
+                if let Some(next_c) = c.checked_add(1) {
+                    max_col = max_col.max(next_c);
+                }
                 grid.insert((r, c), txt.clone());
             }
             cell_list.push(NativeOption::List(vec![

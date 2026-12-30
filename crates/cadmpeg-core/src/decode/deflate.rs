@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded DEFLATE output for detection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{DecodeContext, View};
 use crate::CodecError;
@@ -25,19 +26,36 @@ impl DecodeContext<'_> {
         loop {
             let before_in = decoder.total_in();
             let before_out = decoder.total_out();
-            let Ok(status) = decoder.decompress(
-                &source.window()[offset..],
-                &mut chunk,
-                FlushDecompress::None,
-            ) else {
+            let unread = source.window().get(offset..).ok_or_else(|| {
+                CodecError::Malformed("DEFLATE probe offset out of bounds".into())
+            })?;
+            let Ok(status) = decoder.decompress(unread, &mut chunk, FlushDecompress::None) else {
                 return Ok(None);
             };
-            let consumed = usize::try_from(decoder.total_in() - before_in)
-                .map_err(|_| CodecError::Malformed("DEFLATE probe input overflow".into()))?;
-            let produced = usize::try_from(decoder.total_out() - before_out)
-                .map_err(|_| CodecError::Malformed("DEFLATE probe output overflow".into()))?;
-            offset += consumed;
-            output.extend_from_slice(&chunk[..produced.min(cap - output.len())]);
+            let consumed = decoder
+                .total_in()
+                .checked_sub(before_in)
+                .ok_or_else(|| {
+                    CodecError::Malformed("DEFLATE probe input counter went backwards".into())
+                })
+                .and_then(|delta| {
+                    usize::try_from(delta)
+                        .map_err(|_| CodecError::Malformed("DEFLATE probe input overflow".into()))
+                })?;
+            let produced = decoder
+                .total_out()
+                .checked_sub(before_out)
+                .ok_or_else(|| {
+                    CodecError::Malformed("DEFLATE probe output counter went backwards".into())
+                })
+                .and_then(|delta| {
+                    usize::try_from(delta)
+                        .map_err(|_| CodecError::Malformed("DEFLATE probe output overflow".into()))
+                })?;
+            offset = offset
+                .checked_add(consumed)
+                .ok_or_else(|| CodecError::Malformed("DEFLATE probe offset overflow".into()))?;
+            output.extend_from_slice(&chunk[..produced.min(cap.abs_diff(output.len()))]);
             if output.len() == cap
                 || status == Status::StreamEnd
                 || (consumed == 0 && produced == 0)

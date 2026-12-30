@@ -5,6 +5,8 @@
 //! angles from degrees to radians. At design depth each joint is a design
 //! `Joint` feature on the joint's local frames (`crate::joint`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod primitive;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,6 +190,7 @@ impl super::Builder<'_, '_, '_, '_> {
             self.ir.model.articulations.push(Articulation {
                 id: crate::ids::articulation(&prim.path),
                 root: occurrence.clone().into(),
+                joint: None,
             });
             self.admit("usd_articulation")?;
         }
@@ -397,18 +400,23 @@ impl super::Builder<'_, '_, '_, '_> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
-            let engineering = super::design::material_data(material, &mut self.issues)
-                .unwrap_or_else(|reason| {
+            let engineering = match super::design::material_data(material, &mut self.issues) {
+                Ok(Some((data, unread))) => {
+                    for name in unread {
+                        let entry = self.tallies.unread_properties.entry(name).or_default();
+                        *entry = entry.checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("unread property count overflows")
+                        })?;
+                    }
+                    Some(data)
+                }
+                Ok(None) => None,
+                Err(reason) => {
                     let schema = crate::design::MATERIAL_DATA_API;
                     self.issues.malformed(material, schema, reason);
                     None
-                })
-                .map(|(data, unread)| {
-                    for name in unread {
-                        *self.tallies.unread_properties.entry(name).or_default() += 1;
-                    }
-                    data
-                });
+                }
+            };
             let density = data.density.and_then(|value| {
                 PositiveReal::new(value * self.kilograms_per_unit / self.scale.powi(3))
             });
@@ -705,7 +713,9 @@ impl super::Builder<'_, '_, '_, '_> {
                                 self.kilograms_per_unit,
                             )
                             .is_some_and(|factor| (value * factor).is_finite())
-                    }) || data.bool_options.iter().any(|(option, _)| option == name)
+                    }) || (data.collision.is_some() && name == "physics:collisionEnabled")
+                        || (data.outside_articulation.is_some()
+                            && name == "physics:excludeFromArticulation")
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
             }
@@ -730,6 +740,9 @@ impl super::Builder<'_, '_, '_, '_> {
             let joint_id = id;
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
+            if let Some(prim) = self.stage.find(&path) {
+                self.articulation_joint(prim, bodies, feature.as_ref())?;
+            }
             let target = feature.map(|feature| {
                 self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
@@ -747,6 +760,42 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Reads an articulation whose root API is on the joint that holds its root
+    /// body to the world.
+    fn articulation_joint(
+        &mut self,
+        prim: &Prim<'_>,
+        bodies: &[Option<String>; 2],
+        feature: Option<&FeatureId>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        if !crate::schema::physx::applied(prim).contains("PhysicsArticulationRootAPI") {
+            return Ok(());
+        }
+        let ([Some(body), None] | [None, Some(body)], Some(feature)) = (bodies, feature) else {
+            self.tallies
+                .joint_properties
+                .push(format!("{}: PhysicsArticulationRootAPI", prim.path));
+            return Ok(());
+        };
+        let id = crate::ids::articulation(&prim.path);
+        self.ir.model.articulations.push(Articulation {
+            id: id.clone(),
+            root: PhysicsTarget::Occurrence {
+                occurrence: crate::ids::occurrence(body),
+            }
+            .into(),
+            joint: Some(feature.clone()),
+        });
+        self.admit("usd_articulation")?;
+        self.physx(
+            prim,
+            &[Holder::Articulation],
+            Some(&SolverTarget::Articulation { articulation: id }),
+            None,
+        );
         Ok(())
     }
 
@@ -805,16 +854,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 )),
             );
         }
-        for (name, value) in &data.bool_options {
-            if let Some(key) =
-                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name)
-            {
-                design.native_options.insert(
-                    key,
-                    cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(*value)),
-                );
-            }
+        if let Some(collision) = data.collision {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:physics:collisionEnabled"),
+                cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(collision)),
+            );
         }
+        design.outside_articulation = data.outside_articulation;
         let id = crate::ids::joint_feature(path);
         let name = self
             .stage

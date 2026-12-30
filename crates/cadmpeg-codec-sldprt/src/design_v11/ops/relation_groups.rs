@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The polygons and the patterns that the relation groups of the sketches state.
 
-use std::collections::{BTreeMap, HashMap};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -150,9 +152,9 @@ pub(in crate::design_v11) fn state(
             let Some(first) = relations.next() else {
                 continue;
             };
-            let further = relations.enumerate();
-            let further =
-                further.map(|(index, relation)| (format!("pattern-{}", index + 1), relation));
+            let further = (1_usize..)
+                .zip(relations)
+                .map(|(index, relation)| (format!("pattern-{index}"), relation));
             let statement = Statement::Relations(first, further.collect());
             let mut rows = members.into_iter().map(|member| member.row);
             if let Some(row) = rows.next() {
@@ -258,14 +260,16 @@ fn polygon(
     }))
 }
 
-/// The patterns of `layout`: one for the seeds whose copies stand at the same steps.
+/// The patterns of `layout`: one for the seeds whose copies stand at the same steps. An instance
+/// whose copies are all `absent` from the sketch is suppressed.
 fn patterns(
     members: &[Bound],
+    absent: &HashSet<SketchEntityId>,
     layout: &SketchPatternLayout<Planar>,
     index: impl Fn([u16; 2]) -> Option<InstanceIndex>,
 ) -> Vec<SketchRelation<Planar>> {
     let mut seeds = Vec::<(&SketchEntityId, Copies)>::new();
-    let mut copied = std::collections::HashSet::new();
+    let mut copied = HashSet::new();
     for member in members {
         // A relation between two copies closes the ring of a circular pattern.
         if copied.contains(&member.from) || !copied.insert(&member.to) {
@@ -273,8 +277,9 @@ fn patterns(
         }
         let known = seeds.iter().position(|(seed, _)| *seed == &member.from);
         let at = known.unwrap_or_else(|| {
+            let idx = seeds.len();
             seeds.push((&member.from, Copies::new()));
-            seeds.len() - 1
+            idx
         });
         seeds[at].1.insert(member.steps, member.to.clone());
     }
@@ -286,8 +291,11 @@ fn patterns(
     let pattern = |(steps, seeds): (Vec<[u16; 2]>, Vec<(&SketchEntityId, Copies)>)| {
         let instances = steps.into_iter().map(|steps| {
             let entities = seeds.iter().filter_map(|(_, copies)| copies.get(&steps));
+            let suppressed = entities.clone().all(|copy| absent.contains(copy));
+            let entities = entities.filter(|_| !suppressed);
             Some(SketchPatternInstance {
                 entities: entities.cloned().collect(),
+                suppressed: suppressed.then_some(true),
                 ..SketchPatternInstance::new(index(steps)?)
             })
         });
@@ -367,7 +375,7 @@ fn circular(
         spacing,
         sides: Some(RunSides::One),
     };
-    patterns(members, &layout, |steps| {
+    patterns(members, context.deleted, &layout, |steps| {
         let step = u32::from(steps[0]);
         (step < instances).then(|| InstanceIndex(vec![i32::from(steps[0].cast_signed())]))
     })
@@ -459,7 +467,7 @@ impl Reader<'_> {
             counts.push((axis, instances));
         }
         let layout = SketchPatternLayout::Linear { directions };
-        patterns(members, &layout, |steps| {
+        patterns(members, self.context.deleted, &layout, |steps| {
             let steps = counts.iter().map(|(axis, count)| {
                 let step = steps[*axis];
                 (step < *count).then(|| i32::from(step.cast_signed()))
@@ -520,11 +528,19 @@ mod tests {
             }))
         };
         assert_eq!(
-            patterns(&members, &layout, index),
+            patterns(&members, &HashSet::new(), &layout, index),
             [
                 pattern(&["a", "b"], &[(1, &["a1", "b1"]), (2, &["a2", "b2"])]),
                 pattern(&["c"], &[(1, &["c1"])]),
             ]
         );
+        let absent = ["a1", "b1", "a2"].map(entity).into();
+        let stated = patterns(&members[..5], &absent, &layout, index);
+        let SketchRelation::Pattern(pattern) = &stated[0] else {
+            panic!("a pattern");
+        };
+        let instances = pattern.instances.iter();
+        let instances = instances.map(|instance| (instance.entities.len(), instance.suppressed));
+        assert_eq!(instances.collect::<Vec<_>>(), [(0, Some(true)), (2, None)]);
     }
 }

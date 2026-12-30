@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Core typed operation readers: `MaterializeSketchPlane`, `Extrude`,
 //! `MaterializeImportedBodies`, `Delete`, and `Transform`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -458,7 +459,12 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         match classify_delete_target(ctx, raw_id) {
             DeleteTargetKind::Body => body_ids.push(raw_id),
             DeleteTargetKind::Face => face_ids.push(raw_id),
-            DeleteTargetKind::Other => other_count += 1,
+            DeleteTargetKind::Other => {
+                let Some(next) = other_count.checked_add(1) else {
+                    return emit_native_step(ctx, step, "Delete target count overflow");
+                };
+                other_count = next;
+            }
         }
     }
 

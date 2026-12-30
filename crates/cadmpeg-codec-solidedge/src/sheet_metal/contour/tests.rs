@@ -510,6 +510,17 @@ fn base_contour_document_method_requires_both_corresponding_variable_relations()
 }
 
 #[test]
+fn base_contour_without_miter_keeps_inactive_cut_type_without_loss() {
+    let mut slots = control_slots();
+    slots.retain(|(after, _)| *after != 572);
+    slots.push((572, Slot::Double(1500.0)));
+    let result = decode(&open_profile(), &slots);
+    assert_eq!(integer(options(&result), "miter_position"), Some(44));
+    assert_eq!(integer(options(&result), "miter_cut_type"), Some(1500));
+    assert!(!codes(&result).iter().any(|code| code == UNREAD));
+}
+
+#[test]
 fn base_contour_rejects_unknown_miter_codes_and_keeps_the_code() {
     for (at, name) in [
         (348, "miter_type_1"),

@@ -43,6 +43,7 @@
 //!   null from the allocator for its ring buffer and aborts through the global allocation
 //!   error handler elsewhere, so an allocation that fails inside the decoder now panics or
 //!   aborts instead of returning an error.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod scan;
 
@@ -130,11 +131,12 @@ impl<'input> DecodeContext<'input> {
         let mut offset = 0;
         let allowance = self.per_expand_allowance();
         while offset < source.window().len() {
-            let frame = source
-                .child(source.start() + offset, source.end())
-                .ok_or_else(|| {
-                    CodecError::Malformed("Zstandard frame offset escapes input".into())
-                })?;
+            let start = source.start().checked_add(offset).ok_or_else(|| {
+                CodecError::Malformed("Zstandard frame offset overflows address space".into())
+            })?;
+            let frame = source.child(start, source.end()).ok_or_else(|| {
+                CodecError::Malformed("Zstandard frame offset escapes input".into())
+            })?;
             if let Some(facts) = frame_header(frame)?.1 {
                 let buffered = facts
                     .content_size
@@ -153,7 +155,9 @@ impl<'input> DecodeContext<'input> {
             if size == 0 || size > frame.window().len() {
                 return Err(CodecError::Malformed("invalid Zstandard frame size".into()));
             }
-            offset += size;
+            offset = offset
+                .checked_add(size)
+                .ok_or_else(|| CodecError::Malformed("Zstandard frame offset overflow".into()))?;
         }
         if offset == 0 {
             return Err(CodecError::Malformed("empty Zstandard stream".into()));
@@ -375,8 +379,17 @@ fn frame_header(mut frame: View<'_>) -> Result<(View<'_>, Option<FrameFacts>), C
         0
     } else {
         let descriptor = frame.req_u8()?;
-        let base = 1_u64 << (10 + u32::from(descriptor >> 3));
-        base + (base / 8) * u64::from(descriptor & 7)
+        let exponent = 10_u32
+            .checked_add(u32::from(descriptor >> 3))
+            .ok_or_else(|| CodecError::Malformed("Zstandard window exponent overflow".into()))?;
+        let base = 1_u64
+            .checked_shl(exponent)
+            .ok_or_else(|| CodecError::Malformed("Zstandard window base overflow".into()))?;
+        let mantissa = (base / 8)
+            .checked_mul(u64::from(descriptor & 7))
+            .ok_or_else(|| CodecError::Malformed("Zstandard window mantissa overflow".into()))?;
+        base.checked_add(mantissa)
+            .ok_or_else(|| CodecError::Malformed("Zstandard window size overflow".into()))?
     };
     let dictionary_bytes = match flags & 3 {
         0 => 0,
@@ -388,7 +401,11 @@ fn frame_header(mut frame: View<'_>) -> Result<(View<'_>, Option<FrameFacts>), C
     let content_size = match flags >> 6 {
         0 if single_segment => Some(u64::from(frame.req_u8()?)),
         0 => None,
-        1 => Some(u64::from(frame.req_u16_le()?) + 256),
+        1 => Some(
+            u64::from(frame.req_u16_le()?)
+                .checked_add(256)
+                .ok_or_else(|| CodecError::Malformed("Zstandard content size overflow".into()))?,
+        ),
         2 => Some(u64::from(frame.req_u32_le()?)),
         _ => Some(frame.req_u64_le()?),
     };
@@ -451,7 +468,10 @@ fn inspect_frame(frame: View<'_>) -> Result<Inspected, CodecError> {
     let (body, data) = frame_header(frame)?;
     let end = skip_body::<CodecError>(body, data.as_ref(), || Ok(()))?;
     Ok(Inspected {
-        size: end.read_len() - frame.read_len(),
+        size: end
+            .read_len()
+            .checked_sub(frame.read_len())
+            .ok_or_else(|| CodecError::Malformed("Zstandard frame length underflow".into()))?,
         data,
     })
 }

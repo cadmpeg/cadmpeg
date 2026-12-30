@@ -58,6 +58,7 @@ pub const DECLARED_CARRIER: &str = "carrier";
 pub struct SchemaToken<'a> {
     value: &'a str,
     offset: usize,
+    end: usize,
 }
 
 impl<'a> SchemaToken<'a> {
@@ -69,7 +70,7 @@ impl<'a> SchemaToken<'a> {
 
     #[must_use]
     pub(crate) const fn end(self) -> usize {
-        self.offset + self.value.len()
+        self.end
     }
 }
 
@@ -84,11 +85,12 @@ pub fn find_schema_token(prologue: &[u8]) -> Option<SchemaToken<'_>> {
         .enumerate()
         .filter(|(_, bytes)| *bytes == b"SCH_")
         .find_map(|(offset, _)| {
-            let mut end = offset + 4;
-            while end < prologue.len()
-                && (prologue[end].is_ascii_alphanumeric() || prologue[end] == b'_')
-            {
-                end += 1;
+            let mut end = offset.checked_add(4)?;
+            while let Some(&byte) = prologue.get(end) {
+                if !(byte.is_ascii_alphanumeric() || byte == b'_') {
+                    break;
+                }
+                end = end.checked_add(1)?;
             }
             schema_token(prologue, offset, end)
         })
@@ -111,7 +113,7 @@ fn schema_token(prologue: &[u8], offset: usize, end: usize) -> Option<SchemaToke
     let bytes = prologue.get(offset..end)?;
     is_schema_token(bytes).then_some(())?;
     let value = std::str::from_utf8(bytes).ok()?;
-    Some(SchemaToken { value, offset })
+    Some(SchemaToken { value, offset, end })
 }
 
 fn is_schema_token(bytes: &[u8]) -> bool {

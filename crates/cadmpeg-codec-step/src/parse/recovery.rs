@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded exchange statement recovery and DATA dependency closure.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::VecDeque;
 
 use cadmpeg_core::CodecError;
@@ -72,6 +74,7 @@ impl Parser<'_, '_, '_> {
     }
 
     fn give_up(&mut self, kind: &'static str, span: Range<usize>, cause: GiveUpCause) -> usize {
+        let index = self.given_up.len();
         self.given_up.push(GivenUpStatement {
             kind,
             span,
@@ -79,7 +82,7 @@ impl Parser<'_, '_, '_> {
             dropped: Vec::new(),
             lost: Vec::new(),
         });
-        self.given_up.len() - 1
+        index
     }
 
     fn give_up_unreadable(

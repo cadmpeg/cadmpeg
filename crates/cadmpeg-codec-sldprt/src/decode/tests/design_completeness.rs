@@ -34,7 +34,7 @@ fn shared_point_restatement_discards_only_the_replaced_relation_annotations() {
         &mut annotations,
         &mut [],
         crate::design_v11::Projection {
-            left_out_relations: vec![removed.clone()],
+            left_out_relations: vec![removed.to_string()],
             ..Default::default()
         },
         &mut Vec::new(),

@@ -141,7 +141,7 @@ impl<'a> Reader<'a> {
         let (feature, entries) = (&self.feature.id, self.context.entries);
         let names = self.record.parameters.keys().filter(|name| {
             let own = entries.owned(feature, name.as_str());
-            !own.is_some_and(|own| entries.repeats(own))
+            own.is_none_or(|own| !entries.repeats(own))
         });
         let names = names.map(ToString::to_string).collect::<Vec<_>>();
         let kept = names.iter().filter_map(|name| match self.held(name)? {

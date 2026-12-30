@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular and rectangular pattern constructions and their instances.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::work_geometry::POINT_DATA_TYPE_GUID;
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
@@ -530,12 +532,18 @@ pub struct DesignRectangularPatternDistribution {
 pub fn suppressed_instance_position(key: u32) -> Option<[u32; 2]> {
     let key = u64::from(key);
     let mut diagonal = key.checked_mul(2)?.isqrt().checked_sub(1)?;
-    while (diagonal + 1) * (diagonal + 2) / 2 < key {
-        diagonal += 1;
+    loop {
+        let triangle = diagonal
+            .checked_add(1)?
+            .checked_mul(diagonal.checked_add(2)?)?
+            / 2;
+        if triangle >= key {
+            let v = triangle.checked_sub(key)?;
+            let u = diagonal.checked_sub(v)?;
+            return Some([u32::try_from(u).ok()?, u32::try_from(v).ok()?]);
+        }
+        diagonal = diagonal.checked_add(1)?;
     }
-    let v = (diagonal + 1) * (diagonal + 2) / 2 - key;
-    let u = diagonal.checked_sub(v)?;
-    Some([u32::try_from(u).ok()?, u32::try_from(v).ok()?])
 }
 
 /// Direction record of one active rectangular-pattern direction.
@@ -950,7 +958,7 @@ impl DesignRectangularPatternInstances {
     pub fn instance_count(&self) -> usize {
         match self {
             Self::Bodies(instances) => instances.len(),
-            Self::Components { generated, .. } => generated.len() + 1,
+            Self::Components { .. } => self.frames().count(),
         }
     }
 

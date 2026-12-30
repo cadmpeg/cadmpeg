@@ -2,6 +2,8 @@
 //! The native features of objects whose construction has no neutral form
 //! (`docs/formats/rhino_3dm.md`, Native feature options).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -38,8 +40,23 @@ pub(crate) struct PendingNative {
 
 impl PendingNative {
     pub(crate) fn value_count(&self) -> usize {
-        let options = self.native_options.values().map(value_count);
-        options.chain(self.picks.values().map(Vec::len)).sum()
+        let mut total = 0_usize;
+        for option in self.native_options.values() {
+            let Some(count) = value_count(option) else {
+                return usize::MAX;
+            };
+            let Some(next) = total.checked_add(count) else {
+                return usize::MAX;
+            };
+            total = next;
+        }
+        for picks in self.picks.values() {
+            let Some(next) = total.checked_add(picks.len()) else {
+                return usize::MAX;
+            };
+            total = next;
+        }
+        total
     }
 }
 

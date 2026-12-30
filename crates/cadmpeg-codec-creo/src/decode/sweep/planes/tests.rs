@@ -325,6 +325,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         variables: None,
         segments: Some(crate::test_support::segment_table(vec![
             crate::feature::definitions::FeatureSegment {
+                construction: false,
                 kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                 directions: [None; 3],
                 center_id: Some(3),

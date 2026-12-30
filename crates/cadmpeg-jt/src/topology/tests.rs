@@ -56,3 +56,18 @@ fn jt_topological_dual_mesh_reconstructs_closed_tetrahedron() {
         },
     );
 }
+
+#[test]
+fn slot_stepping_handles_usize_max_and_empty_tables_without_overflow() {
+    assert_eq!(super::prev_slot(0, 0), None);
+    assert_eq!(super::next_slot(0, 0), None);
+    assert_eq!(super::prev_slot(3, 3), None);
+    assert_eq!(super::next_slot(3, 3), None);
+    assert_eq!(super::prev_slot(0, 3), Some(2));
+    assert_eq!(super::next_slot(2, 3), Some(0));
+    assert_eq!(
+        super::prev_slot(usize::MAX - 1, usize::MAX),
+        Some(usize::MAX - 2)
+    );
+    assert_eq!(super::next_slot(usize::MAX - 1, usize::MAX), Some(0));
+}

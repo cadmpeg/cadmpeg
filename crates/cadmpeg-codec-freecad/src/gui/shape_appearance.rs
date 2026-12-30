@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The materials of `ShapeAppearance` on bodies and faces.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -154,7 +155,16 @@ pub(super) fn transfer_shape_appearances(
                     &appearance_id,
                     object_id,
                     |plan, _| {
-                        let live = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
+                        let live = ir
+                            .model
+                            .appearance_bindings
+                            .len()
+                            .checked_add(retired.live_bindings(plan))
+                            .ok_or_else(|| {
+                                CodecError::Malformed(
+                                    "GUI shape appearance binding count overflows".into(),
+                                )
+                            })?;
                         binding_id(format_args!(
                             "fcstd:appearance:binding#shape-material:{provider_key}:{live}"
                         ))
@@ -231,8 +241,11 @@ pub(super) fn material_appearance(
         cadmpeg_ir::scalar::FiniteReal::new(value)
             .ok_or_else(|| CodecError::malformed(format_args!("GUI material {name} is non-finite")))
     };
+    let face_ordinal = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("GUI material face index overflows".into()))?;
     Ok(Appearance {
-        name: Some(format!("{provider_name} face {} material", index + 1)),
+        name: Some(format!("{provider_name} face {face_ordinal} material")),
         asset_guid: (!material.uuid.is_empty()).then(|| material.uuid.clone()),
         properties: [
             (

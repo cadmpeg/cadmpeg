@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `AllFeatur` generated-entity tables and walker-order entity graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
@@ -431,35 +433,61 @@ pub(crate) fn entity_graph(
         return Ok((Vec::new(), Vec::new()));
     }
     let mut entities = Vec::new();
-    let mut offset = 0;
+    let mut offset = 0_usize;
     while let Some(token) = psb::token_at(payload, offset) {
-        offset += token.length;
+        offset = offset
+            .checked_add(token.length)
+            .ok_or_else(|| CodecError::malformed("creo feature entity offset overflow"))?;
         if token.kind != psb::TokenKind::NamedRecord || token.length < 3 {
             continue;
         }
-        let name_start = token.offset + 2;
-        let name_end = token.offset + token.length - 1;
+        let type_offset = token
+            .offset
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("creo feature entity type offset overflow"))?;
+        let name_start = token
+            .offset
+            .checked_add(2)
+            .ok_or_else(|| CodecError::malformed("creo feature entity name offset overflow"))?;
+        let name_end = token
+            .offset
+            .checked_add(token.length)
+            .and_then(|end| end.checked_sub(1))
+            .ok_or_else(|| CodecError::malformed("creo feature entity name end overflow"))?;
         let entity_id = u32::try_from(entities.len())
             .map_err(|_| CodecError::malformed("creo feature entity id exceeds u32"))?;
-        let name_bytes = &payload[name_start..name_end];
+        let name_bytes = payload
+            .get(name_start..name_end)
+            .ok_or_else(|| CodecError::malformed("creo feature entity name out of bounds"))?;
+        let type_byte = payload
+            .get(type_offset)
+            .copied()
+            .ok_or_else(|| CodecError::malformed("creo feature entity type out of bounds"))?;
         entities.push(FeatureEntity {
             entity_id,
-            type_byte: payload[token.offset + 1],
+            type_byte,
             name: String::from_utf8_lossy(name_bytes).into_owned(),
             offset: token.offset,
         });
     }
     let mut source = None;
     let mut references = Vec::new();
-    let mut next_entity = 0;
-    let mut offset = 0;
+    let mut next_entity = 0_usize;
+    let mut offset = 0_usize;
     while let Some(token) = psb::token_at(payload, offset) {
-        offset += token.length;
+        offset = offset
+            .checked_add(token.length)
+            .ok_or_else(|| CodecError::malformed("creo feature entity offset overflow"))?;
         if token.kind == psb::TokenKind::NamedRecord {
             source = entities.get(next_entity).map(|entity| entity.entity_id);
-            next_entity += 1;
+            next_entity = next_entity
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("creo feature entity index overflow"))?;
         } else if token.kind == psb::TokenKind::EntityReference {
-            let Ok((target_entity_id, _)) = psb::reference_id(payload, token.offset + 1) else {
+            let ref_start = token.offset.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("creo feature entity reference offset overflow")
+            })?;
+            let Ok((target_entity_id, _)) = psb::reference_id(payload, ref_start) else {
                 continue;
             };
             references.push(FeatureEntityReference {
@@ -479,7 +507,7 @@ pub(super) fn read_entries(
 ) -> Option<Vec<FeatureEntityTableEntry>> {
     let count = usize::try_from(count).ok()?;
     let remaining = payload.len().checked_sub(body_start)?;
-    if count > remaining / 2 {
+    if count > remaining.checked_div(2)? {
         return None;
     }
     let mut entries = Vec::new();
@@ -569,20 +597,20 @@ pub(super) fn read_entries(
                 EntryPayload::Related(related) => Some(related.state.as_u8()),
                 EntryPayload::LoopHead { .. } | EntryPayload::Plain { .. } => None,
             };
-            let terminal_table_separator = (index + 1 == count
+            let after_state = body_start.checked_add(1)?;
+            let trailer_end = body_start.checked_add(3)?;
+            let terminal_table_separator = (index.checked_add(1)? == count
                 && terminal_state.is_some()
-                && payload.get(body_start + 1..body_start + 3)
-                    == Some(&[0xf2, psb::token::ENTITY_REF]))
-            .then_some(body_start + 1);
+                && payload.get(after_state..trailer_end) == Some(&[0xf2, psb::token::ENTITY_REF]))
+            .then_some(after_state);
             let end_offset = if let Some(end_offset) = terminal_table_separator {
                 end_offset
             } else {
-                body_start
-                    + payload
-                        .get(body_start..)?
-                        .iter()
-                        .position(|&byte| byte == 0xe3)?
-                    + 1
+                let relative = payload
+                    .get(body_start..)?
+                    .iter()
+                    .position(|&byte| byte == 0xe3)?;
+                body_start.checked_add(relative)?.checked_add(1)?
             };
             entries.push(FeatureEntityTableEntry {
                 entity_id: id,
@@ -613,7 +641,10 @@ pub(crate) fn entity_tables(
         if count == 0 {
             continue;
         }
-        if payload.get(after_table_class..after_table_class + 2) != Some(&[0xfb, 0xe3]) {
+        let Some(entries_start) = after_table_class.checked_add(2) else {
+            continue;
+        };
+        if payload.get(after_table_class..entries_start) != Some(&[0xfb, 0xe3]) {
             continue;
         }
         let Some(&(_, row_end, feature_id)) = spans
@@ -622,7 +653,10 @@ pub(crate) fn entity_tables(
         else {
             continue;
         };
-        let Some(entries) = read_entries(&payload[..row_end], after_table_class + 2, count) else {
+        let Some(row_slice) = payload.get(..row_end) else {
+            continue;
+        };
+        let Some(entries) = read_entries(row_slice, entries_start, count) else {
             continue;
         };
         let mut table_surface_ids = BTreeSet::new();

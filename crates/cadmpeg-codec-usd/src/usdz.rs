@@ -2,6 +2,8 @@
 //! USDZ packages (spec §1): a ZIP archive whose first member is the root
 //! layer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -112,12 +114,14 @@ struct Admitted {
 
 fn admit(name: &str, data_len: usize, end: u32, central_len: u32, count: u16) -> Option<Admitted> {
     let name_len = u16::try_from(name.len()).ok()?;
-    let unpadded = usize::try_from(end)
-        .ok()?
-        .checked_add(LOCAL_HEADER_LEN + usize::from(name_len))?;
-    let mut padding = (DATA_ALIGNMENT - unpadded % DATA_ALIGNMENT) % DATA_ALIGNMENT;
+    let header_len = LOCAL_HEADER_LEN.checked_add(usize::from(name_len))?;
+    let unpadded = usize::try_from(end).ok()?.checked_add(header_len)?;
+    let rem = unpadded.checked_rem(DATA_ALIGNMENT)?;
+    let mut padding = DATA_ALIGNMENT
+        .checked_sub(rem)?
+        .checked_rem(DATA_ALIGNMENT)?;
     if padding > 0 && padding < usize::from(PADDING_HEADER_LEN) {
-        padding += DATA_ALIGNMENT;
+        padding = padding.checked_add(DATA_ALIGNMENT)?;
     }
     let end = u32::try_from(unpadded.checked_add(padding)?.checked_add(data_len)?).ok()?;
     let central_len = central_len
@@ -225,10 +229,13 @@ fn package_by(
         u16_le(&mut out, member.padding_len);
         out.extend_from_slice(name.as_bytes());
         if member.padding_len > 0 {
-            let filler = member.padding_len - PADDING_HEADER_LEN;
-            u16_le(&mut out, PADDING_ID);
-            u16_le(&mut out, filler);
-            out.resize(out.len() + usize::from(filler), 0);
+            if let Some(filler) = member.padding_len.checked_sub(PADDING_HEADER_LEN) {
+                u16_le(&mut out, PADDING_ID);
+                u16_le(&mut out, filler);
+                if let Some(new_len) = out.len().checked_add(usize::from(filler)) {
+                    out.resize(new_len, 0);
+                }
+            }
         }
         out.extend_from_slice(data);
         debug_assert_eq!(u32::try_from(out.len()).ok(), Some(member.end));

@@ -14,6 +14,8 @@
 //! (`export:dependency.cycle-broken`). A Fusion user parameter holds no
 //! tolerance, so a fit is written as none (`export:fit.dropped`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -388,9 +390,9 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     );
     let driven = driven_candidates
         .iter()
-        .enumerate()
-        .map(|(position, (parameter, form))| {
-            let name = names.of(candidates.len() + position);
+        .zip(names.after(candidates.len()))
+        .map(|((parameter, form), name)| {
+            let name = name.as_str();
             DrivenParameter {
                 source: parameter.id.clone(),
                 name: name.to_owned(),
@@ -1405,12 +1407,11 @@ struct Names(Vec<String>);
 
 impl Names {
     fn new(candidates: &[(&DesignParameter, Form)], mut taken: TakenNames) -> Self {
-        let bases = candidates
-            .iter()
-            .enumerate()
-            .map(|(position, (parameter, _))| {
+        let bases = (1_usize..)
+            .zip(candidates)
+            .map(|(number, (parameter, _))| {
                 parameter.name.as_ref().map_or_else(
-                    || format!("p{}", position + 1),
+                    || format!("p{number}"),
                     |name| {
                         cadmpeg_ir::codec::taken_names::legal_identifier(name.as_str(), reserved)
                     },
@@ -1430,5 +1431,9 @@ impl Names {
 
     fn of(&self, position: usize) -> &str {
         &self.0[position]
+    }
+
+    fn after(&self, start: usize) -> &[String] {
+        self.0.get(start..).unwrap_or(&[])
     }
 }

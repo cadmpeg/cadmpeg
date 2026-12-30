@@ -6,6 +6,8 @@
 //! the joints and occurrences that their relationships name exist. Values
 //! are scaled to millimetres, kilograms, and radians.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};

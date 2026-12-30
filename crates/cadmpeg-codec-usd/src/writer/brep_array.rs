@@ -393,7 +393,7 @@ impl<'ir> Writer<'ir, '_> {
         workers: usize,
     ) -> usize {
         const IN_FLIGHT: u64 = 256 << 20;
-        const FACE_WEIGHT: u64 = 64 << 10;
+        const FACE_WEIGHT: u64 = 16 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
         let wave_len = if workers <= 1 || bodies.len() < 4 {
