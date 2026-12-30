@@ -315,7 +315,7 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
                 object: format_args!("VisibGeom:surface_directrix#{}", record.surface_id),
             },
         )?;
-        source_carriers.admit_procedural_surface(
+        source_carriers.admit_procedural(
             ir,
             &surface_id,
             cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
@@ -497,7 +497,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
                 object: format_args!("VisibGeom:curve#{}", replay.curve_id),
             },
         )?;
-        source_carriers.admit_procedural_surface(
+        source_carriers.admit_procedural(
             ir,
             &surface_id,
             cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
@@ -685,7 +685,7 @@ pub(in super::super) fn transfer_positional_ruled_arc_z_surfaces(
             "positional_ruled_arc_z_construction",
             Exactness::Derived,
         )?;
-        source_carriers.admit_procedural_surface(
+        source_carriers.admit_procedural(
             ir,
             &surface_id,
             ProceduralSurface::new(

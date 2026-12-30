@@ -159,3 +159,18 @@ fn symmetric_angle_mode_reads_its_angular_dimension() {
     );
     assert_eq!(angle, Some(super::super::RevolutionAngle::Symmetric(90.0)));
 }
+
+#[test]
+fn symmetric_full_turn_row_agrees_with_to_angle_full_turn() {
+    let one_sided = revolution_row(TO_ANGLE_CHOICES);
+    let mut symmetric = revolution_row(SYMMETRIC_ANGLE_CHOICES);
+    symmetric.body_offset = 200;
+    symmetric.offset = 199;
+    let extents = super::super::revolution_extents(
+        &[one_sided, symmetric],
+        &[angular_dimension(17, Some(360.0), 500)],
+    );
+    assert_eq!(extents.len(), 1);
+    assert_eq!(extents[0].feature_id, 17);
+    assert_eq!(extents[0].offset, 112);
+}

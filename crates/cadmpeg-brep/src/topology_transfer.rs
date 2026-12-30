@@ -1153,7 +1153,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
                             PolygonalSurface::from_scaled_deflection(
                                 mesh.vertices(),
-                                triangulation.triangles().to_vec(),
+                                mesh.triangles(),
                                 triangulation.deflection,
                                 *deflection_scale,
                             )
@@ -1518,7 +1518,8 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 ));
             }
         };
-        let id = Self::polygon_curve_id(edge, ordinal, false)?;
+        let id = CurveId::mint(format!("{}:polygon:{}", edge.as_str(), ordinal + 1))
+            .map_err(CodecError::malformed)?;
         ir.geometry.curves.push(Curve {
             source_object: Some(self.source_association()?),
             ..Curve::new(
@@ -1536,36 +1537,10 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             ..
         } = representation
         {
-            let IndexedPolygon {
-                mut samples,
-                deflection,
-            } = self.indexed_polygon(polygons[1], *triangulation)?;
-            ir.geometry.curves.push(Curve {
-                source_object: Some(self.source_association()?),
-                ..Curve::new(
-                    Self::polygon_curve_id(edge, ordinal, true)?,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
-                        place_polyline_samples(&mut samples, carrier_transform)?;
-                        PolylineCurve::from_scaled_deflection(samples, deflection, scale)
-                            .map_err(|error| CodecError::Malformed(error.to_string()))?
-                    })),
-                )
-            });
+            // discarded-value: validate the secondary seam polygon bounds without emitting an unreferenced curve.
+            let _ = self.indexed_polygon(polygons[1], *triangulation)?;
         }
         Ok(id)
-    }
-
-    fn polygon_curve_id(
-        edge: &EdgeId,
-        ordinal: usize,
-        secondary: bool,
-    ) -> Result<CurveId, CodecError> {
-        let id = if secondary {
-            format!("{}:polygon:{}:secondary", edge.as_str(), ordinal + 1)
-        } else {
-            format!("{}:polygon:{}", edge.as_str(), ordinal + 1)
-        };
-        CurveId::mint(id).map_err(CodecError::malformed)
     }
 
     fn indexed_polygon(
@@ -2061,6 +2036,17 @@ fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2
     range.filter(|range| range[0] < range[1])
 }
 
+fn snap_range_to_domain(
+    range: [FiniteReal; 2],
+    domain: IncreasingParameterInterval,
+    tolerances: [f64; 2],
+) -> Option<[FiniteReal; 2]> {
+    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
+    let allowances = tolerances.map(|tolerance| tolerance.min(neighborhood));
+    let [start, end] = range.map(|parameter| snap_to_domain(parameter.get(), domain, allowances));
+    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+}
+
 fn normalize_pcurve_parameter_range(
     geometry: &PcurveGeometry,
     range: Option<[FiniteReal; 2]>,
@@ -2096,11 +2082,8 @@ fn normalize_pcurve_parameter_range(
         .map(FiniteReal::get)
         .chain(domain.endpoints())
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
-    let tolerance = (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min(neighborhood);
-    let [start, end] =
-        range.map(|parameter| snap_to_domain(parameter.get(), domain, [tolerance; 2]));
-    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+    let tolerance = scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY;
+    snap_range_to_domain(range, domain, [tolerance; 2])
 }
 
 fn transformed_pcurve_geometry(
@@ -2342,36 +2325,43 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
         })
 }
 
+fn place_solved<S: Clone, G, E: std::fmt::Display>(
+    solved: Option<&S>,
+    transform: Transform,
+    place: impl FnOnce(Box<S>, Transform) -> Result<G, E>,
+) -> Result<Option<G>, CodecError> {
+    uniform_scale(transform)?;
+    let Some(basis) = solved.cloned() else {
+        return Ok(None);
+    };
+    place(Box::new(basis), transform)
+        .map(Some)
+        .map_err(CodecError::malformed)
+}
+
 fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
 ) -> Result<Option<CurveGeometry>, CodecError> {
-    uniform_scale(transform)?;
-    let Some(basis) = geometry.solved().cloned() else {
-        return Ok(None);
-    };
-    Ok(Some(CurveGeometry::Solved(
-        SolvedCurveGeometry::Transformed(
-            cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ),
-    )))
+    place_solved(geometry.solved(), transform, |basis, transform| {
+        cadmpeg_ir::geometry::PlacedCurve::try_new(basis, transform)
+            .map(|placed| CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed)))
+    })
 }
 
 fn transform_surface(
     geometry: &SurfaceGeometry,
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
-    uniform_scale(transform)?;
-    let Some(basis) = geometry.solved().cloned() else {
-        return Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+    Ok(
+        place_solved(geometry.solved(), transform, |basis, transform| {
+            cadmpeg_ir::geometry::PlacedSurface::try_new(basis, transform)
+                .map(|placed| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed)))
+        })?
+        .unwrap_or(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: None,
-        }));
-    };
-    Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
-        cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-    )))
+        })),
+    )
 }
 
 fn place_polyline_samples(
@@ -2765,28 +2755,40 @@ fn select_pcurve_representation<'a>(
     Ok(matched)
 }
 
+fn select_edge_representation<'a>(
+    edge: usize,
+    representations: &'a [TextEdgeRepresentation],
+    matches_kind: impl Fn(&TextEdgeRepresentation) -> bool,
+    equivalent: impl Fn(&TextEdgeRepresentation, &TextEdgeRepresentation) -> bool,
+    conflict_msg: &str,
+) -> Result<Option<(usize, &'a TextEdgeRepresentation)>, CodecError> {
+    let mut matches = representations
+        .iter()
+        .enumerate()
+        .filter(|(_, representation)| matches_kind(representation));
+    let Some(first) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.any(|(_, representation)| !equivalent(first.1, representation)) {
+        return Err(CodecError::malformed(format_args!(
+            "edge TShape {edge} has {conflict_msg}"
+        )));
+    }
+    Ok(Some(first))
+}
+
 fn select_exact_curve_representation<'a>(
     edge: usize,
     representations: &'a [TextEdgeRepresentation],
     tables: &Tables<'_>,
 ) -> Result<Option<(usize, &'a TextEdgeRepresentation)>, CodecError> {
-    let mut matches = representations
-        .iter()
-        .enumerate()
-        .filter(|(_, representation)| {
-            matches!(representation, TextEdgeRepresentation::Curve3d { .. })
-        });
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.any(|(_, representation)| {
-        !equivalent_exact_curve_representation(first.1, representation, tables)
-    }) {
-        return Err(CodecError::malformed(format_args!(
-            "edge TShape {edge} has non-equivalent 3D curve representations"
-        )));
-    }
-    Ok(Some(first))
+    select_edge_representation(
+        edge,
+        representations,
+        |representation| matches!(representation, TextEdgeRepresentation::Curve3d { .. }),
+        |left, right| equivalent_exact_curve_representation(left, right, tables),
+        "non-equivalent 3D curve representations",
+    )
 }
 
 fn equivalent_exact_curve_representation(
@@ -2828,26 +2830,20 @@ fn unique_fallback_polygon_representation(
     edge: usize,
     representations: &[TextEdgeRepresentation],
 ) -> Result<Option<(usize, &TextEdgeRepresentation)>, CodecError> {
-    let mut matches = representations
-        .iter()
-        .enumerate()
-        .filter(|(_, representation)| {
+    select_edge_representation(
+        edge,
+        representations,
+        |representation| {
             matches!(
                 representation,
                 TextEdgeRepresentation::Polygon3d { .. }
                     | TextEdgeRepresentation::PolygonOnTriangulation { .. }
                     | TextEdgeRepresentation::PolygonPair { .. }
             )
-        });
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "edge TShape {edge} has multiple fallback polygon representations"
-        )));
-    }
-    Ok(Some(first))
+        },
+        |_, _| false,
+        "multiple fallback polygon representations",
+    )
 }
 
 /// An OCCT trimmed curve keeps its basis parameter, and a CADIR subset curve
@@ -2971,13 +2967,9 @@ pub fn normalize_occt_curve_range(
                 return range;
             };
             let [lower, upper] = domain.endpoints();
-            let neighborhood = 0.25 * upper - 0.25 * lower;
-            let allowances = [lower, upper].map(|boundary| {
-                (EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0)).min(neighborhood)
-            });
-            let [start, end] =
-                range?.map(|parameter| snap_to_domain(parameter.get(), domain, allowances));
-            Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+            let allowances = [lower, upper]
+                .map(|boundary| EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0));
+            snap_range_to_domain(range?, domain, allowances)
         }
         _ => range,
     }

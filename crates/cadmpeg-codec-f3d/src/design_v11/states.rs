@@ -416,6 +416,7 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) head_working: BTreeSet<BodyId>,
     pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) restated: stored_consumed::Restated,
     /// The features whose changed bodies the stored states give.
@@ -428,6 +429,7 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    head_working: BTreeSet<BodyId>,
     pose_gap: Option<PoseGap>,
     pairs: stored_consumed::PairBodies,
     /// The bodies that are not current, by the feature after which a state can
@@ -1108,6 +1110,7 @@ struct AttemptCore {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    head_working: BTreeSet<BodyId>,
     pose_gap: Option<PoseGap>,
     pairs: stored_consumed::PairBodies,
     unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
@@ -1129,6 +1132,7 @@ fn attempt_with<B: WalkBackend>(
     let mut found = Vec::new();
     let mut pose_gap = None;
     let mut head_consumed = BTreeMap::new();
+    let mut head_working = BTreeSet::new();
     let mut inferred = BTreeSet::new();
     let mut unread = BTreeMap::new();
     let mut reader = Reader {
@@ -1150,6 +1154,7 @@ fn attempt_with<B: WalkBackend>(
         digests: DigestCache::with_ledger(ledger, MAX_DIGEST_CACHE_BYTES),
         losses: &mut found,
         head_consumed: &mut head_consumed,
+        head_working: &mut head_working,
         inferred: &mut inferred,
     };
     let read = reader.read_with(walk.histories, scope_index, backend, &mut carried);
@@ -1201,6 +1206,7 @@ fn attempt_with<B: WalkBackend>(
             projected_ends,
             losses: found,
             head_consumed,
+            head_working,
             pose_gap,
             pairs,
             unbound,
@@ -1252,6 +1258,7 @@ fn attempt_deferred(
                 projected_ends: core.projected_ends,
                 losses: core.losses,
                 head_consumed: core.head_consumed,
+                head_working: core.head_working,
                 pose_gap: core.pose_gap,
                 pairs: core.pairs,
             },
@@ -1304,6 +1311,7 @@ fn attempt(
                 projected_ends: core.projected_ends,
                 losses: core.losses,
                 head_consumed: core.head_consumed,
+                head_working: core.head_working,
                 pose_gap: core.pose_gap,
                 pairs: core.pairs,
                 unbound: core.unbound,
@@ -1327,6 +1335,7 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            head_working,
             pose_gap,
             pairs,
             unbound,
@@ -1344,6 +1353,7 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                head_working,
                 pose_gap,
                 restated,
                 stated_outputs,
@@ -3806,6 +3816,8 @@ struct Reader<'r, 'c> {
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
     head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
+    /// The bodies of the kernel that the states omit.
+    head_working: &'r mut BTreeSet<BodyId>,
     /// The features whose state after them the walk infers.
     inferred: &'r mut BTreeSet<FeatureId>,
 }
@@ -4442,6 +4454,7 @@ impl<'r> Reader<'r, '_> {
             let Some(read) = backend.walk_read(&walks, index) else {
                 continue;
             };
+            self.head_working.extend(read.head_working.iter().cloned());
             for (&key, body) in &read.head_consumed {
                 let entry_key = (history.name.to_owned(), key);
                 if seen_head_keys.insert(entry_key.clone()) {

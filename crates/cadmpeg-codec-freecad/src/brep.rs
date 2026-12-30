@@ -229,16 +229,17 @@ pub(crate) fn direct_shape_entry(
             property.id
         )));
     }
-    let mut parts = root.children().filter(|node| node.has_tag_name("Part"));
-    let Some(part) = parts.next() else {
-        return Ok(None);
-    };
-    if parts.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
+    let Some(part) = crate::native::unique_child_element(
+        root,
+        "Part",
+        format_args!(
             "exact-shape property {} has multiple direct Part carriers",
             property.id
-        )));
-    }
+        ),
+    )?
+    else {
+        return Ok(None);
+    };
     Ok(part
         .attribute("file")
         .filter(|file| !file.is_empty())

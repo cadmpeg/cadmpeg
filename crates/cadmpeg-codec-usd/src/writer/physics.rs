@@ -1387,6 +1387,9 @@ impl Writer<'_, '_> {
                 .cloned()
                 .unwrap_or_default();
             let mut metadata = vec![api_schemas(&["PhysicsMaterialAPI"])];
+            if material.data.is_some() {
+                metadata.push(api_schemas(&[crate::design::MATERIAL_DATA_API]));
+            }
             metadata.extend(settings_schemas);
             metadata.extend(super::display_name(material.name.as_deref(), &name));
             self.prim_head("def Material", &name, &metadata);
@@ -1429,6 +1432,9 @@ impl Writer<'_, '_> {
                         None => self.unwritten.physics_properties += 1,
                     }
                 }
+            }
+            if let Some(data) = &material.data {
+                self.material_data(data);
             }
             self.out.close();
         }
