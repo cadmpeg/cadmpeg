@@ -78,6 +78,21 @@ mod tests {
     }
 
     #[test]
+    fn a_spline_without_end_knots_joins_the_chain() {
+        let spline = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 1.0, 2.0, 3.0],
+            vec![Point2::new(10.0, 0.0), Point2::new(20.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        let first = line([0.0, 0.0], [10.0, 0.0]);
+        let curves = [first, PlanarCurve::Nurbs(spline)];
+        assert_eq!(chain(&curves), Some(vec![0, 1]));
+    }
+
+    #[test]
     fn curves_that_part_or_branch_make_no_chain() {
         let one = line([0.0, 0.0], [1.0, 0.0]);
         let apart = line([2.0, 0.0], [3.0, 0.0]);
