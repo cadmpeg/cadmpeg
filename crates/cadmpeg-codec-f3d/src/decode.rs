@@ -2261,7 +2261,7 @@ impl<'a> F3dDecodeSession<'a> {
             prereqs.xref_table(),
             inputs.model_body_maps_empty,
         )?;
-        Ok(kind == DocumentKind::Model)
+        Ok(kind == DocumentKind::Assembly)
     }
 
     fn project_scope_images(

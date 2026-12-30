@@ -251,16 +251,19 @@ fn empty_model_maps_with_outgoing_references_are_an_assembly_without_docstruct()
         .contains_key("docstruct_type"));
 }
 
-/// The complete and the container route over one document.
-fn decode_both(archive: &[u8]) -> [EditableDecodeResult; 2] {
+/// One document at each decode depth.
+fn decode_depths(archive: &[u8]) -> [EditableDecodeResult; 3] {
+    use cadmpeg_core::decode::DecodeDepth;
     [
-        DecodeOptions::default(),
-        DecodeOptions {
-            demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-            ..DecodeOptions::default()
-        },
+        DecodeDepth::Container,
+        DecodeDepth::Geometry,
+        DecodeDepth::Design,
     ]
-    .map(|options| {
+    .map(|depth| {
+        let options = DecodeOptions {
+            demand: depth.into(),
+            ..DecodeOptions::default()
+        };
         EditableDecodeResult::from(
             F3dCodec
                 .decode(&mut Cursor::new(archive), &options)
@@ -314,7 +317,7 @@ fn an_unreadable_document_type_keeps_the_geometry_errors() {
         properties_payload(br#"{"docstruct":{"version":"1.0.0"}}"#),
         properties_payload(br#"{"docstruct":{"type":1}}"#),
     ] {
-        for decoded in decode_both(&referencing_f3d_with_properties(Some(&properties))) {
+        for decoded in decode_depths(&referencing_f3d_with_properties(Some(&properties))) {
             for code in [
                 F3dLossCode::GeometryNotTransferred,
                 F3dLossCode::TopologyNotTransferred,
@@ -340,7 +343,7 @@ fn an_unstated_document_type_is_an_assembly_without_a_geometry_error() {
     let empty_slot = 0_u32.to_le_bytes().to_vec();
     let undeclared = properties_payload(b"{}");
     for properties in [None, Some(empty_slot), Some(undeclared)] {
-        for decoded in decode_both(&referencing_f3d_with_properties(properties.as_deref())) {
+        for decoded in decode_depths(&referencing_f3d_with_properties(properties.as_deref())) {
             assert!(decoded
                 .report()
                 .losses
@@ -359,7 +362,7 @@ fn an_unstated_document_type_is_an_assembly_without_a_geometry_error() {
 #[test]
 fn an_unreadable_subtype_is_charged_and_keeps_the_document_type() {
     let properties = properties_payload(br#"{"docstruct":{"type":"assembly-design","subtype":7}}"#);
-    for decoded in decode_both(&referencing_f3d_with_properties(Some(&properties))) {
+    for decoded in decode_depths(&referencing_f3d_with_properties(Some(&properties))) {
         let attributes = docstruct_attributes(&decoded);
         assert_eq!(
             attributes.get("docstruct_type").map(String::as_str),
