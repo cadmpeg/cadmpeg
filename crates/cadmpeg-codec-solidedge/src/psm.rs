@@ -254,7 +254,7 @@ pub(crate) fn open_cluster_maps<'a, 's>(
 }
 
 /// The space-map stream path of cluster `cluster_id` (§3.1).
-fn space_map_stream(cluster_id: u32) -> Option<String> {
+pub(crate) fn space_map_stream(cluster_id: u32) -> Option<String> {
     let shift: u32 = u32::BITS.checked_sub(SERIAL_BITS)?;
     if cluster_id.checked_shr(shift)? != 0 {
         return None;
@@ -263,9 +263,9 @@ fn space_map_stream(cluster_id: u32) -> Option<String> {
     Some(format!("PSMspacemap/{shifted:#010x}"))
 }
 
-/// Parse `PSMclustertable` and return the cluster identifiers assigned to
-/// `PSMcluster0`, in stored order (§3.1).
-fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
+/// Parse `PSMclustertable` into `(stream_name, cluster_ids)` entries in stored
+/// order (§3.1).
+pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
     if bytes.get(..cluster_table_header::MAGIC_VALUE.len())? != cluster_table_header::MAGIC_VALUE {
         return None;
     }
@@ -282,7 +282,7 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     {
         return None;
     }
-    let mut found = None;
+    let mut entries = Vec::new();
     for expected in 0..count {
         if *bytes.get(at.checked_add(cluster_table_entry::FLAG)?)?
             != cluster_table_entry::FLAG_VALUE
@@ -320,15 +320,25 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
             }
             cids.push(cid);
         }
+        entries.push((name, cids));
+        at = name_end;
+    }
+    (at == bytes.len()).then_some(entries)
+}
+
+/// Parse `PSMclustertable` and return the cluster identifiers assigned to
+/// `PSMcluster0`, in stored order (§3.1).
+fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
+    let mut found = None;
+    for (name, cids) in cluster_entries(bytes)? {
         if name == CLUSTER_ZERO_NAME {
             if found.is_some() || cids.is_empty() {
                 return None;
             }
             found = Some(cids);
         }
-        at = name_end;
     }
-    (at == bytes.len()).then_some(found?)
+    found
 }
 
 const OBJECT_WORK_FLOOR: usize = 1 << 24;
@@ -487,6 +497,10 @@ impl<'a> Cluster<'a> {
                 losses.push(loss);
             }
         }
+    }
+
+    pub(crate) fn item_count(&self) -> usize {
+        self.items.len()
     }
 
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {

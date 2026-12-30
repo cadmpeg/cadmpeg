@@ -28,6 +28,7 @@ mod display;
 mod draft_move;
 mod drawing;
 mod dressup;
+mod dynamic_attrs;
 mod embedded;
 mod extent_proofs;
 mod extents;
