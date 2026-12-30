@@ -249,6 +249,11 @@ fn a_parasolid_result_with_empty_user_fields_decodes_without_give_up() {
     assert!(bodies.parasolid.is_empty());
     assert!(bodies.retained.is_empty());
     assert!(
+        bodies.given_up.is_empty(),
+        "expected no given-up part, got {}",
+        bodies.given_up.len()
+    );
+    assert!(
         losses.iter().all(|loss| !gives_up(&loss.code)),
         "expected no give-up loss, got {losses:?}"
     );
