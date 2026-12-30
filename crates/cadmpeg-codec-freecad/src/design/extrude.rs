@@ -243,10 +243,9 @@ fn part_extrusion(
         let class = required!(face_maker_class(stored_class));
         if crate::native::property(properties, "FaceMakerMode").is_some()
             && required!(u32::try_from(required!(super::integer_property(
-                ctx,
                 properties,
                 "FaceMakerMode"
-            )?))
+            )))
             .ok())
                 != face_maker_mode(&class)
         {
@@ -258,7 +257,7 @@ fn part_extrusion(
     };
     let inner_wire_taper = if crate::native::property(properties, "InnerWireTaper").is_some() {
         Some(
-            match required!(super::integer_property(ctx, properties, "InnerWireTaper")?) {
+            match required!(super::integer_property(properties, "InnerWireTaper")) {
                 0 => ReadInnerTaper::Inverted,
                 1 => ReadInnerTaper::SameAsOuter,
                 _ => return Ok(None),
@@ -502,13 +501,12 @@ fn pad_side(
     legacy_two_lengths: bool,
 ) -> Result<Option<ReadSide>, CodecError> {
     let termination = required!(termination(
-        ctx,
         kind,
         properties,
         links,
         side,
         legacy_two_lengths
-    )?);
+    ));
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
     let angle = match (taper_angle(properties, names.taper), &termination) {
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
@@ -523,56 +521,48 @@ fn pad_side(
 }
 
 fn termination(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
     side: u8,
     legacy_two_lengths: bool,
-) -> Result<Option<ReadTermination>, CodecError> {
+) -> Option<ReadTermination> {
     let suffix = if side == 1 { "" } else { "2" };
     let termination_type = if legacy_two_lengths {
         0
     } else {
-        required!(super::enumeration_selector(
-            properties,
-            &format!("Type{suffix}"),
-            0
-        ))
+        super::enumeration_selector(properties, &format!("Type{suffix}"), 0)?
     };
     let offset = if crate::native::property(properties, &format!("Offset{suffix}")).is_some() {
-        Some(Length::from_assigned_real(required!(super::scalar_named(
+        Some(Length::from_assigned_real(super::scalar_named(
             properties,
             &format!("Offset{suffix}"),
-        ))))
+        )?))
     } else {
         None
     };
-    Ok(match termination_type {
-        0 => Some(ReadTermination::Blind(required!(
-            NonZeroLength::from_assigned_real(required!(super::scalar_named(
-                properties,
-                &format!("Length{suffix}"),
-            )))
-        ))),
+    match termination_type {
+        0 => Some(ReadTermination::Blind(NonZeroLength::from_assigned_real(
+            super::scalar_named(properties, &format!("Length{suffix}"))?,
+        )?)),
         1 if kind.contains("Pocket") => Some(ReadTermination::ThroughAll),
         1 => Some(ReadTermination::ToLast),
         2 => Some(ReadTermination::ToFirst),
         3 => Some(ReadTermination::ToFace {
-            selection: links.selection(required!(super::singular_operand(
+            selection: links.selection(super::singular_operand(
                 properties,
-                &format!("UpToFace{suffix}")
-            ))),
+                &format!("UpToFace{suffix}"),
+            )?),
             offset,
         }),
         5 => Some(ReadTermination::ToShape {
-            selection: links.selection(required!(super::singular_operand(
+            selection: links.selection(super::singular_operand(
                 properties,
-                &format!("UpToShape{suffix}")
-            ))),
+                &format!("UpToShape{suffix}"),
+            )?),
         }),
         _ => None,
-    })
+    }
 }
 
 fn draft(angle: SlopeAngle) -> Option<SlopeAngle> {

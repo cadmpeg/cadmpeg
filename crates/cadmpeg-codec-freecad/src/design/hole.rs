@@ -134,11 +134,10 @@ pub(super) fn read(
         .and_then(crate::native::freecad_program_version)
         .is_some_and(|version| version < (0, 21));
     let cut = required!(read_cut(
-        ctx,
         properties,
         required!(enumeration_selector(properties, "HoleCutType", 0)),
         legacy_cut_types,
-    )?);
+    ));
     let depth = match required!(enumeration_selector(properties, "DepthType", 0)) {
         0 => Some(required!(positive(properties, "Depth"))),
         1 => None,
@@ -252,12 +251,7 @@ fn angle(properties: &[&PropertyRecord], name: &str) -> Option<InteriorAngle> {
         .and_then(|value| InteriorAngle::new(value.to_radians()))
 }
 
-fn read_cut(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    cut_type: u64,
-    legacy: bool,
-) -> Result<Option<ReadCut>, CodecError> {
+fn read_cut(properties: &[&PropertyRecord], cut_type: u64, legacy: bool) -> Option<ReadCut> {
     enum Kind {
         Plain,
         Counterbore,
@@ -269,30 +263,30 @@ fn read_cut(
         (1, _) | (3 | 5, true) => Kind::Counterbore,
         (2, _) | (4, true) => Kind::Countersink,
         (3, false) => Kind::Counterdrill,
-        _ => return Ok(None),
+        _ => return None,
     };
     if matches!(kind, Kind::Plain) {
-        return Ok(Some(ReadCut::Plain));
+        return Some(ReadCut::Plain);
     }
-    let diameter = required!(positive(properties, "HoleCutDiameter"));
+    let diameter = positive(properties, "HoleCutDiameter")?;
     let depth = || positive(properties, "HoleCutDepth");
     let sink_angle = || angle(properties, "HoleCutCountersinkAngle");
-    Ok(Some(match kind {
+    Some(match kind {
         Kind::Plain => ReadCut::Plain,
         Kind::Counterbore => ReadCut::Counterbore {
             diameter,
-            depth: required!(depth()),
+            depth: depth()?,
         },
         Kind::Countersink => ReadCut::Countersink {
             diameter,
-            angle: required!(sink_angle()),
+            angle: sink_angle()?,
         },
         Kind::Counterdrill => ReadCut::Counterdrill {
             diameter,
-            depth: required!(depth()),
-            angle: required!(sink_angle()),
+            depth: depth()?,
+            angle: sink_angle()?,
         },
-    }))
+    })
 }
 
 fn thread_standard(value: u64) -> Option<&'static str> {

@@ -611,7 +611,7 @@ fn read_operation(
             body::read_import(ctx, kind, owned)?.map(Read::Import)
         }
         "Part::Face" => surface::read_face(ctx, owned, links)?.map(Read::Face),
-        "Part::Plane" => primitive::read_plane(ctx, owned)?.map(Read::Plane),
+        "Part::Plane" => primitive::read_plane(owned).map(Read::Plane),
         kind if is_part_construction_geometry(kind) => {
             curve::read(ctx, kind, owned, entries)?.map(Read::Curve)
         }
@@ -3968,21 +3968,17 @@ fn string_property_value(
     direct_root_value(ctx, property, "String", "value", str::to_owned)
 }
 
-fn integer_property(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<u64>, CodecError> {
-    let value = required!(scalar_named(properties, name));
+fn integer_property(properties: &[&PropertyRecord], name: &str) -> Option<u64> {
+    let value = scalar_named(properties, name)?;
     let value = value.get();
     if value < 0.0 || value.fract() != 0.0 {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(if value >= U64_UPPER_EXCLUSIVE {
-        u64::MAX
+    if value >= U64_UPPER_EXCLUSIVE {
+        Some(u64::MAX)
     } else {
-        required!(cadmpeg_core::convert::truncate_f64_to_u64(value))
-    }))
+        cadmpeg_core::convert::truncate_f64_to_u64(value)
+    }
 }
 
 fn numeric_list(

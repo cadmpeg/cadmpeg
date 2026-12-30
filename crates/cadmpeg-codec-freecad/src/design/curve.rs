@@ -91,8 +91,8 @@ pub(super) fn read(
         },
         "Part::RegularPolygon" => ReadCurve::RegularPolygon {
             sides: required!(u32::try_from(required!(super::integer_property(
-                ctx, properties, "Polygon"
-            )?))
+                properties, "Polygon"
+            )))
             .ok()),
             circumradius: required!(radius("Circumradius")?),
         },

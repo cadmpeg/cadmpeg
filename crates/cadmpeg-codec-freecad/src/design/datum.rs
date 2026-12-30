@@ -52,6 +52,6 @@ pub(super) fn read(
         z_axis,
         length: length("Length")?,
         width: length("Width")?,
-        resize_mode: super::integer_property(ctx, properties, "ResizeMode")?,
+        resize_mode: super::integer_property(properties, "ResizeMode"),
     }))
 }

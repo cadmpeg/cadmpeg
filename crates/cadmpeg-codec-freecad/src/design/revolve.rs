@@ -185,7 +185,7 @@ pub(super) fn read(
         && crate::native::property(properties, "FuseOrder").is_some()
     {
         Some(
-            match required!(super::integer_property(ctx, properties, "FuseOrder")?) {
+            match required!(super::integer_property(properties, "FuseOrder")) {
                 0 => ReadFuseOrder::BaseFirst,
                 1 => ReadFuseOrder::FeatureFirst,
                 _ => return Ok(None),

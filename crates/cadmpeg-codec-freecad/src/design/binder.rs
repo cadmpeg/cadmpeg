@@ -203,7 +203,7 @@ fn read_sub_shape(
             _ => return Ok(None),
         },
         placement: if relative {
-            match super::integer_property(ctx, properties, "_Version")? {
+            match super::integer_property(properties, "_Version") {
                 Some(1..) => ReadBinderPlacement::Moves,
                 _ if grouped => ReadBinderPlacement::Follows,
                 _ => ReadBinderPlacement::Moves,

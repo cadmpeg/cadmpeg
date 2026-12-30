@@ -175,8 +175,8 @@ pub(super) fn read(
     } else if kind.ends_with("Prism") {
         ReadSolid::Prism {
             sides: required!(u32::try_from(required!(super::integer_property(
-                ctx, properties, "Polygon"
-            )?))
+                properties, "Polygon"
+            )))
             .ok()),
             circumradius: required!(length("Circumradius")?),
             height: required!(length("Height")?),
@@ -235,15 +235,12 @@ pub(super) fn read(
     }))
 }
 
-pub(super) fn read_plane(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadPlane>, CodecError> {
-    let length = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(properties, name).and_then(PositiveLength::from_assigned_real))
+pub(super) fn read_plane(properties: &[&PropertyRecord]) -> Option<ReadPlane> {
+    let length = |name: &str| {
+        super::scalar_named(properties, name).and_then(PositiveLength::from_assigned_real)
     };
-    Ok(Some(ReadPlane {
-        length: required!(length("Length")?),
-        width: required!(length("Width")?),
-    }))
+    Some(ReadPlane {
+        length: length("Length")?,
+        width: length("Width")?,
+    })
 }
