@@ -466,7 +466,7 @@ impl CadIr {
             |found, feature| {
                 let stateless = self.is_stateless(feature, configuration)?;
                 if !stateless {
-                    **found = Some(*feature);
+                    *found = Some(*feature);
                 }
                 Ok::<_, EditError>(stateless)
             },
