@@ -37,7 +37,8 @@ pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Fin
 }
 
 pub(super) use crate::design::decode::operands::face_operands::{
-    face_group_role_admitted, is_emboss_profile_group, is_face_family_role,
+    face_group_role_admitted, is_draft_face_role, is_emboss_profile_group, is_face_family_role,
+    is_revolve_profile_role,
 };
 
 pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
@@ -253,7 +254,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Draft) => {
-                    (matches!(group.role(), DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21)
+                    (is_draft_face_role(group.role())
                         || (group.role() == DesignOperandRole::BODIES_B
                             && scope.draft_operation().and_then(|operation| operation.flags)
                                 .and_then(|flags| flags.parting).is_some_and(|parting| {
@@ -267,27 +268,25 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Revolve) => {
-                    (matches!(
-                        group.role(),
-                        DesignOperandRole::BODIES_A
-                            | DesignOperandRole::BODIES_B
-                            | DesignOperandRole::ROLE_0X21
-                            | DesignOperandRole::PROFILE
-                    ) || (group.role() == DesignOperandRole::ROLE_0X5
-                        && matches!(
-                            scope.payload(),
-                            records::feature::scope::DesignScopePayload::Revolve(
-                                None | Some(
-                                    records::feature::path_features::DesignRevolveConstruction {
-                                        travel:
-                                            records::feature::path_features::DesignRevolveTravel::ToTargets(
-                                                _
-                                            ),
-                                        ..
-                                    }
-                                )
-                            )
-                        )))
+                    let role = group.role();
+                    (matches!(role, DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B)
+                        || is_revolve_profile_role(role)
+                        || (is_face_family_role(design::DesignFeatureFamily::Revolve, role)
+                            && (role != DesignOperandRole::ROLE_0X5
+                                || matches!(
+                                    scope.payload(),
+                                    records::feature::scope::DesignScopePayload::Revolve(
+                                        None | Some(
+                                            records::feature::path_features::DesignRevolveConstruction {
+                                                travel:
+                                                    records::feature::path_features::DesignRevolveTravel::ToTargets(
+                                                        _
+                                                    ),
+                                                ..
+                                            }
+                                        )
+                                    )
+                                ))))
                         && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Shell) => {
@@ -299,15 +298,16 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     thicken_group_role_admitted(scope, group) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Loft) => {
+                    use design::feature_project::sweep_loft::{
+                        LOFT_RAIL_ROLES, LOFT_SECTION_ROLES,
+                    };
+                    let role = group.role();
                     (!scope.has_path_construction()
-                        || is_face_family_role(design::DesignFeatureFamily::Loft, group.role())
+                        || LOFT_SECTION_ROLES.contains(&role)
+                        || LOFT_RAIL_ROLES.contains(&role)
                         || matches!(
-                            group.role(),
-                            DesignOperandRole::BODIES_A
-                                | DesignOperandRole::BODIES_B
-                                | DesignOperandRole::ROLE_0X5
-                                | DesignOperandRole::ROLE_0X7
-                                | DesignOperandRole::ROLE_0X21
+                            role,
+                            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
                         ))
                         && group.extrude_role().is_none()
                 }
@@ -374,13 +374,14 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     ) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Hole) => {
-                    matches!(
-                        group.role(),
-                        DesignOperandRole::BODIES_A
-                            | DesignOperandRole::BODIES_B
-                            | DesignOperandRole::ROLE_0X5
-                            | DesignOperandRole::ROLE_0X21
-                    ) && group.extrude_role().is_none()
+                    (is_face_family_role(design::DesignFeatureFamily::Hole, group.role())
+                        || matches!(
+                            group.role(),
+                            DesignOperandRole::BODIES_B
+                                | DesignOperandRole::ROLE_0X5
+                                | DesignOperandRole::ROLE_0X21
+                        ))
+                        && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SurfaceTrim) => {
                     (face_group_role_admitted(scope, group)

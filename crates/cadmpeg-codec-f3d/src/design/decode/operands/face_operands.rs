@@ -66,8 +66,20 @@ pub(crate) fn is_face_family_role(family: DesignFeatureFamily, role: DesignOpera
                 DesignOperandRole::BODIES_B | DesignOperandRole::ROLE_0X5
             )
         }
+        DesignFeatureFamily::Hole => role == DesignOperandRole::BODIES_A,
         _ => false,
     }
+}
+
+pub(crate) fn is_revolve_profile_role(role: DesignOperandRole) -> bool {
+    role == DesignOperandRole::PROFILE
+}
+
+pub(crate) fn is_draft_face_role(role: DesignOperandRole) -> bool {
+    matches!(
+        role,
+        DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21
+    )
 }
 
 pub(crate) fn is_emboss_profile_group(
@@ -332,7 +344,7 @@ pub(crate) fn decode_face_operands(
             && role == DesignOperandRole::PROFILE;
         let is_shared_family_role = family.is_some_and(|fam| is_face_family_role(fam, role));
         let is_revolve_profile =
-            family == Some(DesignFeatureFamily::Revolve) && role == DesignOperandRole::PROFILE;
+            family == Some(DesignFeatureFamily::Revolve) && is_revolve_profile_role(role);
         let is_edge_treatment_support = matches!(
             family,
             Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
@@ -349,9 +361,6 @@ pub(crate) fn decode_face_operands(
         let is_split_face_operand = scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
             && is_shared_face_group;
-        let is_hole_face = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
-            && role == DesignOperandRole::BODIES_A;
         let is_draft_operand = family == Some(DesignFeatureFamily::Draft);
         if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
             && !is_split_face_operand
@@ -368,7 +377,6 @@ pub(crate) fn decode_face_operands(
             && !is_pattern_face_seed
             && !is_shared_face_group
             && !is_surface_untrim_face_group(scope, group)
-            && !is_hole_face
             && !is_draft_operand
         {
             continue;

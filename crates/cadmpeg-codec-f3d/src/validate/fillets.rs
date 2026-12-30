@@ -295,7 +295,7 @@ pub(super) fn revolve_profile_face_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {
-    role == DesignOperandRole::PROFILE
+    super::construction_operands::is_revolve_profile_role(role)
         && kind == records::recipes::ConstructionRecipeKind::BoundedFace
 }
 
