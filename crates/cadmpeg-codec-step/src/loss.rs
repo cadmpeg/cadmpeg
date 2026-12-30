@@ -305,6 +305,16 @@ pub(crate) enum StepLossCode {
     PmiAngleSelectionUnparsed,
     PmiPresentationUnchecked,
     PmiPresentationTextConflict,
+    /// A locally refined spline entity or one of its bases, scales, weights, or knot refs is invalid.
+    LocallyRefinedSplineInvalid,
+    /// A target schema lacks `LOCAL_B_SPLINE` / `LOCALLY_REFINED_SPLINE_*` entities; editability is lost.
+    LocallyRefinedSplineEditabilityLost,
+    /// Shape deviation reported for a fallback curve or surface when local splines are lowered.
+    LocallyRefinedSplineShapeDeviation,
+    /// A locally refined volume cannot be exported to a schema lacking volume entities.
+    LocallyRefinedSplineVolumeOmitted,
+    /// A locally refined spline entity appears in a file whose declared schema lacks it.
+    LocallyRefinedSplineSchemaMismatch,
 }
 }
 
@@ -583,6 +593,19 @@ impl StepLossCode {
             Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
             Self::PmiPresentationUnchecked => "pmi.presentation-unchecked",
             Self::PmiPresentationTextConflict => "pmi.presentation-text-conflict",
+            Self::LocallyRefinedSplineInvalid => "geometry.locally-refined-spline-invalid",
+            Self::LocallyRefinedSplineEditabilityLost => {
+                "geometry.locally-refined-spline-editability-lost"
+            }
+            Self::LocallyRefinedSplineShapeDeviation => {
+                "geometry.locally-refined-spline-shape-deviation"
+            }
+            Self::LocallyRefinedSplineVolumeOmitted => {
+                "geometry.locally-refined-spline-volume-omitted"
+            }
+            Self::LocallyRefinedSplineSchemaMismatch => {
+                "geometry.locally-refined-spline-schema-mismatch"
+            }
         }
     }
 
@@ -908,7 +931,13 @@ impl StepLossCode {
             }
             Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
-            | Self::ProceduralSampledToBspline => LossTaxonomy::ProceduralReduced,
+            | Self::ProceduralSampledToBspline
+            | Self::LocallyRefinedSplineEditabilityLost
+            | Self::LocallyRefinedSplineShapeDeviation
+            | Self::LocallyRefinedSplineVolumeOmitted => LossTaxonomy::ProceduralReduced,
+            Self::LocallyRefinedSplineInvalid | Self::LocallyRefinedSplineSchemaMismatch => {
+                LossTaxonomy::DecodeDiagnostic
+            }
         }
     }
 
@@ -1237,6 +1266,11 @@ mod tests {
                 "pmi.angle-selection-unparsed",
                 "pmi.presentation-unchecked",
                 "pmi.presentation-text-conflict",
+                "geometry.locally-refined-spline-invalid",
+                "geometry.locally-refined-spline-editability-lost",
+                "geometry.locally-refined-spline-shape-deviation",
+                "geometry.locally-refined-spline-volume-omitted",
+                "geometry.locally-refined-spline-schema-mismatch",
             ]
         );
     }
