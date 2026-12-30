@@ -378,10 +378,10 @@ impl Sampler<'_, '_> {
         F: Fn(f64) -> Result<Point3, Refusal> + ?Sized,
     {
         let (params, points, exhausted) = out;
-        let base_len = params.len();
+        let prior = params.len().checked_sub(1).unwrap_or(0);
         let (span_params, span_points) =
             cadmpeg_ir::numeric::halve::halve_spans(&[t0, t1], &[a, b], |span, total| {
-                if base_len
+                if prior
                     .checked_add(total)
                     .is_none_or(|n| n > MAX_EDGE_SAMPLES)
                 {

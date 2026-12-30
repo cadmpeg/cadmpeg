@@ -750,10 +750,13 @@ fn mtc_occurrences_place_every_child_where_the_step_twin_does() {
 fn inline_parasolid_assembly_reports_external_components_not_opened() {
     let stream = cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream();
     let file = prt_with_named_payloads(&[
-        ("/Root/UG_PART/Parasolid/p0", stream),
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(&stream),
+        ),
         (
             "/Root/UG_PART/ExternalReferences",
-            external_children(&["child.prt"], &[]),
+            crate::test_support::test_streams::external_reference_stream(),
         ),
     ]);
     let result = decode(file);

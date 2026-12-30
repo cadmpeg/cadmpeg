@@ -3568,9 +3568,8 @@ mod tests {
             panic!("expected ring");
         };
         assert_eq!(ring.iter().map(|f| f.fin).collect::<Vec<_>>(), vec![10, 11]);
-        let err = match make(false, true) {
-            Ok(_) => panic!("expected mismatched FIN.loop to be rejected"),
-            Err(unread) => unread,
+        let Err(err) = make(false, true) else {
+            panic!("expected mismatched FIN.loop to be rejected");
         };
         assert!(
             err.reason.contains("loop"),
