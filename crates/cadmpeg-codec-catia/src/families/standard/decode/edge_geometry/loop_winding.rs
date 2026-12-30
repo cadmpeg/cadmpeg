@@ -513,16 +513,19 @@ mod tests {
     #[test]
     fn repeated_edge_in_need_two_loop_is_not_turned() {
         let side = |edge, from: f64, to: f64| LoopEdge::straight(edge, 0.0, [0.0, from], [0.0, to]);
+        // Flipping [0, 4] (repeated edge 1 and single edge 4) turns this into a
+        // simple C-shaped polygon with u_span == TAU, zero crossings, zero overlaps.
+        // Without filtering repeated edges before the need.abs() == 2 branch,
+        // arcs_to_turn selects [0, 4] (turning one copy of repeated edge 1).
         let loop_edges = [
-            side(0, 0.0, 1.0),
-            level(1, 1.0, TAU / 3.0, Some([0.0; 2])),
-            side(2, 1.0, 2.0),
-            level(1, 2.0, -TAU / 3.0, Some([0.0; 2])),
-            side(3, 2.0, 3.0),
-            level(4, 3.0, TAU, Some([0.0; 2])),
-            side(5, 3.0, 4.0),
-            level(6, 4.0, TAU, Some([0.0; 2])),
-            side(7, 4.0, 0.0),
+            level(1, 0.0, TAU / 4.0, Some([0.0; 2])),
+            side(2, 0.0, 1.0),
+            level(1, 1.0, -TAU / 4.0, Some([0.0; 2])),
+            side(3, 1.0, 2.0),
+            level(4, 2.0, 1.25 * TAU, Some([0.0; 2])),
+            side(5, 2.0, 3.0),
+            level(6, 3.0, 0.75 * TAU, Some([0.0; 2])),
+            side(7, 3.0, 0.0),
         ];
         if let Some(turned) = arcs_to_turn(&loop_edges, &ROW_WINDING) {
             assert!(

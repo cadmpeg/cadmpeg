@@ -159,8 +159,8 @@ pub(super) fn repair(
         refusal.push_note(
             crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed,
             format!(
-                "{} contradictory planar loop group(s) left unresolved; affected face(s): {}. \
-                 Those loop reversals are withheld.",
+                "{} face(s) left unresolved due to contradictory planar loop(s); \
+                 loop reversals withheld: {}.",
                 faces.len(),
                 faces.join(", ")
             ),

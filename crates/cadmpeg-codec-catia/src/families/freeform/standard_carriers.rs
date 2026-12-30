@@ -3394,7 +3394,9 @@ pub(super) fn decode_u32_nurbs_surface(
     if record.family() != ConsolidatedFamily::A || record.class() != 0x34 {
         return Ok(None);
     }
-    let Some(payload) = record.payload_bytes(data, sources) else {
+    let Some(payload) =
+        record.payload_bytes_charged(ctx, data, sources, "catia_carrier_payload")?
+    else {
         return Ok(None);
     };
     u32_nurbs_surface(ctx, &payload, record.byte_offset(), refusal)

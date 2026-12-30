@@ -1791,10 +1791,9 @@ fn emit_plans(
                 ir.geometry.pcurves.len(),
                 cadmpeg_ir::ids::PcurveId::mint,
             )?;
-            crate::assemble::annotate(
-                annotations,
+            annotations.annotate(
                 &id,
-                pcurve.source_family,
+                format_args!("catia:{}", pcurve.source_family),
                 cadmpeg_core::decode::u64_from_index(pcurve.source_pos),
                 role,
                 cadmpeg_ir::Exactness::Derived,
@@ -2557,6 +2556,12 @@ mod tests {
             annotations.annotations().exactness()[ir.geometry.pcurves[1].id.as_str()].entity(),
             cadmpeg_ir::Exactness::Derived
         );
+        let prov = annotations
+            .annotations()
+            .provenance
+            .get(ir.geometry.pcurves[1].id.as_str())
+            .expect("projected plane provenance");
+        assert_eq!(prov.stream(), "catia:consolidated_b20");
         // Unprojected class-25 plane pcurve still emits GeometryParameterMapAccuracyInferred.
         let mut ir = make_ir();
         let mut annotations = AnnotationBuilder::new();

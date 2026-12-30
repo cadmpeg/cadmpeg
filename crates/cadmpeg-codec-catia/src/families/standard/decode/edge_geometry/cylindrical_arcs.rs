@@ -873,8 +873,11 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             _ => None,
         };
         let edge = &mut ir.geometry.edges[ei];
-        if super::super::apply_edge_range(edge, annotations, ordered, need_swap).is_err() {
+        let Ok(had_range) = super::super::apply_edge_range(edge, ordered, need_swap) else {
             continue;
+        };
+        if !had_range {
+            annotations.derived(&edge.id, "carrier.param_range")?;
         }
         for &ci in &coedges_by_edge[ei] {
             let coedge = &mut ir.geometry.coedges[ci];

@@ -1672,11 +1672,27 @@ fn freeform_tag_surfaces(
     let carriers =
         associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
     let (mut e5_tags, mut assumed_tags) = (HashSet::new(), HashSet::new());
-    merge_e5_freeform_geometries(&mut surfaces, &mut e5_tags, &mut assumed_tags, carriers);
+    merge_freeform_e5_surfaces(
+        &mut surfaces,
+        &mut e5_tags,
+        &mut assumed_tags,
+        carriers,
+        refusal,
+    );
+    Ok(surfaces)
+}
+
+fn merge_freeform_e5_surfaces(
+    surfaces: &mut HashMap<u32, SurfaceGeometry>,
+    e5_tags: &mut HashSet<u32>,
+    assumed_tags: &mut HashSet<u32>,
+    carriers: HashMap<u32, (SurfaceGeometry, bool)>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) {
+    merge_e5_freeform_geometries(surfaces, e5_tags, assumed_tags, carriers);
     if !assumed_tags.is_empty() {
         push_e5_nurbs_assumed(refusal, assumed_tags.len());
     }
-    Ok(surfaces)
 }
 
 fn push_e5_nurbs_assumed(refusal: &mut crate::nurbs::LaneRefusals, faces: usize) {
@@ -2130,10 +2146,9 @@ fn merge_standard_population_outputs(
 
 pub(super) fn apply_edge_range(
     edge: &mut Edge,
-    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     ordered: [f64; 2],
     need_swap: bool,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
     let had_range = edge.param_range().is_some();
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(ordered))
         .map_err(CodecError::malformed)?;
@@ -2142,6 +2157,16 @@ pub(super) fn apply_edge_range(
             std::mem::swap(&mut ends.start, &mut ends.end);
         }
     }
+    Ok(had_range)
+}
+
+fn apply_and_annotate_edge_range(
+    edge: &mut Edge,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    range: [f64; 2],
+    need_swap: bool,
+) -> Result<(), CodecError> {
+    let had_range = apply_edge_range(edge, ordered_range(range), need_swap)?;
     if !had_range {
         annotations.derived(&edge.id, "carrier.param_range")?;
     }
@@ -5368,10 +5393,10 @@ fn emit_standard_topology(
             refusal.push_antipodal_semicircle_inferred(supports[row].pos);
         }
         let want_reversed = arc.range[0] > arc.range[1];
-        apply_edge_range(
+        apply_and_annotate_edge_range(
             &mut ir.geometry.edges[row],
             annotations,
-            ordered_range(arc.range),
+            arc.range,
             want_reversed != edge_reversed[row],
         )?;
         edge_reversed[row] = want_reversed;
@@ -5385,14 +5410,16 @@ fn emit_standard_topology(
             ir.geometry.curves[curve_idx].geometry =
                 CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(fallback.ellipse));
         }
-        let want_reversed = fallback.range[0] > fallback.range[1];
-        apply_edge_range(
+        let decreasing = fallback.range[0] > fallback.range[1];
+        apply_and_annotate_edge_range(
             &mut ir.geometry.edges[row],
             annotations,
-            ordered_range(fallback.range),
-            want_reversed != edge_reversed[row],
+            fallback.range,
+            decreasing,
         )?;
-        edge_reversed[row] = want_reversed;
+        if decreasing {
+            edge_reversed[row] = true;
+        }
     }
     let recharted = {
         let provenance = &annotations.annotations().provenance;

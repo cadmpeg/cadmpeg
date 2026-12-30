@@ -363,7 +363,25 @@ mod tests {
 
     #[test]
     fn add_bound_surfaces_collects_direct_and_copy_bindings_for_same_tag() {
-        let mut copy = vec![0x81, 0xee];
+        use crate::test_support::test_b5::{b5_linear_pcurve_payload_with_knots, b5_plane_payload};
+
+        let mut stream = Vec::new();
+        append_b5_record(&mut stream, 0x27, 0x100, &b5_plane_payload([0.0; 3]));
+        append_b5_record(
+            &mut stream,
+            0x21,
+            0x140,
+            &b5_linear_pcurve_payload_with_knots(0x100, [0.0, 10.0], [2.0, 2.0], [0.0, 10.0]),
+        );
+        // Extrusion 0x160 lives in graph.extrusion_surfaces (not graph.surfaces),
+        // so its 0x3d copy 0x190 is resolved only by Loop 2 of add_bound_surfaces.
+        let mut extrusion = vec![0x81, 0x18, 0x40, 0x01];
+        for value in [0.0_f64, 0.0, 1.0, 0.0, 5.0, 1.0, 0.0, 0.0, 10.0] {
+            extrusion.extend_from_slice(&value.to_le_bytes());
+        }
+        extrusion.extend_from_slice(&[0x05, 0x05]);
+        append_b5_record(&mut stream, 0x2c, 0x160, &extrusion);
+        let mut copy = vec![0x81, 0x18, 0x60, 0x01];
         for bound in [0.0_f64, 0.0, 1.0, 1.0] {
             copy.extend_from_slice(&bound.to_le_bytes());
         }
@@ -373,18 +391,8 @@ mod tests {
         ] {
             copy.extend_from_slice(&value.to_le_bytes());
         }
-        let mut records = Vec::new();
-        append_b5_record(&mut records, 0x3d, 102, &copy);
-        let mut stream = b5_closed_triangle_stream();
-        let vertices = stream
-            .windows(3)
-            .position(|bytes| bytes == [0x05, 0x08, 0x01])
-            .expect("vertex run");
-        stream.splice(vertices..vertices, records);
-        stream.extend_from_slice(&[0; 20]);
-        let mut base = a8_freeform_curve_stream();
-        base[7..11].copy_from_slice(&110_u32.to_le_bytes());
-        stream.extend_from_slice(&base);
+        append_b5_record(&mut stream, 0x3d, 0x190, &copy);
+
         let frames =
             crate::families::object_frames::object_stream_frames(&stream).collect::<Vec<_>>();
         let mut store = super::super::StandardEvidenceStore::default();
@@ -404,7 +412,7 @@ mod tests {
                 (&mut store, &mut copied),
                 &stream,
                 &frames,
-                &[(501, 102)],
+                &[(501, 0x190)],
                 &mut refusal,
             )
         })
