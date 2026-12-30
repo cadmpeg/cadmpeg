@@ -524,14 +524,9 @@ mod tests {
             side(3, 1.0, 2.0),
             level(4, 2.0, 1.25 * TAU, Some([0.0; 2])),
             side(5, 2.0, 3.0),
-            level(6, 3.0, 0.75 * TAU, Some([0.0; 2])),
+            level(6, 3.0, 0.75 * TAU, None),
             side(7, 3.0, 0.0),
         ];
-        if let Some(turned) = arcs_to_turn(&loop_edges, &ROW_WINDING) {
-            assert!(
-                !turned.iter().any(|&idx| loop_edges[idx].edge == 1),
-                "must not turn repeated edge 1: {turned:?}"
-            );
-        }
+        assert_eq!(arcs_to_turn(&loop_edges, &ROW_WINDING), None);
     }
 }
