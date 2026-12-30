@@ -982,9 +982,9 @@ mod tests {
             )),
             segments: Some(FeatureSegmentTable {
                 declared_count: 3,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![FeatureSegment {
+                    construction: false,
                     kind: FeatureSegmentKind::Line([1, 2]),
                     directions: [None; 3],
                     center_id: None,
@@ -1000,6 +1000,7 @@ mod tests {
                 .map(crate::feature::segment_rows::SegmentRow::Ordinary)
                 .chain(
                     (vec![FeaturePointSegment {
+                        construction: false,
                         point_id: 2,
                         external_id: 8,
                         offset: 1,
@@ -1114,6 +1115,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::Point(
                 FeaturePointSegment {
+                    construction: false,
                     point_id: 1,
                     external_id: 7,
                     offset: 2,
@@ -1241,6 +1243,7 @@ mod tests {
             table.rows.edit_ordinary(|rows| *rows = vec![line]);
             table.rows.edit_circles(|rows| {
                 *rows = vec![FeatureCircleSegment {
+                    construction: false,
                     center_id: 3,
                     radius_ref: 0,
                     external_id: 9,
@@ -1640,10 +1643,10 @@ mod tests {
             )),
             segments: Some(FeatureSegmentTable {
                 declared_count: 1,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
                     FeatureSegment {
+                        construction: false,
                         kind: FeatureSegmentKind::Line([1, 2]),
                         directions: [None; 3],
                         center_id: None,
@@ -1740,10 +1743,10 @@ mod tests {
             )),
             segments: Some(FeatureSegmentTable {
                 declared_count: 2,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: vec![
                     crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
+                        construction: false,
                         kind: FeatureSegmentKind::Line([1, 2]),
                         directions: [None; 3],
                         center_id: None,
@@ -1756,6 +1759,7 @@ mod tests {
                         offset: 0,
                     }),
                     crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
+                        construction: false,
                         kind: FeatureSegmentKind::Line([3, 2]),
                         directions: [None; 3],
                         center_id: None,

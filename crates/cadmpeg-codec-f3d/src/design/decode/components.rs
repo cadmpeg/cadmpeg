@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode local component-occurrence carriers and their stored placements.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -1014,7 +1016,7 @@ fn parse_attributed_component_occurrence_frame(
     let path_discriminator = View::u32_le_at(frame, discriminator_at)?;
     let after_ordinal = ordinal_at.checked_add(4)?;
     let guid_marker = frame
-        .get(after_ordinal + attributed_source::SOURCE_FLAG)
+        .get(after_ordinal.checked_add(attributed_source::SOURCE_FLAG)?)
         .copied()
         .filter(|marker| *marker <= 1);
     if ordinal_prefix_bytes == 1 && guid_marker.is_some() {
@@ -1023,14 +1025,14 @@ fn parse_attributed_component_occurrence_frame(
     let source_transform = if guid_marker == Some(attributed_source::SOURCE_FLAG_VALUE) {
         Some(super::scopes::shared_frames::rigid_transform_at(
             frame,
-            after_ordinal + attributed_source::SOURCE_MATRIX,
+            after_ordinal.checked_add(attributed_source::SOURCE_MATRIX)?,
         )?)
     } else {
         None
     };
     let component_guid_at = after_ordinal
-        + usize::from(guid_marker.is_some())
-        + source_transform.as_ref().map_or(0, |_| MATRIX_BYTES);
+        .checked_add(usize::from(guid_marker.is_some()))?
+        .checked_add(source_transform.as_ref().map_or(0, |_| MATRIX_BYTES))?;
     let (component_guid, after_component) = lp_utf16_bounded(frame, component_guid_at, 36..=36)?;
     let occurrence_key_at = after_component;
     let (occurrence_key, after_key) = lp_utf16_bounded(
@@ -1054,7 +1056,7 @@ fn parse_attributed_component_occurrence_frame(
     let source_record_index = if key_record_index == 0 && key_segment_index == 0 {
         None
     } else if frame.get(key_end) == Some(&0) {
-        repeat_end += 1;
+        repeat_end = repeat_end.checked_add(1)?;
         None
     } else {
         match cadmpeg_f3d_native::bytes::take_reference(frame, &mut repeat_end)?.local()? {
@@ -1066,28 +1068,29 @@ fn parse_attributed_component_occurrence_frame(
         return None;
     }
     let flag_at = repeat_end;
+    let after_flag = flag_at.checked_add(1)?;
     let (placement, transform_offset, tail_at) = match frame.get(flag_at)? {
-        1 if ordinal.get() == 1 => (DesignComponentOccurrencePlacement::Base, None, flag_at + 1),
+        1 if ordinal.get() == 1 => (DesignComponentOccurrencePlacement::Base, None, after_flag),
         1 => (
             DesignComponentOccurrencePlacement::Identity { ordinal },
             None,
-            flag_at + 1,
+            after_flag,
         ),
         0 => {
-            let transform = super::scopes::shared_frames::rigid_transform_at(frame, flag_at + 1)?;
+            let transform = super::scopes::shared_frames::rigid_transform_at(frame, after_flag)?;
             (
                 DesignComponentOccurrencePlacement::Explicit { ordinal, transform },
-                Some(flag_at + 1),
-                flag_at + 1 + MATRIX_BYTES,
+                Some(after_flag),
+                after_flag.checked_add(MATRIX_BYTES)?,
             )
         }
         _ => return None,
     };
     let (instance_name, after_name) = lp_utf16_bounded(frame, tail_at, 0..=frame.len() / 2)?;
-    if frame.get(after_name..after_name + 5)? != [0; 5] {
+    let marker_at = after_name.checked_add(5)?;
+    if frame.get(after_name..marker_at)? != [0; 5] {
         return None;
     }
-    let marker_at = after_name + 5;
     let mut owner_end = marker_at;
     let owner_reference = cadmpeg_f3d_native::bytes::take_reference(frame, &mut owner_end)?;
     let (owner_entity, owner_type) = owner_reference.local()?;
@@ -1129,13 +1132,13 @@ fn parse_attributed_component_occurrence_frame(
             key_record_index,
             key_segment_index,
             source_record_index,
-            component_guid_offset: absolute(component_guid_at + 4)?,
-            occurrence_guid_offset: absolute(occurrence_key_at + 4)?,
+            component_guid_offset: absolute(component_guid_at.checked_add(4)?)?,
+            occurrence_guid_offset: absolute(occurrence_key_at.checked_add(4)?)?,
             transform_offset: match transform_offset {
                 Some(offset) => Some(absolute(offset)?),
                 None => None,
             },
-            owner_entity_offset: absolute(marker_at + 1)?,
+            owner_entity_offset: absolute(marker_at.checked_add(1)?)?,
         },
     )
     .ok()?;
@@ -1163,7 +1166,7 @@ fn leading_flag_component_occurrence(
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 3..=3, u8::is_ascii_digit)?;
     let record_index = View::u32_le_at(frame, after_tag)?;
     let component_end = leading_prefix::COMPONENT_REFERENCE + MARKED_U64;
-    if after_tag + 4 != leading_prefix::EMPTY_INSTANCE_NAME
+    if after_tag.checked_add(4)? != leading_prefix::EMPTY_INSTANCE_NAME
         || frame.get(leading_prefix::EMPTY_INSTANCE_NAME..leading_prefix::PATH_MARKER)? != [0; 8]
         || frame.get(leading_prefix::PATH_MARKER) != Some(&leading_prefix::PATH_MARKER_VALUE)
         || View::u32_le_at(frame, leading_prefix::PATH_COUNT)? != leading_prefix::PATH_COUNT_VALUE
@@ -1198,38 +1201,40 @@ fn leading_flag_component_occurrence(
         }
         _ => return None,
     };
-    let body = leading_prefix::LEN + matrix.map_or(0, <[u8]>::len);
-    let at = |offset: usize| body + offset;
-    let (component_guid, after_component) =
-        lp_utf16_bounded(frame, at(leading_body::CARRIER_GUID), 36..=36)?;
-    let (occurrence_guid, after_occurrence) =
-        lp_utf16_bounded(frame, at(leading_body::OCCURRENCE_GUID), 36..=36)?;
-    let reference_end = at(leading_body::RECORD_REFERENCE) + MARKED_U64;
-    let repeat_end = at(leading_body::COMPONENT_REFERENCE_REPEAT) + MARKED_U64;
-    if after_component != at(leading_body::OCCURRENCE_GUID)
-        || after_occurrence != at(leading_body::RECORD_REFERENCE)
-        || frame.get(at(leading_body::RECORD_REFERENCE)) != Some(&1)
-        || frame.get(reference_end..at(leading_body::PATH_MARKER))? != [0]
-        || frame.get(at(leading_body::PATH_MARKER)) != Some(&leading_body::PATH_MARKER_VALUE)
-        || View::u32_le_at(frame, at(leading_body::PATH_COUNT))? != leading_body::PATH_COUNT_VALUE
-        || frame
-            .get(at(leading_body::PATH_COUNT) + 4..at(leading_body::COMPONENT_REFERENCE_REPEAT))?
-            != [0]
-        || frame.get(at(leading_body::COMPONENT_REFERENCE_REPEAT)) != Some(&1)
-        || View::u64_le_at(frame, at(leading_body::COMPONENT_REFERENCE_REPEAT) + 1)?
-            != component_record_index
-        || frame.get(repeat_end..at(leading_body::IDENTITY_FLAG_REPEAT))? != [0; 2]
+    let body = leading_prefix::LEN.checked_add(matrix.map_or(0, <[u8]>::len))?;
+    let at = |offset: usize| body.checked_add(offset);
+    let carrier_guid_at = at(leading_body::CARRIER_GUID)?;
+    let occurrence_guid_at = at(leading_body::OCCURRENCE_GUID)?;
+    let record_reference_at = at(leading_body::RECORD_REFERENCE)?;
+    let repeat_reference_at = at(leading_body::COMPONENT_REFERENCE_REPEAT)?;
+    let path_marker_at = at(leading_body::PATH_MARKER)?;
+    let path_count_at = at(leading_body::PATH_COUNT)?;
+    let identity_flag_repeat_at = at(leading_body::IDENTITY_FLAG_REPEAT)?;
+    let (component_guid, after_component) = lp_utf16_bounded(frame, carrier_guid_at, 36..=36)?;
+    let (occurrence_guid, after_occurrence) = lp_utf16_bounded(frame, occurrence_guid_at, 36..=36)?;
+    let reference_end = record_reference_at.checked_add(MARKED_U64)?;
+    let repeat_end = repeat_reference_at.checked_add(MARKED_U64)?;
+    if after_component != occurrence_guid_at
+        || after_occurrence != record_reference_at
+        || frame.get(record_reference_at) != Some(&1)
+        || frame.get(reference_end..path_marker_at)? != [0]
+        || frame.get(path_marker_at) != Some(&leading_body::PATH_MARKER_VALUE)
+        || View::u32_le_at(frame, path_count_at)? != leading_body::PATH_COUNT_VALUE
+        || frame.get(path_count_at.checked_add(4)?..repeat_reference_at)? != [0]
+        || frame.get(repeat_reference_at) != Some(&1)
+        || View::u64_le_at(frame, repeat_reference_at.checked_add(1)?)? != component_record_index
+        || frame.get(repeat_end..identity_flag_repeat_at)? != [0; 2]
     {
         return None;
     }
-    let record_reference = View::u64_le_at(frame, at(leading_body::RECORD_REFERENCE) + 1)?;
-    let mut tail = at(leading_body::LEN);
-    let placement = match *frame.get(at(leading_body::IDENTITY_FLAG_REPEAT))? {
+    let record_reference = View::u64_le_at(frame, record_reference_at.checked_add(1)?)?;
+    let mut tail = at(leading_body::LEN)?;
+    let placement = match *frame.get(identity_flag_repeat_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
         1 => DesignComponentOccurrencePlacement::Identity { ordinal },
         0 => {
             let transform = super::scopes::shared_frames::rigid_transform_at(frame, tail)?;
-            tail += MATRIX_BYTES;
+            tail = tail.checked_add(MATRIX_BYTES)?;
             DesignComponentOccurrencePlacement::Explicit { ordinal, transform }
         }
         _ => return None,
@@ -1242,13 +1247,16 @@ fn leading_flag_component_occurrence(
             },
         },
     );
-    if frame.get(tail..tail + identity_tail::OWNER_MARKER)? != [0; 9]
-        || frame.get(tail + identity_tail::OWNER_MARKER) != Some(&identity_tail::OWNER_MARKER_VALUE)
-        || frame.get(tail + identity_tail::OWNER_ENTITY + 8..)? != [0; 2]
+    let owner_marker_at = tail.checked_add(identity_tail::OWNER_MARKER)?;
+    let owner_entity_at = tail.checked_add(identity_tail::OWNER_ENTITY)?;
+    let owner_entity_end = owner_entity_at.checked_add(8)?;
+    if frame.get(tail..owner_marker_at)? != [0; 9]
+        || frame.get(owner_marker_at) != Some(&identity_tail::OWNER_MARKER_VALUE)
+        || frame.get(owner_entity_end..)? != [0; 2]
     {
         return None;
     }
-    let owner_entity = View::u64_le_at(frame, tail + identity_tail::OWNER_ENTITY)?;
+    let owner_entity = View::u64_le_at(frame, owner_entity_at)?;
     let mut occurrence = DesignComponentOccurrence::try_new_leading_flag(
         DesignComponentOccurrenceDraft {
             id: format!("{stream}:design-component-occurrence#{start}"),
@@ -1297,13 +1305,13 @@ fn occurrence_property_prelude(
     if frame.get(at) != Some(&0) {
         return None;
     }
-    let count = View::u32_le_at(frame, at + 1)?;
+    let count = View::u32_le_at(frame, at.checked_add(1)?)?;
+    let mut at = at.checked_add(5)?;
     let count =
-        cadmpeg_core::decode::bounded_len(u64::from(count), 5, frame.len().checked_sub(at + 5)?)?;
+        cadmpeg_core::decode::bounded_len(u64::from(count), 5, frame.len().checked_sub(at)?)?;
     if count == 0 {
         return None;
     }
-    let mut at = at + 5;
     let mut names = ctx
         .alloc_filled(count, String::new(), "F3D occurrence property names")
         .ok()?;
@@ -1315,7 +1323,7 @@ fn occurrence_property_prelude(
     if frame.get(at) != Some(&0) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     if cadmpeg_f3d_native::bytes::take_reference(frame, &mut at)?.local()?
         != (u64::from(record_index), None)
     {
@@ -1356,8 +1364,8 @@ struct FixedFrameShape {
 }
 
 impl FixedFrameShape {
-    fn short_key_bytes(self) -> usize {
-        (GUID_UNITS_USIZE - self.key_units) * 2
+    fn short_key_bytes(self) -> Option<usize> {
+        GUID_UNITS_USIZE.checked_sub(self.key_units)?.checked_mul(2)
     }
 
     /// Bytes a source reference adds in place of the separator byte.
@@ -1367,54 +1375,59 @@ impl FixedFrameShape {
 
     /// The offset of the field at `at` of the GUID-keyed, unnamed frame
     /// without a source reference.
-    fn offset(self, at: usize) -> usize {
+    fn offset(self, at: usize) -> Option<usize> {
         let at_shifted = if at >= prefix::OCCURRENCE_ORDINAL {
-            at + self.shift
+            at.checked_add(self.shift)?
         } else {
             at
         };
         let at_shifted = if at >= prefix::COMPONENT_REFERENCE_REPEAT {
-            at_shifted + self.source_bytes()
+            at_shifted.checked_add(self.source_bytes())?
         } else {
             at_shifted
         };
         if at >= prefix::COMPONENT_REFERENCE_REPEAT - 1 {
-            at_shifted - self.short_key_bytes()
+            at_shifted.checked_sub(self.short_key_bytes()?)
         } else {
-            at_shifted
+            Some(at_shifted)
         }
     }
 
     fn of(frame: &[u8], shift: usize) -> Option<Self> {
-        let key_units = usize::try_from(View::u32_le_at(frame, prefix::OCCURRENCE_GUID + shift)?)
-            .ok()
-            .filter(|units| (1..=GUID_UNITS_USIZE).contains(units))?;
+        let key_units = usize::try_from(View::u32_le_at(
+            frame,
+            prefix::OCCURRENCE_GUID.checked_add(shift)?,
+        )?)
+        .ok()
+        .filter(|units| (1..=GUID_UNITS_USIZE).contains(units))?;
         let mut shape = Self {
             shift,
             key_units,
             name_units: 0,
             source: None,
         };
-        let source_at = if shift == 0 {
+        let source_at = (if shift == 0 {
             sourced_prefix::SOURCE_REFERENCE
         } else {
             empty_sourced_prefix::SOURCE_REFERENCE
-        } - shape.short_key_bytes();
+        })
+        .checked_sub(shape.short_key_bytes()?)?;
         shape.source = match frame.get(source_at)? {
             0 => None,
             1 if zeros_in(
                 frame,
-                source_at + MARKED_U64..source_at + SOURCE_REFERENCE_BYTES,
+                source_at.checked_add(MARKED_U64)?
+                    ..source_at.checked_add(SOURCE_REFERENCE_BYTES)?,
             ) =>
             {
                 Some(std::num::NonZeroU64::new(View::u64_le_at(
                     frame,
-                    source_at + 1,
+                    source_at.checked_add(1)?,
                 )?)?)
             }
             _ => return None,
         };
-        let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG))? {
+        let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG)?)? {
             1 => (
                 prefix::LEN + identity_tail::INSTANCE_NAME_LENGTH,
                 BASE_FRAME_LENGTH,
@@ -1425,9 +1438,10 @@ impl FixedFrameShape {
             ),
             _ => return None,
         };
-        shape.name_units = usize::try_from(View::u32_le_at(frame, shape.offset(name_at))?).ok()?;
-        (frame.len().checked_sub(shape.offset(empty_length))? == shape.name_units.checked_mul(2)?)
-            .then_some(shape)
+        shape.name_units = usize::try_from(View::u32_le_at(frame, shape.offset(name_at)?)?).ok()?;
+        (frame.len().checked_sub(shape.offset(empty_length)?)?
+            == shape.name_units.checked_mul(2)?)
+        .then_some(shape)
     }
 }
 
@@ -1478,60 +1492,66 @@ fn fixed_component_occurrence_frame(
             return None;
         }
         let record_index = View::u32_le_at(bytes, after_tag)?;
-        let frame_length = (end.checked_sub(start)? + shape.short_key_bytes())
+        let frame_length = end
+            .checked_sub(start)?
+            .checked_add(shape.short_key_bytes()?)?
             .checked_sub(shift)?
             .checked_sub(shape.source_bytes())?
             .checked_sub(name_bytes)?;
-        let at = |relative: usize| start + offset(relative);
+        let at = |relative: usize| start.checked_add(offset(relative)?);
+        let component_ref_at = at(prefix::COMPONENT_REFERENCE)?;
+        let component_repeat_at = at(prefix::COMPONENT_REFERENCE_REPEAT)?;
+        let carrier_guid_at = at(prefix::CARRIER_GUID)?;
+        let occurrence_guid_at = at(prefix::OCCURRENCE_GUID)?;
+        let identity_flag_at = at(prefix::IDENTITY_FLAG)?;
         if !matches!(frame_length, BASE_FRAME_LENGTH | PLACED_FRAME_LENGTH)
-            || bytes.get(at(prefix::EMPTY_INSTANCE_NAME)..at(prefix::PATH_MARKER))? != [0; 8]
-            || bytes.get(at(prefix::PATH_MARKER)) != Some(&prefix::PATH_MARKER_VALUE)
-            || View::u32_le_at(bytes, at(prefix::PATH_COUNT))? != prefix::PATH_COUNT_VALUE
+            || bytes.get(at(prefix::EMPTY_INSTANCE_NAME)?..at(prefix::PATH_MARKER)?)? != [0; 8]
+            || bytes.get(at(prefix::PATH_MARKER)?) != Some(&prefix::PATH_MARKER_VALUE)
+            || View::u32_le_at(bytes, at(prefix::PATH_COUNT)?)? != prefix::PATH_COUNT_VALUE
             || (!empty_attributes
-                && bytes.get(at(prefix::PATH_TERMINATOR)) != Some(&prefix::PATH_TERMINATOR_VALUE))
-            || bytes.get(at(prefix::COMPONENT_REFERENCE)) != Some(&1)
-            || bytes.get(at(prefix::COMPONENT_REFERENCE_REPEAT)) != Some(&1)
+                && bytes.get(at(prefix::PATH_TERMINATOR)?) != Some(&prefix::PATH_TERMINATOR_VALUE))
+            || bytes.get(component_ref_at) != Some(&1)
+            || bytes.get(component_repeat_at) != Some(&1)
         {
             return None;
         }
-        let component_record_index = View::u64_le_at(bytes, at(prefix::COMPONENT_REFERENCE) + 1)?;
-        if View::u64_le_at(bytes, at(prefix::COMPONENT_REFERENCE_REPEAT) + 1)?
-            != component_record_index
-        {
+        let component_record_index = View::u64_le_at(bytes, component_ref_at.checked_add(1)?)?;
+        if View::u64_le_at(bytes, component_repeat_at.checked_add(1)?)? != component_record_index {
             return None;
         }
         let occurrence_ordinal =
-            std::num::NonZeroU32::new(View::u32_le_at(bytes, at(prefix::OCCURRENCE_ORDINAL))?)?;
-        if View::u32_le_at(bytes, at(prefix::CARRIER_GUID)) != Some(GUID_UNITS)
+            std::num::NonZeroU32::new(View::u32_le_at(bytes, at(prefix::OCCURRENCE_ORDINAL)?)?)?;
+        if View::u32_le_at(bytes, carrier_guid_at) != Some(GUID_UNITS)
             || bytes
-                .get(at(prefix::CARRIER_GUID) + 4..at(prefix::OCCURRENCE_GUID))
+                .get(carrier_guid_at.checked_add(4)?..occurrence_guid_at)
                 .is_none()
-            || View::u32_le_at(bytes, at(prefix::OCCURRENCE_GUID)) != u32::try_from(key_units).ok()
+            || View::u32_le_at(bytes, occurrence_guid_at) != u32::try_from(key_units).ok()
             || bytes
-                .get(at(prefix::OCCURRENCE_GUID) + 4..at(prefix::COMPONENT_REFERENCE_REPEAT - 1))
+                .get(
+                    occurrence_guid_at.checked_add(4)?..at(prefix::COMPONENT_REFERENCE_REPEAT - 1)?,
+                )
                 .is_none()
-            || bytes.get(
-                at(prefix::COMPONENT_REFERENCE_REPEAT) + MARKED_U64..at(prefix::IDENTITY_FLAG),
-            )? != [0; 2]
+            || bytes.get(component_repeat_at.checked_add(MARKED_U64)?..identity_flag_at)? != [0; 2]
         {
             return None;
         }
-        let tail = at(prefix::LEN);
-        let name_end = |name_at: usize| name_at + 4 + name_bytes;
+        let tail = at(prefix::LEN)?;
+        let name_end = |name_at: usize| name_at.checked_add(4)?.checked_add(name_bytes);
         let (placement, owner_entity, name_at) = match frame_length {
             BASE_FRAME_LENGTH => {
-                let name_at = tail + identity_tail::INSTANCE_NAME_LENGTH;
-                if bytes.get(at(prefix::IDENTITY_FLAG)) != Some(&1)
+                let name_at = tail.checked_add(identity_tail::INSTANCE_NAME_LENGTH)?;
+                let owner_marker_at = tail
+                    .checked_add(identity_tail::OWNER_MARKER)?
+                    .checked_add(name_bytes)?;
+                let owner_entity_at = tail
+                    .checked_add(identity_tail::OWNER_ENTITY)?
+                    .checked_add(name_bytes)?;
+                let frame_end = at(BASE_FRAME_LENGTH)?.checked_add(name_bytes)?;
+                if bytes.get(identity_flag_at) != Some(&1)
                     || View::u32_le_at(bytes, name_at)? != u32::try_from(name_units).ok()?
-                    || bytes
-                        .get(name_end(name_at)..tail + identity_tail::OWNER_MARKER + name_bytes)?
-                        != [0; 5]
-                    || bytes.get(tail + identity_tail::OWNER_MARKER + name_bytes)
-                        != Some(&identity_tail::OWNER_MARKER_VALUE)
-                    || bytes.get(
-                        tail + identity_tail::OWNER_ENTITY + name_bytes + 8
-                            ..at(BASE_FRAME_LENGTH) + name_bytes,
-                    )? != [0; 2]
+                    || bytes.get(name_end(name_at)?..owner_marker_at)? != [0; 5]
+                    || bytes.get(owner_marker_at) != Some(&identity_tail::OWNER_MARKER_VALUE)
+                    || bytes.get(owner_entity_at.checked_add(8)?..frame_end)? != [0; 2]
                 {
                     return None;
                 }
@@ -1541,24 +1561,25 @@ fn fixed_component_occurrence_frame(
                     } else {
                         cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Identity { ordinal: occurrence_ordinal }
                     },
-                    View::u64_le_at(bytes, tail + identity_tail::OWNER_ENTITY + name_bytes)?,
+                    View::u64_le_at(bytes, owner_entity_at)?,
                     name_at,
                 )
             }
             PLACED_FRAME_LENGTH => {
-                let name_at = tail + matrix_tail::INSTANCE_NAME_LENGTH;
+                let name_at = tail.checked_add(matrix_tail::INSTANCE_NAME_LENGTH)?;
+                let owner_marker_at = tail
+                    .checked_add(matrix_tail::OWNER_MARKER)?
+                    .checked_add(name_bytes)?;
+                let owner_entity_at = tail
+                    .checked_add(matrix_tail::OWNER_ENTITY)?
+                    .checked_add(name_bytes)?;
+                let frame_end = at(PLACED_FRAME_LENGTH)?.checked_add(name_bytes)?;
                 if (class_tag == "256" && occurrence_ordinal.get() < 2)
-                    || bytes.get(at(prefix::IDENTITY_FLAG)) != Some(&0)
+                    || bytes.get(identity_flag_at) != Some(&0)
                     || View::u32_le_at(bytes, name_at)? != u32::try_from(name_units).ok()?
-                    || bytes
-                        .get(name_end(name_at)..tail + matrix_tail::OWNER_MARKER + name_bytes)?
-                        != [0; 5]
-                    || bytes.get(tail + matrix_tail::OWNER_MARKER + name_bytes)
-                        != Some(&matrix_tail::OWNER_MARKER_VALUE)
-                    || bytes.get(
-                        tail + matrix_tail::OWNER_ENTITY + name_bytes + 8
-                            ..at(PLACED_FRAME_LENGTH) + name_bytes,
-                    )? != [0; 2]
+                    || bytes.get(name_end(name_at)?..owner_marker_at)? != [0; 5]
+                    || bytes.get(owner_marker_at) != Some(&matrix_tail::OWNER_MARKER_VALUE)
+                    || bytes.get(owner_entity_at.checked_add(8)?..frame_end)? != [0; 2]
                 {
                     return None;
                 }
@@ -1568,7 +1589,7 @@ fn fixed_component_occurrence_frame(
                         ordinal: occurrence_ordinal,
                         transform,
                     },
-                    View::u64_le_at(bytes, tail + matrix_tail::OWNER_ENTITY + name_bytes)?,
+                    View::u64_le_at(bytes, owner_entity_at)?,
                     name_at,
                 )
             }
@@ -1600,16 +1621,13 @@ fn fixed_component_occurrence_frame(
         owner_entity,
         instance_name,
     ) = parsed?;
-    let (component_guid, after_component) =
-        lp_utf16_bounded(bytes, start + offset(prefix::CARRIER_GUID), 36..=36)?;
-    let (occurrence_key, after_occurrence) = lp_utf16_bounded(
-        bytes,
-        start + offset(prefix::OCCURRENCE_GUID),
-        key_units..=key_units,
-    )?;
-    if after_component != start + offset(prefix::OCCURRENCE_GUID)
-        || after_occurrence != start + offset(prefix::COMPONENT_REFERENCE_REPEAT - 1)
-    {
+    let carrier_guid_at = start.checked_add(offset(prefix::CARRIER_GUID)?)?;
+    let occurrence_guid_at = start.checked_add(offset(prefix::OCCURRENCE_GUID)?)?;
+    let repeat_sep_at = start.checked_add(offset(prefix::COMPONENT_REFERENCE_REPEAT - 1)?)?;
+    let (component_guid, after_component) = lp_utf16_bounded(bytes, carrier_guid_at, 36..=36)?;
+    let (occurrence_key, after_occurrence) =
+        lp_utf16_bounded(bytes, occurrence_guid_at, key_units..=key_units)?;
+    if after_component != occurrence_guid_at || after_occurrence != repeat_sep_at {
         return None;
     }
     let Ok(component_guid) =
@@ -1646,8 +1664,10 @@ fn fixed_component_occurrence_frame(
     if let Some(name) = instance_name {
         occurrence = occurrence.with_instance_name(name).ok()?;
     }
-    occurrence.path_discriminator =
-        std::num::NonZeroU32::new(View::u32_le_at(bytes, start + prefix::PATH_DISCRIMINATOR)?);
+    occurrence.path_discriminator = std::num::NonZeroU32::new(View::u32_le_at(
+        bytes,
+        start.checked_add(prefix::PATH_DISCRIMINATOR)?,
+    )?);
     Some(occurrence)
 }
 
@@ -1695,7 +1715,7 @@ fn typed_component_occurrence(
     } else {
         compact_prefix::LEN
     };
-    if frame.len() < prefix_len + typed_identity_tail::LEN {
+    if frame.len() < prefix_len.checked_add(typed_identity_tail::LEN)? {
         return None;
     }
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 3..=3, u8::is_ascii_digit)?;
@@ -1729,16 +1749,16 @@ fn typed_component_occurrence(
     if component_reference(frame, &mut at)? != component || at != flag_at {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let placement = match frame.get(flag_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
         1 => DesignComponentOccurrencePlacement::Identity { ordinal },
         0 if class_tag != "256" || ordinal.get() > 1 => {
-            if frame.len() < prefix_len + typed_matrix_tail::LEN {
+            if frame.len() < prefix_len.checked_add(typed_matrix_tail::LEN)? {
                 return None;
             }
             let transform = super::scopes::shared_frames::rigid_transform_at(frame, at)?;
-            at += MATRIX_BYTES;
+            at = at.checked_add(MATRIX_BYTES)?;
             DesignComponentOccurrencePlacement::Explicit { ordinal, transform }
         }
         _ => return None,
@@ -1752,7 +1772,7 @@ fn typed_component_occurrence(
     if frame.get(at) != Some(&0) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let cadmpeg_f3d_native::bytes::Reference::Local {
         target: owner_entity,
         inline_type_guid: Some(owner_type),
@@ -1847,10 +1867,9 @@ impl StreamComponents {
         let mut roots = std::collections::BTreeSet::new();
         let mut instances = Vec::new();
         for (start, end) in frames {
-            let record = View::u32_le_at(
-                bytes,
-                start + crate::layout::indexed_design_record_header::RECORD_INDEX,
-            );
+            let record = start
+                .checked_add(crate::layout::indexed_design_record_header::RECORD_INDEX)
+                .and_then(|at| View::u32_le_at(bytes, at));
             if let Some(root) = root_instance_component(bytes, start, end) {
                 roots.insert(root);
                 if let Some(record) = record.filter(|record| *record != 0) {
@@ -1876,7 +1895,7 @@ impl StreamComponents {
     fn bind_properties<'a>(
         &mut self,
         members: impl IntoIterator<Item = (u64, u32, Option<&'a [u8]>)>,
-    ) {
+    ) -> Result<(), CodecError> {
         for (record, version, member) in members {
             match member.and_then(|member| {
                 super::component_properties::component_properties(member, version)
@@ -1884,9 +1903,15 @@ impl StreamComponents {
                 Some(read) => {
                     self.properties.insert(record, read);
                 }
-                None => self.unread_properties += 1,
+                None => {
+                    self.unread_properties =
+                        self.unread_properties.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("f3d unread component property count overflow")
+                        })?;
+                }
             }
         }
+        Ok(())
     }
 
     fn bind_definitions<'a>(
@@ -2042,7 +2067,7 @@ pub(crate) fn decode_local_components(
                         bytes.get(frame.start..frame.member_end),
                     )
                 }),
-        );
+        )?;
         let root_frames = frames.iter().filter(|frame| {
             frame.design_type.module == "Component"
                 && frame.design_type.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID)

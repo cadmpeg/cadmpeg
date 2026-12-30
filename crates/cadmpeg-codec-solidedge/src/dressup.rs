@@ -18,10 +18,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
+    ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
@@ -30,7 +33,9 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, PickTarget, Picks, PrincipalEntity, Selection,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -437,6 +442,8 @@ fn frame_of(
 struct Positions {
     linked: HolePositions,
     coordinates: Vec<(f64, f64)>,
+    sketch: SketchId,
+    point_ids: Option<Vec<SketchEntityId>>,
 }
 
 /// The hole positions of the profile the feature names: the points of its
@@ -453,6 +460,7 @@ fn positions(
     let members = profile_members(cluster, types, profile)
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut coordinates = Vec::new();
+    let mut point_members = Vec::new();
     for id in members {
         let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
@@ -463,11 +471,14 @@ fn positions(
             return Err("a hole position is not finite".to_owned());
         }
         coordinates.push((x, y));
+        point_members.push(id);
     }
     if coordinates.is_empty() {
         return Err("its profile holds no hole position".to_owned());
     }
     let points = profiles_selection(ir, cluster, types, owner, &[profile], true, "hole")?;
+    let sketch = crate::sketches::stated_sketch(ir, owner, profile, "hole")?;
+    let point_ids = crate::sketches::profile_point_ids(ir, &sketch, profile, &point_members);
     let whole_sketch = matches!(
         &points.picks,
         Picks::Named(members)
@@ -482,6 +493,8 @@ fn positions(
             centers: whole_sketch.then(|| BTreeSet::from([CenterSource::Points])),
         },
         coordinates,
+        sketch,
+        point_ids,
     })
 }
 
@@ -506,13 +519,16 @@ fn along(frame: &FrameValue, sign: f64) -> Result<Construction<kinds::Direction>
 
 fn placed_positions(
     frame: &FrameValue,
-    points: &[(f64, f64)],
+    positions: &Positions,
     offset: f64,
 ) -> Result<HolePositions, String> {
     let normal = Vector3::from(frame.z_axis);
-    points
+    let distance = Length::new(offset).ok_or_else(|| "a hole position is not finite".to_owned())?;
+    positions
+        .coordinates
         .iter()
-        .map(|&(u, v)| {
+        .enumerate()
+        .map(|(index, &(u, v))| {
             let at = model_point(frame, u, v);
             let point = FinitePoint3::new(Point3::new(
                 at.x + offset * normal.x,
@@ -520,10 +536,39 @@ fn placed_positions(
                 at.z + offset * normal.z,
             ))
             .ok_or_else(|| "a hole position is not finite".to_owned())?;
-            Ok(Construction::<kinds::Point> {
-                resolved: Some(point),
-                ..Construction::default()
-            })
+            let mut inputs = Vec::new();
+            if let Some(ids) = &positions.point_ids {
+                for (relation, target, value) in [
+                    (
+                        Relation::Projection,
+                        PickTarget::SketchEntity(ids[index].clone()),
+                        None,
+                    ),
+                    (
+                        Relation::Offset,
+                        PickTarget::SketchFrame {
+                            sketch: positions.sketch.clone(),
+                            entity: PrincipalEntity::XyPlane,
+                        },
+                        Some(ScalarDimension::Length(Dimension::Literal(distance))),
+                    ),
+                ] {
+                    let selection = crate::selection::input_selection(
+                        std::iter::once(target),
+                        "the hole position selection is invalid",
+                    )?;
+                    inputs.push(ConstructionInput {
+                        role: Some(InputRole {
+                            subject: Subject::Whole,
+                            relation,
+                        }),
+                        reference: Some(InputReference::Picks(selection)),
+                        value,
+                        ..ConstructionInput::new()
+                    });
+                }
+            }
+            Ok(Construction::<kinds::Point>::new(inputs, Some(point)))
         })
         .collect::<Result<Vec<_>, String>>()
         .map(HolePositions::Placed)
@@ -621,10 +666,7 @@ fn hole(
     end: usize,
     frame: &FrameValue,
 ) -> Result<Read, String> {
-    let Positions {
-        linked: positions,
-        coordinates,
-    } = positions(ir, owner, cluster, types, object, end)?;
+    let positions = positions(ir, owner, cluster, types, object, end)?;
     let prop = named_of_class(
         cluster,
         types,
@@ -845,26 +887,28 @@ fn hole(
         }
     }
     let positions = if let Some(offset) = start {
-        match keep(placed_positions(frame, &coordinates, offset), notes) {
+        match keep(placed_positions(frame, &positions, offset), notes) {
             Some(placed) => {
-                if let HolePositions::Points { points, .. } = positions {
-                    native_options.insert(
-                        cadmpeg_ir::codec_name!("solidedge:hole-profile"),
-                        NativeOption::OrderedSelection(points),
-                    );
+                if positions.point_ids.is_none() {
+                    if let HolePositions::Points { points, .. } = positions.linked {
+                        native_options.insert(
+                            cadmpeg_ir::codec_name!("solidedge:hole-profile"),
+                            NativeOption::OrderedSelection(points),
+                        );
+                    }
+                    losses.push(SolidEdgeLossCode::FeatureHolePositionsResolved.note(format!(
+                        "feature object {:#x}: the hole starts away from its profile plane and an individual sketch point is unread; resolved start positions sever the sketch-point links; solidedge:hole-profile retains the source selection", object.id
+                    )));
                 }
-                losses.push(SolidEdgeLossCode::FeatureHolePositionsResolved.note(format!(
-                    "feature object {:#x}: the hole starts away from its profile plane; resolved start positions sever the sketch-point links; solidedge:hole-profile retains the source selection", object.id
-                )));
                 placed
             }
             None => {
                 extent = None;
-                positions
+                positions.linked
             }
         }
     } else {
-        positions
+        positions.linked
     };
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {

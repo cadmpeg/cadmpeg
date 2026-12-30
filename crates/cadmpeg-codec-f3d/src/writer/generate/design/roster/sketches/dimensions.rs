@@ -3,6 +3,8 @@
 //! dimensions"): per dimension the frame of its kind, then the parameter, its
 //! owner and the owner's companion.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
@@ -94,16 +96,23 @@ impl Item<'_> {
                 let null_ordinal = NULL_LOCUS_ORDINAL.checked_add(local).ok_or_else(|| {
                     CodecError::NotImplemented("dimension count exceeds u32".into())
                 })?;
+                let member_count = ascending
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::NotImplemented("Design run exceeds u32".into()))?;
                 out.record(&self.ctx.class(frame_row(dimension.kind).guid)?, *frame)
                     .zeros(8)
                     .byte(1)
-                    .u32(count(ascending.len() + 1)?)
+                    .u32(count(member_count)?)
                     .reference(0)
                     .u32(null_ordinal);
                 for member in &ascending {
-                    let ordinal = named.entry(*member).or_insert(0);
-                    out.reference(*member).u32(*ordinal);
-                    *ordinal += 1;
+                    let ordinal = named.entry(*member).or_insert(0_u32);
+                    let current = *ordinal;
+                    *ordinal = current.checked_add(1).ok_or_else(|| {
+                        CodecError::NotImplemented("relation ordinal overflow".into())
+                    })?;
+                    out.reference(*member).u32(current);
                 }
                 out.byte(0);
                 self.measurement(out, dimension)?;
@@ -129,8 +138,11 @@ impl Item<'_> {
                     .reference(records.container);
                 let stem = dimension.kind.stem();
                 let suffix = stems.entry(stem).or_insert(FIRST_SUFFIX);
-                let kind = format!("{stem}-{suffix}");
-                *suffix += 1;
+                let current = *suffix;
+                let kind = format!("{stem}-{current}");
+                *suffix = current.checked_add(1).ok_or_else(|| {
+                    CodecError::NotImplemented("dimension suffix overflow".into())
+                })?;
                 super::super::owned::write(
                     self.ctx,
                     out,

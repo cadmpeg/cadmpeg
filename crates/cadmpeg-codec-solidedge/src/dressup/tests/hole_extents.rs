@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::test_support::design_errors;
+use cadmpeg_ir::design::construction::{InputReference, Relation, ScalarDimension, Subject};
+use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::Length;
 
 fn plane(z: f64) -> Dress {
     Dress::Plane {
@@ -84,21 +88,83 @@ fn assert_unread_thread(result: &DecodeResult) {
     assert_eq!(design_errors(result), Vec::<String>::new());
 }
 
-fn assert_profile_retained(result: &DecodeResult) {
-    let sketch = &result.ir().design.sketches[0];
-    assert_eq!(sketch.owner, result.ir().design.features[0].id);
-    let Some(NativeOption::OrderedSelection(selection)) =
-        hole(result).native_options.get("solidedge:hole-profile")
-    else {
-        panic!("expected the source profile selection");
+fn assert_position_links(
+    ir: &CadIr,
+    hole: &Hole,
+    coordinates: &[[f64; 2]],
+    distance: &Dimension<Length>,
+) {
+    let sketch = &ir.design.sketches[0];
+    let HolePositions::Placed(positions) = &hole.positions else {
+        panic!("expected placed positions");
     };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("expected named profile picks");
-    };
-    assert!(picks
-        .as_slice()
-        .iter()
-        .any(|pick| pick.target == PickTarget::Sketch(sketch.id.clone())));
+    assert_eq!(positions.len(), coordinates.len());
+    for (position, [u, v]) in positions.iter().zip(coordinates) {
+        assert_eq!(position.built_from_value(), None);
+        assert!(position.after.is_empty());
+        let [projection, offset] = position.inputs.as_slice() else {
+            panic!("expected projection and offset inputs");
+        };
+        for (input, relation) in [
+            (projection, Relation::Projection),
+            (offset, Relation::Offset),
+        ] {
+            let role = input.role.as_ref().unwrap();
+            assert_eq!(role.subject, Subject::Whole);
+            assert_eq!(role.relation, relation);
+            let Some(InputReference::Picks(selection)) = &input.reference else {
+                panic!("expected a pick reference");
+            };
+            assert_eq!(selection.at, Anchor::Input);
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("expected named picks");
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("expected one pick per input");
+            };
+            assert_eq!(pick.resolved, None);
+            if relation == Relation::Projection {
+                let PickTarget::SketchEntity(id) = &pick.target else {
+                    panic!("expected an individual sketch point");
+                };
+                let entity = ir
+                    .design
+                    .sketch_entities
+                    .iter()
+                    .find(|entity| &entity.id == id)
+                    .unwrap();
+                assert_eq!(entity.sketch, sketch.id);
+                let Some(PlanarCurve::Point(point)) = entity.definition.solved_curve() else {
+                    panic!("expected a sketch point");
+                };
+                assert!(near(point.get().u, *u) && near(point.get().v, *v));
+            } else {
+                assert_eq!(
+                    pick.target,
+                    PickTarget::SketchFrame {
+                        sketch: sketch.id.clone(),
+                        entity: PrincipalEntity::XyPlane,
+                    }
+                );
+            }
+        }
+        assert_eq!(projection.value, None);
+        assert_eq!(
+            offset.value,
+            Some(ScalarDimension::Length(distance.clone()))
+        );
+    }
+    assert!(!hole.native_options.contains_key("solidedge:hole-profile"));
+}
+
+fn assert_linked_positions(result: &DecodeResult, coordinates: &[[f64; 2]], distance: f64) {
+    assert_position_links(
+        result.ir(),
+        hole(result),
+        coordinates,
+        &Dimension::Literal(Length::new(distance).unwrap()),
+    );
+    assert!(!codes(result).contains(&"feature.hole-positions-resolved".to_owned()));
 }
 
 #[test]
@@ -128,7 +194,7 @@ fn finite_both_sides_hole_places_each_start_and_keeps_each_depth() {
         ],
     ));
     let h = hole(&result);
-    assert_profile_retained(&result);
+    assert_linked_positions(&result, &[[2.0, 3.0], [-4.0, 1.0]], 5.0);
     let start = placed(h);
     assert_eq!(start.len(), 2);
     for (found, expected) in start.iter().zip([[12.0, 15.0, 33.0], [6.0, 15.0, 31.0]]) {
@@ -140,9 +206,166 @@ fn finite_both_sides_hole_places_each_start_and_keeps_each_depth() {
     let direction = Vector3::from(h.direction.as_ref().unwrap().resolved.unwrap());
     assert!(near(direction.y, 1.0));
     assert_eq!(hole_side(&result), Some("both"));
-    assert!(codes(&result).contains(&"feature.hole-positions-resolved".to_owned()));
     assert!(!codes(&result).contains(&"feature.hole-side-assumed".to_owned()));
     assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn two_point_hole_from_four_to_minus_six_mm_keeps_each_point_link() {
+    let result = hole_with(
+        props(0, 0.004),
+        15.0,
+        99.0,
+        &[[0.002, 0.003], [-0.004, 0.001]],
+        &[(292, plane(0.004)), (320, plane(-0.006))],
+    );
+    let h = hole(&result);
+    assert_linked_positions(&result, &[[2.0, 3.0], [-4.0, 1.0]], 4.0);
+    for (found, expected) in placed(h).iter().zip([[2.0, 3.0, 4.0], [-4.0, 1.0, 4.0]]) {
+        for (value, expected) in found.iter().zip(expected) {
+            assert!(near(*value, expected));
+        }
+    }
+    assert!(near(drills_z(h), -1.0));
+    assert!(near(end_z(h), -6.0));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn both_sides_hole_keeps_start_and_length_literal_beside_a_named_depth() {
+    use crate::test_support::hole_positions::named_depth_document;
+
+    for depth in [0.005, 0.007] {
+        for slot in [Slot::Double(depth), Slot::Dim(depth)] {
+            let result = decode(named_depth_document(
+                HoleProps {
+                    depth: 0.004,
+                    ..props(0, 0.004)
+                },
+                &XY,
+                &[
+                    Member2d::Hole([0.002, 0.003]),
+                    Member2d::Hole([-0.004, 0.001]),
+                ],
+                slot,
+            ));
+            assert_position_links(
+                result.ir(),
+                hole(&result),
+                &[[2.0, 3.0], [-4.0, 1.0]],
+                &Dimension::Literal(Length::new(depth * 1000.0).unwrap()),
+            );
+            for at in placed(hole(&result)) {
+                assert!(near(at[2], depth * 1000.0));
+            }
+            assert!(near(extent_mm(hole(&result)), depth * 2000.0));
+            assert!(codes(&result).contains(&"parameters.link-mismatch".to_owned()));
+            assert!(!codes(&result).contains(&"feature.hole-positions-resolved".to_owned()));
+            assert_eq!(design_errors(&result), Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn start_position_links_follow_member_order_when_the_entity_arena_is_reversed() {
+    use crate::test_support::hole_positions::reproject_positions;
+
+    let members = [
+        Member2d::Hole([0.002, 0.003]),
+        Member2d::Hole([-0.004, 0.001]),
+    ];
+    let result = hole_with(
+        HoleProps {
+            depth: 0.005,
+            ..props(0, 0.004)
+        },
+        13.0,
+        3.0,
+        &[[0.002, 0.003], [-0.004, 0.001]],
+        &[],
+    );
+    let mut ir = result.ir().clone();
+    ir.design.sketch_entities.reverse();
+    let losses = reproject_positions(&mut ir, &XY, &members);
+    let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
+        panic!("expected a hole");
+    };
+    assert_position_links(
+        &ir,
+        hole,
+        &[[2.0, 3.0], [-4.0, 1.0]],
+        &Dimension::Literal(Length::new(5.0).unwrap()),
+    );
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.hole-positions-resolved"));
+}
+
+#[test]
+fn a_missing_individual_point_keeps_resolved_positions_and_the_profile_loss() {
+    use crate::test_support::hole_positions::reproject_positions;
+
+    let members = [
+        Member2d::Hole([0.002, 0.003]),
+        Member2d::Hole([-0.004, 0.001]),
+    ];
+    let result = hole_with(
+        HoleProps {
+            depth: 0.005,
+            ..props(0, 0.004)
+        },
+        13.0,
+        3.0,
+        &[[0.002, 0.003], [-0.004, 0.001]],
+        &[],
+    );
+    let mut ir = result.ir().clone();
+    ir.design.sketch_entities.remove(1);
+    let losses = reproject_positions(&mut ir, &XY, &members);
+    let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
+        panic!("expected a hole");
+    };
+    let HolePositions::Placed(positions) = &hole.positions else {
+        panic!("expected placed positions");
+    };
+    assert!(positions
+        .iter()
+        .all(|position| position.built_from_value().is_some()));
+    for (found, expected) in placed(hole).iter().zip([[2.0, 3.0, 5.0], [-4.0, 1.0, 5.0]]) {
+        for (value, expected) in found.iter().zip(expected) {
+            assert!(near(*value, expected));
+        }
+    }
+    let Some(NativeOption::OrderedSelection(selection)) =
+        hole.native_options.get("solidedge:hole-profile")
+    else {
+        panic!("expected retained profile selection");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named picks");
+    };
+    assert_eq!(picks.as_slice().len(), 1);
+    assert_eq!(
+        picks.as_slice()[0].target,
+        PickTarget::Sketch(ir.design.sketches[0].id.clone())
+    );
+    assert_eq!(picks.as_slice()[0].resolved, None);
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "feature.hole-positions-resolved")
+            .count(),
+        1
+    );
+    ir.source = None;
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| &finding.rule)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]
@@ -163,7 +386,7 @@ fn six_mm_both_sides_hole_removes_a_twenty_mm_cylinder() {
             &extra,
         );
         let h = hole(&result);
-        assert_profile_retained(&result);
+        assert_linked_positions(&result, &[[0.0, 0.0]], 10.0);
         let start_z = placed(h)[0][2];
         let stop_z = start_z + drills_z(h) * extent_mm(h);
         assert!(near(start_z, 10.0));
@@ -198,10 +421,9 @@ fn plain_hole_between_planes_uses_both_planes_in_either_order() {
             assert!(matches!(h.positions, HolePositions::Points { .. }));
             assert!(!codes(&result).contains(&"feature.hole-positions-resolved".to_owned()));
         } else {
-            assert_profile_retained(&result);
+            assert_linked_positions(&result, &[[2.0, 3.0]], from * 1000.0);
             let at = placed(h)[0];
             assert!(near(at[0], 2.0) && near(at[1], 3.0) && near(at[2], from * 1000.0));
-            assert!(codes(&result).contains(&"feature.hole-positions-resolved".to_owned()));
         }
         assert_eq!(design_errors(&result), Vec::<String>::new());
     }
@@ -387,7 +609,7 @@ fn thread_length_between_planes_counts_from_profile_plane() {
 fn both_sides_thread_retains_depth_without_a_blind_length() {
     let result = hole_with(threaded_bore(), 13.0, 3.0, &[[0.0, 0.0]], &[]);
     let h = hole(&result);
-    assert_profile_retained(&result);
+    assert_linked_positions(&result, &[[0.0, 0.0]], 9.0);
     assert!(near(extent_mm(h), 18.0));
     assert_eq!(thread_mm(h), None);
     assert!(matches!(

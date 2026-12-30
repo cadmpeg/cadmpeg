@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact legacy class 383, 388 and 412 assembly operand paths.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_f3d_native::records::identity::located_references_at;
 
@@ -44,25 +46,25 @@ pub(super) fn exact_legacy_class_388_scope(
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let paired = usize::try_from(scope.paired_byte_offset()).ok()?;
-    let zero_prefix = bytes.get(start + 11..start + class_388_assemble::SCOPE_FLAGS)?;
+    let at = |delta: usize| start.checked_add(delta);
+    let zero_prefix = bytes.get(at(11)?..at(class_388_assemble::SCOPE_FLAGS)?)?;
     let scope_flags = bytes.get(
-        start + class_388_assemble::SCOPE_FLAGS..start + class_388_assemble::SCOPE_FLAGS + 6,
+        at(class_388_assemble::SCOPE_FLAGS)?..at(const { class_388_assemble::SCOPE_FLAGS + 6 })?,
     )?;
     let zero_operand_prefix =
-        bytes.get(start + 26..start + class_388_assemble::FIRST_OPERAND_REFERENCE)?;
-    let first_separator = bytes.get(start + 39);
-    let second_separator = bytes.get(start + 179);
-    let operand_path_locator_count = View::u32_le_at(
-        bytes,
-        start + class_388_assemble::OPERAND_PATH_LOCATOR_COUNT,
-    )?;
+        bytes.get(at(26)?..at(class_388_assemble::FIRST_OPERAND_REFERENCE)?)?;
+    let first_separator = bytes.get(at(39)?);
+    let second_separator = bytes.get(at(179)?);
+    let operand_path_locator_count =
+        View::u32_le_at(bytes, at(class_388_assemble::OPERAND_PATH_LOCATOR_COUNT)?)?;
     let reference_trailer = bytes.get(
-        start + class_388_assemble::REFERENCE_TRAILER
-            ..start + class_388_assemble::REFERENCE_TRAILER + 4,
+        at(class_388_assemble::REFERENCE_TRAILER)?..at(const {
+            class_388_assemble::REFERENCE_TRAILER + 4
+        })?,
     )?;
     let kind_code_unit_count =
-        View::u32_le_at(bytes, start + class_388_assemble::KIND_CODE_UNIT_COUNT)?;
-    if paired != start.checked_add(class_388_assemble::LEN)? {
+        View::u32_le_at(bytes, at(class_388_assemble::KIND_CODE_UNIT_COUNT)?)?;
+    if paired != at(class_388_assemble::LEN)? {
         return None;
     }
     if zero_prefix != [0; class_388_assemble::SCOPE_FLAGS - 11] {
@@ -90,8 +92,8 @@ pub(super) fn exact_legacy_class_388_scope(
         return None;
     }
     let operand_path_locator_references = [
-        start + class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES,
-        start + class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES + 11,
+        at(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES)?,
+        at(const { class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES + 11 })?,
     ];
     let [Some(first_locator), Some(second_locator)] =
         operand_path_locator_references.map(|at| marked_record_reference(bytes, at))
@@ -101,24 +103,22 @@ pub(super) fn exact_legacy_class_388_scope(
     if first_locator == 0 || second_locator == 0 || first_locator == second_locator {
         return None;
     }
-    let external_component = marked_record_reference(
-        bytes,
-        start + class_388_assemble::EXTERNAL_COMPONENT_REFERENCE,
-    )?;
+    let external_component =
+        marked_record_reference(bytes, at(class_388_assemble::EXTERNAL_COMPONENT_REFERENCE)?)?;
     if external_component == 0 {
         return None;
     }
-    let identity_end = fixed_guid_end(bytes, start + class_388_assemble::COMPONENT_IDENTITY)?;
-    if identity_end != start + class_388_assemble::COMPONENT_IDENTITY + 76 {
+    let identity_end = fixed_guid_end(bytes, at(class_388_assemble::COMPONENT_IDENTITY)?)?;
+    if identity_end != at(const { class_388_assemble::COMPONENT_IDENTITY + 76 })? {
         return None;
     }
     let kind_end = fixed_utf16_ascii_eq(
         bytes,
-        start + class_388_assemble::KIND_CODE_UNIT_COUNT,
+        at(class_388_assemble::KIND_CODE_UNIT_COUNT)?,
         "Assemble",
     )?;
-    if kind_end != start + class_388_assemble::FEATURE_ORDINAL
-        || View::u32_le_at(bytes, start + class_388_assemble::FEATURE_ORDINAL)?
+    if kind_end != at(class_388_assemble::FEATURE_ORDINAL)?
+        || View::u32_le_at(bytes, at(class_388_assemble::FEATURE_ORDINAL)?)?
             != scope.feature_ordinal.get()
     {
         return None;
@@ -386,7 +386,7 @@ fn exact_legacy_class_383_operand_path(
             bytes,
             carrier_at.checked_add(
                 class_383_carrier::PLACEMENT_OWNER_REFERENCES
-                    .checked_add(ordinal * ASSEMBLY_MARKED_REFERENCE_LEN)?,
+                    .checked_add(ordinal.checked_mul(ASSEMBLY_MARKED_REFERENCE_LEN)?)?,
             )?,
         ) != Some(record_index)
         {
@@ -503,7 +503,7 @@ pub(super) fn exact_legacy_class_388_operand_paths(
     };
     let paths = [
         operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES)?,
-        operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES + 11)?,
+        operand_path(const { class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES + 11 })?,
     ];
     separate_envelopes(bytes, &paths).then_some(paths)
 }
@@ -599,7 +599,7 @@ fn exact_legacy_class_388_operand_path_envelope(
         if reference.value != path_record_index {
             return None;
         }
-        if ordinal + 1 == path_count {
+        if ordinal.checked_add(1)? == path_count {
             if path_end != wrapper_at {
                 return None;
             }
@@ -657,7 +657,7 @@ fn exact_legacy_class_412_path(
         || bytes.get(start.checked_add(class_412_path::PATH_MARKER)?)
             != Some(&class_412_path::PATH_MARKER_VALUE)
         || bytes.get(
-            start.checked_add(class_412_path::PATH_MARKER + 1)?
+            start.checked_add(const { class_412_path::PATH_MARKER + 1 })?
                 ..start.checked_add(class_412_path::OCCURRENCE_GUID)?,
         )? != [0; 3]
         || View::u64_le_at(
@@ -666,7 +666,8 @@ fn exact_legacy_class_412_path(
         )? != class_412_path::IDENTITY_SEPARATOR_VALUE
         || View::u32_le_at(bytes, start.checked_add(class_412_path::PATH_TAIL_COUNT)?)?
             != class_412_path::PATH_TAIL_COUNT_VALUE
-        || bytes.get(start.checked_add(class_412_path::PATH_TAIL_COUNT + 4)?..end)? != [0; 8]
+        || bytes.get(start.checked_add(const { class_412_path::PATH_TAIL_COUNT + 4 })?..end)?
+            != [0; 8]
     {
         return None;
     }
@@ -705,7 +706,10 @@ fn exact_legacy_class_412_path(
         byte_offset: u64::try_from(start).ok()?,
         occurrence_guid: cadmpeg_f3d_native::records::identity::Located {
             value: occurrence_guid,
-            offset: u64::try_from(start.checked_add(class_412_path::OCCURRENCE_GUID + 4)?).ok()?,
+            offset: u64::try_from(
+                start.checked_add(const { class_412_path::OCCURRENCE_GUID + 4 })?,
+            )
+            .ok()?,
         },
         identity_guids,
     })

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The constraints of a `GeometricRelationship` scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
@@ -185,7 +187,8 @@ impl<'a> Reader<'a, '_> {
             return None;
         }
         let asset = bytes.get(selection::ASSET_UUID..selection::CONTEXT_LENGTH)?;
-        let context = bytes.get(selection::CONTEXT_UUID..selection::CONTEXT_UUID + asset.len())?;
+        let context = bytes
+            .get(selection::CONTEXT_UUID..selection::CONTEXT_UUID.checked_add(asset.len())?)?;
         Some([asset, context].concat())
     }
 
@@ -218,7 +221,7 @@ impl<'a> Reader<'a, '_> {
         }
         let position = finite_reals_at(bytes, places.position)?.map(FiniteReal::get);
         let rule = View::u32_le_at(bytes, places.reference_type)?;
-        let selection = marked_record_reference(bytes, places.input_count + 4)?;
+        let selection = marked_record_reference(bytes, places.input_count.checked_add(4)?)?;
         let tables = [
             self.locator_table(marked_record_reference(bytes, point::FIRST_LOCATOR)?)?,
             self.operand_locator(bytes, point::SECOND_LOCATOR)?.0,
@@ -338,13 +341,13 @@ impl<'a> Reader<'a, '_> {
         }
         let bytes = self.open_frame(table)?;
         let mut found = None;
-        for at in 0..bytes.len().checked_sub(ENTRY_LEN - 1)? {
+        for at in 0..bytes.len().checked_sub(const { ENTRY_LEN - 1 })? {
             if marked_record_reference(bytes, at) != Some(scope_index)
-                || bytes.get(at + 11) != Some(&0)
+                || bytes.get(at.checked_add(11)?) != Some(&0)
             {
                 continue;
             }
-            let Some(matrix) = rigid_transform_at(bytes, at + 12) else {
+            let Some(matrix) = rigid_transform_at(bytes, at.checked_add(12)?) else {
                 continue;
             };
             if found.replace(matrix.rows()).is_some() {
@@ -458,7 +461,7 @@ pub(super) fn read(
     let (locators, tables) = operands?;
     if constraints.is_empty()
         || constraints.len() > CONSTRAINT_COUNT_LIMIT
-        || members.len() != CONSTRAINT_RECORDS * constraints.len()
+        || Some(members.len()) != CONSTRAINT_RECORDS.checked_mul(constraints.len())
     {
         return None;
     }

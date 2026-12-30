@@ -7,6 +7,8 @@
 //! along each edge of the start section. These curves bound the regions, one
 //! for each face of the start section.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
@@ -322,12 +324,12 @@ fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<
                 return vec![Run {
                     id: curve.id,
                     span: [0.0, f64::INFINITY],
-                    first: start_angle.rem_euclid(TAU),
+                    first: f64::rem_euclid(start_angle, TAU),
                     rate: turn / radius,
                 }];
             }
             let entry = if turn > 0.0 { a.min(b) } else { a.max(b) };
-            let offset = (turn * (entry - start_angle)).rem_euclid(TAU);
+            let offset = f64::rem_euclid(turn * (entry - start_angle), TAU);
             [offset, offset - TAU]
                 .into_iter()
                 .map(|offset| Run {

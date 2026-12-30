@@ -544,7 +544,6 @@ mod tests {
             variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (rows)
                     .into_iter()
@@ -570,6 +569,7 @@ mod tests {
 
     fn fixed_coordinate_graph_fixture() -> crate::feature::definitions::FeatureDefinition {
         let line = |external_id, vertical_horizontal| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line([
                 external_id,
                 external_id + 1,
@@ -697,6 +697,7 @@ mod tests {
             1,
             vec![ordinary_point(7, 42, 1)],
             vec![crate::feature::definitions::FeaturePointSegment {
+                construction: false,
                 point_id: 44,
                 external_id: 7,
                 offset: 2,
@@ -727,6 +728,7 @@ mod tests {
     #[test]
     fn incomplete_unique_rows_supply_point_symmetry_sources() {
         let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
             directions: [None; 3],
             center_id: None,
@@ -786,6 +788,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::Point(
                 crate::feature::definitions::FeaturePointSegment {
+                    construction: false,
                     point_id: 99,
                     external_id: 10,
                     offset: 99,
@@ -797,6 +800,7 @@ mod tests {
     #[test]
     fn incomplete_unique_rows_supply_axis_symmetry_sources() {
         let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
             directions: [None; 3],
             center_id: None,
@@ -873,6 +877,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::ReferenceLine(
                 crate::feature::definitions::FeatureReferenceLineSegment {
+                    construction: false,
                     directions: [None; 3],
                     point_ids: [None; 2],
                     vertical_horizontal: Some(0),
@@ -972,6 +977,7 @@ mod tests {
     fn incomplete_unique_rows_supply_point_on_line_sources() {
         let line = |external_id, point_ids, vertical_horizontal| {
             crate::feature::definitions::FeatureSegment {
+                construction: false,
                 kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
                 directions: [None; 3],
                 center_id: None,
@@ -988,6 +994,7 @@ mod tests {
             4,
             vec![line(10, [1, 2], Some(1)), line(20, [3, 4], None)],
             vec![crate::feature::definitions::FeaturePointSegment {
+                construction: false,
                 point_id: 5,
                 external_id: 30,
                 offset: 30,
@@ -1096,6 +1103,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::Point(
                 crate::feature::definitions::FeaturePointSegment {
+                    construction: false,
                     point_id: 8,
                     external_id: 20,
                     offset: 31,
@@ -1116,6 +1124,7 @@ mod tests {
     #[test]
     fn saved_line_axis_witness_requires_an_ordinary_line_identity() {
         let line = |external_id| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
             directions: [None; 3],
             center_id: None,
@@ -1157,6 +1166,7 @@ mod tests {
         special.segments.as_mut().expect("segments").rows.insert(
             crate::feature::segment_rows::SegmentRow::Circle(
                 crate::feature::definitions::FeatureCircleSegment {
+                    construction: false,
                     center_id: 1,
                     radius_ref: 2,
                     external_id: 7,

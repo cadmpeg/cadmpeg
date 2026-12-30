@@ -373,6 +373,7 @@ pub(crate) enum FeatureSegmentKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSegment {
+    pub(crate) construction: bool,
     pub(crate) kind: FeatureSegmentKind,
     pub(crate) directions: [Option<u32>; 3],
     pub(crate) center_id: Option<u32>,
@@ -396,6 +397,7 @@ impl FeatureSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureCircleSegment {
+    pub(crate) construction: bool,
     pub(crate) center_id: u32,
     pub(crate) radius_ref: u32,
     pub(crate) external_id: u32,
@@ -404,6 +406,7 @@ pub(crate) struct FeatureCircleSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeaturePointSegment {
+    pub(crate) construction: bool,
     pub(crate) point_id: u32,
     pub(crate) external_id: u32,
     pub(crate) offset: usize,
@@ -411,6 +414,7 @@ pub(crate) struct FeaturePointSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureCenteredLineSegment {
+    pub(crate) construction: bool,
     pub(crate) center_id: u32,
     pub(crate) external_id: u32,
     pub(crate) offset: usize,
@@ -418,6 +422,7 @@ pub(crate) struct FeatureCenteredLineSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReferenceLineSegment {
+    pub(crate) construction: bool,
     pub(crate) directions: [Option<u32>; 3],
     pub(crate) point_ids: [Option<u32>; 2],
     pub(crate) vertical_horizontal: Option<u32>,
@@ -427,6 +432,7 @@ pub(crate) struct FeatureReferenceLineSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureBoundedCurveSegment {
+    pub(crate) construction: bool,
     pub(crate) directions: [Option<u32>; 3],
     pub(crate) point_ids: [u32; 2],
     pub(crate) center_id: Option<u32>,
@@ -440,6 +446,7 @@ pub(crate) struct FeatureBoundedCurveSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureConicSegment {
+    pub(crate) construction: bool,
     pub(crate) center_id: u32,
     pub(crate) first_coefficient_ref: u32,
     pub(crate) second_coefficient_ref: u32,
@@ -449,6 +456,7 @@ pub(crate) struct FeatureConicSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOpaqueSegment {
+    pub(crate) construction: bool,
     pub(crate) kind: u32,
     pub(crate) directions: [Option<u32>; 3],
     pub(crate) point_ids: [Option<u32>; 2],
@@ -465,7 +473,6 @@ pub(crate) struct FeatureOpaqueSegment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSegmentTable {
     pub(crate) declared_count: u32,
-    pub(crate) has_elided_prototype: bool,
     pub(crate) entity_ref: Option<u32>,
     pub(crate) rows: SegmentRows,
     pub(crate) offset: usize,
@@ -474,9 +481,7 @@ pub(crate) struct FeatureSegmentTable {
 impl FeatureSegmentTable {
     pub(crate) fn is_complete(&self) -> bool {
         !self.rows.has_skipped_bytes()
-            && usize::from(self.has_elided_prototype)
-                .checked_add(self.rows.len())
-                .is_some_and(|total| usize::try_from(self.declared_count).ok() == Some(total))
+            && usize::try_from(self.declared_count).ok() == Some(self.rows.len())
     }
 
     pub(crate) fn unique_segment(&self, external_id: u32) -> Option<&FeatureSegment> {
@@ -614,7 +619,6 @@ pub(crate) struct FeatureOrderRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOrderTable {
     pub(crate) declared_count: u32,
-    pub(crate) has_prototype: bool,
     pub(crate) entity_ref: Option<u32>,
     pub(crate) rows: Vec<FeatureOrderRow>,
     pub(crate) offset: usize,
@@ -622,9 +626,7 @@ pub(crate) struct FeatureOrderTable {
 
 impl FeatureOrderTable {
     pub(crate) fn is_complete(&self) -> bool {
-        usize::from(self.has_prototype)
-            .checked_add(self.rows.len())
-            .is_some_and(|total| usize::try_from(self.declared_count).ok() == Some(total))
+        usize::try_from(self.declared_count).ok() == Some(self.rows.len())
     }
 
     pub(crate) fn external_id(&self, internal_id: u32) -> Option<u32> {
@@ -1936,7 +1938,7 @@ fn segment_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureSegm
     {
         cursor = cursor.checked_add(1)?;
     }
-    segment_table_body(payload, table, cursor, end, PrototypeRow::Present)
+    segment_table_body(payload, table, cursor, end, FirstRow::Named)
 }
 
 fn positional_segment_table(
@@ -1951,13 +1953,106 @@ fn positional_segment_table(
     let name_end = find_bytes(payload, b"S2D", start, name_search_end)?;
     let nul = payload[name_end..end].iter().position(|&byte| byte == 0)?;
     let cursor = nul.checked_add(name_end)?.checked_add(1)?;
-    segment_table_body(payload, cursor, cursor, end, PrototypeRow::Elided)
+    segment_table_body(payload, cursor, cursor, end, FirstRow::Unnamed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PrototypeRow {
-    Elided,
-    Present,
+enum FirstRow {
+    Named,
+    Unnamed,
+}
+
+fn segment_class(payload: &[u8], offset: usize) -> Option<(bool, usize)> {
+    match payload.get(offset..)? {
+        [0xc0, 0x80, ..] | [0xc1, 0x00, ..] => Some((true, offset.checked_add(2)?)),
+        [0x00..=0xbf | 0xe4, ..] => Some((false, offset)),
+        _ => None,
+    }
+}
+
+/// Read the unnamed row at `row_start`, and return it with the offset after its
+/// `e2`.
+fn unnamed_segment_row(payload: &[u8], row_start: usize) -> Option<(FeatureOpaqueSegment, usize)> {
+    let (construction, type_offset) = segment_class(payload, row_start)?;
+    let mut cursor = type_offset;
+    let [kind, ..] = segment_slots(payload, &mut cursor, 1)?;
+    let [direction0, direction1, direction2, point0, point1, center_id, arc_orientation] =
+        segment_slots(payload, &mut cursor, 7)?;
+    let flagged = payload.get(cursor) == Some(&0xf5);
+    if flagged {
+        cursor = cursor.checked_add(1)?;
+    }
+    let [vertical_horizontal, ..] = segment_slots(payload, &mut cursor, 1)?;
+    let [radius_ref, radius2_ref, external_id, ..] = segment_slots(payload, &mut cursor, 3)?;
+    (payload.get(cursor) == Some(&0xe2)).then_some(())?;
+    let row_end = cursor.checked_add(1)?;
+    Some((
+        FeatureOpaqueSegment {
+            construction,
+            kind: kind?,
+            directions: [direction0, direction1, direction2],
+            point_ids: [point0, point1],
+            center_id,
+            arc_orientation,
+            vertical_horizontal: vertical_horizontal.filter(|_| !flagged),
+            radius_ref,
+            radius2_ref,
+            external_id: external_id?,
+            body: payload.get(row_start..row_end)?.to_vec(),
+            offset: row_start,
+        },
+        row_end,
+    ))
+}
+
+/// Pass over the `gen_info` and `known_ent_info` fields that follow the `e2` of
+/// an unnamed row.
+fn segment_row_trailer(view: &mut View<'_>) -> Option<()> {
+    loop {
+        match *view.unread().first()? {
+            psb::token::COMPOUND_CLOSE => break,
+            0xf0 | 0xf1 => view.skip(1)?,
+            psb::token::ENTITY_REF | psb::token::ARRAY_OPEN => {
+                view.skip(1)?;
+                psb::compact(view)?;
+            }
+            psb::token::NAMED_RECORD => {
+                view.skip(2)?;
+                let name = view.unread().iter().position(|&byte| byte == 0)?;
+                view.skip(name.checked_add(1)?)?;
+            }
+            0xea => view.skip(4)?,
+            0xeb => view.skip(5)?,
+            _ => {
+                psb::compact(view)?;
+            }
+        }
+    }
+    psb::expect(view, &[psb::token::COMPOUND_CLOSE, 0xe2])?;
+    psb::compact(view)?;
+    if view.unread().first() == Some(&0xf6) {
+        view.skip(1)
+    } else {
+        psb::compact(view).map(|_| ())
+    }
+}
+
+/// Read the first row of an unnamed table, which stands between the entry class
+/// at `opener` and the table class close at `close`. A row whose fields do not
+/// end at `close` stays unread.
+fn segment_table_opener_row(payload: &[u8], opener: usize, close: usize) -> Option<SegmentRow> {
+    let table = View::over_retained(payload);
+    let mut entry = table.child(opener, close)?;
+    psb::expect(
+        &mut entry,
+        &[psb::token::ARRAY_CLOSE, 0xe2, psb::token::ENTITY_REF],
+    )?;
+    let (_, row_start) = psb::reference_id(payload, entry.position()).ok()?;
+    let (row, row_end) = unnamed_segment_row(payload, row_start)?;
+    let mut trailer = table.child(row_end, close)?;
+    segment_row_trailer(&mut trailer)?;
+    trailer.is_empty().then_some(())?;
+    typed_segment_row(row)
 }
 
 /// Whether the bytes between two segment rows are a separator and not a
@@ -1981,19 +2076,19 @@ fn segment_table_body(
     table: usize,
     cursor: usize,
     end: usize,
-    prototype_row: PrototypeRow,
+    first_row: FirstRow,
 ) -> Option<FeatureSegmentTable> {
-    let has_elided_prototype = prototype_row == PrototypeRow::Elided;
     let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;
     let entity_ref = entity_ref.map(|(value, _)| value);
-    let (close, after_close_ref) = (cursor..end).find_map(|offset| {
+    let opener = cursor;
+    let (close, after_close_ref) = (opener..end).find_map(|offset| {
         bytes_at(payload, offset, &[0xf2, psb::token::ENTITY_REF]).then_some(())?;
         let (class, after_reference) = psb::reference_id(payload, offset.checked_add(2)?).ok()?;
         (entity_ref.is_none_or(|expected| class == expected)
             && payload.get(after_reference) == Some(&0xe2))
         .then_some((offset, after_reference))
     })?;
-    let named_values = |label: &[u8], count: usize| -> Option<(usize, [Option<u32>; 7])> {
+    let named_values = |label: &[u8], count: usize| -> Option<(usize, [Option<u32>; 7], bool)> {
         let offset = find_bytes(payload, label, cursor, close)?;
         let mut p = offset.checked_add(label.len())?;
         if payload.get(p) == Some(&psb::token::ARRAY_OPEN) {
@@ -2001,23 +2096,28 @@ fn segment_table_body(
             (usize::try_from(declared).ok()? == count).then_some(())?;
             p = next;
         }
-        if label == b"type\0" && bytes_at(payload, p, &[0xc0, 0x80]) {
-            p = p.checked_add(2)?;
-        }
+        let construction = if label == b"type\0" {
+            let (construction, next) = segment_class(payload, p)?;
+            p = next;
+            construction
+        } else {
+            false
+        };
         let values = segment_slots(payload, &mut p, count)?;
-        Some((offset, values))
+        Some((offset, values, construction))
     };
     let named_row = (|| {
-        let (offset, kind) = named_values(b"type\0", 1)?;
-        let (_, directions) = named_values(b"dir\0", 3)?;
-        let (_, point_ids) = named_values(b"pointid\0", 2)?;
-        let (_, center_id) = named_values(b"cntrid\0", 1)?;
-        let (_, arc_orientation) = named_values(b"arcorient\0", 1)?;
-        let (_, vertical_horizontal) = named_values(b"verhor\0", 1)?;
-        let (_, radius_ref) = named_values(b"radius\0", 1)?;
-        let (_, radius2_ref) = named_values(b"radius2\0", 1)?;
-        let (_, external_id) = named_values(b"ext_id\0", 1)?;
+        let (offset, kind, construction) = named_values(b"type\0", 1)?;
+        let (_, directions, _) = named_values(b"dir\0", 3)?;
+        let (_, point_ids, _) = named_values(b"pointid\0", 2)?;
+        let (_, center_id, _) = named_values(b"cntrid\0", 1)?;
+        let (_, arc_orientation, _) = named_values(b"arcorient\0", 1)?;
+        let (_, vertical_horizontal, _) = named_values(b"verhor\0", 1)?;
+        let (_, radius_ref, _) = named_values(b"radius\0", 1)?;
+        let (_, radius2_ref, _) = named_values(b"radius2\0", 1)?;
+        let (_, external_id, _) = named_values(b"ext_id\0", 1)?;
         Some(FeatureOpaqueSegment {
+            construction,
             kind: kind[0]?,
             directions: [directions[0], directions[1], directions[2]],
             point_ids: [point_ids[0], point_ids[1]],
@@ -2046,133 +2146,52 @@ fn segment_table_body(
     .filter_map(|label| find_bytes(payload, label, cursor, end))
     .min()
     .unwrap_or(end);
+    let first = match first_row {
+        FirstRow::Named => named_row.and_then(typed_segment_row),
+        FirstRow::Unnamed => segment_table_opener_row(payload, opener, close),
+    };
+    let opener_is_unread = first_row == FirstRow::Unnamed && first.is_none();
     let mut rows = Vec::new();
-    if let Some(row) = named_row.and_then(typed_segment_row) {
-        rows.push(row);
-    }
-    let first_row = cursor;
-    // The declared count of an elided-prototype table counts the prototype row
-    // that the body does not carry. A declared count below that one row states
-    // a body-row count the table cannot hold, and refuses the table.
-    let declared_body_rows = match prototype_row {
-        PrototypeRow::Elided => declared_count.checked_sub(1)?,
-        PrototypeRow::Present => declared_count,
+    rows.extend(first);
+    let rows_start = cursor;
+    let row_limit = match first_row {
+        FirstRow::Named => index_from_u32(declared_count),
+        FirstRow::Unnamed => {
+            index_from_u32(declared_count.checked_sub(1)?).checked_add(rows.len())?
+        }
     };
-    let Ok(row_limit) = usize::try_from(declared_body_rows) else {
-        return None;
-    };
-    let mut next_row = first_row;
-    let mut first_unread = None;
+    let mut next_row = rows_start;
+    let mut first_unread = opener_is_unread.then_some(opener);
     while cursor < region_end && rows.len() < row_limit {
         let Some(next_cursor) = cursor.checked_add(1) else {
             break;
         };
         let row_start = cursor;
-        let kind_offset = if bytes_at(payload, cursor, &[0xc0, 0x80])
-            || bytes_at(payload, cursor, &[0xc1, 0x00])
+        let row = if row_start == rows_start
+            || matches!(preceding_byte(payload, row_start), Some(0xe2 | 0xe3))
         {
-            let Some(after_prefix) = cursor.checked_add(2) else {
-                break;
-            };
-            after_prefix
+            unnamed_segment_row(payload, row_start)
         } else {
-            cursor
-        };
-        if payload.get(kind_offset).is_none_or(|kind| *kind > 0x7f)
-            || (row_start != first_row
-                && !matches!(preceding_byte(payload, row_start), Some(0xe2 | 0xe3)))
-        {
-            cursor = next_cursor;
-            continue;
-        }
-        let mut p = kind_offset;
-        let (kind_raw, next) = segment_int(payload, p);
-        p = next;
-        let Some(kind) = kind_raw else {
-            cursor = next_cursor;
-            continue;
-        };
-        let Some(prefix) = segment_slots(payload, &mut p, 7) else {
-            cursor = next_cursor;
-            continue;
-        };
-        let directions = [prefix[0], prefix[1], prefix[2]];
-        let point0 = prefix[3];
-        let point1 = prefix[4];
-        let center_id = prefix[5];
-        let arc_orientation = prefix[6];
-        let verhor_flag = payload.get(p) == Some(&0xf5);
-        let vertical_horizontal = if verhor_flag {
-            let Some(after_flag) = p.checked_add(1) else {
-                cursor = next_cursor;
-                continue;
-            };
-            p = after_flag;
-            if segment_slots(payload, &mut p, 1).is_none() {
-                cursor = next_cursor;
-                continue;
-            }
             None
-        } else {
-            let Some(values) = segment_slots(payload, &mut p, 1) else {
-                cursor = next_cursor;
-                continue;
-            };
-            values[0]
         };
-        let Some(suffix) = segment_slots(payload, &mut p, 3) else {
+        let Some((row, row_end)) = row else {
             cursor = next_cursor;
             continue;
         };
-        let radius_ref = suffix[0];
-        let radius2_ref = suffix[1];
-        let Some(external_id) = suffix[2] else {
-            cursor = next_cursor;
-            continue;
-        };
-        if payload.get(p) == Some(&0xe2) {
-            let Some(after_row) = p.checked_add(1) else {
-                break;
-            };
-            if let Some(mut row) = typed_segment_row(FeatureOpaqueSegment {
-                kind,
-                directions,
-                point_ids: [point0, point1],
-                center_id,
-                arc_orientation,
-                vertical_horizontal,
-                radius_ref,
-                radius2_ref,
-                external_id,
-                body: Vec::new(),
-                offset: row_start,
-            }) {
-                match &mut row {
-                    SegmentRow::Opaque(opaque) => {
-                        opaque.body = payload[row_start..=p].to_vec();
-                    }
-                    SegmentRow::Ordinary(segment) => {
-                        segment.body = payload[row_start..=p].to_vec();
-                    }
-                    _ => {}
-                }
-                rows.push(row);
-                if !payload
-                    .get(next_row..row_start)
-                    .is_some_and(is_segment_row_separator)
-                {
-                    first_unread.get_or_insert(next_row);
-                }
-                next_row = after_row;
+        if let Some(row) = typed_segment_row(row) {
+            rows.push(row);
+            let gap_start = std::mem::replace(&mut next_row, row_end);
+            if !payload
+                .get(gap_start..row_start)
+                .is_some_and(is_segment_row_separator)
+            {
+                first_unread.get_or_insert(gap_start);
             }
-            cursor = after_row;
-        } else {
-            cursor = next_cursor;
         }
+        cursor = row_end;
     }
     Some(FeatureSegmentTable {
         declared_count,
-        has_elided_prototype,
         entity_ref,
         rows: SegmentRows::from_parsed_rows(rows, first_unread.unwrap_or(next_row))
             .with_skipped_bytes(first_unread.is_some()),
@@ -2190,6 +2209,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
     {
         if let (Some(center_id), Some(radius_ref)) = (row.center_id, row.radius_ref) {
             return Some(SegmentRow::Circle(FeatureCircleSegment {
+                construction: row.construction,
                 center_id,
                 radius_ref,
                 external_id: row.external_id,
@@ -2207,6 +2227,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
     {
         if let Some(point_id) = row.center_id {
             return Some(SegmentRow::Point(FeaturePointSegment {
+                construction: row.construction,
                 point_id,
                 external_id: row.external_id,
                 offset: row.offset,
@@ -2223,6 +2244,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
     {
         if let Some(center_id) = row.center_id {
             return Some(SegmentRow::CenteredLine(FeatureCenteredLineSegment {
+                construction: row.construction,
                 center_id,
                 external_id: row.external_id,
                 offset: row.offset,
@@ -2236,6 +2258,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
         && row.radius2_ref.is_none()
     {
         return Some(SegmentRow::ReferenceLine(FeatureReferenceLineSegment {
+            construction: row.construction,
             directions: row.directions,
             point_ids: row.point_ids,
             vertical_horizontal: row.vertical_horizontal,
@@ -2246,6 +2269,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
     if row.kind == 12 {
         if let [Some(first), Some(second)] = row.point_ids {
             return Some(SegmentRow::BoundedCurve(FeatureBoundedCurveSegment {
+                construction: row.construction,
                 directions: row.directions,
                 point_ids: [first, second],
                 center_id: row.center_id,
@@ -2268,6 +2292,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
             (row.center_id, row.radius_ref, row.radius2_ref)
         {
             return Some(SegmentRow::Conic(FeatureConicSegment {
+                construction: row.construction,
                 center_id,
                 first_coefficient_ref,
                 second_coefficient_ref,
@@ -2291,6 +2316,7 @@ fn typed_segment_row(row: FeatureOpaqueSegment) -> Option<SegmentRow> {
         }
     };
     Some(SegmentRow::Ordinary(FeatureSegment {
+        construction: row.construction,
         kind,
         directions: row.directions,
         center_id: row.center_id,
@@ -3450,8 +3476,19 @@ impl OrderPairs {
     }
 }
 
+/// The row that the three values state. A null value states no row.
+fn order_row(values: [Option<u32>; 3], offset: usize) -> Option<FeatureOrderRow> {
+    let [external_id, internal_id, bitmask] = values;
+    Some(FeatureOrderRow {
+        external_id: external_id?,
+        internal_id: internal_id?,
+        bitmask: bitmask?,
+        offset,
+    })
+}
+
 /// Read up to `row_limit` rows `<ext_id> <int_id> <bitmask>`, with `f6` after each
-/// when the prototype has a null `rg_ref_id`. `e2` closes a row, and the end of
+/// when the first row has a null `rg_ref_id`. `e2` closes a row, and the end of
 /// the table can close the last one. A row that `end` cuts refuses the table.
 fn order_rows(
     payload: &[u8],
@@ -3459,10 +3496,14 @@ fn order_rows(
     end: usize,
     null_reference: bool,
     row_limit: usize,
+    first: Option<&FeatureOrderRow>,
 ) -> Option<Vec<FeatureOrderRow>> {
     let view = View::over_retained(payload).child(cursor.min(end), end)?;
     let mut rows = Vec::new();
     let mut pairs = OrderPairs::default();
+    if let Some(row) = first {
+        pairs.admit(row.external_id, row.internal_id, row.bitmask);
+    }
     while cursor < end && rows.len() < row_limit {
         if payload.get(cursor) == Some(&0xe2) {
             let Some(next) = cursor.checked_add(1) else {
@@ -3516,20 +3557,28 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
         array_count_and_entity_ref(payload, table.checked_add(b"order_table\0".len())?)?;
     let entity_ref = entity_ref.map(|(value, _)| value);
     let close = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], cursor, end)?;
-    let prototype = (|| {
-        let mut field = cursor;
-        for label in [b"ext_id\0".as_slice(), b"int_id\0", b"bitmask\0"] {
+    let first = (|| {
+        let row_offset = find_bytes(payload, b"ext_id\0", cursor, close)?;
+        let mut field = row_offset;
+        let mut values = [None; 3];
+        for (value, label) in
+            values
+                .iter_mut()
+                .zip([b"ext_id\0".as_slice(), b"int_id\0", b"bitmask\0"])
+        {
             let offset = find_bytes(payload, label, field, close)?;
             let field_start = offset.checked_add(label.len())?;
-            let (_, next) = segment_int(payload, field_start);
+            let (stored, next) = segment_int(payload, field_start);
             (next > field_start && next <= close).then_some(())?;
+            *value = stored;
             field = next;
         }
-        match view.child(field, close)?.window() {
-            [] => Some(false),
-            b"\xe0\x01rg_ref_id\0\xf6" => Some(true),
-            _ => None,
-        }
+        let null_reference = match view.child(field, close)?.window() {
+            [] => false,
+            b"\xe0\x01rg_ref_id\0\xf6" => true,
+            _ => return None,
+        };
+        Some((order_row(values, row_offset), null_reference))
     })();
     let Ok((_, next)) = psb::reference_id(payload, close.checked_add(2)?) else {
         return None;
@@ -3538,16 +3587,24 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
     if payload.get(cursor) == Some(&0xe2) {
         cursor = cursor.checked_add(1)?;
     }
-    let declared_body_rows = if prototype.is_some() {
-        declared_count.checked_sub(1)?
-    } else {
-        declared_count
+    let (first_row, null_reference, later_rows) = match first {
+        Some((row, null_reference)) => (row, null_reference, declared_count.checked_sub(1)?),
+        None => (None, false, declared_count),
     };
-    let row_limit = usize::try_from(declared_body_rows).ok()?;
-    let rows = order_rows(payload, cursor, end, prototype == Some(true), row_limit)?;
+    let row_limit = usize::try_from(later_rows).ok()?;
+    let mut rows = Vec::new();
+    let later = order_rows(
+        payload,
+        cursor,
+        end,
+        null_reference,
+        row_limit,
+        first_row.as_ref(),
+    )?;
+    rows.extend(first_row);
+    rows.extend(later);
     Some(FeatureOrderTable {
         declared_count,
-        has_prototype: prototype.is_some(),
         entity_ref,
         rows,
         offset: table,
@@ -3563,34 +3620,46 @@ fn positional_order_table(
     let view = View::over_retained(payload).child(start, end)?;
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let cursor = header.rows_start;
-    let prototype = (|| {
-        let (_, mut prototype) = psb::entity_ref(payload, cursor)?;
-        for _ in 0..3 {
-            let (_, next) = segment_int(payload, prototype);
-            (next > prototype).then_some(())?;
-            prototype = next;
+    let first = (|| {
+        let (_, row_offset) = psb::entity_ref(payload, cursor)?;
+        let mut row_end = row_offset;
+        let mut values = [None; 3];
+        for value in &mut values {
+            let (stored, next) = segment_int(payload, row_end);
+            (next > row_end).then_some(())?;
+            *value = stored;
+            row_end = next;
         }
-        let mut tail = view.child(prototype, end)?;
+        let mut tail = view.child(row_end, end)?;
         let null_reference = tail.u8() == Some(0xf6);
         if null_reference {
-            prototype = tail.position();
+            row_end = tail.position();
         }
-        bytes_at(payload, prototype, &[0xf1, psb::token::ENTITY_REF]).then_some(())?;
-        let (class, after_reference) =
-            psb::reference_id(payload, prototype.checked_add(2)?).ok()?;
+        bytes_at(payload, row_end, &[0xf1, psb::token::ENTITY_REF]).then_some(())?;
+        let (class, after_reference) = psb::reference_id(payload, row_end.checked_add(2)?).ok()?;
         (class == table_class && payload.get(after_reference) == Some(&0xe2)).then_some(())?;
-        Some((after_reference.checked_add(1)?, null_reference))
+        Some((
+            order_row(values, row_offset),
+            after_reference.checked_add(1)?,
+            null_reference,
+        ))
     })();
-    let rows = match prototype.filter(|&(rows_start, _)| rows_start < end) {
-        Some((rows_start, null_reference)) => {
-            let row_limit = index_from_u32(header.declared_count.checked_sub(1)?);
-            order_rows(payload, rows_start, end, null_reference, row_limit)?
-        }
-        None => Vec::new(),
-    };
+    let mut rows = Vec::new();
+    if let Some((first_row, rows_start, null_reference)) = first {
+        let row_limit = index_from_u32(header.declared_count.checked_sub(1)?);
+        let later = order_rows(
+            payload,
+            rows_start,
+            end,
+            null_reference,
+            row_limit,
+            first_row.as_ref(),
+        )?;
+        rows.extend(first_row);
+        rows.extend(later);
+    }
     Some(FeatureOrderTable {
         declared_count: header.declared_count,
-        has_prototype: prototype.is_some(),
         entity_ref: Some(table_class),
         rows,
         offset: header.offset,
@@ -5297,14 +5366,19 @@ fn saved_line_block(
             cursor = after_record_offset;
             continue;
         };
-        if payload.get(next) != Some(&0xe2) {
+        let Some(values_start) = saved_generated_scalar_start(payload, next, segment_end) else {
             cursor = after_record_offset;
             continue;
-        }
-        let Some(after_sep) = next.checked_add(1) else {
-            break;
         };
-        cursor = after_sep;
+        if payload.get(next) == Some(&psb::token::ENTITY_REF) {
+            if let Some(Ok((reference, _))) = next
+                .checked_add(1)
+                .map(|start| psb::reference_id(payload, start))
+            {
+                references.push(reference);
+            }
+        }
+        cursor = values_start;
         let mut values = [None; 8];
         let mut filled: usize = 0;
         while cursor < segment_end && filled < 6 {

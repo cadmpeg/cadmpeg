@@ -268,6 +268,187 @@ fn extending_a_shared_linear_pcurve_records_original_domain_for_untrimmed_use() 
     assert_eq!(originals.get(&id).copied(), Some([0.0, 1.0]));
 }
 
+fn model_with_cylinder_and_pcurve(
+    degree: u32,
+    knots: Vec<f64>,
+    points: Vec<cadmpeg_ir::math::Point2>,
+    weights: Option<Vec<f64>>,
+) -> (
+    cadmpeg_ir::document::CadIr,
+    cadmpeg_ir::ids::SurfaceId,
+    cadmpeg_ir::ids::PcurveId,
+) {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let surface_id =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surf#cyl").expect("identity grammar");
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                1.5,
+            )
+            .expect("unit cylinder"),
+        )),
+    ));
+    let pcurve_id =
+        cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#closed").expect("identity grammar");
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: pcurve_id.clone(),
+            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+                nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    degree, knots, points, weights, false,
+                )
+                .expect("valid pcurve"),
+            },
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+    (ir, surface_id, pcurve_id)
+}
+
+#[test]
+fn a_closed_non_periodic_degree_two_pcurve_concatenates_across_a_cylinder_seam() {
+    use cadmpeg_ir::math::Point2;
+    let tau = std::f64::consts::TAU;
+    let base_points = vec![
+        Point2::new(tau, 1.0),
+        Point2::new(0.75 * tau, 1.2),
+        Point2::new(0.5 * tau, 1.0),
+        Point2::new(0.25 * tau, 0.8),
+        Point2::new(0.0, 1.0),
+    ];
+    let base_knots = vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0];
+    let (mut ir, surface_id, pcurve_id) =
+        model_with_cylinder_and_pcurve(2, base_knots.clone(), base_points.clone(), None);
+    let pcurves = std::collections::BTreeMap::from([(7, pcurve_id.clone())]);
+    let supports = std::collections::BTreeMap::from([(7, surface_id)]);
+    let trim_ranges = std::collections::BTreeMap::from([(7, [0.6, 1.4])]);
+    let (extended, originals) =
+        super::extend_closed_pcurve_domains(&mut ir, &pcurves, &supports, &trim_ranges);
+    assert_eq!(extended, 1);
+    assert!(originals.is_empty());
+    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
+        &ir.geometry.pcurves[0].geometry
+    else {
+        panic!("the extension keeps the NURBS family");
+    };
+    assert_eq!(nurbs.degree(), 2);
+    assert!(!nurbs.periodic());
+    assert_eq!(
+        nurbs.knots().as_slice(),
+        [0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.5, 1.5, 2.0, 2.0, 2.0]
+    );
+    let original_geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            base_knots,
+            base_points,
+            None,
+            false,
+        )
+        .expect("original"),
+    };
+    with_decode_context(|ctx| {
+        let at_wrap =
+            cadmpeg_ir::eval::pcurve_point_and_tangent(ctx, &ir.geometry.pcurves[0].geometry, 1.4)
+                .point
+                .expect("evaluates cleanly across seam")
+                .get();
+        let at_base = cadmpeg_ir::eval::pcurve_point_and_tangent(ctx, &original_geometry, 0.4)
+            .point
+            .expect("base eval")
+            .get();
+        assert!((at_wrap.u - (at_base.u - tau)).abs() < 1.0e-12);
+        assert!((at_wrap.v - at_base.v).abs() < 1.0e-12);
+    });
+    assert_eq!(
+        super::snap_pcurve_use_range(&ir.geometry.pcurves[0].geometry, [0.6, 1.4]),
+        Some([0.6, 1.4])
+    );
+}
+
+#[test]
+fn a_closed_non_periodic_degree_one_pcurve_wraps_before_linear_extension() {
+    use cadmpeg_ir::math::Point2;
+    let tau = std::f64::consts::TAU;
+    let base_points = vec![
+        Point2::new(tau, 1.0),
+        Point2::new(0.5 * tau, 1.25),
+        Point2::new(0.0, 1.0),
+    ];
+    let base_knots = vec![0.0, 0.0, 0.5, 1.0, 1.0];
+    let (mut ir, surface_id, pcurve_id) =
+        model_with_cylinder_and_pcurve(1, base_knots, base_points, None);
+    let pcurves = std::collections::BTreeMap::from([(7, pcurve_id)]);
+    let supports = std::collections::BTreeMap::from([(7, surface_id)]);
+    let trim_ranges = std::collections::BTreeMap::from([(7, [0.5, 1.5])]);
+    assert_eq!(
+        super::extend_closed_pcurve_domains(&mut ir, &pcurves, &supports, &trim_ranges).0,
+        1
+    );
+    assert_eq!(
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges)
+            .unwrap()
+            .0,
+        0
+    );
+    with_decode_context(|ctx| {
+        let at_wrap =
+            cadmpeg_ir::eval::pcurve_point_and_tangent(ctx, &ir.geometry.pcurves[0].geometry, 1.5)
+                .point
+                .expect("evaluates wrapped degree-1 point")
+                .get();
+        assert!((at_wrap.u - (-0.5 * tau)).abs() < 1.0e-12);
+        assert!((at_wrap.v - 1.25).abs() < 1.0e-12);
+    });
+}
+
+#[test]
+fn an_open_or_weight_mismatched_pcurve_is_not_seam_concatenated() {
+    use cadmpeg_ir::math::Point2;
+    let tau = std::f64::consts::TAU;
+    let (mut open_ir, surface_id, pcurve_id) = model_with_cylinder_and_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(tau, 1.0),
+            Point2::new(0.5 * tau, 1.5),
+            Point2::new(0.2, 1.0),
+        ],
+        None,
+    );
+    let pcurves = std::collections::BTreeMap::from([(7, pcurve_id)]);
+    let supports = std::collections::BTreeMap::from([(7, surface_id)]);
+    let trim_ranges = std::collections::BTreeMap::from([(7, [0.6, 1.4])]);
+    assert_eq!(
+        super::extend_closed_pcurve_domains(&mut open_ir, &pcurves, &supports, &trim_ranges).0,
+        0
+    );
+
+    let (mut weight_ir, surface_id, pcurve_id) = model_with_cylinder_and_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(tau, 1.0),
+            Point2::new(0.5 * tau, 1.5),
+            Point2::new(0.0, 1.0),
+        ],
+        Some(vec![1.0, 1.0, 2.0]),
+    );
+    let pcurves = std::collections::BTreeMap::from([(7, pcurve_id)]);
+    let supports = std::collections::BTreeMap::from([(7, surface_id)]);
+    assert_eq!(
+        super::extend_closed_pcurve_domains(&mut weight_ir, &pcurves, &supports, &trim_ranges).0,
+        0
+    );
+}
+
 #[test]
 fn curve_point_cache_reuses_an_exact_parameter_evaluation() {
     with_decode_context(|geometry_ctx| {

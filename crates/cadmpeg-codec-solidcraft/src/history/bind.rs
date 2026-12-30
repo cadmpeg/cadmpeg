@@ -279,6 +279,12 @@ pub(super) struct BodyNames {
 }
 
 impl BodyNames {
+    /// Reserves body names from implicit `BodyN` allocation without
+    /// registering a maker or blocking explicit `body_names`.
+    pub(super) fn reserve_names(&mut self, names: impl IntoIterator<Item = String>) {
+        self.counter.reserve_names(names);
+    }
+
     /// The selection of the bodies `names` lists, each as the result of the
     /// feature that makes it. It keeps the names as native text where one does
     /// not say one feature with one body.

@@ -131,16 +131,30 @@ pub(crate) fn listed_faces(bytes: &[u8]) -> Option<usize> {
     (count == stated).then_some(count)
 }
 
+const EXTENDED_HEADER_FLAG: u32 = 0x8000_0000;
+const EXTENDED_HEADER_SHIFT: usize = 4;
+
 /// The body identifier (§12.1) of the whole body that a proxy picks. `None`
-/// where the proxy picks another entity or names a face (§7.6).
+/// where the proxy picks another entity or names a face (§7.6). Handles the
+/// four-byte extended header shift when bit `0x80000000` is set in the
+/// offset-8 flags word.
 pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
-    if bytes.get(topology_proxy::MARKER) != Some(&topology_proxy::MARKER_VALUE)
-        || bytes.get(topology_proxy::ENTITY_KIND) != Some(&ENTITY_BODY)
-        || View::u32_le_at(bytes, topology_proxy::FACE_NAME_COUNT)? != 0
+    let shift = if View::u32_le_at(bytes, 8)? & EXTENDED_HEADER_FLAG != 0 {
+        EXTENDED_HEADER_SHIFT
+    } else {
+        0
+    };
+    let marker = topology_proxy::MARKER.checked_add(shift)?;
+    let kind = topology_proxy::ENTITY_KIND.checked_add(shift)?;
+    let face_count = topology_proxy::FACE_NAME_COUNT.checked_add(shift)?;
+    let body_key = topology_proxy::BODY_KEY.checked_add(shift)?;
+    if bytes.get(marker) != Some(&topology_proxy::MARKER_VALUE)
+        || bytes.get(kind) != Some(&ENTITY_BODY)
+        || View::u32_le_at(bytes, face_count)? != 0
     {
         return None;
     }
-    View::u32_le_at(bytes, topology_proxy::BODY_KEY)
+    View::u32_le_at(bytes, body_key)
 }
 
 /// The offset of the geometry record of an object that holds only one.

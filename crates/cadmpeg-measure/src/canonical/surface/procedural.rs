@@ -144,8 +144,8 @@ impl ProceduralChart<'_> {
 #[derive(Default)]
 pub(super) struct RefineCache<'a> {
     pub(super) span_hint: Option<(usize, usize)>,
-    pub(super) patch: Option<crate::canonical::column::LocalSurfacePatch<'a>>,
-    pub(super) ir_patch: Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'a>>,
+    pub(super) patch: Option<Box<crate::canonical::column::LocalSurfacePatch<'a>>>,
+    pub(super) ir_patch: Option<Box<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'a>>>,
 }
 
 /// The foot of `point` on `chart` from `start`, whose points are exact to
@@ -226,13 +226,49 @@ fn refine_nurbs<'a>(
         trials: PROCEDURAL_INVERSION_TRIALS,
         reach: 0.0,
     };
+    let mut failure_slot: Option<MeasureFailure> = None;
+    let direct_eval = nurbs.evaluation.is_none();
+    let has_period = nurbs.periods[0].is_some() || nurbs.periods[1].is_some();
     let foot = if noise == 0.0 {
-        surface_foot(&search, point, [u, v], |[u, v], _| {
-            let partials = match nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch)
-            {
+        let found = surface_foot(&search, point, [u, v], |[u, v], _| {
+            let res = if direct_eval {
+                let uv = if has_period {
+                    std::array::from_fn(|axis| {
+                        let [low, high] = nurbs.domain[axis];
+                        let val = if axis == 0 { u.get() } else { v.get() };
+                        match nurbs.periods[axis] {
+                            Some(period) if val < low || val > high => {
+                                low + (val - low).rem_euclid(period)
+                            }
+                            _ => val,
+                        }
+                    })
+                } else {
+                    [u.get(), v.get()]
+                };
+                match crate::canonical::column::nurbs_surface_partials_fast_in_domain_patched(
+                    eval,
+                    nurbs.surface,
+                    uv,
+                    nurbs.domain,
+                    &nurbs.placement,
+                    span_hint,
+                    patch,
+                ) {
+                    Ok(Some(partials)) => Ok(partials),
+                    Ok(None) => nurbs.evaluated_partials(eval, uv[0], uv[1]),
+                    Err(failure) => Err(failure),
+                }
+            } else {
+                nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch)
+            };
+            let partials = match res {
                 Ok(partials) => partials,
                 Err(failure) if skipped(&failure) => return Ok(None),
-                Err(failure) => return Err(failure),
+                Err(failure) => {
+                    failure_slot = Some(failure);
+                    return Err(());
+                }
             };
             Ok(FinitePoint3::new(partials.point).map(|point| {
                 FastNormFootJet(FootJet {
@@ -242,16 +278,28 @@ fn refine_nurbs<'a>(
                     ..FootJet::new(point)
                 })
             }))
-        })?
+        });
+        match found {
+            Ok(foot) => foot,
+            Err(()) => {
+                if let Some(failure) = failure_slot {
+                    return Err(failure);
+                }
+                None
+            }
+        }
     } else {
-        surface_foot(&search, point, [u, v], |[u, v], _| {
+        let found = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials = match nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch)
             {
                 Ok(partials) => partials,
                 Err(failure) if skipped(&failure) => return Ok(None),
-                Err(failure) => return Err(failure),
+                Err(failure) => {
+                    failure_slot = Some(failure);
+                    return Err(());
+                }
             };
-            Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
+            Ok::<_, ()>(FinitePoint3::new(partials.point).map(|point| {
                 NoisyFootJet {
                     point,
                     partials: FiniteVector3::new(partials.du)
@@ -260,7 +308,16 @@ fn refine_nurbs<'a>(
                     noise,
                 }
             }))
-        })?
+        });
+        match found {
+            Ok(foot) => foot,
+            Err(()) => {
+                if let Some(failure) = failure_slot {
+                    return Err(failure);
+                }
+                None
+            }
+        }
     };
     Ok(foot.map(|foot| (foot.parameters.map(FiniteReal::get), foot.point.get())))
 }

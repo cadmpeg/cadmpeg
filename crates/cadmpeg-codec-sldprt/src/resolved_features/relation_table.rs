@@ -43,6 +43,9 @@ use cadmpeg_core::nonblank_literal;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::assembly::is_supplemental_config_lane;
 use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
@@ -695,6 +698,43 @@ impl CurveIndex {
     }
 }
 
+/// The code and the operands of a row, each with the array and the slot of its record. The flag of a
+/// row can differ in another configuration, and the design states that of the drawn one.
+type RowKey = (u32, Vec<(Option<ArrayKind>, u16)>);
+
+fn row_key(
+    row: &RelationRow,
+    kinds: &HashMap<HandleTag, ArrayKind>,
+    classes: Option<&HashMap<u16, String>>,
+) -> RowKey {
+    let operands = row.operands.iter();
+    let operands = operands.map(|operand| (operand_kind(operand, kinds, classes), operand.slot));
+    (row.code, operands.collect())
+}
+
+/// The class, the name and the operands of a dimension.
+type DimensionKey<'a> = (&'a str, &'a str, &'a [(String, Option<u16>)]);
+
+fn dimension_key(dimension: &WalkedDimension) -> DimensionKey<'_> {
+    (&dimension.class, &dimension.name, &dimension.operands)
+}
+
+/// The relation instances of `lane` that lie in the objects of the `dimensions` that `taken` holds
+/// for, by id.
+fn instances_within<'a>(
+    lane: &'a FeatureInputLane,
+    dimensions: &'a [WalkedDimension],
+    taken: impl Fn(&WalkedDimension) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    let taken = dimensions.iter().filter(move |dimension| taken(dimension));
+    taken.flat_map(|dimension| {
+        let span = u64_from_index(dimension.at)..u64_from_index(dimension.end);
+        let instances = lane.relation_instances.iter();
+        let within = instances.filter(move |instance| span.contains(&instance.offset));
+        within.map(|instance| instance.id.clone())
+    })
+}
+
 /// The sketch entities of one lane by the record that states each.
 struct RecordEntities<'a> {
     markers: HashMap<u64, &'a SketchInputEntity>,
@@ -713,6 +753,19 @@ impl<'a> RecordEntities<'a> {
             None => None,
         }
         .or_else(|| self.by_list_record.get(&record).copied())
+    }
+
+    /// The sketch that an entity of the records of `sketch` is in.
+    fn drawn(&self, sketch: &SketchTable) -> Option<&'a SketchId> {
+        let curves = [
+            &sketch.lines,
+            &sketch.arcs,
+            &sketch.ellipses,
+            &sketch.splines,
+        ];
+        let mut records = curves.into_iter().flatten().chain(&sketch.points);
+        let entity = records.find_map(|&record| self.entity(record))?;
+        Some(&entity.sketch)
     }
 
     /// The sketch that shares the object `sketch`, where no marker of a feature stands for its
@@ -763,7 +816,7 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 22] = [
+const ROW_CODES: [u32; 23] = [
     4,
     5,
     6,
@@ -786,6 +839,7 @@ const ROW_CODES: [u32; 22] = [
     SKETCH_OFFSET,
     EQUAL_TANGENT,
     EQUAL_CURVATURE,
+    INTERSECTION,
 ];
 /// The codes of rows whose second curve is the offset of the first.
 pub(crate) const OFFSET_EDGE: u32 = 16;
@@ -796,7 +850,7 @@ pub(crate) const EQUAL_TANGENT: u32 = 62;
 /// The code of two curves with one tangent and one curvature at the end that they share.
 pub(crate) const EQUAL_CURVATURE: u32 = 80;
 /// The code between a curve that an intersection makes and a piece of it.
-const INTERSECTION: u32 = 56;
+pub(crate) const INTERSECTION: u32 = 56;
 
 const TYPED_CODES: [u32; 16] = [
     4,
@@ -934,7 +988,7 @@ fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
 ) -> Option<SketchConstraintDefinitionInput> {
-    use ArrayKind::{Arc, Ellipse, Line, Point};
+    use ArrayKind::{Arc, Ellipse, Line, Point, Spline};
     use SketchConstraintDefinitionInput as Def;
     if !TYPED_CODES.contains(&code) {
         return None;
@@ -1024,11 +1078,13 @@ fn typed_definition(
             second: locus(1)?,
             axis: entity(2)?,
         }),
-        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line]) => Some(Def::Symmetric {
-            first: SketchLocus::Entity(entity(0)?),
-            second: SketchLocus::Entity(entity(1)?),
-            axis: entity(2)?,
-        }),
+        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line] | [Spline, Spline, Line]) => {
+            Some(Def::Symmetric {
+                first: SketchLocus::Entity(entity(0)?),
+                second: SketchLocus::Entity(entity(1)?),
+                axis: entity(2)?,
+            })
+        }
         _ => None,
     }
 }
@@ -1054,8 +1110,70 @@ fn holds(
     let (_, relation) = definition.stated();
     let entity = |id: &SketchEntityId| entities.get(id).copied();
     let reach = measure::reach(&relation, entity);
+    if let Some(mirrored) = splines_mirror(definition, entity) {
+        return mirrored;
+    }
     measure::residual(&relation, None, entity, &SolvedRow { reach }).is_some_and(Residual::holds)
 }
+
+/// Whether the line of a symmetry of two splines maps each control point of one onto that of the
+/// other, with the same knots. `None` for another relation.
+fn splines_mirror<'a>(
+    definition: &SketchConstraintDefinitionInput,
+    entity: impl Fn(&SketchEntityId) -> Option<&'a SketchEntity>,
+) -> Option<bool> {
+    let SketchConstraintDefinitionInput::Symmetric {
+        first: SketchLocus::Entity(first),
+        second: SketchLocus::Entity(second),
+        axis,
+    } = definition
+    else {
+        return None;
+    };
+    let spline = |id: &SketchEntityId| match entity(id)?.geometry.definition() {
+        SketchGeometryDefinition::Nurbs { curve } => Some(curve),
+        _ => None,
+    };
+    let (first, second) = (spline(first)?, spline(second)?);
+    let SketchGeometryDefinition::Line { start, end } = entity(axis)?.geometry.definition() else {
+        return Some(false);
+    };
+    let along = Point2::new(end.u - start.u, end.v - start.v);
+    let length = along.u.hypot(along.v);
+    let image = |point: Point2| {
+        let (u, v) = (point.u - start.u, point.v - start.v);
+        let foot = 2.0 * (u * along.u + v * along.v) / length;
+        Point2::new(
+            start.u + foot * along.u / length - u,
+            start.v + foot * along.v / length - v,
+        )
+    };
+    let (
+        PcurveNurbsPoles::Polynomial {
+            points: first_poles,
+        },
+        PcurveNurbsPoles::Polynomial {
+            points: second_poles,
+        },
+    ) = (first.pole_rows(), second.pole_rows())
+    else {
+        return Some(false);
+    };
+    let near = |(one, other): (&FinitePoint2, &FinitePoint2)| {
+        let (one, other) = (image(one.get()), other.get());
+        (one.u - other.u).hypot(one.v - other.v) <= EPS_MIRRORED_POLE_MM
+    };
+    let same = first.degree() == second.degree() && first_poles.len() == second_poles.len();
+    let poles = first_poles.iter().zip(second_poles).all(near);
+    let knots = first.knots().iter().zip(second.knots());
+    let knots = knots
+        .clone()
+        .all(|(one, other)| (one - other).abs() <= RELATIVE_TOLERANCE);
+    Some(length > 0.0 && same && poles && knots)
+}
+
+/// The largest distance between a control point and the image of the one it mirrors, in millimetres.
+const EPS_MIRRORED_POLE_MM: f64 = 1.0e-6;
 
 fn resolution(definition: &SketchConstraintDefinitionInput) -> u8 {
     match definition {
@@ -1155,14 +1273,9 @@ pub(super) fn project_relation_tables_with_cache(
             .entry(constraint.id.as_str().to_owned())
             .or_insert(index);
     }
-    for (lane, sketches) in lanes.iter().zip(&tables) {
+    let lane_records = lanes.iter().map(|lane| {
         let lane_key = lane.key();
-        let walked = context
-            .exact
-            .and_then(|exact| exact.walked_sketches(&lane.id));
-        let mut unowned = Vec::new();
-        let classes = context.exact.and_then(|exact| exact.known_tags(&lane.id));
-        let records = RecordEntities {
+        RecordEntities {
             markers: lane
                 .sketch_entities
                 .iter()
@@ -1176,7 +1289,29 @@ pub(super) fn project_relation_tables_with_cache(
                     (record.lane == lane_key).then_some((record.offset, entity))
                 })
                 .collect(),
-        };
+        }
+    });
+    let lane_records = lane_records.collect::<Vec<_>>();
+    let mut drawn_rows = HashMap::<&SketchId, HashSet<RowKey>>::new();
+    let mut drawn_dimensions = HashMap::<&SketchId, HashSet<DimensionKey<'_>>>::new();
+    for ((lane, sketches), records) in lanes.iter().zip(&tables).zip(&lane_records) {
+        let classes = context.exact.and_then(|exact| exact.known_tags(&lane.id));
+        for sketch in sketches.as_ref() {
+            if let Some(drawn) = records.drawn(sketch) {
+                let rows = sketch.rows.iter().map(|row| row_key(row, &kinds, classes));
+                drawn_rows.entry(drawn).or_default().extend(rows);
+                let stated = drawn_dimensions.entry(drawn).or_default();
+                stated.extend(sketch.dimensions.iter().map(dimension_key));
+            }
+        }
+    }
+    for ((lane, sketches), records) in lanes.iter().zip(&tables).zip(&lane_records) {
+        let lane_key = lane.key();
+        let walked = context
+            .exact
+            .and_then(|exact| exact.walked_sketches(&lane.id));
+        let mut unowned = Vec::new();
+        let classes = context.exact.and_then(|exact| exact.known_tags(&lane.id));
         let mut lane_sketches = HashMap::<&str, BTreeMap<&SketchId, usize>>::new();
         for marker in &lane.sketch_entities {
             if let (Some(feature), Some(entity)) = (
@@ -1191,15 +1326,24 @@ pub(super) fn project_relation_tables_with_cache(
             }
         }
         for sketch in sketches.as_ref() {
-            let unapplied = sketch.dimensions.iter();
-            for dimension in unapplied.filter(|dimension| !dimension.applied) {
-                let span = u64_from_index(dimension.at)..u64_from_index(dimension.end);
-                let instances = lane.relation_instances.iter();
-                let within = instances.filter(|instance| span.contains(&instance.offset));
-                read.unapplied
-                    .extend(within.map(|instance| instance.id.clone()));
+            read.unapplied
+                .extend(instances_within(lane, &sketch.dimensions, |one| {
+                    !one.applied
+                }));
+            // The stream of another configuration repeats the object of a sketch, and the design
+            // draws its records once.
+            let repeats = records.drawn(sketch).is_none();
+            let block_feature = block_feature(sketch, records);
+            let repeated = block_feature.filter(|_| repeats);
+            let repeated = repeated.and_then(|feature| sketches_by_feature.get(feature));
+            let stated = repeated.and_then(|&sketch| Some((sketch, drawn_dimensions.get(sketch)?)));
+            if let Some((drawn, stated)) = stated {
+                let within = instances_within(lane, &sketch.dimensions, |dimension| {
+                    stated.contains(&dimension_key(dimension))
+                });
+                let within = within.map(|instance| (instance, drawn.clone()));
+                read.repeated_dimensions.extend(within);
             }
-            let block_feature = block_feature(sketch, &records);
             let block_sketch = block_feature.and_then(|feature| {
                 let bound = sketches_by_feature.get(feature).copied();
                 let own = lane_sketches.get(feature);
@@ -1288,7 +1432,7 @@ pub(super) fn project_relation_tables_with_cache(
                         sketch,
                         &curves,
                         operand.slot,
-                        &records,
+                        records,
                     )
                     .or_else(|| entity.clone().map(SketchLocus::Entity)),
                     Some(_) => entity.clone().map(SketchLocus::Entity),
@@ -1399,6 +1543,11 @@ pub(super) fn project_relation_tables_with_cache(
                     unowned.push(block_owner);
                     continue;
                 };
+                let repeated = drawn_rows.get(sketch_id).filter(|_| repeats);
+                if repeated.is_some_and(|rows| rows.contains(&row_key(row, &kinds, classes))) {
+                    read.repeated_rows.insert(row_identity);
+                    continue;
+                }
                 let in_sketch = |entity: &SketchEntityId| {
                     entities
                         .get(entity)

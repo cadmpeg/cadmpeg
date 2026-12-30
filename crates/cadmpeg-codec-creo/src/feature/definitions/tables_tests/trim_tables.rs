@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::FinitePoint2;
 #[test]
 fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
     let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
+        construction: false,
         kind,
         directions: [None; 3],
         center_id,
@@ -27,7 +28,6 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
     };
     let segment_table = |rows: Vec<FeatureSegment>| FeatureSegmentTable {
         declared_count: u32::try_from(rows.len()).expect("fixture value fits u32"),
-        has_elided_prototype: false,
         entity_ref: None,
         rows: (rows)
             .into_iter()
@@ -192,6 +192,7 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
 #[test]
 fn trim_vertex_corner_rejects_shared_point_contradicting_arc_radius() {
     let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
+        construction: false,
         kind,
         directions: [None; 3],
         center_id,
@@ -205,7 +206,6 @@ fn trim_vertex_corner_rejects_shared_point_contradicting_arc_radius() {
     };
     let segments = FeatureSegmentTable {
         declared_count: 2,
-        has_elided_prototype: false,
         entity_ref: None,
         rows: [
             segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
@@ -253,6 +253,7 @@ fn trim_vertex_corner_rejects_shared_point_contradicting_arc_radius() {
 #[test]
 fn trim_vertex_corner_keeps_shared_point_with_unresolved_arc_center() {
     let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
+        construction: false,
         kind,
         directions: [None; 3],
         center_id,
@@ -282,7 +283,6 @@ fn trim_vertex_corner_keeps_shared_point_with_unresolved_arc_center() {
     for center_id in [None, Some(99)] {
         let segments = FeatureSegmentTable {
             declared_count: 2,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: [
                 segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
@@ -398,8 +398,8 @@ fn an_entity_separator_ends_the_last_order_row() {
         (b"\x0a\x02\x01\xf2\xf7\x50\xe2\x0b\x03\x00\xe2", 1),
     ] {
         for table in reference_order_tables(None, rows) {
-            assert_eq!(table.rows.len(), count);
-            assert_eq!(table.rows[0].external_id, 10);
+            assert_eq!(table.rows.len(), count + 1);
+            assert_eq!(table.rows[1].external_id, 10);
             assert_eq!(table.is_complete(), count == 2);
         }
     }
@@ -411,10 +411,10 @@ fn order_tables_require_the_null_rg_ref_id_on_each_row() {
         let mut rows = b"\x0a\x02\x01\xf6\xe2\x0b\x03\x00".to_vec();
         rows.extend_from_slice(suffix);
         for table in reference_order_tables(Some(b"\xf6"), &rows) {
-            assert!(table.has_prototype);
             assert!(!table.is_complete());
-            assert_eq!(table.rows.len(), 1);
-            assert_eq!(table.rows[0].external_id, 10);
+            assert_eq!(table.rows.len(), 2);
+            assert_eq!(table.rows[0].external_id, 9);
+            assert_eq!(table.rows[1].external_id, 10);
             assert_eq!(table.internal_id(10), None);
             assert_eq!(table.external_id(2), None);
         }
@@ -426,6 +426,7 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
     let payload =
         crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [27, 28]);
     let segment = |external_id, point_ids| FeatureSegment {
+        construction: false,
         kind: FeatureSegmentKind::Line(point_ids),
         directions: [None; 3],
         center_id: None,
@@ -458,7 +459,6 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
         }
         let segments = FeatureSegmentTable {
             declared_count: u32::try_from(rows.len()).expect("fixture count fits"),
-            has_elided_prototype: false,
             entity_ref: None,
             rows: rows
                 .into_iter()

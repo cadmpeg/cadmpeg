@@ -104,6 +104,19 @@ pub(crate) fn decode_source<'a>(
         attributes,
     ));
     let mut annotations = Annotations::default();
+    let migrated = if decodes_model {
+        version
+            .zip(source.document.as_ref())
+            .and_then(|(v, doc)| crate::migrate::upgrade_tracked(v, &doc.object))
+    } else {
+        None
+    };
+    let empty_defaults = crate::migrate::MigratedDefaults::default();
+    let migrated_defaults = migrated.as_ref().map_or(&empty_defaults, |m| &m.defaults);
+    let active_object = migrated
+        .as_ref()
+        .map(|m| &m.object)
+        .or_else(|| source.document.as_ref().map(|document| &document.object));
     let mut geometry_transferred = false;
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
@@ -114,9 +127,15 @@ pub(crate) fn decode_source<'a>(
     if let (Some(package), Some(_)) = (&source.package, source.header()) {
         if !ctx.container_only() && has_cache(package) {
             let document = package.member(ctx, DOCUMENT_MEMBER)?;
-            let object = source.document.as_ref().map(|document| &document.object);
-            let outcome =
-                crate::cache::decode(ctx, package, document, object, &mut ir, &mut annotations)?;
+            let outcome = crate::cache::decode(
+                ctx,
+                package,
+                document,
+                active_object,
+                &migrated_defaults.looks,
+                &mut ir,
+                &mut annotations,
+            )?;
             geometry_transferred = outcome.bodies > 0;
             losses.extend(outcome.losses);
             unread.cache = outcome.unread;
@@ -128,11 +147,12 @@ pub(crate) fn decode_source<'a>(
         }
     }
     if let Some(document) = &source.document {
-        if let (Some(version), true) = (version, decodes_model) {
+        if let (Some(_version), true) = (version, decodes_model) {
+            let object = active_object.unwrap_or(&document.object);
             let history = crate::history::decode(
                 ctx,
-                &document.object,
-                version,
+                object,
+                migrated_defaults,
                 &outputs,
                 &owners,
                 &mut ir,
@@ -141,7 +161,18 @@ pub(crate) fn decode_source<'a>(
             annotations.append(history.annotations.build())?;
             let looks = match looks {
                 Some(looks) => looks,
-                None => Looks::without_bodies(&document.object, &mut ir)?,
+                None => {
+                    let mut look_annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+                    let losses = Looks::without_bodies(
+                        ctx,
+                        object,
+                        &migrated_defaults.looks,
+                        &mut ir,
+                        &mut look_annotations,
+                    )?;
+                    annotations.append(look_annotations.build())?;
+                    losses
+                }
             };
             let of_material = SolidcraftLossCode::MaterialDataUndecoded.kind();
             for loss in &looks {
@@ -177,6 +208,13 @@ pub(crate) fn decode_source<'a>(
                 unread
                     .sections
                     .insert("timeline_groups", ArenaClass::Design);
+            }
+            if history.unread_sections.contains("reserved_body_names")
+                || (!decodes_history && document.object.contains_key("reserved_body_names"))
+            {
+                unread
+                    .sections
+                    .insert("reserved_body_names", ArenaClass::Design);
             }
             for name in crate::history::RECORD_SECTIONS {
                 if history.unread_sections.contains(name)
@@ -314,6 +352,7 @@ const DECODED_SECTIONS: &[&str] = &[
     "point_clouds",
     "canvases",
     "timeline_groups",
+    "reserved_body_names",
     "next_component_color_index",
     "named_views",
     "home_view",
@@ -393,7 +432,10 @@ fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) 
         .iter()
         .map(String::as_str)
         .filter(|section| {
-            if *section == "timeline_groups" || crate::history::RECORD_SECTIONS.contains(section) {
+            if *section == "timeline_groups"
+                || *section == "reserved_body_names"
+                || crate::history::RECORD_SECTIONS.contains(section)
+            {
                 !decodes_history
             } else {
                 !(decodes_model && DECODED_SECTIONS.contains(section))

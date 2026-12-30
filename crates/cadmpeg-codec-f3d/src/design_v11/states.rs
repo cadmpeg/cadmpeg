@@ -96,13 +96,16 @@
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 
 use cadmpeg_asm::history::{ExecutionAuthority, MemoryLedger, MemoryReservation};
 use cadmpeg_core::decode::{
-    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, WorkBudget,
+    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, ForkOptions, Forked,
+    WorkBudget,
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -253,7 +256,15 @@ fn active_ledger() -> MemoryLedger {
 }
 
 pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> usize {
-    let mut total: usize = held.iter().map(|(_, p)| p.mandatory_bytes()).sum();
+    let mut total = 0_usize;
+    for (_, pending) in held.iter() {
+        if let Some(next) = total.checked_add(pending.mandatory_bytes()) {
+            total = next;
+        } else {
+            total = usize::MAX;
+            break;
+        }
+    }
     let mut spilled = 0_usize;
     if total <= MAX_MANDATORY_CANDIDATE_BYTES {
         return 0;
@@ -264,8 +275,14 @@ pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> u
         }
         let before = pending.mandatory_bytes();
         if pending.spill(false) {
-            total -= before.min(total);
-            spilled += 1;
+            if before >= total {
+                total = 0;
+            } else if let Some(left) = total.checked_sub(before) {
+                total = left;
+            }
+            if let Some(next) = spilled.checked_add(1) {
+                spilled = next;
+            }
         }
     }
     spilled
@@ -550,35 +567,53 @@ impl PackedIdSet {
     fn from_iter<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
         let mut bytes = Vec::new();
         let mut starts = vec![0usize];
-        let mut count = 0usize;
+        let mut count = 0_usize;
         for id in ids {
             bytes.extend_from_slice(id.as_bytes());
             starts.push(bytes.len());
-            count += 1;
+            if let Some(next) = count.checked_add(1) {
+                count = next;
+            }
         }
         let cap = count
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
-            .map_or(16, |n| n.max(16));
-        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
-        let mask = cap - 1;
+            .map_or(16_usize, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0_usize, cap).collect();
         let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
+        let Some(mask) = cap.checked_sub(1) else {
+            return Self {
+                bytes,
+                starts,
+                slots,
+                hasher,
+            };
+        };
         for idx in 0..count {
-            let entry = &bytes[starts[idx]..starts[idx + 1]];
+            let Some(end_idx) = idx.checked_add(1) else {
+                break;
+            };
+            let entry = &bytes[starts[idx]..starts[end_idx]];
             let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
                 continue;
             };
             loop {
                 let stored = slots[slot];
                 if stored == 0 {
-                    slots[slot] = idx + 1;
+                    slots[slot] = end_idx;
                     break;
                 }
-                let prev = stored - 1;
-                if &bytes[starts[prev]..starts[prev + 1]] == entry {
+                let Some(prev) = stored.checked_sub(1) else {
+                    break;
+                };
+                if &bytes[starts[prev]..starts[stored]] == entry {
                     break;
                 }
-                slot = (slot + 1) & mask;
+                if slot == mask {
+                    slot = 0;
+                } else if let Some(next_slot) = slot.checked_add(1) {
+                    slot = next_slot;
+                }
             }
         }
         Self {
@@ -607,11 +642,17 @@ impl PackedIdSet {
             if stored == 0 {
                 return false;
             }
-            let idx = stored - 1;
-            if &self.bytes[self.starts[idx]..self.starts[idx + 1]] == needle {
+            let Some(idx) = stored.checked_sub(1) else {
+                return false;
+            };
+            if &self.bytes[self.starts[idx]..self.starts[stored]] == needle {
                 return true;
             }
-            slot = (slot + 1) & mask;
+            if slot == mask {
+                slot = 0;
+            } else if let Some(next_slot) = slot.checked_add(1) {
+                slot = next_slot;
+            }
         }
     }
 }
@@ -1189,9 +1230,16 @@ fn attempt_with<B: WalkBackend>(
     };
     let left = local.retained_bytes_available();
     let entities = local.policy().limits.max_entities;
+    let mut reserve_entities = entities;
+    if let Some(target) = entities
+        .checked_div(OWNED_STATES_SHARE)
+        .and_then(|share| entities.checked_sub(share))
+    {
+        reserve_entities = target;
+    }
     let spare = local
         .charge_entities(
-            entities - entities / OWNED_STATES_SHARE,
+            reserve_entities,
             "reserve entities for the steps after the states",
         )
         .is_ok();
@@ -1374,7 +1422,14 @@ fn owned_states_fit(
 ) -> bool {
     let arena = DecodeArena::new();
     let before = ctx.checkpoint().resume(&arena).retained_bytes_available();
-    let reserve = OWNED_STATES_RESERVE.max(before - before / OWNED_STATES_SHARE);
+    let mut share_reserve = before;
+    if let Some(target) = before
+        .checked_div(OWNED_STATES_SHARE)
+        .and_then(|share| before.checked_sub(share))
+    {
+        share_reserve = target;
+    }
+    let reserve = OWNED_STATES_RESERVE.max(share_reserve);
     spare
         && attach_bound(carried)
             .zip(owed)
@@ -2366,7 +2421,10 @@ fn plan_histories(
             }
             for boundary in &mut set {
                 let end = *boundary;
-                *boundary -= removed.partition_point(|offset| *offset < end);
+                let shift = removed.partition_point(|offset| *offset < end);
+                if let Some(next) = end.checked_sub(shift) {
+                    *boundary = next;
+                }
             }
             for &found in &affected {
                 at[found] = None;
@@ -2502,7 +2560,11 @@ fn meet_at(
             .find(|part| part.history == history)
             .map(|part| (part.state, part.previous))
     };
-    let next = (at + 1..entries.len()).find(|&index| bound(&entries[index]).is_some());
+    let mut after_at = entries.len();
+    if let Some(next) = at.checked_add(1) {
+        after_at = next;
+    }
+    let next = (after_at..entries.len()).find(|&index| bound(&entries[index]).is_some());
     if let Some((state, _)) = entries[..at].iter().rev().find_map(bound) {
         return match next.and_then(|next| bound(&entries[next])) {
             Some((_, previous)) => Ok(previous == Some(state)),
@@ -2518,8 +2580,12 @@ fn meet_at(
                     kind => kind.unplaced(),
                 }
     });
-    let removal = entries[at + 1..end].iter().any(|entry| {
-        entry.deletes() && !entry.stateless && entry.deleted_in.is_none_or(|found| found == history)
+    let removal = entries.get(after_at..end).is_some_and(|slice| {
+        slice.iter().any(|entry| {
+            entry.deletes()
+                && !entry.stateless
+                && entry.deleted_in.is_none_or(|found| found == history)
+        })
     });
     let other = others
         .iter()
@@ -3115,9 +3181,14 @@ impl PoseGap {
 }
 
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
-    entries[last + 1..].iter().any(|entry| {
-        entry.open.is_some()
-            || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+    let Some(start) = last.checked_add(1) else {
+        return false;
+    };
+    entries.get(start..).is_some_and(|slice| {
+        slice.iter().any(|entry| {
+            entry.open.is_some()
+                || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+        })
     })
 }
 
@@ -4602,10 +4673,12 @@ impl<'r> Reader<'r, '_> {
                 },
             );
             if let Some(outcome) = replaced {
-                match outcome {
-                    Some(loss) => self.losses[first_start + index] = loss,
-                    None => {
-                        self.losses.remove(first_start + index);
+                if let Some(slot) = first_start.checked_add(index) {
+                    match outcome {
+                        Some(loss) => self.losses[slot] = loss,
+                        None => {
+                            self.losses.remove(slot);
+                        }
                     }
                 }
             }
@@ -4912,6 +4985,7 @@ impl<'r> Reader<'r, '_> {
         config: &mut ReadsConfig<'_>,
     ) -> Result<Vec<WalkId>, ReadAbort> {
         const WINDOW: u64 = 64 << 20;
+        const NORMAL_WINDOW: u64 = 16 << 20;
         const HEAVY_BYTES: usize = 4 << 20;
         const SPECULATIVE_LEDGER_BYTES: u64 = 256 << 20;
         const PASS1_TIER2_TRIM_BYTES: u64 = 192 << 20;
@@ -5089,19 +5163,30 @@ impl<'r> Reader<'r, '_> {
 
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        let parallel = histories
+        let mut parallel = 0_usize;
+        if let Some(last) = histories
             .iter()
             .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
-            .map_or(0, |last| last + 1);
+        {
+            parallel = histories.len();
+            if let Some(next) = last.checked_add(1) {
+                parallel = next;
+            }
+        }
         let workers = self.workers.min(parallel);
 
         // Reserve COMMIT_REPLAY_HEADROOM under GlobalCoordinator before speculation.
         let headroom_target = if config.authority == ExecutionAuthority::GlobalCoordinator {
             let budget = config.ledger.budget_bytes();
-            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM * 4 {
+            let threshold = COMMIT_REPLAY_HEADROOM.checked_mul(4);
+            if budget == u64::MAX || threshold.is_some_and(|limit| budget >= limit) {
                 COMMIT_REPLAY_HEADROOM
             } else {
-                budget / 8
+                let mut fallback = 0_u64;
+                if let Some(eighth) = budget.checked_div(8) {
+                    fallback = eighth;
+                }
+                fallback
             }
         } else {
             0
@@ -5140,16 +5225,18 @@ impl<'r> Reader<'r, '_> {
             .map(|&i| histories[i].blob.len())
             .max()
             .unwrap_or(0);
-        #[cfg(test)]
         let (heavy_concurrent, heavy_wave_cap) =
-            heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
-        #[cfg(not(test))]
-        let (heavy_concurrent, _) =
             heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
         #[cfg(test)]
         if remaining_heavy.len() >= 2 {
             MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
         }
+        let mut options = ForkOptions {
+            workers: workers.max(1),
+            max_inflight_weight: Some(NORMAL_WINDOW),
+        }
+        .with_heavy_weight(u64_from_index(HEAVY_BYTES));
+        options.max_heavy_concurrent = heavy_concurrent;
         let active_pool = crate::archive_pool::active_pool();
         if config.authority == ExecutionAuthority::GlobalCoordinator {
             if let Some((pool, _)) = &active_pool {
@@ -5161,20 +5248,129 @@ impl<'r> Reader<'r, '_> {
         // walks cannot permanently latch `serial_oversized`. Speculative workers
         // share `config.ledger` so nested member waves stay bounded together.
         let spec_budget = config.ledger.budget_bytes().min(SPECULATIVE_LEDGER_BYTES);
-        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator
-            && config.ledger.budget_bytes() >= SPECULATIVE_LEDGER_BYTES;
+        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator;
         let speculative_ledger = if decoupled_spec_ledger {
             MemoryLedger::with_budget(spec_budget)
         } else {
             config.ledger.clone()
         };
 
-        let mut held_heavy: BTreeMap<usize, HeldFork> = BTreeMap::new();
-        let mut held_normal: BTreeMap<usize, HeldFork> = BTreeMap::new();
+        let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
+        let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut wave_aborted_by_refusal = false;
         let mut serial_oversized = false;
         let mut first_wave = true;
-        let step = (2 * workers.max(1)).clamp(16, 32);
+        let step = workers
+            .max(1)
+            .checked_mul(2)
+            .map_or(32_usize, |n| n.clamp(16, 32));
+
+        let speculate_batch = |batch: &[usize],
+                               reach_val: usize,
+                               work_rem: usize,
+                               rev_rem: usize,
+                               spec_ledger: &MemoryLedger|
+         -> (Vec<(usize, Forked<SpeculativeOutcome>)>, bool) {
+            #[cfg(test)]
+            WAVE_LAUNCHES.fetch_add(1, Relaxed);
+
+            let batch_heavy_count = batch
+                .iter()
+                .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
+                .count();
+            let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
+            let shared = AtomicUsize::new(reach_val);
+            let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
+            let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
+            let forks = self.ctx.fork_each_with(
+                options,
+                batch,
+                |&index| u64_from_index(histories[index].blob.len()),
+                |local, &index| {
+                    crate::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
+                        let local_reader = stored_states::StateReader::with_budget(
+                            ir.tolerances,
+                            WorkBudget::drawing_from(&state_pool, work_rem),
+                        );
+                        let local_revision =
+                            Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
+                        let active = active_outer.load(Relaxed).max(1);
+                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
+                        let item_workers = if is_heavy_item {
+                            dynamic_heavy_inner_workers(outer_workers, active.max(active_heavy))
+                        } else if active < outer_workers && batch.len() < outer_workers {
+                            outer_workers
+                                .checked_div(active)
+                                .map_or(1_usize, |n| n.clamp(1, 4))
+                        } else {
+                            1
+                        };
+                        let attempt = read(
+                            local,
+                            &local_reader,
+                            &local_revision,
+                            index,
+                            Reach(shared.load(Relaxed)),
+                            Some(&shared),
+                            item_workers,
+                        )
+                        .ok()?;
+                        if local.resource_refusal().is_some()
+                            || local_reader.work.exhausted()
+                            || local_revision.exhausted()
+                        {
+                            return None;
+                        }
+                        let stored_walk = attempt.walk;
+                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
+                            &stored_walk,
+                            SPECULATIVE_TRACE_PAD_BYTES,
+                        );
+                        let reservation = match spec_ledger.try_reserve(est_bytes) {
+                            Some(res) => res,
+                            None => {
+                                let retried = if decoupled_spec_ledger {
+                                    None
+                                } else {
+                                    if let Some((pool, _)) = &active_pool {
+                                        pool.evict_unpinned_to_fit(est_bytes);
+                                    }
+                                    spec_ledger.try_reserve(est_bytes)
+                                };
+                                match retried {
+                                    Some(res) => res,
+                                    None => {
+                                        drop(stored_walk);
+                                        #[cfg(test)]
+                                        SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
+                                        return Some(SpeculativeOutcome::ReservationDenied);
+                                    }
+                                }
+                            }
+                        };
+                        if !attempt.cancelled {
+                            shared.fetch_min(attempt.stop, Relaxed);
+                        }
+                        Some(SpeculativeOutcome::Complete(Box::new(
+                            CompletedSpeculativeWalk {
+                                walk: stored_walk,
+                                items: attempt.items,
+                                stop: attempt.stop,
+                                state_work: local_reader.work.consumed(),
+                                rev_work: local_revision.consumed(),
+                                cancelled: attempt.cancelled,
+                                reservation,
+                            },
+                        )))
+                    })
+                },
+            );
+            let complete = forks.len() == batch.len();
+            let paired = batch.iter().copied().zip(forks).collect();
+            (paired, complete)
+        };
 
         // Shared post-commit helper (single debit on PendingDebit, zero double-debit on AlreadyDebited).
         let commit_post = |reader: &stored_states::StateReader,
@@ -5258,7 +5454,7 @@ impl<'r> Reader<'r, '_> {
             if let Some(fork) = held_fork {
                 remaining_normal.remove(&index);
                 remaining_heavy.remove(&index);
-                match fork.outcome() {
+                match &fork.value {
                     SpeculativeOutcome::ReservationDenied => {
                         // Do NOT commit discarded fork's trace!
                         drop(fork);
@@ -5267,11 +5463,8 @@ impl<'r> Reader<'r, '_> {
                         let work_ok = completed.state_work <= reader.work.remaining()
                             && completed.rev_work <= revision_work.remaining();
                         if !completed.cancelled && completed.items == live_items && work_ok {
-                            let HeldFork::Stream(stream_fork) = fork;
-                            if self.ctx.accept_trace(&stream_fork.trace) {
-                                if let SpeculativeOutcome::Complete(completed) = stream_fork.outcome
-                                {
-                                    let trace = stream_fork.trace;
+                            match self.ctx.commit_fork_with_trace(fork) {
+                                Some((SpeculativeOutcome::Complete(completed), trace)) => {
                                     let CompletedSpeculativeWalk {
                                         walk,
                                         stop,
@@ -5361,8 +5554,10 @@ impl<'r> Reader<'r, '_> {
                                     out.push(walk_id);
                                     continue;
                                 }
-                            } else {
-                                wave_aborted_by_refusal = true;
+                                Some((SpeculativeOutcome::ReservationDenied, _)) => {}
+                                None => {
+                                    wave_aborted_by_refusal = true;
+                                }
                             }
                         } else {
                             if !work_ok {
@@ -5375,14 +5570,20 @@ impl<'r> Reader<'r, '_> {
             } else {
                 // Recover from a transient single-history pressure spike once
                 // in-flight speculative bytes drop back below half the speculative budget.
-                if serial_oversized && speculative_ledger.live_bytes() <= spec_budget / 2 {
+                if serial_oversized
+                    && spec_budget
+                        .checked_div(2)
+                        .is_some_and(|half| speculative_ledger.live_bytes() <= half)
+                {
                     serial_oversized = false;
                 }
-                // Not held: launch a continuous streaming work-stealing dispatch that
-                // prioritizes heavy histories LPT up to `HEAVY_WAVE_RAW_BYTES_CAP` and
-                // commits ready contiguous prefix items in strict `0..histories.len()` order
-                // while workers immediately steal the next eligible history without barriers.
-                let pending_misses = remaining_normal.len() + remaining_heavy.len();
+                // Not held: launch a bounded speculative wave that commits in strict
+                // `0..histories.len()` order while prefetching up to `heavy_wave_cap`
+                // heaviest remaining histories alongside normal histories.
+                let mut pending_misses = usize::MAX;
+                if let Some(sum) = remaining_normal.len().checked_add(remaining_heavy.len()) {
+                    pending_misses = sum;
+                }
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
                 if in_pending
@@ -5395,495 +5596,105 @@ impl<'r> Reader<'r, '_> {
                         // discarded-value: best-effort headroom reservation before speculative wave; falls back under pressure.
                         let _ = headroom.resize(headroom_target);
                     }
-                    let lookahead = if first_wave {
+                    let wave_cap = if first_wave {
                         first_wave = false;
                         workers
                     } else {
                         step
                     };
-                    let mut heavy_queue: Vec<usize> = remaining_heavy.iter().copied().collect();
-                    heavy_queue
-                        .sort_unstable_by_key(|&i| (std::cmp::Reverse(histories[i].blob.len()), i));
-                    #[cfg(test)]
-                    let tranche_cap = if !heavy_queue.is_empty() && remaining_normal.is_empty() {
-                        heavy_wave_cap.max(1)
-                    } else {
-                        lookahead.max(1)
-                    };
-                    let normal_queue: BTreeSet<usize> = remaining_normal.iter().copied().collect();
-                    let dispatch = std::sync::Mutex::new(StreamDispatch {
-                        heavy_queue,
-                        normal_queue,
-                        completed: BTreeMap::new(),
-                        running_heavy: 0,
-                        running_heavy_raw: 0,
-                        normal_inflight_weight: 0,
-                        active_workers: 0,
-                        live_helpers: 0,
-                        started_helpers: 0,
-                        next_commit: index,
-                        lookahead,
-                        #[cfg(test)]
-                        tranche_claimed: 0,
-                        #[cfg(test)]
-                        tranche_cap,
-                        stop: false,
-                    });
-                    let state_cv = std::sync::Condvar::new();
-                    let work_rem = reader.work.remaining();
-                    let rev_rem = revision_work.remaining();
-                    let shared = AtomicUsize::new(reach.0);
-                    let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
-                    let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
-                    let origin_checkpoint = self.ctx.checkpoint();
-                    let spec_ledger = &speculative_ledger;
-                    let pool_helpers = if workers > 1 { workers.abs_diff(1) } else { 0 }
-                        .min(cadmpeg_core::parallelism::available_helpers());
-                    let active_pool_ref = active_pool.as_ref();
-                    if pool_helpers == 0 {
-                        remaining_normal.remove(&index);
-                        remaining_heavy.remove(&index);
-                    } else {
-                        #[cfg(test)]
-                        WAVE_LAUNCHES.fetch_add(1, Relaxed);
-
-                        let worker_loop = || {
+                    let mut batch = Vec::with_capacity(wave_cap.min(pending_misses));
+                    let mut heavy_in_wave = held_heavy.len();
+                    let mut normal_in_flight = held_normal.len();
+                    let mut heavy_raw_bytes: u64 = held_heavy
+                        .keys()
+                        .map(|&i| u64_from_index(histories[i].blob.len()))
+                        .sum();
+                    if remaining_heavy.contains(&index) {
+                        let blob_bytes = u64_from_index(histories[index].blob.len());
+                        if let (Some(next_raw), Some(next_heavy)) = (
+                            heavy_raw_bytes.checked_add(blob_bytes),
+                            heavy_in_wave.checked_add(1),
+                        ) {
+                            if heavy_in_wave < heavy_wave_cap
+                                && (heavy_in_wave == 0 || next_raw <= HEAVY_WAVE_RAW_BYTES_CAP)
                             {
-                                let mut st = dispatch
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                st.started_helpers += 1;
-                                st.live_helpers += 1;
-                            }
-                            state_cv.notify_all();
-                            let _helper_guard = HelperGuard {
-                                dispatch: &dispatch,
-                                cv: &state_cv,
-                            };
-                            loop {
-                                let claimed = {
-                                    let mut st = dispatch
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    st.claim(histories, heavy_concurrent, outer_workers)
-                                };
-                                let Some(claimed) = claimed else {
-                                    return;
-                                };
-                                #[cfg(test)]
-                                if claimed.new_tranche {
-                                    WAVE_LAUNCHES.fetch_add(1, Relaxed);
-                                }
-                                let result = crate::archive_pool::with_optional_active_pool(
-                                    active_pool_ref,
-                                    || {
-                                        active_outer.fetch_add(1, Relaxed);
-                                        let _guard = OuterGuard(&active_outer);
-                                        let local_arena = DecodeArena::new();
-                                        let local = origin_checkpoint.resume(&local_arena);
-                                        let local_reader = stored_states::StateReader::with_budget(
-                                            ir.tolerances,
-                                            WorkBudget::drawing_from(&state_pool, work_rem),
-                                        );
-                                        let local_revision = Rc::new(WorkBudget::drawing_from(
-                                            &revision_pool,
-                                            rev_rem,
-                                        ));
-                                        let attempt = read(
-                                            &local,
-                                            &local_reader,
-                                            &local_revision,
-                                            claimed.index,
-                                            Reach(shared.load(Relaxed)),
-                                            Some(&shared),
-                                            claimed.item_workers,
-                                        )
-                                        .ok()?;
-                                        let trace = local.take_trace();
-                                        if trace.is_refused()
-                                            || local.resource_refusal().is_some()
-                                            || local_reader.work.exhausted()
-                                            || local_revision.exhausted()
-                                        {
-                                            return None;
-                                        }
-                                        let stored_walk = attempt.walk;
-                                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
-                                            &stored_walk,
-                                            SPECULATIVE_TRACE_PAD_BYTES,
-                                        );
-                                        let reservation = match spec_ledger.try_reserve(est_bytes) {
-                                            Some(res) => res,
-                                            None => {
-                                                let retried = if decoupled_spec_ledger {
-                                                    None
-                                                } else {
-                                                    if let Some((pool, _)) = active_pool_ref {
-                                                        pool.evict_unpinned_to_fit(est_bytes);
-                                                    }
-                                                    spec_ledger.try_reserve(est_bytes)
-                                                };
-                                                match retried {
-                                                    Some(res) => res,
-                                                    None => {
-                                                        drop(stored_walk);
-                                                        #[cfg(test)]
-                                                        SPECULATIVE_RESERVATION_DENIALS
-                                                            .fetch_add(1, Relaxed);
-                                                        return Some(CompletedStreamFork {
-                                                    outcome: SpeculativeOutcome::ReservationDenied,
-                                                    trace,
-                                                });
-                                                    }
-                                                }
-                                            }
-                                        };
-                                        if !attempt.cancelled {
-                                            shared.fetch_min(attempt.stop, Relaxed);
-                                        }
-                                        Some(CompletedStreamFork {
-                                            outcome: SpeculativeOutcome::Complete(Box::new(
-                                                CompletedSpeculativeWalk {
-                                                    walk: stored_walk,
-                                                    items: attempt.items,
-                                                    stop: attempt.stop,
-                                                    state_work: local_reader.work.consumed(),
-                                                    rev_work: local_revision.consumed(),
-                                                    cancelled: attempt.cancelled,
-                                                    reservation,
-                                                },
-                                            )),
-                                            trace,
-                                        })
-                                    },
-                                );
-                                {
-                                    let mut st = dispatch
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    st.completed.insert(claimed.index, result);
-                                    if claimed.is_heavy {
-                                        st.running_heavy = st.running_heavy.abs_diff(1);
-                                        st.running_heavy_raw =
-                                            st.running_heavy_raw.abs_diff(claimed.blob_bytes);
-                                    } else {
-                                        st.normal_inflight_weight =
-                                            st.normal_inflight_weight.abs_diff(claimed.blob_bytes);
-                                    }
-                                    st.active_workers = st.active_workers.abs_diff(1);
-                                }
-                                state_cv.notify_all();
-                            }
-                        };
-
-                        let mut stream_abort: Option<ReadAbort> = None;
-                        cadmpeg_core::parallelism::join_pool(pool_helpers, &worker_loop, || {
-                            loop {
-                                // 1. Drain any ready contiguous prefix items while workers steal more.
-                                let mut drained_any = false;
-                                while out.len() < histories.len() && stream_abort.is_none() {
-                                    let cur_idx = out.len();
-                                    let (cur_key, cur_live_items, _) = build_key(cur_idx, reach);
-
-                                    // Live Memo Hit commits immediately without waiting on workers.
-                                    if let Some(memo_walk_id) = memo.get(&cur_key) {
-                                        if let Some(stored) = arena.get(memo_walk_id) {
-                                            let state_work = stored.state_work_used;
-                                            let rev_work = stored.rev_work_used;
-                                            if state_work <= reader.work.remaining()
-                                                && rev_work <= revision_work.remaining()
-                                                && self.ctx.accept_trace(&stored.trace)
-                                            {
-                                                let stop = recompute_stop(
-                                                    &stored.outcome,
-                                                    &cur_live_items,
-                                                    cur_idx,
-                                                );
-                                                held_normal.remove(&cur_idx);
-                                                held_heavy.remove(&cur_idx);
-                                                remaining_normal.remove(&cur_idx);
-                                                remaining_heavy.remove(&cur_idx);
-                                                memo.record_hit();
-                                                commit_post(
-                                                    &reader,
-                                                    &revision_work,
-                                                    &mut reach,
-                                                    WorkAccounting::PendingDebit {
-                                                        state: state_work,
-                                                        revision: rev_work,
-                                                    },
-                                                    stop,
-                                                    memo_walk_id,
-                                                    cur_key,
-                                                    false,
-                                                    config.memo_enabled,
-                                                    arena,
-                                                    memo,
-                                                );
-                                                out.push(memo_walk_id);
-                                                let mut st = dispatch.lock().unwrap_or_else(
-                                                    std::sync::PoisonError::into_inner,
-                                                );
-                                                st.next_commit = out.len();
-                                                drained_any = true;
-                                                continue;
-                                            }
-                                        }
-                                    }
-
-                                    let ready = {
-                                        let mut st = dispatch
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                        st.completed.remove(&cur_idx)
-                                    };
-                                    let Some(ready_opt) = ready else {
-                                        break;
-                                    };
-                                    remaining_normal.remove(&cur_idx);
-                                    remaining_heavy.remove(&cur_idx);
-                                    drained_any = true;
-                                    let Some(stream_fork) = ready_opt else {
-                                        wave_aborted_by_refusal = true;
-                                        let mut st = dispatch
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                        st.stop = true;
-                                        break;
-                                    };
-                                    match stream_fork.outcome {
-                                        SpeculativeOutcome::ReservationDenied => {
-                                            drop(stream_fork);
-                                            let mut st = dispatch
-                                                .lock()
-                                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                            st.stop = true;
-                                            break;
-                                        }
-                                        SpeculativeOutcome::Complete(completed) => {
-                                            let work_ok = completed.state_work
-                                                <= reader.work.remaining()
-                                                && completed.rev_work <= revision_work.remaining();
-                                            if !completed.cancelled
-                                                && completed.items == cur_live_items
-                                                && work_ok
-                                                && self.ctx.accept_trace(&stream_fork.trace)
-                                            {
-                                                let trace = stream_fork.trace;
-                                                let CompletedSpeculativeWalk {
-                                                    walk,
-                                                    stop,
-                                                    state_work,
-                                                    rev_work,
-                                                    reservation: spec_reservation,
-                                                    ..
-                                                } = *completed;
-                                                let actual_bytes =
-                                                    estimate_walk_bytes(&walk, &trace);
-                                                // Immediately release speculative reservation upon commit!
-                                                drop(spec_reservation);
-                                                let reservation = loop {
-                                                    if let Some(res) =
-                                                        config.ledger.try_reserve(actual_bytes)
-                                                    {
-                                                        break res;
-                                                    }
-                                                    if let Some((pool, _)) = &active_pool {
-                                                        if pool.evict_unpinned_to_fit(actual_bytes)
-                                                            > 0
-                                                        {
-                                                            if let Some(res) = config
-                                                                .ledger
-                                                                .try_reserve(actual_bytes)
-                                                            {
-                                                                break res;
-                                                            }
-                                                        }
-                                                    }
-                                                    if headroom.bytes() > 0 {
-                                                        headroom.shrink(0);
-                                                        if let Some(res) =
-                                                            config.ledger.try_reserve(actual_bytes)
-                                                        {
-                                                            break res;
-                                                        }
-                                                    }
-                                                    let current_out: FastSet<WalkId> =
-                                                        out.iter().copied().collect();
-                                                    let mut protected = current_out.clone();
-                                                    if !config.pass1_spilled {
-                                                        protected.extend(
-                                                            config.protected_roots.iter().copied(),
-                                                        );
-                                                    }
-                                                    if memo.evict_unrooted(&protected, arena) > 0 {
-                                                        continue;
-                                                    }
-                                                    match config.authority {
-                                                        ExecutionAuthority::SpeculativeWorker => {
-                                                            stream_abort =
-                                                                Some(ReadAbort::ReservationDenied);
-                                                            break config
-                                                                .ledger
-                                                                .reserve_mandatory(0);
-                                                        }
-                                                        ExecutionAuthority::GlobalCoordinator => {
-                                                            if (config.on_pressure)(
-                                                                arena,
-                                                                memo,
-                                                                &current_out,
-                                                            ) {
-                                                                config.pass1_spilled = true;
-                                                                if let Some(res) = config
-                                                                    .ledger
-                                                                    .try_reserve(actual_bytes)
-                                                                {
-                                                                    break res;
-                                                                }
-                                                            }
-                                                            break config
-                                                                .ledger
-                                                                .reserve_mandatory(actual_bytes);
-                                                        }
-                                                    }
-                                                };
-                                                if stream_abort.is_some() {
-                                                    let mut st = dispatch.lock().unwrap_or_else(
-                                                        std::sync::PoisonError::into_inner,
-                                                    );
-                                                    st.stop = true;
-                                                    break;
-                                                }
-                                                let cacheable = !trace.is_refused()
-                                                    && self.ctx.resource_refusal().is_none();
-                                                match arena.insert(StoredWalk {
-                                                    outcome: walk,
-                                                    state_work_used: state_work,
-                                                    rev_work_used: rev_work,
-                                                    trace,
-                                                    reservation,
-                                                }) {
-                                                    Ok(walk_id) => {
-                                                        memo.record_miss();
-                                                        commit_post(
-                                                            &reader,
-                                                            &revision_work,
-                                                            &mut reach,
-                                                            WorkAccounting::PendingDebit {
-                                                                state: state_work,
-                                                                revision: rev_work,
-                                                            },
-                                                            Some(stop),
-                                                            walk_id,
-                                                            cur_key,
-                                                            cacheable,
-                                                            config.memo_enabled,
-                                                            arena,
-                                                            memo,
-                                                        );
-                                                        out.push(walk_id);
-                                                        let mut st =
-                                                            dispatch.lock().unwrap_or_else(
-                                                                std::sync::PoisonError::into_inner,
-                                                            );
-                                                        st.next_commit = out.len();
-                                                    }
-                                                    Err(err) => {
-                                                        stream_abort = Some(err.into());
-                                                        let mut st =
-                                                            dispatch.lock().unwrap_or_else(
-                                                                std::sync::PoisonError::into_inner,
-                                                            );
-                                                        st.stop = true;
-                                                        break;
-                                                    }
-                                                }
-                                            } else {
-                                                if !work_ok
-                                                    || (!completed.cancelled
-                                                        && completed.items == cur_live_items)
-                                                {
-                                                    wave_aborted_by_refusal = true;
-                                                }
-                                                drop(completed);
-                                                let mut st = dispatch.lock().unwrap_or_else(
-                                                    std::sync::PoisonError::into_inner,
-                                                );
-                                                st.stop = true;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 2. Wait for running/starting helpers or finish once all helpers exit.
-                                let st = dispatch
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                let mut st = st;
-                                if stream_abort.is_some() {
-                                    st.stop = true;
-                                }
-                                if st.live_helpers == 0 && st.active_workers == 0 {
-                                    if st.started_helpers == 0
-                                        && st.completed.is_empty()
-                                        && !st.stop
-                                    {
-                                        // Wait briefly for spawned pool helpers to wake up before falling back.
-                                        let (_guard, timeout) = state_cv
-                                            .wait_timeout(st, std::time::Duration::from_millis(20))
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                        if timeout.timed_out() {
-                                            break;
-                                        }
-                                        continue;
-                                    }
-                                    break;
-                                }
-                                if !drained_any && !st.completed.contains_key(&out.len()) {
-                                    let _guard = state_cv
-                                        .wait(st)
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                }
-                            }
-                        });
-
-                        let final_dispatch = dispatch
-                            .into_inner()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let mut had_any_completed = false;
-                        for (idx, ready_opt) in final_dispatch.completed {
-                            had_any_completed = true;
-                            if idx < out.len() {
-                                continue;
-                            }
-                            if let Some(stream_fork) = ready_opt {
-                                remaining_normal.remove(&idx);
-                                remaining_heavy.remove(&idx);
-                                if histories[idx].blob.len() >= HEAVY_BYTES {
-                                    held_heavy.insert(idx, HeldFork::Stream(stream_fork));
-                                } else {
-                                    held_normal.insert(idx, HeldFork::Stream(stream_fork));
-                                }
-                            } else {
-                                wave_aborted_by_refusal = true;
+                                batch.push(index);
+                                heavy_in_wave = next_heavy;
+                                heavy_raw_bytes = next_raw;
                             }
                         }
-                        if let Some(abort) = stream_abort {
-                            return Err(abort);
-                        }
-                        if !had_any_completed
-                            && out.len() == index
-                            && !held_normal.contains_key(&index)
-                            && !held_heavy.contains_key(&index)
-                        {
-                            // Pool gave 0 helpers or nothing was claimable; fall through to serial replay.
-                            remaining_normal.remove(&index);
-                            remaining_heavy.remove(&index);
-                        } else {
-                            continue;
+                    } else if remaining_normal.contains(&index) {
+                        if let Some(next_normal) = normal_in_flight.checked_add(1) {
+                            batch.push(index);
+                            normal_in_flight = next_normal;
                         }
                     }
+                    if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
+                        let mut heavy_candidates: Vec<usize> = remaining_heavy
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != index)
+                            .collect();
+                        heavy_candidates.sort_unstable_by_key(|&i| {
+                            (std::cmp::Reverse(histories[i].blob.len()), i)
+                        });
+                        for candidate in heavy_candidates {
+                            if batch.len() >= wave_cap || heavy_in_wave >= heavy_wave_cap {
+                                break;
+                            }
+                            let blob_bytes = u64_from_index(histories[candidate].blob.len());
+                            let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) else {
+                                continue;
+                            };
+                            if heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP {
+                                continue;
+                            }
+                            if let Some(next_heavy) = heavy_in_wave.checked_add(1) {
+                                batch.push(candidate);
+                                heavy_in_wave = next_heavy;
+                                heavy_raw_bytes = next_raw;
+                            }
+                        }
+                    }
+                    for &candidate in &remaining_normal {
+                        if batch.len() >= wave_cap
+                            || (normal_in_flight >= wave_cap && batch.len() >= 2)
+                        {
+                            break;
+                        }
+                        if candidate != index {
+                            if let Some(next_normal) = normal_in_flight.checked_add(1) {
+                                batch.push(candidate);
+                                normal_in_flight = next_normal;
+                            }
+                        }
+                    }
+                    if batch.len() > 1 && batch.contains(&index) {
+                        batch.sort_unstable();
+                        for &i in &batch {
+                            remaining_normal.remove(&i);
+                            remaining_heavy.remove(&i);
+                        }
+                        let (forks, complete) = speculate_batch(
+                            &batch,
+                            reach.0,
+                            reader.work.remaining(),
+                            revision_work.remaining(),
+                            &speculative_ledger,
+                        );
+                        for (idx, fork) in forks {
+                            if histories[idx].blob.len() >= HEAVY_BYTES {
+                                held_heavy.insert(idx, fork);
+                            } else {
+                                held_normal.insert(idx, fork);
+                            }
+                        }
+                        if !complete {
+                            wave_aborted_by_refusal = true;
+                        }
+                        continue;
+                    }
+                    // Single-item batch falls through to serial replay.
                 }
                 remaining_normal.remove(&index);
                 remaining_heavy.remove(&index);
@@ -5917,8 +5728,12 @@ impl<'r> Reader<'r, '_> {
             let rerun = rerun_result?;
             let state_after = reader.work.consumed();
             let rev_after = revision_work.consumed();
-            let state_used = state_after - state_before.min(state_after);
-            let rev_used = rev_after - rev_before.min(rev_after);
+            let state_used = state_after.checked_sub(state_before).ok_or_else(|| {
+                CodecError::malformed("F3D state work counter decreased during walk")
+            })?;
+            let rev_used = rev_after.checked_sub(rev_before).ok_or_else(|| {
+                CodecError::malformed("F3D revision work counter decreased during walk")
+            })?;
             let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
@@ -5941,7 +5756,9 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
                 if config.ledger.budget_bytes() < SPECULATIVE_LEDGER_BYTES
-                    || speculative_ledger.live_bytes() > spec_budget / 2
+                    || spec_budget
+                        .checked_div(2)
+                        .is_some_and(|half| speculative_ledger.live_bytes() > half)
                 {
                     if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
                         drop(evicted_fork);
@@ -5982,9 +5799,16 @@ impl<'r> Reader<'r, '_> {
                             }
                         }
                         let reservation = config.ledger.reserve_mandatory(needed_bytes);
+                        let mut spec_three_quarters = spec_budget;
+                        if let Some(limit) = spec_budget
+                            .checked_div(4)
+                            .and_then(|quarter| quarter.checked_mul(3))
+                        {
+                            spec_three_quarters = limit;
+                        }
                         if config.ledger.budget_bytes() != u64::MAX
-                            && (needed_bytes > (spec_budget / 4) * 3
-                                || speculative_ledger.live_bytes() > (spec_budget / 4) * 3)
+                            && (needed_bytes > spec_three_quarters
+                                || speculative_ledger.live_bytes() > spec_three_quarters)
                         {
                             serial_oversized = true;
                         }
@@ -6254,14 +6078,18 @@ impl EmitBackend for DeferredEmit<'_, '_> {
                     walk: walk_id,
                     change: change_idx,
                 };
-                self.cursors[at] += 1;
+                self.cursors[at] = change_idx
+                    .checked_add(1)
+                    .ok_or_else(|| format!("state {name} of {stream} cursor overflow"))?;
                 if delta.is_some() {
                     step.change_refs.push(change_ref);
                 }
                 TargetRef::Change(change_ref)
             }
             Some(StoredChange::Failed(reason)) => {
-                self.cursors[at] += 1;
+                self.cursors[at] = change_idx
+                    .checked_add(1)
+                    .ok_or_else(|| format!("state {name} of {stream} cursor overflow"))?;
                 return Err(format!("state {name} of {stream}: {reason}"));
             }
             None => return Err(format!("state {name} of {stream} is not read")),
@@ -6304,7 +6132,15 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         let mut record_count = 1_usize;
         for &change_ref in &step.change_refs {
             if let Some(delta) = self.arena.delta_ref(change_ref) {
-                record_count += delta.records.len() + delta.removed.len();
+                if let Some(sum) = record_count
+                    .checked_add(delta.records.len())
+                    .and_then(|sum| sum.checked_add(delta.removed.len()))
+                {
+                    record_count = sum;
+                } else {
+                    record_count = usize::MAX;
+                    break;
+                }
             }
         }
         u64_from_index(record_count)
@@ -6350,10 +6186,12 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             &sources,
             fin.delta_id,
         )?;
-        reader.projected_ends += sources
+        reader.projected_ends = sources
             .iter()
-            .map(|source| source.projected_ends)
-            .sum::<usize>();
+            .try_fold(reader.projected_ends, |acc, source| {
+                acc.checked_add(source.projected_ends)
+            })
+            .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
         for &change_ref in &step.change_refs {
             if let Some(delta) = self.arena.delta_ref(change_ref) {
                 self.stated_bodies_out.extend(
@@ -6367,7 +6205,10 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         }
         let native_ref = entry_native_ref(fin.entry, fin.histories);
         let forwarded = fin.inerts.into_iter().map(|inert| (inert, None));
-        let mut headers = Vec::with_capacity(forwarded.len() + 1);
+        let headers_cap = forwarded.len().checked_add(1).ok_or_else(|| {
+            CodecError::malformed("F3D forwarded evaluation header count overflow")
+        })?;
+        let mut headers = Vec::with_capacity(headers_cap);
         for (stated, native_ref) in forwarded.chain([(fin.entry, native_ref)]) {
             let id = evaluation_id(stated.stream, stated.record)?;
             headers.push(EvaluationHeader {
@@ -6528,7 +6369,14 @@ impl EmitBackend for EagerEmit<'_, '_> {
     }
 
     fn entity_count(&self, step: &Self::Step) -> u64 {
-        u64_from_index(len(&step.delta.records) + step.delta.removed.len() + 1)
+        let mut count = usize::MAX;
+        if let Some(total) = len(&step.delta.records)
+            .checked_add(step.delta.removed.len())
+            .and_then(|sum| sum.checked_add(1))
+        {
+            count = total;
+        }
+        u64_from_index(count)
     }
 
     fn finish_step(
@@ -6566,10 +6414,12 @@ impl EmitBackend for EagerEmit<'_, '_> {
             fin.delta_id,
         );
         sort(&mut step.delta.records);
-        reader.projected_ends += sources
+        reader.projected_ends = sources
             .iter()
-            .map(|source| source.projected_ends)
-            .sum::<usize>();
+            .try_fold(reader.projected_ends, |acc, source| {
+                acc.checked_add(source.projected_ends)
+            })
+            .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
         let native_ref = entry_native_ref(fin.entry, fin.histories);
         let forwarded = fin.inerts.into_iter().map(|inert| (inert, None));
         for (stated, native_ref) in forwarded.chain([(fin.entry, native_ref)]) {
@@ -7193,11 +7043,28 @@ fn fast_payload_hash(bytes: &[u8]) -> u64 {
     if bytes.len() <= 64 {
         hasher.write(bytes);
     } else {
-        let tail = bytes.len() - 8;
+        let Some(tail) = bytes.len().checked_sub(8) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q1) = tail.checked_div(4) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q2) = tail.checked_div(2) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q3) = q1.checked_mul(3) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
         hasher.write(&bytes[..8]);
-        hasher.write(&bytes[tail / 4..tail / 4 + 8]);
-        hasher.write(&bytes[tail / 2..tail / 2 + 8]);
-        hasher.write(&bytes[(tail / 4) * 3..(tail / 4) * 3 + 8]);
+        for start in [q1, q2, q3] {
+            if let Some(slice) = start.checked_add(8).and_then(|end| bytes.get(start..end)) {
+                hasher.write(slice);
+            }
+        }
         hasher.write(&bytes[tail..]);
     }
     hasher.finish()
@@ -7670,7 +7537,9 @@ impl Reach {
     ) -> (Vec<Option<RankedWant>>, Vec<usize>) {
         let (mut targets, mut items) = targets(head, wants, at, unnamed);
         items.truncate(items.partition_point(|item| *item <= self.0));
-        targets.truncate(items.len() + 1);
+        if let Some(len) = items.len().checked_add(1) {
+            targets.truncate(len);
+        }
         (targets, items)
     }
 
@@ -7903,11 +7772,17 @@ fn heavy_concurrency_plan(
         };
         u64_from_index(max_heavy_blob)
             .checked_mul(7)
-            .map(|ws| (ws / 2).max(64 << 20))
-            .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
-            .map_or(1, |n| n.clamp(min_cap, max_cap))
+            .and_then(|ws| ws.checked_div(2))
+            .map(|ws| ws.max(64 << 20))
+            .and_then(|est_ws| HEAVY_WS_BUDGET.checked_div(est_ws))
+            .and_then(|count| usize::try_from(count).ok())
+            .map_or(1_usize, |n| n.clamp(min_cap, max_cap))
     };
-    let heavy_concurrent = (workers / 2).clamp(2, 4).min(workers).min(ws_cap);
+    let heavy_concurrent = workers
+        .checked_div(2)
+        .map_or(2_usize, |half| half.clamp(2, 4))
+        .min(workers)
+        .min(ws_cap);
     let heavy_wave_cap = heavy_concurrent;
     (heavy_concurrent, heavy_wave_cap)
 }
@@ -7917,8 +7792,9 @@ fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
     if outer_workers <= 1 {
         return 1;
     }
-    (outer_workers / active_heavy.max(1))
-        .clamp(2, 6)
+    outer_workers
+        .checked_div(active_heavy.max(1))
+        .map_or(2_usize, |share| share.clamp(2, 6))
         .min(outer_workers)
 }
 
@@ -7926,190 +7802,9 @@ fn dynamic_heavy_inner_workers(outer_workers: usize, active_outer: usize) -> usi
     if outer_workers <= 1 {
         return 1;
     }
-    (outer_workers / active_outer.max(1)).clamp(2, outer_workers)
-}
-
-const STREAM_NORMAL_WINDOW: u64 = 16 << 20;
-
-struct CompletedStreamFork {
-    outcome: SpeculativeOutcome,
-    trace: DecodeTrace,
-}
-
-enum HeldFork {
-    Stream(CompletedStreamFork),
-}
-
-impl HeldFork {
-    fn outcome(&self) -> &SpeculativeOutcome {
-        match self {
-            Self::Stream(fork) => &fork.outcome,
-        }
-    }
-}
-
-struct StreamDispatch {
-    heavy_queue: Vec<usize>,
-    normal_queue: BTreeSet<usize>,
-    completed: BTreeMap<usize, Option<CompletedStreamFork>>,
-    running_heavy: usize,
-    running_heavy_raw: u64,
-    normal_inflight_weight: u64,
-    active_workers: usize,
-    live_helpers: usize,
-    started_helpers: usize,
-    next_commit: usize,
-    lookahead: usize,
-    #[cfg(test)]
-    tranche_claimed: usize,
-    #[cfg(test)]
-    tranche_cap: usize,
-    stop: bool,
-}
-
-struct ClaimedItem {
-    index: usize,
-    is_heavy: bool,
-    blob_bytes: u64,
-    item_workers: usize,
-    #[cfg(test)]
-    new_tranche: bool,
-}
-
-struct HelperGuard<'a> {
-    dispatch: &'a std::sync::Mutex<StreamDispatch>,
-    cv: &'a std::sync::Condvar,
-}
-
-impl Drop for HelperGuard<'_> {
-    fn drop(&mut self) {
-        let mut st = self
-            .dispatch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        st.live_helpers = st.live_helpers.abs_diff(1);
-        drop(st);
-        self.cv.notify_all();
-    }
-}
-
-impl StreamDispatch {
-    fn claim(
-        &mut self,
-        histories: &[History<'_>],
-        heavy_concurrent: usize,
-        outer_workers: usize,
-    ) -> Option<ClaimedItem> {
-        if self.stop {
-            return None;
-        }
-        // 1. Prioritize heavy histories LPT up to `heavy_concurrent` and
-        //    `HEAVY_WAVE_RAW_BYTES_CAP`.
-        if self.running_heavy < heavy_concurrent && !self.heavy_queue.is_empty() {
-            let pick_pos = self.heavy_queue.iter().position(|&idx| {
-                let blob_bytes = u64_from_index(histories[idx].blob.len());
-                self.running_heavy == 0
-                    || self
-                        .running_heavy_raw
-                        .checked_add(blob_bytes)
-                        .is_some_and(|next| next <= HEAVY_WAVE_RAW_BYTES_CAP)
-            });
-            if let Some(pos) = pick_pos {
-                let index = self.heavy_queue.remove(pos);
-                let blob_bytes = u64_from_index(histories[index].blob.len());
-                let next_raw = if self.running_heavy == 0 {
-                    blob_bytes
-                } else {
-                    let Some(sum) = self.running_heavy_raw.checked_add(blob_bytes) else {
-                        self.heavy_queue.insert(pos, index);
-                        return None;
-                    };
-                    sum
-                };
-                self.running_heavy += 1;
-                self.running_heavy_raw = next_raw;
-                self.active_workers += 1;
-                // Estimate how many heavy histories can run concurrently right now
-                // so inner workers never oversubscribe (`F3`).
-                let mut fit_heavy = self.running_heavy;
-                let mut fit_raw = self.running_heavy_raw;
-                for &cand in &self.heavy_queue {
-                    if fit_heavy >= heavy_concurrent {
-                        break;
-                    }
-                    let cb = u64_from_index(histories[cand].blob.len());
-                    if let Some(next_raw) = fit_raw.checked_add(cb) {
-                        if next_raw <= HEAVY_WAVE_RAW_BYTES_CAP {
-                            fit_heavy += 1;
-                            fit_raw = next_raw;
-                        }
-                    }
-                }
-                let item_workers = dynamic_heavy_inner_workers(outer_workers, fit_heavy.max(1));
-                #[cfg(test)]
-                let new_tranche = {
-                    let crossed = self.tranche_claimed > 0
-                        && self.tranche_claimed.is_multiple_of(self.tranche_cap.max(1));
-                    self.tranche_claimed += 1;
-                    crossed
-                };
-                return Some(ClaimedItem {
-                    index,
-                    is_heavy: true,
-                    blob_bytes,
-                    item_workers,
-                    #[cfg(test)]
-                    new_tranche,
-                });
-            }
-        }
-        // 2. Claim lowest-index normal history within lookahead window and STREAM_NORMAL_WINDOW.
-        if let Some(&cand) = self.normal_queue.iter().next() {
-            let blob_bytes = u64_from_index(histories[cand].blob.len());
-            let within_lookahead = self
-                .next_commit
-                .checked_add(self.lookahead)
-                .is_none_or(|end| cand < end);
-            let next_weight = if self.normal_inflight_weight == 0 {
-                Some(blob_bytes)
-            } else {
-                self.normal_inflight_weight
-                    .checked_add(blob_bytes)
-                    .filter(|&next| next <= STREAM_NORMAL_WINDOW)
-            };
-            if within_lookahead {
-                if let Some(next_weight) = next_weight {
-                    self.normal_queue.remove(&cand);
-                    self.normal_inflight_weight = next_weight;
-                    self.active_workers += 1;
-                    let item_workers = if self.active_workers < outer_workers
-                        && self.heavy_queue.is_empty()
-                        && self.normal_queue.is_empty()
-                    {
-                        (outer_workers / self.active_workers.max(1)).clamp(1, 4)
-                    } else {
-                        1
-                    };
-                    #[cfg(test)]
-                    let new_tranche = {
-                        let crossed = self.tranche_claimed > 0
-                            && self.tranche_claimed.is_multiple_of(self.tranche_cap.max(1));
-                        self.tranche_claimed += 1;
-                        crossed
-                    };
-                    return Some(ClaimedItem {
-                        index: cand,
-                        is_heavy: false,
-                        blob_bytes,
-                        item_workers,
-                        #[cfg(test)]
-                        new_tranche,
-                    });
-                }
-            }
-        }
-        None
-    }
+    outer_workers
+        .checked_div(active_outer.max(1))
+        .map_or(2_usize, |share| share.clamp(2, outer_workers))
 }
 
 fn release_unpinned_history_raw(source: HistorySource<'_>) {
@@ -8382,10 +8077,16 @@ pub(super) fn sorted_topology_ids<'a>(view: impl TopologyIdView<'a>) -> Vec<&'a 
 }
 
 fn len(topology: &Topology) -> usize {
-    let mut count = 0;
+    let mut count = 0_usize;
     macro_rules! add {
         ($($field:ident $arm:ident),*) => {
-            $(count += topology.$field.len();)*
+            $(
+                if let Some(next) = count.checked_add(topology.$field.len()) {
+                    count = next;
+                } else {
+                    return usize::MAX;
+                }
+            )*
         };
     }
     topology_arenas!(add);
@@ -8425,7 +8126,6 @@ mod streaming_tests {
         assert_eq!(dynamic_heavy_inner_workers(16, 10), 2);
         assert_eq!(dynamic_heavy_inner_workers(2, 1), 2);
         assert_eq!(dynamic_heavy_inner_workers(2, 4), 2);
-        // Product of active outer heavy workers and per-item inner workers never exceeds outer_workers (when active <= outer_workers / 2).
         for active in 1..=8 {
             assert!(active * dynamic_heavy_inner_workers(16, active) <= 16);
         }

@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Standard Thread scopes whose trailer has typed owner references.
+
+use super::*;
+use crate::design::test_support::parameter_owner_wire;
+use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+const SCOPE: u32 = 40;
+const OFFSET: u32 = 50;
+const LENGTH: u32 = 60;
+/// Two pairs of a face-selection group and its member.
+const PAIRS: [u32; 4] = [70, 71, 80, 81];
+
+/// The scope record up to the end of its trailer, which names the `length` and
+/// `offset` owners and `groups`.
+fn scope_bytes([length, offset]: [u32; 2], groups: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"300", SCOPE);
+    bytes.extend([0; 10]);
+    bytes.extend(60.0_f64.to_le_bytes());
+    bytes.push(1);
+    for text in ["6g", "M10x1.5", "10.0", "ISO Metric profile"] {
+        lp_utf16(&mut bytes, text);
+    }
+    bytes.extend([0, 2, 0, 0, 0]);
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(0.8_f64.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(0.15_f64.to_le_bytes());
+    bytes.extend(0.9_f64.to_le_bytes());
+    bytes.push(0);
+    typed_local_reference(&mut bytes, u64::from(length), PARAMETER_OWNER_TYPE_GUID);
+    typed_local_reference(&mut bytes, u64::from(offset), PARAMETER_OWNER_TYPE_GUID);
+    bytes.push(1);
+    bytes.extend(u32::try_from(groups.len()).unwrap().to_le_bytes());
+    for group in groups {
+        typed_local_reference(&mut bytes, u64::from(*group), OPERAND_GROUP_TYPE_GUID);
+    }
+    bytes
+}
+
+fn read(references: &[u32], groups: &[u32]) -> Result<(DesignThreadForm, Vec<u32>), ThreadRefusal> {
+    read_owners(references, [LENGTH, OFFSET], groups)
+}
+
+fn read_owners(
+    references: &[u32],
+    named: [u32; 2],
+    groups: &[u32],
+) -> Result<(DesignThreadForm, Vec<u32>), ThreadRefusal> {
+    let bytes = scope_bytes(named, groups);
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:design-parameter-scope#0"),
+        scope::DesignFeatureKind::Thread,
+        SCOPE,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.reference_count_offset = u64::try_from(bytes.len()).unwrap();
+            draft.reference_members = ReferenceRun::unlocated(references.to_vec());
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    let owners = [(OFFSET, 0, 0.4), (LENGTH, 1, 0.9)].map(|(record, local_ordinal, value)| {
+        DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            local_ordinal,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
+            ..parameter_owner_wire(STREAM, SCOPE, record)
+        })
+        .unwrap()
+    });
+    exact_thread_construction(&bytes, &scope, &owners).map(|construction| {
+        assert_eq!(construction.designation.as_str(), "M10x1.5");
+        assert!(!construction.modeled);
+        (construction.form, construction.face_group_record_indices)
+    })
+}
+
+#[test]
+fn typed_owners_stand_before_or_after_the_face_group_pairs() {
+    let [first, first_member, second, second_member] = PAIRS;
+    let groups = [first, second];
+    assert_eq!(
+        read(
+            &[OFFSET, LENGTH, first, first_member, second, second_member],
+            &groups
+        ),
+        Ok((DesignThreadForm::StandardOwnersLeading, groups.to_vec()))
+    );
+    assert_eq!(
+        read(
+            &[first, first_member, second, second_member, OFFSET, LENGTH],
+            &groups
+        ),
+        Ok((DesignThreadForm::StandardOwnersTrailing, groups.to_vec()))
+    );
+    assert_eq!(
+        read(&[first, first_member, OFFSET, LENGTH], &[first]),
+        Ok((DesignThreadForm::StandardOwnersTrailing, vec![first]))
+    );
+}
+
+#[test]
+fn typed_owners_in_another_place_or_order_are_refused() {
+    let [first, first_member, second, second_member] = PAIRS;
+    for references in [
+        [first, first_member, second, second_member, LENGTH, OFFSET],
+        [LENGTH, OFFSET, first, first_member, second, second_member],
+        [first, first_member, OFFSET, LENGTH, second, second_member],
+        [first, first_member, second, OFFSET, LENGTH, second_member],
+    ] {
+        assert_eq!(
+            read(&references, &[first, second]),
+            Err(ThreadRefusal::References)
+        );
+    }
+}
+
+#[test]
+fn each_owner_that_the_trailer_names_stands_at_its_place() {
+    let [group, member, ..] = PAIRS;
+    let other = 90;
+    for references in [
+        [OFFSET, LENGTH, group, member],
+        [group, member, OFFSET, LENGTH],
+    ] {
+        assert!(read(&references, &[group]).is_ok());
+        for named in [[other, OFFSET], [LENGTH, other]] {
+            assert_eq!(
+                read_owners(&references, named, &[group]),
+                Err(ThreadRefusal::References)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_trailer_names_the_face_groups_of_the_pairs_before_typed_owners() {
+    let [first, first_member, second, second_member] = PAIRS;
+    let references = [first, first_member, second, second_member, OFFSET, LENGTH];
+    for groups in [
+        &[first][..],
+        &[second, first],
+        &[first, second_member],
+        &[first_member, second],
+    ] {
+        assert_eq!(read(&references, groups), Err(ThreadRefusal::References));
+    }
+}

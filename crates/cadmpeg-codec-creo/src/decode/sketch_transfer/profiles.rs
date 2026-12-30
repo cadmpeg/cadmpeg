@@ -46,13 +46,23 @@ pub(in super::super) fn resolved_profile_chains(
     let Some(table) = &definition.trim_entities else {
         return resolved_segment_profile_chains(definition, sketch, emitted);
     };
-    if !table.has_complete_bucket_frame() || !table.has_unique_external_ids() {
+    if !table.has_complete_bucket_frame() {
+        return resolved_segment_profile_chains(definition, sketch, emitted);
+    }
+    if !table.has_unique_external_ids() {
         return Vec::new();
     }
     let rows = table
         .rows
         .iter()
-        .filter_map(|row| Some((trim_segment_id(definition, row)?, row.vertices)))
+        .filter_map(|row| {
+            let id = trim_segment_id(definition, row)?;
+            (!definition
+                .segments
+                .as_ref()
+                .is_some_and(|table| table.rows.excludes_profile(id)))
+            .then_some((id, row.vertices))
+        })
         .collect::<Vec<_>>();
     let vertices = rows.iter().map(|row| row.1).collect::<Vec<_>>();
     chains(&vertices)
@@ -88,6 +98,8 @@ fn resolved_segment_profile_chains(
         .ordinary()
         .filter(|segment| {
             emitted.contains(&segment.external_id)
+                && !table.rows.excludes_profile(segment.external_id)
+                && !section_degenerate_axis_line(definition, segment)
                 && matches!(
                     segment.kind,
                     FeatureSegmentKind::Line(_) | FeatureSegmentKind::Arc(_)
@@ -681,6 +693,7 @@ mod tests {
     fn two_segment_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
         let segment = |external_id| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
             directions: [None; 3],
             center_id: None,
@@ -792,6 +805,7 @@ mod tests {
         let opaque_rows: Vec<crate::feature::definitions::FeatureOpaqueSegment> =
             opaque_target.then(|| opaque(target)).into_iter().collect();
         let point_rows = vec![crate::feature::definitions::FeaturePointSegment {
+            construction: false,
             point_id: 7,
             external_id: 7,
             offset: 7,
@@ -808,7 +822,6 @@ mod tests {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: u32::try_from(opaque_rows.len() + point_rows.len())
                     .expect("segment count"),
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (point_rows)
                     .into_iter()
@@ -992,6 +1005,7 @@ mod tests {
         definition.segments.as_mut().expect("segments").rows.insert(
             crate::feature::segment_rows::SegmentRow::Circle(
                 crate::feature::definitions::FeatureCircleSegment {
+                    construction: false,
                     center_id: 0,
                     radius_ref: 1,
                     external_id: 22,

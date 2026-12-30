@@ -22,7 +22,7 @@ use crate::brep::entity::{RecordGraph, TolerantUse};
 use crate::brep::geometry::{coedge_pcurve_ref, vertex_point_ref};
 use crate::brep::topology::walk_subshells;
 use crate::fast_hash::{FastMap, FastSet};
-use crate::sab::Record;
+use crate::sab::{Record, Token};
 
 /// Fewest affected faces that Subphase 0 walks on worker threads.
 const PARALLEL_FACE_WALKS: usize = 256;
@@ -82,11 +82,73 @@ pub(crate) struct ShellWireSummary {
     pub(crate) watch_slots: Arc<[i64]>,
 }
 
+/// Cached hot topology reference fields `[ref3, ref5, ref6, ref7, ref8]`
+/// covering `next`, `owner`, `edge/face`, `surface/shell`, and `curve/loop`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SlotRefs([i64; 5]);
+
+impl SlotRefs {
+    const NONE: i64 = -1;
+
+    fn from_record(rec: &Record) -> Option<Self> {
+        if !rec.tokens.has_ref() {
+            return None;
+        }
+        let mut refs = [Self::NONE; 5];
+        let mut any = false;
+        if rec.tokens.has_flat_chunks() {
+            let slice = rec.tokens.as_slice();
+            for (dst, field) in refs.iter_mut().zip([3_usize, 5, 6, 7, 8]) {
+                if let Some(Token::Ref(v)) = slice.get(field) {
+                    if *v >= 0 {
+                        *dst = *v;
+                        any = true;
+                    }
+                }
+            }
+        } else {
+            for (idx, tok) in rec.chunks().enumerate() {
+                let slot = match idx {
+                    3 => 0,
+                    5 => 1,
+                    6 => 2,
+                    7 => 3,
+                    8 => 4,
+                    n if n > 8 => break,
+                    _ => continue,
+                };
+                if let Token::Ref(v) = *tok {
+                    if v >= 0 {
+                        refs[slot] = v;
+                        any = true;
+                    }
+                }
+            }
+        }
+        any.then_some(Self(refs))
+    }
+
+    #[inline]
+    fn get(self, field: usize) -> Option<i64> {
+        let idx = match field {
+            3 => 0,
+            5 => 1,
+            6 => 2,
+            7 => 3,
+            8 => 4,
+            _ => return None,
+        };
+        let v = self.0[idx];
+        (v >= 0).then_some(v)
+    }
+}
+
 /// Persistent flat 2-level `CoW` live slot graph + inline reverse adjacency maps
 /// + Subphase 0 structural reachability state. `Clone` is `O(1)`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LiveSlotGraph {
     pub(crate) records: SlotPagedMap<SlotRecord>,
+    pub(crate) slot_refs: SlotPagedMap<SlotRefs>,
     pub(crate) kinds: SlotPagedMap<RecordKind>,
     pub(crate) flags: SlotPagedMap<u8>,
 
@@ -352,8 +414,10 @@ impl LiveSlotGraph {
 
     #[inline]
     pub(crate) fn ref_at_slot(&self, slot: i64, field: usize) -> Option<i64> {
-        let rec = self.record(slot)?;
-        rec.ref_at(field)
+        match field {
+            3 | 5 | 6 | 7 | 8 => self.slot_refs.get(slot)?.get(field),
+            _ => self.record(slot)?.ref_at(field),
+        }
     }
 
     /// Apply slot changes and execute Subphase 0 sequentially in `O(Δ)`.
@@ -459,15 +523,52 @@ impl LiveSlotGraph {
                 }
             }
 
-            // Unlink old records and insert new records + reverse adjacency.
+            // Unlink old records and collect batched leaf-level mutations for
+            // `records`, `slot_refs`, `kinds`, and `flags` (each touched
+            // SuperChunk & LeafChunk undergoes at most one `Arc::make_mut`).
+            let mut rec_edits: Vec<(i64, Option<SlotRecord>)> = Vec::with_capacity(coalesced.len());
+            let mut ref_edits: Vec<(i64, Option<SlotRefs>)> = Vec::with_capacity(coalesced.len());
+            let mut kind_edits: Vec<(i64, Option<RecordKind>)> =
+                Vec::with_capacity(coalesced.len());
+            let mut flag_edits: Vec<(i64, Option<u8>)> = Vec::with_capacity(coalesced.len());
+
             for &(slot, ref new_rec_opt) in &coalesced {
                 if !was_empty {
-                    self.unlink_slot(slot);
+                    if let Some(old_slot_rec) = self.records.get(slot).cloned() {
+                        let old_rec = old_slot_rec.as_record();
+                        let old_kind = self.kinds.get(slot).copied().unwrap_or(RecordKind::Other);
+                        let old_flags = self.flags.get(slot).copied().unwrap_or(0);
+                        self.sync_slot_indices(slot, old_rec, old_kind, old_flags, false);
+                        if old_kind == RecordKind::Subshell {
+                            if let Some(old_anc) = self.subshell_ancestor_shells.remove(slot) {
+                                if old_rec.ref_at(7).is_some() {
+                                    self.dec_shell_wire_root_count(old_anc);
+                                }
+                            }
+                        }
+                    }
                 }
                 if let Some(new_rec) = new_rec_opt {
-                    self.link_slot(slot, new_rec.clone());
+                    let rec = new_rec.as_record();
+                    let kind = RecordKind::from_head(rec.head());
+                    let flags = record_flags(rec);
+                    let refs = SlotRefs::from_record(rec);
+                    self.sync_slot_indices(slot, rec, kind, flags, true);
+                    rec_edits.push((slot, Some(new_rec.clone())));
+                    ref_edits.push((slot, refs));
+                    kind_edits.push((slot, Some(kind)));
+                    flag_edits.push((slot, Some(flags)));
+                } else if !was_empty {
+                    rec_edits.push((slot, None));
+                    ref_edits.push((slot, None));
+                    kind_edits.push((slot, None));
+                    flag_edits.push((slot, None));
                 }
             }
+            self.records.apply_sorted_mutations(rec_edits);
+            self.slot_refs.apply_sorted_mutations(ref_edits);
+            self.kinds.apply_sorted_mutations(kind_edits);
+            self.flags.apply_sorted_mutations(flag_edits);
 
             // Collect affected entities AFTER linking new reverse edges.
             for &(slot, _) in &coalesced {
@@ -1304,27 +1405,11 @@ impl LiveSlotGraph {
         }
     }
 
-    fn unlink_slot(&mut self, slot: i64) {
-        let Some(old_slot_rec) = self.records.remove(slot) else {
-            return;
-        };
-        let rec = old_slot_rec.as_record();
-        let kind = self.kinds.remove(slot).unwrap_or(RecordKind::Other);
-        let flags = self.flags.remove(slot).unwrap_or(0);
-        self.sync_slot_indices(slot, rec, kind, flags, false);
-        if kind == RecordKind::Subshell {
-            if let Some(old_anc) = self.subshell_ancestor_shells.remove(slot) {
-                if rec.ref_at(7).is_some() {
-                    self.dec_shell_wire_root_count(old_anc);
-                }
-            }
-        }
-    }
-
     fn link_sorted_upserts_parallel(&mut self, changes: &[AsmSlotChange], workers: usize) {
         #[derive(Default)]
         struct SeedChunk {
             records: Vec<(i64, SlotRecord)>,
+            slot_refs: Vec<(i64, SlotRefs)>,
             kinds: Vec<(i64, RecordKind)>,
             flags: Vec<(i64, u8)>,
             live_faces: Vec<i64>,
@@ -1511,6 +1596,9 @@ impl LiveSlotGraph {
                     _ => {}
                 }
                 out.records.push((slot, record.clone()));
+                if let Some(sr) = SlotRefs::from_record(rec) {
+                    out.slot_refs.push((slot, sr));
+                }
                 out.kinds.push((slot, kind));
                 out.flags.push((slot, flags));
             }
@@ -1519,6 +1607,7 @@ impl LiveSlotGraph {
 
         let mut merged_rev: [Vec<(i64, i64)>; 19] = std::array::from_fn(|_| Vec::new());
         let mut records_all = Vec::with_capacity(changes.len());
+        let mut slot_refs_all = Vec::with_capacity(changes.len());
         let mut kinds_all = Vec::with_capacity(changes.len());
         let mut flags_all = Vec::with_capacity(changes.len());
         let mut live_faces = Vec::new();
@@ -1531,6 +1620,7 @@ impl LiveSlotGraph {
         let mut shell_wire_roots = Vec::new();
         for mut part in extracted {
             records_all.append(&mut part.records);
+            slot_refs_all.append(&mut part.slot_refs);
             kinds_all.append(&mut part.kinds);
             flags_all.append(&mut part.flags);
             live_faces.append(&mut part.live_faces);
@@ -1547,6 +1637,7 @@ impl LiveSlotGraph {
         }
 
         self.records = SlotPagedMap::from_sorted_iter(records_all);
+        self.slot_refs = SlotPagedMap::from_sorted_iter(slot_refs_all);
         self.kinds = SlotPagedMap::from_sorted_iter(kinds_all);
         self.flags = SlotPagedMap::from_sorted_iter(flags_all);
         self.live_faces = SlotPagedSet::from_sorted_iter(live_faces);
@@ -1599,7 +1690,13 @@ impl LiveSlotGraph {
         let rec = slot_rec.as_record();
         let kind = RecordKind::from_head(rec.head());
         let flags = record_flags(rec);
+        let refs = SlotRefs::from_record(rec);
         self.sync_slot_indices(slot, rec, kind, flags, true);
+        if let Some(sr) = refs {
+            self.slot_refs.insert(slot, sr);
+        } else {
+            self.slot_refs.remove(slot);
+        }
         self.records.insert(slot, slot_rec);
         self.kinds.insert(slot, kind);
         self.flags.insert(slot, flags);

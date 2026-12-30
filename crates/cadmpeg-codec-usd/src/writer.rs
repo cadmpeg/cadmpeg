@@ -1104,15 +1104,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.prototypes_with_workers(workers);
         }
         if !root_design_done {
+            self.release_mesh_state();
             self.design_layer(None, self.turn.is_none(), &names);
         }
         self.design_prims("");
-        self.positions.clear();
-        self.body_tessellations.clear();
-        self.definition_meshes.clear();
-        self.mesh_options.clear();
-        self.tessellator =
-            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        self.release_mesh_state();
         let physics = physics || !self.physics.is_empty();
         let header_changed =
             |actual: Option<&str>| actual != first.as_deref() || kilograms != physics;
@@ -1778,6 +1774,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let unmoved = occurrence
                     .transform
                     .is_none_or(|transform| transform == Transform::identity());
+                self.release_mesh_state();
                 self.design_layer(Some((root, &occurrence.prototype)), unmoved, &child_names);
                 self.design_prims(&format!("/{root}"));
                 root_design_done = true;
@@ -1841,6 +1838,15 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     )
                     .is_some()
                 })
+    }
+
+    fn release_mesh_state(&mut self) {
+        self.positions.clear();
+        self.body_tessellations.clear();
+        self.definition_meshes.clear();
+        self.mesh_options.clear();
+        self.tessellator =
+            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
     }
 
     fn definition_meshes(&self, definition: &ProductDefinitionId) -> Vec<&'ir Tessellation> {
@@ -3378,8 +3384,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joint_properties > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joint properties, such as the ratio of a rack and pinion stated only by \
-                 its radii, have no attribute and were not written",
+                "{} joint properties, such as the ratio of a coupling that a parameter holds, \
+                 have no attribute and were not written",
                 unwritten.joint_properties
             )));
         }

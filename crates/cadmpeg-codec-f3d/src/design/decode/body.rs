@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse body members, bounds, bindings, and visibility.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -19,6 +20,7 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
     bodies::{BodyDisplay, DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
@@ -53,7 +55,9 @@ pub(crate) fn decode_body_members(
         else {
             continue;
         };
-        let count_offset = start + prefix.len();
+        let Some(count_offset) = start.checked_add(prefix.len()) else {
+            continue;
+        };
         let mut view = View::over_retained(bytes);
         if view.seek(count_offset).is_none() {
             continue;
@@ -179,8 +183,8 @@ pub(crate) fn decode_body_bounds(
         let intervals = [(first, second), (second, third), (third, third_end)];
         let mut repeated = body_bound_candidates(bytes, intervals[0].0, intervals[0].1).filter_map(
             |(marker_offset, values)| {
-                let frame = bytes.get(marker_offset..marker_offset + 49)?;
-                let mut value_offsets = [marker_offset + 1, 0, 0];
+                let frame = bytes.get(marker_offset..marker_offset.checked_add(49)?)?;
+                let mut value_offsets = [marker_offset.checked_add(1)?, 0, 0];
                 for (ordinal, (record_start, record_end)) in
                     intervals.iter().copied().enumerate().skip(1)
                 {
@@ -191,7 +195,7 @@ pub(crate) fn decode_body_bounds(
                                 .and_then(|end| bytes.get(*offset..end))
                                 == Some(frame)
                         })
-                        .map(|(offset, _)| offset + 1);
+                        .filter_map(|(offset, _)| offset.checked_add(1));
                     value_offsets[ordinal] = match (matches.next(), matches.next()) {
                         (Some(offset), None) => offset,
                         _ => return None,
@@ -246,10 +250,19 @@ fn body_bounds_record(
     value_offsets: [usize; 3],
 ) -> Result<DesignBodyBounds, CodecError> {
     let corner = |start: usize| {
+        let [x, y, z] = [
+            start,
+            start
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("scene bounds component index overflow"))?,
+            start
+                .checked_add(2)
+                .ok_or_else(|| CodecError::malformed("scene bounds component index overflow"))?,
+        ];
         FinitePoint3::new(Point3::new(
-            values[start].get() * 10.0,
-            values[start + 1].get() * 10.0,
-            values[start + 2].get() * 10.0,
+            values[x].get() * 10.0,
+            values[y].get() * 10.0,
+            values[z].get() * 10.0,
         ))
         .ok_or_else(|| {
             CodecError::Malformed("scene bounds maximum and minimum must be finite".into())
@@ -276,19 +289,19 @@ fn indexed_headers_in(
     end: usize,
 ) -> impl Iterator<Item = (usize, u32)> + '_ {
     std::iter::from_fn(move || {
-        while position + 11 <= end {
+        while position.checked_add(11).is_some_and(|next| next <= end) {
             let at = position;
-            position += 1;
+            position = position.checked_add(1)?;
             if View::u32_le_at(bytes, at) != Some(3) {
                 continue;
             }
-            let Some(class_tag) = bytes.get(at + 4..at + 7) else {
+            let Some(class_tag) = bytes.get(at.checked_add(4)?..at.checked_add(7)?) else {
                 continue;
             };
             if !class_tag.iter().all(u8::is_ascii_digit) {
                 continue;
             }
-            let Some(record_index) = View::u32_le_at(bytes, at + 7) else {
+            let Some(record_index) = View::u32_le_at(bytes, at.checked_add(7)?) else {
                 continue;
             };
             return Some((at, record_index));
@@ -310,16 +323,20 @@ fn body_bound_candidates(
                 return None;
             }
             let values = [
-                FiniteReal::new(View::f64_le_at(bytes, offset + 1)?)?,
-                FiniteReal::new(View::f64_le_at(bytes, offset + 9)?)?,
-                FiniteReal::new(View::f64_le_at(bytes, offset + 17)?)?,
-                FiniteReal::new(View::f64_le_at(bytes, offset + 25)?)?,
-                FiniteReal::new(View::f64_le_at(bytes, offset + 33)?)?,
-                FiniteReal::new(View::f64_le_at(bytes, offset + 41)?)?,
+                FiniteReal::new(View::f64_le_at(bytes, offset.checked_add(1)?)?)?,
+                FiniteReal::new(View::f64_le_at(bytes, offset.checked_add(9)?)?)?,
+                FiniteReal::new(View::f64_le_at(bytes, offset.checked_add(17)?)?)?,
+                FiniteReal::new(View::f64_le_at(bytes, offset.checked_add(25)?)?)?,
+                FiniteReal::new(View::f64_le_at(bytes, offset.checked_add(33)?)?)?,
+                FiniteReal::new(View::f64_le_at(bytes, offset.checked_add(41)?)?)?,
             ];
-            ((0..3).all(|axis| values[axis] >= values[axis + 3])
-                && (0..3).any(|axis| values[axis] > values[axis + 3]))
-            .then_some((offset, values))
+            let pairs = [
+                (values[0], values[3]),
+                (values[1], values[4]),
+                (values[2], values[5]),
+            ];
+            (pairs.iter().all(|(max, min)| max >= min) && pairs.iter().any(|(max, min)| max > min))
+                .then_some((offset, values))
         })
 }
 
@@ -328,17 +345,24 @@ pub(super) fn decode_stream(
     stream: &str,
     out: &mut Vec<ConstructionRecipe>,
 ) -> Result<(), CodecError> {
-    let mut counters: HashMap<(ConstructionRecipeKind, Option<&str>), u32> = HashMap::new();
+    let mut counters: FastMap<(ConstructionRecipeKind, Option<&str>), u32> = FastMap::default();
     for &(name, kind) in RECIPES {
         let finder = memchr::memmem::Finder::new(name);
         let mut cursor = 0;
         let mut previous_end = 0;
         while let Some(rel) = bytes.get(cursor..).and_then(|rest| finder.find(rest)) {
-            let offset = cursor + rel;
-            cursor = offset + 1;
+            let Some(offset) = cursor.checked_add(rel) else {
+                break;
+            };
+            let Some(next_cursor) = offset.checked_add(1) else {
+                break;
+            };
+            cursor = next_cursor;
             if kind == ConstructionRecipeKind::Face
-                && offset >= 8
-                && &bytes[offset - 8..offset] == b"bounded_"
+                && offset
+                    .checked_sub(8)
+                    .and_then(|start| bytes.get(start..offset))
+                    == Some(b"bounded_")
             {
                 continue;
             }
@@ -350,13 +374,20 @@ pub(super) fn decode_stream(
             if !framed_name {
                 continue;
             }
+            let name_end = offset
+                .checked_add(name.len())
+                .ok_or_else(|| CodecError::malformed("F3D construction recipe offset overflow"))?;
             let parsed_design_id = (kind == ConstructionRecipeKind::Body)
                 .then(|| body_recipe_table::last_entry(bytes, previous_end, offset))
                 .flatten()
                 .or_else(|| prefix_design_id(bytes, offset))
-                .or_else(|| ascii_id_at(bytes, offset + name.len() + 8));
+                .or_else(|| {
+                    name_end
+                        .checked_add(8)
+                        .and_then(|at| ascii_id_at(bytes, at))
+                });
             let record_index_at = own_reference::offset(bytes, previous_end, offset);
-            previous_end = offset + name.len();
+            previous_end = name_end;
             let design = parsed_design_id
                 .map(|(value, design_id_at)| -> Result<_, CodecError> {
                     let selector = design_id_at
@@ -381,7 +412,9 @@ pub(super) fn decode_stream(
             let key = (kind, parsed_design_id.map(|(value, _)| value));
             let counter = counters.entry(key).or_default();
             let recipe_index = *counter;
-            *counter += 1;
+            *counter = counter
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D construction recipe count overflow"))?;
             let record_index = record_index_at.and_then(|at| {
                 Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: View::i32_le_at(bytes, at)?,
@@ -422,8 +455,11 @@ pub(super) fn decode_stream(
 /// `offset`.
 fn prefix_design_id(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
     let id_end = offset.checked_sub(20)?;
-    for length in 1..=8usize {
-        let Some(length_at) = id_end.checked_sub(4 + length) else {
+    for length in 1..=8_usize {
+        let Some(length_at) = length
+            .checked_add(4)
+            .and_then(|span| id_end.checked_sub(span))
+        else {
             continue;
         };
         if let Some((id, value_offset)) = ascii_id_at(bytes, length_at) {
@@ -432,10 +468,10 @@ fn prefix_design_id(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
             }
         }
     }
-    if offset >= 23 {
-        let candidate = bytes.get(offset - 23..offset - 20)?;
+    if let Some(start) = offset.checked_sub(23) {
+        let candidate = bytes.get(start..id_end)?;
         if candidate.iter().all(u8::is_ascii_digit) {
-            return Some((std::str::from_utf8(candidate).ok()?, offset - 23));
+            return Some((std::str::from_utf8(candidate).ok()?, start));
         }
     }
     None
@@ -446,23 +482,25 @@ fn ascii_id_at(bytes: &[u8], length_offset: usize) -> Option<(&str, usize)> {
     if !(1..=8).contains(&length) {
         return None;
     }
-    let value = bytes.get(length_offset + 4..length_offset + 4 + length)?;
+    let start = length_offset.checked_add(4)?;
+    let value = bytes.get(start..start.checked_add(length)?)?;
     if !value.iter().all(u8::is_ascii_alphanumeric) {
         return None;
     }
-    Some((std::str::from_utf8(value).ok()?, length_offset + 4))
+    Some((std::str::from_utf8(value).ok()?, start))
 }
 
 #[derive(Clone)]
 pub(crate) struct BodyBinding {
     pub(crate) asm_key: u64,
     pub(crate) asm_key_offset: usize,
+    entity_suffix_offset: usize,
     pub(crate) entity_suffix: u64,
 }
 
 impl BodyBinding {
     pub(crate) fn entity_suffix_offset(&self) -> usize {
-        self.asm_key_offset + 8
+        self.entity_suffix_offset
     }
 }
 
@@ -481,10 +519,17 @@ enum ReferencePadding {
 }
 
 impl ReferencePadding {
-    fn trailing_zeros(self) -> usize {
+    fn snapshot_reserved(self) -> usize {
         match self {
-            Self::None => 0,
-            Self::TwoZeros => 2,
+            Self::None => 2,
+            Self::TwoZeros => 0,
+        }
+    }
+
+    fn container_reserved(self) -> usize {
+        match self {
+            Self::None => 3,
+            Self::TwoZeros => 1,
         }
     }
 }
@@ -512,12 +557,14 @@ fn local_reference_candidates(
                 padding: ReferencePadding::TwoZeros,
             });
             if allow_extra_zero && bytes.get(end) == Some(&0) {
-                candidates.push(LocalReferenceCandidate {
-                    target,
-                    end: end + 1,
-                    inline_type_guid: inline_type_guid.map(std::borrow::ToOwned::to_owned),
-                    padding: ReferencePadding::TwoZeros,
-                });
+                if let Some(padded_end) = end.checked_add(1) {
+                    candidates.push(LocalReferenceCandidate {
+                        target,
+                        end: padded_end,
+                        inline_type_guid: inline_type_guid.map(std::borrow::ToOwned::to_owned),
+                        padding: ReferencePadding::TwoZeros,
+                    });
+                }
             }
         }
     }
@@ -531,12 +578,14 @@ fn local_reference_candidates(
                     padding: ReferencePadding::None,
                 });
                 if allow_extra_zero && bytes.get(end) == Some(&0) {
-                    candidates.push(LocalReferenceCandidate {
-                        target,
-                        end: end + 1,
-                        inline_type_guid: None,
-                        padding: ReferencePadding::None,
-                    });
+                    if let Some(padded_end) = end.checked_add(1) {
+                        candidates.push(LocalReferenceCandidate {
+                            target,
+                            end: padded_end,
+                            inline_type_guid: None,
+                            padding: ReferencePadding::None,
+                        });
+                    }
                 }
             }
         }
@@ -612,11 +661,14 @@ fn carrier_maps(
     let Some(index) = index else {
         return Ok(Vec::new());
     };
-    let mut frames = HashMap::new();
+    let mut frames = FastMap::with_capacity_and_hasher(
+        index.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for frame in index {
         cadmpeg_core::decode::insert_unique(&mut frames, frame.entity_id, frame);
     }
-    let mut registered = HashSet::new();
+    let mut registered = FastSet::default();
     let carriers = rows.into_iter().flat_map(|(ordinal, row)| {
         row.entities
             .values()
@@ -700,7 +752,7 @@ fn parse_snapshot_body_map_frame(
     };
     let mut invalid_name = false;
     for companion in local_reference_candidates(bytes, companion_at, true) {
-        let reserved_count = 2 - companion.padding.trailing_zeros();
+        let reserved_count = companion.padding.snapshot_reserved();
         let Some(reserved_end) = companion.end.checked_add(reserved_count) else {
             continue;
         };
@@ -744,7 +796,7 @@ fn parse_snapshot_body_map_frame(
             continue;
         }
         for container in local_reference_candidates(bytes, pairs_end, false) {
-            let reserved_count = 3 - container.padding.trailing_zeros();
+            let reserved_count = container.padding.container_reserved();
             let Some(reserved_end) = container.end.checked_add(reserved_count) else {
                 continue;
             };
@@ -766,7 +818,7 @@ fn parse_snapshot_body_map_frame(
             let Some(max_chars) = name_at
                 .checked_add(4)
                 .and_then(|payload| end.checked_sub(payload))
-                .map(|remaining| remaining / 2)
+                .and_then(|remaining| remaining.checked_div(2))
             else {
                 invalid_name = true;
                 continue;
@@ -789,15 +841,28 @@ fn parse_snapshot_body_map_frame(
 
             for (ordinal, pair) in pairs.chunks_exact(16).enumerate() {
                 let mut pair = View::over_retained(pair);
+                let asm_key_offset = ordinal
+                    .checked_mul(16)
+                    .and_then(|delta| pairs_start.checked_add(delta))
+                    .ok_or_else(|| {
+                        CodecError::malformed("F3D snapshot body-map offset overflow")
+                    })?;
+                let entity_suffix_offset = asm_key_offset.checked_add(8).ok_or_else(|| {
+                    CodecError::malformed("F3D snapshot body-map suffix offset overflow")
+                })?;
                 bindings.push(BodyBinding {
                     asm_key: pair.req_u64_le()?,
-                    asm_key_offset: pairs_start + ordinal * 16,
+                    asm_key_offset,
+                    entity_suffix_offset,
                     entity_suffix: pair.req_u64_le()?,
                 });
             }
+            let blob_name_offset = name_at.checked_add(4).ok_or_else(|| {
+                CodecError::malformed("F3D snapshot body-map name offset overflow")
+            })?;
             return Ok(Some(BodyMapRecord {
                 blob_name,
-                blob_name_offset: name_at + 4,
+                blob_name_offset,
                 container: None,
                 bindings,
             }));
@@ -1127,7 +1192,10 @@ fn parse_body_map_frame(
     else {
         return Ok(None);
     };
-    if !zeros_in(bytes, start + indexed_design_record_header::LEN..count_at) {
+    let Some(header_end) = start.checked_add(indexed_design_record_header::LEN) else {
+        return Ok(None);
+    };
+    if !zeros_in(bytes, header_end..count_at) {
         return Ok(None);
     }
     let Some(pair_count) = View::u32_le_at(bytes, count_at) else {
@@ -1151,7 +1219,7 @@ fn parse_body_map_frame(
         let Some(max_name_chars) = name_at
             .checked_add(4)
             .and_then(|payload| end.checked_sub(payload))
-            .map(|remaining| remaining / 2)
+            .and_then(|remaining| remaining.checked_div(2))
         else {
             return Ok(None);
         };
@@ -1185,7 +1253,10 @@ fn parse_body_map_frame(
     }
     let fixed_name = if typed_name.is_none()
         && View::u64_le_at(bytes, pairs_end).is_some()
-        && View::u32_le_at(bytes, pairs_end + 8) == Some(0)
+        && pairs_end
+            .checked_add(8)
+            .and_then(|at| View::u32_le_at(bytes, at))
+            == Some(0)
     {
         match pairs_end.checked_add(12) {
             Some(name_at) => decode_name(name_at)?,
@@ -1202,10 +1273,23 @@ fn parse_body_map_frame(
     let mut bindings = Vec::new();
 
     for pair in 0..count {
-        let at = pairs_start + pair * 16;
-        let (Some(key), Some(suffix)) =
-            (View::u64_le_at(bytes, at), View::u64_le_at(bytes, at + 8))
+        let Some(at) = pair
+            .checked_mul(16)
+            .and_then(|delta| pairs_start.checked_add(delta))
         else {
+            return Err(crate::design::text::malformed_design(format_args!(
+                "F3D Design body map at byte {start} pair offset overflow"
+            )));
+        };
+        let Some(suffix_at) = at.checked_add(8) else {
+            return Err(crate::design::text::malformed_design(format_args!(
+                "F3D Design body map at byte {start} suffix offset overflow"
+            )));
+        };
+        let (Some(key), Some(suffix)) = (
+            View::u64_le_at(bytes, at),
+            View::u64_le_at(bytes, suffix_at),
+        ) else {
             return Err(crate::design::text::malformed_design(format_args!(
                 "F3D Design body map at byte {start} has a truncated pair run"
             )));
@@ -1213,12 +1297,18 @@ fn parse_body_map_frame(
         bindings.push(BodyBinding {
             asm_key: key,
             asm_key_offset: at,
+            entity_suffix_offset: suffix_at,
             entity_suffix: suffix,
         });
     }
+    let blob_name_offset = name_at.checked_add(4).ok_or_else(|| {
+        crate::design::text::malformed_design(format_args!(
+            "F3D Design body map at byte {start} name offset overflow"
+        ))
+    })?;
     Ok(Some(BodyMapRecord {
         blob_name,
-        blob_name_offset: name_at + 4,
+        blob_name_offset,
         container,
         bindings,
     }))
@@ -1529,9 +1619,9 @@ fn body_display(
         [1, 1] => true,
         _ => return None,
     };
-    let opacity = View::f32_le_at(record, at + BODY_DISPLAY_UNSET_RUN.len())?;
+    let opacity = View::f32_le_at(record, at.checked_add(BODY_DISPLAY_UNSET_RUN.len())?)?;
     (0.0..=1.0).contains(&opacity).then_some(BodyDisplay {
-        flag_offset: u64_from_index(start + flag_at),
+        flag_offset: u64_from_index(start.checked_add(flag_at)?),
         shown,
         opacity,
         record_version,
@@ -1665,7 +1755,7 @@ fn node_visibility(
     HashMap<u64, BrowserNodeVisibility>,
     std::collections::BTreeSet<u64>,
 ) {
-    let mut by_entity = HashMap::<u64, Vec<_>>::new();
+    let mut by_entity = FastMap::<u64, Vec<_>>::default();
     for node in nodes {
         by_entity.entry(node.entity_suffix).or_default().push(node);
     }
@@ -1695,10 +1785,10 @@ fn node_visibility(
     (out, ambiguous)
 }
 
-pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
-    let mut entities = HashMap::new();
-    let mut ambiguous = std::collections::HashSet::new();
-    for record in scan_browser_node_identities(bytes) {
+pub(crate) fn scanned_browser_node_entities(bytes: &[u8], workers: usize) -> FastMap<String, u64> {
+    let mut entities = FastMap::default();
+    let mut ambiguous = FastSet::default();
+    for record in scan_browser_node_identities(bytes, workers) {
         let key = record.guid.to_ascii_lowercase();
         if let Some(previous) = entities.get(&key) {
             if *previous != record.entity_suffix && !ambiguous.contains(&key) {
@@ -1718,12 +1808,70 @@ struct ScannedBrowserNodeIdentity {
     entity_suffix: u64,
 }
 
-fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
-    const GUID_CHARS_U32: u32 = 36;
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    while at + 4 + 36 * 2 + 2 + 9 <= bytes.len() {
-        if View::u32_le_at(bytes, at) == Some(GUID_CHARS_U32) {
+const GUID_LEN_NEEDLE: [u8; 4] = [36, 0, 0, 0];
+static GUID_LEN_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&GUID_LEN_NEEDLE));
+
+fn has_lp_ascii_guid(bytes: &[u8], start: usize) -> bool {
+    let Some(payload) = start.checked_add(4).and_then(|s| {
+        s.checked_add(const { 36 * 2 })
+            .and_then(|e| bytes.get(s..e))
+    }) else {
+        return false;
+    };
+    for (i, pair) in payload.chunks_exact(2).enumerate() {
+        if pair[1] != 0 {
+            return false;
+        }
+        let b = pair[0];
+        let ok = if matches!(i, 8 | 13 | 18 | 23) {
+            b == b'-'
+        } else {
+            b.is_ascii_hexdigit()
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn scan_browser_node_identities(bytes: &[u8], workers: usize) -> Vec<ScannedBrowserNodeIdentity> {
+    const MIN_TAIL: usize = 4 + 36 * 2 + 2 + 9;
+    const PARALLEL_THRESHOLD: usize = 256 * 1024;
+    const MIN_CHUNK_SIZE: usize = 64 * 1024;
+    const NEEDLE_OVERLAP: usize = GUID_LEN_NEEDLE.len() - 1;
+    let Some(limit) = bytes
+        .len()
+        .checked_sub(MIN_TAIL)
+        .and_then(|n| n.checked_add(1_usize))
+    else {
+        return Vec::new();
+    };
+    let finder = &*GUID_LEN_FINDER;
+    let scan_range = |start: usize, end: usize| {
+        let mut out = Vec::new();
+        let search_end = end
+            .checked_add(NEEDLE_OVERLAP)
+            .map_or(bytes.len(), |s| s.min(bytes.len()));
+        let mut from = start;
+        while from < end {
+            let Some(rel) = finder.find(&bytes[from..search_end]) else {
+                break;
+            };
+            let Some(at) = from.checked_add(rel) else {
+                break;
+            };
+            if at >= end {
+                break;
+            }
+            let Some(next) = at.checked_add(1_usize) else {
+                break;
+            };
+            from = next;
+            if !has_lp_ascii_guid(bytes, at) {
+                continue;
+            }
             if let Some(payload) = super::presentation::parse_browser_node_from_guid(bytes, at) {
                 out.push(ScannedBrowserNodeIdentity {
                     guid: payload.guid,
@@ -1731,7 +1879,34 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
                 });
             }
         }
-        at += 1;
+        out
+    };
+    if workers <= 1 || bytes.len() < PARALLEL_THRESHOLD {
+        return scan_range(0, limit);
+    }
+    let Some(chunk_size) = limit
+        .checked_sub(1_usize)
+        .and_then(|n| n.checked_div(workers))
+        .and_then(|n| n.checked_add(1_usize))
+        .map(|n| n.max(MIN_CHUNK_SIZE))
+    else {
+        return scan_range(0, limit);
+    };
+    let ranges: Vec<(usize, usize)> = (0..limit)
+        .step_by(chunk_size)
+        .map(|s| (s, s.checked_add(chunk_size).map_or(limit, |e| e.min(limit))))
+        .collect();
+    let chunks = cadmpeg_core::parallelism::Schedule::at_once(workers).map(ranges.len(), |idx| {
+        let (s, e) = ranges[idx];
+        scan_range(s, e)
+    });
+    let total = chunks
+        .iter()
+        .map(Vec::len)
+        .try_fold(0_usize, usize::checked_add);
+    let mut out = total.map_or_else(Vec::new, Vec::with_capacity);
+    for chunk in chunks {
+        out.extend(chunk);
     }
     out
 }
@@ -2069,6 +2244,7 @@ mod tests {
                 .map(|(ordinal, entity)| BodyBinding {
                     asm_key: u64::try_from(ordinal).unwrap(),
                     asm_key_offset: ordinal * 16,
+                    entity_suffix_offset: ordinal * 16 + 8,
                     entity_suffix: *entity,
                 })
                 .collect(),
@@ -2723,7 +2899,7 @@ mod tests {
         bytes.extend_from_slice(&[0, 0, 1]);
         bytes.extend_from_slice(&42u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 0]);
-        let scanned = super::scanned_browser_node_entities(&bytes);
+        let scanned = super::scanned_browser_node_entities(&bytes, 1);
         assert_eq!(scanned.get(&GUID.to_ascii_lowercase()).copied(), Some(42));
     }
 

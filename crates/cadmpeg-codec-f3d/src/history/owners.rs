@@ -750,7 +750,7 @@ fn follow_consumed_inputs(
             let all_consumers_moved = consumers[input]
                 .iter()
                 .all(|&consumer| features[consumer].owner.as_ref() == Some(&owner));
-            if all_consumers_moved && !row.sketch.as_ref().is_some_and(elsewhere) {
+            if all_consumers_moved && row.sketch.as_ref().is_none_or(|sketch| !elsewhere(sketch)) {
                 features[input].owner = Some(owner.clone());
                 moved.push((input, owner.clone()));
             }

@@ -630,7 +630,10 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 scoped_cached_lanes,
             )?;
         losses.extend(relation_losses);
-        read.row_relations.extend(rows);
+        let relations = &mut read.row_relations;
+        relations.extend(rows);
+        read.sketch_constraints
+            .retain(|constraint| !relations.repeats(constraint));
         let sweep_paths = crate::resolved_features::sweeps::sweeps(
             &nodes,
             histories,

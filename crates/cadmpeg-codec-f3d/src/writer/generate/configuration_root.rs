@@ -4,6 +4,8 @@
 //! §5.11, f3d.md §1.2), and the ids it renames in the configuration table
 //! documents written beside it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -310,7 +312,7 @@ fn root(
                 })
                 .map(|(_, table)| table.id.as_str())
                 .collect::<BTreeSet<_>>();
-            let unique = unique(&row.table.id, &taken);
+            let unique = unique(&row.table.id, &taken)?;
             losses.extend(ListedExportLoss::ValueUnwritable.note(
                 "F3D",
                 "writes the table id of this active configuration renamed, in the DesignConfigurationRoot record and in its configuration table document: another configuration table document holds the id, and the record names its table by id alone",
@@ -331,7 +333,7 @@ fn root(
         .map(|other| other.id.as_str())
         .collect::<BTreeSet<_>>();
     let written_row_id = if taken.contains(row_id.text) {
-        let unique = unique(row.row, &taken);
+        let unique = unique(row.row, &taken)?;
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes the row id of this active configuration renamed, in the DesignConfigurationRoot record and in its configuration table document: its cut to {ID_WIDTH} UTF-16 units names another row of its table"),
@@ -380,21 +382,25 @@ const _: () = assert!(ID_WIDTH > LONGEST_SUFFIX.len());
 /// `-n`, for `n` from 1, that `taken` does not hold. The text after the last
 /// `-` of a candidate is `n`, so the candidates are distinct, and one of the
 /// first `taken.len() + 1` is free.
-fn unique(stated: &str, taken: &BTreeSet<&str>) -> String {
+fn unique(stated: &str, taken: &BTreeSet<&str>) -> Option<String> {
     let mut names = TakenNames::default();
     for name in taken {
         names.take(name);
     }
-    let mut next = 1;
-    names.take_numbered(&mut next, |ordinal| {
-        let suffix = format!("-{ordinal}");
+    let mut next = 1_u64;
+    loop {
+        let suffix = format!("-{next}");
         let capacity = TextCapacity::new(
             "DesignConfigurationRoot id",
             TextUnit::Utf16CodeUnit,
-            ID_WIDTH - suffix.len(),
+            ID_WIDTH.checked_sub(suffix.len())?,
         );
-        format!("{}{suffix}", capacity.fit(stated).text)
-    })
+        let candidate = format!("{}{suffix}", capacity.fit(stated).text);
+        if names.take(&candidate) {
+            return Some(candidate);
+        }
+        next = next.checked_add(1_u64)?;
+    }
 }
 
 impl Plan {
