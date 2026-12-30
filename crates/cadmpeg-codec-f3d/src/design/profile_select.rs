@@ -2725,6 +2725,7 @@ pub(crate) fn unprofiled_region_losses(
         }
     }
     caller_work.note_skips_of(&work);
+    caller_work.finish_selection();
     for (id, note) in &mut unprofiled {
         if boundaries.contains(id) {
             *note = crate::loss::F3dLossCode::SketchCurveRegionBoundary.note(format!(

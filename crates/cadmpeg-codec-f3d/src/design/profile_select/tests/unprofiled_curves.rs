@@ -115,6 +115,7 @@ fn interior_intersections_report_region_boundaries_and_keep_open_curve_warnings(
     })
     .unwrap();
     assert!(!work.skipped());
+    assert!(work.losses().is_empty());
     assert_eq!(notes.len(), 5);
     for (id, note) in &notes[..4] {
         assert_eq!(note.code, F3dLossCode::SketchCurveRegionBoundary.kind());
@@ -192,7 +193,6 @@ fn unprofiled_region_losses_reports_arrangement_skip_under_low_cap() {
         )
     })
     .unwrap();
-    assert!(work.skipped());
     assert!(work
         .losses()
         .iter()
