@@ -31,6 +31,8 @@ pub(in crate::families) struct RevolutionRecord {
     pub(in crate::families) frame: UnitFrame3<ExactDeviation, SquaredLength>,
     pub(in crate::families) axis: ExactUnitVector3,
     pub(in crate::families) angular_bounds: [f64; 2],
+    /// Offsets from the knots that `ordinals` select, or arc lengths on a
+    /// profile without knots.
     pub(in crate::families) profile_bounds: [f64; 2],
     /// The knot ordinals that the profile limits count from.
     pub(in crate::families) ordinals: [u32; 2],
@@ -50,7 +52,6 @@ impl RevolutionRecord {
         let axis = ExactUnitVector3::new([ax, ay, az])?;
         let frame = UnitFrame3::right_handed(dir_x, dir_y, axis)?;
         let angular_bounds = IncreasingParameterInterval::new([lo, hi])?.endpoints();
-        let profile_bounds = IncreasingParameterInterval::new([first, last])?.endpoints();
         // Two ordinals come before four scalars, a flag, and the mean angle.
         // The flag has the width of a compact or `u32le` value.
         let wide = view.remaining() == 52;
@@ -79,7 +80,7 @@ impl RevolutionRecord {
             frame,
             axis,
             angular_bounds,
-            profile_bounds,
+            profile_bounds: [first, last],
             ordinals,
             angular_scale,
             mean_angle,

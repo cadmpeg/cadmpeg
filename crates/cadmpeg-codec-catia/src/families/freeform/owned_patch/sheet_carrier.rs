@@ -530,6 +530,7 @@ pub(super) struct RevolutionChart {
     pub(super) axis: UnitVector3,
     pub(super) ang_bounds: [f64; 2],
     pub(super) prof_bounds: [f64; 2],
+    pub(super) prof_ordinals: [u32; 2],
     pub(super) angular_scale: f64,
 }
 
@@ -561,6 +562,7 @@ impl RevolvedArc {
                 axis: UnitVector3::from(record.axis),
                 ang_bounds: record.angular_bounds,
                 prof_bounds: record.profile_bounds,
+                prof_ordinals: record.ordinals,
                 angular_scale: record.angular_scale,
             },
         ))
@@ -568,6 +570,12 @@ impl RevolvedArc {
 
     pub(super) fn from_arc_profile(chart: &RevolutionChart, profile_bytes: &[u8]) -> Option<Self> {
         const AXIS_ALIGN_TOL: f64 = 1.0e-6;
+        // A circle has no knots: its limits are arc lengths from the first ordinal.
+        let [first, last] = chart.prof_ordinals;
+        if first != 1 || last == 0 {
+            return None;
+        }
+        IncreasingParameterInterval::new(chart.prof_bounds)?;
         let circle = SpatialCircle::read(profile_bytes)?;
         let radius = PositiveLength::new(circle.radius)?;
         let [x, y] = [circle.x, circle.y].map(|direction| *UnitVector3::from(direction).as_raw());
