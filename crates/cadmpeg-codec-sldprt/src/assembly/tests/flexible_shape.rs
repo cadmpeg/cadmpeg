@@ -521,3 +521,75 @@ fn the_last_record_without_a_display_state_name_reads_its_only_geometry() {
     assert_eq!(plane_height(last("Face", &face, &edge)), None);
     assert_eq!(plane_height(last("Face", &face, &face)), None);
 }
+
+#[test]
+fn the_arena_states_the_ends_of_an_edge_and_the_plane_of_a_face() {
+    let edge = [rail([0.125, 0.5]), vec![0; 4]].concat();
+    let face = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        2,
+        &[
+            reference(DECLARED, "Rail", "Edge", &edge),
+            reference(DECLARED_BEFORE, "Side", "Face", &face),
+        ],
+    ));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&references).unwrap(),
+        cadmpeg_core::json!([
+            {
+                "feature_source_id": 41,
+                "feature": "Rail",
+                "entity": "Edge",
+                "line": {
+                    "start": {"x": 250.0, "y": -500.0, "z": 250.0},
+                    "end": {"x": 250.0, "y": -500.0, "z": 625.0},
+                },
+            },
+            {
+                "feature_source_id": 41,
+                "feature": "Side",
+                "entity": "Face",
+                "plane": {
+                    "origin": {"x": 0.0, "y": 0.0, "z": 250.0},
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                    "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0},
+                },
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_reference_to_a_face_states_its_edge_beside_its_plane() {
+    let face = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let block = [rail([0.125, 0.5]), vec![0; 4], face].concat();
+    let references = references_of(component(
+        "Pin-2",
+        "Default-_flexible1",
+        1,
+        &[reference(DECLARED, "Side", "Face", &block)],
+    ));
+    assert_eq!(ends(&references[0]), Some(RAIL));
+    let plane = references[0].plane.as_ref().expect("a plane");
+    assert_eq!(plane.origin().get().z, 250.0);
+}
+
+#[test]
+fn an_ambiguous_last_reference_leaves_the_references_before_it_read() {
+    let edge = [rail([0.125, 0.5]), vec![0; 4]].concat();
+    let record = component_without_display_state(
+        "Pin-2",
+        "Default-_flexible1",
+        2,
+        &[
+            reference(DECLARED, "Rail", "Edge", &edge),
+            reference(DECLARED_BEFORE, "Guide", "Edge", &edge),
+        ],
+    );
+    let references = references_of([record, edge].concat());
+    assert_eq!(references.len(), 2);
+    assert_eq!(ends(&references[0]), Some(RAIL));
+    assert_eq!(ends(&references[1]), None);
+}

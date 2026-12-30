@@ -5,8 +5,9 @@ use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget, Wal
 use crate::design_read::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
-    after_end, consensus_termination_vote, end_spec, extrusion_end_specs, reversed_end_specs,
-    single_face_reference, FaceCondition, FaceReference, SecondEnd, Termination, WalkedFace,
+    after_end, common_second, consensus_termination_vote, end_spec, extrusion_end_specs,
+    reversed_end_specs, single_face_reference, FaceCondition, FaceReference, SecondEnd,
+    Termination, WalkedFace,
 };
 use crate::test_support::carchive::walk_of;
 use crate::test_support::stored_face::{curved_sheet, flat_sheet, stored};
@@ -359,4 +360,48 @@ fn lanes_with_different_planes_agree_on_the_face_and_state_no_plane() {
     assert_eq!(agreed(&[vote(Some(4.0)), vote(Some(4.0))]), Some(4.0));
     assert_eq!(agreed(&[vote(Some(4.0)), vote(Some(5.0))]), None);
     assert_eq!(agreed(&[vote(Some(4.0)), vote(None)]), None);
+
+    let agreed_second = |heights: [Option<f64>; 2]| {
+        let seconds = heights.map(|z| vote(z).map(SecondEnd::Read));
+        let Some(SecondEnd::Read(end)) = common_second(&seconds) else {
+            panic!("one second end")
+        };
+        height(&end)
+    };
+    assert_eq!(agreed_second([Some(4.0), Some(4.0)]), Some(4.0));
+    assert_eq!(agreed_second([Some(4.0), Some(5.0)]), None);
+    assert_eq!(agreed_second([Some(4.0), None]), None);
+}
+
+#[test]
+fn a_stored_face_behind_the_start_of_an_extrusion_is_not_that_of_its_end() {
+    let (_, mut lane, _) = extrusion(1, 4, 0, &[]);
+    let mut payload = lane.native_payload[..120].to_vec();
+    payload.extend([0; 30]);
+    payload.extend(stored(&flat_sheet([0.0, 0.0, 0.25])));
+    let stored_end = payload.len();
+    payload.extend([0; 100]);
+    lane.native_payload = payload.into();
+    let plane_before_start = |start: usize| {
+        let mut exact = ExactProfiles::default();
+        let walk = walk_of(&mut exact, &lane.id);
+        // The reference stands between the end spec and the start.
+        walk.end_specs = vec![WalkedEndSpec {
+            header: KIND_AT - 16,
+            kind_at: KIND_AT,
+            end: 110,
+            target: None,
+            marks: [0; 3],
+            references: Some(vec![Some(foreign_face(120))]),
+            direction: None,
+        }];
+        walk.start_types = vec![(start, 0)];
+        WalkedStartTags::of(&exact)
+            .with_face_planes(&service_decode_context(), std::slice::from_ref(&lane))
+            .expect("read")
+            .plane(&lane.id, 120)
+    };
+    let plane = plane_before_start(stored_end).expect("a plane");
+    assert_eq!(plane.origin().get().z, 250.0);
+    assert_eq!(plane_before_start(140), None);
 }
