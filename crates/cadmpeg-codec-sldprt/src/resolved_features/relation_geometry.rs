@@ -731,7 +731,7 @@ pub(crate) fn project_relation_point_geometry(
                         sketch.as_str(),
                         marker.id(),
                         lane.id,
-                    )),
+                    )).about(sketch),
                 );
                 continue;
             }
@@ -750,7 +750,7 @@ pub(crate) fn project_relation_point_geometry(
                         "sketch {} marker {}: no unique fitted marker transform and no sketch frame places the relation point, so the point is not drawn",
                         sketch.as_str(),
                         marker.id(),
-                    )),
+                    )).about(sketch),
                 );
                 continue;
             }
@@ -835,7 +835,7 @@ pub(crate) fn project_relation_point_geometry(
                                         fitted.v,
                                         framed.u,
                                         framed.v,
-                                    )),
+                                    )).about(sketch),
                             );
                             if !main_reach {
                                 continue;
@@ -1029,7 +1029,7 @@ pub(crate) fn project_relation_point_geometry(
                         "sketch {} marker {}: {undrawn}, so the line that a relation names is not drawn",
                         sketch.as_str(),
                         marker.id(),
-                    )),
+                    )).about(sketch),
                 );
                 continue;
             };

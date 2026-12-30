@@ -329,13 +329,12 @@ fn agree(one: &Rows, other: &Rows) -> bool {
 
 /// The rotation, by rows, of a right-handed turn by `angle` about `axis`.
 fn about(axis: Vector3, angle: f64) -> Rows {
-    let (sine, cosine) = angle.sin_cos();
+    let Some(unit) = UnitVector3::normalized(axis) else {
+        return IDENTITY;
+    };
+    let turn = cadmpeg_ir::transform::Turn::new(unit, angle);
     IDENTITY.map(|row| {
-        let row = Vector3::from(row);
-        let a = row.scale(cosine);
-        let b = axis.cross(row).scale(sine);
-        let c = axis.scale(axis.dot(row) * (1.0 - cosine));
-        let turned = Vector3::new(a.x + b.x + c.x, a.y + b.y + c.y, a.z + b.z + c.z);
+        let turned = turn.vector(Vector3::from(row));
         [turned.x, turned.y, turned.z]
     })
 }

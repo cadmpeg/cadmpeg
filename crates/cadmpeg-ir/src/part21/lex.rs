@@ -165,6 +165,172 @@ pub fn print_control_end(input: &[u8], at: usize) -> Option<usize> {
         .or_else(|| match_exact_ignoring_controls(input, at, b"\\F\\"))
 }
 
+/// If a Part 21 comment (`/* ... */`, or `!* ... *!` when `draft` is true)
+/// starts at `at`, returns `Some(Ok(end))` for the byte offset after its
+/// closing delimiter inside `..limit`, or `Some(Err(at))` if unterminated.
+/// Control octets inside opening and closing delimiters are ignored.
+pub fn comment_end(
+    input: &[u8],
+    at: usize,
+    limit: usize,
+    draft: bool,
+) -> Option<Result<usize, usize>> {
+    let slice = input.get(..limit)?;
+    let (mut cursor, close) = if let Some(after) = match_exact_ignoring_controls(slice, at, b"/*") {
+        (after, b"*/")
+    } else if draft {
+        let after = match_exact_ignoring_controls(slice, at, b"!*")?;
+        (after, b"*!")
+    } else {
+        return None;
+    };
+    let mut saw_first = false;
+    while let Some(&byte) = slice.get(cursor) {
+        cursor = cursor.checked_add(1)?;
+        if byte.is_ascii_control() {
+            continue;
+        }
+        if saw_first && byte == close[1] {
+            return Some(Ok(cursor));
+        }
+        saw_first = byte == close[0];
+    }
+    Some(Err(at))
+}
+
+/// Advances past Part 21 signature trivia (ASCII control octets, spaces,
+/// print controls, and `/*...*/` comments) starting at `at` within `..end`.
+///
+/// Returns `Ok((next, saw_separator))` where `saw_separator` is true when a
+/// space, print control, or comment was skipped.
+///
+/// # Errors
+///
+/// Returns `(offset, message)` when a comment is unterminated or a print
+/// control crosses `end`.
+pub fn skip_signature_trivia(
+    input: &[u8],
+    mut at: usize,
+    end: usize,
+) -> Result<(usize, bool), (usize, &'static str)> {
+    let mut saw_separator = false;
+    while at < end {
+        let Some(&byte) = input.get(at) else {
+            break;
+        };
+        if byte.is_ascii_control() {
+            at = at.checked_add(1).ok_or((at, "offset overflow"))?;
+            continue;
+        }
+        if byte == b' ' {
+            saw_separator = true;
+            at = at.checked_add(1).ok_or((at, "offset overflow"))?;
+            continue;
+        }
+        if let Some(separator_end) = print_control_end(input, at) {
+            if separator_end > end {
+                return Err((at, "invalid SIGNATURE base64 character"));
+            }
+            saw_separator = true;
+            at = separator_end;
+            continue;
+        }
+        if let Some(comment) = comment_end(input, at, end, false) {
+            at = comment.map_err(|start| (start, "unterminated comment"))?;
+            saw_separator = true;
+            continue;
+        }
+        break;
+    }
+    Ok((at, saw_separator))
+}
+
+/// Why a Base64 text fails structural validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base64Error {
+    /// A byte outside the standard Base64 alphabet and `=`.
+    InvalidCharacter,
+    /// Padding appears before the third byte of a quantum or before more bytes.
+    InvalidPadding,
+    /// No Base64 content byte was seen.
+    Empty,
+    /// The final quantum has fewer than four bytes.
+    IncompleteQuantum,
+}
+
+/// Streaming validator for standard Base64 alphabet, 4-byte quanta, and
+/// terminal `=` padding.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Base64Check {
+    quantum_len: usize,
+    padding: usize,
+    finished: bool,
+    saw_content: bool,
+}
+
+impl Base64Check {
+    /// Validates the next Base64 content byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Base64Error`] when `byte` violates Base64 syntax or padding.
+    pub fn push(&mut self, byte: u8) -> Result<(), Base64Error> {
+        self.saw_content = true;
+        let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
+        if self.finished || (self.padding != 0 && is_alphabet) {
+            return Err(Base64Error::InvalidPadding);
+        }
+        if is_alphabet {
+            self.quantum_len = self
+                .quantum_len
+                .checked_add(1)
+                .ok_or(Base64Error::InvalidPadding)?;
+        } else if byte == b'=' {
+            if self.quantum_len < 2 || self.padding == 2 {
+                return Err(Base64Error::InvalidPadding);
+            }
+            self.padding = self
+                .padding
+                .checked_add(1)
+                .ok_or(Base64Error::InvalidPadding)?;
+            self.quantum_len = self
+                .quantum_len
+                .checked_add(1)
+                .ok_or(Base64Error::InvalidPadding)?;
+        } else {
+            return Err(Base64Error::InvalidCharacter);
+        }
+        if self.quantum_len == 4 {
+            self.finished = self.padding != 0;
+            self.quantum_len = 0;
+            self.padding = 0;
+        }
+        Ok(())
+    }
+
+    /// Checks that content was non-empty and ended on a 4-byte boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Base64Error::Empty`] or [`Base64Error::IncompleteQuantum`].
+    pub fn finish(self) -> Result<(), Base64Error> {
+        if !self.saw_content {
+            return Err(Base64Error::Empty);
+        }
+        if self.quantum_len != 0 {
+            return Err(Base64Error::IncompleteQuantum);
+        }
+        Ok(())
+    }
+}
+
+/// Whether `bytes` is a non-empty standard Base64 string without trivia.
+#[must_use]
+pub fn valid_base64_text(bytes: &[u8]) -> bool {
+    let mut check = Base64Check::default();
+    bytes.iter().all(|&byte| check.push(byte).is_ok()) && check.finish().is_ok()
+}
+
 impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     /// A lexer over `input` in the grammar of the standard.
     pub fn new(input: &'a [u8], ctx: &'ctx DecodeContext<'arena>) -> Self {
@@ -304,23 +470,13 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             if byte == b';' {
                 return Self::add_offset(at, 1_usize);
             }
-            let close = match Self::pair_at(input, at) {
-                Some(b"/*") => Some(b"*/"),
-                Some(b"!*") if self.is_draft() => Some(b"*!"),
-                _ => None,
-            };
-            if let Some(close) = close {
-                at = Self::add_offset(at, 2_usize)?;
-                while Self::pair_at(input, at) != Some(close) {
-                    if at >= input.len() {
-                        return Err(Self::error(
-                            start,
-                            "statement recovery cannot establish a boundary: unterminated comment",
-                        ));
-                    }
-                    at = Self::add_offset(at, 1_usize)?;
-                }
-                at = Self::add_offset(at, 2_usize)?;
+            if let Some(comment) = comment_end(input, at, input.len(), self.is_draft()) {
+                at = comment.map_err(|_| {
+                    Self::error(
+                        start,
+                        "statement recovery cannot establish a boundary: unterminated comment",
+                    )
+                })?;
                 continue;
             }
             let delimiter = match byte {
@@ -365,14 +521,9 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             .checked_add(name_len)
             .is_some_and(|end| end <= self.input.len())
         {
-            if Self::pair_at(self.input, at) == Some(b"/*") {
-                let comment_start = at;
-                at = Self::add_offset(at, 2_usize)?;
-                let Some(end) = self.input[at..].windows(2).position(|w| w == b"*/") else {
-                    return Err(Self::error(comment_start, "unterminated comment"));
-                };
-                at = Self::add_offset(at, end)?;
-                at = Self::add_offset(at, 2_usize)?;
+            if let Some(comment) = comment_end(self.input, at, self.input.len(), false) {
+                at = comment
+                    .map_err(|comment_start| Self::error(comment_start, "unterminated comment"))?;
                 boundary_allowed = true;
                 continue;
             }
@@ -416,99 +567,35 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     }
 
     fn validate_signature_payload(&self, start: usize, end: usize) -> Result<(), LexError> {
-        let mut quantum_len = 0_u8;
-        let mut padding = 0_u8;
-        let mut finished = false;
-        let mut saw_content = false;
+        let mut check = Base64Check::default();
         let mut trailing_separator = false;
-        let mut relative = 0_usize;
-        let payload_len = end
-            .checked_sub(start)
-            .ok_or_else(|| Self::error(start, "invalid SIGNATURE range"))?;
-        while relative < payload_len {
-            let pos = Self::add_offset(start, relative)?;
-            let byte = self.input[pos];
-            if byte.is_ascii_control() {
-                relative = Self::add_offset(relative, 1_usize)?;
-                continue;
-            }
-            if byte == b' ' {
-                trailing_separator |= saw_content;
-                relative = Self::add_offset(relative, 1_usize)?;
-                continue;
-            }
-            if let Some(separator_end) = self.print_control_end(pos) {
-                if separator_end > end {
-                    return Err(Self::error(pos, "invalid SIGNATURE base64 character"));
-                }
-                trailing_separator |= saw_content;
-                relative = separator_end
-                    .checked_sub(start)
-                    .ok_or_else(|| Self::error(pos, "invalid SIGNATURE range"))?;
-                continue;
-            }
-            if Self::pair_at(self.input, pos) == Some(b"/*") {
-                let comment_start = pos;
-                let comment_body = Self::add_offset(comment_start, 2_usize)?;
-                let Some(comment_end) = self.input[comment_body..end]
-                    .windows(2)
-                    .position(|window| window == b"*/")
-                else {
-                    return Err(Self::error(comment_start, "unterminated comment"));
-                };
-                trailing_separator |= saw_content;
-                let after_comment = Self::add_offset(comment_body, comment_end)
-                    .and_then(|value| Self::add_offset(value, 2_usize))?;
-                relative = after_comment
-                    .checked_sub(start)
-                    .ok_or_else(|| Self::error(pos, "invalid SIGNATURE range"))?;
+        let mut offset = start;
+        while offset < end {
+            let (next, saw_separator) = skip_signature_trivia(self.input, offset, end)
+                .map_err(|(at, message)| Self::error(at, message))?;
+            if next > offset {
+                trailing_separator |= check.saw_content && saw_separator;
+                offset = next;
                 continue;
             }
             if trailing_separator {
-                return Err(Self::error(pos, "invalid SIGNATURE base64 character"));
+                return Err(Self::error(offset, "invalid SIGNATURE base64 character"));
             }
-            saw_content = true;
-            let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
-            if finished || (padding != 0 && is_alphabet) {
-                return Err(Self::error(pos, "invalid SIGNATURE base64 padding"));
+            if let Err(error) = check.push(self.input[offset]) {
+                return Err(Self::error(
+                    offset,
+                    match error {
+                        Base64Error::InvalidPadding => "invalid SIGNATURE base64 padding",
+                        _ => "invalid SIGNATURE base64 character",
+                    },
+                ));
             }
-            if is_alphabet {
-                quantum_len = quantum_len
-                    .checked_add(1_u8)
-                    .ok_or_else(|| Self::error(pos, "invalid SIGNATURE base64 padding"))?;
-            } else if byte == b'=' {
-                if quantum_len < 2 || padding == 2 {
-                    return Err(Self::error(pos, "invalid SIGNATURE base64 padding"));
-                }
-                padding = padding
-                    .checked_add(1_u8)
-                    .ok_or_else(|| Self::error(pos, "invalid SIGNATURE base64 padding"))?;
-                quantum_len = quantum_len
-                    .checked_add(1_u8)
-                    .ok_or_else(|| Self::error(pos, "invalid SIGNATURE base64 padding"))?;
-            } else {
-                return Err(Self::error(pos, "invalid SIGNATURE base64 character"));
-            }
-            if quantum_len == 4 {
-                finished = padding != 0;
-                quantum_len = 0;
-                padding = 0;
-            }
-            relative = Self::add_offset(relative, 1_usize)?;
+            offset = Self::add_offset(offset, 1_usize)?;
         }
-        if !saw_content {
-            return Err(Self::error(
-                start,
-                "SIGNATURE section has empty base64 content",
-            ));
-        }
-        if quantum_len != 0 {
-            return Err(Self::error(
-                end,
-                "SIGNATURE base64 content has incomplete quantum",
-            ));
-        }
-        Ok(())
+        check.finish().map_err(|error| match error {
+            Base64Error::Empty => Self::error(start, "SIGNATURE section has empty base64 content"),
+            _ => Self::error(end, "SIGNATURE base64 content has incomplete quantum"),
+        })
     }
 
     fn skip_trivia(&mut self) -> Result<bool, LexError> {
@@ -534,18 +621,11 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 self.advance(1_usize)?;
                 continue;
             }
-            let close = match Self::pair_at(self.input, self.at) {
-                Some(b"/*") => b"*/",
-                Some(b"!*") if self.is_draft() => b"*!",
-                _ => return Ok(self.at < self.input.len()),
+            let Some(comment) = comment_end(self.input, self.at, self.input.len(), self.is_draft())
+            else {
+                return Ok(self.at < self.input.len());
             };
-            let start = self.at;
-            self.advance(2_usize)?;
-            let Some(end) = self.input[self.at..].windows(2).position(|w| w == close) else {
-                return Err(Self::error(start, "unterminated comment"));
-            };
-            self.advance(end)?;
-            self.advance(2_usize)?;
+            self.at = comment.map_err(|start| Self::error(start, "unterminated comment"))?;
         }
     }
 
@@ -782,6 +862,47 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
     }
 
     fn enumeration(&mut self) -> Result<TokenKind, LexError> {
+        let start = self.at;
+        self.enumeration_value().or_else(|error| {
+            if error.resource.is_some()
+                || !matches!(self.literal_admission, LiteralAdmission::Metadata)
+            {
+                return Err(error);
+            }
+            let scan_start = Self::add_offset(start, 1_usize)?;
+            for (offset, &byte) in self.input[scan_start..].iter().enumerate() {
+                let end = Self::add_offset(scan_start, offset)?;
+                if byte == b'.' {
+                    self.at = Self::add_offset(end, 1_usize)?;
+                    return Ok(TokenKind::UninterpretedLiteral(error.cause));
+                }
+                if matches!(
+                    byte,
+                    b';' | b'('
+                        | b')'
+                        | b','
+                        | b'\''
+                        | b'"'
+                        | b'<'
+                        | b'>'
+                        | b'='
+                        | b'{'
+                        | b'}'
+                        | b':'
+                        | b'#'
+                        | b'@'
+                        | b'!'
+                        | b'*'
+                        | b'$'
+                ) {
+                    break;
+                }
+            }
+            Err(error)
+        })
+    }
+
+    fn enumeration_value(&mut self) -> Result<TokenKind, LexError> {
         let start = self.at;
         self.advance(1_usize)?;
         self.skip_ignored();
@@ -1046,10 +1167,6 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         Ok(())
     }
 
-    fn pair_at(input: &[u8], at: usize) -> Option<&[u8]> {
-        at.checked_add(2_usize).and_then(|end| input.get(at..end))
-    }
-
     fn plain(&self, start: usize, end: usize) -> Option<&'a str> {
         let bytes = &self.input[start..end];
         if !bytes
@@ -1134,7 +1251,10 @@ impl HexDigit {
     }
 }
 
-fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+/// Matches `expected` starting at `at` in `input`, ignoring ASCII control
+/// octets between bytes.
+#[must_use]
+pub fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 

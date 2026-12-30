@@ -66,7 +66,7 @@ pub(super) fn bind_full_round_center(
         crate::loss::F3dLossCode::FeatureFilletFullRoundCenterPointAssumed.note(format!(
             "Face operand {} selects preceding face {face}, the one face that the full round deletes and that its stored center point gives.",
             operand.id
-        )),
+        )).about(&operand.id),
     )
 }
 
