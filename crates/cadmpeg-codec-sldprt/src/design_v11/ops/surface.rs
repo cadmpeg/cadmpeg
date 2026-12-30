@@ -525,6 +525,7 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 /// of its object names, or else all that the object names, in stream order.
 fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     let read = reader.context.read;
+    let mut assumed = false;
     let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
         [] => {
             let elements = read.components(reader.record)?.into_iter();
@@ -533,10 +534,18 @@ fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
         lists => {
             let items = match lists {
                 [list] => list.items.as_deref()?,
-                // A second list repeats the members of the first in another order.
+                // A second list repeats the members of the first in another order, or also holds
+                // references to earlier curves.
                 [list, other] => {
                     let (items, others) = (list.items.as_deref()?, other.items.as_deref()?);
-                    same_members(items, others).then_some(items)?
+                    if !same_members(items, others) {
+                        let shared = items.iter().any(|item| others.contains(item));
+                        if !shared || others.len() <= items.len() {
+                            return None;
+                        }
+                        assumed = true;
+                    }
+                    items
                 }
                 _ => return None,
             };
@@ -548,6 +557,9 @@ fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     // One curve joins no other.
     if !matches!(&elements, Picks::Named(elements) if elements.as_slice().len() >= 2) {
         return None;
+    }
+    if assumed {
+        reader.out.composite_lists.push(reader.feature.id.clone());
     }
     Some(FeatureOperation::Knit(Box::new(Knit::new(
         reader.selection(elements),
