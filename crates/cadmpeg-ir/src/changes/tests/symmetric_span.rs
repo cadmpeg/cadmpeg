@@ -1384,3 +1384,160 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
     assert_eq!(batch_tight[2], Some(SymmetricMeasure::PerSide));
     assert_eq!(batch_tight[4], Some(SymmetricMeasure::Total));
 }
+
+#[test]
+fn stale_current_state_is_not_used_for_symmetric_measure() {
+    use crate::design::evaluation::CurrentState;
+    use crate::queries::symmetric::SymmetricStartPolicy;
+
+    let n = unit(0.0, 0.0, 1.0);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mut after_topo = Topology::default();
+    add_box_caps_to_topology(
+        &mut after_topo,
+        2,
+        Some("Ext2"),
+        None,
+        origin,
+        n,
+        &[(20, -5.0), (21, 5.0)],
+    );
+    let mut doc = build_doc(
+        vec![symmetric_extrude_feature(
+            2,
+            None,
+            1,
+            10.0,
+            None,
+            None,
+            Boolean::NewBody,
+        )],
+        vec![placed_sketch(1, feature(2), origin, n)],
+        vec![Evaluation {
+            content: Some(StateContent {
+                base: StateBase::Current(Position::Start(container_id(1))),
+                delta: StateDelta {
+                    records: after_topo.clone(),
+                    ..StateDelta::default()
+                },
+            }),
+            ..Evaluation::new(
+                eval_id(2),
+                definition(),
+                Evaluated::State(Position::After(Member::Feature(feature(2)))),
+                EvaluationStatus::Current,
+            )
+        }],
+        vec![Member::Feature(feature(2))],
+    );
+    doc.geometry = after_topo;
+    doc.design.scopes[0].current.push(CurrentState {
+        bodies: Vec::new(),
+        ..CurrentState::new(Position::Start(container_id(1)), EvaluationStatus::Stale)
+    });
+    let desktop = DecodeLimits::desktop();
+    assert_eq!(
+        doc.resolve_symmetric_extrude_measure_with_policy(
+            &feature(2),
+            None,
+            &desktop,
+            SymmetricStartPolicy::RequireStoredState,
+        ),
+        None
+    );
+
+    doc.design.evaluations.clear();
+    doc.design.scopes[0].current[0] = CurrentState {
+        bodies: vec![body_id(2)],
+        ..CurrentState::new(
+            Position::After(Member::Feature(feature(2))),
+            EvaluationStatus::Stale,
+        )
+    };
+    assert_eq!(
+        doc.resolve_symmetric_extrude_measure_with_policy(
+            &feature(2),
+            None,
+            &desktop,
+            SymmetricStartPolicy::VerifiedEmptyStart,
+        ),
+        None
+    );
+}
+
+#[test]
+fn eval_with_wrong_configuration_ancestor_is_not_used_for_symmetric_measure() {
+    use crate::design::evaluation::CurrentState;
+    use crate::queries::symmetric::SymmetricStartPolicy;
+
+    let n = unit(0.0, 0.0, 1.0);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mut after_topo = Topology::default();
+    add_box_caps_to_topology(
+        &mut after_topo,
+        2,
+        Some("Ext2"),
+        None,
+        origin,
+        n,
+        &[(20, -5.0), (21, 5.0)],
+    );
+    let wrong_cfg = crate::design::ids::ConfigurationId::mint("test:design:config#other").unwrap();
+    let ancestor = Evaluation {
+        configuration: Some(wrong_cfg),
+        content: Some(StateContent {
+            base: StateBase::Current(Position::Start(container_id(1))),
+            delta: StateDelta::default(),
+        }),
+        ..Evaluation::new(
+            eval_id(1),
+            definition(),
+            Evaluated::State(Position::Start(container_id(1))),
+            EvaluationStatus::Current,
+        )
+    };
+    let leaf = Evaluation {
+        content: Some(StateContent {
+            base: StateBase::Evaluation(eval_id(1)),
+            delta: StateDelta {
+                records: after_topo.clone(),
+                ..StateDelta::default()
+            },
+        }),
+        ..Evaluation::new(
+            eval_id(2),
+            definition(),
+            Evaluated::State(Position::After(Member::Feature(feature(2)))),
+            EvaluationStatus::Current,
+        )
+    };
+    let mut doc = build_doc(
+        vec![symmetric_extrude_feature(
+            2,
+            None,
+            1,
+            10.0,
+            None,
+            None,
+            Boolean::NewBody,
+        )],
+        vec![placed_sketch(1, feature(2), origin, n)],
+        vec![ancestor, leaf],
+        vec![Member::Feature(feature(2))],
+    );
+    doc.geometry = after_topo;
+    doc.design.scopes[0].current.push(CurrentState {
+        bodies: Vec::new(),
+        ..CurrentState::new(Position::Start(container_id(1)), EvaluationStatus::Current)
+    });
+    let desktop = DecodeLimits::desktop();
+    assert_eq!(
+        doc.resolve_symmetric_extrude_measure_with_policy(
+            &feature(2),
+            None,
+            &desktop,
+            SymmetricStartPolicy::RequireStoredState,
+        ),
+        None
+    );
+}

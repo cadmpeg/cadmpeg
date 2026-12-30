@@ -2620,7 +2620,7 @@ impl<'a> Builder<'a> {
         let mut base_styled_items: FastMap<u64, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
-            let Meshed::Definition { color: own, .. } = &mesh.of else {
+            let Some((_, (own, _))) = cadmpeg_ir::display::mesh_display(mesh) else {
                 continue;
             };
             if own.is_none() && !display.bindings(&mesh.id).is_empty() {

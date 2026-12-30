@@ -4393,11 +4393,7 @@ fn model_axis_revolution_jet(
 }
 
 fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Line(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_line_geometry(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

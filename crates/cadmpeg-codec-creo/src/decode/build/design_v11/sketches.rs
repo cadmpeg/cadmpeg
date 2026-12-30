@@ -711,6 +711,17 @@ impl SketchPlaces<Planar> for Points {
             _ => None,
         }
     }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        if let Some(curve) = self.curves.get(entity).and_then(Option::as_ref) {
+            return Some(curve.is_bounded());
+        }
+        match self.unread.get(entity)?.as_str() {
+            "arc" => Some(true),
+            "circle" => Some(false),
+            _ => None,
+        }
+    }
 }
 
 fn minted_point(record: &str) -> Option<SketchEntityId> {
