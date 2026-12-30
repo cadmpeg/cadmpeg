@@ -12,6 +12,8 @@ use serde_json::Value;
 /// The prefix of the properties that hold a record (spec §19.2).
 pub(crate) const OPERANDS: &str = "cadmpeg:op";
 /// The relationship that holds the prims a record names.
+pub(crate) const REFERENCES: &str = "cadmpeg:op:_references";
+
 /// The schema of the engineering data of a physical material.
 pub(crate) const MATERIAL_DATA_API: &str = "CadmpegMaterialDataAPI";
 /// The typed properties of [`MATERIAL_DATA_API`]: the field, the type, and the
@@ -21,7 +23,6 @@ pub(crate) const MATERIAL_DATA: [(&str, &str, &str); 3] = [
     ("family", "token", "cadmpeg:material:family"),
     ("description", "string", "cadmpeg:material:description"),
 ];
-pub(crate) const REFERENCES: &str = "cadmpeg:op:_references";
 
 pub(crate) const DESIGN: &str = "CadmpegDesign";
 pub(crate) const HISTORY: &str = "CadmpegHistory";
