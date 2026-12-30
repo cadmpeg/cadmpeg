@@ -310,5 +310,7 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
     let pcurve = index
         .pcurves(pcurve_id.as_str(), cadmpeg_ir::index::StandardIndex)
         .unwrap();
-    assert!(!exporter.pcurve_meets_ends(&surface_id, &coedge, pcurve, &curve));
+    assert!(!exporter
+        .pcurve_meets_ends(&surface_id, &coedge, pcurve, &curve)
+        .unwrap());
 }

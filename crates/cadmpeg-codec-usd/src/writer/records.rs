@@ -1026,13 +1026,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         coedge: &Coedge,
         pcurve: &Pcurve,
         curve: &Nurbs<2>,
-    ) -> bool {
+    ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
         let (Some(edge), Some(surface), Some([lo, hi])) = (
             self.index.edges(coedge.edge.as_str(), StandardIndex),
             self.index.surfaces(surface_id.as_str(), StandardIndex),
             curve.domain(),
         ) else {
-            return true;
+            return Ok(true);
         };
         let (Some(ends), Some(solved_surface), Some(first), Some(last)) = (
             &edge.ends,
@@ -1040,17 +1040,18 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             curve.point_at(lo),
             curve.point_at(hi),
         ) else {
-            return true;
+            return Ok(true);
         };
-        let point = |uv: [f64; 2]| {
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                solved_surface,
-                uv[0],
-                uv[1],
+        let point = |uv: [f64; 2]| -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+            Ok(
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    solved_surface,
+                    uv[0],
+                    uv[1],
+                ))?
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
             )
-            .ok()
-            .map(cadmpeg_ir::scalar::FinitePoint3::get)
         };
         let vertex = |id: &VertexId| {
             let v = self.index.vertices(id.as_str(), StandardIndex)?;
@@ -1062,12 +1063,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             ))
         };
         let (Some(p0), Some(p1), Some((v0, t0)), Some((v1, t1))) = (
-            point(first),
-            point(last),
+            point(first)?,
+            point(last)?,
             vertex(&ends.start),
             vertex(&ends.end),
         ) else {
-            return true;
+            return Ok(true);
         };
         let allowance = self
             .brep
@@ -1083,7 +1084,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             Sense::Forward => [v0, v1],
             Sense::Reversed => [v1, v0],
         };
-        cadmpeg_ir::eval::end_order::EndMisses::new([p0, p1], expected).along <= allowance
+        Ok(cadmpeg_ir::eval::end_order::EndMisses::new([p0, p1], expected).along <= allowance)
     }
 
     fn pcurve(
@@ -1118,7 +1119,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let curve = pcurve_nurbs(&pcurve.geometry, range)?;
         if stated.is_none()
             && bounded_domain(&pcurve.geometry).is_some()
-            && !self.pcurve_meets_ends(surface_id, coedge, pcurve, &curve)
+            && !self
+                .pcurve_meets_ends(surface_id, coedge, pcurve, &curve)
+                .unwrap_or(false)
         {
             self.unwritten.outside_pcurve_ranges += 1;
             return None;

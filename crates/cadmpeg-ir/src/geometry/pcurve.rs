@@ -2080,6 +2080,7 @@ impl PcurveGeometry {
         ctx: Option<&DecodeContext<'_>>,
         depth: &std::cell::Cell<usize>,
     ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
+        // resource-cap: MAX_DEPTH = 4
         const MAX_DEPTH: usize = 256;
         let _guard = match ctx {
             Some(ctx) => Some(ctx.enter_nested_limit("pcurve parameter domain nesting")?),
