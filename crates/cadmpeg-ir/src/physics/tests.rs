@@ -28,3 +28,22 @@ fn a_primitive_collider_with_a_zero_radius_is_refused() {
     json["radius"] = cadmpeg_core::json!(0.0);
     assert!(json::from_value::<ColliderShape>(json).is_err());
 }
+
+#[test]
+fn effective_density_prefers_mass_override_over_material() {
+    use super::{effective_density, PhysicalMaterial, PhysicsTarget};
+    use crate::ids::{BodyId, MassPropertiesId, PhysicalMaterialId};
+    use crate::references::InstanceTarget;
+
+    let body = BodyId::mint("test:model:body#0").unwrap();
+    let mass_id = MassPropertiesId::mint("test:model:mass#0").unwrap();
+    let mat_id = PhysicalMaterialId::mint("test:model:material#0").unwrap();
+    let d_mass = PositiveReal::new(2.0).unwrap();
+    let d_mat = PositiveReal::new(7.8).unwrap();
+    let mat = PhysicalMaterial::new(mat_id, None, Some(d_mat), None, None, None, None);
+    let mut mass = MassProperties::new(mass_id, InstanceTarget::new(PhysicsTarget::Body { body }));
+    assert_eq!(effective_density(&mass, None), None);
+    assert_eq!(effective_density(&mass, Some(&mat)), Some(d_mat));
+    mass.density = Some(d_mass);
+    assert_eq!(effective_density(&mass, Some(&mat)), Some(d_mass));
+}

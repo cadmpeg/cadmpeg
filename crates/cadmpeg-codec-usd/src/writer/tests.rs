@@ -1623,3 +1623,152 @@ fn mirrored_occurrence_transform_round_trips_with_negative_determinant() {
     assert!((rows[1][1] - 1.0).abs() < 1e-6, "rows={rows:?}");
     assert!((rows[2][2] - 1.0).abs() < 1e-6, "rows={rows:?}");
 }
+
+#[test]
+fn mirrored_mesh_preserves_outward_winding_and_normals() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId, TessellationId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTarget};
+    use cadmpeg_ir::transform::Transform;
+
+    let face_quads: [([f64; 3], [[f64; 3]; 4]); 6] = [
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ],
+        ),
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+            ],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 1.0, 0.0],
+            ],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0],
+                [0.0, 1.0, 0.0],
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 0.0, 1.0],
+            ],
+        ),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut triangles = Vec::new();
+    for (normal, quad) in face_quads {
+        let base = u32::try_from(positions.len()).unwrap();
+        for p in quad {
+            positions.push(FinitePoint3::new(Point3::new(p[0], p[1], p[2])).unwrap());
+            normals
+                .push(FiniteVector3::new(Vector3::new(normal[0], normal[1], normal[2])).unwrap());
+        }
+        triangles.push([base, base + 1, base + 2]);
+        triangles.push([base, base + 2, base + 3]);
+    }
+    let root_id =
+        ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();
+    let part_id =
+        ProductDefinitionId::try_from("test:model:product-definition#part".to_owned()).unwrap();
+    let occ_id = OccurrenceId::try_from("test:model:occurrence#mirrored".to_owned()).unwrap();
+    let tess_id = TessellationId::try_from("test:model:tessellation#cube".to_owned()).unwrap();
+    let mesh = TessellationMesh::from_list_lanes(positions, triangles, Some(normals)).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.tessellations.push(Tessellation::new(
+        tess_id,
+        TessellationTarget::Definition {
+            definition: part_id.clone(),
+        },
+        mesh,
+    ));
+    let part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
+    root.occurrences = vec![occ_id.clone()];
+    let (o, i, n) = (FiniteReal::ZERO, FiniteReal::ONE, FiniteReal::NEG_ONE);
+    let mirror = Transform::from_finite_rows([[n, o, o, o], [o, i, o, o], [o, o, i, o]]);
+    let mut occ = Occurrence::new(occ_id, part_id, Some(mirror));
+    occ.name = Some("Mirrored".to_owned());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occ];
+
+    let back = crate::test_support::round_trip(&ir, "usda-1.0");
+    let transform = back
+        .model
+        .occurrences
+        .iter()
+        .find_map(|o| o.transform)
+        .expect("mirrored transform preserved");
+    let flipped = transform.orientation().expect("orientation") < 0.0;
+    assert!(flipped, "expected negative-determinant transform");
+    let tess = &back.model.tessellations[0];
+    let back_positions = tess.positions();
+    let back_normals = tess.vertex_normals();
+    assert_eq!(back_normals.len(), back_positions.len());
+    let mut signed_volume = 0.0;
+    for tri in tess.triangles() {
+        let [a, b, c] = if flipped {
+            [tri[0], tri[2], tri[1]]
+        } else {
+            tri
+        };
+        let world_p = |idx: u32| {
+            transform
+                .apply_point(back_positions[usize::try_from(idx).unwrap()].get())
+                .unwrap()
+                .get()
+        };
+        let (pa, pb, pc) = (world_p(a), world_p(b), world_p(c));
+        let face_normal = (pb - pa).cross(pc - pa);
+        let vn = transform
+            .apply_normal(back_normals[usize::try_from(a).unwrap()].get())
+            .unwrap();
+        assert!(
+            vn.as_raw().dot(face_normal) > 0.0,
+            "normal {vn:?} disagrees with face normal {face_normal:?}"
+        );
+        signed_volume += pa.vector_from(Point3::ORIGIN).dot(
+            pb.vector_from(Point3::ORIGIN)
+                .cross(pc.vector_from(Point3::ORIGIN)),
+        ) / 6.0;
+    }
+    assert!(
+        (signed_volume - 1.0).abs() < 1e-5,
+        "expected outward unit volume, got {signed_volume}"
+    );
+}

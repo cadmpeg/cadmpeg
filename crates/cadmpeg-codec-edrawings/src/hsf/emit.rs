@@ -2179,4 +2179,85 @@ mod tests {
             Err(CodecError::ResourceLimit(_))
         ));
     }
+
+    #[test]
+    fn mirrored_single_part_preserves_outward_winding_and_normals() {
+        let mirror = [
+            -1.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        let face_normals: [[f32; 3]; 6] = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ];
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("part0")
+            .modelling_matrix(&mirror)
+            .open("part")
+            .open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close()
+            .include("/include library/shared/body0")
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            let mut tail = vec![17_u8];
+            for _ in 0..points.len() {
+                for component in face_normals[idx] {
+                    tail.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            s.shell_with_tail(u32::try_from(idx).unwrap(), &points, &strips, &tail);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = decode(&part_package(&s.into_bytes()));
+        assert!(
+            !losses.iter().any(|l| l.message.contains("were reversed")),
+            "mirrored body should already face outward: {losses:?}"
+        );
+        let tess = &ir.model.tessellations[0];
+        let positions = tess.positions();
+        let normals = tess.vertex_normals();
+        assert_eq!(normals.len(), positions.len());
+        let mut signed_volume = 0.0_f64;
+        for [a, b, c] in tess.triangles() {
+            let p = |idx: u32| positions[usize::try_from(idx).unwrap()].get();
+            let (pa, pb, pc) = (p(a), p(b), p(c));
+            let face_normal = (pb - pa).cross(pc - pa);
+            let vn = normals[usize::try_from(a).unwrap()].get();
+            assert!(
+                vn.dot(face_normal) > 0.0,
+                "vertex normal {vn:?} disagrees with geometric normal {face_normal:?}"
+            );
+            signed_volume += pa.vector_from(cadmpeg_ir::math::Point3::ORIGIN).dot(
+                pb.vector_from(cadmpeg_ir::math::Point3::ORIGIN)
+                    .cross(pc.vector_from(cadmpeg_ir::math::Point3::ORIGIN)),
+            ) / 6.0;
+        }
+        assert!(
+            (signed_volume - 1000.0).abs() < 1e-3,
+            "expected outward volume +1000, got {signed_volume}"
+        );
+    }
 }

@@ -133,7 +133,10 @@ mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
-pub use basis::{de_boor_blend, differentiate_window_const, ClampedBezierUnit, SpanBasis};
+pub use basis::{
+    de_boor_blend, differentiate_window_const, fill_bspline_basis_with_partials, ClampedBezierUnit,
+    SpanBasis,
+};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;

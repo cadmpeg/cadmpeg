@@ -1559,14 +1559,14 @@ fn projected_pcurve(
 const STACK_ORDER: usize = 16;
 
 struct BasisBuffer {
-    stack: [f64; 4 * STACK_ORDER],
+    stack: [f64; 2 * STACK_ORDER],
     heap: Vec<f64>,
 }
 
 impl BasisBuffer {
     const fn new() -> Self {
         Self {
-            stack: [0.0; 4 * STACK_ORDER],
+            stack: [0.0; 2 * STACK_ORDER],
             heap: Vec::new(),
         }
     }
@@ -1591,54 +1591,12 @@ fn basis<'b, const PARTIALS: bool>(
     t: f64,
     buffer: &'b mut BasisBuffer,
 ) -> Option<(usize, &'b [f64], &'b [f64])> {
-    let low = *knots.get(degree)?;
-    let high = *knots.get(count)?;
-    let t = t.clamp(low, high);
-    let end = knots
-        .get(degree..count)?
-        .partition_point(|k| *k <= t && *k < high);
-    let span = if end > 0 {
-        degree.checked_add(end)?.checked_sub(1)?
-    } else {
-        degree
-    };
     let order = knots.get(..=degree)?.len();
-    let buffer = buffer.zeroed(order.checked_mul(4)?);
-    let (values, rest) = buffer.split_at_mut(order);
-    let (partials, sides) = rest.split_at_mut(order);
-    let (left, right) = sides.split_at_mut(order);
-    values[0] = 1.0;
-    for level in 1..=degree {
-        let left_idx = span.checked_add(1)?.checked_sub(level)?;
-        let right_idx = span.checked_add(level)?;
-        left[level] = t - *knots.get(left_idx)?;
-        right[level] = *knots.get(right_idx)? - t;
-        let mut saved = 0.0;
-        let mut slope = 0.0;
-        for index in 0..level {
-            let next_idx = index.checked_add(1)?;
-            let left_off = level.checked_sub(index)?;
-            let denominator = right[next_idx] + left[left_off];
-            let term = if denominator == 0.0 {
-                0.0
-            } else {
-                values[index] / denominator
-            };
-            if PARTIALS {
-                let change = if denominator == 0.0 {
-                    0.0
-                } else {
-                    partials[index] / denominator
-                };
-                partials[index] = slope - term + right[next_idx] * change;
-                slope = term + left[left_off] * change;
-            }
-            values[index] = saved + right[next_idx] * term;
-            saved = left[left_off] * term;
-        }
-        values[level] = saved;
-        partials[level] = slope;
-    }
+    let buffer = buffer.zeroed(order.checked_mul(2)?);
+    let (values, partials) = buffer.split_at_mut(order);
+    let span = cadmpeg_ir::eval::fill_bspline_basis_with_partials::<PARTIALS>(
+        knots, degree, count, t, values, partials,
+    )?;
     Some((span, values, partials))
 }
 

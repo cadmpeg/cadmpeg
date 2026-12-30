@@ -768,5 +768,55 @@ pub fn de_boor_blend<const N: usize>(
     Some(())
 }
 
+/// Non-zero B-spline basis values (and, when `PARTIALS`, first derivatives)
+/// at `t` clamped to `[knots[degree], knots[count]]`. Returns the active span.
+///
+/// `values` must hold at least `degree + 1` elements. When `PARTIALS` is
+/// `true`, `partials` must also hold at least `degree + 1` elements.
+#[must_use]
+pub fn fill_bspline_basis_with_partials<const PARTIALS: bool>(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    values: &mut [f64],
+    partials: &mut [f64],
+) -> Option<usize> {
+    let low = *knots.get(degree)?;
+    let high = *knots.get(count)?;
+    let t = t.clamp(low, high);
+    let span = bspline_span_search(knots, degree, count, t, None, None)?;
+    let len = degree.checked_add(1)?;
+    let values = values.get_mut(..len)?;
+    if PARTIALS {
+        let partials = partials.get_mut(..len)?;
+        if degree == 0 {
+            partials[0] = 0.0;
+        } else {
+            let window = knots.get(span.checked_sub(degree)?..=span.checked_add(len)?)?;
+            fill_bspline_basis(
+                EvaluationAdmission::Standard,
+                knots,
+                degree - 1,
+                span,
+                t,
+                &mut partials[..degree],
+            )
+            .ok()??;
+            differentiate_window(degree, window, partials)?;
+        }
+    }
+    fill_bspline_basis(
+        EvaluationAdmission::Standard,
+        knots,
+        degree,
+        span,
+        t,
+        values,
+    )
+    .ok()??;
+    Some(span)
+}
+
 #[cfg(test)]
 mod tests;

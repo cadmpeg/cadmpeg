@@ -179,6 +179,16 @@ pub struct MassProperties {
 
 entity_schema!(MassProperties, MassProperties);
 
+/// The density that applies to `mass`: its own override when stated,
+/// otherwise the density of `material`.
+#[must_use]
+pub fn effective_density(
+    mass: &MassProperties,
+    material: Option<&PhysicalMaterial>,
+) -> Option<PositiveReal> {
+    mass.density.or_else(|| material?.density)
+}
+
 impl MassProperties {
     /// A record that states nothing of `target` yet.
     #[must_use]
