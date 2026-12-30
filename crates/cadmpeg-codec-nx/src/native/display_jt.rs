@@ -227,19 +227,10 @@ impl Serialize for DisplayJtIndexRows<'_> {
     }
 }
 
-#[derive(Serialize)]
-struct DisplayJtIndexRef<'a> {
-    id: &'a str,
-    version: u32,
-    declared_count: usize,
-    rows: DisplayJtIndexRows<'a>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtIndex {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtIndexRef {
-            id: &self.id,
+        DisplayJtIndexWire {
+            id: self.id.as_str(),
             version: self.version,
             declared_count: self.declared_count(),
             rows: DisplayJtIndexRows(&self.rows),
@@ -249,13 +240,12 @@ impl Serialize for DisplayJtIndex {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtIndexWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+struct DisplayJtIndexWire<S = String, R = Vec<DisplayJtIndexRow>> {
+    id: S,
     version: u32,
     declared_count: usize,
-    rows: Vec<DisplayJtIndexRow>,
+    rows: R,
     source_offset: u64,
 }
 
@@ -321,32 +311,17 @@ pub(in crate::native) struct DisplayJtDocument {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtDocumentRef<'a> {
-    id: &'a str,
-    index_row: &'a str,
-    version_field: &'a str,
-    format_major: u16,
-    format_minor: u16,
-    byte_order: u8,
-    toc_offset: u32,
-    lsg_segment_id: NativeBytes<&'a [u8]>,
-    toc_entries: &'a [DisplayJtTocEntry],
-    physical_byte_len: u64,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtDocument {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtDocumentRef {
-            id: &self.id,
-            index_row: &self.index_row,
+        DisplayJtDocumentWire {
+            id: self.id.as_str(),
+            index_row: self.index_row.as_str(),
             version_field: self.version.as_str(),
             format_major: self.version.major(),
             format_minor: self.version.minor(),
-            byte_order: 0,
+            byte_order: super::ConstU8::<0>,
             toc_offset: self.toc_offset,
-            lsg_segment_id: (&self.lsg_segment_id).into(),
+            lsg_segment_id: NativeBytes::<&[u8]>::from(&self.lsg_segment_id),
             toc_entries: &self.toc_entries,
             physical_byte_len: self.physical_byte_len,
             source_offset: self.source_offset,
@@ -355,18 +330,17 @@ impl Serialize for DisplayJtDocument {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtDocumentWire {
-    id: String,
-    index_row: String,
-    version_field: String,
+#[derive(Serialize, Deserialize)]
+struct DisplayJtDocumentWire<S = String, B = NativeBytes<[u8; 16]>, T = Vec<DisplayJtTocEntry>> {
+    id: S,
+    index_row: S,
+    version_field: S,
     format_major: u16,
     format_minor: u16,
-    byte_order: u8,
+    byte_order: super::ConstU8<0>,
     toc_offset: u32,
-    lsg_segment_id: NativeBytes<[u8; 16]>,
-    toc_entries: Vec<DisplayJtTocEntry>,
+    lsg_segment_id: B,
+    toc_entries: T,
     physical_byte_len: u64,
     source_offset: u64,
 }
@@ -382,7 +356,7 @@ impl From<DisplayJtDocument> for DisplayJtDocumentWire {
             version_field: value.version.into_string(),
             format_major,
             format_minor,
-            byte_order: 0,
+            byte_order: super::ConstU8::<0>,
             toc_offset: value.toc_offset,
             lsg_segment_id: (value.lsg_segment_id),
             toc_entries: value.toc_entries,
@@ -395,9 +369,6 @@ impl From<DisplayJtDocument> for DisplayJtDocumentWire {
 impl TryFrom<DisplayJtDocumentWire> for DisplayJtDocument {
     type Error = &'static str;
     fn try_from(wire: DisplayJtDocumentWire) -> Result<Self, Self::Error> {
-        if wire.byte_order != 0 {
-            return Err("DisplayJtDocument.byte_order must be 0");
-        }
         let version = JtVersionField::new(wire.version_field)?;
         if wire.format_major != version.major() || wire.format_minor != version.minor() {
             return Err("DisplayJtDocument.format_major/format_minor disagree with version_field");
@@ -466,15 +437,6 @@ struct DisplayJtCompression {
     inflated_sha256: Sha256Digest,
 }
 
-#[derive(Serialize)]
-struct DisplayJtCompressionRef<'a> {
-    flag: u32,
-    compressed_data_byte_len: u32,
-    algorithm: u8,
-    compressed_byte_len: u32,
-    inflated_sha256: &'a Sha256Digest,
-}
-
 impl Serialize for DisplayJtCompression {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let compressed_data_byte_len = self
@@ -486,10 +448,10 @@ impl Serialize for DisplayJtCompression {
                     "DisplayJtCompression.compressed_data_byte_len overflows u32",
                 )
             })?;
-        DisplayJtCompressionRef {
+        DisplayJtCompressionWire {
             flag: 2,
             compressed_data_byte_len,
-            algorithm: 2,
+            algorithm: super::ConstU8::<2>,
             compressed_byte_len: self.envelope.compressed_byte_len,
             inflated_sha256: &self.inflated_sha256,
         }
@@ -497,14 +459,13 @@ impl Serialize for DisplayJtCompression {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtCompressionWire {
+#[derive(Serialize, Deserialize)]
+struct DisplayJtCompressionWire<H = Sha256Digest> {
     flag: u32,
     compressed_data_byte_len: u32,
-    algorithm: u8,
+    algorithm: super::ConstU8<2>,
     compressed_byte_len: u32,
-    inflated_sha256: Sha256Digest,
+    inflated_sha256: H,
 }
 
 impl TryFrom<DisplayJtCompressionWire> for DisplayJtCompression {
@@ -513,7 +474,7 @@ impl TryFrom<DisplayJtCompressionWire> for DisplayJtCompression {
         let envelope = JtCompressionEnvelope::try_new_zlib(
             wire.flag,
             wire.compressed_data_byte_len,
-            wire.algorithm,
+            2,
             wire.compressed_byte_len,
         )?;
         Ok(Self {
@@ -529,7 +490,7 @@ impl From<DisplayJtCompression> for DisplayJtCompressionWire {
         Self {
             flag: 2,
             compressed_data_byte_len: value.envelope.compressed_byte_len + 1,
-            algorithm: 2,
+            algorithm: super::ConstU8::<2>,
             compressed_byte_len: value.envelope.compressed_byte_len,
             inflated_sha256: value.inflated_sha256,
         }
@@ -1248,38 +1209,27 @@ pub(super) struct DisplayJtStringPropertyAtom {
 
 use super::Utf16CodeUnits;
 
-#[derive(Serialize)]
-struct DisplayJtStringPropertyAtomRef<'a> {
-    id: &'a str,
-    element: &'a str,
-    object_id: u32,
-    code_units: Utf16CodeUnits<'a>,
-    value: &'a str,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtStringPropertyAtom {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtStringPropertyAtomRef {
-            id: &self.id,
-            element: &self.element,
+        DisplayJtStringPropertyAtomWire {
+            id: self.id.as_str(),
+            element: self.element.as_str(),
             object_id: self.object_id,
             code_units: Utf16CodeUnits(&self.value),
-            value: &self.value,
+            value: self.value.as_str(),
             source_offset: self.source_offset,
         }
         .serialize(serializer)
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtStringPropertyAtomWire {
-    id: String,
-    element: String,
+#[derive(Serialize, Deserialize)]
+struct DisplayJtStringPropertyAtomWire<S = String, C = Vec<u16>> {
+    id: S,
+    element: S,
     object_id: u32,
-    code_units: Vec<u16>,
-    value: String,
+    code_units: C,
+    value: S,
     source_offset: u64,
 }
 
@@ -1465,31 +1415,12 @@ pub(super) struct DisplayJtMaterialAttribute {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtMaterialAttributeRef<'a> {
-    id: &'a str,
-    element: &'a str,
-    object_id: u32,
-    state_flags: u8,
-    field_inhibit_flags: u32,
-    version: u16,
-    data_flags: u16,
-    ambient: [f32; 4],
-    diffuse: [f32; 4],
-    specular: [f32; 4],
-    emission: [f32; 4],
-    shininess: f32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reflectivity: Option<f32>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtMaterialAttribute {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (version, reflectivity) = self.version.into_wire();
-        DisplayJtMaterialAttributeRef {
-            id: &self.id,
-            element: &self.element,
+        DisplayJtMaterialAttributeWire {
+            id: self.id.as_str(),
+            element: self.element.as_str(),
             object_id: self.object_id,
             state_flags: self.state_flags,
             field_inhibit_flags: self.field_inhibit_flags,
@@ -1508,9 +1439,9 @@ impl Serialize for DisplayJtMaterialAttribute {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DisplayJtMaterialAttributeWire {
-    id: String,
-    element: String,
+struct DisplayJtMaterialAttributeWire<S = String> {
+    id: S,
+    element: S,
     object_id: u32,
     state_flags: u8,
     field_inhibit_flags: u32,
@@ -1605,41 +1536,21 @@ pub(super) struct DisplayJtPartitionNode {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtPartitionNodeRef<'a> {
-    id: &'a str,
-    base_node: &'a str,
-    object_id: u32,
-    group_version: u16,
-    child_object_ids: &'a [u32],
-    partition_flags: u32,
-    file_name_code_units: Utf16CodeUnits<'a>,
-    file_name: &'a str,
-    transformed_bounds: [[f32; 3]; 2],
-    area: f32,
-    vertex_count_range: [i32; 2],
-    node_count_range: [i32; 2],
-    polygon_count_range: [i32; 2],
-    untransformed_bounds: Option<[[f32; 3]; 2]>,
-    reserved_bounds: Option<[[f32; 3]; 2]>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtPartitionNode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (partition_flags, untransformed_bounds, reserved_bounds) = match self.bounds {
             JtPartitionBounds::Reserved(bounds) => (0, None, Some(bounds.get())),
             JtPartitionBounds::Untransformed(bounds) => (1, Some(bounds.get()), None),
         };
-        DisplayJtPartitionNodeRef {
-            id: &self.id,
-            base_node: &self.base_node,
+        DisplayJtPartitionNodeWire {
+            id: self.id.as_str(),
+            base_node: self.base_node.as_str(),
             object_id: self.object_id,
             group_version: self.group_version,
-            child_object_ids: &self.child_object_ids,
+            child_object_ids: self.child_object_ids.as_slice(),
             partition_flags,
             file_name_code_units: Utf16CodeUnits(&self.file_name),
-            file_name: &self.file_name,
+            file_name: self.file_name.as_str(),
             transformed_bounds: self.transformed_bounds.get(),
             area: self.area.get(),
             vertex_count_range: self.vertex_count_range,
@@ -1654,15 +1565,15 @@ impl Serialize for DisplayJtPartitionNode {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DisplayJtPartitionNodeWire {
-    id: String,
-    base_node: String,
+struct DisplayJtPartitionNodeWire<S = String, C = Vec<u32>, U = Vec<u16>> {
+    id: S,
+    base_node: S,
     object_id: u32,
     group_version: u16,
-    child_object_ids: Vec<u32>,
+    child_object_ids: C,
     partition_flags: u32,
-    file_name_code_units: Vec<u16>,
-    file_name: String,
+    file_name_code_units: U,
+    file_name: S,
     transformed_bounds: [[f32; 3]; 2],
     area: f32,
     vertex_count_range: [i32; 2],

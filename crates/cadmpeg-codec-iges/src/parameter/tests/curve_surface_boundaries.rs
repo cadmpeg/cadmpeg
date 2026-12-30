@@ -4,9 +4,8 @@ use super::integer_parameter_record;
 use super::reports_ambiguous_boundary;
 use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
 use crate::parameter::entity_primary_end;
-use crate::test_support::decode;
-use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::test_support::{decode, directory_target, iges_arena, record_where};
 
 #[test]
 fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
@@ -37,7 +36,7 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(!reports_ambiguous_boundary(&result));
 
-    let source = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+    let source = crate::test_support::iges_arena(&result, "entities")
         .iter()
         .find(|record| record.id() == "iges:entity:directory#1")
         .unwrap();
@@ -89,8 +88,7 @@ fn decode_uses_type402_entity_boundary_for_group_forms() {
             "Form {form}: {:#?}",
             result.report().losses
         );
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        let source = native.arenas()["entities"]
+        let source = iges_arena(&result, "entities")
             .iter()
             .find(|record| record.id() == "iges:entity:directory#1")
             .unwrap();
@@ -100,10 +98,11 @@ fn decode_uses_type402_entity_boundary_for_group_forms() {
                 .unwrap(),
             &[cadmpeg_core::json!("iges:entity:directory#7")]
         );
-        let group = native.arenas()["groups"]
-            .iter()
-            .find(|record| record.fields().unwrap()["source_entity"] == "iges:entity:directory#1")
-            .unwrap();
+        let group = record_where(
+            iges_arena(&result, "groups"),
+            "source_entity",
+            "iges:entity:directory#1",
+        );
         assert_eq!(group.fields().unwrap()["declared_member_count"], 2);
         assert_eq!(
             group.fields().unwrap()["members"].as_array().unwrap(),

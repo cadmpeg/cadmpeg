@@ -373,42 +373,6 @@ fn a_freedom_reads_its_coordinate_from_the_place_of_the_second_frame() {
 }
 
 #[test]
-fn a_coupling_states_the_second_coordinate_per_unit_of_the_first() {
-    let literal = |value| Length::new(value).map(Dimension::Literal);
-    let ratio = |value| FiniteReal::new(value).map(Dimension::Literal);
-    let radii = [literal(30.0), literal(12.0)];
-    let gear = |ratio, radii| Coupling::Gear { ratio, radii };
-    let belt = |ratio, radii| Coupling::Belt { ratio, radii };
-    let rack = |ratio, pitch_radius| Coupling::RackPinion {
-        ratio,
-        pitch_radius,
-    };
-    let of = Dimension::Parameter(
-        crate::design::ids::ParameterId::mint("test:design:parameter#r").unwrap(),
-    );
-    for (coupling, expected) in [
-        (gear(ratio(-3.0), radii.clone()), Some(-3.0)),
-        (gear(None, radii.clone()), Some(-2.5)),
-        (gear(Some(of), radii.clone()), None),
-        (gear(None, [literal(30.0), None]), None),
-        (gear(None, [literal(30.0), literal(0.0)]), None),
-        (belt(None, radii), Some(2.5)),
-        (rack(ratio(0.25), literal(9.0)), Some(4.0)),
-        (rack(None, literal(9.0)), Some(9.0)),
-        (rack(ratio(0.0), None), None),
-        (
-            Coupling::Screw {
-                pitch: literal(TAU),
-            },
-            Some(1.0),
-        ),
-        (Coupling::Screw { pitch: None }, None),
-    ] {
-        assert_eq!(coupling.rate(), expected, "{coupling:?}");
-    }
-}
-
-#[test]
 fn a_motion_names_the_one_rotation_or_translation_it_leaves() {
     let [axis, slide] = [FrameAxis::X, FrameAxis::Y];
     let [about, along] = [

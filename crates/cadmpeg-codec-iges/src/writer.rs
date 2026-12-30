@@ -883,7 +883,7 @@ fn written_part(
     } else {
         bounded_faces::classified_loops(ctx, covered.as_ref(), version)?
     };
-    let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let (stated, band_losses) = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let without_pcurve = stated
         .geometry
         .coedges
@@ -899,8 +899,9 @@ fn written_part(
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)
         .collect::<Vec<_>>();
-    let (restated, omitted_pcurves, seam_cuts) =
+    let (restated, mut omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
+    omitted_pcurves.extend(band_losses);
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let wire_bodies::Restated {
         document: unwired,
@@ -6606,15 +6607,28 @@ fn encode_nurbs_surface(
 ) -> Result<Entity, CodecError> {
     let u_count = nurbs.u_count();
     let v_count = nurbs.v_count();
-    let u_degree = usize::try_from(nurbs.u_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface u degree overflows usize".into()))?;
-    let v_degree = usize::try_from(nurbs.v_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface v degree overflows usize".into()))?;
     let u_knots = nurbs.u_knots().finite_knots().collect::<Vec<_>>();
     let v_knots = nurbs.v_knots().finite_knots().collect::<Vec<_>>();
+    let domain_of = |degree, knots: &[FiniteReal], count, axis| {
+        let raw: Vec<f64> = knots.iter().map(|knot| knot.get()).collect();
+        let [start, end] = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(degree, &raw, count)
+            .ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "IGES NURBS surface has no active {axis} knot domain"
+                ))
+            })?;
+        Ok::<_, CodecError>([
+            FiniteReal::new(start).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain start is non-finite"))
+            })?,
+            FiniteReal::new(end).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain end is non-finite"))
+            })?,
+        ])
+    };
     let natural = [
-        [u_knots[u_degree], u_knots[u_count]],
-        [v_knots[v_degree], v_knots[v_count]],
+        domain_of(nurbs.u_degree(), &u_knots, u_count, "u")?,
+        domain_of(nurbs.v_degree(), &v_knots, v_count, "v")?,
     ];
     let [u_range, v_range] = active_ranges.unwrap_or(natural);
     if [u_range, v_range]

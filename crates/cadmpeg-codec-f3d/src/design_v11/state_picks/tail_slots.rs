@@ -358,10 +358,7 @@ fn node_slot(
             }
         }
         let has_pair_body = |pair: &DesignBodyBinding| {
-            pair.body.is_some()
-                || (pair.history_only
-                    && head_consumed
-                        .contains_key(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+            super::body_identity::pair_body(head_consumed, pair).is_some()
         };
         let mut histories = body_slots.of_document(&scope.id).filter(|(_, history)| {
             if let Some(bound) = bound {
@@ -381,8 +378,8 @@ fn node_slot(
     let source = historical_brep_source(&history.id);
     let pair_body = pair.and_then(|pair| {
         pair.body.as_ref().or_else(|| {
-            (pair.history_only && is_history_of_blob(&history.id, pair.blob_name()))
-                .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+            is_history_of_blob(&history.id, pair.blob_name())
+                .then(|| super::body_identity::pair_body(head_consumed, pair))
                 .flatten()
         })
     });

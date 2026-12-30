@@ -26,6 +26,49 @@ pub(crate) use dispatch::rule;
 
 pub(crate) type RuleFn = fn(&mut Reader<'_>) -> Res<V>;
 
+/// Runs `read` with a boolean `State` flag temporarily set to `value`,
+/// restoring the flag's exact prior value on both `Ok` and `Err` exits.
+pub(crate) fn with_flag<T>(
+    r: &mut Reader<'_>,
+    get: impl FnOnce(&State) -> bool,
+    set: impl Fn(&mut State, bool),
+    value: bool,
+    read: impl FnOnce(&mut Reader<'_>) -> T,
+) -> T {
+    let saved = get(&r.st);
+    set(&mut r.st, value);
+    let result = read(r);
+    set(&mut r.st, saved);
+    result
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::with_flag;
+    use crate::carchive::reader::Stop;
+    use crate::test_support::carchive::read_with_classes;
+    use std::collections::HashMap;
+
+    #[test]
+    fn with_flag_restores_prior_value_on_ok_and_error() {
+        read_with_classes(&[0; 4], HashMap::new(), 2, None, |reader| {
+            reader.st.mate = true;
+            let err = with_flag(
+                reader,
+                |st| st.mate,
+                |st, v| st.mate = v,
+                false,
+                |r| {
+                    assert!(!r.st.mate);
+                    Err::<(), _>(Stop::End(0))
+                },
+            );
+            assert!(matches!(err, Err(Stop::End(0))));
+            assert!(reader.st.mate, "prior true value must be restored on Err");
+        });
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct State {
     pub(crate) core: feature::CoreState,
