@@ -452,7 +452,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let offsets = scan.design_record_offsets(stream)?;
+        let offsets = scan.design_record_offsets(&entry.name)?;
         let frame = RecordFrame::from(source_header);
         let ConstructionOperandGroupParse::Complete(group) =
             parse_construction_operand_group_with_offsets(bytes, scope, 0, &frame, &offsets)
