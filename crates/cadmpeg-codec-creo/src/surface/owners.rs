@@ -103,7 +103,7 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
         let (list_id, after) = list_id_value(payload, id_at)?;
         (after == kind_at).then_some(list_id)
     });
-    let list_id = crate::uniqueness::exactly_one(matches)?;
+    let list_id = cadmpeg_core::decode::exactly_one(matches)?;
     owner(list_id, *payload.get(kind_at)?)
 }
 

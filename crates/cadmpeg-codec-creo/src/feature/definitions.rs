@@ -12,7 +12,8 @@ use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::psb::{self, array_count_and_entity_ref, expand_compact_slot_code};
 use crate::scalar;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
+use cadmpeg_core::decode::exactly_one;
 
 use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};
@@ -1215,7 +1216,7 @@ fn unresolved_variable_guess_end(payload: &[u8], offset: usize, end: usize) -> O
     let suffixes = (start..delimiter).filter(|&trailing_start| {
         variable_row_trailing_fields(payload, trailing_start, delimiter).is_some()
     });
-    crate::uniqueness::exactly_one(suffixes)
+    cadmpeg_core::decode::exactly_one(suffixes)
 }
 
 fn decode_variable_scalar(
@@ -1457,6 +1458,35 @@ enum VariableTableMode<'a> {
     Positional(&'a [u8]),
 }
 
+fn variable_row_separator_end(
+    payload: &[u8],
+    cursor: usize,
+    end: usize,
+    class_bytes: Option<&[u8]>,
+) -> Option<usize> {
+    let mut scan = cursor;
+    while scan < end {
+        let byte = payload[scan];
+        if let Some(class_bytes) = class_bytes {
+            if class_close_at(payload, scan, 0xf1, class_bytes) {
+                return class_bytes
+                    .len()
+                    .checked_add(2)
+                    .and_then(|len| scan.checked_add(len));
+            }
+        } else if byte == 0xe2 {
+            return scan.checked_add(1);
+        }
+        // Stop before another section/table record or closing wrapper so a
+        // damaged row missing its delimiter cannot swallow later rows.
+        if matches!(byte, 0xe0 | 0xf1..=0xf3) {
+            return None;
+        }
+        scan = scan.checked_add(1)?;
+    }
+    None
+}
+
 fn variable_table_rows(
     payload: &[u8],
     mut cursor: usize,
@@ -1484,46 +1514,24 @@ fn variable_table_rows(
         };
         match mode {
             VariableTableMode::Named => {
-                let Some(after) = cadmpeg_core::bytes::find_in(payload, &[0xe2], next, end)
-                    .and_then(|separator| separator.checked_add(1))
-                else {
+                let Some(after) = variable_row_separator_end(payload, next, end, None) else {
                     break;
                 };
                 cursor = after;
             }
             VariableTableMode::Positional(class_bytes) => {
-                if row.uvar_id.is_none() && next < end && payload[next] != 0xe2 {
-                    break;
-                }
                 cursor = next;
                 if rows
                     .len()
                     .checked_add(1)
                     .is_some_and(|next_len| next_len < row_limit)
                 {
-                    if rows.is_empty() {
-                        if !class_close_at(payload, cursor, 0xf1, class_bytes) {
-                            break;
-                        }
-                        let Some(after) = class_bytes
-                            .len()
-                            .checked_add(2)
-                            .and_then(|len| cursor.checked_add(len))
-                        else {
-                            break;
-                        };
-                        cursor = after;
-                    } else {
-                        let Some(separator) =
-                            cadmpeg_core::bytes::find_in(payload, &[0xe2], cursor, end)
-                        else {
-                            break;
-                        };
-                        let Some(after) = separator.checked_add(1) else {
-                            break;
-                        };
-                        cursor = after;
-                    }
+                    let close_class = rows.is_empty().then_some(class_bytes);
+                    let Some(after) = variable_row_separator_end(payload, cursor, end, close_class)
+                    else {
+                        break;
+                    };
+                    cursor = after;
                 }
             }
         }
@@ -3012,7 +3020,6 @@ fn trim_vertex_table(
     segments: Option<&FeatureSegmentTable>,
     variables: Option<&FeatureVariableTable>,
     trim_entities: Option<&FeatureTrimEntityTable>,
-    order_table: Option<&FeatureOrderTable>,
 ) -> Option<FeatureTrimVertexTable> {
     const CHAINS_WINDOW: usize = 120;
     let table = find_bytes(payload, b"vert_tab\0", start, end)?;
@@ -3079,7 +3086,6 @@ fn trim_vertex_table(
                     variables,
                     reconciled.as_ref(),
                     trim_entities,
-                    order_table,
                 ),
                 vertex_id,
                 entities,
@@ -3112,7 +3118,6 @@ fn trim_vertex_table(
                             variables,
                             reconciled.as_ref(),
                             trim_entities,
-                            order_table,
                         ),
                         vertex_id,
                         entities,
@@ -3141,7 +3146,6 @@ fn trim_vertex_table(
                                 variables,
                                 reconciled.as_ref(),
                                 trim_entities,
-                                order_table,
                             ),
                             vertex_id,
                             entities,
@@ -3173,7 +3177,6 @@ fn trim_vertex_table(
                 variables,
                 reconciled.as_ref(),
                 trim_entities,
-                order_table,
             ),
             vertex_id,
             entities,
@@ -3206,7 +3209,6 @@ fn positional_trim_vertex_table(
         segments,
         variables,
         trim_entities,
-        order_table,
     } = context;
     let TrimTableClasses {
         table: table_class,
@@ -3246,7 +3248,6 @@ fn positional_trim_vertex_table(
                 variables,
                 reconciled.as_ref(),
                 trim_entities,
-                order_table,
             ),
             vertex_id,
             entities,
@@ -3277,7 +3278,7 @@ fn positional_trim_vertex_table(
 const TRIM_COORDINATE_EPS: f64 = 1.0e-9;
 const TRIM_INTERSECTION_EPS: f64 = 1.0e-12;
 
-fn reconcile_scalar_rows(
+pub(crate) fn reconcile_scalar_rows(
     rows: impl Iterator<Item = ScalarLane>,
 ) -> Result<Option<cadmpeg_ir::scalar::FiniteReal>, ()> {
     let mut first: Option<cadmpeg_ir::scalar::FiniteReal> = None;
@@ -3407,14 +3408,7 @@ fn trim_vertex_corner(
     variables: Option<&FeatureVariableTable>,
 ) -> Option<FinitePoint2> {
     let reconciled = variables.map(FeatureVariableTable::reconciled_points);
-    trim_vertex_corner_with(
-        entity_ids,
-        segments,
-        variables,
-        reconciled.as_ref(),
-        None,
-        None,
-    )
+    trim_vertex_corner_with(entity_ids, segments, variables, reconciled.as_ref(), None)
 }
 
 pub(crate) fn resolve_trim_segment_id(
@@ -3443,8 +3437,8 @@ pub(crate) fn resolve_trim_segment_id(
     };
     let segment_ids = ordinary().collect::<BTreeSet<_>>();
     let unmatched_segment =
-        crate::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = crate::uniqueness::exactly_one(
+        cadmpeg_core::decode::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
+    let unmatched_row = cadmpeg_core::decode::exactly_one(
         trim_table
             .rows
             .iter()
@@ -3456,12 +3450,37 @@ pub(crate) fn resolve_trim_segment_id(
     }
 }
 
-pub(crate) fn unique_common_point(incident: &[&FeatureSegment]) -> Option<u32> {
-    let first = incident.first()?;
+pub(crate) fn resolve_trim_vertex_segment_id(
+    trim_entities: Option<&FeatureTrimEntityTable>,
+    segments: Option<&FeatureSegmentTable>,
+    entity_id: u32,
+) -> Option<u32> {
+    if let Some(table) = trim_entities {
+        let mut matches = table
+            .rows
+            .iter()
+            .filter(|entity| entity.external_id == entity_id)
+            .peekable();
+        if matches.peek().is_some() {
+            let entity = cadmpeg_core::decode::exactly_one(matches)?;
+            return resolve_trim_segment_id(table, segments, entity);
+        }
+    }
+    segments
+        .and_then(|table| table.unique_segment(entity_id))
+        .map(|segment| segment.external_id)
+}
+
+pub(crate) fn unique_common_point<'a>(
+    incident: impl IntoIterator<Item = &'a FeatureSegment> + Clone,
+) -> Option<u32> {
+    let mut iter = incident.clone().into_iter();
+    let first = iter.next()?;
     let mut common = None;
     for point_id in first.point_ids() {
         if incident
-            .iter()
+            .clone()
+            .into_iter()
             .all(|segment| segment.point_ids().contains(&point_id))
             && common != Some(point_id)
         {
@@ -3479,7 +3498,6 @@ struct TrimVertexContext<'a> {
     segments: Option<&'a FeatureSegmentTable>,
     variables: Option<&'a FeatureVariableTable>,
     trim_entities: Option<&'a FeatureTrimEntityTable>,
-    order_table: Option<&'a FeatureOrderTable>,
 }
 
 fn trim_vertex_corner_with(
@@ -3488,7 +3506,6 @@ fn trim_vertex_corner_with(
     variables: Option<&FeatureVariableTable>,
     reconciled: Option<&ReconciledPoints<[Option<f64>; 2]>>,
     trim_entities: Option<&FeatureTrimEntityTable>,
-    order_table: Option<&FeatureOrderTable>,
 ) -> Option<FinitePoint2> {
     let (Some(segments), Some(variables), Some(reconciled)) = (segments, variables, reconciled)
     else {
@@ -3510,25 +3527,12 @@ fn trim_vertex_corner_with(
     } = reconciled;
     let mut incident = Vec::new();
     for &entity_id in entity_ids {
-        let resolved = trim_entities
-            .and_then(|table| {
-                crate::uniqueness::exactly_one(
-                    table
-                        .rows
-                        .iter()
-                        .filter(|entity| entity.external_id == entity_id),
-                )
-                .and_then(|entity| resolve_trim_segment_id(table, Some(segments), entity))
-            })
-            .or_else(|| {
-                segments
-                    .unique_segment(entity_id)
-                    .map(|segment| segment.external_id)
-            })
-            .or_else(|| order_table.and_then(|table| table.external_id(entity_id)))?;
+        let resolved = resolve_trim_vertex_segment_id(trim_entities, Some(segments), entity_id)?;
         incident.push(segments.unique_segment(resolved)?);
     }
-    if let Some(id) = unique_common_point(&incident).filter(|id| !ambiguous_points.contains(id)) {
+    if let Some(id) =
+        unique_common_point(incident.iter().copied()).filter(|id| !ambiguous_points.contains(id))
+    {
         if let Some(stored) = finite_point(points.get(&id).copied().unwrap_or([None; 2])) {
             let contradicted = incident.iter().copied().any(|segment| {
                 let FeatureSegmentKind::Arc(_) = segment.kind else {
@@ -4396,14 +4400,7 @@ fn positional_dimensions(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureDimensionTable> {
-    let mut cursor = header.rows_start;
-    if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return None;
-    }
-    let Ok((_, after_row_class)) = psb::reference_id(payload, cursor.checked_add(1)?) else {
-        return None;
-    };
-    cursor = after_row_class;
+    let (_, cursor) = header.row_class(payload, end)?;
 
     let mut rows = Vec::new();
     positional_dimension_rows(
@@ -4495,8 +4492,8 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
     };
     let named_item = (|| {
         Some(FeatureSkampItem {
-            entity_id: named_compact_int(payload, b"ent_id\0", cursor, prototype_end)?,
-            sense: named_compact_int(payload, b"sense\0", cursor, prototype_end)?,
+            entity_id: named_solver_int(payload, b"ent_id\0", cursor, prototype_end)?,
+            sense: named_solver_int(payload, b"sense\0", cursor, prototype_end)?,
         })
     })();
     let Some(items_label) = find_bytes(payload, b"items\0", cursor, prototype_end) else {
@@ -4540,14 +4537,12 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
         prototype_items.push(item);
     }
     while prototype_items.len() < index_from_u32(prototype_item_count) {
-        let (Some(entity_id), next) = segment_int(payload, item_cursor) else {
+        let Some(entity_id) = next_solver_int(payload, &mut item_cursor) else {
             return (Vec::new(), None);
         };
-        item_cursor = next;
-        let (Some(sense), next) = segment_int(payload, item_cursor) else {
+        let Some(sense) = next_solver_int(payload, &mut item_cursor) else {
             return (Vec::new(), None);
         };
-        item_cursor = next;
         prototype_items.push(FeatureSkampItem { entity_id, sense });
     }
     if item_cursor != prototype_end {
@@ -5283,7 +5278,7 @@ fn positional_relation_rows(
             break;
         };
         let row = &payload[..row_end];
-        let mut suffixes = token_starts.into_iter().filter_map(|start| {
+        let suffixes = token_starts.into_iter().filter_map(|start| {
             let mut at = start;
             let sign = next_nullable_solver_int(row, &mut at).ok()?;
             let dimension_id = next_nullable_solver_int(row, &mut at).ok()?;
@@ -5291,8 +5286,8 @@ fn positional_relation_rows(
             let sign = sign.map_or(-1, i64::from);
             (at == row_end).then_some((start, sign, dimension_id, relation_type))
         });
-        let (Some((suffix_start, sign, dimension_id, relation_type)), None) =
-            (suffixes.next(), suffixes.next())
+        let Some((suffix_start, sign, dimension_id, relation_type)) =
+            cadmpeg_core::decode::exactly_one(suffixes)
         else {
             break;
         };
@@ -5662,21 +5657,10 @@ fn saved_line_entities(
         } else {
             let named_end =
                 find_bytes(payload, b"\xe0\x00entity(", body_start, body_end).unwrap_or(body_end);
-            if let Some(close) = find_bytes(
-                payload,
-                &[0xf1, psb::token::ENTITY_REF],
-                body_start,
-                named_end,
-            ) {
-                if let Some(after_prefix) = close.checked_add(2) {
-                    if let Ok((_, next)) = psb::reference_id(payload, after_prefix) {
-                        if next < named_end && payload.get(next) == Some(&0xe3) {
-                            if let Some(after_close) = next.checked_add(1) {
-                                replay_start = after_close;
-                            }
-                        }
-                    }
-                }
+            if let Some((_, _, after_close)) =
+                named_saved_entity_close(payload, body_start, named_end)
+            {
+                replay_start = after_close;
             }
         }
         let block = saved_line_block(payload, replay_start, body_end, cache);
@@ -5684,6 +5668,24 @@ fn saved_line_entities(
         search = body_end;
     }
     entities
+}
+
+fn named_saved_entity_close(
+    payload: &[u8],
+    search_start: usize,
+    named_end: usize,
+) -> Option<(usize, u32, usize)> {
+    let mut from = search_start;
+    while let Some(close) = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], from, named_end) {
+        let after_prefix = close.checked_add(2)?;
+        if let Ok((reference, next)) = psb::reference_id(payload, after_prefix) {
+            if next < named_end && payload.get(next) == Some(&0xe3) {
+                return Some((close, reference, next.checked_add(1)?));
+            }
+        }
+        from = after_prefix;
+    }
+    None
 }
 
 fn named_saved_line(
@@ -5701,18 +5703,11 @@ fn named_saved_line(
         cache,
         section_scalar,
     )?;
-    let close = find_bytes(
-        payload,
-        &[0xf1, psb::token::ENTITY_REF],
-        after_second,
-        named_end,
-    )?;
+    let (close, reference, after_close) =
+        named_saved_entity_close(payload, after_second, named_end)?;
     let entity_id = saved_entity_id(payload, body_start, close)?;
     let first = saved_named_scalars::<3>(payload, b"end1", body_start, close, cache)?;
-    let (reference, next) = psb::reference_id(payload, close.checked_add(2)?).ok()?;
-    if next >= named_end || payload.get(next) != Some(&0xe3) {
-        return None;
-    }
+    let next = after_close.checked_sub(1)?;
     let line = FeatureSavedLine {
         entity_id,
         references: vec![reference],
@@ -5721,7 +5716,7 @@ fn named_saved_line(
         body: payload.get(body_start..next)?.to_vec(),
         offset: body_start,
     };
-    Some((line, next.checked_add(1)?))
+    Some((line, after_close))
 }
 
 type SavedScalarReader = fn(&[u8], usize, usize, &scalar::ScalarCache) -> (Option<f64>, usize);
@@ -6088,9 +6083,11 @@ fn saved_circular_entities(
             let body_end = find_bytes(payload, b"\xe0\x00entity(", body_start, end).unwrap_or(end);
             let Some(entity_id) = saved_entity_id(payload, body_start, body_end) else {
                 if kind == "arc" {
+                    let replay_start = named_saved_entity_close(payload, body_start, body_end)
+                        .map_or(body_start, |(_, _, after_close)| after_close);
                     entities.extend(saved_positional_generated_entities(
                         payload,
-                        body_start,
+                        replay_start,
                         body_end,
                         cache,
                         order_table,
@@ -6436,16 +6433,25 @@ pub(crate) fn saved_entity_offset(entity: &FeatureSavedEntity) -> usize {
 }
 
 fn saved_section_end(payload: &[u8], table: usize, end: usize) -> usize {
+    const CONIC_LABEL: &[u8] = b"\xe0\x00entity(conic)\0";
+    const ENTITY_LABEL: &[u8] = b"\xe0\x00entity(";
+    const LOCAL_SYS_LABEL: &[u8] = b"\xe0\x02local_sys\0";
     let mut search = table;
-    while let Some(local_sys) = find_bytes(payload, b"\xe0\x02local_sys\0", search, end) {
-        let enclosing_conic = find_bytes(payload, b"\xe0\x00entity(conic)\0", search, local_sys)
-            .and_then(|conic| conic.checked_add(b"\xe0\x00entity(conic)\0".len()))
-            .map(|body_start| {
-                find_bytes(payload, b"\xe0\x00entity(", body_start, end).unwrap_or(end)
-            })
-            .filter(|&body_end| local_sys < body_end);
-        if let Some(conic_end) = enclosing_conic {
-            search = conic_end;
+    while let Some(local_sys) = find_bytes(payload, LOCAL_SYS_LABEL, search, end) {
+        let mut last_entity = None;
+        let mut entity_search = search;
+        while let Some(offset) = find_bytes(payload, ENTITY_LABEL, entity_search, local_sys) {
+            last_entity = Some(offset);
+            let Some(next) = offset.checked_add(ENTITY_LABEL.len()) else {
+                break;
+            };
+            entity_search = next;
+        }
+        if last_entity.is_some_and(|offset| payload[offset..local_sys].starts_with(CONIC_LABEL)) {
+            let Some(after_local_sys) = local_sys.checked_add(LOCAL_SYS_LABEL.len()) else {
+                break;
+            };
+            search = after_local_sys;
             continue;
         }
         return local_sys;
@@ -6774,7 +6780,6 @@ fn definitions_in_ranges(
             segments: segments.as_ref(),
             variables: variables.as_ref(),
             trim_entities: trim_entities.as_ref(),
-            order_table: order_table.as_ref(),
         };
         let trim_vertices = match trim_vertex_table(
             payload,
@@ -6783,7 +6788,6 @@ fn definitions_in_ranges(
             segments.as_ref(),
             variables.as_ref(),
             trim_entities.as_ref(),
-            order_table.as_ref(),
         ) {
             Some(table) => Some(table),
             None if positional => replay_trim_vertex_classes.and_then(|classes| {
@@ -7210,7 +7214,7 @@ pub(crate) fn depdb_section_definition(
     const PREFIX: &[u8] = b"feat_defs_";
     let starts = cadmpeg_core::bytes::find_iter(payload, GSEC);
     let Some((start, section_id, end)) = (|| {
-        let start = crate::uniqueness::exactly_one(starts)?;
+        let start = cadmpeg_core::decode::exactly_one(starts)?;
         let section_id = depdb_s2d_section_id(payload, start)?;
         let end = start
             .checked_add(GSEC.len())

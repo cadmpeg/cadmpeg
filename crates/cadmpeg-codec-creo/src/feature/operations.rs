@@ -448,7 +448,7 @@ fn item_name_after_timestamp(
     let ends = (family_start..=separator)
         .take(TIMESTAMP_END_CANDIDATES)
         .filter(|end| timestamp_ends_at(payload, *end));
-    crate::uniqueness::exactly_one(ends)
+    cadmpeg_core::decode::exactly_one(ends)
 }
 
 /// Decode every NUL-terminated `<Kind> id <N>` operation state and bounded

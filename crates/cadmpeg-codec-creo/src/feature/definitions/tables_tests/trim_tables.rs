@@ -473,7 +473,6 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
             Some(&segments),
             Some(&variables),
             None,
-            None,
         )
         .expect("named vertex table");
         let expected = (!ambiguous).then_some(cadmpeg_ir::math::Point2::new(6.25, -3.5));
@@ -487,9 +486,9 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
 }
 
 #[test]
-fn named_trim_vertex_resolves_vertex_entities_through_order_table() {
+fn named_trim_vertex_does_not_fall_through_on_ambiguous_or_refused_trim_entities() {
     let payload =
-        crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [4, 5]);
+        crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [27, 28]);
     let segment = |external_id, point_ids| FeatureSegment {
         construction: false,
         kind: FeatureSegmentKind::Line(point_ids),
@@ -505,20 +504,6 @@ fn named_trim_vertex_resolves_vertex_entities_through_order_table() {
     };
     let segments =
         crate::test_support::segment_table(vec![segment(27, [52, 53]), segment(28, [53, 54])]);
-    let order = crate::test_support::order_table(vec![
-        crate::feature::definitions::FeatureOrderRow {
-            external_id: 27,
-            internal_id: 4,
-            bitmask: 0,
-            offset: 0,
-        },
-        crate::feature::definitions::FeatureOrderRow {
-            external_id: 28,
-            internal_id: 5,
-            bitmask: 0,
-            offset: 0,
-        },
-    ]);
     let variables = with_points(
         FeatureVariableTable {
             rows_end: 0,
@@ -533,18 +518,90 @@ fn named_trim_vertex_resolves_vertex_entities_through_order_table() {
             v: Some(-3.5),
         }],
     );
+    let trim_row = |external_id| crate::feature::definitions::FeatureTrimEntity {
+        external_id,
+        mode: 0,
+        vertices: [1, 2],
+        kind: crate::feature::definitions::TrimEntityKind::Line,
+        offset: 0,
+    };
+    let ambiguous_trim = crate::feature::definitions::FeatureTrimEntityTable {
+        declared_count: Some(1),
+        entity_ref: None,
+        entry_ref: None,
+        buckets: vec![crate::feature::definitions::FeatureTrimBucket {
+            index: 0,
+            declared_entry_count: 2,
+            decoded_entry_count: Some(2),
+            offset: 0,
+        }],
+        rows: vec![trim_row(27), trim_row(27)],
+        solved_external_ids: Vec::new(),
+        offset: 0,
+    };
     let table = crate::feature::definitions::trim_vertex_table(
         &payload,
         0,
         payload.len(),
         Some(&segments),
         Some(&variables),
+        Some(&ambiguous_trim),
+    )
+    .expect("named vertex table");
+    assert_eq!(table.rows[0].section_coordinates, None);
+    assert_eq!(
+        crate::feature::definitions::resolve_trim_vertex_segment_id(
+            Some(&ambiguous_trim),
+            Some(&segments),
+            27,
+        ),
+        None
+    );
+
+    let incomplete_trim = crate::feature::definitions::FeatureTrimEntityTable {
+        declared_count: Some(1),
+        entity_ref: None,
+        entry_ref: None,
+        buckets: vec![crate::feature::definitions::FeatureTrimBucket {
+            index: 0,
+            declared_entry_count: 2,
+            decoded_entry_count: Some(1),
+            offset: 0,
+        }],
+        rows: vec![trim_row(27)],
+        solved_external_ids: Vec::new(),
+        offset: 0,
+    };
+    let table = crate::feature::definitions::trim_vertex_table(
+        &payload,
+        0,
+        payload.len(),
+        Some(&segments),
+        Some(&variables),
+        Some(&incomplete_trim),
+    )
+    .expect("named vertex table");
+    assert_eq!(table.rows[0].section_coordinates, None);
+    assert_eq!(
+        crate::feature::definitions::resolve_trim_vertex_segment_id(
+            Some(&incomplete_trim),
+            Some(&segments),
+            27,
+        ),
+        None
+    );
+
+    let without_trim = crate::feature::definitions::trim_vertex_table(
+        &payload,
+        0,
+        payload.len(),
+        Some(&segments),
+        Some(&variables),
         None,
-        Some(&order),
     )
     .expect("named vertex table");
     assert_eq!(
-        table.rows[0]
+        without_trim.rows[0]
             .section_coordinates
             .map(cadmpeg_ir::scalar::FinitePoint2::get),
         Some(cadmpeg_ir::math::Point2::new(6.25, -3.5))

@@ -339,13 +339,12 @@ fn section_skamp_shared_endpoint(
         selected,
         unique_decoded_section_segment(definition, selected.entity_id),
     )?;
-    let mut endpoints = segment
+    let endpoints = segment
         .point_ids()
         .into_iter()
         .enumerate()
         .filter(|(_, point_id)| *point_id == selected_point);
-    let (endpoint, _) = endpoints.next()?;
-    endpoints.next().is_none().then_some(())?;
+    let (endpoint, _) = cadmpeg_core::decode::exactly_one(endpoints)?;
     section_skamp_locus(
         definition,
         sketch,
@@ -833,7 +832,7 @@ pub(in super::super) fn section_saved_entity(
             dummy.entity_id == Some(internal_id)
         }
     });
-    crate::uniqueness::exactly_one(matches)
+    cadmpeg_core::decode::exactly_one(matches)
 }
 
 pub(super) fn section_skamp_circular_entity(
@@ -948,9 +947,11 @@ pub(in super::super) fn section_skamp_line_midpoint_sources(
         section_skamp_incidence_point(definition, item)
     };
     let candidate =
-        crate::uniqueness::exactly_one([(first, second), (second, first)].into_iter().filter_map(
-            |(target_item, point_item)| Some((target(target_item)?, point(point_item)?)),
-        ))?;
+        cadmpeg_core::decode::exactly_one(
+            [(first, second), (second, first)].into_iter().filter_map(
+                |(target_item, point_item)| Some((target(target_item)?, point(point_item)?)),
+            ),
+        )?;
     Some(candidate)
 }
 
@@ -962,16 +963,17 @@ pub(in super::super) fn section_skamp_arc_midpoint_source(
     let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) else {
         return None;
     };
-    let candidate =
-        crate::uniqueness::exactly_one([(first, second), (second, first)].into_iter().filter_map(
-            |(target, point)| {
+    let candidate = cadmpeg_core::decode::exactly_one(
+        [(first, second), (second, first)]
+            .into_iter()
+            .filter_map(|(target, point)| {
                 (target.sense == 0 && section_skamp_is_arc(definition, target)).then_some(())?;
                 Some((
                     section_skamp_incidence_point(definition, point)?,
                     section_skamp_arc_midpoint(definition, target, coordinates)?,
                 ))
-            },
-        ))?;
+            }),
+    )?;
     Some(candidate)
 }
 

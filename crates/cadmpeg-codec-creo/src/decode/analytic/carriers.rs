@@ -42,7 +42,8 @@ use super::stored_samples::EPS_STORED_SAMPLE;
 use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -1544,7 +1545,7 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
         .into_iter()
         .filter_map(|(twin, partners)| {
             let partners = partners.into_iter();
-            crate::uniqueness::exactly_one(partners).map(|partner| (twin, partner))
+            cadmpeg_core::decode::exactly_one(partners).map(|partner| (twin, partner))
         })
         .collect()
 }

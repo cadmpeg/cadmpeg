@@ -6434,7 +6434,7 @@ fn unique_positional_prefix_offset(segment: &[u8]) -> Option<usize> {
     }
     let offsets =
         (0..segment.len()).filter(|offset| topology_prefix_fields(segment, *offset).is_some());
-    crate::uniqueness::exactly_one(offsets)
+    cadmpeg_core::decode::exactly_one(offsets)
 }
 
 fn known_curve_face_ids(
@@ -7475,7 +7475,7 @@ fn two_chart_scalar_run(
         return Some((0.25, 1, cursor.checked_add(1)?));
     }
     if body.get(cursor) == Some(&0xa4) {
-        return scalar::ieee7_dict(body, cursor, 0xbfc0)
+        return scalar::ieee7_dict(body, cursor, scalar::DICT_A4_HEAD)
             .filter(|(value, _)| value.is_finite())
             .map(|(value, end)| (value, 1, end));
     }
@@ -8834,7 +8834,8 @@ fn topology_suffix_with_face_ids(
     known_face_ids: Option<&BTreeSet<u32>>,
 ) -> Option<(TopologySuffixCandidate, bool)> {
     let candidates = topology_suffix_candidates(row)?;
-    if let Some(candidate) = crate::uniqueness::exactly_one(candidates.iter().flatten().copied()) {
+    if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.iter().flatten().copied())
+    {
         return Some((candidate, false));
     }
     let legacy = topology_suffix_by_face_ids(&candidates, materialized_face_ids, known_face_ids);
@@ -8873,7 +8874,7 @@ fn topology_suffix_by_complete_body(
                 .get(prefix.end..candidate.start)
                 .is_some_and(|bytes| body::complete_samples(bytes, cache))
     });
-    crate::uniqueness::exactly_one(complete)
+    cadmpeg_core::decode::exactly_one(complete)
 }
 
 fn topology_suffix_by_face_ids(
@@ -8907,7 +8908,7 @@ fn topology_suffix_by_face_ids(
             .flatten()
             .all(|id| ids.contains(&id.get()))
     });
-    crate::uniqueness::exactly_one(role_matches)
+    cadmpeg_core::decode::exactly_one(role_matches)
 }
 
 fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCandidate> {
@@ -8921,7 +8922,8 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
         let Some(candidates) = topology_suffix_candidates(&segment[..row_end]) else {
             continue;
         };
-        if let Some(candidate) = crate::uniqueness::exactly_one(candidates.into_iter().flatten()) {
+        if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.into_iter().flatten())
+        {
             return Some(candidate);
         }
     }

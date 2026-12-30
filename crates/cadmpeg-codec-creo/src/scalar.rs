@@ -573,6 +573,8 @@ pub(crate) fn positive_dict_head(prefix: u8) -> Option<u16> {
     }
 }
 
+pub(crate) const DICT_A4_HEAD: u16 = 0xbfc0;
+
 pub(crate) fn dict_head(prefix: u8) -> Option<u16> {
     if let Some(head) = positive_dict_head(prefix) {
         return Some(head);
@@ -632,7 +634,7 @@ pub(crate) fn decode_two_chart_first_coordinate(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     if data.get(offset) == Some(&0x32) {
-        return ieee8(data, offset, 0xbc);
+        return grouped_lattice_literal(data, offset);
     }
     decode_tabulated_cylinder_first_coordinate(data, offset, cache)
 }
@@ -665,7 +667,7 @@ fn decode_second_coordinate_lane(
         return ieee7(data, offset, 0x3f);
     }
     if head == 0xa4 {
-        return ieee7_dict(data, offset, 0xbf2b_u16.checked_add(u16::from(head))?);
+        return ieee7_dict(data, offset, DICT_A4_HEAD);
     }
     if matches!(head, 0x5c | 0x5e..=0xa3 | 0xa5..=0xdf) {
         return ieee7_dict(data, offset, dict_head(head)?);
@@ -1835,10 +1837,8 @@ fn decode_positional_torus_local_system_slots(
             (1.0, next_cursor)
         } else if token == 0x10 {
             (-1.0, next_cursor)
-        } else if token == 0x19 {
-            ieee8(body, cursor, 0x3c)?
-        } else if token == 0x32 {
-            ieee8(body, cursor, 0xbc)?
+        } else if matches!(token, 0x19 | 0x32) {
+            grouped_lattice_literal(body, cursor)?
         } else if token == 0x41 {
             ieee8(body, cursor, 0xbf)?
         } else if let Some(head) = positive_dict_head(token) {
@@ -2160,7 +2160,7 @@ fn plane_rotation_direction(
 ) -> Option<(f64, usize)> {
     match *body.get(offset)? {
         0x41 | 0x45 | 0x71 | 0xb9 => decode_plane_support_coordinate(body, offset, slot, cache),
-        0xa4 => ieee7_dict(body, offset, 0xbfc0),
+        0xa4 => ieee7_dict(body, offset, DICT_A4_HEAD),
         head => {
             let dict = dict_head(head)?;
             ieee7_dict(body, offset, dict)
@@ -2673,10 +2673,9 @@ pub(crate) fn decode_cylinder_rotation_prefix(
 
 fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     match *data.get(offset)? {
-        0x1a | 0x1b | 0x1f | 0x20 | 0x33 | 0x34 | 0x38 | 0x39 => {
+        0x1a | 0x1b | 0x1f | 0x20 | 0x33 | 0x34 | 0x36 | 0x38 | 0x39 => {
             grouped_lattice_literal(data, offset)
         }
-        0x36 => ieee7(data, offset, 0xbc),
         0x37 => ieee8(data, offset, 0x3c),
         0x00 => {
             let mut view = View::over_retained(data);
@@ -2782,7 +2781,7 @@ pub(crate) fn decode_stateful_scalar_run(
         return value.is_finite().then_some((value, 1, end));
     }
     if matches!(kind, StatefulScalarKind::Pcurve) && token == 0xa4 {
-        let (value, end) = ieee7_dict(body, cursor, 0xbfc0)?;
+        let (value, end) = ieee7_dict(body, cursor, DICT_A4_HEAD)?;
         return value.is_finite().then_some((value, 1, end));
     }
     if matches!(kind, StatefulScalarKind::Pcurve) {
@@ -2924,9 +2923,7 @@ pub(crate) fn decode_stateful_scalar_run(
 pub(crate) fn pcurve_chart_coordinate(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     match *body.get(cursor)? {
         0x41 => ieee8(body, cursor, 0xbf),
-        0x58 => ieee7_dict(body, cursor, 0x3fcc),
-        0x59 => ieee7_dict(body, cursor, 0x3fcd),
-        0x5a => ieee7_dict(body, cursor, 0x3fcf),
+        head @ (0x58 | 0x59 | 0x5a) => ieee7_dict(body, cursor, dict_head(head)?),
         _ => None,
     }
 }
@@ -3171,7 +3168,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         0x18 => {}
         0x19..=0x4a => decode_grouped_ieee(head, view, &mut raw)?,
         0xa4 => {
-            raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
+            raw[..2].copy_from_slice(&DICT_A4_HEAD.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0x4b..=0xdf => {

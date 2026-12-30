@@ -27,7 +27,7 @@ where
     let matches = rows
         .iter()
         .filter(|record| record.parent == Some(parent) && record.name == name);
-    let record = crate::uniqueness::exactly_one(matches)?;
+    let record = cadmpeg_core::decode::exactly_one(matches)?;
     record.payload.scalar()
 }
 
@@ -81,7 +81,7 @@ impl<'a> ObjectTree<'a> {
             .iter()
             .copied()
             .filter(|array| array.payload.is_complete());
-        crate::uniqueness::exactly_one(arrays)
+        cadmpeg_core::decode::exactly_one(arrays)
     }
 
     pub(crate) fn object(&self, offset: usize) -> Option<&'a ObjectRecord> {
@@ -116,7 +116,7 @@ impl<'a> ObjectTree<'a> {
             .range((parent, prefix)..)
             .take_while(|((owner, name), _)| *owner == parent && name.starts_with(prefix))
             .flat_map(|(_, children)| children.iter().copied());
-        crate::uniqueness::exactly_one(matches)
+        cadmpeg_core::decode::exactly_one(matches)
     }
 
     pub(crate) fn elements(&self, array: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
@@ -927,7 +927,7 @@ impl Persistence {
             .string_values
             .iter()
             .filter(|record| record.parent == Some(parent) && record.name == name);
-        let record = crate::uniqueness::exactly_one(matches)?;
+        let record = cadmpeg_core::decode::exactly_one(matches)?;
         record.payload.scalar()?.text()
     }
 }

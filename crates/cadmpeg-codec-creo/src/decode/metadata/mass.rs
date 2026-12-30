@@ -65,7 +65,7 @@ fn bodies(scan: &ContainerScan<'_>, ir: &CadIr) -> BTreeMap<u32, cadmpeg_ir::ids
         };
         let surface =
             crate::identity::numbered_identity(face.surface.as_str(), "creo:visibgeom:surface#");
-        let owner = crate::uniqueness::exactly_one(
+        let owner = cadmpeg_core::decode::exactly_one(
             scan.surfaces
                 .row_owners
                 .iter()

@@ -448,3 +448,47 @@ fn trim_vertex_corner_checks_common_point_for_three_segments() {
         Some(cadmpeg_ir::math::Point2::new(3.0, 4.0))
     );
 }
+
+#[test]
+fn feature_skamps_reads_three_byte_and_ea_ints_in_prototype_items() {
+    // Named prototype with 2 items:
+    // - item 0 (named): ent_id = 16384 (c0 40 00), sense = 16385 (c0 40 01)
+    // - item 1 (extra): entity_id = 16386 (ea 02 40 00), sense = 1
+    let payload = b"skamp_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        \xe0\x01id\0\x01\xe0\x01type\0\x02\xe0\x01flags\0\x00\xe0\x01status\0\x00\
+        \xe0\x01items\0\xf8\x02\xf7\x43\
+        \xe0\x01ent_id\0\xc0\x40\x00\xe0\x01sense\0\xc0\x40\x01\xf1\xf7\x43\xe2\
+        \xea\x02\x40\x00\x01\
+        \xf3\xf7\x42\xe2";
+    let (rows, _) = super::feature_skamps(payload, 0, payload.len());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].items.len(), 2);
+    assert_eq!(rows[0].items[0].entity_id, 16_384);
+    assert_eq!(rows[0].items[0].sense, 16_385);
+    assert_eq!(rows[0].items[1].entity_id, 16_386);
+    assert_eq!(rows[0].items[1].sense, 1);
+}
+
+#[test]
+fn positional_variable_table_handles_extra_bytes_on_row_zero_and_missing_uvar_id_and_stops_at_damage(
+) {
+    let payload = b"\xf8\x03\xf7\x77\xfb\xe2\xf7\x78\
+        \x01\x07\x18\x18\x01\x00\x09\x00\xf1\xf7\x77\xe2\
+        \x02\x07\x18\x18\x01\x00\xf6\x00\xe2\
+        \x01\x08\x18\x18\x01\x00\x0b";
+    let cache = scalar::ScalarCache::from_section(payload);
+    let table = positional_variable_table(payload, 0, payload.len(), 119, &cache)
+        .expect("positional variable table");
+    assert_eq!(table.rows.len(), 3);
+    assert_eq!(table.rows[1].uvar_id, None);
+
+    // A damaged row missing 0xe2 before 0xe0 must stop before swallowing the next record.
+    let damaged = b"\xf8\x03\xf7\x77\xfb\xe2\xf7\x78\
+        \x01\x07\x18\x18\x01\x00\x09\xf1\xf7\x77\xe2\
+        \x02\x07\x18\x18\x01\x00\x0a\xe0\x00next\0\xe2\
+        \x01\x08\x18\x18\x01\x00\x0b";
+    let cache = scalar::ScalarCache::from_section(damaged);
+    let table = positional_variable_table(damaged, 0, damaged.len(), 119, &cache)
+        .expect("damaged variable table keeps earlier row");
+    assert_eq!(table.rows.len(), 1);
+}

@@ -212,7 +212,7 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
                 free_rows.push((row, id));
             }
         }
-        let Some((row, id)) = crate::uniqueness::exactly_one(free_rows.into_iter()) else {
+        let Some((row, id)) = cadmpeg_core::decode::exactly_one(free_rows.into_iter()) else {
             continue;
         };
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(

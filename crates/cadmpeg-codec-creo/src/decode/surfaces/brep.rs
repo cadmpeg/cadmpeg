@@ -60,7 +60,8 @@ use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
 };
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
+use crate::uniqueness::{ExactIdPositions, NumberedIdentityPositions};
+use cadmpeg_core::decode::exactly_one;
 
 use super::NativeSurfaceNamespaces;
 

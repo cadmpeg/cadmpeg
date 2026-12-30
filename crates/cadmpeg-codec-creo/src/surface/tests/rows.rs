@@ -538,3 +538,14 @@ fn compact_cone_body_end_skips_ambiguous_early_close() {
         "must skip ambiguous early close at {first_close}"
     );
 }
+
+#[test]
+fn decode_surface_contour_envelope_scalar_keeps_0x34_value() {
+    let payload = [0x34, 0x10, 0x00];
+    let cache = crate::scalar::ScalarCache::default();
+    let expected = f64::from_bits(0xbc10_0000_0000_0000);
+    assert_eq!(
+        crate::surface::decode_surface_contour_envelope_scalar(&payload, 0, &cache),
+        Some((Some(expected), 3))
+    );
+}

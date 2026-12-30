@@ -7,7 +7,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::operations::lists::{self, Entry, SketchLoops};
 use crate::loss::CreoLossCode;
 use crate::surface::unique_surface_row;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;

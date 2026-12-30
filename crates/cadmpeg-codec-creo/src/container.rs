@@ -448,7 +448,7 @@ pub(crate) struct CurveVisibility {
 impl CurveScan {
     /// The only visible topology row with `id`; an id on two rows names neither.
     pub(crate) fn topology_row(&self, id: u32) -> Option<&CurveTopologyRow> {
-        crate::uniqueness::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
+        cadmpeg_core::decode::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
     }
 
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
@@ -3750,7 +3750,7 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
-    let hole_places = crate::uniqueness::exactly_one(
+    let hole_places = cadmpeg_core::decode::exactly_one(
         sections
             .iter()
             .filter(|section| section.section.name() == "FeatDefs"),

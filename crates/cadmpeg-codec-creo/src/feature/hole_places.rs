@@ -148,7 +148,7 @@ fn transform_start(data: &[u8]) -> Option<usize> {
         };
         read().is_some()
     });
-    crate::uniqueness::exactly_one(starts)
+    cadmpeg_core::decode::exactly_one(starts)
 }
 
 fn placement(data: &[u8], key: u32) -> Option<HolePlace> {

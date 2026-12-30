@@ -6,8 +6,8 @@
 use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::surface::PositionalCylinderFrame;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::geometry::{analytic::LineCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::f64::consts::TAU;

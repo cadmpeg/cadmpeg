@@ -51,8 +51,8 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::{local_system_lanes, normalize};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -1076,7 +1076,7 @@ pub(in super::super) fn class_942_boundary_surface_entity_graph(
         let matches = tables
             .iter()
             .filter(|table| table.feature_id == feature_id && table.table_class_id == class_id);
-        crate::uniqueness::exactly_one(matches)
+        cadmpeg_core::decode::exactly_one(matches)
     };
     let Some(generated) = unique_table(29) else {
         return false;

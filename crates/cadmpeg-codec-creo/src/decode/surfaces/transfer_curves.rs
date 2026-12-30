@@ -35,8 +35,9 @@ use crate::decode::analytic::vertices::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::points_agree_within;
+use cadmpeg_core::decode::exactly_one;
 
 use super::intersection_candidates::{Component, FixedCandidates};
 use super::intersection_resolve::curve_contains_points;

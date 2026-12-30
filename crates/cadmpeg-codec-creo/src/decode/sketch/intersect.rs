@@ -114,19 +114,13 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             for vertex in &table.rows {
                 let mut resolved = Vec::new();
                 for entity_id in &vertex.entities {
-                    let mut matches = definition
-                        .trim_entities
-                        .iter()
-                        .flat_map(|table| &table.rows)
-                        .filter(|entity| entity.external_id == *entity_id);
-                    let external_id = match (matches.next(), matches.next()) {
-                        (Some(entity), None) => trim_segment_id(definition, entity),
-                        (None, None) => segments
-                            .unique_segment(*entity_id)
-                            .map(|segment| segment.external_id),
-                        _ => None,
-                    };
-                    if let Some(external_id) = external_id {
+                    if let Some(external_id) =
+                        crate::feature::definitions::resolve_trim_vertex_segment_id(
+                            definition.trim_entities.as_ref(),
+                            Some(segments),
+                            *entity_id,
+                        )
+                    {
                         resolved.push(external_id);
                     }
                 }
@@ -192,12 +186,11 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         {
             continue;
         }
-        let incident_segments = entities
-            .iter()
-            .filter_map(|id| segments.unique_segment(*id))
-            .collect::<Vec<_>>();
-        if let Some(point_id) = crate::feature::definitions::unique_common_point(&incident_segments)
-        {
+        if let Some(point_id) = crate::feature::definitions::unique_common_point(
+            entities
+                .iter()
+                .filter_map(|id| segments.unique_segment(*id)),
+        ) {
             if let Some(coordinate) = points.get(&point_id) {
                 coordinate_candidates.push((vertex, *coordinate));
             }

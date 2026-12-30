@@ -91,7 +91,7 @@ pub(crate) fn dimensions_with_losses(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<ModelDimension> {
     let fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let Some(field) = crate::uniqueness::exactly_one(fields) else {
+    let Some(field) = cadmpeg_core::decode::exactly_one(fields) else {
         return Vec::new();
     };
     match slots_with_error(payload, field) {
@@ -117,7 +117,7 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
 
 pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
     let fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let field = crate::uniqueness::exactly_one(fields)?;
+    let field = cadmpeg_core::decode::exactly_one(fields)?;
     slots_with_error(payload, field).ok()
 }
 
@@ -160,7 +160,7 @@ fn sole_dimension_of_kind(
     let owned = dimensions
         .iter()
         .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == kind);
-    let row = crate::uniqueness::exactly_one(owned)?;
+    let row = cadmpeg_core::decode::exactly_one(owned)?;
     PositiveReal::new(row.value?)
 }
 
@@ -370,11 +370,7 @@ fn attribute_values(view: &mut View<'_>, count: usize) -> Option<()> {
 }
 
 fn optional_token(view: &mut View<'_>) -> Option<()> {
-    match view.unread() {
-        [0xf1 | 0xf3, ..] => view.skip(1),
-        [0xf4, 0x04, ..] => view.skip(2),
-        _ => Some(()),
-    }
+    psb::skip_wrapper(view, &[0xf1, 0xf3], &[0x04])
 }
 
 fn value(view: &mut View<'_>) -> Option<f64> {

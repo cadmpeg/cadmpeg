@@ -18,10 +18,11 @@ use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::loss::CreoLossCode;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;

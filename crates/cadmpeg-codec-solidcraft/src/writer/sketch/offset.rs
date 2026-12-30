@@ -230,13 +230,12 @@ fn intersections(first: Support, second: Support) -> Vec<Point2> {
         (Support::Line { start, end }, Support::Circle { center, radius })
         | (Support::Circle { center, radius }, Support::Line { start, end }) => {
             let [start, end, center] = [start, end, center].map(math::Point2::from);
-            match planar::line_circle_intersections(start, end, center, radius) {
-                Some(crossings) => crossings.map(|(_, point)| Some(point.into())),
-                None => [
-                    planar::line_circle_touch(start, end, center, radius, OFFSET_AGREEMENT_MM)
-                        .map(|(_, point)| point.into()),
-                    None,
-                ],
+            match planar::line_circle_contacts(start, end, center, radius, OFFSET_AGREEMENT_MM) {
+                planar::LineCircleContacts::Crossings(crossings) => {
+                    crossings.map(|(_, point)| Some(point.into()))
+                }
+                planar::LineCircleContacts::Touch(_, point) => [Some(point.into()), None],
+                planar::LineCircleContacts::None => [None, None],
             }
         }
         (
@@ -563,6 +562,14 @@ mod tests {
             (line(4.0), 2),
         ] {
             assert_eq!(intersections(circle(0.0), second).len(), count);
+        }
+    }
+
+    #[test]
+    fn a_near_tangent_inside_and_outside_is_one_point() {
+        for x in [5.0 + 1.0e-12, 5.0 - 1.0e-12] {
+            let points = intersections(circle(0.0), line(x));
+            assert_eq!(points.len(), 1, "x={x}: {points:?}");
         }
     }
 }

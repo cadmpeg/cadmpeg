@@ -922,9 +922,7 @@ fn line3d_fields(
         )?;
         Some((start, first_checked, second_checked, stored_length))
     });
-    let mut candidates = candidates;
-    let (_, first, second, stored_length) = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let (_, first, second, stored_length) = cadmpeg_core::decode::exactly_one(candidates)?;
     Some((first, second, stored_length))
 }
 
@@ -1127,7 +1125,7 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
         )
     });
     let candidates = explicit.chain(diametric);
-    crate::uniqueness::exactly_one(candidates)
+    cadmpeg_core::decode::exactly_one(candidates)
 }
 
 pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<Result<ReferenceCircle, UnreadRow>> {

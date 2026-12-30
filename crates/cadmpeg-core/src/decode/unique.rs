@@ -4,6 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 
+/// Returns the sole item of `iter`, or `None` when it is empty or yields more than one item.
+pub fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let first = iter.next()?;
+    iter.next().is_none().then_some(first)
+}
+
 /// Indexes `entries` by key, mapping a key that occurs more than once to `None`.
 ///
 /// A repeated key stays in the table as `None`, so a third occurrence cannot
@@ -152,5 +158,12 @@ mod tests {
         insert_unique_with(&mut table, 2, || None);
         insert_unique_with(&mut table, 2, || Some(20));
         assert_eq!(table, HashMap::from([(1, None), (2, None)]));
+    }
+
+    #[test]
+    fn exactly_one_accepts_only_single_item() {
+        assert_eq!(exactly_one(std::iter::empty::<u32>()), None);
+        assert_eq!(exactly_one([7_u32].into_iter()), Some(7));
+        assert_eq!(exactly_one([7_u32, 8].into_iter()), None);
     }
 }

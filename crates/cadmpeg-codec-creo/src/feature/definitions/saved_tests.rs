@@ -332,4 +332,87 @@ fn definitions_keep_local_sys_with_e0_in_scalar_tail() {
     assert!(frame.decoded_values.is_some());
 }
 
+#[test]
+fn saved_section_with_two_conics_skips_only_second_conic_local_sys() {
+    let payload = b"\xe0\x00p_saved_result\0\
+        \xe0\x00entity(conic)\0\xe3\xe0\x01id\0\x01\xe0\x01type\0\x3a\
+        \xe0\x00entity(conic)\0\xe3\xe0\x01id\0\x02\xe0\x01type\0\x3a\
+        \xe0\x02local_sys\0\x18\xe4\
+        \xe0\x00entity(circle)\0\xe3\xe0\x01id\0\x09\
+        \xe0\x02center\0\xf8\x03\x18\xe5\xe0\x02radius\0\x2a\xf0\x00\
+        \xe0\x02local_sys\0\xf9\x04\x03\x18\xe5";
+    let section = super::saved_section(
+        payload,
+        0,
+        payload.len(),
+        &scalar::ScalarCache::default(),
+        None,
+        None,
+    )
+    .expect("saved section parse")
+    .expect("saved section");
+    assert!(section
+        .entities
+        .iter()
+        .any(|entity| matches!(entity, FeatureSavedEntity::Circle(c) if c.entity_id == 9)));
+}
+
+#[test]
+fn saved_section_stops_at_section_local_sys_immediately_after_conic_local_sys() {
+    let payload = b"\xe0\x00p_saved_result\0\
+        \xe0\x00entity(conic)\0\xe3\xe0\x01id\0\x01\xe0\x01type\0\x3a\
+        \xe0\x02local_sys\0\x18\xe4\
+        \xe0\x02local_sys\0\xf9\x04\x03\x18\xe5\
+        \xe0\x00entity(circle)\0\xe3\xe0\x01id\0\x09\
+        \xe0\x02center\0\xf8\x03\x18\xe5\xe0\x02radius\0\x2a\xf0\x00";
+    let section = super::saved_section(
+        payload,
+        0,
+        payload.len(),
+        &scalar::ScalarCache::default(),
+        None,
+        None,
+    )
+    .expect("saved section parse")
+    .expect("saved section");
+    assert!(!section
+        .entities
+        .iter()
+        .any(|entity| matches!(entity, FeatureSavedEntity::Circle(c) if c.entity_id == 9)));
+}
+
+#[test]
+fn failed_named_arc_skips_bytes_before_close_before_positional_replay() {
+    use super::{FeatureOrderRow, FeatureSegmentKind};
+    let mut segment = crate::test_support::feature_segment(FeatureSegmentKind::Arc([1, 2]), 9, 0);
+    segment.arc_orientation = Some(0);
+    let segments = crate::test_support::segment_table(vec![segment]);
+    let order = crate::test_support::order_table(vec![FeatureOrderRow {
+        external_id: 9,
+        internal_id: 4,
+        bitmask: 0,
+        offset: 0,
+    }]);
+    let mut arc_payload = b"\xe0\x00entity(arc)\0\xe3\xe0\x01id\0\xf6\
+        \xe0\x02center\0\xf8\x03\x18\xe5\xe0\x02radius\0\x2a\xf0\x00"
+        .to_vec();
+    // Positional-looking arc row for internal_id 4 before the named close must be skipped.
+    arc_payload.extend_from_slice(
+        b"\x04\xe2\x18\xe5\x2a\xf0\x00\x2a\xf0\x00\x18\xe4\
+          \x18\x2a\xf0\x00\x18\x18\x12\xf1\xf7\x42\xe3",
+    );
+    let arcs = super::saved_circular_entities(
+        &arc_payload,
+        0,
+        arc_payload.len(),
+        &scalar::ScalarCache::default(),
+        Some(&order),
+        Some(&segments),
+    );
+    assert!(
+        arcs.is_empty(),
+        "bytes before failed named arc close must not replay as positional arcs: {arcs:?}"
+    );
+}
+
 mod variable_coordinates;

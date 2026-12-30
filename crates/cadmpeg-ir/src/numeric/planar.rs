@@ -584,6 +584,39 @@ pub fn line_crossing(
     ))
 }
 
+/// Contact points of an infinite line through two endpoints with a circle,
+/// testing [`line_circle_touch`] before [`line_circle_intersections`] so
+/// grazing tangencies within `contact` always yield a single contact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LineCircleContacts {
+    /// Neither a tangency within `contact` nor a real intersection exists.
+    None,
+    /// The line passes within `contact` of being tangent at `(parameter, point)`.
+    Touch(FiniteReal, FinitePoint2),
+    /// Two distinct crossings with the circle.
+    Crossings([(FiniteReal, FinitePoint2); 2]),
+}
+
+/// Find the contact(s) of the infinite line through `start` and `end` with the
+/// circle `(center, radius)`, classifying any line within `contact` of tangency
+/// as [`LineCircleContacts::Touch`] before falling back to
+/// [`line_circle_intersections`].
+pub fn line_circle_contacts(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    radius: f64,
+    contact: f64,
+) -> LineCircleContacts {
+    if let Some((parameter, point)) = line_circle_touch(start, end, center, radius, contact) {
+        return LineCircleContacts::Touch(parameter, point);
+    }
+    match line_circle_intersections(start, end, center, radius) {
+        Some(crossings) => LineCircleContacts::Crossings(crossings),
+        None => LineCircleContacts::None,
+    }
+}
+
 /// Where the infinite line through `start` and `end` touches a circle: the
 /// parameter and the point of the line nearest to `center`, if its distance
 /// from the center is `radius` to within `contact`.
@@ -1546,5 +1579,41 @@ mod tests {
                 false
             });
         assert_eq!(result, Err(crate::math::period::LiftError::Exhausted));
+    }
+
+    #[test]
+    fn line_circle_contacts_checks_touch_before_crossings() {
+        let center = Point2::new(0.0, 0.0);
+        let radius = 1.0;
+        let contact = 1.0e-9;
+        for y in [radius + 1.0e-12, radius - 1.0e-12] {
+            let found = super::line_circle_contacts(
+                Point2::new(-2.0, y),
+                Point2::new(2.0, y),
+                center,
+                radius,
+                contact,
+            );
+            assert!(
+                matches!(found, super::LineCircleContacts::Touch(_, _)),
+                "expected Touch at y={y}, got {found:?}"
+            );
+        }
+        let secant = super::line_circle_contacts(
+            Point2::new(-2.0, radius - 1.0e-6),
+            Point2::new(2.0, radius - 1.0e-6),
+            center,
+            radius,
+            contact,
+        );
+        assert!(matches!(secant, super::LineCircleContacts::Crossings(_)));
+        let miss = super::line_circle_contacts(
+            Point2::new(-2.0, radius + 1.0e-6),
+            Point2::new(2.0, radius + 1.0e-6),
+            center,
+            radius,
+            contact,
+        );
+        assert_eq!(miss, super::LineCircleContacts::None);
     }
 }

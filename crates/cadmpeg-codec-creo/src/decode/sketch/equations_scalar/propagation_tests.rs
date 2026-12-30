@@ -672,3 +672,27 @@ fn opaque_full_width_value_blocks_equality_and_duplicate_key_fill() {
         Some(&Ok(Some(13.25)))
     );
 }
+
+#[test]
+fn undefined_row_beside_value_is_ambiguous_in_all_three_scalar_readers() {
+    let mut source = definition(
+        &equation_body(&[(1, 5, &[0, 1, 2])]),
+        vec![
+            row(6, 42, Some(13.25)),
+            row(6, 42, None),
+            row(6, 51, Some(7.5)),
+            row(6, 51, None),
+            row(5, 0, Some(0.0)),
+        ],
+    );
+    source.variables.as_mut().expect("variables").rows[0].variable_type = VariableType::Radius;
+    source.variables.as_mut().expect("variables").rows[1].variable_type = VariableType::Radius;
+    let radius_key = (VariableType::Radius, 42);
+    let seeds = section_equation_scalar_seed_values(&source);
+    assert_eq!(seeds.get(&radius_key), Some(&None));
+    let equalities = super::section_equation_scalar_equality_values(&source);
+    assert_eq!(equalities.get(&radius_key), Some(&Err(())));
+    let radii =
+        crate::decode::sketch::radii::section_radii_with_coordinates(&source, &BTreeMap::new());
+    assert!(!radii.contains_key(&42));
+}

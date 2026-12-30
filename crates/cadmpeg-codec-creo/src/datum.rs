@@ -397,13 +397,13 @@ fn outline_plane(
     frame: crate::surface::PositionalFrame,
 ) -> Option<DatumPlaneRecord> {
     let [x0, y0, z0, x1, y1, z1] = outline;
-    let mut axes = [(Axis::X, x0, x1), (Axis::Y, y0, y1), (Axis::Z, z0, z1)]
+    let axes = [(Axis::X, x0, x1), (Axis::Y, y0, y1), (Axis::Z, z0, z1)]
         .into_iter()
         .filter(|(_, a, b)| {
             (a - b).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * a.abs().max(b.abs()).max(1.0)
         })
         .map(|(axis, _, _)| axis);
-    let axis = axes.next().filter(|_| axes.next().is_none())?;
+    let axis = cadmpeg_core::decode::exactly_one(axes)?;
     let normal = DatumPlane::new(axis, 0.0)?.normal();
     (crate::vecmath::dot(frame.axis(), normal).abs() >= 1.0 - EPS_DATUM_COORDINATE_AGREEMENT)
         .then_some(())?;

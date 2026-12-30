@@ -12,7 +12,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -358,7 +358,7 @@ pub(in super::super) fn new_sheet_output_surface_id(
         let matches = tables
             .iter()
             .filter(|table| table.feature_id == feature_id && table.table_class_id == class_id);
-        crate::uniqueness::exactly_one(matches)
+        cadmpeg_core::decode::exactly_one(matches)
     };
     let [owner] = unique_table(67)?.entries.as_slice() else {
         return None;
@@ -378,7 +378,7 @@ pub(in super::super) fn new_sheet_output_surface_id(
     let surfaces = surface_rows
         .iter()
         .filter(|row| row.id == output.class_id() && row.feature_id == feature_id);
-    crate::uniqueness::exactly_one(surfaces).map(|surface| surface.id)
+    cadmpeg_core::decode::exactly_one(surfaces).map(|surface| surface.id)
 }
 
 pub(in super::super) fn sweep_output_kind(

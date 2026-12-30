@@ -1171,7 +1171,7 @@ pub(crate) fn affected_ids(
                 offset: row.body_offset.checked_add(offset)?,
             })
         });
-        if let Some(record) = crate::uniqueness::exactly_one(candidates) {
+        if let Some(record) = cadmpeg_core::decode::exactly_one(candidates) {
             parent_owners.insert(record.feature_id);
             result.push(record);
         }
@@ -1899,7 +1899,7 @@ fn to_angle_degrees(
     let angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
-    let angle = crate::uniqueness::exactly_one(angles)?;
+    let angle = cadmpeg_core::decode::exactly_one(angles)?;
     let value = angle.value?;
     let angle = if symmetric {
         RevolutionAngle::Symmetric(value)

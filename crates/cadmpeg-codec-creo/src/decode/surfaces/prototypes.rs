@@ -152,7 +152,7 @@ fn prototype_local_frame(
                     })
                     .and_then(|()| normalize(candidate))
             });
-    let second = crate::uniqueness::exactly_one(second_candidates)?;
+    let second = cadmpeg_core::decode::exactly_one(second_candidates)?;
     let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }

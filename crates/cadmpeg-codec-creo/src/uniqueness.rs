@@ -5,11 +5,6 @@
 use cadmpeg_core::decode::{insert_unique, unique_index};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub(crate) fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
-    let first = iter.next()?;
-    iter.next().is_none().then_some(first)
-}
-
 /// The value that every item states, or nothing when two items differ.
 pub(crate) fn all_equal<T: PartialEq>(mut iter: impl Iterator<Item = T>) -> Option<T> {
     let first = iter.next()?;

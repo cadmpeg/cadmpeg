@@ -368,7 +368,7 @@ fn resolve_edge_dimension(
                 if first_set.intersection(&second_set).next().is_some() {
                     let mut faces = Vec::new();
                     for (own, other) in [(&first_set, &second_set), (&second_set, &first_set)] {
-                        let face = crate::uniqueness::exactly_one(own.difference(other))?;
+                        let face = cadmpeg_core::decode::exactly_one(own.difference(other))?;
                         faces.push(PmiTarget::Face { face: face.clone() });
                     }
                     return Some(DimensionTarget {

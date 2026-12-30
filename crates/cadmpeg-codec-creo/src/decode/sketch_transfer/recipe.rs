@@ -219,7 +219,7 @@ pub(in super::super) fn current_feature_operation(
     let matches = operations
         .iter()
         .filter(|operation| operation.feature_id == feature_id);
-    crate::uniqueness::exactly_one(matches)
+    cadmpeg_core::decode::exactly_one(matches)
 }
 
 pub(in super::super) struct FeatureSchemaClasses<'a> {
@@ -318,7 +318,7 @@ pub(in super::super) fn unique_feature_revolution_extent(
     records: &[crate::feature::rows::FeatureRevolutionExtent],
     feature_id: u32,
 ) -> Option<&crate::feature::rows::FeatureRevolutionExtent> {
-    crate::uniqueness::exactly_one(
+    cadmpeg_core::decode::exactly_one(
         records
             .iter()
             .filter(|record| record.feature_id == feature_id),

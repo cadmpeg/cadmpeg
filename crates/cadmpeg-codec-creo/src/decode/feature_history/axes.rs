@@ -8,8 +8,8 @@ use crate::container::ContainerScan;
 use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::operation::{Profile, RevolutionAxis};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::normalize;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
@@ -223,12 +223,12 @@ pub(super) fn feature_revolution_axis_for_transfer(
         &scan.features.section_transforms,
         feature_id,
     );
-    let mut transforms = scan
+    let transforms = scan
         .features
         .section_transforms
         .iter()
         .filter(|transform| transform.feature_id == Some(feature_id));
-    let transform = transforms.next().filter(|_| transforms.next().is_none());
+    let transform = cadmpeg_core::decode::exactly_one(transforms);
     let axis = match definition.zip(transform) {
         Some((definition, transform)) => {
             let points = source_carriers.resolved_section_points(ctx, definition)?;

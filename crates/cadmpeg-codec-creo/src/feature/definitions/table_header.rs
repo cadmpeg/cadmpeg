@@ -2,7 +2,7 @@
 //! Headers of the section tables that carry no name.
 
 use crate::psb;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 
 #[derive(Debug, Clone, Copy)]
@@ -58,18 +58,9 @@ impl<'a> TableHeader<'a> {
     }
 
     pub(super) fn skip_named_wrapper(payload: &[u8], cursor: usize) -> Option<usize> {
-        if payload
-            .get(cursor)
-            .is_some_and(|byte| matches!(byte, 0xf1 | 0xf3))
-        {
-            cursor.checked_add(1)
-        } else if matches!(
-            payload.get(cursor..cursor.checked_add(2)?),
-            Some([0xf4, 0x04 | 0x05])
-        ) {
-            cursor.checked_add(2)
-        } else {
-            Some(cursor)
-        }
+        let mut view = View::over_retained(payload);
+        view.seek(cursor)?;
+        psb::skip_wrapper(&mut view, &[0xf1, 0xf3], &[0x04, 0x05])?;
+        Some(view.position())
     }
 }

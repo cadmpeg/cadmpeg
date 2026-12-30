@@ -163,15 +163,21 @@ pub(crate) fn array_header(
     Ok(ArrayHeader { count, class })
 }
 
+/// Skip an optional single-byte wrapper in `singles` or two-byte `f4 <sub>`
+/// wrapper with `sub` in `f4_subs`.
+pub(crate) fn skip_wrapper(view: &mut View<'_>, singles: &[u8], f4_subs: &[u8]) -> Option<()> {
+    match view.unread() {
+        [byte, ..] if singles.contains(byte) => view.skip(1),
+        [0xf4, sub, ..] if f4_subs.contains(sub) => view.skip(2),
+        _ => Some(()),
+    }
+}
+
 /// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
 /// `f4 04`, and pass over the null elements before its first element. Return the
 /// header and the number of those null elements.
 pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usize)> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
+    skip_wrapper(view, &[0xf1, 0xf2, 0xf3], &[0x04])?;
     let header = array_header(view, compact).ok()?;
     let mut nulls = 0_usize;
     while view.unread().first() == Some(&0xe1) {

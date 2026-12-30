@@ -36,7 +36,7 @@ use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::identity::{
     compose_checked, FEATURE_EXTRUSION_VERTEX_ORBIT, FEATURE_REVOLUTION_VERTEX_ORBIT,
 };
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -119,6 +119,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             ),
         );
     }
+    let counts = definition_id_counts(scan);
     let resolved_sections = source_carriers.resolved_sections();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
@@ -338,7 +339,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     })?;
             }
         }
-        let counts = crate::decode::sketch_ids::definition_id_counts(scan);
         let repeated = crate::decode::sweep::surfaces::repeated_saved_spline_entity_ids(definition);
         for spline in saved_section_entities(definition).filter_map(|entity| match entity {
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),

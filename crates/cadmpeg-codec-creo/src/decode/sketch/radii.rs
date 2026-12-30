@@ -75,6 +75,8 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, segment.radius_ref, radius);
         }
     }
+    let mut invalid_scalar_radius_ids = BTreeSet::new();
+    let mut radius_lanes = BTreeMap::<u32, Vec<crate::feature::definitions::ScalarLane>>::new();
     for row in definition
         .variables
         .iter()
@@ -82,12 +84,17 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         .flat_map(|table| &table.rows)
     {
         if row.variable_type == VariableType::Radius {
-            if let Some(value) = row
-                .value
-                .value()
-                .filter(|value| value.is_finite() && *value > 0.0)
-            {
-                append_radius_candidate(&mut candidates, row.key, value);
+            radius_lanes.entry(row.key).or_default().push(row.value);
+        }
+    }
+    for (key, lanes) in radius_lanes {
+        match crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()) {
+            Ok(Some(value)) if value.get() > 0.0 => {
+                append_radius_candidate(&mut candidates, key, value.get());
+            }
+            Ok(_) => {}
+            Err(()) => {
+                invalid_scalar_radius_ids.insert(key);
             }
         }
     }
@@ -233,7 +240,6 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         }
     }
     let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
-    let mut invalid_scalar_radius_ids = BTreeSet::new();
     if let Some(variables) = definition
         .variables
         .as_ref()
@@ -404,7 +410,7 @@ fn unique_section_radius_arc(
                 || segment.point_ids() == [second_point, first_point])
             && table.rows.get(segment.external_id).is_some()
     });
-    crate::uniqueness::exactly_one(matching)
+    cadmpeg_core::decode::exactly_one(matching)
 }
 
 #[derive(Clone, Copy)]

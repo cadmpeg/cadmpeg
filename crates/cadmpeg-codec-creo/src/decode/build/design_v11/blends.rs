@@ -43,9 +43,8 @@ fn input_edges(
                 .chain(&curves.nonvisible_topology_rows)
                 .filter(|row| row.id == *id)
                 .map(|row| Some(row.feature_id));
-            let mut generators = labelled.chain(positional);
-            let generator = generators.next()??;
-            generators.next().is_none().then_some(())?;
+            let generators = labelled.chain(positional);
+            let generator = cadmpeg_core::decode::exactly_one(generators)??;
             let owner = FeatureId::mint(format!("{FEATURE}{generator}")).ok()?;
             (order.get(&owner)? < place).then_some((owner, *id))
         })
@@ -61,7 +60,7 @@ fn stored_edges(scan: &ContainerScan<'_>, feature: u32) -> Option<EdgeSources> {
         .rows
         .iter()
         .filter(|row| row.feature_id == feature);
-    let row = crate::uniqueness::exactly_one(rows)?;
+    let row = cadmpeg_core::decode::exactly_one(rows)?;
     let section =
         scan.framing.sections.iter().find(|section| {
             section.name() == "AllFeatur" && section.offset() == row.stream_offset

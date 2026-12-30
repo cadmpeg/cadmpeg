@@ -848,19 +848,24 @@ pub(in super::super) fn line_arc_intersect(
         return false;
     }
     let parameter_tolerance = tolerance / length;
-    cadmpeg_ir::numeric::planar::line_circle_intersections(
+    let accepts = |(t, point): (cadmpeg_ir::scalar::FiniteReal, FinitePoint2)| {
+        (-parameter_tolerance..=1.0 + parameter_tolerance).contains(&t.get())
+            && point_on_profile_arc([point.u, point.v], arc, tolerance)
+            && !permitted_contact([point.u, point.v], contacts, tolerance)
+    };
+    match cadmpeg_ir::numeric::planar::line_circle_contacts(
         start,
         end,
         Point2::new(arc.0[0], arc.0[1]),
         arc.1,
-    )
-    .is_some_and(|parameters| {
-        parameters.into_iter().any(|(t, point)| {
-            (-parameter_tolerance..=1.0 + parameter_tolerance).contains(&t.get())
-                && point_on_profile_arc([point.u, point.v], arc, tolerance)
-                && !permitted_contact([point.u, point.v], contacts, tolerance)
-        })
-    })
+        tolerance,
+    ) {
+        cadmpeg_ir::numeric::planar::LineCircleContacts::None => false,
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Touch(t, point) => accepts((t, point)),
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Crossings(parameters) => {
+            parameters.into_iter().any(accepts)
+        }
+    }
 }
 
 pub(in super::super) fn arcs_intersect(

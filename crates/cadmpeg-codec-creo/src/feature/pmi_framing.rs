@@ -216,7 +216,7 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
         }
         (compact(&mut view)? == owner).then_some(view.position())
     });
-    crate::uniqueness::exactly_one(ends)
+    cadmpeg_core::decode::exactly_one(ends)
 }
 
 pub(crate) fn positional_prefix(mut row: View<'_>) -> Option<GeometricTolerancePrefix<'_>> {
@@ -556,7 +556,7 @@ pub(super) fn class_reference(view: &mut View<'_>) -> Option<u32> {
 
 pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {
     let offsets = find_iter(view.window(), needle);
-    let offset = crate::uniqueness::exactly_one(offsets)?;
+    let offset = cadmpeg_core::decode::exactly_one(offsets)?;
     view.start().checked_add(offset)
 }
 

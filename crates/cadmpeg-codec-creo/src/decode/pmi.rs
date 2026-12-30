@@ -620,7 +620,7 @@ fn section<'a>(scan: &'a ContainerScan<'_>, name: &str) -> Option<View<'a>> {
         .sections
         .iter()
         .filter(|section| section.name() == name);
-    let section = crate::uniqueness::exactly_one(sections)?;
+    let section = cadmpeg_core::decode::exactly_one(sections)?;
     View::over_retained(&scan.framing.data).child(section.offset(), section.end())
 }
 

@@ -143,7 +143,7 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
                     || outside().all(|distance| distance < -tolerance))
         }
     });
-    let boundary = crate::uniqueness::exactly_one(candidates)?;
+    let boundary = cadmpeg_core::decode::exactly_one(candidates)?;
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         boundary.curve,
     )))

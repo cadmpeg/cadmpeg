@@ -1186,7 +1186,7 @@ fn select_stored_frame_carrier_pcurve_branches(
                     carrier,
                 )
             });
-            if let Some(candidate) = crate::uniqueness::exactly_one(retained) {
+            if let Some(candidate) = cadmpeg_core::decode::exactly_one(retained) {
                 let selected = vec![candidate];
                 domains.insert(plane_id, selected);
             }
@@ -1203,16 +1203,13 @@ fn unique_tangent_candidate(
     options: &[PlaneCandidate],
     witnesses: &[super::equations::CylinderEquation],
 ) -> Option<PlaneCandidate> {
-    let mut retained = options.iter().copied().filter(|candidate| {
+    let retained = options.iter().copied().filter(|candidate| {
         witnesses
             .iter()
             .copied()
             .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
     });
-    match (retained.next(), retained.next()) {
-        (Some(candidate), None) => Some(candidate),
-        _ => None,
-    }
+    cadmpeg_core::decode::exactly_one(retained)
 }
 
 fn retain_arc_consistent_side(

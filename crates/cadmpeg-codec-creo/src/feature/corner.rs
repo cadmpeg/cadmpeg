@@ -5,8 +5,7 @@
 
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::{
-    circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
-    point_segment_distance,
+    circle_touch, line_circle_contacts, line_crossing, point_segment_distance, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 
@@ -88,15 +87,18 @@ fn segment_circle(
     radius: f64,
 ) -> Option<FinitePoint2> {
     let contact = EPS_CORNER * radius;
-    if let Some((_, point)) = line_circle_touch(start.get(), end.get(), center, radius, contact) {
-        return (point_segment_distance(point, start, end) <= contact).then_some(point);
+    match line_circle_contacts(start.get(), end.get(), center, radius, contact) {
+        LineCircleContacts::None => None,
+        LineCircleContacts::Touch(_, point) => {
+            (point_segment_distance(point, start, end) <= contact).then_some(point)
+        }
+        LineCircleContacts::Crossings(crossings) => crate::uniqueness::all_equal(
+            crossings
+                .into_iter()
+                .map(|(_, point)| point)
+                .filter(|point| point_segment_distance(*point, start, end) <= contact),
+        ),
     }
-    crate::uniqueness::all_equal(
-        line_circle_intersections(start.get(), end.get(), center, radius)?
-            .into_iter()
-            .map(|(_, point)| point)
-            .filter(|point| point_segment_distance(*point, start, end) <= contact),
-    )
 }
 
 fn tangent_circles(

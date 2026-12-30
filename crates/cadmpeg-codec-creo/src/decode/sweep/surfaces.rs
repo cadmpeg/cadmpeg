@@ -1636,7 +1636,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
             } else {
                 crate::surface::SurfaceKind::Cylinder
             };
-            crate::uniqueness::exactly_one(owners)
+            cadmpeg_core::decode::exactly_one(owners)
                 .is_some_and(|o| o.feature_id == row.feature_id && o.kind == expected)
                 && (is_cone
                     || crate::surface::unique_surface_parameter(
@@ -1652,7 +1652,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
                 .datum_cylinders
                 .iter()
                 .filter(|s| s.id == revolved_face);
-            crate::uniqueness::exactly_one(owners)
+            cadmpeg_core::decode::exactly_one(owners)
                 .is_some_and(|o| o.feature_id == row.feature_id && o.frame.length().is_some())
         } else {
             false
@@ -1726,7 +1726,7 @@ fn hole_generator_patch<'a>(
         )?;
         (frame, bounds)
     } else if surface.id.as_str().starts_with("creo:actdatums:surface#") {
-        let datum = crate::uniqueness::exactly_one(
+        let datum = cadmpeg_core::decode::exactly_one(
             scan.planes
                 .datum_cylinders
                 .iter()
@@ -1734,7 +1734,7 @@ fn hole_generator_patch<'a>(
         )?;
         (datum.feature_id == owner).then_some(())?;
         let section =
-            crate::uniqueness::exactly_one(scan.framing.sections.iter().filter(|section| {
+            cadmpeg_core::decode::exactly_one(scan.framing.sections.iter().filter(|section| {
                 section.name() == "ActDatums" && section.contains(datum.offset_in_payload)
             }))?;
         let (payload, rows, cache) = actdatums
@@ -1810,7 +1810,7 @@ pub(in crate::decode) fn transfer_hole_generators(
         let Some(points) = points.get(&row.id).copied() else {
             continue;
         };
-        let record = crate::uniqueness::exactly_one(
+        let record = cadmpeg_core::decode::exactly_one(
             scan.curves
                 .parameters
                 .iter()
