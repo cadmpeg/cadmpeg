@@ -627,10 +627,12 @@ pub(in crate::decode::build) struct TorusParameterCoverage {
 }
 
 pub(super) fn torus_parameter_coverage(scan: &ContainerScan) -> TorusParameterCoverage {
-    let rows = scan.surfaces.parameters.iter().filter_map(|record| {
-        crate::surface::unique_surface_row(&scan.surfaces.rows, record.surface_id)
-            .map(|row| (record, row))
-    });
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let rows = scan
+        .surfaces
+        .parameters
+        .iter()
+        .filter_map(|record| Some((record, unique_rows.get(record.surface_id)?)));
     TorusParameterCoverage {
         radius_overrides: rows
             .clone()

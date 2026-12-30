@@ -68,6 +68,8 @@ mod design;
 mod physics;
 mod physx;
 
+use physics::chain::Chains;
+
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
 const DEFAULT_METERS_PER_UNIT: f64 = 0.01;
@@ -260,6 +262,7 @@ const API_SCHEMAS_READ: &[&str] = &[
     "PhysicsMeshCollisionAPI",
     "PhysicsArticulationRootAPI",
     "PhysicsMaterialAPI",
+    crate::schema::physics::FILTERED_PAIRS_API,
     crate::design::MATERIAL_DATA_API,
     crate::brep::solid::VERTEX_POINT_API,
     crate::brep::solid::EDGE_CURVE_API,
@@ -291,6 +294,7 @@ struct Builder<'s, 'l, 'c, 'a> {
     ctx: &'c DecodeContext<'a>,
     layers: &'s crate::layers::Layers<'a>,
     stage: &'s Stage<'l>,
+    chains: Chains,
     scale: f64,
     kilograms_per_unit: f64,
     ir: &'s mut CadIr,
@@ -336,6 +340,7 @@ pub(crate) fn build<'a>(
         ctx,
         layers,
         stage: &stage,
+        chains: Chains::of(&stage, metrics.scale),
         scale: metrics.scale,
         kilograms_per_unit: metrics.kilograms_per_unit,
         ir,
@@ -586,8 +591,12 @@ impl Builder<'_, '_, '_, '_> {
             let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
             self.pending_joints.push(physics::PendingJoint {
                 path: prim.path.clone(),
+                chained: false,
                 data,
             });
+            return Ok(false);
+        }
+        if self.chains.link(prim) {
             return Ok(false);
         }
         let role = role(prim.type_name());
@@ -612,7 +621,7 @@ impl Builder<'_, '_, '_, '_> {
             Role::Mesh | Role::NurbsPatch if self.is_fallback_brep(prim) => {
                 return Ok(false);
             }
-            Role::Group if holds_only_shading(stage, prim) => {
+            Role::Group if holds_only_shading(stage, prim, &self.chains) => {
                 for child in prim.children.clone() {
                     self.collect_unplaced(child)?;
                 }
@@ -1860,7 +1869,7 @@ fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
         .unwrap_or(&prim.name)
 }
 
-fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
+fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>, chains: &Chains) -> bool {
     !prim.children.is_empty()
         && prim.children.iter().all(|child| {
             stage.prims.get(*child).is_some_and(|child| {
@@ -1869,9 +1878,10 @@ fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
                     .and_then(crate::schema::physics::JointType::of)
                     .is_some()
                     || physx::is_scene_type(child.type_name())
+                    || chains.link(child)
                     || match role(child.type_name()) {
                         Role::Consumed => true,
-                        Role::Group => holds_only_shading(stage, child),
+                        Role::Group => holds_only_shading(stage, child, chains),
                         _ => false,
                     }
             })

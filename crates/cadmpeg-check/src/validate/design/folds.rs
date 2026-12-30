@@ -7,6 +7,8 @@
 //! that is a conic is not straight; the plane is checked through the far end
 //! of each edge, within the linear tolerance.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::{InputReference, Relation};
@@ -111,7 +113,12 @@ fn check_fold(matcher: &Matcher<'_>, picks: &[Picked], linear: f64) -> Option<&'
         .collect::<Option<Vec<Vector3>>>()?;
     let mut normal = Vector3::new(0.0, 0.0, 0.0);
     for (at, first) in spokes.iter().enumerate() {
-        for second in &spokes[at + 1..] {
+        for second in at
+            .checked_add(1_usize)
+            .and_then(|start| spokes.get(start..))
+            .into_iter()
+            .flatten()
+        {
             let cross = first.cross(*second);
             if cross.norm() > normal.norm() {
                 normal = cross;

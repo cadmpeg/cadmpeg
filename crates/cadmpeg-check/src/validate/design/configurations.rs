@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configurations and arrangements (§5.1, §5.11).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::graph::keyed_cycles;
@@ -141,9 +143,12 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
     let mut positions = BTreeMap::<(&str, u32), usize>::new();
     for configuration in &design.configurations {
         if let Some(position) = configuration.position {
-            *positions
+            let slot = positions
                 .entry((configuration.scope.as_str(), position))
-                .or_default() += 1;
+                .or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
         }
     }
     for ((scope, position), count) in positions {
@@ -237,7 +242,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             ArrangementRef::Named(_) => None,
         });
         check_scope_arrangements(index, ids, prototype, id, true, findings);
-        if !design.parameters.is_empty() && !prototype.is_some_and(|p| index.scopes.contains_key(p))
+        if !design.parameters.is_empty() && prototype.is_none_or(|p| !index.scopes.contains_key(p))
         {
             super::error(
                 findings,

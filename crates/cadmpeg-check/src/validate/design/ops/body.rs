@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Patterns, template instances, and body operations (§6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -370,10 +372,13 @@ fn check_generated_members(
     else {
         return;
     };
+    let Some(start) = at.checked_add(1_usize) else {
+        return;
+    };
     let wanted: BTreeSet<&str> = listed.iter().copied().collect();
     let following: BTreeSet<&str> = keys
         .iter()
-        .skip(at + 1)
+        .skip(start)
         .take(wanted.len())
         .filter_map(|key| match key {
             MemberKey::Feature(id) => Some(*id),
@@ -562,7 +567,9 @@ pub(super) fn check_layout(
                 }) = stage
                 {
                     if at > 0
-                        && made.is_some_and(|made| *count == 0 || made % u64::from(*count) != 0)
+                        && made.is_some_and(|made| {
+                            *count == 0 || made.checked_rem(u64::from(*count)) != Some(0)
+                        })
                     {
                         error(
                             findings,
@@ -689,7 +696,9 @@ fn instances(stage: &CompositeStage) -> Option<u64> {
         CompositeStage::Linear(LinearLayout { first, second, .. }) => {
             let first = literal_count(&first.run.spacing).map(u64::from)?;
             match second {
-                Some(second) => Some(first * literal_count(&second.run.spacing).map(u64::from)?),
+                Some(second) => {
+                    first.checked_mul(literal_count(&second.run.spacing).map(u64::from)?)
+                }
                 None => Some(first),
             }
         }
@@ -698,7 +707,7 @@ fn instances(stage: &CompositeStage) -> Option<u64> {
         }) => {
             let angular = run(&angular.spacing)?;
             match radial {
-                Some(radial) => Some(angular * literal_count(&radial.spacing).map(u64::from)?),
+                Some(radial) => angular.checked_mul(literal_count(&radial.spacing).map(u64::from)?),
                 None => Some(angular),
             }
         }

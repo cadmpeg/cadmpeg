@@ -52,11 +52,15 @@ def rack(result):
     return [] if close(turned, expected) else [f"pinion {turned:.4f} deg is not 36 deg/m x {travel:.5f} m"]
 
 
-def fall(result, seconds=1.0, gravity=9.81):
-    position = result["/World/Ball"]["position"]
+def fallen(seconds, gravity=9.81):
     steps = round(seconds / STEP)
     # Semi-implicit Euler: the drop after n steps is g dt^2 n (n + 1) / 2.
-    drop = gravity * STEP * STEP * steps * (steps + 1) / 2.0
+    return gravity * STEP * STEP * steps * (steps + 1) / 2.0
+
+
+def fall(result):
+    position = result["/World/Ball"]["position"]
+    drop = fallen(1.0)
     failures = []
     if not close(position[0], 0.1):
         failures.append(f"x {position[0]:.5f} m is not 0.1 m")
@@ -147,6 +151,26 @@ CAD_CASES = [
         ["/Occurrence", "/Occurrence_1/Occurrence", "/Occurrence_1/Occurrence_1"],
         lambda result: held(result, {}, placed=False),
         1.0,
+    ),
+    # One part stands on another one, which is grounded. Faces that touch hold it
+    # up, with or without a pin in it. The pin alone lets it fall.
+    (
+        "alibre/M01a.AD_ASM",
+        ["/M01a/P01a_1_", "/M01a/P01a_2_"],
+        lambda result: held(result, {}),
+        1.0,
+    ),
+    (
+        "alibre/M02b.AD_ASM",
+        ["/M02b/P03a_1_", "/M02b/P16a_1_"],
+        lambda result: held(result, {}),
+        1.0,
+    ),
+    (
+        "alibre/M02a.AD_ASM",
+        ["/M02a/P03a_1_", "/M02a/P16a_1_"],
+        lambda result: held(result, {"/M02a/P16a_1_": fallen(0.5)}),
+        0.5,
     ),
 ]
 

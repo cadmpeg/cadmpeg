@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registry dispatch for bounded feature-only scans.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::scan::ScanZip;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View};
 use cadmpeg_core::scan::{DesignScan, ScanBudget, ScanClock, ScanLimits, ScanReader, StopReason};
@@ -89,7 +91,10 @@ fn detect(
         return detect_zip(catalog, input, budget);
     }
     let length = input.window().len().min(DETECTION_PREFIX_BYTES);
-    reader.take(length - head.window().len())?;
+    let rest = length
+        .checked_sub(head.window().len())
+        .ok_or(StopReason::SourceBytes)?;
+    reader.take(rest)?;
     let end = input
         .start()
         .checked_add(length)

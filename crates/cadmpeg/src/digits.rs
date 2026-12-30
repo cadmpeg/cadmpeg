@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Numbers as tables print them, rounded to a count of significant digits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) fn number(value: f64) -> String {
     significant(value, 11)
 }
@@ -20,7 +22,10 @@ pub(crate) fn significant(value: f64, precision: u8) -> String {
         return scientific;
     };
     if (-5..=i32::from(precision)).contains(&exponent) {
-        let Ok(decimals) = usize::try_from(i32::from(precision) - exponent) else {
+        let Some(decimals) = i32::from(precision)
+            .checked_sub(exponent)
+            .and_then(|diff| usize::try_from(diff).ok())
+        else {
             return scientific;
         };
         let fixed = format!("{value:.decimals$}");

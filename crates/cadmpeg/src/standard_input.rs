@@ -2,6 +2,8 @@
 //! `-` as a single-file input: standard input, copied to a file so that
 //! detection and the codecs can seek in it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,7 @@ use anyhow::{bail, Context, Result};
 
 // resource-cap: MAX_STANDARD_INPUT_BYTES = N
 const MAX_STANDARD_INPUT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const STANDARD_INPUT_TAKE_LIMIT: u64 = MAX_STANDARD_INPUT_BYTES + 1;
 
 static SPOOLED: OnceLock<PathBuf> = OnceLock::new();
 
@@ -26,7 +29,7 @@ pub(crate) fn spool(path: &mut PathBuf) -> Result<Option<tempfile::TempDir>> {
     let mut file =
         File::create(&spooled).with_context(|| format!("creating {}", spooled.display()))?;
     let copied = std::io::copy(
-        &mut std::io::stdin().lock().take(MAX_STANDARD_INPUT_BYTES + 1),
+        &mut std::io::stdin().lock().take(STANDARD_INPUT_TAKE_LIMIT),
         &mut file,
     )
     .context("reading standard input")?;

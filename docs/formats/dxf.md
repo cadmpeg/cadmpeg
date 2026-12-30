@@ -78,3 +78,16 @@ Entities `3DSOLID`, `BODY`, `REGION`, and `SURFACE` carry ACIS/ASM B-rep payload
 
 - **Inline obfuscated SAT (`AC1015` through `AC1024`):** Stored in group codes `1` (line start) and `3` (line continuation) within the entity. Printable ASCII bytes in `0x21..=0x7E` are encoded as `0x9F - b`, and `'A'` (`0x41`) is encoded as the two-byte sequence `"^ "` (`0x5E 0x20`). Decoded lines open with a numeric ACIS header version line and close with `End-of-ACIS-data`.
 - **`ACDSDATA` binary SAB (`AC1027` and `AC1032`):** Stored in `ACDSRECORD` properties named `ASM_Data` under schema `AcDb3DSolid_ASM_Data` as raw bytes (`310` in binary DXF) or hex-encoded byte chunks (`310` in ASCII DXF). Concatenated chunks open with `ACIS BinaryFile` or `ASM BinaryFile`.
+
+## 5. Character encoding (`$DWGCODEPAGE`)
+
+- **`AC1021` and later (`AutoCAD` 2007+):** Strings in ASCII and binary DXF are encoded as UTF-8.
+- **Pre-`AC1021` (`AC1006` through `AC1018`):** Strings (layer names, block names, text entities, comments) are decoded using the legacy single-byte codepage named by `$DWGCODEPAGE` (defaulting to `ANSI_1252` when absent). Supported single-byte tables include Windows ANSI codepages (`ANSI_1250`–`ANSI_1258`, `ANSI_874`), DOS/OEM codepages (`DOS437`, `DOS850`, `DOS852`, `DOS866`), and `ISO8859-1`–`ISO8859-15`. Unsupported or multi-byte codepages containing non-ASCII bytes emit a structured loss (`dxf/codepage.unsupported`).
+
+## 6. Coordinate systems, units, and entity lowering
+
+- **Drawing units:** `$INSUNITS` (`1..=24`) maps drawing coordinates to canonical millimetres, falling back to `$MEASUREMENT` (`0` = inches, `1` = millimetres) when `$INSUNITS` is `0` or absent.
+- **Arbitrary Axis Algorithm (OCS/ECS to WCS):** Planar entities with optional extrusion normal `(210, 220, 230)` (default `(0, 0, 1)`) form an orthonormal `(Ax, Ay, Az)` frame using `|Az.x| < 1/64 && |Az.y| < 1/64 ? Y × Az : Z × Az` for `Ax`, and `Az × Ax` for `Ay`. Degenerate or non-finite normals are skipped with `dxf/entity.degenerate`.
+- **Tables and color resolution:** `TABLES` -> `LAYER` records (name `2`, flags `70`, ACI color `62`, true color `420`, linetype `6`, lineweight `370`) map to `PresentationLayer` entries (`visible` false when frozen `70 & 1` or color negative). Entity colors prefer 24-bit true color (`420`) over ACI (`62`, where `0` is `ByBlock` and `256` is `ByLayer`) using the standard 256-entry ACI palette. `LTYPE` records are parsed into structured table records.
+- **Lowered entities:** `LINE`, `POINT`, `CIRCLE`, `ARC`, `ELLIPSE`, `LWPOLYLINE` (with bulge arcs), `POLYLINE`/`VERTEX`/`SEQEND` (2D OCS with bulge, 3D WCS, polygon mesh `70 & 16`, polyface mesh `70 & 64`), `SPLINE` (rational/non-rational control-point NURBS and fit-point cubic B-spline interpolation), `3DFACE`, `SOLID`/`TRACE` (bowtie order `0, 1, 3, 2`), `TEXT`, `MTEXT`, and `INSERT` (including base point, scale/reflection, OCS rotation, extrusion, and `rows × cols` grid arrays with cycle and missing-block guards).
+- **Pending items:** ACIS/ASM B-rep payloads (`3DSOLID`, `BODY`, `REGION`, `SURFACE`) emit `dxf/acis.decode-pending`. Unlowered entity types (such as `HATCH`, `DIMENSION`, `LEADER`, `VIEWPORT`) emit `dxf/entities.decode-pending`.

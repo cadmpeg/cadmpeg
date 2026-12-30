@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Straight-line canonical compact JSON emission for native records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::push_json_str;
 
 pub(super) fn format_u64(mut value: u64, buf: &mut [u8; 20]) -> &str {
+    const DIGITS: &[u8; 10] = b"0123456789";
     let mut pos = buf.len();
-    loop {
-        pos -= 1;
-        buf[pos] = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        value /= 10;
+    while let Some(next) = pos.checked_sub(1) {
+        let Some(rem) = value.checked_rem(10).and_then(|r| usize::try_from(r).ok()) else {
+            break;
+        };
+        let Some(digit) = DIGITS.get(rem) else {
+            break;
+        };
+        pos = next;
+        buf[pos] = *digit;
+        let Some(quot) = value.checked_div(10) else {
+            break;
+        };
+        value = quot;
         if value == 0 {
             break;
         }
@@ -59,10 +71,21 @@ fn push_hex_bytes(out: &mut String, raw: &[u8]) {
     let mut buf = [0_u8; 256];
     for chunk in raw.chunks(128) {
         for (i, &byte) in chunk.iter().enumerate() {
-            buf[i * 2] = HEX[usize::from(byte >> 4)];
-            buf[i * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+            let Some(hi_idx) = i.checked_mul(2) else {
+                break;
+            };
+            let Some(lo_idx) = hi_idx.checked_add(1) else {
+                break;
+            };
+            buf[hi_idx] = HEX[usize::from(byte >> 4)];
+            buf[lo_idx] = HEX[usize::from(byte & 0x0f)];
         }
-        if let Ok(text) = std::str::from_utf8(&buf[..chunk.len() * 2]) {
+        if let Some(text) = chunk
+            .len()
+            .checked_mul(2)
+            .and_then(|hex_len| buf.get(..hex_len))
+            .and_then(|slice| std::str::from_utf8(slice).ok())
+        {
             out.push_str(text);
         }
     }
@@ -116,13 +139,21 @@ impl CanonicalWriter {
 
     fn enter(&mut self, open: char) {
         self.out.push(open);
-        self.depth += 1;
-        self.max_depth = self.max_depth.max(self.depth);
+        if let Some(depth) = self.depth.checked_add(1) {
+            self.depth = depth;
+            self.max_depth = self.max_depth.max(depth);
+        } else {
+            self.invalid = true;
+        }
     }
 
     fn leave(&mut self, close: char) {
         self.out.push(close);
-        self.depth -= 1;
+        if let Some(depth) = self.depth.checked_sub(1) {
+            self.depth = depth;
+        } else {
+            self.invalid = true;
+        }
     }
 }
 
