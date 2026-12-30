@@ -359,25 +359,108 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
 }
 
 #[test]
-fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
-    let mut losses = Vec::new();
-    let channels = crate::materials::named_act_channels(
-        format_args!("f3d:test:binding#7"),
-        crate::materials::ActLookup::Ambiguous,
-        &mut losses,
-    )
-    .expect("ambiguous channels");
-    assert!(channels.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::ActEntityAmbiguous.kind()
+fn bind_with_body_bindings_keeps_last_act_entity_and_reports_conflict_only_when_differing() {
+    use crate::test_support::appearance_fixture::{
+        f3d_with_appearance_record_and_assets, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
+    };
+    use crate::test_support::protein_fixture::GENERATED_COLOR;
+    use cadmpeg_f3d_native::records::act::{ActChannelGroup, ActEntity, ActTableRow};
+    use cadmpeg_f3d_native::records::identity::Located;
+    use std::collections::BTreeMap;
+
+    let make_act = |record: u32, entity_id: &str, guid: &str| {
+        ActEntity::try_new(
+            format!("f3d:ACT1/BulkStream.dat:act-entity#{record}"),
+            record,
+            entity_id.to_owned(),
+            Some(ActTableRow::new(0).unwrap()),
+            ActChannelGroup::try_new(
+                100,
+                Some(200),
+                "261".to_owned().try_into().unwrap(),
+                BTreeMap::from([(
+                    "Appearance".into(),
+                    Located {
+                        value: guid.to_owned().try_into().unwrap(),
+                        offset: 120,
+                    },
+                )]),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+
+    const GUID_A: &str = "11111111-2222-3333-4444-555555555555";
+    const GUID_B: &str = "22222222-3333-4444-5555-666666666666";
+    let f3d = f3d_with_appearance_record_and_assets(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+        EARLIER_BODY_PRESENTATION,
+        BODY_VISUAL,
+        &[(BODY_VISUAL, GENERATED_COLOR)],
     );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let bindings =
+        crate::test_support::native_fixture::f3d_native(result.ir()).design_body_bindings;
+    crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let assignments = assets.design_assignments();
+        let entity_id = assignments[0].entity_id.as_str().to_owned();
+
+        // Identical channels: no loss, value kept.
+        let equal = crate::materials::bind_with_body_bindings(
+            crate::materials::decode_assets(&ctx, scan).unwrap(),
+            &[
+                make_act(1, &entity_id, GUID_A),
+                make_act(2, &entity_id, GUID_A),
+            ],
+            &assignments,
+            &bindings,
+        )
+        .unwrap();
+        assert!(equal
+            .losses
+            .iter()
+            .all(|l| l.code != crate::loss::F3dLossCode::ActEntityAmbiguous.kind()));
+        assert_eq!(
+            equal.bindings[0]
+                .channels
+                .get("Appearance")
+                .map(String::as_str),
+            Some(GUID_A)
+        );
+
+        // Differing channels: last wins and ActEntityAmbiguous is charged.
+        let differing = crate::materials::bind_with_body_bindings(
+            assets,
+            &[
+                make_act(1, &entity_id, GUID_A),
+                make_act(2, &entity_id, GUID_B),
+            ],
+            &assignments,
+            &bindings,
+        )
+        .unwrap();
+        assert!(differing
+            .losses
+            .iter()
+            .any(|l| l.code == crate::loss::F3dLossCode::ActEntityAmbiguous.kind()));
+        assert_eq!(
+            differing.bindings[0]
+                .channels
+                .get("Appearance")
+                .map(String::as_str),
+            Some(GUID_B)
+        );
+    });
 }
 
 #[test]
-fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
-    use crate::metastream::{MetaStream, PrimaryRecordFrame};
+fn browser_node_entities_ignores_untyped_guid_patterns_and_reports_conflict() {
+    use crate::design::decode::meta::DesignPrimaryFrame;
+    use crate::metastream::MetaStream;
     use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
     use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
     use cadmpeg_f3d_native::records::presentation::{
@@ -386,26 +469,21 @@ fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
 
     let guid = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
     let mut bytes = Vec::new();
-    // Frame 1: real BROWSER_NODE_TYPE_GUID record with entity_suffix = 42.
-    let f1_start = bytes.len();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"001");
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend(lp_utf16_bytes(guid).unwrap());
-    bytes.extend([0, 1, 1]);
-    bytes.extend_from_slice(&42_u64.to_le_bytes());
-    let f1_end = bytes.len();
-    // Frame 2: non-browser-node record holding same GUID with conflicting entity_suffix = 99.
-    let f2_start = bytes.len();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"002");
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend(lp_utf16_bytes(guid).unwrap());
-    bytes.extend([0, 1, 1]);
-    bytes.extend_from_slice(&99_u64.to_le_bytes());
-    let f2_end = bytes.len();
+    let push_node = |bytes: &mut Vec<u8>, entity_id: u32, suffix: u64| {
+        let start = bytes.len();
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend_from_slice(b"001");
+        bytes.extend_from_slice(&entity_id.to_le_bytes());
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.extend(lp_utf16_bytes(guid).unwrap());
+        bytes.extend([0, 1, 1]);
+        bytes.extend_from_slice(&suffix.to_le_bytes());
+        let end = bytes.len();
+        (start, end)
+    };
+    let (f1_start, f1_end) = push_node(&mut bytes, 1, 42);
+    let (f2_start, f2_end) = push_node(&mut bytes, 2, 99);
+    let (f3_start, f3_end) = push_node(&mut bytes, 3, 77);
 
     let meta = MetaStream {
         types: vec![SegmentTypeData {
@@ -430,23 +508,48 @@ fn typed_browser_node_entities_ignores_untyped_guid_patterns() {
         records: Vec::new(),
         secondary_records: Vec::new(),
     };
-    let frames = vec![
-        PrimaryRecordFrame {
-            entity_id: 1,
-            start: f1_start,
-            member_end: f1_end,
-            end: f1_end,
-        },
-        PrimaryRecordFrame {
-            entity_id: 2,
-            start: f2_start,
-            member_end: f2_end,
-            end: f2_end,
-        },
-    ];
-    let nodes =
-        crate::design::decode::presentation::typed_browser_node_entities(&bytes, &meta, &frames);
+    let frame = |entity_id, start, end| DesignPrimaryFrame {
+        entity_id,
+        class_tag: "001".to_owned().try_into().unwrap(),
+        start,
+        member_end: end,
+        end,
+        design_type: &meta.types[0],
+    };
+    let mut losses = Vec::new();
+    let nodes = crate::design::decode::presentation::browser_node_entities(
+        &bytes,
+        &meta,
+        &[frame(1, f1_start, f1_end), frame(2, f2_start, f2_end)],
+        &mut losses,
+    )
+    .expect("browser nodes");
     assert_eq!(nodes.get(guid), Some(&42));
+    assert!(losses.is_empty());
+
+    let mut conflict_meta = meta.clone();
+    conflict_meta.types[0].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![1, 3]);
+    let frame_c = |entity_id, start, end| DesignPrimaryFrame {
+        entity_id,
+        class_tag: "001".to_owned().try_into().unwrap(),
+        start,
+        member_end: end,
+        end,
+        design_type: &conflict_meta.types[0],
+    };
+    let mut conflict_losses = Vec::new();
+    let conflict_nodes = crate::design::decode::presentation::browser_node_entities(
+        &bytes,
+        &conflict_meta,
+        &[frame_c(1, f1_start, f1_end), frame_c(3, f3_start, f3_end)],
+        &mut conflict_losses,
+    )
+    .expect("conflicting browser nodes");
+    assert!(!conflict_nodes.contains_key(guid));
+    assert!(conflict_losses
+        .iter()
+        .any(|l| l.code == crate::loss::F3dLossCode::BodyVisibilityAmbiguous.kind()));
 }
 
 #[test]

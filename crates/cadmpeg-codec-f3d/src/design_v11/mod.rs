@@ -1454,12 +1454,10 @@ impl<'a> StateTailsIndex<'a> {
             is_assumed.then_some(scope.id.as_str())
         });
         let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
-        (!holes.is_empty()).then(|| {
-            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+        F3dLossCode::HistoryHoleThreadStateAssumed.note_records_if_any(
                 &holes,
                 "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
             )
-        })
     }
 
     pub(crate) fn tails<'h: 'a>(

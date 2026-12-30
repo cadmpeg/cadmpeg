@@ -1739,12 +1739,10 @@ fn browser_node_visibility(
     for entity in ambiguous.iter().filter(|entity| mapped.contains(entity)) {
         unassigned.push(&format!("{entry_name}: {entity}"));
     }
-    if !unassigned.is_empty() {
-        losses.push(F3dLossCode::BodyVisibilityAmbiguous.note_records(
-            &unassigned,
-            "body entities have two browser nodes; their visibility is not assigned.",
-        ));
-    }
+    losses.extend(F3dLossCode::BodyVisibilityAmbiguous.note_records_if_any(
+        &unassigned,
+        "body entities have two browser nodes; their visibility is not assigned.",
+    ));
     Ok(out)
 }
 
@@ -1783,138 +1781,6 @@ fn node_visibility(
         );
     }
     (out, ambiguous)
-}
-
-#[cfg(test)]
-pub(crate) fn scanned_browser_node_entities(bytes: &[u8], workers: usize) -> FastMap<String, u64> {
-    let mut entities = FastMap::default();
-    let mut ambiguous = FastSet::default();
-    for record in scan_browser_node_identities(bytes, workers) {
-        let key = record.guid.to_ascii_lowercase();
-        if let Some(previous) = entities.get(&key) {
-            if *previous != record.entity_suffix && !ambiguous.contains(&key) {
-                ambiguous.insert(key);
-            }
-        } else {
-            entities.insert(key, record.entity_suffix);
-        }
-    }
-    entities.retain(|guid, _| !ambiguous.contains(guid));
-    entities
-}
-
-#[cfg(test)]
-#[derive(Debug)]
-struct ScannedBrowserNodeIdentity {
-    guid: String,
-    entity_suffix: u64,
-}
-
-#[cfg(test)]
-const GUID_LEN_NEEDLE: [u8; 4] = [36, 0, 0, 0];
-#[cfg(test)]
-static GUID_LEN_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&GUID_LEN_NEEDLE));
-
-#[cfg(test)]
-fn has_lp_ascii_guid(bytes: &[u8], start: usize) -> bool {
-    let Some(payload) = start.checked_add(4).and_then(|s| {
-        s.checked_add(const { 36 * 2 })
-            .and_then(|e| bytes.get(s..e))
-    }) else {
-        return false;
-    };
-    for (i, pair) in payload.chunks_exact(2).enumerate() {
-        if pair[1] != 0 {
-            return false;
-        }
-        let b = pair[0];
-        let ok = if matches!(i, 8 | 13 | 18 | 23) {
-            b == b'-'
-        } else {
-            b.is_ascii_hexdigit()
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
-}
-
-#[cfg(test)]
-fn scan_browser_node_identities(bytes: &[u8], workers: usize) -> Vec<ScannedBrowserNodeIdentity> {
-    const MIN_TAIL: usize = 4 + 36 * 2 + 2 + 9;
-    const PARALLEL_THRESHOLD: usize = 256 * 1024;
-    const MIN_CHUNK_SIZE: usize = 64 * 1024;
-    const NEEDLE_OVERLAP: usize = GUID_LEN_NEEDLE.len() - 1;
-    let Some(limit) = bytes
-        .len()
-        .checked_sub(MIN_TAIL)
-        .and_then(|n| n.checked_add(1_usize))
-    else {
-        return Vec::new();
-    };
-    let finder = &*GUID_LEN_FINDER;
-    let scan_range = |start: usize, end: usize| {
-        let mut out = Vec::new();
-        let search_end = end
-            .checked_add(NEEDLE_OVERLAP)
-            .map_or(bytes.len(), |s| s.min(bytes.len()));
-        let mut from = start;
-        while from < end {
-            let Some(rel) = finder.find(&bytes[from..search_end]) else {
-                break;
-            };
-            let Some(at) = from.checked_add(rel) else {
-                break;
-            };
-            if at >= end {
-                break;
-            }
-            let Some(next) = at.checked_add(1_usize) else {
-                break;
-            };
-            from = next;
-            if !has_lp_ascii_guid(bytes, at) {
-                continue;
-            }
-            if let Some(payload) = super::presentation::parse_browser_node_from_guid(bytes, at) {
-                out.push(ScannedBrowserNodeIdentity {
-                    guid: payload.guid,
-                    entity_suffix: payload.entity_suffix,
-                });
-            }
-        }
-        out
-    };
-    if workers <= 1 || bytes.len() < PARALLEL_THRESHOLD {
-        return scan_range(0, limit);
-    }
-    let Some(chunk_size) = limit
-        .checked_sub(1_usize)
-        .and_then(|n| n.checked_div(workers))
-        .and_then(|n| n.checked_add(1_usize))
-        .map(|n| n.max(MIN_CHUNK_SIZE))
-    else {
-        return scan_range(0, limit);
-    };
-    let ranges: Vec<(usize, usize)> = (0..limit)
-        .step_by(chunk_size)
-        .map(|s| (s, s.checked_add(chunk_size).map_or(limit, |e| e.min(limit))))
-        .collect();
-    let chunks = cadmpeg_core::parallelism::Schedule::at_once(workers).map(ranges.len(), |idx| {
-        let (s, e) = ranges[idx];
-        scan_range(s, e)
-    });
-    let total = chunks
-        .iter()
-        .map(Vec::len)
-        .try_fold(0_usize, usize::checked_add);
-    let mut out = total.map_or_else(Vec::new, Vec::with_capacity);
-    for chunk in chunks {
-        out.extend(chunk);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -2898,15 +2764,17 @@ mod tests {
     }
 
     #[test]
-    fn scanned_browser_node_entities_accepts_zero_second_flag_byte() {
+    fn parse_browser_node_accepts_zero_second_flag_byte() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let mut bytes = Vec::new();
         bytes.extend(lp_utf16_bytes(GUID).expect("GUID"));
         bytes.extend_from_slice(&[0, 0, 1]);
         bytes.extend_from_slice(&42u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 0]);
-        let scanned = super::scanned_browser_node_entities(&bytes, 1);
-        assert_eq!(scanned.get(&GUID.to_ascii_lowercase()).copied(), Some(42));
+        let parsed =
+            super::super::presentation::parse_browser_node_from_guid(&bytes, 0).expect("parsed");
+        assert_eq!(parsed.guid, GUID);
+        assert_eq!(parsed.entity_suffix, 42);
     }
 
     #[test]

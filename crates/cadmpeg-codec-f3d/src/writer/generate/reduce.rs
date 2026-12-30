@@ -1571,13 +1571,7 @@ impl<'a> Reduction<'a> {
                 }
             }
         }
-        if !allocated.is_empty() {
-            self.losses.push(F3dLossCode::WriterAppearanceGuidAllocated.note(format!(
-                "{} appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id: {}",
-                allocated.len(),
-                allocated.join(", ")
-            )));
-        }
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&allocated, "appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id"));
     }
 
     fn drop_unwritable_appearances(&mut self) {
@@ -1653,13 +1647,7 @@ impl<'a> Reduction<'a> {
                 replaced.push(format!("{} from {stated} to {guid}", appearance.id));
             }
         }
-        if !replaced.is_empty() {
-            self.losses.push(F3dLossCode::WriterAppearanceGuidAllocated.note(format!(
-                "{} appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id: {}",
-                replaced.len(),
-                replaced.join(", ")
-            )));
-        }
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&replaced, "appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id"));
     }
 
     /// Write no native Design record from here on. A native Design states

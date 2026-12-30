@@ -53,9 +53,6 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
-/// The ordinal of the only row of `rows` that registers each entity, and `None`
-/// for an entity that two rows register. A repeat in one row is one
-/// registration.
 /// The `(type_guid, module)` of a sketch curve base row in a Design metastream.
 pub(crate) const SKETCH_CURVE_BASE_TYPE: (&str, &str) =
     ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
@@ -74,6 +71,9 @@ pub(crate) fn sole_type_version<'a>(
     matched.next().is_none().then_some(version)
 }
 
+/// The ordinal of the only row of `rows` that registers each entity, and `None`
+/// for an entity that two rows register. A repeat in one row is one
+/// registration.
 pub(crate) fn sole_rows<'a>(
     rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
 ) -> FastMap<u64, Option<usize>> {

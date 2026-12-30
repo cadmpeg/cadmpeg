@@ -27,16 +27,13 @@ use cadmpeg_ir::math::Point2;
 pub(crate) fn decode_canvas_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-) -> Result<Vec<DesignCanvasImage>, CodecError> {
-    let mut ignored = Vec::new();
-    decode_canvas_images_with_losses(scan, scopes, &mut ignored)
-}
-
-pub(crate) fn decode_canvas_images_with_losses(
-    scan: &ContainerScan,
-    scopes: &[DesignParameterScope],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<DesignCanvasImage>, CodecError> {
+) -> Result<
+    (
+        Vec<DesignCanvasImage>,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    CodecError,
+> {
     let mut ambiguous = crate::loss::named_records::NamedRecords::default();
     let images = super::image::decode_scoped_images(
         scan,
@@ -52,13 +49,14 @@ pub(crate) fn decode_canvas_images_with_losses(
         },
         |image| image.id.as_str(),
     )?;
-    losses.extend(
-        crate::loss::F3dLossCode::CanvasLayoutAmbiguous.note_records_if_any(
+    let losses = crate::loss::F3dLossCode::CanvasLayoutAmbiguous
+        .note_records_if_any(
             &ambiguous,
             "canvas scope(s) match more than one geometry layout; the image binding is omitted.",
-        ),
-    );
-    Ok(images)
+        )
+        .into_iter()
+        .collect();
+    Ok((images, losses))
 }
 
 fn admit_canvas_image(
@@ -125,19 +123,6 @@ fn parse_canvas_image_checked(
         (Some(image), None) => CanvasImageParse::One(Box::new(image)),
         (None, _) => CanvasImageParse::Absent,
         (Some(_), Some(_)) => CanvasImageParse::Ambiguous,
-    }
-}
-
-#[cfg(test)]
-fn parse_canvas_image(
-    bytes: &[u8],
-    offsets: &IndexedRecordOffsets,
-    stream: &str,
-    scope: &DesignParameterScope,
-) -> Option<DesignCanvasImage> {
-    match parse_canvas_image_checked(bytes, offsets, stream, scope) {
-        CanvasImageParse::One(image) => Some(*image),
-        CanvasImageParse::Absent | CanvasImageParse::Ambiguous => None,
     }
 }
 
@@ -358,7 +343,18 @@ fn parse_canvas_layout(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::parse_canvas_image;
+    use super::parse_canvas_image_checked;
+    fn parse_canvas_image(
+        bytes: &[u8],
+        offsets: &IndexedRecordOffsets,
+        stream: &str,
+        scope: &DesignParameterScope,
+    ) -> Option<DesignCanvasImage> {
+        match parse_canvas_image_checked(bytes, offsets, stream, scope) {
+            super::CanvasImageParse::One(image) => Some(*image),
+            super::CanvasImageParse::Absent | super::CanvasImageParse::Ambiguous => None,
+        }
+    }
     use crate::metastream::IndexedRecordOffsets;
     use cadmpeg_core::serde_erase::json;
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {

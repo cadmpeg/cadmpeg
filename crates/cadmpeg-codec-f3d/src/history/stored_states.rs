@@ -1056,15 +1056,17 @@ impl StateReader {
             decoder.carriers.clear();
             if let Ok(head_state) = &read {
                 for want_read in head_state.wants(wanted, state_id) {
-                    let at = (StepVersions::Live(versions), &ambiguous);
-                    let records = decoder.step(
+                    decoder.run_serial_want(
                         ctx,
                         sink,
-                        (head_state, at, want_read),
+                        (
+                            head_state,
+                            (StepVersions::Live(versions), &ambiguous),
+                            want_read,
+                        ),
                         &mut refusals,
                         None,
                     )?;
-                    sink.state_snapshot(want_read.want, records);
                 }
             }
             head = Some(read);
@@ -1771,30 +1773,14 @@ impl StateReader {
                                     if !fall_back_serial && want_start > 0 {
                                         if let Some(wave_step) = wave_out.steps.get(idx) {
                                             let mut step_accepted = carried_accepted;
-                                            for (want, role) in
-                                                item.wants.iter().zip(&item.roles).skip(want_start)
-                                            {
-                                                let read = WantRead { want, role: *role };
-                                                let step_versions = StepVersions::Planned {
-                                                    active_slot_count: item.active_slot_count,
-                                                    delta_slots: &item.delta_slots,
-                                                    delta_changes: &item.delta_changes,
-                                                    rev_tree: &item.rev_tree,
-                                                };
-                                                let at = (step_versions, &item.ambiguous);
-                                                let records = decoder.step(
-                                                    ctx,
-                                                    sink,
-                                                    (&head, at, read),
-                                                    &mut refusals,
-                                                    Some(step::PredecodedWaveStep {
-                                                        output: &wave_step.output,
-                                                        checkpoint: &wave_step.checkpoint,
-                                                        accepted: &mut step_accepted,
-                                                    }),
-                                                )?;
-                                                sink.state_snapshot(want, records);
-                                            }
+                                            decoder.run_predecoded_wave_wants(
+                                                ctx,
+                                                sink,
+                                                (&head, &item, wave_step),
+                                                want_start,
+                                                &mut step_accepted,
+                                                &mut refusals,
+                                            )?;
                                             carried_accepted = false;
                                             let still_healthy = {
                                                 let eng = decoder.engine.borrow();
@@ -1876,28 +1862,14 @@ impl StateReader {
                         wave_output.as_ref().and_then(|w| w.steps.get(step_idx))
                     {
                         let mut step_accepted = false;
-                        for (want, role) in item.wants.iter().zip(&item.roles) {
-                            let read = WantRead { want, role: *role };
-                            let step_versions = StepVersions::Planned {
-                                active_slot_count: item.active_slot_count,
-                                delta_slots: &item.delta_slots,
-                                delta_changes: &item.delta_changes,
-                                rev_tree: &item.rev_tree,
-                            };
-                            let at = (step_versions, &item.ambiguous);
-                            let records = decoder.step(
-                                ctx,
-                                sink,
-                                (&head, at, read),
-                                &mut refusals,
-                                Some(step::PredecodedWaveStep {
-                                    output: &wave_step.output,
-                                    checkpoint: &wave_step.checkpoint,
-                                    accepted: &mut step_accepted,
-                                }),
-                            )?;
-                            sink.state_snapshot(want, records);
-                        }
+                        decoder.run_predecoded_wave_wants(
+                            ctx,
+                            sink,
+                            (&head, &item, wave_step),
+                            0,
+                            &mut step_accepted,
+                            &mut refusals,
+                        )?;
                         let still_healthy = {
                             let eng = decoder.engine.borrow();
                             eng.is_initialized() && eng.has_no_unapplied()
@@ -2122,6 +2094,43 @@ impl StateDecoder<'_> {
         if let Some((changed, tree, versions, active_count)) = delta {
             sink.state_snapshot_with_delta(want, records, &changed, tree, versions, active_count);
         } else {
+            sink.state_snapshot(want, records);
+        }
+        Ok(())
+    }
+
+    fn run_predecoded_wave_wants(
+        &self,
+        ctx: &DecodeContext<'_>,
+        sink: &mut dyn Sink,
+        (head, item, wave_step): (
+            &HeadState<'_>,
+            &PlannedPhysicalState,
+            &cadmpeg_asm::brep::incremental::AsmWaveStepOutput,
+        ),
+        want_start: usize,
+        step_accepted: &mut bool,
+        refusals: &mut Refusals,
+    ) -> Result<(), CodecError> {
+        for (want, role) in item.wants.iter().zip(&item.roles).skip(want_start) {
+            let read = WantRead { want, role: *role };
+            let step_versions = StepVersions::Planned {
+                active_slot_count: item.active_slot_count,
+                delta_slots: &item.delta_slots,
+                delta_changes: &item.delta_changes,
+                rev_tree: &item.rev_tree,
+            };
+            let records = self.step(
+                ctx,
+                sink,
+                (head, (step_versions, &item.ambiguous), read),
+                refusals,
+                Some(step::PredecodedWaveStep {
+                    output: &wave_step.output,
+                    checkpoint: &wave_step.checkpoint,
+                    accepted: step_accepted,
+                }),
+            )?;
             sink.state_snapshot(want, records);
         }
         Ok(())
@@ -2652,11 +2661,7 @@ impl StateDecoder<'_> {
         engine::note(|obs| obs.transfers.push(engine::TransferEligibility::Fresh));
         let asm = out.to_asm_brep();
         let scoped = self.engine.borrow().is_scoped();
-        let fresh_res = if scoped {
-            self.fresh(ctx, asm, kept, sequence, true)?
-        } else {
-            self.fresh(ctx, asm, kept, sequence, false)?
-        };
+        let fresh_res = self.fresh(ctx, asm, kept, sequence, scoped)?;
         Ok(fresh_res.map(|rec| row_snapshot::RowSnapshot::from_state_records(&rec)))
     }
 

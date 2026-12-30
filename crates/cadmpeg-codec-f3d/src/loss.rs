@@ -1107,6 +1107,8 @@ pub(crate) enum F3dLossCode {
 }
 
 impl F3dLossCode {
+    /// The strict floor `f3d.md` §4 states: each code that records recovery
+    /// from input that breaks the format, with the output kept, pins Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
             Self::SketchOwnerConflict

@@ -180,8 +180,9 @@ impl Assumed {
             ),
         ]
         .into_iter()
-        .filter(|(_, records, _)| !records.is_empty())
-        .map(|(code, records, text)| code.note_records(records, &format!("{text} (DR-4065C).")))
+        .filter_map(|(code, records, text)| {
+            code.note_records_if_any(records, &format!("{text} (DR-4065C)."))
+        })
     }
 }
 

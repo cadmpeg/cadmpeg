@@ -64,13 +64,9 @@ const GROUP_GUID: u64 = 2;
 const STREAM_ELEMENT_CODE: u64 = 1;
 const STREAM_VALUES: u64 = 2;
 const STREAM_INDEX: u64 = 3;
-const ELEMENT_PAIR: u64 = 2;
 const ELEMENT_PAIR_CODE: u32 = 2;
-const ELEMENT_QUAD: u64 = 4;
 const ELEMENT_QUAD_CODE: u32 = 4;
-const ELEMENT_PACKED_DIRECTION: u64 = 5;
 const ELEMENT_PACKED_DIRECTION_CODE: u32 = 5;
-const ELEMENT_TRIANGLE_DELTA: u64 = 7;
 const ELEMENT_TRIANGLE_DELTA_CODE: u32 = 7;
 const ROLE_QUADS: u32 = 3;
 const PACKED_DIRECTION_BYTES: u32 = 8;
@@ -391,11 +387,6 @@ impl UniqueFaceGroups {
         let mut keys = HashSet::new();
         let mut guids = HashSet::new();
         for (key, guid) in &groups {
-            if !cadmpeg_core::text::is_guid_hyphenated(guid) {
-                return Err(CodecError::malformed(
-                    "paramesh face-group identity is not a GUID",
-                ));
-            }
             let mut canonical = [0; 36];
             for (target, source) in canonical.iter_mut().zip(guid.bytes()) {
                 *target = source.to_ascii_lowercase();
@@ -2098,13 +2089,13 @@ fn registry_attributes(
         let stream = named(registration.streams.values).ok_or_else(|| {
             CodecError::malformed("paramesh channel declares an absent value stream")
         })?;
-        match registration.streams.element_code {
-            ELEMENT_PAIR => require_layout(stream, StreamLayout::Float2)?,
-            ELEMENT_QUAD => require_layout(stream, StreamLayout::Float4)?,
-            ELEMENT_PACKED_DIRECTION => {
+        match u32::try_from(registration.streams.element_code).ok() {
+            Some(ELEMENT_PAIR_CODE) => require_layout(stream, StreamLayout::Float2)?,
+            Some(ELEMENT_QUAD_CODE) => require_layout(stream, StreamLayout::Float4)?,
+            Some(ELEMENT_PACKED_DIRECTION_CODE) => {
                 require_layout(stream, StreamLayout::PackedDirection)?;
             }
-            ELEMENT_TRIANGLE_DELTA => {
+            Some(ELEMENT_TRIANGLE_DELTA_CODE) => {
                 if declared_domain != MeshAttributeDomain::Triangle {
                     return Err(CodecError::malformed(
                         "paramesh delta-coded triangle elements use a non-triangle channel",
@@ -2137,15 +2128,17 @@ fn registry_attributes(
             });
         if registered_name.is_some_and(|name| !match name.kind {
             AttributeNameKind::Color => {
-                registration.role == 4 && registration.streams.element_code == ELEMENT_QUAD
+                registration.role == 4
+                    && registration.streams.element_code == u64::from(ELEMENT_QUAD_CODE)
             }
             AttributeNameKind::Group => {
                 registration.domain == MeshAttributeDomain::Triangle
                     && registration.role == 1
-                    && registration.streams.element_code == ELEMENT_TRIANGLE_DELTA
+                    && registration.streams.element_code == u64::from(ELEMENT_TRIANGLE_DELTA_CODE)
             }
             AttributeNameKind::TextureCoordinate => {
-                registration.role == 3 && registration.streams.element_code == ELEMENT_PAIR
+                registration.role == 3
+                    && registration.streams.element_code == u64::from(ELEMENT_PAIR_CODE)
             }
         }) {
             return Err(CodecError::malformed(
@@ -2158,28 +2151,28 @@ fn registry_attributes(
             resource_guid: registration.resource_guid,
             authored_name,
             groups: registration.groups,
-            elements: match registration.streams.element_code {
-                ELEMENT_PAIR => MeshElements::Float {
+            elements: match u32::try_from(registration.streams.element_code).ok() {
+                Some(ELEMENT_PAIR_CODE) => MeshElements::Float {
                     width: FloatWidth::Pair,
                     values: stream.bytes.clone(),
                 },
-                ELEMENT_QUAD => MeshElements::Float {
+                Some(ELEMENT_QUAD_CODE) => MeshElements::Float {
                     width: FloatWidth::Quad,
                     values: stream.bytes.clone(),
                 },
-                ELEMENT_PACKED_DIRECTION => MeshElements::PackedDirection {
+                Some(ELEMENT_PACKED_DIRECTION_CODE) => MeshElements::PackedDirection {
                     values: stream.bytes.clone(),
                 },
-                ELEMENT_TRIANGLE_DELTA if registration.role == ROLE_QUADS => {
+                Some(ELEMENT_TRIANGLE_DELTA_CODE) if registration.role == ROLE_QUADS => {
                     MeshElements::QuadNumbers {
                         values: stream.bytes.clone(),
                     }
                 }
-                ELEMENT_TRIANGLE_DELTA => {
+                Some(ELEMENT_TRIANGLE_DELTA_CODE) => {
                     MeshElements::TriangleDelta(TriangleDeltaStream::new(stream.bytes.clone())?)
                 }
-                code => MeshElements::Opaque {
-                    code: u32::try_from(code).map_err(|_| {
+                _ => MeshElements::Opaque {
+                    code: u32::try_from(registration.streams.element_code).map_err(|_| {
                         CodecError::malformed(
                             "paramesh channel declares an out-of-range element code",
                         )
@@ -2355,12 +2348,12 @@ mod tests {
         require_version_2_descriptor, stream_descriptor, MeshAttributeAddressing,
         MeshAttributeDomain, MeshContainer, MeshElements, MeshStream, CHANNEL_GROUP,
         CHANNEL_RESOURCE, CHANNEL_ROLE, CHANNEL_STREAMS, CHUNK_NAME_TABLE, CHUNK_STREAM,
-        ELEMENT_PACKED_DIRECTION, ELEMENT_TRIANGLE_DELTA, FEATURE_EDGE_STREAM, GROUP_GUID,
-        GROUP_KEY, LZMA_ENCODING_TAG, LZMA_ENCODING_TAG_SIXTEEN, LZMA_PROPERTIES, MAGIC,
-        PROPERTY_KEY, PROPERTY_STREAM, PROPERTY_TEXT, RAW_STREAM_MODE, REGISTRY_FACE_GROUP_COUNT,
-        REGISTRY_FEATURE_EDGES, REGISTRY_MESH_UUID, REGISTRY_PROPERTY, REGISTRY_TRIANGLES,
-        REGISTRY_TRIANGLE_CHANNEL, REGISTRY_VERTEX_CHANNEL, REGISTRY_VERTICES, STREAM_ELEMENT_CODE,
-        STREAM_INDEX, STREAM_VALUES, VERSION,
+        ELEMENT_PACKED_DIRECTION_CODE, ELEMENT_TRIANGLE_DELTA_CODE, FEATURE_EDGE_STREAM,
+        GROUP_GUID, GROUP_KEY, LZMA_ENCODING_TAG, LZMA_ENCODING_TAG_SIXTEEN, LZMA_PROPERTIES,
+        MAGIC, PROPERTY_KEY, PROPERTY_STREAM, PROPERTY_TEXT, RAW_STREAM_MODE,
+        REGISTRY_FACE_GROUP_COUNT, REGISTRY_FEATURE_EDGES, REGISTRY_MESH_UUID, REGISTRY_PROPERTY,
+        REGISTRY_TRIANGLES, REGISTRY_TRIANGLE_CHANNEL, REGISTRY_VERTEX_CHANNEL, REGISTRY_VERTICES,
+        STREAM_ELEMENT_CODE, STREAM_INDEX, STREAM_VALUES, VERSION,
     };
     use cadmpeg_core::CodecError;
     fn decode_mesh_container(bytes: &[u8]) -> Result<MeshContainer, CodecError> {
@@ -2563,7 +2556,7 @@ mod tests {
     }
 
     fn face_group_channel_entry(values: &str, groups: &[(u32, &str)]) -> Vec<u8> {
-        let mut streams = varint_field(STREAM_ELEMENT_CODE, ELEMENT_TRIANGLE_DELTA);
+        let mut streams = varint_field(STREAM_ELEMENT_CODE, u64::from(ELEMENT_TRIANGLE_DELTA_CODE));
         streams.extend(bytes_field(STREAM_VALUES, values.as_bytes()));
         let mut entry = bytes_field(CHANNEL_STREAMS, &streams);
         for (key, group_guid) in groups {
@@ -2788,7 +2781,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "r0",
             Some("r0i"),
         );
@@ -2823,7 +2816,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "r0",
             None,
         );
@@ -2849,7 +2842,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_TRIANGLE_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "r0",
             None,
         );
@@ -2978,7 +2971,7 @@ mod tests {
             REGISTRY_TRIANGLE_CHANNEL,
             3,
             RESOURCE,
-            ELEMENT_TRIANGLE_DELTA,
+            u64::from(ELEMENT_TRIANGLE_DELTA_CODE),
             "r0",
         );
         let numbers = [0i32, -2, -1]
@@ -3024,7 +3017,7 @@ mod tests {
             REGISTRY_TRIANGLE_CHANNEL,
             1,
             RESOURCE,
-            ELEMENT_TRIANGLE_DELTA,
+            u64::from(ELEMENT_TRIANGLE_DELTA_CODE),
             "r0",
         );
         registry.extend(stream_property("attname.amt.autodesk", "names"));
@@ -3298,7 +3291,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "n",
             None,
         );

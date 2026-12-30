@@ -211,22 +211,12 @@ impl<'a> Cursor<'a> {
         self.expect_eq(field, expected, Self::utf16, |a, e| a.eq_str(e))
     }
 
-    fn read_checked<T: std::fmt::Debug>(
-        &mut self,
-        field: &str,
-        read: impl FnOnce(&mut Self, &str) -> Result<T, CodecError>,
-        valid: impl FnOnce(&T) -> bool,
-        kind: &str,
-    ) -> Result<T, CodecError> {
-        let value = read(self, field)?;
-        if !valid(&value) {
-            return Err(malformed(field, format_args!("invalid {kind} {value:?}")));
+    fn guid(&mut self, field: &str) -> Result<Utf16View<'a>, CodecError> {
+        let value = self.utf16(field)?;
+        if !value.is_guid_hyphenated() {
+            return Err(malformed(field, format_args!("invalid GUID {value:?}")));
         }
         Ok(value)
-    }
-
-    fn guid(&mut self, field: &str) -> Result<Utf16View<'a>, CodecError> {
-        self.read_checked(field, Self::utf16, |v| v.is_guid_hyphenated(), "GUID")
     }
 
     fn count(&mut self, field: &str, max: usize) -> Result<usize, CodecError> {

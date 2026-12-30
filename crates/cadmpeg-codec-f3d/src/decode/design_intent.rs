@@ -383,8 +383,9 @@ pub(super) fn decode_scope_images(
     }
     let decals =
         crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
-    let canvas =
-        crate::design::decode::canvas::decode_canvas_images_with_losses(scan, scopes, &mut losses)?;
+    let (canvas, mut canvas_losses) =
+        crate::design::decode::canvas::decode_canvas_images(scan, scopes)?;
+    losses.append(&mut canvas_losses);
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -524,14 +525,12 @@ impl Histories {
 
 /// The loss of the BREP streams whose history binding exceeded its work cap.
 fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
-    (!streams.is_empty()).then(|| {
-        F3dLossCode::HistoryBindingWorkExceeded.note_records(
+    F3dLossCode::HistoryBindingWorkExceeded.note_records_if_any(
             streams,
             &format!(
                 "ASM history stream(s) keep their bulletin boards and history records without historical topology because binding exceeded the local work cap MAX_HISTORY_BINDING_WORK ({MAX_HISTORY_BINDING_WORK} decoded history records)."
             ),
         )
-    })
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
@@ -2909,7 +2908,7 @@ fn extend_related_design_records(
             });
         let (companions, unread_companions) = companions?;
         design.design_face_source_groups = face_sources?;
-        design.design_canvas_images = canvas?;
+        design.design_canvas_images = canvas?.0;
         design.design_decal_images = decal?;
         (companions, unread_companions)
     } else {
@@ -2929,7 +2928,8 @@ fn extend_related_design_records(
         design.design_canvas_images = crate::design::decode::canvas::decode_canvas_images(
             scan,
             &design.design_parameter_scopes,
-        )?;
+        )?
+        .0;
         design.design_decal_images = crate::design::decode::decal::decode_decal_images(
             scan,
             &design.design_parameter_scopes,

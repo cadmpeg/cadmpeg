@@ -47,12 +47,10 @@ pub(super) struct Followed {
 
 impl Followed {
     pub(super) fn emit_unread(&self, losses: &mut Vec<LossNote>) {
-        if !self.unread.is_empty() {
-            losses.push(F3dLossCode::HistoryExternalDeriveLayoutAssumed.note_records(
+        losses.extend(F3dLossCode::HistoryExternalDeriveLayoutAssumed.note_records_if_any(
                 &self.unread,
                 "registered ExternalDerived v4 record(s) do not match the expected frame layout and are omitted.",
             ));
-        }
     }
 
     pub(super) fn member_paths(&self) -> Vec<String> {

@@ -383,41 +383,39 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
     Ok(found)
 }
 
-/// Index browser-node GUIDs (lowercased) to body entity suffixes strictly from
-/// typed `BROWSER_NODE_TYPE_GUID` primary frames in `meta`.
-/// GUIDs mapping to conflicting entity suffixes are excluded.
-pub(crate) fn typed_browser_node_entities(
+/// Index browser-node GUIDs (lowercased) to body entity suffixes from
+/// [`browser_nodes`]. Unreadable registered records are reported through
+/// `losses`, and GUIDs mapping to conflicting entity suffixes are dropped with
+/// [`crate::loss::F3dLossCode::BodyVisibilityAmbiguous`].
+pub(crate) fn browser_node_entities(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-    frames: &[crate::metastream::PrimaryRecordFrame],
-) -> cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64> {
+    primary_frames: &[DesignPrimaryFrame<'_>],
+    losses: &mut Vec<LossNote>,
+) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
+    let nodes = browser_nodes(bytes, meta, primary_frames, losses)?;
     let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
-    let mut ambiguous = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
-    let versions = meta.typed_versions(BROWSER_NODE_TYPE_GUID);
-    for frame in frames {
-        if !matches!(versions.get(&frame.entity_id), Some(Some(_))) {
-            continue;
-        }
-        let Some(record) = bytes.get(frame.start..frame.end) else {
-            continue;
-        };
-        if View::u32_le_at(record, 7).map(u64::from) != Some(frame.entity_id) {
-            continue;
-        }
-        let Some(payload) = parse_browser_node_payload(record) else {
-            continue;
-        };
-        let key = payload.guid.to_ascii_lowercase();
+    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    let mut dropped = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+    for node in nodes {
+        let key = node.guid.to_ascii_lowercase();
         if let Some(previous) = entities.get(&key) {
-            if *previous != payload.entity_suffix {
-                ambiguous.insert(key);
+            if *previous != node.entity_suffix {
+                ambiguous.push(&key);
+                dropped.insert(key);
             }
         } else {
-            entities.insert(key, payload.entity_suffix);
+            entities.insert(key, node.entity_suffix);
         }
     }
-    entities.retain(|guid, _| !ambiguous.contains(guid));
-    entities
+    entities.retain(|guid, _| !dropped.contains(guid));
+    losses.extend(
+        crate::loss::F3dLossCode::BodyVisibilityAmbiguous.note_records_if_any(
+            &ambiguous,
+            "browser-node GUID(s) name more than one body entity; omitted from the browser-node index.",
+        ),
+    );
+    Ok(entities)
 }
 
 pub(super) fn browser_node_suffixes(

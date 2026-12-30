@@ -426,38 +426,18 @@ impl AdmitsTracker {
         Self::default()
     }
 
-    fn update_carrier(admits: &mut CarrierAdmits, construction: Option<&str>, id: &str, add: bool) {
-        if let Some(construction) = construction {
-            if add {
-                admits.add_stated(construction, id);
-            } else {
-                admits.remove_stated(construction, id);
-            }
+    pub(crate) fn add_curve_carrier(&mut self, curve: &Curve) {
+        if let Some(construction) = curve.geometry.procedural_construction() {
+            self.curves
+                .add_stated(construction.as_str(), curve.id.as_str());
         }
     }
 
-    pub(crate) fn add_curve_carrier(&mut self, curve: &Curve) {
-        Self::update_carrier(
-            &mut self.curves,
-            curve
-                .geometry
-                .procedural_construction()
-                .map(ProceduralCurveId::as_str),
-            curve.id.as_str(),
-            true,
-        );
-    }
-
     pub(crate) fn remove_curve_carrier(&mut self, curve: &Curve) {
-        Self::update_carrier(
-            &mut self.curves,
-            curve
-                .geometry
-                .procedural_construction()
-                .map(ProceduralCurveId::as_str),
-            curve.id.as_str(),
-            false,
-        );
+        if let Some(construction) = curve.geometry.procedural_construction() {
+            self.curves
+                .remove_stated(construction.as_str(), curve.id.as_str());
+        }
     }
 
     pub(crate) fn add_procedural_curve(&mut self, owner: &CurveId, procedural: &ProceduralCurve) {
@@ -474,27 +454,17 @@ impl AdmitsTracker {
     }
 
     pub(crate) fn add_surface_carrier(&mut self, surface: &Surface) {
-        Self::update_carrier(
-            &mut self.surfaces,
-            surface
-                .geometry
-                .procedural_construction()
-                .map(ProceduralSurfaceId::as_str),
-            surface.id.as_str(),
-            true,
-        );
+        if let Some(construction) = surface.geometry.procedural_construction() {
+            self.surfaces
+                .add_stated(construction.as_str(), surface.id.as_str());
+        }
     }
 
     pub(crate) fn remove_surface_carrier(&mut self, surface: &Surface) {
-        Self::update_carrier(
-            &mut self.surfaces,
-            surface
-                .geometry
-                .procedural_construction()
-                .map(ProceduralSurfaceId::as_str),
-            surface.id.as_str(),
-            false,
-        );
+        if let Some(construction) = surface.geometry.procedural_construction() {
+            self.surfaces
+                .remove_stated(construction.as_str(), surface.id.as_str());
+        }
     }
 
     pub(crate) fn add_procedural_surface(
@@ -2005,19 +1975,11 @@ impl RetentionAdmissionState {
 
     fn attach_procedural_surface(
         &mut self,
+        current_surface: Option<Arc<Surface>>,
         ps_id: &ProceduralSurfaceId,
         owner_id: &SurfaceId,
         ps_arc: &ProceduralSurface,
-        to_attached: bool,
-    ) -> Result<(), CodecError> {
-        let current_surface = if to_attached {
-            self.attached_surfaces
-                .get(owner_id)
-                .or_else(|| self.raw_surfaces.get(owner_id))
-                .cloned()
-        } else {
-            self.raw_surfaces.get(owner_id).cloned()
-        };
+    ) -> Result<Option<Arc<Surface>>, CodecError> {
         let Some(current_surface) = current_surface else {
             return Err(CodecError::malformed(format!(
                 "procedural surface {ps_id} names absent owner {owner_id}"
@@ -2030,26 +1992,19 @@ impl RetentionAdmissionState {
                 cache: Some(_),
             } if construction == ps_id
         );
-        if !already_attached_with_cache {
-            let mut attached = (*current_surface).clone();
-            attached
-                .attach(ps_arc)
-                .map_err(|err| CodecError::malformed(err.to_string()))?;
-            if attached != *current_surface {
-                self.admits_tracker.remove_surface_carrier(&current_surface);
-                self.admits_tracker.add_surface_carrier(&attached);
-                if to_attached {
-                    self.attached_surfaces
-                        .insert(owner_id.clone(), Arc::new(attached));
-                    self.writebacks.surfaces.push(owner_id.clone());
-                } else {
-                    self.raw_surfaces
-                        .insert(owner_id.clone(), Arc::new(attached));
-                }
-                self.notify_spring_watchers(owner_id.as_str());
-            }
+        if already_attached_with_cache {
+            return Ok(None);
         }
-        Ok(())
+        let mut attached = (*current_surface).clone();
+        attached
+            .attach(ps_arc)
+            .map_err(|err| CodecError::malformed(err.to_string()))?;
+        if attached == *current_surface {
+            return Ok(None);
+        }
+        self.admits_tracker.remove_surface_carrier(&current_surface);
+        self.admits_tracker.add_surface_carrier(&attached);
+        Ok(Some(Arc::new(attached)))
     }
 
     fn attach_procedural_curve(
@@ -2057,8 +2012,7 @@ impl RetentionAdmissionState {
         pc_id: &ProceduralCurveId,
         owner_id: &CurveId,
         pc_arc: &ProceduralCurve,
-        record_writeback: bool,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         let Some(current_curve) = self.localized_curves.get(owner_id).cloned() else {
             return Err(CodecError::malformed(format!(
                 "procedural curve {pc_id} names absent owner {owner_id}"
@@ -2071,6 +2025,7 @@ impl RetentionAdmissionState {
                 cache: Some(_),
             } if construction == pc_id
         );
+        let mut changed = false;
         if !already_attached_with_cache {
             let mut attached = (*current_curve).clone();
             attached
@@ -2081,10 +2036,8 @@ impl RetentionAdmissionState {
                 self.link_curve_construction(owner_id, &attached);
                 self.localized_curves
                     .insert(owner_id.clone(), Arc::new(attached));
-                if record_writeback {
-                    self.writebacks.curves.push(owner_id.clone());
-                }
                 self.notify_spring_watchers(owner_id.as_str());
+                changed = true;
             }
         }
         self.construction_to_curves
@@ -2092,7 +2045,7 @@ impl RetentionAdmissionState {
             .or_default()
             .insert(owner_id.clone());
         self.notify_spring_watchers(pc_id.as_str());
-        Ok(())
+        Ok(changed)
     }
 
     fn attach_dirty_constructions(&mut self) -> Result<(), CodecError> {
@@ -2103,7 +2056,18 @@ impl RetentionAdmissionState {
                 self.dirty_attach_proc_surfaces.remove(&ps_id);
                 continue;
             };
-            self.attach_procedural_surface(&ps_id, &owner_id, &ps_arc, true)?;
+            let current = self
+                .attached_surfaces
+                .get(&owner_id)
+                .or_else(|| self.raw_surfaces.get(&owner_id))
+                .cloned();
+            if let Some(attached) =
+                self.attach_procedural_surface(current, &ps_id, &owner_id, &ps_arc)?
+            {
+                self.attached_surfaces.insert(owner_id.clone(), attached);
+                self.writebacks.surfaces.push(owner_id.clone());
+                self.notify_spring_watchers(owner_id.as_str());
+            }
             self.dirty_attach_proc_surfaces.remove(&ps_id);
         }
 
@@ -2119,7 +2083,9 @@ impl RetentionAdmissionState {
                 self.dirty_attach_proc_curves.remove(&pc_id);
                 continue;
             };
-            self.attach_procedural_curve(&pc_id, &owner_id, &pc_arc, true)?;
+            if self.attach_procedural_curve(&pc_id, &owner_id, &pc_arc)? {
+                self.writebacks.curves.push(owner_id.clone());
+            }
             self.dirty_attach_proc_curves.remove(&pc_id);
         }
         Ok(())
@@ -2137,7 +2103,13 @@ impl RetentionAdmissionState {
             })
             .collect();
         for (ps_id, owner_id, ps_arc) in proc_surfaces {
-            self.attach_procedural_surface(&ps_id, &owner_id, &ps_arc, false)?;
+            let current = self.raw_surfaces.get(&owner_id).cloned();
+            if let Some(attached) =
+                self.attach_procedural_surface(current, &ps_id, &owner_id, &ps_arc)?
+            {
+                self.raw_surfaces.insert(owner_id.clone(), attached);
+                self.notify_spring_watchers(owner_id.as_str());
+            }
             self.owner_to_proc_surfaces
                 .entry(owner_id)
                 .or_default()
@@ -2156,7 +2128,7 @@ impl RetentionAdmissionState {
             })
             .collect();
         for (pc_id, owner_id, pc_arc) in proc_curves {
-            self.attach_procedural_curve(&pc_id, &owner_id, &pc_arc, false)?;
+            self.attach_procedural_curve(&pc_id, &owner_id, &pc_arc)?;
         }
         Ok(())
     }

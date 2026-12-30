@@ -936,9 +936,7 @@ fn push_named(
     records: &NamedRecords,
     finding: &str,
 ) {
-    if !records.is_empty() {
-        losses.push(code.note_records(records, finding));
-    }
+    losses.extend(code.note_records_if_any(records, finding));
 }
 
 /// Name in one note the parameters that the design layer leaves without a unit.
@@ -1729,12 +1727,10 @@ pub(crate) fn saved_free_edge_bodies_loss(
         })
         .map(|body| body.id.as_str())
         .collect::<NamedRecords>();
-    (!unowned.is_empty()).then(|| {
-        F3dLossCode::SavedFreeEdgeBodyUnowned.note_records(
+    F3dLossCode::SavedFreeEdgeBodyUnowned.note_records_if_any(
             &unowned,
             "saved free-edge bodies have no product-definition owner; their component placement is not assigned.",
         )
-    })
 }
 
 fn declares_current_body(
@@ -3963,12 +3959,10 @@ fn project_inline_meshes(
 ) -> Result<usize, CodecError> {
     let mut unread = NamedRecords::default();
     let decoded = crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan, &mut unread);
-    if !unread.is_empty() {
-        report.losses.push(F3dLossCode::MeshInlineUndecoded.note_records(
+    report.losses.extend(F3dLossCode::MeshInlineUndecoded.note_records_if_any(
             &unread,
             "record(s) of a mesh in a Design stream have a type version or layout that the decoder does not read; the mesh stays native.",
         ));
-    }
     let meshes = match decoded {
         Ok(meshes) => meshes,
         Err(error) if error.is_fatal() => return Err(error),
@@ -6792,12 +6786,10 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
 /// The loss of the Design-referenced BREP `blobs` that the decoder does not
 /// read.
 fn undecoded_blobs_loss(blobs: &NamedRecords) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!blobs.is_empty()).then(|| {
-        F3dLossCode::BrepBlobUndecoded.note_records(
-            blobs,
-            "Design-referenced BREP blob(s) could not be decoded.",
-        )
-    })
+    F3dLossCode::BrepBlobUndecoded.note_records_if_any(
+        blobs,
+        "Design-referenced BREP blob(s) could not be decoded.",
+    )
 }
 
 fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -7245,13 +7237,11 @@ pub(crate) fn resolve_face_appearance_bindings(
             })?;
             new_bindings.push(AppearanceBinding::new(id, target, appearance_id));
         }
-        if !unselected.is_empty() {
-            losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+        losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
                 &unselected,
                 "face(s) share a material GUID with distinct visual tokens; \
                  the face appearance was not selected. Assignment records remain in the source image.",
             ));
-        }
     }
     drop(bound_faces);
     drop(places);
@@ -7262,48 +7252,34 @@ pub(crate) fn resolve_face_appearance_bindings(
         }
     }
     ir.model.appearance_bindings.extend(new_bindings);
-    if !own_body.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
             &own_body,
             "face(s) share a material GUID with entries that differ and take the one in the record of their own body; that this record gives their appearance is assumed (DR-4320).",
         ));
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
             &assumed,
             "face(s) take the appearance of an entry, although the record of their own body is not known to store one, stores several that differ, or stores one whose visual token selects no decoded appearance; that the entry applies to them is assumed (DR-4320).",
         ));
-    }
-    if !colorless.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceAmbiguous.note_records_if_any(
             &colorless,
             "face(s) have entries with different colours and state none of these; the assignment records remain in the source image.",
         ));
-    }
-    if !unresolved.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceUnresolved.note_records_if_any(
             &unresolved,
             "face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image.",
         ));
-    }
-    if !malformed.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceUnresolved.note_records_if_any(
             &malformed,
             "face material attribute(s) do not name one face GUID, or name another one than an earlier attribute of the face; they select no appearance.",
         ));
-    }
-    if !several.is_empty() {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+    losses.extend(F3dLossCode::FaceAppearanceUnresolved.note_records_if_any(
             &several,
             "face(s) name a visual token that several decoded appearances have, which differ (DR-4246A); the assignment records remain in the source image.",
         ));
-    }
-    if !assumed_tokens.is_empty() {
-        losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+    losses.extend(F3dLossCode::VisualTokenAssumed.note_records_if_any(
             &assumed_tokens,
             "face(s) name a visual token that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
         ));
-    }
     Ok(losses)
 }
 
@@ -7365,15 +7341,13 @@ fn apply_body_opacities(
         })
         .map(|visibility| visibility.body.as_str())
         .collect::<NamedRecords>();
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::BodyDisplayAssumed.note_records(
+    losses.extend(F3dLossCode::BodyDisplayAssumed.note_records_if_any(
             &assumed,
             &format!(
                 "body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
                 cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION
             ),
         ));
-    }
     let opacities = visibilities
         .iter()
         .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
@@ -7438,12 +7412,10 @@ fn apply_body_opacities(
             transparent.count()
         )));
     }
-    if !colorless.is_empty() {
-        losses.push(F3dLossCode::BodyOpacityNative.note_records(
+    losses.extend(F3dLossCode::BodyOpacityNative.note_records_if_any(
             &colorless,
             "translucent body or bodies have no display colour to hold their opacity; it is retained natively.",
         ));
-    }
     losses
 }
 

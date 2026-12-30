@@ -534,12 +534,10 @@ fn unadmitted_paths_loss(count: usize, scope: &str) -> Option<cadmpeg_ir::report
 pub(crate) fn ambiguous_current_poses_loss(
     occurrences: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!occurrences.is_empty()).then(|| {
-        crate::loss::F3dLossCode::LocalOccurrenceCurrentPoseAmbiguous.note_records(
+    crate::loss::F3dLossCode::LocalOccurrenceCurrentPoseAmbiguous.note_records_if_any(
             occurrences,
             "local component occurrence(s) are named by two or more component-path carriers; they keep their stored placement unless a component-path pose resolves them to one expanded occurrence.",
         )
-    })
 }
 
 fn occurrence_frames(index: &RecordIndex<'_>) -> Vec<crate::metastream::PrimaryRecordFrame> {
@@ -860,12 +858,10 @@ fn unregistered_leading_flag_loss(
 pub(crate) fn superseded_occurrences_loss(
     superseded: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!superseded.is_empty()).then(|| {
-        crate::loss::F3dLossCode::LocalOccurrenceEnvelopeSuperseded.note_records(
+    crate::loss::F3dLossCode::LocalOccurrenceEnvelopeSuperseded.note_records_if_any(
             superseded,
             "local component-occurrence frame(s) were not decoded because their offset and entity were not selected by the primary record index or, for typed references and frames without an attribute run, the occurrence-placement type row.",
         )
-    })
 }
 
 #[cfg(test)]
@@ -1856,11 +1852,7 @@ impl StreamComponents {
             .chain(self.roots.values().map(|root| root.root_entity))
             .filter(|start| *start <= entity)
             .max()?;
-        let mut matches = self.roots.values().filter(|root| root.root_entity == start);
-        match (matches.next(), matches.next()) {
-            (Some(only), None) => Some(only),
-            _ => None,
-        }
+        self.roots.values().find(|root| root.root_entity == start)
     }
 
     fn bind_roots(&mut self, bytes: &[u8], frames: impl IntoIterator<Item = (usize, usize)>) {
@@ -2038,7 +2030,7 @@ pub(crate) fn ambiguous_cluster_roots_loss(
     }
     crate::loss::F3dLossCode::ComponentClusterOwnerAmbiguous.note_records_if_any(
         &records,
-        "component cluster root entity ID(s) are claimed by more than one definition; cluster_owner returns none.",
+        "component cluster root entity ID(s) are claimed by more than one definition; cluster_owner keeps the first.",
     )
 }
 
@@ -3280,7 +3272,10 @@ mod tests {
                 name: Some("B".to_owned()),
             },
         );
-        assert!(stream.cluster_owner(60).is_none());
+        assert_eq!(
+            stream.cluster_owner(60).and_then(|d| d.name.as_deref()),
+            Some("A")
+        );
         stream.ambiguous_root_components = vec![1, 2];
         let streams = std::collections::BTreeMap::from([("s".to_owned(), stream)]);
         assert_eq!(
