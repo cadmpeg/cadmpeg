@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::{lost_selections, Selections};
 use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::test_support::lost_reference_records::{marker_payload, status_payload, REFERENCE_TYPE};
-use crate::test_support::{indexed_header, push_marked_reference};
+use crate::test_support::{indexed_header, optional_reference};
 
 const SELECTION: u32 = 6200;
 const STATUS: u32 = SELECTION + 2;
@@ -81,21 +81,28 @@ fn a_status_record_without_a_lost_reference_states_none() {
 #[test]
 fn a_separate_status_record_belongs_to_the_selection_that_names_it() {
     let marker = "FACE_REFERENCE_LOST";
-    let mut bytes = Vec::new();
-    let mut tail = vec![0; 10];
-    push_marked_reference(&mut tail, SEPARATE);
-    tail.extend_from_slice(&[1, 0, 0]);
-    push_marked_reference(&mut tail, SELECTION + 1);
-    tail.push(0);
-    push_marked_reference(&mut tail, 6100);
-    record(&mut bytes, *b"301", SELECTION, &tail);
-    record(&mut bytes, *b"302", SELECTION, &[]);
-    record(&mut bytes, *b"303", SELECTION + 1, &[0; 10]);
-    record(&mut bytes, *b"307", SEPARATE - 2, &[0; 10]);
-    let status = status_payload(&[LOST], None);
-    record(&mut bytes, *b"304", SEPARATE, &status);
-    record(&mut bytes, *b"305", LOST, &marker_payload(marker));
-    indexed_header(&mut bytes, *b"306", LOST + 1);
-    let expected = Selections::from([(SELECTION, BTreeSet::from([marker]))]);
-    assert_eq!(lost(&bytes), expected);
+    for (type_guid, flags) in [
+        (None, &[1, 0, 0][..]),
+        (None, &[1, 0]),
+        (Some(OTHER_TYPE), &[1, 0, 0]),
+        (Some(OTHER_TYPE), &[1, 0]),
+    ] {
+        let mut bytes = Vec::new();
+        let mut tail = vec![0; 10];
+        optional_reference(&mut tail, u64::from(SEPARATE), type_guid);
+        tail.extend_from_slice(flags);
+        optional_reference(&mut tail, u64::from(SELECTION + 1), type_guid);
+        tail.push(0);
+        optional_reference(&mut tail, 6100, type_guid);
+        record(&mut bytes, *b"301", SELECTION, &tail);
+        record(&mut bytes, *b"302", SELECTION, &[]);
+        record(&mut bytes, *b"303", SELECTION + 1, &[0; 10]);
+        record(&mut bytes, *b"307", SEPARATE - 2, &[0; 10]);
+        let status = status_payload(&[LOST], None);
+        record(&mut bytes, *b"304", SEPARATE, &status);
+        record(&mut bytes, *b"305", LOST, &marker_payload(marker));
+        indexed_header(&mut bytes, *b"306", LOST + 1);
+        let expected = Selections::from([(SELECTION, BTreeSet::from([marker]))]);
+        assert_eq!(lost(&bytes), expected, "{type_guid:?} {flags:?}");
+    }
 }

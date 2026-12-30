@@ -14,7 +14,7 @@ use crate::layout::{
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
-use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 
 const REFERENCE_LEN: usize = 11;
 
@@ -34,11 +34,7 @@ fn take_local_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     let reference = take_reference(bytes, cursor)?;
     let target = u32::try_from(reference.local()?.0).ok()?;
     let width = cursor.checked_sub(start)?;
-    matches!(
-        width,
-        REFERENCE_LEN | cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
-    )
-    .then_some(target)
+    matches!(width, REFERENCE_LEN | TYPED_LOCAL_REFERENCE_LEN).then_some(target)
 }
 
 /// Read the closing reference sequence starting at `at`.
@@ -287,12 +283,13 @@ fn tail_close<'a>(
 ) -> Option<SelectionClose<'a>> {
     let body = start.checked_add(indexed_header::LEN)?;
     let paired_at = records.first_at_or_after(body, record_index)?;
-    [2usize, 3].into_iter().find_map(|flag_bytes| {
-        let status_at = paired_at
-            .checked_sub(3 * REFERENCE_LEN + 1 + flag_bytes)
-            .filter(|&at| at >= body)?;
-        selection_close(bytes, status_at, record_index, Some(paired_at))
-    })
+    [REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+        .into_iter()
+        .flat_map(|width| [2usize, 3].map(|flag_bytes| 3 * width + 1 + flag_bytes))
+        .find_map(|length| {
+            let status_at = paired_at.checked_sub(length).filter(|&at| at >= body)?;
+            selection_close(bytes, status_at, record_index, Some(paired_at))
+        })
 }
 
 pub(super) fn sketch_profile_selection_delta(
