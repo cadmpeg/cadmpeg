@@ -29,7 +29,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 
 use super::body::{input, Source, MM_PER_CM};
-use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
+use super::pattern::{insert_compute_option, seed_kind, state_compute_option, COMPUTE_OPTION};
 use super::read;
 use crate::design::feature_project::pattern_seeds::{seed_kind_conflicts, BODY_SEED};
 use crate::loss::F3dLossCode;
@@ -305,6 +305,7 @@ pub(super) fn circular(
     let Some(stored) = stored else {
         let seeds = read_seeds(source)?;
         let layout = unread_circle(source);
+        source.unstated(COMPUTE_OPTION);
         return Some(pattern(
             seeds,
             PatternLayout::Circular(layout),
@@ -327,8 +328,9 @@ pub(super) fn circular(
         );
     }
     let mut options = PatternOptions::default();
-    if let Some(option) = stored.compute_option {
-        state_compute_option(option.value, &mut seeds, &mut options, source);
+    match stored.compute_option {
+        Some(option) => state_compute_option(option.value, &mut seeds, &mut options, source),
+        None => source.unstated(COMPUTE_OPTION),
     }
     let mut instances = Vec::new();
     let layout = circle(stored, &[], &mut instances, source);
@@ -381,8 +383,9 @@ fn circular_components(
         );
     }
     let mut native_options = NativeOptions::new();
-    if let Some(option) = stored.and_then(|stored| stored.compute_option) {
-        insert_compute_option(&mut native_options, option.value);
+    match stored.and_then(|stored| stored.compute_option) {
+        Some(option) => insert_compute_option(&mut native_options, option.value),
+        None => source.unstated(COMPUTE_OPTION),
     }
     super::place::pattern(
         PatternLayout::Circular(layout),
@@ -1357,7 +1360,7 @@ pub(super) fn path(
     let mut options = [native_options, NativeOptions::new()];
     match stored.and_then(|stored| stored.compute_option.as_ref()) {
         Some(option) => state_compute_option(option.value, &mut seeds, &mut options, source),
-        None => source.unstated("the Compute option"),
+        None => source.unstated(COMPUTE_OPTION),
     }
     Some(pattern(seeds, layout, Vec::new(), options))
 }

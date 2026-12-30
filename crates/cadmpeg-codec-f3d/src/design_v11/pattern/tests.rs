@@ -515,6 +515,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let stated = document(scope).stated();
     assert!(stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
+    assert!(stated.lost("the Compute option"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
     };

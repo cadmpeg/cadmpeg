@@ -1028,8 +1028,11 @@ pub(in crate::design_v11) fn circular_with(
         axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
+        compute_option: suppressed.is_some().then_some(Located {
+            value: 1,
+            offset: 0,
+        }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
-        compute_option: None,
         seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
