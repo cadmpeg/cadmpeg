@@ -10,6 +10,7 @@
 pub(super) mod chain;
 mod primitive;
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;
@@ -20,22 +21,26 @@ use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
-use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
+use cadmpeg_ir::design::ops::shared::{Coupling, DriveAxis, DriveMode, JointDrive, JointKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
     PrincipalInertia, RigidBody,
 };
 use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
+use cadmpeg_ir::queries::followers::Couplings;
+use cadmpeg_ir::queries::joint_sides::JointSides;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::CadIr;
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
+use crate::joint::Beside;
 use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
 use crate::stage::{Prim, Stage};
@@ -45,6 +50,40 @@ pub(super) enum PhysicsOwner {
     Body,
     Mesh,
     Occurrence,
+}
+
+/// The indices of the racks whose pinion moves against the axis of the slide.
+fn racks_against(ir: &CadIr) -> Vec<usize> {
+    let couplings = Couplings::new(ir);
+    let sides = LazyCell::new(|| JointSides::new(ir));
+    let features = ir.design.features.iter().enumerate();
+    let racks = features.filter(|(_, feature)| is_rack(feature));
+    let against = racks.filter_map(|(index, feature)| {
+        let lines = couplings.of(feature)?.ends;
+        let [hinge, slide] = lines.map(|end| sides.axis(end.feature, end.joint, end.freedom));
+        Beside::of(hinge?, slide?).turns_back().then_some(index)
+    });
+    against.collect()
+}
+
+fn is_rack(feature: &Feature) -> bool {
+    matches!(
+        &feature.definition.operation,
+        FeatureOperation::Joint(joint) if matches!(
+            joint.kind,
+            JointKind::Coupling { coupling: Coupling::RackPinion { .. }, .. }
+        )
+    )
+}
+
+fn rack_ratio(kind: &mut JointKind) -> Option<&mut Dimension<FiniteReal>> {
+    match kind {
+        JointKind::Coupling {
+            coupling: Coupling::RackPinion { ratio, .. },
+            ..
+        } => ratio.as_mut(),
+        _ => None,
+    }
 }
 
 pub(super) struct PendingJoint {
@@ -704,7 +743,22 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
+        self.turn_racks();
         Ok(())
+    }
+
+    /// Turns the ratio of each rack around whose pinion moves against its slide,
+    /// as `PhysX` does.
+    fn turn_racks(&mut self) {
+        for index in racks_against(self.ir) {
+            let operation = &mut self.ir.design.features[index].definition.operation;
+            let FeatureOperation::Joint(joint) = operation else {
+                continue;
+            };
+            if let Some(Dimension::Literal(ratio)) = rack_ratio(&mut joint.kind) {
+                *ratio = ratio.negated();
+            }
+        }
     }
 
     /// Reads an articulation whose root API is on the joint that holds its root
