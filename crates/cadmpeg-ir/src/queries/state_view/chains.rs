@@ -73,7 +73,7 @@ pub fn evaluation_holds(
 /// stated) satisfies `root_ok` and every evaluation in the chain satisfies
 /// [`evaluation_holds`].
 #[must_use]
-pub fn is_usable_chain<C>(
+pub fn is_usable_chain<C: Copy>(
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
     chain: &StateChain<'_, C>,
