@@ -823,10 +823,7 @@ fn read_connections(bytes: &[u8], at: &mut usize) -> Result<Vec<String>, CodecEr
 }
 
 fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
-    let end = at.checked_add(N)?;
-    let value = bytes.get(*at..end)?.try_into().ok()?;
-    *at = end;
-    Some(value)
+    cadmpeg_core::bytes::take_at(bytes, at, N)?.try_into().ok()
 }
 
 #[cfg(test)]

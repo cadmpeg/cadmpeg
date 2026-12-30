@@ -594,9 +594,8 @@ fn reconstruct_stream<'a>(
         let next = cursor
             .checked_add(slice.len())
             .ok_or_else(|| CodecError::malformed("logical stream cursor overflow"))?;
-        out.get_mut(cursor..next)
-            .ok_or_else(|| CodecError::malformed("logical stream length mismatch"))?
-            .copy_from_slice(slice);
+        cadmpeg_core::bytes::overwrite(&mut out, cursor, slice)
+            .map_err(|_| CodecError::malformed("logical stream length mismatch"))?;
         cursor = next;
     }
     Ok(Cow::Owned(out))

@@ -363,33 +363,46 @@ fn patch_sketch_nurbs(
         .ok_or_else(|| CodecError::Malformed("sketch NURBS starts before its record".into()))?;
     let (_, _, members) = crate::design::decode::sketch::read_sketch_nurbs(&bytes[shift..], shift)?
         .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
-    let (fit_at, knots_at) = (shift + members.fit_tolerance, shift + members.knots + 12);
-    let weights_header = knots_at + knots.len() * 8;
-    let weights_at = weights_header + 12;
-    let points_header = weights_at + poles.weights().len() * 8;
-    let points_at = points_header + 12;
-    let end = points_at + poles.point_count() * 24;
-    if end > bytes.len() {
-        return Err(CodecError::Malformed(
-            "sketch NURBS arrays extend beyond BulkStream".into(),
-        ));
+    let oob = || CodecError::Malformed("sketch NURBS arrays extend beyond BulkStream".into());
+    let array_at = |prev: usize, len: usize| prev.checked_add(len)?.checked_add(12);
+    let fit_at = shift.checked_add(members.fit_tolerance).ok_or_else(oob)?;
+    let knots_at = array_at(shift, members.knots).ok_or_else(oob)?;
+    let knots_len = knots.len().checked_mul(8).ok_or_else(oob)?;
+    let weights_at = array_at(knots_at, knots_len).ok_or_else(oob)?;
+    let weights_len = poles.weights().len().checked_mul(8).ok_or_else(oob)?;
+    let points_at = array_at(weights_at, weights_len).ok_or_else(oob)?;
+    let points_len = poles.point_count().checked_mul(24).ok_or_else(oob)?;
+    if points_at
+        .checked_add(points_len)
+        .is_none_or(|end| end > bytes.len())
+    {
+        return Err(oob());
     }
-    bytes[fit_at..fit_at + 8].copy_from_slice(&(fit_tolerance / LEN_TO_MM).to_le_bytes());
-    for (ordinal, value) in knots.iter().enumerate() {
-        let at = knots_at + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    for (ordinal, value) in poles.weights().enumerate() {
-        let at = weights_at + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    for (ordinal, point) in poles.points().enumerate() {
-        let at = points_at + ordinal * 24;
-        for (component, value) in [point.x, point.y, point.z].into_iter().enumerate() {
-            let component_at = at + component * 8;
-            bytes[component_at..component_at + 8]
-                .copy_from_slice(&(value / LEN_TO_MM).to_le_bytes());
-        }
+    cadmpeg_core::bytes::overwrite(bytes, fit_at, &(fit_tolerance / LEN_TO_MM).to_le_bytes())
+        .map_err(|_| oob())?;
+    write_le_f64s(bytes, knots_at, knots_len, knots.iter().copied(), oob)?;
+    write_le_f64s(bytes, weights_at, weights_len, poles.weights(), oob)?;
+    write_le_f64s(
+        bytes,
+        points_at,
+        points_len,
+        poles
+            .points()
+            .flat_map(|p| [p.x, p.y, p.z].map(|c| c / LEN_TO_MM)),
+        oob,
+    )
+}
+
+fn write_le_f64s(
+    bytes: &mut [u8],
+    at: usize,
+    len: usize,
+    vals: impl IntoIterator<Item = f64>,
+    oob: fn() -> CodecError,
+) -> Result<(), CodecError> {
+    let slots = cadmpeg_core::bytes::slot_mut(bytes, at, len).map_err(|_| oob())?;
+    for (slot, value) in slots.chunks_exact_mut(8).zip(vals) {
+        slot.copy_from_slice(&value.to_le_bytes());
     }
     Ok(())
 }

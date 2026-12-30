@@ -674,8 +674,8 @@ impl StackText {
 impl std::fmt::Write for StackText {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         let end = self.len.checked_add(text.len()).ok_or(std::fmt::Error)?;
-        let target = self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?;
-        target.copy_from_slice(text.as_bytes());
+        cadmpeg_core::bytes::overwrite(&mut self.bytes, self.len, text.as_bytes())
+            .map_err(|_| std::fmt::Error)?;
         self.len = end;
         Ok(())
     }

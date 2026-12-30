@@ -1056,13 +1056,12 @@ fn patch_document(
         .collect::<Vec<_>>();
     ordered.sort_by_key(|property| property.xml.start());
     let mut patched = PatchedProperties {
-        xml: String::new(),
+        xml: String::with_capacity(source.len()),
         changed_inputs: HashSet::new(),
         edited: BTreeSet::new(),
         unwritten: BTreeSet::new(),
         omitted_text: Vec::new(),
     };
-    let mut splices = Vec::new();
     let mut cursor = 0usize;
     for property in ordered {
         let Some((start, end)) = retained_span(source, property, cursor) else {
@@ -1086,11 +1085,11 @@ fn patch_document(
                 patched.changed_inputs.insert(property.owner.clone());
             }
         }
-        splices.push((start..end, serialized));
+        patched.xml.push_str(&source[cursor..start]);
+        patched.xml.push_str(&serialized);
         cursor = end;
     }
-    patched.xml = splice_text(source, splices)
-        .map_err(|_| CodecError::malformed("overlapping or invalid property span in FCStd XML"))?;
+    patched.xml.push_str(&source[cursor..]);
     Ok(patched)
 }
 

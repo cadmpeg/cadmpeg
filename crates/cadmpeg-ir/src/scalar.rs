@@ -326,8 +326,11 @@ macro_rules! checked_scalar {
             fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
             where D: serde::Deserializer<'de>,
             {
-                Self::new(f64::deserialize(deserializer)? + 0.0)
-                    .ok_or_else(|| serde::de::Error::custom($error))
+                cadmpeg_core::absent_key::deserialize_validated(
+                    deserializer,
+                    |value: f64| Self::new(value + 0.0),
+                    $error,
+                )
             }
         }
 

@@ -288,22 +288,19 @@ impl Parameters {
 
 impl Replacement {
     fn push_splices<'a>(&'a self, origin: usize, splices: &mut Vec<Splice<'a>>) -> Option<()> {
-        for (range, bytes) in [
-            self.cache
-                .as_ref()
-                .map(|field| (&field.range, field.bytes.as_slice())),
-            self.expression
-                .as_ref()
-                .map(|field| (&field.range, field.bytes.as_slice())),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let mut push = |range: &Range<usize>, bytes: &'a [u8]| {
             let range = range.start.checked_sub(origin)?..range.end.checked_sub(origin)?;
             splices.push(Splice {
                 range,
                 with: std::borrow::Cow::Borrowed(bytes),
             });
+            Some(())
+        };
+        if let Some(cache) = &self.cache {
+            push(&cache.range, &cache.bytes)?;
+        }
+        if let Some(expression) = &self.expression {
+            push(&expression.range, &expression.bytes)?;
         }
         Some(())
     }

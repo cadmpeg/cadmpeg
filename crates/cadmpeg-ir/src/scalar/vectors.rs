@@ -159,8 +159,11 @@ macro_rules! vector_wire {
             [f64; N]: Deserialize<'de>,
         {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                Self::new(<[f64; N]>::deserialize(deserializer)?.map(|component| component + 0.0))
-                    .ok_or_else(|| serde::de::Error::custom($error))
+                cadmpeg_core::absent_key::deserialize_validated(
+                    deserializer,
+                    |values: [f64; N]| Self::new(values.map(|component| component + 0.0)),
+                    $error,
+                )
             }
         }
         #[cfg(feature = "schema")]
