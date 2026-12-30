@@ -8,6 +8,7 @@ use super::recipe_structure::{face_recipe_next_boundary_in, face_recipe_nodes};
 use super::sketch_profiles::parse_sketch_profile_region_selection_frame;
 use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
 use crate::design::decode::dimension_frames::recipe_envelope;
+#[cfg(test)]
 use crate::design::decode::SliceCache;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -22,15 +23,19 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 const MAX_FACE_RECIPE_PROGRAM_BYTES: usize = 256 * 1024;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+#[cfg(test)]
 use std::cell::RefCell;
 
+#[cfg(test)]
 type RecipeIndexByStream = FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>>;
 
+#[cfg(test)]
 std::thread_local! {
     static RECIPE_INDEX_CACHE: RefCell<SliceCache<RecipeIndexByStream>> =
         const { RefCell::new(SliceCache::new()) };
 }
 
+#[cfg(test)]
 fn full_recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
     use std::hash::Hasher;
     let mut hasher = cadmpeg_ir::identity_hash::IdentityHasher::default();
@@ -51,6 +56,7 @@ fn full_recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
     hasher.finish()
 }
 
+#[cfg(test)]
 fn with_recipe_index_cache<R>(
     recipes: &[ConstructionRecipe],
     f: impl FnOnce(&RecipeIndexByStream) -> Option<R>,
@@ -81,6 +87,7 @@ fn with_recipe_index_cache<R>(
     })
 }
 
+#[cfg(test)]
 fn find_first_recipe<'a>(
     recipes: &'a [ConstructionRecipe],
     stream: &str,
@@ -108,6 +115,7 @@ fn find_first_recipe<'a>(
     })
 }
 
+#[cfg(test)]
 fn find_unique_recipe<'a>(
     recipes: &'a [ConstructionRecipe],
     stream: &str,
@@ -147,6 +155,52 @@ fn find_unique_recipe<'a>(
         let &(index, _, _) = matches.next()?;
         matches.next().is_none().then(|| &recipes[index])
     })
+}
+
+#[derive(Clone, Copy)]
+enum RecipeLookup<'a> {
+    Indexed(&'a RecipeIndex<'a>),
+    #[cfg(test)]
+    Unindexed(&'a [ConstructionRecipe]),
+}
+
+impl<'a> RecipeLookup<'a> {
+    fn find_first(
+        self,
+        stream: &str,
+        recipe_start: u64,
+        next_byte_offset: Option<u64>,
+    ) -> Option<&'a ConstructionRecipe> {
+        match self {
+            Self::Indexed(index) => index.find_first(stream, recipe_start, next_byte_offset),
+            #[cfg(test)]
+            Self::Unindexed(recipes) => {
+                find_first_recipe(recipes, stream, recipe_start, next_byte_offset)
+            }
+        }
+    }
+
+    fn find_unique(
+        self,
+        stream: &str,
+        recipe_start: u64,
+        next_byte_offset: u64,
+        allow_any_kind: bool,
+    ) -> Option<&'a ConstructionRecipe> {
+        match self {
+            Self::Indexed(index) => {
+                index.find_unique(stream, recipe_start, next_byte_offset, allow_any_kind)
+            }
+            #[cfg(test)]
+            Self::Unindexed(recipes) => find_unique_recipe(
+                recipes,
+                stream,
+                recipe_start,
+                next_byte_offset,
+                allow_any_kind,
+            ),
+        }
+    }
 }
 
 pub(crate) struct RecipeIndex<'a> {
@@ -224,6 +278,7 @@ pub(crate) struct FaceOperandFrame<'a> {
     pub(crate) header: &'a DesignRecordHeader,
 }
 
+#[cfg(test)]
 pub(crate) fn parse_face_operand(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -231,7 +286,7 @@ pub(crate) fn parse_face_operand(
     input: FaceOperandFrame<'_>,
     recipes: &[ConstructionRecipe],
 ) -> Option<Result<DesignFaceOperand, CodecError>> {
-    parse_face_operand_impl(ctx, bytes, records, input, recipes, None)
+    parse_face_operand_impl(ctx, bytes, records, input, RecipeLookup::Unindexed(recipes))
 }
 
 pub(crate) fn parse_face_operand_with_index(
@@ -246,8 +301,7 @@ pub(crate) fn parse_face_operand_with_index(
         bytes,
         records,
         input,
-        recipe_index.recipes,
-        Some(recipe_index),
+        RecipeLookup::Indexed(recipe_index),
     )
 }
 
@@ -256,8 +310,7 @@ fn parse_face_operand_impl(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     input: FaceOperandFrame<'_>,
-    recipes: &[ConstructionRecipe],
-    recipe_index: Option<&RecipeIndex<'_>>,
+    recipes: RecipeLookup<'_>,
 ) -> Option<Result<DesignFaceOperand, CodecError>> {
     let FaceOperandFrame {
         scope,
@@ -314,10 +367,7 @@ fn parse_face_operand_impl(
         }
         let nested = nested.selected_face_recipe(bytes, records, start);
         let recipe_start = u64::try_from(nested.at).ok()?;
-        let first_recipe = match recipe_index {
-            Some(index) => index.find_first(stream, recipe_start, next_byte_offset)?,
-            None => find_first_recipe(recipes, stream, recipe_start, next_byte_offset)?,
-        };
+        let first_recipe = recipes.find_first(stream, recipe_start, next_byte_offset)?;
         if !nested.holds_recipe(
             bytes,
             records,
@@ -346,21 +396,12 @@ fn parse_face_operand_impl(
     let (paired_class_tag, _) =
         lp_ascii_filtered_view(bytes, nested.paired_at, 0..=2000, u8::is_ascii_graphic)?;
     let next_byte_offset = u64::try_from(next_at).ok()?;
-    let recipe = match recipe_index {
-        Some(index) => index.find_unique(
-            stream,
-            recipe_start,
-            next_byte_offset,
-            registered_frame.is_some(),
-        )?,
-        None => find_unique_recipe(
-            recipes,
-            stream,
-            recipe_start,
-            next_byte_offset,
-            registered_frame.is_some(),
-        )?,
-    };
+    let recipe = recipes.find_unique(
+        stream,
+        recipe_start,
+        next_byte_offset,
+        registered_frame.is_some(),
+    )?;
     let family_name_len = match recipe.kind {
         ConstructionRecipeKind::Face => b"face_recipe_data".len(),
         ConstructionRecipeKind::BoundedFace => b"bounded_face_recipe_data".len(),

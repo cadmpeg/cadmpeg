@@ -1231,6 +1231,11 @@ modules = [
     "src/xml.rs",
 ]
 
+[cadmpeg-codec-mjcf]
+modules = [
+    "src/decode.rs",
+]
+
 [cadmpeg-codec-nwd]
 modules = [
     "src/header.rs",
