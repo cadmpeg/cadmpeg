@@ -6,7 +6,7 @@ The crate `cadmpeg-mechanism` derives the records. It changes nothing that the d
 
 ## Parts
 
-A part is what moves as one rigid body. A joint, a rigid group, a grounded state, or a rigid body of the source names a component, and each named component is a part.
+A part is what moves as one rigid body. A joint, a rigid group, or a rigid body of the source names a component, and each named component is a part. A grounded component that holds a named one is a part, too.
 
 - Geometry is in the part of the innermost named component that holds it.
 - Geometry that no named component holds is in the outermost component that holds no named one.
@@ -51,7 +51,7 @@ An assembly without a grounded component falls. Ground a component in the CAD sy
 
 The mass properties of a part are the sum over its bodies. The volume, the centroid, and the inertia of a body are measured on its exact geometry, at the scale of its placement. A sheet or a wire body has no mass.
 
-- A stated mass of a component holds for all that is inside it. The measured geometry gives the center of mass and the inertia that the source leaves out, scaled to the stated mass.
+- A stated mass of a component holds for all that is inside it. Where parts inside it move apart, each takes its own mass, and the stated one is not divided. The measured geometry gives the center of mass and the inertia that the source leaves out, scaled to the stated mass.
 - A record of a placed component holds before a record of its definition.
 - The density of a body is the nearest one stated of it or of a component that holds it. A density is that of a mass record or of its material. A body without one takes `--density`, or 1000 kg/m³.
 
@@ -63,6 +63,9 @@ The mass properties of a part are the sum over its bodies. The volume, the centr
 | `mechanism/mass.unmeasured` | The volume of a part is not measured, or a part of its geometry is a mesh or is in a file that is not read. The part states no mass. |
 | `mechanism/mesh.without-body` | A definition has a mesh that is no body. The mesh takes no collider. |
 | `mechanism/component.repeated` | A joint names a component of a subassembly with more than one placement. The joint holds no placement. |
+| `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, for example a mate of two faces. Nothing holds the components that it relates. |
+| `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No tree takes it. |
+| `mechanism/mass.of-several-parts` | The stated mass of a component covers parts that move apart. |
 | `mechanism/placement.not-rigid` | The placement of a component mirrors or shears it, so no rigid joint holds it. |
 
 The losses are on standard error and in `simulation` of the command report. `--reject-lossy` for the export refuses the write where one of them is at or above its floor.
@@ -71,4 +74,4 @@ A target that holds no rigid bodies refuses `--simulation`. USD and CADIR hold t
 
 ## Check in a simulator
 
-[`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in Newton with the MuJoCo solver, and verifies the motion that their joints leave.
+[`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX or in Newton with the MuJoCo solver, and verifies the motion that their joints leave.

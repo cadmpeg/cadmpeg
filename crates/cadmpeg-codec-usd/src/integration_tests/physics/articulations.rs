@@ -404,3 +404,143 @@ fn a_joint_at_its_zero_states_no_coordinate() {
     let (text, _) = encode(decode(FIXED_BASE).ir());
     assert!(!text.contains("PhysicsJointStateAPI"), "{text}");
 }
+
+/// An arm at `place` that the joint `joint` holds to a base. The joint names
+/// the arm first and locks the freedoms `locked`.
+fn arm(place: &str, joint: &str, locked: &[&str], lines: &str) -> String {
+    let limits: Vec<_> = locked
+        .iter()
+        .map(|axis| format!("\"PhysicsLimitAPI:{axis}\""))
+        .collect();
+    let locks: Vec<_> = locked
+        .iter()
+        .map(|axis| {
+            format!("float limit:{axis}:physics:low = 1\nfloat limit:{axis}:physics:high = -1\n")
+        })
+        .collect();
+    let locks = locks.concat();
+    format!(
+        r#"#usda 1.0
+(
+    metersPerUnit = 0.001
+    upAxis = "Z"
+)
+def Xform "A"
+{{
+    def Xform "Base" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsArticulationRootAPI"])
+    {{
+    }}
+    def Xform "Arm" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])
+    {{
+        {place}
+    }}
+    def {joint} "Joint" (prepend apiSchemas = [{}])
+    {{
+        rel physics:body0 = </A/Arm>
+        rel physics:body1 = </A/Base>
+        {locks}{lines}
+    }}
+}}
+"#,
+        limits.join(", ")
+    )
+}
+
+#[test]
+fn a_plane_joint_in_the_other_order_has_its_coordinates_in_the_new_first_frame() {
+    let place = "double3 xformOp:translate = (10, 4, 0)\n\
+                 double xformOp:rotateZ = 90\n\
+                 uniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateZ\"]";
+    let source = arm(place, "PhysicsJoint", &["transZ", "rotX", "rotY"], "");
+    let (text, _) = encode(decode(&source).ir());
+    let joint = prim(&text, "Joint");
+    // The frame on the base is turned over about x, so it sees the arm at
+    // (10, -4), turned the other way.
+    for line in [
+        "rel physics:body0 = </A/Base>",
+        "quatf physics:localRot0 = (0, 1, 0, 0)",
+        "float state:transX:physics:position = 0.01\n",
+        "float state:transY:physics:position = -0.004",
+        "float state:rotZ:physics:position = -90",
+    ] {
+        assert!(joint.contains(line), "{line}: {joint}");
+    }
+}
+
+#[test]
+fn a_joint_about_x_in_the_other_order_keeps_its_limits_and_its_coordinate() {
+    let place = "double xformOp:rotateX = -30\n\
+                 uniform token[] xformOpOrder = [\"xformOp:rotateX\"]";
+    let source = arm(
+        place,
+        "PhysicsJoint",
+        &["transY", "transZ", "rotY", "rotZ"],
+        "float limit:rotX:physics:low = -10\nfloat limit:rotX:physics:high = 90",
+    )
+    .replace(
+        "[\"PhysicsLimitAPI",
+        "[\"PhysicsLimitAPI:rotX\", \"PhysicsLimitAPI",
+    );
+    let (text, _) = encode(decode(&source).ir());
+    let joint = prim(&text, "Joint");
+    // Both frames turn over about y, which reverses the x axis.
+    for line in [
+        "rel physics:body0 = </A/Base>",
+        "quatf physics:localRot0 = (0, 0, 1, 0)",
+        "float limit:rotX:physics:low = -10",
+        "float limit:rotX:physics:high = 90",
+        "float state:rotX:physics:position = 30",
+    ] {
+        assert!(joint.contains(line), "{line}: {joint}");
+    }
+}
+
+#[test]
+fn a_coordinate_is_the_turn_that_the_limits_hold() {
+    let turned = PLACED.replace("physics:lowerLimit = 90", "physics:lowerLimit = 330");
+    let turned = turned.replace("physics:upperLimit = 270", "physics:upperLimit = 390");
+    let turned = turned.replace("rotateZ = 200", "rotateZ = 0");
+    let (text, _) = encode(decode(&turned).ir());
+    let hinge = prim(&text, "Hinge");
+    assert!(
+        hinge.contains("float state:angular:physics:position = 360"),
+        "{text}"
+    );
+
+    let place = "double xformOp:rotateZ = 160\n\
+                 uniform token[] xformOpOrder = [\"xformOp:rotateZ\"]";
+    let source = arm(
+        place,
+        "PhysicsJoint",
+        &["transX", "transY", "transZ", "rotX", "rotY"],
+        "float limit:rotZ:physics:low = 90\nfloat limit:rotZ:physics:high = 270",
+    )
+    .replace(
+        "[\"PhysicsLimitAPI",
+        "[\"PhysicsLimitAPI:rotZ\", \"PhysicsLimitAPI",
+    );
+    let (text, _) = encode(decode(&source).ir());
+    // The base is at -160 degrees in the arm.
+    assert!(
+        prim(&text, "Joint").contains("float state:rotZ:physics:position = 200"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_distance_joint_is_outside_the_articulation() {
+    let source = FIXED_BASE.replace(
+        "PhysicsRevoluteJoint \"Z_Loop\"",
+        "PhysicsDistanceJoint \"Z_Loop\"",
+    );
+    let source = source.replace(
+        "rel physics:body1 = </A/Right>\n        uniform token physics:axis = \"Z\"\n    }\n}",
+        "rel physics:body1 = </A/Right>\n        float physics:maxDistance = 5\n    }\n}",
+    );
+    let (text, _) = encode(decode(&source).ir());
+    let distance = prim(&text, "Z_Loop");
+    assert!(
+        distance.contains("physics:excludeFromArticulation = 1"),
+        "{text}"
+    );
+}

@@ -66,3 +66,23 @@ fn a_loss_of_the_records_refuses_a_strict_write() {
     let dense = ["--simulation", "--density", "7850", "--reject-lossy=export"];
     assert_ne!(write(UNSTATED, "strict.cadir.json", &dense, 0), "");
 }
+
+#[test]
+fn the_report_of_a_refused_write_has_the_losses_of_the_records() {
+    let dir = tempdir().expect("temporary directory");
+    let report = dir.path().join("report.json");
+    let output = cadmpeg()
+        .arg("convert")
+        .arg(corpus(UNSTATED))
+        .args(["--simulation", "--reject-lossy=export", "--report"])
+        .arg(&report)
+        .arg("-o")
+        .arg(dir.path().join("strict.cadir.json"))
+        .output()
+        .expect("cadmpeg runs");
+    assert_eq!(output.status.code(), Some(1));
+    let report = std::fs::read_to_string(&report).expect("a report");
+    let report: serde_json::Value = serde_json::from_str(&report).expect("JSON");
+    let losses = report["simulation"].as_array().expect("losses");
+    assert!(!losses.is_empty());
+}

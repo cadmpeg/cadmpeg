@@ -32,7 +32,7 @@ use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, PhysicsScene, PhysicsTarget, RigidBody,
 };
 use cadmpeg_ir::queries::joint_sides::JointSides;
-use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees};
+use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees, JointTree};
 use cadmpeg_ir::queries::placed::EnumerationFailure;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -101,14 +101,23 @@ pub fn complete(
             meshed.collect::<Vec<_>>().join(", ")
         )));
     }
+    if !assembly.motionless.is_empty() {
+        let motionless = assembly.motionless.iter().map(FeatureId::as_str);
+        losses.push(MechanismLossCode::JointWithoutMotion.note(format!(
+            "{} joint(s) state no motion with a frame on each side, and nothing holds the components that they relate: {}",
+            assembly.motionless.len(),
+            motionless.collect::<Vec<_>>().join(", ")
+        )));
+    }
     let masses = mass::of(ctx, ir, &assembly, density, &mut losses)?;
     add_joints(ir, &assembly, &mut losses);
     add_bodies(ir, &assembly);
     let records = &mut ir.model.mass_properties;
-    records.retain(|record| masses.iter().all(|mass| mass.id != record.id));
+    let completed: BTreeSet<_> = masses.iter().map(|mass| &mass.id).collect();
+    records.retain(|record| !completed.contains(&record.id));
     records.extend(masses);
     add_colliders(ir, &assembly);
-    add_articulations(ir);
+    add_articulations(ir, &mut losses);
     if ir.model.physics_scenes.is_empty() {
         ir.model
             .physics_scenes
@@ -134,18 +143,18 @@ fn key(target: &PhysicsTarget) -> IdentityKey {
 }
 
 fn add_bodies(ir: &mut CadIr, assembly: &Assembly) {
-    let stated: Vec<PhysicsTarget> = ir
+    let stated: BTreeSet<String> = ir
         .model
         .rigid_bodies
         .iter()
-        .map(|body| body.target.entity.clone())
+        .map(|body| name(&body.target.entity).to_owned())
         .collect();
     for target in assembly
         .parts
         .iter()
         .filter_map(|part| part.target.as_ref())
     {
-        if stated.contains(target) {
+        if stated.contains(name(target)) {
             continue;
         }
         let id = RigidBodyId::compose(
@@ -363,9 +372,10 @@ fn add_joints(ir: &mut CadIr, assembly: &Assembly, losses: &mut Vec<LossNote>) {
     let root = root.filter(|definition| definition.is_root());
     let root = root.map(|definition| definition.id.clone()).next();
     if let (Some(root), false) = (root, joints.is_empty()) {
+        // A second run adds other joints beside those of the first.
         let group = ContainerId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("mechanism", "model", "container"),
-            cadmpeg_ir::identity_key!("joints"),
+            IdentityKey::encode_segment(joints[0].id.as_str()),
         ));
         ir.add_scope_group(&root, group, joints);
     }
@@ -396,11 +406,20 @@ fn between(first: Option<&Part>, second: &Part) -> Option<Transform> {
 /// with six digits.
 const RIGID_TOLERANCE: f64 = 1e-5;
 
-fn add_articulations(ir: &mut CadIr) {
+fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     if !ir.model.articulations.is_empty() {
         return;
     }
-    let articulations: Vec<Articulation> = joint_trees(ir)
+    let trees = joint_trees(ir);
+    let apart = apart(ir, &trees);
+    if !apart.is_empty() {
+        losses.push(MechanismLossCode::JointOutsideTree.note(format!(
+            "{} joint(s) state a motion of their first component alone, which no tree of joints holds: {}",
+            apart.len(),
+            apart.join(", ")
+        )));
+    }
+    let articulations: Vec<Articulation> = trees
         .iter()
         .filter(|tree| !tree.joints.is_empty())
         .map(|tree| {
@@ -422,6 +441,40 @@ fn add_articulations(ir: &mut CadIr) {
         })
         .collect();
     ir.model.articulations = articulations;
+}
+
+/// The joints that connect two trees, or a free tree to the world: a tree can
+/// take none of them, so that a solver of trees leaves a component free.
+fn apart<'ir>(ir: &'ir CadIr, trees: &[JointTree<'ir>]) -> Vec<&'ir str> {
+    let sides = JointSides::new(ir);
+    // The base of the tree of each component; `None` where the world holds it.
+    let mut base: BTreeMap<&OccurrenceId, Option<&OccurrenceId>> = BTreeMap::new();
+    for tree in trees {
+        let still = tree
+            .joints
+            .first()
+            .is_some_and(|held| held.parent.is_none());
+        let held = (!still).then_some(tree.base);
+        base.insert(tree.base, held);
+        base.extend(tree.joints.iter().map(|joint| (joint.child, held)));
+    }
+    let closing = trees.iter().flat_map(|tree| &tree.closing);
+    closing
+        .filter(|feature| {
+            let Some((joint, _)) = applied_motion(feature) else {
+                return false;
+            };
+            let Some(pair) = sides.of(feature, joint) else {
+                return false;
+            };
+            let [first, second] = pair.map(|side| {
+                side.component
+                    .and_then(|on| base.get(on).copied().flatten())
+            });
+            joint.outside_articulation != Some(true) && first != second
+        })
+        .map(|feature| feature.id.as_str())
+        .collect()
 }
 
 #[cfg(test)]

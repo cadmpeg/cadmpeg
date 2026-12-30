@@ -109,7 +109,8 @@ impl<'ir> JointSides<'ir> {
                 .and_then(|id| self.records.occurrences.get(id.as_str()).copied()),
             None => match owner.map(|owner| self.placements.of(owner)) {
                 None | Some([]) => return Attached::World,
-                Some(placed) => placed.first().copied(),
+                Some([only]) => Some(*only),
+                Some([first, ..]) => return Attached::Repeated(&first.id),
             },
         };
         let Some(last) = last else {
@@ -172,7 +173,7 @@ impl<'ir> JointSides<'ir> {
             return Some(Transform::identity());
         };
         let placed = self.records.occurrences.get(component.as_str()).copied()?;
-        placement(&self.chain(placed)?, 0)
+        InstanceState::placement(&self.chain(placed)?, 0)
     }
 
     /// The occurrences from a definition that no occurrence places down to
@@ -205,17 +206,8 @@ impl<'ir> JointSides<'ir> {
     fn inside(&self, holder: &OccurrenceId, inner: &'ir Occurrence) -> Option<Transform> {
         let chain = self.chain(inner)?;
         let from = chain.iter().position(|step| step.id == *holder)? + 1;
-        placement(&chain, from)
+        InstanceState::placement(&chain, from)
     }
-}
-
-/// The place of the last of `chain` in the definition of the one before
-/// `from`, or in the document.
-fn placement(chain: &[&Occurrence], from: usize) -> Option<Transform> {
-    (from + 1..=chain.len()).try_fold(Transform::identity(), |placed, depth| {
-        let step = InstanceState::of(&chain[..depth]).transform;
-        placed.compose(step.unwrap_or_default()).ok()
-    })
 }
 
 #[cfg(test)]

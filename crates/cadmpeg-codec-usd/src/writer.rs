@@ -1373,14 +1373,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         (effective, expand, path)
     }
 
-    /// The place in the document of the last occurrence of `path`.
-    fn placed(path: &[&Occurrence]) -> Option<Transform> {
-        (1..=path.len()).try_fold(Transform::identity(), |placed, depth| {
-            let step = InstanceState::of(&path[..depth]).transform;
-            placed.compose(step.unwrap_or_default()).ok()
-        })
-    }
-
     fn definition_bodies(&self, definition: &ProductDefinition) -> Vec<&'ir Body> {
         definition
             .bodies
@@ -1572,7 +1564,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             && ancestors
                 .iter()
                 .any(|above| self.physics.is_rigid(&above.id));
-        let above = nested.then(|| Self::placed(ancestors)).flatten();
+        let above = nested
+            .then(|| InstanceState::placement(ancestors, 0))
+            .flatten();
         let placed = above.and_then(|above| {
             let placed = above.compose(occurrence.transform.unwrap_or_default());
             placed.ok()

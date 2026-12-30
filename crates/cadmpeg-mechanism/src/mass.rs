@@ -23,7 +23,7 @@ use cadmpeg_measure::mass_properties::{ComputedMassProperties, SymmetricTensor3}
 use cadmpeg_measure::{Density, MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::loss::MechanismLossCode;
-use crate::parts::{Assembly, Chain, Part, PlacedBody};
+use crate::parts::{next_inside, Assembly, Chain, Part, PlacedBody};
 use crate::MechanismError;
 
 const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -52,13 +52,22 @@ pub(crate) fn of(
         .filter(|body| !matches!(body.kind, BodyKind::Sheet | BodyKind::Wire))
         .map(|body| &body.id)
         .collect();
-    let bodies: BTreeSet<&BodyId> = open
+    let bodies: BTreeMap<&str, &BodyId> = open
         .iter()
         .flat_map(|(part, _)| &part.bodies)
         .map(|placed| &placed.body)
         .filter(|body| solids.contains(body))
+        .map(|body| (body.as_str(), body))
         .collect();
     let volumes = measure(ctx, ir, &bodies)?;
+    let shared = shared(ir, assembly, &stated);
+    if !shared.is_empty() {
+        losses.push(MechanismLossCode::MassOfSeveralParts.note(format!(
+            "the stated mass of {} component(s) covers parts that move apart, which take their own mass: {}",
+            shared.len(),
+            shared.join(", ")
+        )));
+    }
     let mut assumed = BTreeSet::new();
     let masses = Masses {
         assembly,
@@ -100,11 +109,40 @@ pub(crate) fn of(
     Ok(records)
 }
 
+/// The components with a stated mass that hold a part other than their own. The
+/// mass of a rigid body of the source is that of the body alone, and the mass
+/// of the document is the sum of its parts.
+fn shared<'ir>(ir: &CadIr, assembly: &'ir Assembly, stated: &Stated<'_>) -> Vec<&'ir str> {
+    let rigid: BTreeSet<&str> = ir
+        .model
+        .rigid_bodies
+        .iter()
+        .map(|body| crate::name(&body.target.entity))
+        .collect();
+    let parts: BTreeSet<Chain> = assembly
+        .parts
+        .iter()
+        .filter(|part| part.target.is_some())
+        .map(|part| part.chain.clone())
+        .collect();
+    let components = assembly.components.iter();
+    components
+        .filter_map(|(chain, component)| {
+            let last = chain.last()?.as_str();
+            let alone = rigid.contains(last) || rigid.contains(component.definition.as_str());
+            let shared = !alone
+                && stated.component(chain).mass.is_some()
+                && next_inside(chain, &parts).is_some();
+            shared.then_some(last)
+        })
+        .collect()
+}
+
 /// The measured volume of each of `bodies` as its mass at 1 kg/mm³.
 fn measure<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    bodies: &BTreeSet<&'ir BodyId>,
+    bodies: &BTreeMap<&'ir str, &'ir BodyId>,
 ) -> Result<BTreeMap<&'ir BodyId, ComputedMassProperties>, MechanismError> {
     if bodies.is_empty() {
         return Ok(BTreeMap::new());
@@ -120,13 +158,13 @@ fn measure<'ir>(
     .measure(
         ctx,
         &Selection {
-            bodies: bodies.iter().copied().cloned().collect(),
+            bodies: bodies.values().copied().cloned().collect(),
             ..Selection::default()
         },
     )
     .map_err(MechanismError::Measure)?;
     let measured = report.bodies().iter().filter_map(|row| {
-        let body = *bodies.iter().find(|body| body.as_str() == row.body())?;
+        let body = *bodies.get(row.body().as_str())?;
         let computed = ComputedMassProperties::from_body_measures(
             PhysicsTarget::Body { body: body.clone() },
             row,

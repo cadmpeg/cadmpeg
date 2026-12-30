@@ -6,9 +6,9 @@ Each scene in ``crates/cadmpeg-codec-usd/tests/simulation`` states a physical
 relation, such as a gear ratio. The check simulates the scene as authored and
 as cadmpeg writes it, verifies the relation in both runs, and verifies that
 the two runs agree. Each CAD assembly in ``CAD_CASES`` is converted with
-``--simulation``. Newton simulates it with the MuJoCo solver, which holds the
-joints of an articulation exactly, and the check verifies the motion that the
-joints leave. It is a manual check: it needs a simulator, not CI.
+``--simulation``, and the check verifies the motion that the joints leave. Newton
+simulates it with the MuJoCo solver, which holds the joints of an articulation
+exactly. It is a manual check: it needs a simulator, not CI.
 
 Run it with an interpreter that has the engine installed, on the CPU. The
 PhysX engine runs with these versions; ovphysx 0.8 and ovstage 0.4 changed the
@@ -184,15 +184,24 @@ def simulate_physx(path, seconds, bodies):
             warnings.simplefilter("ignore", DeprecationWarning)
             binding = physx.create_tensor_binding(prim_paths=bodies, tensor_type=TensorType.RIGID_BODY_POSE)
         poses = np.zeros(binding.shape, dtype=np.float32)
+        binding.read(poses)
+        start, first = poses.copy(), None
         tracker = Tracker(len(bodies))
         for _ in range(round(seconds / STEP)):
             physx.step_sync(STEP)
             binding.read(poses)
+            # A joint that starts elsewhere moves its parts in the first step.
+            first = poses.copy() if first is None else first
             for index, pose in enumerate(poses):
                 tracker.update(index, z_angle(pose[5], pose[6]))
         order = list(binding.prim_paths)
         result = {
-            name: {"position": [float(v) for v in poses[order.index(name)][:3]], "turned": tracker.turned[order.index(name)]}
+            name: {
+                "position": [float(v) for v in poses[order.index(name)][:3]],
+                "start": [float(v) for v in start[order.index(name)][:3]],
+                "displaced": displacement(start[order.index(name)], first[order.index(name)]),
+                "turned": tracker.turned[order.index(name)],
+            }
             for name in bodies
         }
         binding.destroy()
@@ -298,11 +307,12 @@ def main():
                     if max(deltas) > RUN_TOLERANCE:
                         problems.append(f"{name}: the round trip differs from the source by {max(deltas):.2e}")
             failures += report(args.engine, f"{scene} ({', '.join(sorted(runs))})", problems)
-        for source, bodies, relation in CAD_CASES if args.engine == "newton" else []:
+        for source, bodies, relation in CAD_CASES:
             written = (pathlib.Path(scratch) / source).with_suffix(".usda")
             written.parent.mkdir(exist_ok=True)
             convert(args.cadmpeg, ROOT / "corpus" / source, written, "--simulation")
-            result = simulate_newton(written, 1.0, bodies, "SolverMuJoCo")
+            solver = ["SolverMuJoCo"] if args.engine == "newton" else []
+            result = simulate(written, 1.0, bodies, *solver)
             failures += report(args.engine, source, relation(result))
     sys.exit(1 if failures else 0)
 

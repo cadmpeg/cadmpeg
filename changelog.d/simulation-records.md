@@ -16,3 +16,4 @@
 - USD: with `--up-axis`, the side of a joint that is on the world turns with the model.
 - USD: a prim whose occurrence and definition both state mass properties has them once.
 - USD: a joint that the CAD file saves away from its zero states its coordinate (`PhysicsJointStateAPI`), so that a simulation starts at the saved pose.
+- USD: a joint about or along x or y of a prim `PhysicsJoint` keeps its limits, its drives, and its coordinate where the writer names its bodies in the other order.

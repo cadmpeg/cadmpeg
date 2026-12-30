@@ -56,8 +56,7 @@ struct Edge<'ir> {
     sides: [Option<&'ir OccurrenceId>; 2],
 }
 
-/// The motion joint of a feature that applies, or `None` for another feature
-/// and for a motion whose meaning is not established.
+/// The motion joint of a feature that applies, or `None` for another feature.
 #[must_use]
 pub fn applied_motion(feature: &Feature) -> Option<(&Joint, &JointMotion)> {
     if feature.unstated.is_some() || feature.suppressed == Some(Dimension::Literal(true)) {
@@ -67,9 +66,7 @@ pub fn applied_motion(feature: &Feature) -> Option<(&Joint, &JointMotion)> {
         return None;
     };
     match &joint.kind {
-        JointKind::Motion { motion, .. } if !matches!(motion, JointMotion::Native(_)) => {
-            Some((joint, motion))
-        }
+        JointKind::Motion { motion, .. } => Some((joint, motion)),
         _ => None,
     }
 }

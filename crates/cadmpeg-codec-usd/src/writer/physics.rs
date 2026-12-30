@@ -123,8 +123,8 @@ pub(super) struct Plan {
     attached: BTreeMap<FeatureId, Attached>,
     /// The occurrences that move as rigid bodies.
     rigid: BTreeSet<OccurrenceId>,
-    /// The joints on an articulation that are not in its tree.
-    closing: BTreeSet<FeatureId>,
+    /// The joints that are not in the tree of an articulation.
+    outside: BTreeSet<FeatureId>,
     /// The joints of an articulation whose first connector is on the component
     /// that the joint holds.
     child_first: BTreeSet<FeatureId>,
@@ -374,9 +374,9 @@ impl Plan {
             }
             add(&body.target.entity, "PhysicsRigidBodyAPI", lines);
         }
-        let resolved = (!joints.is_empty()).then(|| JointSides::new(ir));
+        let resolved = std::cell::LazyCell::new(|| JointSides::new(ir));
         let mut attached = BTreeMap::new();
-        for (feature, resolved) in joints.iter().zip(resolved.iter().cycle()) {
+        for feature in &joints {
             let FeatureOperation::Joint(joint) = &feature.definition.operation else {
                 continue;
             };
@@ -423,15 +423,20 @@ impl Plan {
                 add(&articulation.root.entity, schema, Vec::new());
             }
         }
-        let trees = if model.articulations.is_empty() {
-            Vec::new()
-        } else {
-            joint_trees(ir)
-        };
-        let mut closing = BTreeSet::new();
+        let mut trees = Vec::new();
+        let mut outside = BTreeSet::new();
+        if !model.articulations.is_empty() {
+            trees = joint_trees(ir);
+            // A distance joint holds no body in place, so no tree has it.
+            let distances = joints.iter().filter(|feature| {
+                matches!(&feature.definition.operation, FeatureOperation::Joint(joint)
+                    if matches!(joint.kind, JointKind::Distance { .. }))
+            });
+            outside.extend(distances.map(|feature| feature.id.clone()));
+        }
         let mut child_first = BTreeSet::new();
         for tree in &trees {
-            closing.extend(tree.closing.iter().map(|feature| feature.id.clone()));
+            outside.extend(tree.closing.iter().map(|feature| feature.id.clone()));
             child_first.extend(
                 tree.joints
                     .iter()
@@ -705,7 +710,7 @@ impl Plan {
             joints,
             attached,
             rigid,
-            closing,
+            outside,
             child_first,
             joint_settings,
             material_settings,
@@ -946,8 +951,8 @@ fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
 
 /// The coordinates that a joint has where the document places its components,
 /// each with its instance name, in degrees or millimetres. `apart` is the
-/// place of the second written frame in the first. A coordinate at zero is
-/// left out, and so is a rotation where the joint leaves more than one.
+/// place of the second written frame in the first. A rotation is left out
+/// where the joint leaves more than one.
 fn positions(
     joint: &Joint,
     joint_type: &str,
@@ -993,7 +998,6 @@ fn positions(
                 DriveAxis::Translation { .. } => Some((instance, coordinate)),
             }
         })
-        .filter(|(_, coordinate)| coordinate.abs() > STILL)
         .collect()
 }
 
@@ -1090,7 +1094,7 @@ impl Writer<'_, '_> {
         let Some(attached) = self.physics.attached.get(&feature.id) else {
             return false;
         };
-        let apart = attached.apart.and_then(|apart| {
+        let mut apart = attached.apart.and_then(|apart| {
             let first = first.try_inverse_affine().ok()?;
             first.compose(apart).ok()?.compose(second).ok()
         });
@@ -1122,19 +1126,29 @@ impl Writer<'_, '_> {
         }
         let child_first = self.physics.child_first.contains(&feature.id);
         if child_first {
-            let motion = match &joint.kind {
+            // The frames of a joint that is not generic have the axis of its
+            // motion along z.
+            let half_turn = crate::joint::half_turn(match &joint.kind {
                 JointKind::Motion {
-                    motion: JointMotion::Revolute { axis } | JointMotion::Slider { axis },
+                    motion:
+                        JointMotion::Revolute { axis }
+                        | JointMotion::Slider { axis }
+                        | JointMotion::Cylindrical { axis }
+                        | JointMotion::Planar { axis },
                     ..
                 } if generic => *axis,
-                _ => axis,
-            };
+                _ => DesignAxis::Z,
+            });
             for (_, frame) in &mut sides {
-                let Ok(turned) = frame.compose(crate::joint::half_turn(motion)) else {
+                let Ok(turned) = frame.compose(half_turn) else {
                     return false;
                 };
                 *frame = turned;
             }
+            apart = apart.and_then(|apart| {
+                let back = apart.try_inverse_affine().ok()?;
+                half_turn.compose(back).ok()?.compose(half_turn).ok()
+            });
         }
         if child_first || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none()) {
             sides.swap(0, 1);
@@ -1317,9 +1331,23 @@ impl Writer<'_, '_> {
             .unwrap_or_default()
             .into_iter()
             .map(|(instance, position)| match instance {
-                "angular" | "rotZ" if !generic => (instance, turned_within(position, angular)),
-                "angular" | "rotX" | "rotY" | "rotZ" => (instance, position),
-                _ => (instance, position / self.millimetres_per_unit),
+                "transX" | "transY" | "transZ" | "linear" => (instance, position),
+                _ => {
+                    let bounds = generic_limits.iter().flatten().chain(&free_limits);
+                    let bounds = bounds
+                        .filter(|(axis, _)| *axis == instance)
+                        .map(|(_, bounds)| *bounds);
+                    let bounds = bounds.chain((instance == "angular").then_some(angular));
+                    let bounds = bounds.last().unwrap_or_default();
+                    (instance, turned_within(position, bounds))
+                }
+            })
+            .filter(|(_, position)| position.abs() > STILL)
+            .map(|(instance, position)| match instance {
+                "transX" | "transY" | "transZ" | "linear" => {
+                    (instance, position / self.millimetres_per_unit)
+                }
+                _ => (instance, position),
             })
             .filter(|(instance, _)| {
                 let schema = format!("PhysicsJointStateAPI:{instance}");
@@ -1412,7 +1440,7 @@ impl Writer<'_, '_> {
             }
         }
         let outside = matches!(joint.kind, JointKind::Coupling { .. })
-            || self.physics.closing.contains(&feature.id);
+            || self.physics.outside.contains(&feature.id);
         if let Some(outside) = outside.then_some(true).or(joint.outside_articulation) {
             self.out.line(&format!(
                 "bool physics:excludeFromArticulation = {}",

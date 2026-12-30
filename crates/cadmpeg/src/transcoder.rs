@@ -580,11 +580,12 @@ pub(crate) fn prepare_opened(
             .map_err(|error| error.with_load(&document))?;
         let losses = document.load_reports().simulation.unwrap_or_default();
         if let Some(entry) = write_strictness.first_refused(losses, false) {
-            return Err(ConversionRefusal::StrictMeasureRejected {
+            let refusal = ConversionRefusal::StrictMeasureRejected {
                 decode_report: document.reported_decode().cloned(),
+                operation: "simulation",
                 loss: Box::new(losses[entry].clone()),
-            }
-            .into());
+            };
+            return Err(ApplicationError::from(refusal).with_load(&document));
         }
     }
     let validation = match validate_loaded_with_demand(

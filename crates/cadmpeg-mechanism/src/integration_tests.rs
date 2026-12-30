@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
@@ -140,9 +141,7 @@ fn hinge(ir: &mut CadIr, scope: &str, key: &str, sides: [&[&str]; 2]) {
     let joint = Joint::new(
         sides.map(connector),
         JointKind::Motion {
-            motion: JointMotion::Revolute {
-                axis: cadmpeg_ir::design::construction::FrameAxis::Z,
-            },
+            motion: JointMotion::Revolute { axis: FrameAxis::Z },
             axes: None,
             offset: JointOffset::new(),
             limits: Vec::new(),
@@ -803,4 +802,109 @@ fn a_joint_of_a_component_with_two_placements_is_reported() {
         mass(&ir, &on("two")).mass.unwrap().get(),
         2.0 * CUBE_MASS * 1e-3
     ));
+}
+
+#[test]
+fn the_origin_of_a_component_with_two_placements_is_on_neither() {
+    let mut ir = assembly(&[
+        ("", "one", "sub", translation(0.0, 0.0, 0.0)),
+        ("", "two", "sub", translation(90.0, 0.0, 0.0)),
+        ("sub", "a", "cube", translation(0.0, 0.0, 0.0)),
+    ]);
+    hinge(&mut ir, "sub", "hinge", [&[], &["a"]]);
+    assert_eq!(
+        codes(&complete(&mut ir, Some(1000.0))),
+        ["mechanism/component.repeated"]
+    );
+    assert!(rigid(&ir).is_empty());
+}
+
+#[test]
+fn a_grounded_subassembly_holds_what_no_joint_inside_it_names() {
+    let mut ir = assembly(&[
+        ("", "sub", "sub", translation(0.0, 0.0, 0.0)),
+        ("sub", "a", "cube", translation(0.0, 0.0, 0.0)),
+        ("sub", "b", "spare", translation(30.0, 0.0, 0.0)),
+        ("sub", "c", "spare", translation(60.0, 0.0, 0.0)),
+    ]);
+    hinge(&mut ir, "sub", "hinge", [&["a"], &["b"]]);
+    ground(&mut ir, "", "sub");
+    complete(&mut ir, Some(1000.0));
+    assert_eq!(rigid_bodies(&ir), ["a", "b", "sub"]);
+    assert_eq!(rigid(&ir), [(String::new(), "sub".to_owned())]);
+    // The cube of `c` alone.
+    assert!(close(mass(&ir, &on("sub")).mass.unwrap().get(), CUBE_MASS));
+}
+
+#[test]
+fn a_joint_that_states_no_motion_is_reported() {
+    let mut ir = pair();
+    let side = |key| {
+        JointConnector::on_component(
+            Some([occurrence(key)].into_iter().collect()),
+            Anchor::Current,
+            Transform::identity(),
+        )
+    };
+    let joint = Joint::new([side("a"), side("b")], JointKind::Concentric);
+    relate(
+        &mut ir,
+        "",
+        "mate",
+        FeatureOperation::Joint(Box::new(joint)),
+    );
+    assert_eq!(
+        codes(&complete(&mut ir, Some(1000.0))),
+        ["mechanism/joint.without-motion"]
+    );
+}
+
+#[test]
+fn a_joint_that_no_tree_can_take_is_reported() {
+    let slot = |sides: [&'static str; 2]| {
+        let mut ir = pair();
+        ground(&mut ir, "", "a");
+        hinge(&mut ir, "", "slot", [&[sides[0]], &[sides[1]]]);
+        let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+            panic!("a joint");
+        };
+        let JointKind::Motion { motion, .. } = &mut joint.kind else {
+            panic!("a motion");
+        };
+        *motion = JointMotion::PinSlot {
+            axis: FrameAxis::Z,
+            slide: FrameAxis::X,
+        };
+        codes(&complete(&mut ir, Some(1000.0)))
+    };
+    assert!(slot(["a", "b"]).is_empty());
+    assert_eq!(slot(["b", "a"]), ["mechanism/joint.outside-tree"]);
+}
+
+#[test]
+fn a_stated_mass_of_parts_that_move_apart_is_reported() {
+    let mut ir = assembly(&[
+        ("", "sub", "sub", translation(0.0, 0.0, 0.0)),
+        ("sub", "a", "cube", translation(0.0, 0.0, 0.0)),
+        ("sub", "b", "spare", translation(30.0, 0.0, 0.0)),
+    ]);
+    state(&mut ir, on("sub"), |record| {
+        record.mass = PositiveReal::new(4.0);
+    });
+    hinge(&mut ir, "sub", "hinge", [&["a"], &["b"]]);
+    assert_eq!(
+        codes(&complete(&mut ir, Some(1000.0))),
+        ["mechanism/mass.of-several-parts"]
+    );
+}
+
+#[test]
+fn a_second_run_adds_the_joints_of_what_changed() {
+    let mut ir = pair();
+    ground(&mut ir, "", "a");
+    complete(&mut ir, None);
+    ground(&mut ir, "", "b");
+    complete(&mut ir, None);
+    let fixed = ["a", "b"].map(|key| (String::new(), key.to_owned()));
+    assert_eq!(rigid(&ir), fixed);
 }

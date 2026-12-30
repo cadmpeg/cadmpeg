@@ -2,7 +2,9 @@
 //! The parts of an assembly that move as one body each.
 //!
 //! A joint, a rigid group, a grounded state, or a rigid body of the source
-//! names a component. Each named component is a part. Geometry is in the part
+//! names a component. Each named component is a part, but a grounded one that
+//! holds no other is in the part of the component that holds it, which stays in
+//! place with it. Geometry is in the part
 //! of the innermost named component that holds it. Geometry that no named
 //! component holds is in the outermost component that holds no named one. The
 //! geometry of the root definition is the fixed world of an assembly, and the
@@ -13,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -73,6 +76,8 @@ pub(crate) struct Assembly {
     pub(crate) tied: Vec<[usize; 2]>,
     /// Named components with more than one placement.
     pub(crate) repeated: BTreeSet<OccurrenceId>,
+    /// Joints of a component that state no motion between two frames.
+    pub(crate) motionless: Vec<FeatureId>,
     /// Placed definitions with a mesh that is no body.
     pub(crate) meshed: BTreeSet<ProductDefinitionId>,
 }
@@ -100,6 +105,7 @@ impl Assembly {
         })?;
         let mut relations = Relations::of(ir, &assembly.components);
         assembly.repeated = std::mem::take(&mut relations.repeated);
+        assembly.motionless = std::mem::take(&mut relations.motionless);
         let mut at: BTreeMap<Chain, usize> = BTreeMap::new();
         for chain in order {
             let depth = relations.part(&chain);
@@ -255,6 +261,16 @@ fn meshed(ir: &CadIr) -> BTreeSet<ProductDefinitionId> {
         .collect()
 }
 
+/// The first of `chains` that is inside the component at `outer`.
+pub(crate) fn next_inside<'a>(
+    outer: &[OccurrenceId],
+    chains: &'a BTreeSet<Chain>,
+) -> Option<&'a Chain> {
+    let after = (std::ops::Bound::Excluded(outer), std::ops::Bound::Unbounded);
+    let next = chains.range::<[OccurrenceId], _>(after).next()?;
+    next.starts_with(outer).then_some(next)
+}
+
 /// What the design states between components, by their full chains.
 #[derive(Debug, Default)]
 struct Relations {
@@ -263,10 +279,13 @@ struct Relations {
     /// The components whose definition a relation inside them names.
     owners: BTreeSet<Chain>,
     grounded: BTreeSet<Chain>,
+    /// The grounded components that hold a named one.
+    holders: BTreeSet<Chain>,
     /// Components that the source states to be free to move.
     loose: BTreeSet<Chain>,
     groups: Vec<Vec<Chain>>,
     repeated: BTreeSet<OccurrenceId>,
+    motionless: Vec<FeatureId>,
 }
 
 impl Relations {
@@ -349,10 +368,19 @@ impl Relations {
                             ..
                         }
                     );
-                    if let ([Some(first), Some(second)], true, [false, _] | [_, false]) =
-                        (attached, rigid, framed)
-                    {
-                        relations.group([first, second]);
+                    let moves = matches!(
+                        &joint.kind,
+                        JointKind::Motion { .. } | JointKind::Distance { .. }
+                    );
+                    match (attached, framed) {
+                        ([Some(first), Some(second)], [false, _] | [_, false]) if rigid => {
+                            relations.group([first, second]);
+                        }
+                        (_, [true, true]) if moves => {}
+                        ([Some(Some(_)), _] | [_, Some(Some(_))], _) => {
+                            relations.motionless.push(feature.id.clone());
+                        }
+                        _ => {}
                     }
                 }
                 FeatureOperation::RigidGroup(group) => {
@@ -377,6 +405,11 @@ impl Relations {
                 states.extend(placed.map(|chain| (*chain).clone()));
             }
         }
+        let grounded = relations.grounded.iter();
+        relations.holders = grounded
+            .filter(|chain| relations.holds_named(chain))
+            .cloned()
+            .collect();
         relations
     }
 
@@ -395,22 +428,23 @@ impl Relations {
         self.named.contains(chain) || self.owners.contains(chain)
     }
 
+    /// Whether a named component is inside the component at `outer`.
+    fn holds_named(&self, outer: &[OccurrenceId]) -> bool {
+        [&self.named, &self.owners]
+            .into_iter()
+            .any(|names| next_inside(outer, names).is_some())
+    }
+
     /// The number of steps of `chain` to the component whose part holds it.
     fn part(&self, chain: &[OccurrenceId]) -> usize {
-        let named = |depth: &usize| self.names(&chain[..*depth]);
-        let holds_named = |outer: &[OccurrenceId]| {
-            let after = (std::ops::Bound::Excluded(outer), std::ops::Bound::Unbounded);
-            [&self.named, &self.owners].into_iter().any(|names| {
-                names
-                    .range::<[OccurrenceId], _>(after)
-                    .next()
-                    .is_some_and(|next| next.starts_with(outer))
-            })
+        let named = |depth: &usize| {
+            let outer = &chain[..*depth];
+            self.names(outer) || self.holders.contains(outer)
         };
         (1..=chain.len())
             .rev()
             .find(named)
-            .or_else(|| (1..=chain.len()).find(|depth| !holds_named(&chain[..*depth])))
+            .or_else(|| (1..=chain.len()).find(|depth| !self.holds_named(&chain[..*depth])))
             .unwrap_or(chain.len())
     }
 
