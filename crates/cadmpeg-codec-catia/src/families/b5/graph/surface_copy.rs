@@ -20,7 +20,8 @@ use super::{B5Profile, B5Record, B5Surface};
 use crate::checked::ExactUnitVector3;
 use crate::layout::b5_surface_copy_tail as tail;
 use crate::wire;
-use crate::wire::bytes::{compact_int, read_f64_array};
+use crate::wire::bytes::{allocation_reference, compact_int, read_f64_array, AllocationReference};
+use cadmpeg_core::decode::View;
 
 /// Largest rounding of the stored images.
 const IMAGE_TOLERANCE: f64 = 2.0e-9;
@@ -78,16 +79,22 @@ impl CopyTail {
         })
     }
 
+    /// The base surface and the rigid map of a consolidated class-`3d` copy.
     pub(in crate::families) fn read_rigid_3d(
-        bytes: &[u8],
-        ordinal: impl Fn(&[u8], &mut usize) -> Option<u32>,
-    ) -> Option<Transform> {
+        payload: &[u8],
+    ) -> Option<(AllocationReference, Transform)> {
+        let mut at = 0;
+        let base = allocation_reference(payload, &mut at)?;
         const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
         let Self {
             bounds: [u0, v0, u1, v1],
             ordinals,
             map,
-        } = Self::read(bytes, ordinal)?;
+        } = Self::read(payload.get(at..)?, |bytes, at| {
+            let value = View::u32_le_at(bytes, *at)?;
+            *at = at.checked_add(size_of::<u32>())?;
+            Some(value)
+        })?;
         if u0 >= u1 || v0 >= v1 || ordinals.contains(&0) {
             return None;
         }
@@ -100,7 +107,7 @@ impl CopyTail {
             return None;
         };
         Transform::from_columns([x, y, z])?.rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
-        Some(map)
+        Some((base, map))
     }
 }
 

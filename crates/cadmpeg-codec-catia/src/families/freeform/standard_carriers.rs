@@ -1793,17 +1793,9 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let mut at = 0;
-        let Some(base_ref) = allocation_reference(&payload, &mut at) else {
-            return Ok(None);
-        };
-        let Some(map) = payload.get(at..).and_then(|bytes| {
-            crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(bytes, |b, pos| {
-                let value = View::u32_le_at(b, *pos)?;
-                *pos = pos.checked_add(std::mem::size_of::<u32>())?;
-                Some(value)
-            })
-        }) else {
+        let Some((base_ref, map)) =
+            crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(&payload)
+        else {
             return Ok(None);
         };
         let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref) else {

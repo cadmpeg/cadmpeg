@@ -679,13 +679,7 @@ where
         refusal: &mut LaneRefusals,
         visiting: &mut BTreeSet<usize>,
     ) -> Option<Carrier<'a>> {
-        let mut at = 0;
-        let base_ref = allocation_reference(bytes, &mut at)?;
-        let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
-            let value = View::u32_le_at(bytes, *at)?;
-            *at = (*at).checked_add(size_of::<u32>())?;
-            Some(value)
-        })?;
+        let (base_ref, map) = CopyTail::read_rigid_3d(bytes)?;
         let base_idx = (self.resolve)(support, base_ref)?;
         if base_idx == support {
             return None;
