@@ -356,12 +356,18 @@ mod tests {
                     external_link_name: "component-body-link".into(),
                     external_link_name_offset: 314,
                     external_version: Some(DesignExternalVersion {
-                        property_key: Located::new(guid(prop), 360),
-                        version_urn: Located::new("urn:adsk.wipprod:fs.file:vf.AbC".into(), 440),
+                        property_key: Located {
+                            value: guid(prop),
+                            offset: 357,
+                        },
+                        version_urn: Located {
+                            value: "urn:adsk.wipprod:fs.file:vf.AbC".into(),
+                            offset: 433,
+                        },
                     }),
                 },
                 tail_values: [0, 0],
-                tail_value_offsets: [506, 518],
+                tail_value_offsets: [501, 513],
             })
             .unwrap()
         };

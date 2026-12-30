@@ -435,8 +435,10 @@ pub(super) fn validate_face_operands<'a>(
                                     mirror_operand_recipe_admitted(group.role(), operand.recipe_kind)
                                 })
                             }
-                            Some(design::DesignFeatureFamily::Thread)
-                            | Some(design::DesignFeatureFamily::Emboss) => {
+                            Some(
+                                design::DesignFeatureFamily::Thread
+                                | design::DesignFeatureFamily::Emboss,
+                            ) => {
                                 group.is_some_and(|group| {
                                     super::construction_operands::face_group_role_admitted(
                                         scope, group,
