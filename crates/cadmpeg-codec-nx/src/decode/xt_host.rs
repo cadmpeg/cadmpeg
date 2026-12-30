@@ -469,7 +469,6 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             let count = |arena| dropped.iter().filter(|c| c.arena == arena).count();
             let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
             if surfaces != 0 || curves != 0 {
-                cadmpeg_parasolid::xt::project::retain_live_annotations(ir, unknowns, annotations);
                 self.attach_losses.push(
                     NxLossCode::GeometryCarrierNotTransferred.note(format!(
                         "{surfaces} surface carrier(s) and {curves} curve carrier(s) that no emitted face, edge, or construction references are not transferred."
