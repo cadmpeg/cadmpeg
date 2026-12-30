@@ -268,13 +268,21 @@ fn unsupported_midpoint_on_open_or_face_placed_sketch_emits_no_loss() {
     });
     inventory.constraints.push(constraint);
     // Open sketch (dangling member ref) must not report native midpoint loss.
-    let mut open = inventory.clone();
-    open.sketches[0].edit(|payload| {
-        let (marker, meta, mut refs) = payload.entities.clone().into_parts();
-        refs.push(PmDcReference::from_packed(31));
-        refs.push(PmDcReference::from_packed(999));
-        payload.entities = crate::pmdc::PmDcReferenceList::new(marker, meta, refs).expect("refs");
-    });
+    let base_refs = {
+        let (_, _, refs) = inventory.sketches[0].entities.clone().into_parts();
+        refs
+    };
+    let set_refs = |sketch: &mut super::super::PmDcSketch, refs: Vec<PmDcReference>| {
+        sketch.edit(|payload| {
+            let (marker, meta, _) = payload.entities.clone().into_parts();
+            payload.entities =
+                crate::pmdc::PmDcReferenceList::new(marker, meta, refs).expect("refs");
+        });
+    };
+    let mut open_refs = base_refs.clone();
+    open_refs.push(PmDcReference::from_packed(31));
+    open_refs.push(PmDcReference::from_packed(999));
+    set_refs(&mut inventory.sketches[0], open_refs);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],
@@ -282,17 +290,15 @@ fn unsupported_midpoint_on_open_or_face_placed_sketch_emits_no_loss() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("ctx");
-    let projected_open = crate::sketch::project(&ctx, &open, &[]).expect("open projection");
+    let projected_open = crate::sketch::project(&ctx, &inventory, &[]).expect("open projection");
     assert_eq!(projected_open.unresolved_sketches, 1);
     assert_eq!(projected_open.native_midpoints, 0);
     assert!(midpoint_loss(projected_open.native_midpoints).is_none());
 
     // Closed sketch counts the unsupported midpoint, then face exclusion drops it.
-    inventory.sketches[0].edit(|payload| {
-        let (marker, meta, mut refs) = payload.entities.clone().into_parts();
-        refs.push(PmDcReference::from_packed(31));
-        payload.entities = crate::pmdc::PmDcReferenceList::new(marker, meta, refs).expect("refs");
-    });
+    let mut closed_refs = base_refs;
+    closed_refs.push(PmDcReference::from_packed(31));
+    set_refs(&mut inventory.sketches[0], closed_refs);
     let mut projected = crate::sketch::project(&ctx, &inventory, &[]).expect("closed projection");
     assert_eq!(projected.native_midpoints, 1);
     let face = crate::sketch::tests::face_placement(&sketch.header, 1, 40);

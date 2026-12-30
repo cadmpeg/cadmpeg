@@ -391,6 +391,7 @@ pub(crate) fn frame_from_vectors(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn design_constraint(
     pending: &PendingConstraint,
     entities: &[ReadEntity],

@@ -947,7 +947,7 @@ fn empty_native_ir(
         )]
         .into(),
     ));
-    let token = ir.native.token(cadmpeg_ir::codec_id!("inventor"));
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec);
     let ctx = crate::native::test_ctx();
     let namespace = ir.native.own_mut(token);
     for arena in super::ARENAS {
@@ -1064,7 +1064,11 @@ fn validate_native_does_not_emit_duplicate_state_admission_errors() -> TestResul
                 id,
                 scope,
                 cadmpeg_ir::design::refs::Evaluated::State(
-                    cadmpeg_ir::design::refs::Position::Base,
+                    cadmpeg_ir::design::refs::Position::Start(
+                        cadmpeg_ir::design::ids::ContainerId::mint(
+                            "inventor:design:container#part",
+                        )?,
+                    ),
                 ),
                 cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
             )
