@@ -864,9 +864,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         .filter(|(_, profile)| !claimed.contains(profile.id.as_str()))
         .map(|(hole, profile)| (hole.id.clone(), profile))
         .collect();
-    let mut empty = true;
+    let mut body = false;
     for feature in features.iter_mut() {
-        let before = !empty;
+        let before = body;
         let record = context.read.record(feature);
         if matches!(
             &feature.definition.operation,
@@ -924,16 +924,10 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         let modeled_thread = record
             .and_then(|record| record.input_class.as_deref())
             .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
-        let effect = if changes_body(feature, context.read)
+        body |= changes_body(feature, context.read)
             && (modeled_thread
                 || (record.is_none_or(|record| !is_sheet_record(record))
-                    && makes_solid(&feature.definition.operation)))
-        {
-            cadmpeg_core::body_count::BodyEffect::InPlace
-        } else {
-            cadmpeg_core::body_count::BodyEffect::None
-        };
-        empty = cadmpeg_core::body_count::still_empty(empty, effect);
+                    && makes_solid(&feature.definition.operation)));
     }
     join_no_solid(features, context, &mut out);
     out
@@ -942,33 +936,20 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
 /// The merge word of a thicken can stay set where no solid stands before the thicken, which then
 /// makes a new body.
 fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out) {
-    use cadmpeg_core::body_count::{still_empty, BodyEffect};
-
-    let mut order: Vec<_> = features
+    let place = |feature: &Feature| context.order.get(&feature.id).copied();
+    let solids = features
         .iter()
-        .enumerate()
-        .filter_map(|(i, feature)| Some((*context.order.get(&feature.id)?, i)))
-        .collect();
-    order.sort_unstable();
-    let mut empty = true;
-    for (_, i) in order {
-        let Some(feature) = features.get_mut(i) else {
-            continue;
-        };
-        let solid = !feature.is_suppressed() && makes_solid(&feature.definition.operation);
-        if empty && matches!(&feature.definition.operation, FeatureOperation::Thicken(_)) {
+        .filter(|feature| !feature.is_suppressed() && makes_solid(&feature.definition.operation));
+    let Some(first) = solids.filter_map(place).min() else {
+        return;
+    };
+    for feature in features.iter_mut() {
+        let earlier = place(feature).is_some_and(|place| place <= first);
+        if earlier && matches!(&feature.definition.operation, FeatureOperation::Thicken(_)) {
             if let Some(path) = feature.definition.operation.promote_leading_new_body() {
                 out.inferred.push((feature.id.clone(), path));
             }
         }
-        empty = still_empty(
-            empty,
-            if solid {
-                BodyEffect::InPlace
-            } else {
-                BodyEffect::None
-            },
-        );
     }
 }
 

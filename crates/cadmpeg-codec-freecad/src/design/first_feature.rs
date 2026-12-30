@@ -8,7 +8,6 @@ use super::{
 use crate::native::{body_membership_property, property};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 use crate::type_names::is_primitive;
-use cadmpeg_core::body_count::{still_empty, BodyEffect};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
@@ -75,14 +74,7 @@ pub(super) fn starting_members<'a>(
                     base.document().is_none() && base.object() == before
                 });
             starts_body.insert(member, starts);
-            empty = still_empty(
-                empty,
-                if starts && bool_property(ctx, own, "Suppressed")? == Some(true) {
-                    BodyEffect::None
-                } else {
-                    BodyEffect::InPlace
-                },
-            );
+            empty = starts && bool_property(ctx, own, "Suppressed")? == Some(true);
             before = Some(member);
         }
     }

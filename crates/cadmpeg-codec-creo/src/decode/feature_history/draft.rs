@@ -1021,11 +1021,10 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
 }
 
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
-    use cadmpeg_core::body_count::{still_empty, BodyEffect};
+    use cadmpeg_core::body_count::{no_body_before, BodyEffect};
 
-    let mut empty = true;
-    for feature in features {
-        let effect = if !feature.outputs.is_empty()
+    !no_body_before(features.iter().map(|feature| {
+        if !feature.outputs.is_empty()
             || matches!(
                 feature.operation,
                 Operation::Extrude(Extrude {
@@ -1034,23 +1033,15 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                 }) | Operation::Revolve(Revolve {
                     effect: Effect::NewBody,
                     ..
-                })
-            ) {
-            BodyEffect::InPlace
-        } else if matches!(
-            feature.operation,
-            Operation::Native { .. } | Operation::StoredGeometry
-        ) {
+                }) | Operation::Native { .. }
+                    | Operation::StoredGeometry
+            )
+        {
             BodyEffect::Unknown
         } else {
             BodyEffect::None
-        };
-        empty = still_empty(empty, effect);
-        if !empty {
-            return true;
         }
-    }
-    false
+    }))
 }
 
 pub(in super::super) fn section_sweep_boolean_operation(

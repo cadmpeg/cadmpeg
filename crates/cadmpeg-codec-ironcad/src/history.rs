@@ -518,15 +518,8 @@ fn state(
     ctx.charge_entities(feature_entities, "IronCAD part features")?;
     let whole = part.shapes.len() == 1;
     let mut members = Vec::new();
-    let mut empty = true;
     for (at, (shape, verified)) in part.shapes.iter().zip(verified).enumerate() {
-        let before = empty;
         let id = feature_id(key(part, shape));
-        let step_effect = if verified.is_some() {
-            cadmpeg_core::body_count::BodyEffect::InPlace
-        } else {
-            cadmpeg_core::body_count::BodyEffect::Unknown
-        };
         let operation = match verified {
             Some(verified) => {
                 let is_hollow = matches!(
@@ -540,13 +533,13 @@ fn state(
                     Some(swept) => {
                         let sketch = sketch(ctx, ir, part, shape, swept, verified.placement)?;
                         members.push(Member::Feature(sketch_owner(part, shape)));
-                        let boolean = match (swept.removes, before) {
+                        let boolean = match (swept.removes, at) {
                             (true, _) => Boolean::Apply {
                                 op: BooleanOp::Cut,
                                 targets: None,
                             },
-                            (false, true) => Boolean::NewBody,
-                            (false, false) => Boolean::Apply {
+                            (false, 0) => Boolean::NewBody,
+                            (false, _) => Boolean::Apply {
                                 op: BooleanOp::Join,
                                 targets: None,
                             },
@@ -634,7 +627,6 @@ fn state(
         ir.design
             .features
             .push(feature(id, Some(&shape.name), operation));
-        empty = cadmpeg_core::body_count::still_empty(empty, step_effect);
     }
     let container = ContainerId::mint(format!("ironcad:design:container#{}", part.result))
         .map_err(CodecError::malformed)?;

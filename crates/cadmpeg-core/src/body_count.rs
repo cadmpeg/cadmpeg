@@ -22,12 +22,10 @@ pub enum BodyEffect {
     Unknown,
 }
 
-/// Whether it is certain that no body exists after `effect` runs from `empty`.
-/// `BodyEffect::None` preserves emptiness; any other effect (including
-/// `BodyEffect::Unknown`) clears it.
+/// Whether every effect before a feature is certainly `BodyEffect::None`.
 #[must_use]
-pub const fn still_empty(empty: bool, effect: BodyEffect) -> bool {
-    empty && matches!(effect, BodyEffect::None)
+pub fn no_body_before(effects: impl IntoIterator<Item = BodyEffect>) -> bool {
+    effects.into_iter().all(|effect| effect == BodyEffect::None)
 }
 
 /// Prove that exactly one body exists immediately before each step.
@@ -70,7 +68,7 @@ pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> V
 #[cfg(test)]
 mod tests {
     use super::{
-        single_body_before, still_empty,
+        no_body_before, single_body_before,
         BodyEffect::{self, Add, AddSome, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
     };
 
@@ -127,12 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn still_empty_preserves_empty_across_none_and_clears_otherwise() {
-        assert!(still_empty(true, BodyEffect::None));
-        assert!(!still_empty(true, First));
-        assert!(!still_empty(true, Unknown));
-        assert!(!still_empty(false, BodyEffect::None));
-        assert!(!still_empty(false, First));
-        assert!(!still_empty(false, Unknown));
+    fn no_body_before_requires_every_effect_to_be_none() {
+        assert!(no_body_before([]));
+        assert!(no_body_before([BodyEffect::None, BodyEffect::None]));
+        assert!(!no_body_before([BodyEffect::None, First]));
+        assert!(!no_body_before([BodyEffect::None, Unknown]));
     }
 }

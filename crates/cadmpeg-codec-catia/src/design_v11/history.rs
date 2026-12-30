@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::body_count::{still_empty, BodyEffect};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -570,14 +569,7 @@ impl Statements<'_, '_, '_> {
                     first,
                 };
                 let member = self.item(graph_offset, item, place)?;
-                let effect = if self.is_suppressed(item.object_record()) || item.leaves_solid() {
-                    BodyEffect::None
-                } else if matches!(item, Item::Unread { .. }) {
-                    BodyEffect::Unknown
-                } else {
-                    BodyEffect::InPlace
-                };
-                first = still_empty(first, effect);
+                first &= item.leaves_solid() || self.is_suppressed(item.object_record());
                 members.push(member);
             }
             if current.as_ref() == Some(&feature)
