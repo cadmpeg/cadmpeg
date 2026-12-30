@@ -546,7 +546,8 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         count_id.clone(),
         ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(7.5).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut read);
+    let dropped = align_configuration_parameter_kinds(&mut read);
+    assert_eq!(dropped.count(), 1);
     assert!(!read.values[&configuration].contains_key(&count_id));
     for (real, expected) in [
         (

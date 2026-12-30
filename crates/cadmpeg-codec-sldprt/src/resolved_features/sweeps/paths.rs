@@ -42,24 +42,33 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-pub(super) fn same_line(left: &SpatialSketchGeometry, right: &SpatialSketchGeometry) -> bool {
+/// Whether two configuration lanes state the same point: they can differ in
+/// the last digits of a coordinate.
+pub(in crate::resolved_features) fn same_point(left: Point3, right: Point3) -> bool {
+    let apart = left.vector_from(right);
+    [apart.x, apart.y, apart.z]
+        .iter()
+        .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
+}
+
+pub(in crate::resolved_features) fn same_line(
+    left: &SpatialSketchGeometry,
+    right: &SpatialSketchGeometry,
+) -> bool {
     use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition as Definition;
 
-    let near = |left: Point3, right: Point3| {
-        let apart = left.vector_from(right);
-        [apart.x, apart.y, apart.z]
-            .iter()
-            .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
-    };
     let (Definition::Line { start, end }, Definition::Line { start: a, end: b }) =
         (left.definition(), right.definition())
     else {
         return false;
     };
-    near(start.get(), a.get()) && near(end.get(), b.get())
+    same_point(start.get(), a.get()) && same_point(end.get(), b.get())
 }
 
-pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
+pub(in crate::resolved_features) fn same_curve(
+    left: &SketchGeometry,
+    right: &SketchGeometry,
+) -> bool {
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= SAME_CURVE_TOLERANCE_MM
             && (left.v - right.v).abs() <= SAME_CURVE_TOLERANCE_MM

@@ -48,7 +48,7 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::history::bind::bind_unique_sketch_feature;
 use crate::history::parameters::eval::exact_integer_f64;
@@ -803,7 +803,9 @@ pub(crate) fn convert_refined_configuration_values(
     }
 }
 
-pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
+/// Converts each configuration value to the value kind of its model parameter
+/// and gives the names of the values that have no form in that kind.
+pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) -> NamedCount {
     let mut parameter_kinds = HashMap::new();
     for parameter in &read.parameters {
         if let Some(value) = &parameter.value {
@@ -860,14 +862,19 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
             *value = aligned;
         }
     }
-    for values in read.values.values_mut() {
+    let mut dropped = BTreeSet::new();
+    for (configuration, values) in &mut read.values {
         values.retain(|parameter, value| {
-            let Some(canonical) = parameter_kinds.get(parameter) else {
-                return true;
-            };
-            std::mem::discriminant(&**canonical) == std::mem::discriminant(value)
+            let kept = parameter_kinds.get(parameter).is_none_or(|canonical| {
+                std::mem::discriminant(&**canonical) == std::mem::discriminant(value)
+            });
+            if !kept {
+                dropped.insert(format!("{configuration}/{parameter}"));
+            }
+            kept
         });
     }
+    NamedCount::of(dropped)
 }
 
 pub(crate) fn unresolved_configuration_lanes(

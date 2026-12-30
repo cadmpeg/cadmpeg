@@ -3381,7 +3381,15 @@ fn build_ir(
             &lanes,
         )?;
         crate::configuration::convert_refined_configuration_values(&mut read, &refined_lengths);
-        crate::configuration::align_configuration_parameter_kinds(&mut read);
+        let unaligned = crate::configuration::align_configuration_parameter_kinds(&mut read);
+        if !unaligned.is_empty() {
+            pmi_losses.push(
+                crate::loss::SldprtLossCode::DesignConfigurationParameterUnread.note(format!(
+                    "{} configuration values do not have the value kind of their parameter: {unaligned}",
+                    unaligned.count(),
+                )),
+            );
+        }
         complete_resolved_configuration_parameter_snapshots(&mut read);
     }
     let mut plane_bindings =
