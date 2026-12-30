@@ -1314,6 +1314,7 @@ mod tests {
                 "assembly.component-link-unread",
                 "assembly.instance-part-number-assumed",
                 "assembly.component-path-assumed",
+                "assembly.components-external",
                 "assembly.constraints-not-transferred",
                 "assembly.constraint-attribute-unread",
                 "assembly.feature-inputs-not-transferred",

@@ -627,8 +627,8 @@ fn blend_surf_signed_radius_follows_stated_support_offset() {
     else {
         panic!("expected blend surface");
     };
-    assert_eq!(payload.supports()[0].as_ref().unwrap().reversed, true);
-    assert_eq!(payload.supports()[1].as_ref().unwrap().reversed, false);
+    assert!(payload.supports()[0].as_ref().unwrap().reversed);
+    assert!(!payload.supports()[1].as_ref().unwrap().reversed);
     let cadmpeg_ir::geometry::blends::BlendRadiusLaw::Constant { signed_radius } = payload.radius()
     else {
         panic!("expected constant radius law");
