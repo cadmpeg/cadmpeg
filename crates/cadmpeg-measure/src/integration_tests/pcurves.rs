@@ -365,7 +365,7 @@ fn a_polar_harmonic_pcurve_that_cannot_unwrap_is_unavailable() {
     );
     let mut ir = builder.finish(BodyKind::Sheet);
     let pcurve_id = cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#jump").expect("id");
-    let geometry = cadmpeg_ir::geometry::PcurveGeometry::PolarHarmonic(
+    let geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
         cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             cadmpeg_ir::math::Point2::new(0.0, 1.0e-6),
             cadmpeg_ir::math::Point2::new(1.0, 0.0),
@@ -376,11 +376,13 @@ fn a_polar_harmonic_pcurve_that_cannot_unwrap_is_unavailable() {
         )
         .expect("polar harmonic pcurve"),
     );
-    ir.geometry.pcurves.push(cadmpeg_ir::geometry::Pcurve {
-        id: pcurve_id.clone(),
-        geometry,
-        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-    });
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: pcurve_id.clone(),
+            geometry,
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
     ir.geometry.coedges[0].pcurves.push(
         cadmpeg_ir::topology::PcurveUse::over(pcurve_id, [0.0, TAU], false).expect("pcurve use"),
     );

@@ -144,7 +144,7 @@ fn a_surface_shared_by_bodies_with_different_placements_has_no_placed_parameters
 #[test]
 fn a_shared_surface_with_identity_and_non_finite_placement_is_order_independent() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::model::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 
     let run = |failing_name: &str, identity_name: &str| {
         let (mut ir, surface) = seam_cut_side(Sense::Forward);
