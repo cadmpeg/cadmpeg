@@ -5117,6 +5117,57 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
+    fn a_chart_departure_reads_the_pcurve_knots_between_the_samples(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use cadmpeg_ir::geometry::analytic::PlaneSurface;
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+        use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0 / 64.0, 1.0 / 32.0, 1.0, 1.0],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(1.0 / 64.0, 0.5),
+                    Point2::new(1.0 / 32.0, 0.0),
+                    Point2::new(1.0, 0.0),
+                ],
+                None,
+                false,
+            )?,
+        };
+        let surface = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )?);
+        let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            },
+            false,
+        )?));
+        let departure = chart_departure(
+            &ctx,
+            &pcurve,
+            [0.0, 1.0],
+            &surface,
+            &chart,
+            [0.0, 1.0],
+            (32, f64::INFINITY),
+        )?;
+        assert!((departure - 0.5).abs() < 1.0e-9, "{departure}");
+        Ok(())
+    }
+
+    #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveMetadata};
         use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId};

@@ -382,6 +382,9 @@ fn equal_copies_of_one_attribute_record_stay_one_record() {
     let mut repeated_definition = class.to_vec();
     repeated_definition.push(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
     repeated_definition.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
+    let mut repeated_identifier = vec![key(60, "CLASS")];
+    repeated_identifier.extend(class.clone());
+    repeated_identifier.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
     let names = field_name_list(70, &[102, 103]);
     let framed_names = {
         let mut bytes = header();
@@ -397,11 +400,15 @@ fn equal_copies_of_one_attribute_record_stay_one_record() {
         record_shape(&stream_of(&repeated_instance, false)),
         record_shape(&stream_of(&repeated_definition, true)),
         record_shape(&stream_of(&repeated_definition, false)),
+        record_shape(&stream_of(&repeated_identifier, true)),
+        record_shape(&stream_of(&repeated_identifier, false)),
         format!("field-name lists {framed_names}"),
     ];
     assert_eq!(
         got,
         [
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
             "terminated classes 1 instances 1 unresolved 0".to_owned(),
             "scanned classes 1 instances 1 unresolved 0".to_owned(),
             "terminated classes 1 instances 1 unresolved 0".to_owned(),

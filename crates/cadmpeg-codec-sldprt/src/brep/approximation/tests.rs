@@ -375,6 +375,48 @@ fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     .unwrap()
 }
 
+#[test]
+fn a_support_pcurve_departure_reads_the_knots_between_the_samples() {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::scalar::ParameterInterval;
+
+    let spike = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0 / 64.0, 1.0 / 32.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0 / 64.0, 0.5),
+            Point2::new(1.0 / 32.0, 0.0),
+            Point2::new(1.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let measured = side_pcurve_departure(
+        &domed_chart(0.0),
+        &SupportPcurve::new(PcurveGeometry::Nurbs { nurbs: spike }, None),
+        &IntcurveSupportSide::new(),
+        &plane,
+        ParameterInterval::new([0.0, 1.0]).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        (measured.maximum - 0.5).abs() < 1.0e-9,
+        "{}",
+        measured.maximum
+    );
+    assert!(measured.complete);
+}
+
 const DOMED_DEPARTURE: f64 = 0.25;
 
 fn rising_departure() -> f64 {
