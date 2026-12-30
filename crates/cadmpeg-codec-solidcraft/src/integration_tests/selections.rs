@@ -270,8 +270,8 @@ fn loft_keeps_unread_slot_for_unreadable_section() {
              ]}
         ]
     });
-    let operations = features(&document);
-    let op = &operations[2];
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let op = &features(&bytes)[2]["definition"]["operation"];
     assert_eq!(op["kind"], "loft", "{op}");
     let sections = op["value"]["sections"].as_array().unwrap();
     assert_eq!(sections.len(), 3, "{sections:?}");
