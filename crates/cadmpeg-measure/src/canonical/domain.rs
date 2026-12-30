@@ -513,8 +513,8 @@ pub(crate) fn sampled_blend_facing_away(
 fn offset_base_normal_reversed(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
     cadmpeg_ir::eval::swept::offset_base(&owners.index, &surface.id).is_some_and(|(base, _)| {
         let mut solved = base.geometry.solved();
-        while let Some(SolvedSurfaceGeometry::Transformed { basis: inner, .. }) = solved {
-            solved = Some(inner.as_ref());
+        while let Some(SolvedSurfaceGeometry::Transformed(placed)) = solved {
+            solved = Some(placed.basis());
         }
         matches!(solved, Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed())
     })

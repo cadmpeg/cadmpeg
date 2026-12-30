@@ -794,12 +794,11 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
 fn nearly_closed_open_edge_probes_the_interior_before_trusting_nearer_endpoints() {
     use std::f64::consts::TAU;
 
-    let budget = cadmpeg_core::decode::WorkBudget::default();
-    let ctx = DecodeContext::new(&budget);
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let mut ir = CadIr::empty();
     let surface_id = SurfaceId::mint("test:model:surface#plane").expect("identity grammar");
-    let normal = cadmpeg_ir::scalar::UnitVector3::Z_AXIS;
-    let u_axis = cadmpeg_ir::scalar::UnitVector3::X_AXIS;
+    let (normal, u_axis) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
     ir.geometry.surfaces.push(Surface::new(
         surface_id.clone(),
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(

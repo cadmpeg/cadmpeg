@@ -2867,7 +2867,7 @@ fn unit_or_fallback(v: Vector3, normal: Vector3) -> Result<Vector3, String> {
     }
     let unit_normal = UnitVector3::normalized(normal)
         .ok_or_else(|| "cannot construct orthonormal plane axis".to_owned())?;
-    Ok(*cadmpeg_ir::scalar::ReferenceRule::VWX_PLANE
+    Ok(*cadmpeg_ir::scalar::reference::ReferenceRule::VWX_PLANE
         .direction(unit_normal)
         .as_raw())
 }

@@ -673,7 +673,7 @@ fn canonical_axis(axis: Vector3) -> Option<Vector3> {
 
 fn orthonormal_perp(axis: Vector3) -> Option<(Vector3, Vector3)> {
     let unit = cadmpeg_ir::scalar::UnitVector3::normalized(axis)?;
-    let u = *cadmpeg_ir::scalar::ReferenceRule::SLDPRT_OWNER_INDEX
+    let u = *cadmpeg_ir::scalar::reference::ReferenceRule::SLDPRT_OWNER_INDEX
         .direction(unit)
         .as_raw();
     let v = axis.cross(u).unit()?;

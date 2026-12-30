@@ -139,11 +139,14 @@ fn a_sampled_blend_fit_faces_away_from_its_ball_centre() {
 
 #[test]
 fn declared_normal_respects_procedural_chart_offset_reversal() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::ParallelOffsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
-    use cadmpeg_ir::ids::ProceduralSurfaceId;
-    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{Face, Sense};
+    use cadmpeg_ir::CadIr;
 
     for reversed in [false, true] {
         let mut ir = CadIr::empty();

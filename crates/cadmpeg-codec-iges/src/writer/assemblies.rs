@@ -34,7 +34,7 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
+    fn new(_ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
         let mut graph = Self {
             definitions: BTreeMap::new(),
             occurrences: BTreeMap::new(),

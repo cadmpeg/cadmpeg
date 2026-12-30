@@ -1106,7 +1106,7 @@ fn parse_inline_mirror_plane(
         half_dist * n.y,
         half_dist * n.z,
     ))?;
-    let x_axis = cadmpeg_ir::scalar::ReferenceRule::NX_DATUM.direction(normal);
+    let x_axis = cadmpeg_ir::scalar::reference::ReferenceRule::NX_DATUM.direction(normal);
     let plane = PlaneValue {
         origin,
         normal,

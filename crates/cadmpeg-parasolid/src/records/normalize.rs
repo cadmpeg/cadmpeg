@@ -1153,7 +1153,7 @@ fn orthonormal_x_axis(axis: [f64; 3]) -> [f64; 3] {
     else {
         return [1.0, 0.0, 0.0];
     };
-    let d = *cadmpeg_ir::scalar::ReferenceRule::PARASOLID_AXIS
+    let d = *cadmpeg_ir::scalar::reference::ReferenceRule::PARASOLID_AXIS
         .direction(unit)
         .as_raw();
     if d.is_finite() {

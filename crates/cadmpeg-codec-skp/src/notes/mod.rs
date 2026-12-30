@@ -450,7 +450,7 @@ pub(super) fn frame_from_x_hint(origin: FinitePoint3, x_raw: Vector3) -> Option<
     let x = (x_raw.norm() > MIN_DIR_NORM)
         .then(|| x_raw.unit())
         .flatten()?;
-    let y = *cadmpeg_ir::scalar::ReferenceRule::SKP_X_HINT
+    let y = *cadmpeg_ir::scalar::reference::ReferenceRule::SKP_X_HINT
         .direction(UnitVector3::new(x)?)
         .as_raw();
     finish_frame(origin, y, x)
@@ -460,7 +460,7 @@ pub(super) fn frame_from_z_hint(origin: FinitePoint3, z_raw: Vector3) -> Option<
     let z = (z_raw.norm() > MIN_DIR_NORM)
         .then(|| z_raw.unit())
         .flatten()?;
-    let x = *cadmpeg_ir::scalar::ReferenceRule::SKP_Z_HINT
+    let x = *cadmpeg_ir::scalar::reference::ReferenceRule::SKP_Z_HINT
         .direction(UnitVector3::new(z)?)
         .as_raw();
     finish_frame(origin, z, x)
