@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attribute container, named dictionary, and face UV record readers for classic `CArchive`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::classic::objects::{RawAttrValue, RawObject};
 
 use super::{Archive, ObjFrame, PreambleNext, SlotTarget, WalkError, MAX_ATTR_ARRAY_DEPTH};
@@ -33,7 +35,10 @@ impl Archive<'_, '_> {
                 }
                 continue;
             }
-            *rem -= 1;
+            let Some(next_rem) = rem.checked_sub(1) else {
+                break;
+            };
+            *rem = next_rem;
             self.charge_entities(1, "classic attribute array item")?;
             self.charge_bytes(size_of::<RawAttrValue>(), "classic attribute array item")?;
             let elem_type = self.u8()?;
@@ -62,22 +67,22 @@ impl Archive<'_, '_> {
         match value_type {
             0 => Ok(RawAttrValue::Nil),
             2 => {
-                self.skipped.rare_attr_values += 1;
+                self.add_skipped(|s| &mut s.rare_attr_values, 1)?;
                 Ok(RawAttrValue::Int32(i32::from(self.u8()?)))
             }
             3 => {
-                self.skipped.rare_attr_values += 1;
+                self.add_skipped(|s| &mut s.rare_attr_values, 1)?;
                 Ok(RawAttrValue::Int32(i32::from(self.i16()?)))
             }
             4 => Ok(RawAttrValue::Int32(self.i32()?)),
             5 => {
-                self.skipped.rare_attr_values += 1;
+                self.add_skipped(|s| &mut s.rare_attr_values, 1)?;
                 Ok(RawAttrValue::Float64(f64::from(self.f32()?)))
             }
             6 => Ok(RawAttrValue::Float64(self.f64()?)),
             7 => Ok(RawAttrValue::Bool(self.u8()? != 0)),
             8 => {
-                self.skipped.rare_attr_values += 1;
+                self.add_skipped(|s| &mut s.rare_attr_values, 1)?;
                 let rgba = self.array::<4>()?;
                 // endian-exception: reconstructed-scalar
                 Ok(RawAttrValue::Int32(i32::from_le_bytes(rgba)))

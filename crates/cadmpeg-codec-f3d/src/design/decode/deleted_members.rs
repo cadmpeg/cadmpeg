@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope references that name deleted members.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
@@ -152,24 +153,51 @@ fn deleted_members(
             let needle = index.to_le_bytes();
             let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
             let anchor = needle[pivot];
-            let tail = needle.len() - 1 - pivot;
-            let mut pos = 0;
-            while pos + needle.len() <= bytes.len() {
-                let Some(rel) = memchr::memchr(anchor, &bytes[pos + pivot..bytes.len() - tail])
-                else {
+            let Some(tail) = needle
+                .len()
+                .checked_sub(1_usize)
+                .and_then(|last| last.checked_sub(pivot))
+            else {
+                return true;
+            };
+            let mut pos = 0_usize;
+            while pos
+                .checked_add(needle.len())
+                .is_some_and(|end| end <= bytes.len())
+            {
+                let Some(search_start) = pos.checked_add(pivot) else {
                     break;
                 };
-                let at = pos + rel;
-                if bytes[at..at + needle.len()] == needle {
+                let Some(search_end) = bytes.len().checked_sub(tail) else {
+                    break;
+                };
+                let Some(window) = bytes.get(search_start..search_end) else {
+                    break;
+                };
+                let Some(rel) = memchr::memchr(anchor, window) else {
+                    break;
+                };
+                let Some(at) = pos.checked_add(rel) else {
+                    break;
+                };
+                let Some(match_end) = at.checked_add(needle.len()) else {
+                    break;
+                };
+                if bytes.get(at..match_end) == Some(&needle[..]) {
                     let ok = (at >= frame.start
-                        && at.checked_add(4).is_some_and(|last| last <= frame.end))
+                        && at
+                            .checked_add(4_usize)
+                            .is_some_and(|last| last <= frame.end))
                         || table_entry_offsets.contains(&at);
                     if !ok {
                         return false;
                     }
-                    pos = at + needle.len();
+                    pos = match_end;
                 } else {
-                    pos = at + 1;
+                    let Some(next) = at.checked_add(1_usize) else {
+                        break;
+                    };
+                    pos = next;
                 }
             }
             true

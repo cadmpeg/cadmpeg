@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sweep and loft projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::sketches::{
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
@@ -46,7 +47,9 @@ pub(crate) fn loft_groups<'a>(
                      missing: &'static str,
                      other_role: &'static str|
      -> Result<Option<&'a DesignConstructionOperandGroup>, &'static str> {
-        entries += 1;
+        entries = entries
+            .checked_add(1_usize)
+            .ok_or("loft group entry count overflow")?;
         named.insert(record_index);
         if unclosed.contains(&record_index) {
             return Ok(None);
@@ -67,7 +70,7 @@ pub(crate) fn loft_groups<'a>(
     let mut sections = Vec::new();
     for record in &construction.section_records {
         sections.extend(group(
-            record.checked_add(1).ok_or(no_section)?,
+            record.checked_add(1_u32).ok_or(no_section)?,
             &LOFT_SECTION_ROLES,
             no_section,
             "a section group has a role outside the section roles",
@@ -249,7 +252,8 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         for pair in points[1..].windows(2) {
             let a = pair[0].vector_from(origin);
             let b = pair[1].vector_from(origin);
-            normal = normal + a.cross(b);
+            let cross = a.cross(b);
+            normal = Vector3::new(normal.x + cross.x, normal.y + cross.y, normal.z + cross.z);
         }
         let normal_length = normal.norm();
         let max_distance = points[1..]

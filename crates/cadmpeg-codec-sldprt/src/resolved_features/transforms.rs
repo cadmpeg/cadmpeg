@@ -1,5 +1,7 @@
 //! Marker-to-sketch transform selection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::grid::{located, native_cell, quantize, GridCoordinate, GridPoint};
 use crate::frame::Frame;
 use crate::sole::sole;
@@ -78,19 +80,24 @@ impl MarkerTransform {
         match self.axes {
             Axes::Affine([uu, uv, vu, vv]) => {
                 const SCALE: i128 = 1_000_000_000_000;
-                let u = i128::from(uu) * i128::from(point.0) + i128::from(uv) * i128::from(point.1);
-                let v = i128::from(vu) * i128::from(point.0) + i128::from(vv) * i128::from(point.1);
+                const HALF_SCALE: i128 = SCALE / 2;
+                let u = i128::from(uu)
+                    .checked_mul(i128::from(point.0))?
+                    .checked_add(i128::from(uv).checked_mul(i128::from(point.1))?)?;
+                let v = i128::from(vu)
+                    .checked_mul(i128::from(point.0))?
+                    .checked_add(i128::from(vv).checked_mul(i128::from(point.1))?)?;
                 let rounded = |value: i128| {
-                    let adjustment = if value < 0 { -(SCALE / 2) } else { SCALE / 2 };
-                    i64::try_from((value + adjustment) / SCALE).ok()
+                    let adjustment = if value < 0 { -HALF_SCALE } else { HALF_SCALE };
+                    i64::try_from(value.checked_add(adjustment)? / SCALE).ok()
                 };
                 Some((rounded(u)?, rounded(v)?))
             }
             Axes::Aligned { swap, u, v } => {
                 let point = if swap { (point.1, point.0) } else { point };
                 Some((
-                    i64::try_from(i128::from(point.0) * i128::from(u.value())).ok()?,
-                    i64::try_from(i128::from(point.1) * i128::from(v.value())).ok()?,
+                    i64::try_from(i128::from(point.0).checked_mul(i128::from(u.value()))?).ok()?,
+                    i64::try_from(i128::from(point.1).checked_mul(i128::from(v.value()))?).ok()?,
                 ))
             }
         }
@@ -122,14 +129,14 @@ impl MarkerTransform {
         };
         match self.axes {
             Axes::Affine([uu, uv, vu, vv]) => {
-                const SCALE: i64 = 1_000_000_000_000;
+                const SCALE: u64 = 1_000_000_000_000;
                 let (u, v) = match native_axis {
                     ProfileAxis::U => (uu, vu),
                     ProfileAxis::V => (uv, vv),
                 };
                 match (u, v) {
-                    (u, 0) if u.abs() == SCALE => Some(ProfileAxis::U),
-                    (0, v) if v.abs() == SCALE => Some(ProfileAxis::V),
+                    (u, 0) if u.unsigned_abs() == SCALE => Some(ProfileAxis::U),
+                    (0, v) if v.unsigned_abs() == SCALE => Some(ProfileAxis::V),
                     _ => None,
                 }
             }
@@ -575,7 +582,10 @@ where
                 else {
                     continue;
                 };
-                *translations.entry(translation).or_default() += 1;
+                let count: &mut usize = translations.entry(translation).or_default();
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
             }
         }
     };
@@ -607,7 +617,10 @@ where
                         ..axes
                     });
                 }
-                if candidates.len() > start + 1 {
+                if start
+                    .checked_add(1_usize)
+                    .is_some_and(|min_len| candidates.len() > min_len)
+                {
                     let sort_from = start.min(candidates.len());
                     candidates[sort_from..].sort_unstable_by_key(|t| t.translation);
                 }
@@ -815,7 +828,14 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
                 cut_by_path: true,
             });
         }
-        self.remaining -= 1;
+        let Some(next_remaining) = self.remaining.checked_sub(1_usize) else {
+            self.exhausted = true;
+            return Ok(MarkerEntities {
+                entities: HashSet::new(),
+                cut_by_path: true,
+            });
+        };
+        self.remaining = next_remaining;
         let result = self.linked_entities(marker_id, direct);
         self.visited.remove(marker_id);
         let result = result?;
@@ -871,6 +891,21 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
 pub(super) fn sort_marker_entity_ids(entities: &mut Vec<SketchEntityId>) {
     entities.sort_unstable_by(Ord::cmp);
     entities.dedup();
+}
+
+#[cfg(test)]
+mod profile_axis_tests {
+    use super::{Axes, MarkerTransform};
+
+    #[test]
+    fn profile_axis_for_native_rejects_i64_min_without_panicking() {
+        let transform = MarkerTransform {
+            axes: Axes::Affine([i64::MIN, 0, 0, i64::MIN]),
+            translation: (0, 0),
+        };
+        assert_eq!(transform.profile_axis_for_native(0), None);
+        assert_eq!(transform.profile_axis_for_native(1), None);
+    }
 }
 
 #[cfg(test)]

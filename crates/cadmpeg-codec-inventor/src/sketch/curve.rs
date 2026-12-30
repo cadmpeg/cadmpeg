@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve admission and retained curve-construction operands.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -151,13 +153,18 @@ fn native_loss_notes(
                 | PmDcSketchEntityKind::BlockInstance { .. }
                 | PmDcSketchEntityKind::BlockMember { .. } => InventorLossCode::SketchCurveNative,
             };
-            *counts
+            let count = counts
                 .entry((code, entity.identity.type_id.as_str(), reason))
-                .or_insert(0usize) += 1;
+                .or_insert(0_usize);
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
             if data.meets_its_ends_by_fit(entity, &sources))
         {
-            fitted += 1;
+            if let Some(next) = fitted.checked_add(1) {
+                fitted = next;
+            }
         }
     }
     let fitted = (fitted > 0).then(|| {
@@ -261,13 +268,20 @@ pub(super) fn member_loss_counts<'a>(
             if super::box_member::is_box_member_type(record_type)
                 && admitted.contains(&(token, ordinal))
             {
-                box_members += 1;
+                if let Some(next) = box_members.checked_add(1) {
+                    box_members = next;
+                }
             } else if super::group_member::is_group_member_type(record_type)
                 && admitted.contains(&(token, ordinal))
             {
-                group_members += 1;
+                if let Some(next) = group_members.checked_add(1) {
+                    group_members = next;
+                }
             } else {
-                *counts.entry(record_type).or_insert(0usize) += 1;
+                let count = counts.entry(record_type).or_insert(0_usize);
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
             }
         }
     }
@@ -353,7 +367,9 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
             .as_ref()
             .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
         {
-            native_count += 1;
+            if let Some(next) = native_count.checked_add(1) {
+                native_count = next;
+            }
         }
     }
     losses.extend(InventorLossCode::SketchMidpointCurveNative.counted(native_count, |native_count| format!(

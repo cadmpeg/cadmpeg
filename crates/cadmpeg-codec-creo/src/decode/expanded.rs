@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Expanded-section arenas, feature surface replay associations, and FC05 native records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::native::CreoArena;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -190,11 +192,17 @@ fn visit_feature_surface_replays(
             .iter()
             .map(|row| row.map(|row| row.kind))
             .collect::<Vec<_>>();
-        for (replay_ordinal, start) in disjoint_occurrences(&pattern, &symbols)
+        for (replay_ordinal, start) in disjoint_occurrences(&pattern, &symbols)?
             .into_iter()
             .enumerate()
         {
-            for (visible, replay) in visible.iter().zip(&replay[start..start + visible_count]) {
+            let end = start
+                .checked_add(visible_count)
+                .ok_or_else(|| CodecError::malformed("Creo replay window end overflows"))?;
+            let replay_window = replay.get(start..end).ok_or_else(|| {
+                CodecError::malformed("matched nonvisible replay window exceeds slice")
+            })?;
+            for (visible, replay) in visible.iter().zip(replay_window) {
                 let replay = replay.ok_or_else(|| {
                     CodecError::malformed("matched nonvisible replay row disappeared")
                 })?;
@@ -211,19 +219,27 @@ fn visit_feature_surface_replays(
     Ok(())
 }
 
-fn disjoint_occurrences<T: PartialEq>(pattern: &[T], text: &[Option<T>]) -> Vec<usize> {
+fn disjoint_occurrences<T: PartialEq>(
+    pattern: &[T],
+    text: &[Option<T>],
+) -> Result<Vec<usize>, CodecError> {
     let mut starts = Vec::new();
     if pattern.is_empty() {
-        return starts;
+        return Ok(starts);
     }
-    let mut failure = vec![0usize; pattern.len()];
-    let mut matched = 0;
+    let mut failure = vec![0_usize; pattern.len()];
+    let mut matched = 0_usize;
     for index in 1..pattern.len() {
         while matched > 0 && pattern[index] != pattern[matched] {
-            matched = failure[matched - 1];
+            let prev = matched
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("KMP failure index underflow"))?;
+            matched = failure[prev];
         }
         if pattern[index] == pattern[matched] {
-            matched += 1;
+            matched = matched
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("KMP match length overflow"))?;
         }
         failure[index] = matched;
     }
@@ -234,17 +250,26 @@ fn disjoint_occurrences<T: PartialEq>(pattern: &[T], text: &[Option<T>]) -> Vec<
             continue;
         };
         while matched > 0 && *symbol != pattern[matched] {
-            matched = failure[matched - 1];
+            let prev = matched
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("KMP failure index underflow"))?;
+            matched = failure[prev];
         }
         if *symbol == pattern[matched] {
-            matched += 1;
+            matched = matched
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("KMP match length overflow"))?;
         }
         if matched == pattern.len() {
-            starts.push(index + 1 - matched);
+            let start = index
+                .checked_add(1)
+                .and_then(|end| end.checked_sub(matched))
+                .ok_or_else(|| CodecError::malformed("KMP match start overflow"))?;
+            starts.push(start);
             matched = 0;
         }
     }
-    starts
+    Ok(starts)
 }
 
 pub(super) fn affected_kind(kind: crate::feature::rows::AffectedIdKind) -> &'static str {

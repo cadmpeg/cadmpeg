@@ -5,6 +5,8 @@
 //! PVS placements and OL coordinates are in metres (§8.21). The model stores
 //! millimetres, so every length is scaled by [`MILLIMETRES_PER_METRE`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -73,10 +75,10 @@ pub(crate) fn definitions(
             } else {
                 format!("{stream}/{name}")
             };
-            ctx.retain_bytes(
-                u64_from_index(name.len() + value.len()),
-                RETAIN_DEFINITION_TEXT,
-            )?;
+            let attr_bytes = u64_from_index(name.len())
+                .checked_add(u64_from_index(value.len()))
+                .ok_or_else(|| CodecError::malformed("PVZ attribute text size overflows"))?;
+            ctx.retain_bytes(attr_bytes, RETAIN_DEFINITION_TEXT)?;
             ir.model.attributes.push(SourceAttribute {
                 values: vec![Some(AttributeValue::String(value.to_owned()))],
                 ..SourceAttribute::new(
@@ -170,6 +172,9 @@ pub(crate) fn occurrences(
             )));
             let root_ids: Vec<_> = roots.iter().copied().map(crate::ids::definition).collect();
             let base = emitted;
+            let max_id = base
+                .checked_add(roots.len())
+                .ok_or_else(|| CodecError::malformed("PVZ occurrence index overflows"))?;
             if let Some(stopped) = ir.place_multiple_roots(
                 ctx,
                 crate::ids::document(),
@@ -179,12 +184,26 @@ pub(crate) fn occurrences(
                     admitted: &mut admitted,
                     label: "pvz_occurrence",
                 },
-                |slot| crate::ids::occurrence(base + slot),
+                |slot| {
+                    let index = match base.checked_add(slot) {
+                        Some(index) => index,
+                        None => max_id,
+                    };
+                    crate::ids::occurrence(index)
+                },
             )? {
-                emitted = base + stopped;
-                unplaced += roots.len() - stopped;
+                emitted = base
+                    .checked_add(stopped)
+                    .ok_or_else(|| CodecError::malformed("PVZ occurrence index overflows"))?;
+                let dropped = roots
+                    .len()
+                    .checked_sub(stopped)
+                    .ok_or_else(|| CodecError::malformed("PVZ occurrence count underflows"))?;
+                unplaced = unplaced
+                    .checked_add(dropped)
+                    .ok_or_else(|| CodecError::malformed("PVZ unplaced count overflows"))?;
             } else {
-                emitted = base + roots.len();
+                emitted = max_id;
             }
             ctx.admit_entities(
                 u64_from_index(ir.entity_count()),
@@ -217,7 +236,9 @@ pub(crate) fn occurrences(
                 }
             }
             if emitted >= max_occurrences {
-                unplaced += 1;
+                unplaced = unplaced
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("PVZ unplaced count overflows"))?;
                 continue;
             }
             let transform = match placement(&child.placement) {
@@ -231,7 +252,9 @@ pub(crate) fn occurrences(
                     Some(transform)
                 }
                 Placed::Invalid => {
-                    invalid += 1;
+                    invalid = invalid
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("PVZ invalid count overflows"))?;
                     None
                 }
             };
@@ -248,7 +271,9 @@ pub(crate) fn occurrences(
             occurrence.name = (!child.feature_id.is_empty()).then(|| child.feature_id.to_string());
             ir.model.occurrences.push(occurrence);
             owned[parent_definition].push(id);
-            emitted += 1;
+            emitted = emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("PVZ occurrence count overflows"))?;
             ctx.admit_entities(
                 u64_from_index(ir.entity_count()),
                 &mut admitted,
@@ -303,6 +328,12 @@ pub(crate) fn occurrences(
          below one",
     )?;
     if unplaced > 0 {
+        let drop_start = emitted
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("PVZ occurrence index overflows"))?;
+        let drop_end = emitted
+            .checked_add(unplaced)
+            .ok_or_else(|| CodecError::malformed("PVZ occurrence index overflows"))?;
         let loss = GivenUpRecord::new(
             crate::ids::occurrence(emitted),
             Cause::Undecoded,
@@ -311,7 +342,7 @@ pub(crate) fn occurrences(
                  {max_occurrences} occurrences"
             ),
         )
-        .dropping((emitted + 1..emitted + unplaced).map(crate::ids::occurrence))
+        .dropping((drop_start..drop_end).map(crate::ids::occurrence))
         .loss();
         ctx.retain_bytes(
             u64_from_index(loss.message.len()),
@@ -537,7 +568,11 @@ pub(crate) fn display_geometry(
     let mut untriangulated = 0_usize;
     for (index, mesh) in geometry.meshes.iter().enumerate() {
         if mesh.triangles.is_empty() {
-            untriangulated += mesh.positions.len();
+            untriangulated = untriangulated
+                .checked_add(mesh.positions.len())
+                .ok_or_else(|| {
+                    CodecError::malformed("PVZ untriangulated vertex count overflows")
+                })?;
             continue;
         }
         let id = crate::ids::tessellation(member, index);

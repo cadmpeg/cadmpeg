@@ -217,7 +217,7 @@ fn saved_measures(attribute: &SourceAttribute) -> Option<SavedMeasures> {
             AREA_FIELD => area = Some(parsed),
             _ => {}
         }
-        count += 1;
+        count = count.checked_add(1)?;
     }
     if count != SAVED_MASS_PROPERTY_FIELDS {
         return None;

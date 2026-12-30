@@ -31,16 +31,17 @@ const CHUNK_RECORDS: usize = 512;
 const MIN_CHUNK_RECORDS: usize = 4;
 
 const HEAVY_PARALLEL_RECORDS: usize = 2;
-const HEAVY_CHUNK_RECORDS: usize = 16;
+const HEAVY_CHUNK_RECORDS: usize = 8;
 const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 
 const STD_CHUNK_WEIGHT_LIMIT: usize = 2048;
-const HEAVY_CHUNK_WEIGHT_LIMIT: usize = 2048;
+const HEAVY_CHUNK_WEIGHT_LIMIT: usize = 1024;
 
 pub(crate) const INTRA_PARALLEL_WEIGHT: usize = 4096;
-const FORCE_INTRA_PARALLEL_WEIGHT: usize = 32_768;
+const FORCE_INTRA_PARALLEL_WEIGHT: usize = 16_384;
 
 const CHUNKS_PER_WORKER: usize = 8;
+const HEAVY_CHUNKS_PER_WORKER: usize = 16;
 
 const WAITING_BYTES: usize = 32 << 20;
 
@@ -228,6 +229,11 @@ fn build_chunks<T>(
     cfg: &ArenaConfig,
     weight_of: &impl Fn(&T) -> usize,
 ) -> Vec<std::ops::Range<usize>> {
+    let chunks_per_worker = if cfg.heavy {
+        HEAVY_CHUNKS_PER_WORKER
+    } else {
+        CHUNKS_PER_WORKER
+    };
     let mut total_weight = 0usize;
     for record in records {
         let w = weight_of(record);
@@ -236,13 +242,13 @@ fn build_chunks<T>(
             None => {
                 total_weight = cfg
                     .max_chunk_weight
-                    .checked_mul(CHUNKS_PER_WORKER * workers)
+                    .checked_mul(chunks_per_worker * workers)
                     .unwrap_or(cfg.max_chunk_weight);
                 break;
             }
         }
     }
-    let target = (total_weight / (CHUNKS_PER_WORKER * workers))
+    let target = (total_weight / (chunks_per_worker * workers))
         .max(cfg.min_chunk)
         .min(cfg.max_chunk_weight);
     cadmpeg_core::parallelism::weighted_runs(

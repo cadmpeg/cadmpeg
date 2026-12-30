@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary PARTITION-mark fields, shared by current and historical nodes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
@@ -65,9 +67,12 @@ impl PmarkState {
             self.prev_sibling.get(),
         ]
         .into_iter()
-        .try_fold(23u64, |length, value| {
-            (value <= crate::pointer::MAX_VALUE)
-                .then(|| length + if value <= 32_767 { 2 } else { 4 })
+        .try_fold(23_u64, |length, value| {
+            if value <= crate::pointer::MAX_VALUE {
+                length.checked_add(if value <= 32_767 { 2 } else { 4 })
+            } else {
+                None
+            }
         })
     }
 

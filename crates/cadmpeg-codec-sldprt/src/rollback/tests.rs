@@ -221,6 +221,24 @@ fn the_current_mark_at_an_earlier_record_rolls_back_after_its_feature() {
 }
 
 #[test]
+fn later_records_whose_marks_all_lie_on_the_main_line_are_built() {
+    let holders = [Some("Plate"), Some("Container"), Some("Member")];
+    let read = |main: &[u32], marks: &[u32]| join(&chain(main), &records(marks), &owners(&holders));
+    assert_eq!(
+        read(&[11, 8, 5, 1], &[5, 11, 8]),
+        Reading::End {
+            last: "Container".to_owned(),
+            recorded: names(&["Plate", "Container", "Member"]),
+        }
+    );
+    let unowned = owners(&[Some("Plate"), None, Some("Member")]);
+    assert_eq!(
+        join(&chain(&[11, 8, 5, 1]), &records(&[5, 11, 8]), &unowned),
+        Reading::Unread(Unread::HolderUnresolved { current: 11 })
+    );
+}
+
+#[test]
 fn marks_that_fix_no_position_name_their_reason() {
     let walk = owners(&[Some("A"), None, Some("C")]);
     assert_eq!(
@@ -235,7 +253,7 @@ fn marks_that_fix_no_position_name_their_reason() {
         Reading::Unread(Unread::NoFeatureMark { current: 14 })
     );
     assert_eq!(
-        join(&chain(&[11, 8, 1]), &records(&[11, 8]), &walk),
+        join(&chain(&[11, 8, 1]), &records(&[11, 8, 14]), &walk),
         Reading::Unread(Unread::LaterMarkOnMainLine { current: 11 })
     );
     assert_eq!(

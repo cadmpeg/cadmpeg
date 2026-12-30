@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity-selection operands, their candidates and the loft legacy body carrier.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -393,7 +394,9 @@ impl DesignEntitySelectionOperand {
         }
     }
     pub fn primary_identity_offset(&self) -> u64 {
-        self.identity_record_offset + self.selection.primary_delta()
+        self.identity_record_offset
+            .checked_add(self.selection.primary_delta())
+            .unwrap_or(self.identity_record_offset)
     }
     pub fn compact_identity(&self) -> Option<u64> {
         matches!(
@@ -440,7 +443,9 @@ impl DesignEntitySelectionOperand {
         }
     }
     pub fn next_byte_offset(&self) -> u64 {
-        self.identity_record_offset + self.selection.length()
+        self.identity_record_offset
+            .checked_add(self.selection.length())
+            .unwrap_or(self.identity_record_offset)
     }
 }
 
@@ -814,30 +819,31 @@ impl EntitySelectionFrame {
             } => Some(DesignSecondaryIdentity {
                 identity: Located {
                     value: secondary,
-                    offset: offset + 37,
+                    offset: offset.checked_add(37)?,
                 },
-                curve_identity: curve.map(|value| Located {
-                    value,
-                    offset: offset + 21,
-                }),
+                curve_identity: match curve {
+                    Some(value) => Some(Located {
+                        value,
+                        offset: offset.checked_add(21)?,
+                    }),
+                    None => None,
+                },
             }),
             Self::SketchCurve { secondary, .. } => Some(DesignSecondaryIdentity {
                 identity: Located {
                     value: secondary,
-                    offset: offset
-                        + u64_from_index(
-                            crate::layout::marked_sketch_curve_identity::CURVE_PERSISTENT_ID,
-                        ),
+                    offset: offset.checked_add(u64_from_index(
+                        crate::layout::marked_sketch_curve_identity::CURVE_PERSISTENT_ID,
+                    ))?,
                 },
                 curve_identity: None,
             }),
             Self::SketchPoint { secondary, .. } => Some(DesignSecondaryIdentity {
                 identity: Located {
                     value: secondary,
-                    offset: offset
-                        + u64_from_index(
-                            crate::layout::work_point_sketch_point_compact_identity::POINT_PERSISTENT_ID,
-                        ),
+                    offset: offset.checked_add(u64_from_index(
+                        crate::layout::work_point_sketch_point_compact_identity::POINT_PERSISTENT_ID,
+                    ))?,
                 },
                 curve_identity: None,
             }),

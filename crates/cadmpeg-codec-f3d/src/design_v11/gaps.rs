@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count design records and values that the Fusion reader does not state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::RefTarget;
@@ -189,7 +191,11 @@ fn definition_incomplete(
             },
             |scope| scope.kind().as_str().to_owned(),
         );
-        *families.entry(family).or_default() += 1;
+        let count: &mut usize = families.entry(family).or_default();
+        debug_assert!(*count < usize::MAX);
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
     }
     if !incomplete.is_empty() {
         let families = families

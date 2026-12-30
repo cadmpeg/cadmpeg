@@ -2,6 +2,8 @@
 //! The text of an NX formula (`siemens_nx.md` §3.3, §9.4): its tokens, and the value
 //! of its arithmetic in the declared unit of its expression.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::expr::{CanonicalText, Node};
 use cadmpeg_ir::design::expr_eval;
@@ -18,28 +20,29 @@ pub(crate) enum Token<'a> {
 
 pub(crate) fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
     let bytes = text.as_bytes();
-    let end = |mut at: usize, part: fn(&u8) -> bool| {
+    let end = |mut at: usize, part: fn(&u8) -> bool| -> Option<usize> {
         while bytes.get(at).is_some_and(part) {
-            at += 1;
+            at = at.checked_add(1_usize)?;
         }
-        at
+        Some(at)
     };
     let mut out = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     while let Some(byte) = bytes.get(at) {
         let start = at;
         let token = if byte.is_ascii_whitespace() {
-            at += 1;
+            at = at.checked_add(1_usize)?;
             continue;
         } else if byte.is_ascii_digit() || *byte == b'.' {
             // A point without a digit is a number without a value.
-            at += number_length(&bytes[at..]).unwrap_or(1);
-            Token::Number(&text[start..at])
+            let step = number_length(bytes.get(at..)?).unwrap_or(1_usize);
+            at = at.checked_add(step)?;
+            Token::Number(text.get(start..at)?)
         } else if byte.is_ascii_alphabetic() || *byte == b'_' {
-            at = end(at, |byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-            Token::Name(&text[start..at])
+            at = end(at, |byte| byte.is_ascii_alphanumeric() || *byte == b'_')?;
+            Token::Name(text.get(start..at)?)
         } else if matches!(byte, b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',') {
-            at += 1;
+            at = at.checked_add(1_usize)?;
             Token::Mark(char::from(*byte))
         } else {
             return None;

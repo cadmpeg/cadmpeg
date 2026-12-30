@@ -6,6 +6,8 @@
 //! escaped as `serde_json` escapes them, and a float written as `serde_json`
 //! writes it, with negative zero written as zero.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::writer::{CanonicalArray, CanonicalObject, CanonicalWriter};
 
 use super::{
@@ -158,7 +160,10 @@ where
 {
     pub(crate) fn canonical(&self) -> Option<CanonicalRecord> {
         let id = self.id().to_string();
-        let mut writer = CanonicalWriter::record(&id, 128 + id.len() + self.name.len());
+        let capacity = 128_usize
+            .checked_add(id.len())?
+            .checked_add(self.name.len())?;
+        let mut writer = CanonicalWriter::record(&id, capacity);
         let mut obj = writer.root();
         obj.u64("attribute_id", u64::from(self.attribute_id));
         obj.u64("depth", u64::from(self.depth));

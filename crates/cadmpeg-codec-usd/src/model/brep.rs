@@ -7,6 +7,8 @@
 //! IR parameter by a positive factor: the length scale, the angle scale, or
 //! one.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::analytic::{
@@ -155,8 +157,11 @@ fn curve_geometry(
                 .iter()
                 .map(|point| finite_point(*point, scale).map(FinitePoint3::get))
                 .collect::<Result<Vec<_>, _>>()?;
-            let degree =
-                u32::try_from(record.order - 1).map_err(|_| "a curve order exceeds u32")?;
+            let degree = record
+                .order
+                .checked_sub(1)
+                .and_then(|order| u32::try_from(order).ok())
+                .ok_or("a curve order exceeds u32")?;
             let build = |periodic| {
                 NurbsPoles3::from_lanes(points.clone(), rational(&record.weights)).and_then(
                     |poles| NurbsCurve::new(degree, record.knots.clone(), poles, periodic),
@@ -301,11 +306,16 @@ fn pcurve_geometry(
                 .iter()
                 .map(|[u, v]| Point2::new(u * chart[0], v * chart[1]))
                 .collect::<Vec<_>>();
-            let degree = u32::try_from(record.order - 1).map_err(|_| "an order exceeds u32")?;
+            let degree = record
+                .order
+                .checked_sub(1)
+                .and_then(|order| u32::try_from(order).ok())
+                .ok_or("an order exceeds u32")?;
             let domain = [
                 *record
-                    .knots
-                    .get(record.order - 1)
+                    .order
+                    .checked_sub(1)
+                    .and_then(|at| record.knots.get(at))
                     .ok_or("a pcurve has too few knots")?,
                 *record
                     .knots
@@ -431,7 +441,11 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             regions.push(vec![shell]);
         }
     }
-    out.kind = Some(match (solids, regions.len() - solids) {
+    let sheets = regions
+        .len()
+        .checked_sub(solids)
+        .ok_or_else(|| "region count shrank below solid count".to_owned())?;
+    out.kind = Some(match (solids, sheets) {
         (0, _) => BodyKind::Sheet,
         (_, 0) => BodyKind::Solid,
         _ => BodyKind::General,
@@ -486,6 +500,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         let shape = surface_shape(brep, reference, scale, |profile| {
             curve_ids.get(&(catalog_key(profile.0), profile.1)).cloned()
         })?;
+        let surface_slot = out.surfaces.len();
         match shape {
             SurfaceShape::Solved(geometry) => out.surfaces.push(Surface::new(
                 surface_id.clone(),
@@ -504,7 +519,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         }
         surface_ids.insert(
             (catalog_key(reference.0), reference.1),
-            (surface_id, out.surfaces.len() - 1),
+            (surface_id, surface_slot),
         );
     }
 
@@ -924,32 +939,46 @@ impl super::Builder<'_, '_, '_, '_> {
             }
         };
         if decoded.untransferred > 0 {
-            *self
+            let entry = self
                 .tallies
                 .brep_elements
                 .entry(prim.path.clone())
-                .or_default() += decoded.untransferred;
+                .or_default();
+            *entry = entry.checked_add(decoded.untransferred).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("brep element tally overflows")
+            })?;
         }
         if decoded.carriers > 0 {
-            *self
+            let entry = self
                 .tallies
                 .brep_carriers
                 .entry(prim.path.clone())
-                .or_default() += decoded.carriers;
+                .or_default();
+            *entry = entry.checked_add(decoded.carriers).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("brep carrier tally overflows")
+            })?;
         }
         if decoded.untraced_pcurves > 0 {
-            *self
+            let entry = self
                 .tallies
                 .brep_untraced_pcurves
                 .entry(prim.path.clone())
-                .or_default() += decoded.untraced_pcurves;
+                .or_default();
+            *entry = entry.checked_add(decoded.untraced_pcurves).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("brep untraced pcurve tally overflows")
+            })?;
         }
         if decoded.underived_pcurves > 0 {
-            *self
+            let entry = self
                 .tallies
                 .brep_underived_pcurves
                 .entry(prim.path.clone())
-                .or_default() += decoded.underived_pcurves;
+                .or_default();
+            *entry = entry
+                .checked_add(decoded.underived_pcurves)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("brep underived pcurve tally overflows")
+                })?;
         }
         let mut bodies = Vec::new();
         let mut keys: BTreeMap<usize, String> = BTreeMap::new();
@@ -1064,11 +1093,14 @@ impl super::Builder<'_, '_, '_, '_> {
                 };
             let bound = crate::schema::shading::direct_binding(child);
             let (Some(targets), Some((material, _))) = (targets, bound) else {
-                *self
+                let entry = self
                     .tallies
                     .brep_subsets
                     .entry(prim.path.clone())
-                    .or_default() += 1;
+                    .or_default();
+                *entry = entry.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("brep subset tally overflows")
+                })?;
                 continue;
             };
             let Some(surface) = self.bound_surface(child, &material) else {

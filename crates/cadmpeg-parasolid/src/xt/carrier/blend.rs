@@ -3730,17 +3730,61 @@ impl SpanControls {
 
     fn split(self, domain: [f64; 2], middle: f64) -> (([f64; 2], Self), ([f64; 2], Self)) {
         match self {
-            Self::Stack { mut values, len } => {
-                let mut first = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
-                for (level, slot) in first.iter_mut().enumerate().take(len) {
-                    *slot = values[0];
-                    for index in 0..len - level - 1 {
-                        values[index] = values[index].midpoint(values[index + 1]);
+            Self::Stack { values, len } => {
+                #[inline]
+                fn split_fixed<const N: usize>(
+                    mut values: [f64; STACK_SCALAR_BEZIER_CONTROLS],
+                ) -> (
+                    [f64; STACK_SCALAR_BEZIER_CONTROLS],
+                    [f64; STACK_SCALAR_BEZIER_CONTROLS],
+                ) {
+                    let mut first = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
+                    for (level, slot) in first.iter_mut().enumerate().take(N) {
+                        *slot = values[0];
+                        for index in 0..N - level - 1 {
+                            values[index] = values[index].midpoint(values[index + 1]);
+                        }
                     }
+                    (first, values)
                 }
+                let (first, second) = match len {
+                    1 => split_fixed::<1>(values),
+                    2 => split_fixed::<2>(values),
+                    3 => split_fixed::<3>(values),
+                    4 => split_fixed::<4>(values),
+                    5 => split_fixed::<5>(values),
+                    6 => split_fixed::<6>(values),
+                    7 => split_fixed::<7>(values),
+                    8 => split_fixed::<8>(values),
+                    9 => split_fixed::<9>(values),
+                    10 => split_fixed::<10>(values),
+                    11 => split_fixed::<11>(values),
+                    12 => split_fixed::<12>(values),
+                    13 => split_fixed::<13>(values),
+                    14 => split_fixed::<14>(values),
+                    15 => split_fixed::<15>(values),
+                    16 => split_fixed::<16>(values),
+                    _ => {
+                        let mut values = values;
+                        let mut first = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
+                        for (level, slot) in first.iter_mut().enumerate().take(len) {
+                            *slot = values[0];
+                            for index in 0..len - level - 1 {
+                                values[index] = values[index].midpoint(values[index + 1]);
+                            }
+                        }
+                        (first, values)
+                    }
+                };
                 (
                     ([domain[0], middle], Self::Stack { values: first, len }),
-                    ([middle, domain[1]], Self::Stack { values, len }),
+                    (
+                        [middle, domain[1]],
+                        Self::Stack {
+                            values: second,
+                            len,
+                        },
+                    ),
                 )
             }
             Self::Heap(controls) => {
@@ -5858,11 +5902,28 @@ pub(crate) fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
 /// blend also places the contact on the blend itself, so that a blend and its
 /// offsets change their order together. Each comparison of two blends on one
 /// spine takes a unit of `geometry_budget`.
+#[cfg(test)]
 pub(crate) fn state_solved_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     surface_start: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+    state_solved_blend_supports_in_rail_order_with_solves(
+        ctx,
+        ir,
+        surface_start,
+        geometry_budget,
+        None,
+    )
+}
+
+pub(crate) fn state_solved_blend_supports_in_rail_order_with_solves(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+    surface_start: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    solves: Option<&ReplaySolves>,
 ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
     if !ir
         .geometry
@@ -5898,7 +5959,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
         }
     }
     if first_supports.is_empty()
-        || state_blend_supports_in_rail_order(ctx, ir, &others)?.reordered == 0
+        || state_blend_supports_in_rail_order_with_solves(ctx, ir, &others, solves)?.reordered == 0
     {
         return Ok(());
     }
@@ -5915,20 +5976,53 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
                 reordered_on.entry(blend.spine).or_default().push(surface);
             }
         }
+        let pending: Vec<(&SurfaceId, &[&SurfaceId])> = new_blends
+            .iter()
+            .filter(|other| !reordered.contains(other))
+            .filter_map(|other| {
+                blend_surface_definition_with_index(&index, other)
+                    .and_then(|blend| reordered_on.get(blend.spine))
+                    .map(|blends| (other, blends.as_slice()))
+            })
+            .collect();
+        let total_pairs: usize = pending.iter().map(|(_, blends)| blends.len()).sum();
+        let max_workers = cadmpeg_core::parallelism();
+        let permit =
+            (pending.len() >= 2 && max_workers > 1 && total_pairs <= geometry_budget.remaining())
+                .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
+                .flatten();
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
+            .max(1);
         let mut offsets = BTreeSet::new();
-        'blends: for other in new_blends.iter().filter(|other| !reordered.contains(other)) {
-            let Some(blends) = blend_surface_definition_with_index(&index, other)
-                .and_then(|blend| reordered_on.get(blend.spine))
-            else {
-                continue;
-            };
-            for surface in blends {
-                if !geometry_budget.charge() {
-                    break 'blends;
+        if pending.len() >= 2 && workers > 1 && total_pairs <= geometry_budget.remaining() {
+            let results = ctx.try_map_ordered_with(
+                cadmpeg_core::parallelism::Schedule::at_once(workers),
+                &pending,
+                |fork_ctx, &(other, blends)| {
+                    let mut checked = 0_usize;
+                    let mut crossed = false;
+                    for surface in blends {
+                        checked += 1;
+                        if blend_surface_offset_with_index(&index, surface, other, 0, fork_ctx)?
+                            .is_some_and(|offset| offset.crossed)
+                        {
+                            crossed = true;
+                            break;
+                        }
+                    }
+                    Ok::<_, cadmpeg_core::decode::ResourceLimit>((checked, crossed))
+                },
+            )?;
+            drop(permit);
+            'blends: for ((other, _), (checked, crossed)) in pending.into_iter().zip(results) {
+                for _ in 0..checked {
+                    if !geometry_budget.charge() {
+                        break 'blends;
+                    }
                 }
-                if blend_surface_offset_with_index(&index, surface, other, 0, ctx)?
-                    .is_some_and(|offset| offset.crossed)
-                {
+                if crossed {
                     offsets.extend(
                         index
                             .procedural_surface_for_surface(
@@ -5937,7 +6031,28 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
                             )
                             .map(|procedural| procedural.id.clone()),
                     );
-                    break;
+                }
+            }
+        } else {
+            drop(permit);
+            'blends: for (other, blends) in pending {
+                for surface in blends {
+                    if !geometry_budget.charge() {
+                        break 'blends;
+                    }
+                    if blend_surface_offset_with_index(&index, surface, other, 0, ctx)?
+                        .is_some_and(|offset| offset.crossed)
+                    {
+                        offsets.extend(
+                            index
+                                .procedural_surface_for_surface(
+                                    other.as_str(),
+                                    cadmpeg_ir::index::StandardIndex,
+                                )
+                                .map(|procedural| procedural.id.clone()),
+                        );
+                        break;
+                    }
                 }
             }
         }
@@ -5989,6 +6104,26 @@ struct RailCandidate<'a> {
 
 pub(crate) mod rail_inputs;
 
+fn rail_order_key<'a>(
+    index: &cadmpeg_ir::index::ModelIndex<'a>,
+    candidate: &RailCandidate<'_>,
+    state: &crate::xt::emitted::replay_solves::StateVersion,
+    settled: &rail_inputs::Samples<'a>,
+) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
+    use crate::xt::emitted::replay_solves::KeySink;
+    let mut key = candidate.key(index, state, settled)?;
+    key.numbers(&[stated_curve_fit_tolerance(index, candidate.spine)])?;
+    for rail in &candidate.rails {
+        key.add([cadmpeg_core::decode::u64_from_index(rail.len())].into_iter())?;
+        for &(curve_id, [first, last]) in rail {
+            let curve = index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+            key.numbers(&[first, last, curve_fit_tolerance_with_index(index, curve_id)])?;
+            key.solved_curve(curve.geometry.solved()?)?;
+        }
+    }
+    Some(key)
+}
+
 /// [`state_blend_supports_in_rail_order`], with the rail orders read as
 /// [`ReplaySolves::rail_starts`] states.
 ///
@@ -6025,7 +6160,12 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             break 'reordered BTreeMap::new();
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        if cadmpeg_core::parallelism() > 1 {
+        let max_workers = cadmpeg_core::parallelism();
+        let warm_workers = solves.map_or(max_workers, |shared| {
+            let permit = shared.fit_workers(max_workers);
+            permit.count()
+        });
+        if warm_workers > 1 {
             index.warm_procedural();
         }
         let mut candidates = Vec::new();
@@ -6086,10 +6226,10 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             cadmpeg_core::parallelism(),
             &candidates,
             |ctx, candidate| {
-                if let Some(start) = blend_rail_start_on_curves(&index, candidate, ctx)? {
-                    return Ok(Some(start));
-                }
                 let run = || {
+                    if let Some(start) = blend_rail_start_on_curves(&index, candidate, ctx)? {
+                        return Ok(Some(start));
+                    }
                     blend_rail_start_at_points(
                         &index,
                         candidate.surface,
@@ -6104,7 +6244,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
                     Some(shared) => {
                         let key = version
                             .as_ref()
-                            .and_then(|state| candidate.key(&index, state, &settled));
+                            .and_then(|state| rail_order_key(&index, candidate, state, &settled));
                         shared.rail_order(ctx, key, run)
                     }
                 }
@@ -6128,8 +6268,13 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     }
     completed.restate_swapped(ir, &swapped);
     let rails = completed.state_rails(ir);
-    let unconfirmed_pcurves =
-        super::support_uv::restate_departures(ctx, ir, &completed.departures, (&swapped, &rails))?;
+    let unconfirmed_pcurves = super::support_uv::restate_departures(
+        ctx,
+        ir,
+        &completed.departures,
+        (&swapped, &rails),
+        solves,
+    )?;
     let blends = rails
         .iter()
         .filter(|(_, lanes)| lanes.iter().any(|lane| lane.moved))
@@ -6137,7 +6282,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         .chain(&swapped)
         .collect();
     let mut checks = completed.cache_checks.clone();
-    super::pcurves::repeat_cache_checks(ctx, ir, &mut checks, &blends)?;
+    super::pcurves::repeat_cache_checks(ctx, ir, &mut checks, &blends, solves)?;
     Ok(RailOrders {
         reordered: reordered.len(),
         unconfirmed_pcurves,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Equal-cylinder arcs selected by complete source parameter bounds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::surface::PositionalCylinderFrame;
 use crate::vecmath::dot;
 use cadmpeg_ir::geometry::{
@@ -29,15 +31,15 @@ fn angle_in_bounds(angle: f64, bounds: [f64; 2]) -> bool {
     if !(span > EPS_PARAMETER && span < std::f64::consts::PI - EPS_PARAMETER) {
         return false;
     }
-    let delta = (angle - bounds[0]).rem_euclid(std::f64::consts::TAU);
+    let delta = f64::rem_euclid(angle - bounds[0], std::f64::consts::TAU);
     delta <= span + EPS_AXIS || std::f64::consts::TAU - delta <= EPS_AXIS
 }
 
 fn critical_in_arc(angle: f64, start: f64, sweep: f64) -> bool {
     let delta = if sweep > 0.0 {
-        (angle - start).rem_euclid(std::f64::consts::TAU)
+        f64::rem_euclid(angle - start, std::f64::consts::TAU)
     } else {
-        (start - angle).rem_euclid(std::f64::consts::TAU)
+        f64::rem_euclid(start - angle, std::f64::consts::TAU)
     };
     delta <= sweep.abs() + EPS_PARAMETER
 }
@@ -126,7 +128,7 @@ pub(in crate::decode::surfaces::brep) fn carrier(
         else {
             continue;
         };
-        let sweep = (end - start + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+        let sweep = f64::rem_euclid(end - start + std::f64::consts::PI, std::f64::consts::TAU)
             - std::f64::consts::PI;
         if sweep.abs() <= EPS_PARAMETER || sweep.abs() >= std::f64::consts::PI - EPS_PARAMETER {
             continue;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The meridian between two faces of one sphere, from the boxes of the faces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
@@ -44,10 +46,15 @@ pub(in crate::families::standard::decode) fn common_meridian(
         }
     }
     let arms = ends.map(|end| end.vector_from(center));
+    let arm_sum = Vector3::new(
+        arms[0].x + arms[1].x,
+        arms[0].y + arms[1].y,
+        arms[0].z + arms[1].z,
+    );
     if arms
         .iter()
         .any(|arm| (arm.norm() - radius).abs() > SPHERE_SECTION_ENDPOINT_TOLERANCE)
-        || (arms[0] + arms[1]).norm() > SPHERE_SECTION_ENDPOINT_TOLERANCE
+        || arm_sum.norm() > SPHERE_SECTION_ENDPOINT_TOLERANCE
     {
         return None;
     }
@@ -69,13 +76,19 @@ pub(in crate::families::standard::decode) fn common_meridian(
     let ([Some(azimuth), None] | [None, Some(azimuth)]) = joins else {
         return None;
     };
-    let equator = lunes.across[0].scale(azimuth.cos()) + lunes.across[1].scale(azimuth.sin());
+    let along_x = lunes.across[0].scale(azimuth.cos());
+    let along_y = lunes.across[1].scale(azimuth.sin());
+    let equator = Vector3::new(
+        along_x.x + along_y.x,
+        along_x.y + along_y.y,
+        along_x.z + along_y.z,
+    );
     let frame = OrthonormalFrame3::new(pole.cross(equator), pole)?;
     Some(CircleCurve::new(admitted_center, frame, admitted_radius))
 }
 
 fn turn_between(from: f64, to: f64) -> f64 {
-    (to - from + PI).rem_euclid(TAU) - PI
+    f64::rem_euclid(to - from + PI, TAU) - PI
 }
 
 impl Lunes {
@@ -138,7 +151,7 @@ impl Lunes {
     }
 
     fn has_box(&self, start: f64, end: f64, bounds: &StandardFaceBounds) -> bool {
-        let sweep = (end - start).rem_euclid(TAU);
+        let sweep = f64::rem_euclid(end - start, TAU);
         self.coordinates()
             .into_iter()
             .enumerate()
@@ -149,7 +162,7 @@ impl Lunes {
                 [(middle + half, phase), (half - middle, phase + PI)]
                     .into_iter()
                     .all(|(stated, phase)| {
-                        let equator = if (phase - start).rem_euclid(TAU) <= sweep {
+                        let equator = if f64::rem_euclid(phase - start, TAU) <= sweep {
                             part
                         } else {
                             part * (start - phase).cos().max((end - phase).cos())

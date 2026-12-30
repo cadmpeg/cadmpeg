@@ -133,7 +133,8 @@ pub(super) fn plane(
     if depth > 16 {
         return None;
     }
-    let base = |key: &str| plane(reference.get(key)?, scope, planes, depth + 1);
+    let next_depth = depth.checked_add(1)?;
+    let base = |key: &str| plane(reference.get(key)?, scope, planes, next_depth);
     match reference.get("type")?.as_str()? {
         "face" => {
             let plane = reference.get("plane")?;
@@ -382,9 +383,10 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
                 u8::try_from(curve.get("degree").and_then(Value::as_u64).unwrap_or(3)).ok()?,
             )
             .min(poles.len().checked_sub(1)?);
+            let knots = clamped_uniform(poles.len(), degree)?;
             nurbs_curve(json!({
                 "degree": degree,
-                "knots": clamped_uniform(poles.len(), degree),
+                "knots": knots,
                 "periodic": false,
                 "poles": {"kind": "polynomial", "points": poles.iter().copied().map(uv).collect::<Vec<_>>()},
             }))?
@@ -411,7 +413,8 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
                     .map(Value::as_f64)
                     .collect::<Option<_>>()?,
             };
-            if degree == 0 || poles.len() <= degree || knots.len() != poles.len() + degree + 1 {
+            let expected_knots = poles.len().checked_add(degree)?.checked_add(1)?;
+            if degree == 0 || poles.len() <= degree || knots.len() != expected_knots {
                 return None;
             }
             let poles = if weights.is_empty() {
@@ -453,15 +456,17 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
     })
 }
 
-fn clamped_uniform(count: usize, degree: usize) -> Vec<f64> {
-    let spans = count - degree;
-    let mut knots = Vec::with_capacity(count + degree + 1);
+fn clamped_uniform(count: usize, degree: usize) -> Option<Vec<f64>> {
+    let spans = count.checked_sub(degree)?;
+    let last_index = count.checked_add(degree)?;
+    let knot_count = last_index.checked_add(1)?;
+    let mut knots = Vec::with_capacity(knot_count);
     let mut step = 0.0;
     let mut steps = 0.0;
     for _ in 0..spans {
         steps += 1.0;
     }
-    for index in 0..=(count + degree) {
+    for index in 0..=last_index {
         if index <= degree {
             knots.push(0.0);
         } else if index >= count {
@@ -471,7 +476,7 @@ fn clamped_uniform(count: usize, degree: usize) -> Vec<f64> {
             knots.push(step / steps);
         }
     }
-    knots
+    Some(knots)
 }
 
 #[cfg(test)]

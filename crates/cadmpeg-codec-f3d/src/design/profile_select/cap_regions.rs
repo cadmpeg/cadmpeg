@@ -16,6 +16,8 @@
 //! is selected when a plane parallel to the Sketch that the transition
 //! changed held the region's interior point before the transition and does
 //! not after it. Such a selection reports `feature.profile-cut-regions-assumed`.
+//! It also reports `feature.profile-cut-face-unread` when a changed face on
+//! another plane is not read.
 //!
 //! Each cap edge is drawn from a proven carrier where one exists: a straight
 //! edge whose curve axis runs along its chord, or a circle where the cap meets
@@ -24,6 +26,8 @@
 //! `feature.profile-cap-carrier-assumed`. A sketch curve that is not a line or
 //! circular arc is compared with the cap at sample points, and the selection
 //! reports `feature.profile-cap-outline-assumed`.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod compact;
 pub(super) mod joined;
@@ -35,6 +39,7 @@ pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
 pub(super) mod turned;
+mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -155,7 +160,11 @@ impl PlaneFrame {
     }
 
     pub(super) fn height(&self, point: Point3) -> f64 {
-        point.vector_from(self.origin).dot(self.normal)
+        cadmpeg_ir::design::sketch_measure::Straight::new(
+            Vector3::new(self.origin.x, self.origin.y, self.origin.z),
+            self.normal,
+        )
+        .along(Vector3::new(point.x, point.y, point.z))
     }
 }
 
@@ -361,7 +370,9 @@ impl<'a> ScanRing<'a> {
         let mut start = last;
         for (chunk, &(low, high)) in self.vertices.chunks(Self::EDGES_PER_BAND).zip(&self.bands) {
             if row < low || row > high {
-                start = chunk[chunk.len() - 1];
+                if let Some(&chunk_last) = chunk.last() {
+                    start = chunk_last;
+                }
                 continue;
             }
             for &end in chunk {
@@ -432,9 +443,7 @@ impl Cap {
             .filter(|(ring, ring_box)| {
                 ring_box.contains(point) && encloses(ring.iter().copied(), point)
             })
-            .count()
-            % 2
-            == 1
+            .fold(false, |inside, _| !inside)
     }
 
     pub(super) fn perimeter(&self) -> f64 {
@@ -470,14 +479,14 @@ pub(super) fn carrier_pieces_contain(
 ) -> bool {
     let ray = point.v + tolerance;
     let above = |y: f64| y > ray;
-    let mut crossings = 0usize;
+    let mut inside = false;
     for piece in pieces {
         match *piece {
             PlanarSegment::Line { start: a, end: b } => {
                 if above(a.v) != above(b.v) {
                     let parameter = (ray - a.v) / (b.v - a.v);
                     if a.u + parameter * (b.u - a.u) > point.u {
-                        crossings += 1;
+                        inside = !inside;
                     }
                 }
             }
@@ -489,28 +498,28 @@ pub(super) fn carrier_pieces_contain(
             } => {
                 let radius = radius.get();
                 let sweep = end_angle - start_angle;
-                let start = start_angle.rem_euclid(TAU);
+                let start = f64::rem_euclid(start_angle, TAU);
                 let low = start.min(start + sweep);
                 let high = start.max(start + sweep);
                 let mut cuts = [0.0_f64; 9];
                 cuts[0] = low;
                 cuts[1] = high;
-                let mut len = 2usize;
-                for index in -2..=4 {
+                let mut len = 2_usize;
+                for index in -2_i32..=4_i32 {
                     let angle = (f64::from(index) + 0.5) * std::f64::consts::PI;
                     if angle > low && angle < high {
-                        cuts[len] = angle;
-                        len += 1;
+                        let Some(slot) = cuts.get_mut(len) else {
+                            break;
+                        };
+                        *slot = angle;
+                        let Some(next_len) = len.checked_add(1_usize) else {
+                            break;
+                        };
+                        len = next_len;
                     }
                 }
-                for i in 1..len {
-                    let value = cuts[i];
-                    let mut j = i;
-                    while j > 0 && cuts[j - 1].total_cmp(&value).is_gt() {
-                        cuts[j] = cuts[j - 1];
-                        j -= 1;
-                    }
-                    cuts[j] = value;
+                if let Some(slice) = cuts.get_mut(..len) {
+                    slice.sort_by(f64::total_cmp);
                 }
                 for interval in cuts[..len].windows(2) {
                     let a = center.v + radius * interval[0].sin();
@@ -520,14 +529,14 @@ pub(super) fn carrier_pieces_contain(
                         let x = radius * (1.0 - y * y).max(0.0).sqrt();
                         let sign = f64::midpoint(interval[0], interval[1]).cos().signum();
                         if center.u + sign * x > point.u {
-                            crossings += 1;
+                            inside = !inside;
                         }
                     }
                 }
             }
         }
     }
-    crossings % 2 == 1
+    inside
 }
 
 /// Moves each inner point that is not clear of the carriers of its region.
@@ -725,8 +734,7 @@ impl<'a> NetOutline<'a> {
         work: &ProfileGeometryWork,
         tolerance: f64,
     ) -> Self {
-        let mut places: FastMap<_, Vec<(usize, PlanarSegment)>> = FastMap::default();
-        let mut count = 0;
+        let mut places: FastMap<&SketchEntityId, Vec<(usize, PlanarSegment)>> = FastMap::default();
         let uses = chosen
             .iter()
             .flat_map(|index| ring_uses(sampled, *index))
@@ -740,14 +748,14 @@ impl<'a> NetOutline<'a> {
                     if let Some((place, _)) = places.iter().find(same) {
                         return *place;
                     }
-                    count += 1;
-                    places.push((count, carrier));
-                    count
+                    let place = places.len();
+                    places.push((place, carrier));
+                    place
                 });
                 // The interval tells pieces apart only where no carrier does.
                 let interval = place.is_none().then(|| usage.sorted_interval_key());
                 (
-                    (place, interval),
+                    (&usage.entity, place, interval),
                     usage.runs_backward() != hole,
                     (usage, carrier),
                 )
@@ -1098,12 +1106,13 @@ fn changed_planes_with_gaps(
             {
                 Some(index) => index,
                 None => {
+                    let index = planes.len();
                     planes.push(PlaneSides {
                         offset,
                         before: Vec::new(),
                         after: Vec::new(),
                     });
-                    planes.len() - 1
+                    index
                 }
             };
             if is_before {
@@ -1184,7 +1193,7 @@ pub(super) fn removed_regions(
     let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
-    if planes.is_empty() || !gaps.is_empty() {
+    if planes.is_empty() {
         return Ok(None);
     }
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -1193,6 +1202,7 @@ pub(super) fn removed_regions(
     let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
     let mut unread = Vec::new();
+    let mut undecided = Vec::new();
     let mut used = HashSet::new();
     for (index, region) in sampled.iter().enumerate() {
         if !beyond_profile
@@ -1202,10 +1212,21 @@ pub(super) fn removed_regions(
                 .iter()
                 .all(|use_| curves.contains(&use_.entity))
         {
+            let change = region
+                .point
+                .map(|point| MaterialChange::over(&planes, point))
+                .unwrap_or_default();
+            if change.lost && !gaps.is_empty() {
+                return Ok(None);
+            }
+            if !change.kept {
+                undecided.push(index);
+            }
             continue;
         }
         let Some(point) = region.point else {
             unread.push(index);
+            undecided.push(index);
             continue;
         };
         let MaterialChange { lost, kept, gained } = MaterialChange::over(&planes, point);
@@ -1215,6 +1236,8 @@ pub(super) fn removed_regions(
         if lost {
             selected.push(index);
             used.extend(region.region.boundary.iter().map(|use_| &use_.entity));
+        } else if !kept {
+            undecided.push(index);
         }
     }
     if selected.is_empty()
@@ -1232,8 +1255,24 @@ pub(super) fn removed_regions(
     {
         return Ok(None);
     }
+    if !gaps.is_empty()
+        && !unread_cut::confirms(
+            (&step, &before),
+            (&planes, &gaps),
+            sketch,
+            entities,
+            (&sampled, &selected, &undecided),
+            tolerance,
+            work,
+        )
+    {
+        return Ok(None);
+    }
     let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
+        if !gaps.is_empty() {
+            work.note(ProfileNotes::CUT_FACE_UNREAD);
+        }
         if beyond_profile {
             work.note(ProfileNotes::CUT_REGIONS_BEYOND_PROFILE);
         } else {
@@ -1818,7 +1857,7 @@ pub(super) fn oriented_loops(
 ) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {
     let position = |vertex: i64| -> Option<Point3> { index.points.sole_vertex_position(vertex) };
     let mut loops = Vec::new();
-    let mut edges_seen = 0usize;
+    let mut edges_seen = 0_usize;
     for loop_ in index.face_loops(face).ok()?? {
         let coedges = index.loop_coedges(*loop_).ok()??;
         edges_seen = edges_seen.checked_add(coedges.len())?;
@@ -1848,7 +1887,7 @@ fn oriented_steps(
             Some(_) => return None,
             None if ends.len() == 1 => (from, to),
             None => {
-                let next = ends.get(index + 1)?;
+                let next = ends.get(index.checked_add(1_usize)?)?;
                 let next = [next.start_vertex, next.end_vertex];
                 if next.contains(&to) {
                     (from, to)
@@ -2054,11 +2093,17 @@ fn sampled_piece(
 
 fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegment> {
     let start_angle = (start.v - center.v).atan2(start.u - center.u);
+    let turned = start_angle + TAU;
+    let end_angle = if turned - start_angle > TAU {
+        turned.next_down()
+    } else {
+        turned
+    };
     Some(PlanarSegment::Arc {
         center,
         radius: PositiveLength::try_from(radius).ok()?,
         start_angle,
-        end_angle: start_angle + TAU,
+        end_angle,
     })
 }
 
@@ -2071,8 +2116,8 @@ fn arc_through(
 ) -> Option<PlanarSegment> {
     let angle = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
     let first = angle(start);
-    let counterclockwise = (angle(end) - first).rem_euclid(TAU);
-    let sweep = if (angle(middle) - first).rem_euclid(TAU) < counterclockwise {
+    let counterclockwise = f64::rem_euclid(angle(end) - first, TAU);
+    let sweep = if f64::rem_euclid(angle(middle) - first, TAU) < counterclockwise {
         counterclockwise
     } else {
         counterclockwise - TAU
@@ -2086,8 +2131,9 @@ fn arc_through(
 }
 
 fn clearance(point: Point2, ring: &[Point2]) -> f64 {
-    (0..ring.len())
-        .map(|i| point_chord_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
+    ring.iter()
+        .zip(ring.iter().skip(1).chain(ring.first()))
+        .map(|(&start, &end)| point_chord_distance(point, (start, end)))
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -2173,9 +2219,9 @@ struct IndexedRingSegs {
 }
 
 fn build_segs(ring: &[Point2]) -> Vec<SegAabb> {
-    let len = ring.len();
-    (0..len)
-        .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
+    ring.iter()
+        .zip(ring.iter().skip(1).chain(ring.first()))
+        .map(|(&start, &end)| SegAabb::new(start, end))
         .collect()
 }
 
@@ -2404,9 +2450,12 @@ pub(super) fn deepest_point<'a>(
                 continue;
             }
             if indexed.prefix_max_v.is_empty() {
-                let start = ring_nearest[order];
-                for step in 0..ring_len {
-                    let segment = (start + step) % ring_len;
+                let start = if ring_nearest[order] < ring_len {
+                    ring_nearest[order]
+                } else {
+                    0_usize
+                };
+                for segment in (start..ring_len).chain(0_usize..start) {
                     let (rejected, improved) =
                         check_seg(aabbs[segment], &geoms[segment], &mut room, &mut room_sq);
                     if improved {
@@ -2417,7 +2466,9 @@ pub(super) fn deepest_point<'a>(
                     }
                 }
             } else {
-                let hint = ring_nearest[order] % ring_len;
+                let Some(hint) = ring_nearest[order].checked_rem(ring_len) else {
+                    continue;
+                };
                 let (rejected, improved) =
                     check_seg(aabbs[hint], &geoms[hint], &mut room, &mut room_sq);
                 if improved {
@@ -2506,11 +2557,19 @@ pub(super) fn deepest_point<'a>(
         let mut outer_cursor = 0_usize;
         for i in 1..SAMPLE_GRID {
             let col_u = low.u + (high.u - low.u) * f64::from(i) / f64::from(SAMPLE_GRID);
-            while outer_cursor < row_crossings.len() && row_crossings[outer_cursor] <= col_u {
-                outer_cursor += 1;
+            while row_crossings
+                .get(outer_cursor)
+                .is_some_and(|&crossing| crossing <= col_u)
+            {
+                let Some(next_cursor) = outer_cursor.checked_add(1_usize) else {
+                    break;
+                };
+                outer_cursor = next_cursor;
             }
-            let greater = row_crossings.len() - outer_cursor;
-            if greater % 2 != 1 {
+            let Some(greater) = row_crossings.len().checked_sub(outer_cursor) else {
+                break;
+            };
+            if greater & 1_usize != 1_usize {
                 continue;
             }
             let point = Point2::new(col_u, row_v);
@@ -2529,19 +2588,32 @@ pub(super) fn deepest_point<'a>(
                     continue;
                 }
                 let cursor = &mut hole_cursors[h];
-                while *cursor < crossings.len() && crossings[*cursor] <= col_u {
-                    *cursor += 1;
+                while crossings
+                    .get(*cursor)
+                    .is_some_and(|&crossing| crossing <= col_u)
+                {
+                    let Some(next_cursor) = cursor.checked_add(1_usize) else {
+                        break;
+                    };
+                    *cursor = next_cursor;
                 }
                 let scale = 1.0 + col_u.abs() + (hole_box.max_u - hole_box.min_u).abs();
                 let border_eps = HOLE_CROSSING_BORDER_EPS * scale;
                 let near_crossing = !border_eps.is_finite()
-                    || (*cursor > 0 && (col_u - crossings[*cursor - 1]).abs() <= border_eps)
-                    || (*cursor < crossings.len()
-                        && (crossings[*cursor] - col_u).abs() <= border_eps);
+                    || cursor
+                        .checked_sub(1_usize)
+                        .and_then(|prev| crossings.get(prev))
+                        .is_some_and(|&prev| (col_u - prev).abs() <= border_eps)
+                    || crossings
+                        .get(*cursor)
+                        .is_some_and(|&curr| (curr - col_u).abs() <= border_eps);
                 let inside_hole = if near_crossing {
                     encloses(hole_ring.iter().copied(), point)
                 } else {
-                    (crossings.len() - *cursor) % 2 == 1
+                    crossings
+                        .len()
+                        .checked_sub(*cursor)
+                        .is_some_and(|rest| rest & 1_usize == 1_usize)
                 };
                 if inside_hole {
                     in_hole = true;
@@ -2607,7 +2679,23 @@ pub(super) fn visit_scanline_midpoints(
     if heights.len() < 2 {
         return;
     }
-    let step = max_rows.map_or(1, |limit| (heights.len() - 1).div_ceil(limit).max(1));
+    let step = match max_rows {
+        None => 1_usize,
+        Some(0_usize) => return,
+        Some(limit) => {
+            let Some(intervals) = heights.len().checked_sub(1_usize) else {
+                return;
+            };
+            match intervals
+                .checked_sub(1_usize)
+                .and_then(|n| n.checked_div(limit))
+                .and_then(|q| q.checked_add(1_usize))
+            {
+                Some(step) => step,
+                None => return,
+            }
+        }
+    };
     for pair in heights.windows(2).step_by(step) {
         let row = 0.5 * (pair[0] + pair[1]);
         if clip.is_some_and(|box_| row < box_.min_v || row > box_.max_v) {
@@ -2619,9 +2707,7 @@ pub(super) fn visit_scanline_midpoints(
             {
                 continue;
             }
-            for i in 0..ring.len() {
-                let start = ring[i];
-                let end = ring[(i + 1) % ring.len()];
+            for (&start, &end) in ring.iter().zip(ring.iter().skip(1).chain(ring.first())) {
                 if (start.v - row) * (end.v - row) < 0.0 {
                     crossings
                         .push(start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v));

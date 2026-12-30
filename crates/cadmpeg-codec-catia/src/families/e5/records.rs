@@ -4,6 +4,8 @@
 //! Decodes E5 `05 08 01` vertex rosters, class-`0xc8` planes, `0xff` edge-use
 //! records, and the direct surface carriers. [`super::sweeps`] reads the swept carriers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -241,14 +243,18 @@ pub(in crate::families) struct E5Record {
 
 impl E5Record {
     pub(in crate::families) fn read<'a>(&self, data: &'a [u8]) -> Option<(u32, &'a [u8])> {
-        Some((
-            View::u32_le_at(data, self.pos + 9)?,
-            data.get(self.pos + 13..self.end())?,
-        ))
+        let id_at = self.pos.checked_add(9_usize)?;
+        let start = self.payload_start()?;
+        let end = start.checked_add(self.size)?;
+        Some((View::u32_le_at(data, id_at)?, data.get(start..end)?))
     }
 
-    fn end(&self) -> usize {
-        self.pos + self.size + 13
+    fn payload_start(&self) -> Option<usize> {
+        self.pos.checked_add(13_usize)
+    }
+
+    fn end(&self) -> Option<usize> {
+        self.payload_start()?.checked_add(self.size)
     }
 }
 
@@ -276,10 +282,12 @@ pub(in crate::families) fn e5_frames(data: &[u8]) -> impl Iterator<Item = E5Reco
 }
 
 fn e5_record(data: &[u8], pos: usize) -> Option<E5Record> {
+    let class_at = pos.checked_add(3_usize)?;
+    let size_at = pos.checked_add(5_usize)?;
     Some(E5Record {
         pos,
-        class: *data.get(pos + 3)?,
-        size: View::u16_le_at(data, pos + 5).map(usize::from)?,
+        class: *data.get(class_at)?,
+        size: View::u16_le_at(data, size_at).map(usize::from)?,
     })
 }
 
@@ -293,13 +301,21 @@ pub(super) fn e5_vertices(data: &[u8], vertex_count: usize) -> Vec<FinitePoint3>
     let mut vertices = Vec::new();
     let mut region_start = 0usize;
     for record in e5_records(data) {
-        for vertex in scan_vertex_records(&data[region_start..record.pos]) {
+        let Some(slice) = data.get(region_start..record.pos) else {
+            return Vec::new();
+        };
+        for vertex in scan_vertex_records(slice) {
             vertices.push(vertex);
         }
-        region_start = record.end();
+        let Some(end) = record.end() else {
+            return Vec::new();
+        };
+        region_start = end;
     }
-    for vertex in scan_vertex_records(&data[region_start..]) {
-        vertices.push(vertex);
+    if let Some(tail) = data.get(region_start..) {
+        for vertex in scan_vertex_records(tail) {
+            vertices.push(vertex);
+        }
     }
     if vertices.len() != vertex_count {
         return Vec::new();
@@ -314,23 +330,53 @@ pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
     for record in e5_records(data) {
         let pos = record.pos;
         let unmasked = record.size == 121;
-        let masked_span = (74..=122).contains(&record.size) && (record.size - 74) % 8 == 0;
+        let masked_span = (74_usize..=122_usize).contains(&record.size)
+            && record
+                .size
+                .checked_sub(74_usize)
+                .is_some_and(|span| span.checked_rem(8_usize) == Some(0));
         if record.class != 0xc8 || (!unmasked && !masked_span) {
             continue;
         }
-        let Some(origin) = f64_point(data, pos + 14) else {
+        let Some(origin_at) = pos.checked_add(14_usize) else {
             continue;
         };
-        let Some(payload) = data.get(pos + 13..record.end()) else {
+        let Some(origin) = f64_point(data, origin_at) else {
+            continue;
+        };
+        let Some((record_id, payload)) = record.read(data) else {
+            continue;
+        };
+        let Some(end) = record.end() else {
             continue;
         };
         let lane_finite = if unmasked {
-            (0..15).all(|index| f64_le(payload, 1 + 8 * index).is_some())
+            (0_usize..15_usize).all(|index| {
+                index
+                    .checked_mul(8_usize)
+                    .and_then(|offset| offset.checked_add(1_usize))
+                    .is_some_and(|offset| f64_le(payload, offset).is_some())
+            })
         } else {
-            let scalar_count = (record.size - 58) / 8;
-            (0..scalar_count).all(|index| f64_le(data, pos + 39 + 8 * index).is_some())
+            let Some(scalar_count) = record
+                .size
+                .checked_sub(58_usize)
+                .and_then(|span| span.checked_div(8_usize))
+            else {
+                continue;
+            };
+            (0_usize..scalar_count).all(|index| {
+                index
+                    .checked_mul(8_usize)
+                    .and_then(|offset| offset.checked_add(39_usize))
+                    .and_then(|offset| pos.checked_add(offset))
+                    .is_some_and(|offset| f64_le(data, offset).is_some())
+            })
         };
-        if read_f64_array::<4>(data, record.end() - 32).is_none() || !lane_finite {
+        let Some(bounds_at) = end.checked_sub(32_usize) else {
+            continue;
+        };
+        if read_f64_array::<4>(data, bounds_at).is_none() || !lane_finite {
             continue;
         }
         let Some(axes) = stored_plane_axes(payload) else {
@@ -338,7 +384,7 @@ pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
         };
         out.push(E5Plane {
             pos,
-            record_id: View::u32_le_at(data, pos + 9).unwrap_or(0),
+            record_id,
             origin,
             axes,
         });
@@ -350,7 +396,10 @@ pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
 pub(super) fn e5_edges(data: &[u8]) -> Vec<E5Edge> {
     let mut out = Vec::new();
     for record in e5_records(data).filter(|record| record.class == 0xff) {
-        if let Some(edge) = super::graph::parse_edge(&data[record.pos + 13..record.end()]) {
+        if let Some(edge) = record
+            .read(data)
+            .and_then(|(_, payload)| super::graph::parse_edge(payload))
+        {
             out.push(edge);
         }
     }
@@ -384,9 +433,12 @@ pub(in crate::families) fn e5_surfaces(
             _ => None,
         };
         if let Some((geometry, uv_scale)) = decoded {
+            let Some((record_id, _)) = record.read(data) else {
+                continue;
+            };
             out.push(E5Surface {
                 pos,
-                record_id: View::u32_le_at(data, pos + 9).unwrap_or(0),
+                record_id,
                 geometry,
                 uv_scale,
                 procedure: None,
@@ -437,8 +489,7 @@ fn parse_e5_rolling_ball_jet(
     offset: f64,
 ) -> Option<E5RollingBallJet> {
     let (mut view, station_count) = (|| {
-        let mut view =
-            View::over_retained(data).child(record.pos.checked_add(13)?, record.end())?;
+        let mut view = View::over_retained(data).child(record.payload_start()?, record.end()?)?;
         if view.u8()? != 0x80 {
             return None;
         }
@@ -530,7 +581,7 @@ fn parse_e5_rolling_ball_jet(
         };
         let section_radius = PositiveReal::new(section_radius)?.get();
         let radius_slack = E5_D8_STATION_TOLERANCE / section_radius.min(1.0);
-        let mut chord_angles = 0;
+        let mut chord_angles = 0_usize;
         for (((position, first), second), (knot, multiplicity)) in positions
             .into_iter()
             .zip(first_derivatives)
@@ -542,7 +593,7 @@ fn parse_e5_rolling_ball_jet(
             {
                 site
             } else {
-                chord_angles += 1;
+                chord_angles = chord_angles.checked_add(1_usize)?;
                 collapsed_station(position, [radius_slack, E5_D8_STATION_TOLERANCE])?
             };
             site.move_rails(section_radius, radius_slack * section_radius)?;
@@ -554,7 +605,7 @@ fn parse_e5_rolling_ball_jet(
         }
         Some(E5RollingBallJet {
             pos: record.pos,
-            record_id: View::u32_le_at(data, record.pos + 9)?,
+            record_id: View::u32_le_at(data, record.pos.checked_add(9_usize)?)?,
             stations,
             sense,
             radius: PositiveReal::new(radius)?,
@@ -612,13 +663,15 @@ pub(in crate::families) fn e5_surface_wrappers(data: &[u8]) -> Vec<E5SurfaceWrap
         if record.class != 0xf1 {
             continue;
         }
-        let payload = &data[record.pos + 13..record.end()];
+        let Some((record_id, payload)) = record.read(data) else {
+            continue;
+        };
         let Some(parsed) = super::graph::parse_e5_fillet_wrapper(payload) else {
             continue;
         };
         out.push(E5SurfaceWrapper {
             pos: record.pos,
-            record_id: View::u32_le_at(data, record.pos + 9).unwrap_or(0),
+            record_id,
             references: parsed.references,
             kind: parsed.kind,
         });
@@ -638,7 +691,10 @@ fn e5_nurbs_surface(
     file_offset: &dyn Fn(usize) -> usize,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<(SurfaceGeometry, bool)>, CodecError> {
-    let Some(mut view) = View::over_retained(data).child(record.pos + 13, record.end()) else {
+    let (Some(start), Some(end)) = (record.payload_start(), record.end()) else {
+        return Ok(None);
+    };
+    let Some(mut view) = View::over_retained(data).child(start, end) else {
         return Ok(None);
     };
     if view.u8() != Some(0x80) {
@@ -728,7 +784,7 @@ fn e5_nurbs_surface(
     if !view.is_empty() {
         return Ok(None);
     }
-    let Some(bytes) = data.get(record.pos..record.end()) else {
+    let Some(bytes) = data.get(record.pos..end) else {
         return Ok(None);
     };
     let frame = crate::nurbs::SourceFrame {
@@ -866,11 +922,12 @@ pub(super) fn turn_axis(frame_u: Vector3, frame_v: Vector3, axis: Vector3) -> Op
 /// of its own radius.
 fn e5_cylinder(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     use crate::layout::e5_cylinder_payload as chart;
+    const LONG_LEN: usize = chart::LEN + 8;
     let payload = record.read(data)?.1;
     let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
     let origin = c.point3()?;
     let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
-    let factor = if payload.len() == chart::LEN || payload.len() == chart::LEN + 8 {
+    let factor = if payload.len() == chart::LEN || payload.len() == LONG_LEN {
         let stored = CylinderPayload::read(e5_chart(data, record)?)?;
         let [frame_u, frame_v] = stored.frame.map(FiniteVector3::get);
         (perpendicular_units(frame_u, frame_v)

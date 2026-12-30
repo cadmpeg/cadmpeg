@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space frames resolved from feature-section datum references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod stored;
 
 use crate::datum::DatumPlaneRecord;
@@ -447,10 +449,10 @@ fn generated_planar_section_transform(
 
     let close = close_placement;
     let mut candidates = Vec::new();
-    for first_index in 0..sides.len() {
-        for second_index in first_index + 1..sides.len() {
-            let first = sides[first_index];
-            let second = sides[second_index];
+    let mut remaining = sides.as_slice();
+    while let Some((&first, tail)) = remaining.split_first() {
+        remaining = tail;
+        for &second in tail {
             let determinant = first.0[0].mul_add(second.0[1], -(first.0[1] * second.0[0]));
             if determinant.abs() <= EPS_PLACEMENT_GEOMETRY {
                 continue;

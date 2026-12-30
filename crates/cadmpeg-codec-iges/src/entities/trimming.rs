@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face-local trimmed-surface projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::composite::{
     bounded_nurbs_for_curve, curve_carrier_id, CompositeIndex, Type142CurveSpace,
 };
@@ -253,10 +255,14 @@ fn cluster_boundary_positions(
 
     for members in members_by_root.into_values() {
         if members.iter().enumerate().any(|(offset, left)| {
-            members
-                .iter()
-                .skip(offset + 1)
-                .any(|right| !close(positions[*left].get(), positions[*right].get(), tolerance))
+            offset
+                .checked_add(1)
+                .and_then(|next| members.get(next..))
+                .is_some_and(|rest| {
+                    rest.iter().any(|right| {
+                        !close(positions[*left].get(), positions[*right].get(), tolerance)
+                    })
+                })
         }) {
             return Err(BoundaryVertexClusterError::NonTransitive.into());
         }
@@ -637,10 +643,17 @@ impl PcurveCollection<'_, '_, '_> {
                     if !segment.same_sense {
                         return Ok(None);
                     }
-                    let Some(child_pieces) = self.collect(&segment.curve, depth + 1)? else {
+                    let Some(next_depth) = depth.checked_add(1) else {
                         return Ok(None);
                     };
-                    if child_pieces.len() > MAX_PCURVE_PIECES - pieces.len() {
+                    let Some(child_pieces) = self.collect(&segment.curve, next_depth)? else {
+                        return Ok(None);
+                    };
+                    if pieces
+                        .len()
+                        .checked_add(child_pieces.len())
+                        .is_none_or(|total| total > MAX_PCURVE_PIECES)
+                    {
                         return Err(super::composite::CompositeCurveError::PcurvePieceLimit {
                             limit: MAX_PCURVE_PIECES,
                         });
@@ -1280,7 +1293,7 @@ impl SimpleRing {
     }
 
     fn interior(&self) -> &[[f64; 2]] {
-        &self.0[..self.0.len() - 1]
+        self.0.split_last().map_or(&[], |(_, rest)| rest)
     }
 
     fn points(&self) -> &[[f64; 2]] {
@@ -1339,7 +1352,10 @@ fn linear_boundary_rings(
 
 fn rings_are_disjoint(rings: &[SimpleRing]) -> bool {
     for (left_index, left) in rings.iter().enumerate() {
-        for right in rings.iter().skip(left_index + 1) {
+        let Some(rest) = left_index.checked_add(1).and_then(|next| rings.get(next..)) else {
+            continue;
+        };
+        for right in rest {
             if planar_polylines_intersect(left.points(), right.points())
                 || planar_point_is_strictly_inside(left.first(), right)
                 || planar_point_is_strictly_inside(right.first(), left)
@@ -1982,7 +1998,10 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
         };
         let mut polylines = Vec::with_capacity(ranges.len());
         for [start, end] in ranges {
-            let mut params = Vec::with_capacity(257 + interior_knots.len());
+            let params_cap = 257_usize
+                .checked_add(interior_knots.len())
+                .ok_or_else(|| CodecError::malformed("curve sample count overflows usize"))?;
+            let mut params = Vec::with_capacity(params_cap);
             for step in 0..=MODEL_SAMPLES {
                 params.push(start + (end - start) * (f64::from(step) / f64::from(MODEL_SAMPLES)));
             }
@@ -2025,9 +2044,15 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                 }
                 if interior.len() <= PCURVE_SPAN_SAMPLES {
                     breakpoints.extend(interior);
-                } else {
-                    let stride = interior.len().div_ceil(PCURVE_SPAN_SAMPLES);
+                } else if let Some(stride) = interior
+                    .len()
+                    .checked_sub(1_usize)
+                    .and_then(|n| n.checked_div(PCURVE_SPAN_SAMPLES))
+                    .and_then(|q| q.checked_add(1_usize))
+                {
                     breakpoints.extend(interior.into_iter().step_by(stride));
+                } else {
+                    breakpoints.extend(interior);
                 }
             }
             breakpoints.push(*t1);
@@ -2076,11 +2101,22 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                     }
                     if let Some((poly_idx, seg_idx)) = best_seg {
                         let pts = &polylines[poly_idx];
-                        let lo_seg = if seg_idx > 0 { seg_idx - 1 } else { 0 };
-                        let hi_seg = (seg_idx + 1).min(pts.len() - 2);
-                        for idx in lo_seg..=hi_seg {
-                            let mut lo = pts[idx].0;
-                            let mut hi = pts[idx + 1].0;
+                        let lo_seg = if seg_idx >= 1 { seg_idx.abs_diff(1) } else { 0 };
+                        let max_seg = pts.len().checked_sub(2).ok_or_else(|| {
+                            CodecError::malformed("curve polyline has fewer than two points")
+                        })?;
+                        let hi_seg = seg_idx
+                            .checked_add(1)
+                            .map_or(max_seg, |next| next.min(max_seg));
+                        let end_idx = hi_seg.checked_add(2).ok_or_else(|| {
+                            CodecError::malformed("curve polyline index overflows usize")
+                        })?;
+                        let slice = pts.get(lo_seg..end_idx).ok_or_else(|| {
+                            CodecError::malformed("curve polyline range out of bounds")
+                        })?;
+                        for pair in slice.windows(2) {
+                            let mut lo = pair[0].0;
+                            let mut hi = pair[1].0;
                             let mut m1 = hi - (hi - lo) * INV_PHI;
                             let mut m2 = lo + (hi - lo) * INV_PHI;
                             let mut d1 = eval_dist(pt, m1)?;
@@ -2292,9 +2328,10 @@ fn refined_pcurve_hull(
             && subdivisions < MAX_SUBDIV_SPANS
         {
             let [left, right] = bezier::split(&controls, 0.5);
-            subdivisions += 1;
-            queue.push_back((left, depth + 1));
-            queue.push_back((right, depth + 1));
+            subdivisions = subdivisions.checked_add(1)?;
+            let next_depth = depth.checked_add(1)?;
+            queue.push_back((left, next_depth));
+            queue.push_back((right, next_depth));
             continue;
         }
         hull.extend(points);
@@ -3610,7 +3647,10 @@ fn stage_trimmed_entry_reading<'entry>(
         let mut dropped_inner = false;
         let valid = true;
         for index in 0..inner_count {
-            let Some(sequence) = pointer(record, TRIMMED_INNER_BOUNDARIES + index) else {
+            let Some(sequence) = TRIMMED_INNER_BOUNDARIES
+                .checked_add(index)
+                .and_then(|field| pointer(record, field))
+            else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -3693,7 +3733,10 @@ fn stage_trimmed_entry_reading<'entry>(
         let mut sequences = Vec::new();
         let mut valid = true;
         for index in 0..count {
-            let Some(sequence) = pointer(record, BOUNDED_BOUNDARIES + index) else {
+            let Some(sequence) = BOUNDED_BOUNDARIES
+                .checked_add(index)
+                .and_then(|field| pointer(record, field))
+            else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -4343,13 +4386,18 @@ fn stage_trimmed_entry_reading<'entry>(
                     .iter()
                     .flat_map(|item| [item.start.get(), item.end.get()]),
             );
-            let ring_gap = (0..items.len())
-                .map(|index| {
-                    let (_, end) = traversal(&items[index]);
-                    let (next_start, _) = traversal(&items[(index + 1) % items.len()]);
-                    end.get().distance(next_start.get())
-                })
-                .fold(0.0, f64::max);
+            let ring_gap = items.first().map_or(0.0, |first| {
+                let next_items = items.iter().skip(1).chain(std::iter::once(first));
+                items
+                    .iter()
+                    .zip(next_items)
+                    .map(|(item, next)| {
+                        let (_, end) = traversal(item);
+                        let (next_start, _) = traversal(next);
+                        end.get().distance(next_start.get())
+                    })
+                    .fold(0.0, f64::max)
+            });
             let stated_sewing = tolerance_policy.topology_sewing;
             if ring_gap > stated_sewing.max(boundary_tolerance) {
                 reading.curves_apart = true;
@@ -4557,11 +4605,21 @@ fn stage_trimmed_entry_reading<'entry>(
         };
 
         candidate_boundary_vertex_derivations.extend(derivations);
+        let mut vertex_pairs = vertex_ids.chunks_exact(2);
         for (segment_index, item) in items.into_iter().enumerate() {
             let uses_run_backward = item.pcurves_run_backward() != runs_backward;
             let edge_id = crate::ids::edge(&stem.slot(boundary_index).slot(segment_index));
-            let start_vertex = vertex_ids[segment_index * 2].clone();
-            let end_vertex = vertex_ids[segment_index * 2 + 1].clone();
+            let Some([start_vertex, end_vertex]) = vertex_pairs.next() else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("boundary vertex list does not match segment endpoints"),
+                );
+                valid = false;
+                break;
+            };
+            let (start_vertex, end_vertex) = (start_vertex.clone(), end_vertex.clone());
             let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
                 item.model_curve,
                 item.source_edge
@@ -4691,9 +4749,26 @@ fn stage_trimmed_entry_reading<'entry>(
             staged: None,
         });
     }
-    let ring_points =
+    let Some(ring_points) =
         linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
-            + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
+            .checked_add(linear_boundary_ring_points(
+                &linear_boundary_candidates,
+                BoundarySpace::Model,
+            ))
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Undecoded,
+            format_args!("linear boundary point count overflows usize"),
+        );
+        return Ok(TrimmedEntryOutcome {
+            losses,
+            recorded_points,
+            recorded_surface,
+            staged: None,
+        });
+    };
     let admitted = super::geometry::admit_planar_pairs(planar_budget, ring_points);
     if !admitted {
         super::push_geometry_loss(
@@ -5153,7 +5228,7 @@ pub(super) fn project(
                 valid = false;
                 break;
             };
-            let sense = match record.integer(index + 1) {
+            let sense = match index.checked_add(1).and_then(|at| record.integer(at)) {
                 Some(1) => Sense::Forward,
                 Some(2) => Sense::Reversed,
                 _ => {
@@ -5340,7 +5415,9 @@ pub(super) fn project(
                         for (index, (segment, sense)) in segments.iter_mut().zip(senses).enumerate()
                         {
                             segment.same_sense = sense == Sense::Forward;
-                            segment.transition = if index + 1 < count || closed {
+                            segment.transition = if closed
+                                || index.checked_add(1).is_some_and(|next| next < count)
+                            {
                                 cadmpeg_ir::geometry::CompositeCurveTransition::Continuous
                             } else {
                                 cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
@@ -5349,11 +5426,12 @@ pub(super) fn project(
                     }
                 } else {
                     for (index, segment) in segments.iter_mut().enumerate() {
-                        segment.transition = if index + 1 < count || closed {
-                            cadmpeg_ir::geometry::CompositeCurveTransition::Continuous
-                        } else {
-                            cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
-                        };
+                        segment.transition =
+                            if closed || index.checked_add(1).is_some_and(|next| next < count) {
+                                cadmpeg_ir::geometry::CompositeCurveTransition::Continuous
+                            } else {
+                                cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
+                            };
                     }
                 }
             }
@@ -5475,12 +5553,18 @@ pub(super) fn project(
                 dependencies,
                 fallback_singles,
             } => {
-                let committed = if commit_session.commit_model(draft)?.is_ok() {
-                    true
-                } else if let Some(sheet_draft) = sheet_fallback {
-                    commit_session.commit_model(*sheet_draft)?.is_ok()
+                let committed = if sheet_fallback {
+                    match commit_session.commit_model_or_return(draft)? {
+                        Ok(()) => true,
+                        Err((mut draft, _)) => {
+                            for body in &mut draft.geometry_mut().bodies {
+                                body.kind = cadmpeg_ir::topology::BodyKind::Sheet;
+                            }
+                            commit_session.commit_model(draft)?.is_ok()
+                        }
+                    }
                 } else {
-                    false
+                    commit_session.commit_model(draft)?.is_ok()
                 };
                 if committed {
                     let stem = crate::ids::Stem::directory(anchor_sequence);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind axial assembly operand targets and joint-origin frames from assemblies.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::combine::{take_external_reference_identity, take_external_selector_head};
 use super::component_constructions::component_insert_is_active;
@@ -610,25 +611,29 @@ fn exact_single_joint_origin_frame(
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     if usize::try_from(scope.paired_byte_offset()).ok()? != start.checked_add(604)?
-        || bytes.get(start + 11..start + 24)? != [0; 13]
-        || bytes.get(start + 29..start + 36)? != [0; 7]
-        || bytes.get(start + 169..start + 175)? != [0; 6]
-        || View::u32_le_at(bytes, start + 175)? != 1
+        || bytes.get(start.checked_add(11)?..start.checked_add(24)?)? != [0; 13]
+        || bytes.get(start.checked_add(29)?..start.checked_add(36)?)? != [0; 7]
+        || bytes.get(start.checked_add(169)?..start.checked_add(175)?)? != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(175)?)? != 1
     {
         return None;
     }
-    let reference_record_index = marked_record_reference(bytes, start + 24)?;
-    let joint_origin_record_index = marked_record_reference(bytes, start + 164)?;
+    let reference_record_index = marked_record_reference(bytes, start.checked_add(24)?)?;
+    let joint_origin_record_index = marked_record_reference(bytes, start.checked_add(164)?)?;
     if reference_record_index == joint_origin_record_index {
         return None;
     }
-    let transform = rigid_transform_at(bytes, start + 36)?;
+    let transform_at = start.checked_add(36)?;
+    let transform = rigid_transform_at(bytes, transform_at)?;
     Some((
         joint_origin_record_index,
         ScopePlacementFrame {
             transform,
-            transform_offset: u64::try_from(start + 36).ok()?,
-            reference: Some((reference_record_index, u64::try_from(start + 25).ok()?)),
+            transform_offset: u64::try_from(transform_at).ok()?,
+            reference: Some((
+                reference_record_index,
+                u64::try_from(start.checked_add(25)?).ok()?,
+            )),
         },
     ))
 }

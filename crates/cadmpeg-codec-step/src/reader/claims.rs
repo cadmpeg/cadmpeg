@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source claims collected by decode stages.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Claims {
     dense: Vec<u64>,
     sparse: HashSet<u64>,
-    len: usize,
+    len: Option<usize>,
+}
+
+impl Default for Claims {
+    fn default() -> Self {
+        Self {
+            dense: Vec::new(),
+            sparse: HashSet::new(),
+            len: Some(0),
+        }
+    }
 }
 
 fn dense_bit(id: u64) -> Option<(usize, u64)> {
     let bit = usize::try_from(id).ok()?;
-    Some((bit / 64, 1_u64 << (bit % 64)))
+    let shift = u32::try_from(bit.checked_rem(64)?).ok()?;
+    Some((bit.checked_div(64)?, 1_u64.checked_shl(shift)?))
 }
 
 fn dense_name(word: usize, bit: u32) -> Option<u64> {
@@ -27,7 +39,7 @@ impl Claims {
         word < self.dense.len()
             || self
                 .len
-                .checked_mul(2)
+                .and_then(|len| len.checked_mul(2))
                 .and_then(|words| words.checked_add(64))
                 .is_some_and(|bound| word < bound)
     }
@@ -40,18 +52,29 @@ impl Claims {
         let dense = dense_bit(id).filter(|(word, _)| self.within_dense_bound(*word));
         let Some((word, bit)) = dense else {
             let inserted = self.sparse.insert(id);
-            self.len += usize::from(inserted);
+            if inserted {
+                self.len = self.len.and_then(|len| len.checked_add(1));
+            }
             return inserted;
         };
         if self.sparse_holds(id) {
             return false;
         }
         if word >= self.dense.len() {
-            self.dense.resize(word + 1, 0);
+            let Some(new_len) = word.checked_add(1) else {
+                let inserted = self.sparse.insert(id);
+                if inserted {
+                    self.len = self.len.and_then(|len| len.checked_add(1));
+                }
+                return inserted;
+            };
+            self.dense.resize(new_len, 0);
         }
         let held = self.dense[word] & bit != 0;
         self.dense[word] |= bit;
-        self.len += usize::from(!held);
+        if !held {
+            self.len = self.len.and_then(|len| len.checked_add(1));
+        }
         !held
     }
 
@@ -72,7 +95,9 @@ impl Claims {
             })
             .unwrap_or(false);
         let removed = dense || (!self.sparse.is_empty() && self.sparse.remove(&id));
-        self.len -= usize::from(removed);
+        if removed {
+            self.len = self.len.and_then(|len| len.checked_sub(1));
+        }
         removed
     }
 
@@ -81,20 +106,26 @@ impl Claims {
             let mut bits = *claimed;
             while bits != 0 {
                 let bit = bits.trailing_zeros();
-                bits &= bits - 1;
+                let Some(mask) = 1_u64.checked_shl(bit) else {
+                    break;
+                };
+                bits &= !mask;
                 if dense_name(word, bit).is_some_and(|id| !keep(id)) {
-                    *claimed &= !(1_u64 << bit);
-                    self.len -= 1;
+                    *claimed &= !mask;
+                    self.len = self.len.and_then(|len| len.checked_sub(1));
                 }
             }
         }
         let before = self.sparse.len();
         self.sparse.retain(|id| keep(*id));
-        self.len -= before - self.sparse.len();
+        let dropped = before.abs_diff(self.sparse.len());
+        self.len = self.len.and_then(|len| len.checked_sub(dropped));
     }
 
     pub(super) fn append(&mut self, mut other: Claims) {
-        if other.len > self.len {
+        if matches!((self.len, other.len), (Some(_), None))
+            || matches!((self.len, other.len), (Some(left), Some(right)) if right > left)
+        {
             std::mem::swap(self, &mut other);
         }
         if self.dense.len() < other.dense.len() {
@@ -113,12 +144,10 @@ impl Claims {
                 None => true,
             },
         );
-        self.len = self.sparse.len()
-            + self
-                .dense
-                .iter()
-                .map(|word| usize::try_from(word.count_ones()).unwrap_or(64))
-                .sum::<usize>();
+        let dense_len = self.dense.iter().try_fold(0_usize, |total, word| {
+            total.checked_add(cadmpeg_core::decode::index_from_u32(word.count_ones()))
+        });
+        self.len = dense_len.and_then(|dense| self.sparse.len().checked_add(dense));
         for id in other.sparse {
             self.insert(id);
         }
@@ -170,7 +199,7 @@ mod tests {
             assert!(claims.contains(id), "#{id}");
             assert!(!claims.insert(id), "#{id}");
         }
-        assert_eq!(claims.len, 3);
+        assert_eq!(claims.len, Some(3));
         assert!(!claims.contains(4));
         assert!(!claims.contains((1 << 40) + 1));
         claims.retain(|id| id != u64::MAX);
@@ -178,7 +207,7 @@ mod tests {
         assert!(claims.remove(1 << 40));
         assert!(!claims.remove(1 << 40));
         assert!(claims.contains(3));
-        assert_eq!(claims.len, 1);
+        assert_eq!(claims.len, Some(1));
     }
 
     #[test]
@@ -188,16 +217,16 @@ mod tests {
         assert!(claims.insert(late));
         claims.extend(0..400);
         assert!(!claims.insert(late));
-        assert_eq!(claims.len, 401);
+        assert_eq!(claims.len, Some(401));
 
         let mut covering = Claims::default();
         covering.extend(0..100);
         assert!(covering.insert(late));
         claims.append(covering);
-        assert_eq!(claims.len, 401);
+        assert_eq!(claims.len, Some(401));
         assert!(claims.contains(late));
         assert!(claims.remove(late));
         assert!(!claims.contains(late));
-        assert_eq!(claims.len, 400);
+        assert_eq!(claims.len, Some(400));
     }
 }

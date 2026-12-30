@@ -8,7 +8,7 @@ Five codeless schema libraries state CAD design data in OpenUSD. They are protot
 | --- | --- |
 | [`cadmpegSource`](cadmpegSource/schema.usda) | Source identifiers, user attributes, and attached source files |
 | [`cadmpegBrep`](cadmpegBrep/schema.usda) | Names, tolerances, exact carriers, and constructions on `PrelimBrep` |
-| [`cadmpegDesign`](cadmpegDesign/schema.usda) | Parameters, sketches, features, selections, persistent names, configurations, and stored states |
+| [`cadmpegDesign`](cadmpegDesign/schema.usda) | Parameters, sketches, features, selections, persistent names, configurations, stored states, records, and material data |
 | [`cadmpegMate`](cadmpegMate/schema.usda) | Component data, and mates on UsdPhysics joints |
 | [`cadmpegPmi`](cadmpegPmi/schema.usda) | Dimensions, datums, geometric tolerances, and notes |
 

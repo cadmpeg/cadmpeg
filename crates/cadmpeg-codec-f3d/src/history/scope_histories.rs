@@ -331,16 +331,18 @@ fn bind_by_state_pair_groups(
         if candidate_histories.len() != members.len() {
             continue;
         }
-        let mut assigned_count = 0_usize;
         let mut assigned_unique = FastSet::default();
+        let mut duplicate_assigned = false;
         for index in members {
             let (scope, _) = &candidates[*index];
             if let Some(history_id) = resolved.get(&scope.id) {
-                assigned_count += 1;
-                assigned_unique.insert(history_id.as_str());
+                if !assigned_unique.insert(history_id.as_str()) {
+                    duplicate_assigned = true;
+                    break;
+                }
             }
         }
-        if assigned_unique.len() != assigned_count {
+        if duplicate_assigned {
             continue;
         }
         let mut open = Vec::with_capacity(members.len());

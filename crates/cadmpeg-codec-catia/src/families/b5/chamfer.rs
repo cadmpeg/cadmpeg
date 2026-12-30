@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id class-`3b` chamfer syntax and native source records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::families::chamfer::ChamferParameters;
 use crate::families::object_frames::object_stream_frames;
 use crate::wire::bytes::read_f64_array;
@@ -29,8 +31,9 @@ pub(crate) fn payload(bytes: &[u8]) -> Option<([ObjectReference; 5], ChamferPara
     if bytes.len().checked_sub(at)? != 22 {
         return None;
     }
-    let controls = bytes.get(at..at + 6)?.try_into().ok()?;
-    let parameters = ChamferParameters::decode(controls, read_f64_array::<2>(bytes, at + 6)?)?;
+    let floats_at = at.checked_add(6)?;
+    let controls = bytes.get(at..floats_at)?.try_into().ok()?;
+    let parameters = ChamferParameters::decode(controls, read_f64_array::<2>(bytes, floats_at)?)?;
     Some((references, parameters))
 }
 

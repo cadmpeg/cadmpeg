@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! U3D and 3D PDF container detection, opening, and `cadmpeg inspect` summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{
@@ -15,7 +17,9 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect::{self, U3dDialect};
 use crate::loss::U3dLossCode;
-use crate::pdf::{self, PdfHeader, U3dEmbedding};
+use crate::pdf::{
+    self, OtherPdfStream, Pdf3dAnnotation, Pdf3dView, PdfCalloutAnnotation, PdfHeader, U3dEmbedding,
+};
 use crate::u3d::{self, ParsedU3dStream, U3dBlockKind, U3dFileHeader, MAX_U3D_BLOCK_WORK};
 
 /// One opened U3D stream with its parsed header and block inventory.
@@ -34,6 +38,12 @@ pub(crate) struct OpenedDocument<'a> {
     pub(crate) dialect: U3dDialect,
     pub(crate) pdf_header: Option<PdfHeader>,
     pub(crate) streams: Vec<OpenedU3dStream<'a>>,
+    pub(crate) unsupported_streams: Vec<OtherPdfStream>,
+    pub(crate) annotations: Vec<Pdf3dAnnotation>,
+    pub(crate) views: Vec<Pdf3dView>,
+    pub(crate) callouts: Vec<PdfCalloutAnnotation>,
+    pub(crate) failed_stream_count: usize,
+    pub(crate) unresolved_link_count: usize,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -80,6 +90,12 @@ pub(crate) fn open<'a>(
                 header,
                 parsed,
             }],
+            unsupported_streams: Vec::new(),
+            annotations: Vec::new(),
+            views: Vec::new(),
+            callouts: Vec::new(),
+            failed_stream_count: 0,
+            unresolved_link_count: 0,
             losses,
         });
     }
@@ -92,6 +108,7 @@ pub(crate) fn open<'a>(
                 "PDF document contains no embedded U3D stream".into(),
             ));
         }
+        let mut failed_stream_count = pdf_doc.failed_stream_ids.len();
         let mut streams = Vec::with_capacity(pdf_doc.u3d_streams.len());
         for extracted in pdf_doc.u3d_streams {
             match u3d::parse_file_header(extracted.payload, &mut losses) {
@@ -111,9 +128,17 @@ pub(crate) fn open<'a>(
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
+                    failed_stream_count = failed_stream_count
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("u3d failed stream count overflow"))?;
+                    let owner = match extracted.object_id {
+                        Some((obj, gen_num)) => {
+                            format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
+                        }
+                        None => format!("offset {}", extracted.stream_offset),
+                    };
                     losses.push(U3dLossCode::PdfStreamUnreadable.note(format!(
-                        "embedded U3D stream at PDF offset {} has unreadable header: {error}",
-                        extracted.stream_offset
+                        "embedded U3D stream in {owner} has unreadable header: {error}"
                     )));
                 }
             }
@@ -122,6 +147,12 @@ pub(crate) fn open<'a>(
             dialect: U3dDialect::Pdf3d,
             pdf_header: Some(pdf_doc.header),
             streams,
+            unsupported_streams: pdf_doc.unsupported_streams,
+            annotations: pdf_doc.annotations,
+            views: pdf_doc.views,
+            callouts: pdf_doc.callouts,
+            failed_stream_count,
+            unresolved_link_count: pdf_doc.unresolved_link_count,
             losses,
         });
     }
@@ -288,6 +319,186 @@ pub(crate) fn summary(
             stream.parsed.mesh_declarations.len(),
             stream.header.file_size
         ));
+    }
+
+    for (idx, other) in opened.unsupported_streams.iter().enumerate() {
+        let name = match other.object_id {
+            Some((obj, gen_num)) => format!("pdf-unsupported-stream[{idx}] (obj {obj} {gen_num})"),
+            None => format!("pdf-unsupported-stream[{idx}]"),
+        };
+        let mut attrs = BTreeMap::new();
+        attrs.insert("subtype".to_owned(), other.subtype.clone());
+        attrs.insert("filter".to_owned(), other.filter.clone());
+        entries.push(ContainerEntry {
+            name,
+            role: ContainerRole::Auxiliary,
+            storage: EntryStorage::verbatim(VerbatimLabel::None, u64_from_index(other.stored_len)),
+            attributes: attrs,
+        });
+    }
+
+    for (idx, annot) in opened.annotations.iter().enumerate() {
+        let mut attrs = BTreeMap::new();
+        if let Some(label) = &annot.name {
+            attrs.insert("name".to_owned(), label.clone());
+        }
+        if let Some((obj, gen_num)) = annot.stream_ref {
+            attrs.insert("stream_ref".to_owned(), format!("{obj} {gen_num} R"));
+        }
+        attrs.insert(
+            "stream_status".to_owned(),
+            annot.stream_status.label().to_owned(),
+        );
+        if let Some((obj, gen_num)) = annot.default_view_ref {
+            attrs.insert("default_view_ref".to_owned(), format!("{obj} {gen_num} R"));
+            attrs.insert(
+                "default_view_resolved".to_owned(),
+                annot.default_view_resolved.to_string(),
+            );
+        }
+        attrs.insert(
+            "view_array_count".to_owned(),
+            annot.view_array_refs.len().to_string(),
+        );
+        if !annot.unresolved_view_refs.is_empty() {
+            attrs.insert(
+                "unresolved_view_count".to_owned(),
+                annot.unresolved_view_refs.len().to_string(),
+            );
+        }
+        if let Some(act) = &annot.activation {
+            if let Some(trigger) = &act.trigger {
+                attrs.insert("activation".to_owned(), trigger.clone());
+            }
+            if let Some(deactivate) = &act.deactivate {
+                attrs.insert("deactivation".to_owned(), deactivate.clone());
+            }
+            if let Some(tb) = act.toolbar {
+                attrs.insert("toolbar".to_owned(), tb.to_string());
+            }
+            if let Some(np) = act.navigation_panel {
+                attrs.insert("navigation_panel".to_owned(), np.to_string());
+            }
+        }
+        entries.push(ContainerEntry {
+            name: format!(
+                "pdf-3d-annotation[{idx}] (obj {} {})",
+                annot.object_id.0, annot.object_id.1
+            ),
+            role: ContainerRole::Metadata,
+            storage: EntryStorage::verbatim(VerbatimLabel::None, 0),
+            attributes: attrs,
+        });
+    }
+
+    for (idx, view) in opened.views.iter().enumerate() {
+        let mut attrs = BTreeMap::new();
+        if let Some(label) = view.display_name() {
+            attrs.insert("name".to_owned(), label.to_owned());
+        }
+        if let Some(path) = &view.u3d_path {
+            attrs.insert("u3d_path".to_owned(), path.clone());
+        }
+        attrs.insert("default".to_owned(), view.is_default.to_string());
+        attrs.insert("node_count".to_owned(), view.nodes.len().to_string());
+        if view.nodes.iter().any(|n| n.object_id.is_some()) {
+            let ids = view
+                .nodes
+                .iter()
+                .filter_map(|n| n.object_id.map(|(o, g)| format!("{o} {g}")))
+                .collect::<Vec<_>>()
+                .join(",");
+            attrs.insert("node_objects".to_owned(), ids);
+        }
+        if view.nodes.iter().any(|n| n.opacity.is_some()) {
+            attrs.insert("has_node_opacity".to_owned(), "true".to_owned());
+        }
+        if view.nodes.iter().any(|n| n.matrix.is_some()) {
+            attrs.insert("has_node_matrix".to_owned(), "true".to_owned());
+        }
+        attrs.insert(
+            "cross_section_count".to_owned(),
+            view.cross_sections.len().to_string(),
+        );
+        if view.cross_sections.iter().any(|s| s.object_id.is_some()) {
+            let ids = view
+                .cross_sections
+                .iter()
+                .filter_map(|s| s.object_id.map(|(o, g)| format!("{o} {g}")))
+                .collect::<Vec<_>>()
+                .join(",");
+            attrs.insert("cross_section_objects".to_owned(), ids);
+        }
+        if view
+            .cross_sections
+            .iter()
+            .any(|s| s.plane_opacity.is_some())
+        {
+            attrs.insert("has_section_opacity".to_owned(), "true".to_owned());
+        }
+        if view
+            .cross_sections
+            .iter()
+            .any(|s| s.intersection_visible.is_some())
+        {
+            attrs.insert("has_intersection_visible".to_owned(), "true".to_owned());
+        }
+        if !view.unresolved_node_refs.is_empty() {
+            attrs.insert(
+                "unresolved_node_count".to_owned(),
+                view.unresolved_node_refs.len().to_string(),
+            );
+        }
+        if !view.unresolved_section_refs.is_empty() {
+            attrs.insert(
+                "unresolved_section_count".to_owned(),
+                view.unresolved_section_refs.len().to_string(),
+            );
+        }
+        entries.push(ContainerEntry {
+            name: format!(
+                "pdf-3d-view[{idx}] (obj {} {})",
+                view.object_id.0, view.object_id.1
+            ),
+            role: ContainerRole::Metadata,
+            storage: EntryStorage::verbatim(VerbatimLabel::None, 0),
+            attributes: attrs,
+        });
+    }
+
+    for (idx, callout) in opened.callouts.iter().enumerate() {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("subtype".to_owned(), callout.subtype.clone());
+        attrs.insert("kind".to_owned(), "graphic-only".to_owned());
+        if let Some(label) = &callout.name {
+            attrs.insert("name".to_owned(), label.clone());
+        }
+        if let Some((obj, gen_num)) = callout.view_ref {
+            attrs.insert("view_ref".to_owned(), format!("{obj} {gen_num} R"));
+            attrs.insert(
+                "view_resolved".to_owned(),
+                callout.view_resolved.to_string(),
+            );
+        }
+        if let Some((obj, gen_num)) = callout.node_ref {
+            attrs.insert("node_ref".to_owned(), format!("{obj} {gen_num} R"));
+            attrs.insert(
+                "node_resolved".to_owned(),
+                callout.node_resolved.to_string(),
+            );
+        }
+        if let Some(node_name) = &callout.node_name {
+            attrs.insert("node_name".to_owned(), node_name.clone());
+        }
+        entries.push(ContainerEntry {
+            name: format!(
+                "pdf-callout[{idx}] (obj {} {})",
+                callout.object_id.0, callout.object_id.1
+            ),
+            role: ContainerRole::Metadata,
+            storage: EntryStorage::verbatim(VerbatimLabel::None, 0),
+            attributes: attrs,
+        });
     }
 
     let container_kind = match opened.dialect {

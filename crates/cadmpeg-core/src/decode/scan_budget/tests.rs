@@ -370,3 +370,25 @@ fn scan_zstd_releases_retained_storage_on_frame_error_and_short_read() {
     drop(lease);
     assert_eq!(budget.retained.get(), 37);
 }
+
+#[test]
+fn scan_lease_and_expansion_bounds_refuse_overflow_and_underflow() {
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(
+        ScanLimits {
+            expanded_bytes: 10,
+            ..ScanLimits::default()
+        },
+        &clock,
+    );
+    let mut lease = RetainedLease::empty(&budget);
+    lease.adopt(u64::MAX).expect("first adopt fits u64");
+    assert_eq!(lease.adopt(1), Err(StopReason::RetainedBytes));
+    lease.keep_all();
+
+    budget.expand(4).expect("expand within limit");
+    assert_eq!(budget.expansion_available(), 6);
+    budget.release_expansion(4);
+    assert_eq!(budget.expanded.get(), 0);
+    assert_eq!(budget.expansion_available(), 10);
+}

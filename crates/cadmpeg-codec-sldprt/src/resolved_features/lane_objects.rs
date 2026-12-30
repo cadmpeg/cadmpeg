@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The named objects of a lane in stream order, by their identifiers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::sole::sole;
 use std::collections::HashMap;
@@ -84,6 +85,8 @@ pub(super) fn declared(
     sole(lane.classes.iter().filter_map(|declared| {
         let at = usize::try_from(declared.offset).ok()?;
         (declared.name == class && window.contains(&at))
-            .then(|| at.checked_add(DECLARATION_PREFIX + class.len()))?
+            .then_some(at)?
+            .checked_add(DECLARATION_PREFIX)?
+            .checked_add(class.len())
     }))
 }

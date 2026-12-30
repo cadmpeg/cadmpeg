@@ -67,6 +67,7 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
     for (form, name) in [
         (DesignThreadForm::Standard, "high"),
         (DesignThreadForm::StandardOwnersLeading, "low"),
+        (DesignThreadForm::StandardOwnersTrailing, "low"),
         (DesignThreadForm::CompactOwnersLeading, "high"),
         (DesignThreadForm::CompactOwnersTrailing, "low"),
     ] {

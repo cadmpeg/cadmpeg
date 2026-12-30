@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The options of a sweep that the archive walk reads in place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::super::reader::{
     Ptr, Reader, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, V,
 };
@@ -53,20 +55,35 @@ pub(super) fn at(reader: &Reader<'_>, at: usize) -> Option<(usize, WalkedSweepOp
 /// a flag byte and two i32 `-1` end that reference.
 pub(super) fn after(
     reader: &Reader<'_>,
-    span: std::ops::Range<usize>,
+    mut span: std::ops::Range<usize>,
 ) -> Option<(usize, WalkedSweepOptions)> {
     let limit = span.end;
     let scaled = |scale: usize| reader.pf64(scale).is_ok_and(|scale| scale == 1.0);
-    let mut ends = span
-        .filter(|&scale| scaled(scale) && reader.ffs(scale + 9, 8))
-        .map(|scale| scale + 17);
-    let options = ends.find_map(|end| at(reader, end));
-    options.filter(|(start, _)| start + options::LEN <= limit)
+    span.find_map(|scale| {
+        if !scaled(scale) {
+            return None;
+        }
+        let ffs_at = scale.checked_add(9)?;
+        let end = scale.checked_add(17)?;
+        if !reader.ffs(ffs_at, 8) {
+            return None;
+        }
+        let (start, opts) = at(reader, end)?;
+        start
+            .checked_add(options::LEN)
+            .filter(|&opt_end| opt_end <= limit)
+            .map(|_| (start, opts))
+    })
 }
 
 pub(super) fn null_curve(reader: &Reader<'_>, start: usize, limit: usize) -> bool {
-    let pointer = start + options::LEN;
-    pointer + 2 <= limit && reader.pu16(pointer).is_ok_and(|pointer| pointer == 0)
+    let Some(pointer) = start.checked_add(options::LEN) else {
+        return false;
+    };
+    let Some(end) = pointer.checked_add(2) else {
+        return false;
+    };
+    end <= limit && reader.pu16(pointer).is_ok_and(|pointer| pointer == 0)
 }
 
 pub(super) fn note_curve(reader: &mut Reader<'_>, sweep: Option<usize>, curve: &Ptr) {

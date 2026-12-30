@@ -308,6 +308,23 @@ struct WriteArgs {
     /// target ignores it.
     #[arg(long, value_enum, default_value_t = MissingStates::GeometryTrue)]
     missing_states: MissingStates,
+    /// Add the physical records that a simulation needs and the source does
+    /// not state: a rigid body with its mass and inertia for each part, a
+    /// convex collider for each body, a joint to the world for each grounded
+    /// part, an articulation for the parts that joints connect, and a
+    /// physics scene. The decode then reads the whole source.
+    #[arg(long, help_heading = "Simulation")]
+    simulation: bool,
+    /// The density in kg/m³ of a body that states none, finite and positive.
+    /// Without it, such a body takes 1000 kg/m³ and is reported.
+    #[arg(
+        long,
+        value_name = "VALUE",
+        value_parser = parse_density,
+        requires = "simulation",
+        help_heading = "Simulation"
+    )]
+    density: Option<cadmpeg_measure::Density>,
 }
 
 /// The check results that refuse a write.
@@ -339,6 +356,9 @@ impl WriteArgs {
                 no_salvage,
             },
             missing_states: self.missing_states.into(),
+            simulation: self.simulation.then_some(transcoder::Simulation {
+                density: self.density,
+            }),
             full_decode,
             geometry: if self.geometry_findings {
                 cadmpeg_registry::GeometryFindings::All

@@ -288,13 +288,15 @@ impl CatiaNative {
                         })
                     })
                     || graph_entities.windows(2).any(|pair| {
-                        pair[0].byte_offset.checked_add(pair[0].byte_len())
+                        pair[0]
+                            .byte_len()
+                            .and_then(|len| pair[0].byte_offset.checked_add(len))
                             != Some(pair[1].byte_offset)
                     })
                     || graph_entities.last().and_then(|entity| {
                         entity
                             .byte_offset
-                            .checked_add(entity.byte_len())?
+                            .checked_add(entity.byte_len()?)?
                             .checked_add(1)
                     }) != Some(graph.byte_offset))
             {
@@ -747,7 +749,7 @@ impl CatiaNative {
         namespace: &mut cadmpeg_ir::NativeNamespace,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let projection = CatiaArenaProjection::from_owned(self.clone());
+        let projection = CatiaArenaProjection::from_owned(self.clone())?;
         store_projection(&ctx, &projection, namespace)
     }
 }
