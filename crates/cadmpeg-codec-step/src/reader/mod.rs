@@ -36,6 +36,7 @@ use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Va
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
 
+pub(crate) mod additive_manufacturing;
 mod anchors;
 mod byte_classes;
 mod claims;
@@ -395,6 +396,7 @@ fn decode_exchange_mode(
         config_control_out,
         kinematics_out,
         harness_out,
+        additive_out,
     ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
         (
             Vec::new(),
@@ -402,6 +404,7 @@ fn decode_exchange_mode(
             None,
             Vec::new(),
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -622,6 +625,13 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut harness.losses);
         session.typed_records.append(harness.claims);
+        let mut additive = additive_manufacturing::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut additive.losses);
+        session.typed_records.append(additive.claims);
         if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
@@ -704,6 +714,7 @@ fn decode_exchange_mode(
             config_control.records,
             kinematics.records,
             harness.records,
+            additive.records,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -941,6 +952,14 @@ fn decode_exchange_mode(
         }
         if !harness_out.is_empty() {
             harness::store_native(&mut session.ir, token, &harness_out, session.ctx)?;
+        }
+        if !additive_out.is_empty() {
+            additive_manufacturing::store_native(
+                &mut session.ir,
+                token,
+                &additive_out,
+                session.ctx,
+            )?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,
