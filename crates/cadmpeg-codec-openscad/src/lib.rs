@@ -22,6 +22,7 @@ mod dialect;
 mod eval;
 mod loss;
 mod parser;
+mod sketch;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

@@ -181,6 +181,26 @@ pub(crate) enum BinaryOp {
     Or,
 }
 
+/// Element inside an `OpenSCAD` list comprehension `[ ... ]`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ListCompElem {
+    Value(Expr),
+    Each(Expr),
+    For {
+        bindings: Vec<CallArg>,
+        body: Box<Self>,
+    },
+    Let {
+        bindings: Vec<CallArg>,
+        body: Box<Self>,
+    },
+    If {
+        cond: Expr,
+        then_elem: Box<Self>,
+        else_elem: Option<Box<Self>>,
+    },
+}
+
 /// `OpenSCAD` expression node.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Expr {
@@ -190,6 +210,7 @@ pub(crate) enum Expr {
     Undef,
     Ident(String),
     Vector(Vec<Self>),
+    ListComp(Vec<ListCompElem>),
     Range {
         start: Box<Self>,
         step: Option<Box<Self>>,
