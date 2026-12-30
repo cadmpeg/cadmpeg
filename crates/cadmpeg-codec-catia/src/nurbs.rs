@@ -9,6 +9,7 @@
 use cadmpeg_ir::eval;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{self, within_domain};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
@@ -1250,6 +1251,39 @@ pub(crate) fn reverse_pcurve_geometry(
         refusal.push(record, &non_finite_knots());
     }
     reversed
+}
+
+/// `curve` from the first parameter of `range` to the second, over an
+/// increasing range: a decreasing range reverses the curve.
+pub(crate) fn curve_from_to(
+    curve: CurveGeometry,
+    range: [f64; 2],
+    refusal: &mut LaneRefusals,
+    record: &str,
+) -> Option<(CurveGeometry, [f64; 2])> {
+    let decreasing = range[0] > range[1];
+    let ordered = if decreasing {
+        [range[1], range[0]]
+    } else {
+        range
+    };
+    let ordered = canonical_model_curve_range(&curve, ordered, refusal, record)?;
+    if decreasing {
+        reverse_curve_geometry(&curve, ordered, refusal, record)
+    } else {
+        Some((curve, ordered))
+    }
+}
+
+/// The 3D curve of a parameter curve on a plane: its poles placed in the
+/// plane.
+pub(crate) fn lift_plane_nurbs(
+    plane: &PlaneSurface,
+    pcurve: &PcurveNurbs,
+    refusal: &mut LaneRefusals,
+    record: impl std::fmt::Display,
+) -> Option<NurbsCurve> {
+    note_refusal(pcurve.lift(|uv| plane.point(uv)), refusal, record)
 }
 
 pub(crate) fn reverse_curve_geometry(

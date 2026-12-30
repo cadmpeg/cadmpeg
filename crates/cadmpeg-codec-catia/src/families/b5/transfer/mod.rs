@@ -775,7 +775,8 @@ fn build_plan(
                                 parameters.map(FiniteReal::get),
                                 edge_start,
                                 edge_end,
-                                reach
+                                reach,
+                                refusal
                             )),
                             None => None,
                         }
@@ -799,7 +800,7 @@ fn build_plan(
                         };
                         match parameters {
                             Some(parameters) => admitted!(oriented_nurbs_range(
-                                ctx, &geometry, parameters, edge_start, edge_end, reach
+                                ctx, &geometry, parameters, edge_start, edge_end, reach, refusal
                             )),
                             None => None,
                         }
@@ -807,7 +808,7 @@ fn build_plan(
                         geometry,
                         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
                     ) {
-                        oriented_line_plan(&geometry, edge_start, edge_end, reach)
+                        oriented_line_plan(&geometry, edge_start, edge_end, reach, refusal)
                     } else if matches!(
                         geometry,
                         CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
@@ -822,6 +823,7 @@ fn build_plan(
                                 parameters.map(FiniteReal::get),
                                 [edge_start, edge_end],
                                 reach,
+                                refusal,
                             ) {
                                 Ok(plan) => plan,
                                 Err(error) => return Some(Err(error)),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact model-space lifts of plane-supported parameter curves.
+//! Projection of a model curve onto the plane that supports it.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::geometry::{
@@ -9,21 +9,6 @@ use cadmpeg_ir::geometry::{
 };
 
 use crate::nurbs::LaneRefusals;
-
-pub(super) fn lift_plane_pcurve(
-    pcurve: &PcurveGeometry,
-    plane: &PlaneSurface,
-    refusal: &mut LaneRefusals,
-) -> Option<NurbsCurve> {
-    let PcurveGeometry::Nurbs { nurbs } = pcurve else {
-        return None;
-    };
-    crate::nurbs::note_refusal(
-        nurbs.lift(|uv| plane.point(uv)),
-        refusal,
-        "weighted boundary curve lifted from a plane pcurve",
-    )
-}
 
 const PLANE_CURVE_TOLERANCE_MM: f64 = 1.0e-3;
 
@@ -63,7 +48,7 @@ pub(in crate::families::freeform) fn project_curve(
 
 #[cfg(test)]
 mod tests {
-    use super::lift_plane_pcurve;
+    use crate::nurbs::lift_plane_nurbs;
     use crate::nurbs::LaneRefusals;
     use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_pcurve_uv};
     use cadmpeg_ir::geometry::{
@@ -95,14 +80,8 @@ mod tests {
             )
             .expect("parameter curve");
             let mut refusal = LaneRefusals::new();
-            let lifted = lift_plane_pcurve(
-                &PcurveGeometry::Nurbs {
-                    nurbs: pcurve.clone(),
-                },
-                &plane,
-                &mut refusal,
-            )
-            .expect("plane lift");
+            let lifted =
+                lift_plane_nurbs(&plane, &pcurve, &mut refusal, "plane lift").expect("plane lift");
             assert_eq!(lifted.degree(), pcurve.degree());
             assert_eq!(lifted.periodic(), pcurve.periodic());
             assert_eq!(lifted.weights(), pcurve.weights());
@@ -151,18 +130,16 @@ mod tests {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .expect("finite plane");
-        let pcurve = PcurveGeometry::Nurbs {
-            nurbs: PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point2::new(large, 0.0), Point2::new(large, 1.0)],
-                None,
-                false,
-            )
-            .expect("finite parameter curve"),
-        };
+        let pcurve = PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(large, 0.0), Point2::new(large, 1.0)],
+            None,
+            false,
+        )
+        .expect("finite parameter curve");
         let mut refusal = LaneRefusals::new();
-        assert!(lift_plane_pcurve(&pcurve, &plane, &mut refusal).is_none());
+        assert!(lift_plane_nurbs(&plane, &pcurve, &mut refusal, "plane lift").is_none());
         assert_eq!(refusal.note_count(), 1);
     }
 
@@ -199,7 +176,8 @@ mod tests {
             assert_eq!(nurbs.weights(), model.weights());
             assert_eq!(nurbs.periodic(), model.periodic());
             assert!((bound.get() - 0.0005).abs() < 1.0e-12);
-            let lifted = lift_plane_pcurve(&projected, &plane, &mut refusal).expect("plane lift");
+            let lifted =
+                lift_plane_nurbs(&plane, nurbs, &mut refusal, "plane lift").expect("plane lift");
             crate::test_support::with_service_context(|ctx| {
                 for parameter in [-2.0, -1.3, -0.5, 0.7, 3.0] {
                     let actual = nurbs_curve_point_at(ctx, &lifted, parameter)

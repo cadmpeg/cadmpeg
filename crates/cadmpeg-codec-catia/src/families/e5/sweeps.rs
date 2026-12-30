@@ -506,7 +506,15 @@ impl Profiles<'_> {
         else {
             return None;
         };
-        let curve = super::decode::e5_lift_plane_nurbs(plane, &nurbs, surface.record_id, refusal)?;
+        let curve = crate::nurbs::lift_plane_nurbs(
+            plane,
+            &nurbs,
+            refusal,
+            format_args!(
+                "e5 boundary curve lifted from the pcurve on surface record {}",
+                surface.record_id
+            ),
+        )?;
         Some(Profile {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             scale: FiniteReal::ONE,

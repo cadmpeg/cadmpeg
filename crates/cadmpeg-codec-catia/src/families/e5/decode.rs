@@ -3652,21 +3652,6 @@ pub(super) fn e5_spline_pcurve(
     }
 }
 
-pub(super) fn e5_lift_plane_nurbs(
-    plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
-    nurbs: &PcurveNurbs,
-    surface_record_id: u32,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<NurbsCurve> {
-    crate::nurbs::note_refusal(
-        nurbs.lift(|uv| plane.point(uv)),
-        refusal,
-        format_args!(
-            "e5 boundary curve lifted from the pcurve on surface record {surface_record_id}"
-        ),
-    )
-}
-
 fn e5_boundary_curve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     decoded_surface: &crate::families::e5::records::E5Surface,
@@ -3694,7 +3679,15 @@ fn e5_boundary_curve(
             return Some(Ok((curve, crate::nurbs::canonical_periodic_range(range)?)));
         }
         if let (Some(plane_surface), PcurveGeometry::Nurbs { nurbs }) = (plane, pcurve) {
-            let nurbs = e5_lift_plane_nurbs(plane_surface, nurbs, native_pcurve.surface, refusal)?;
+            let nurbs = crate::nurbs::lift_plane_nurbs(
+                plane_surface,
+                nurbs,
+                refusal,
+                format_args!(
+                    "e5 boundary curve lifted from the pcurve on surface record {}",
+                    native_pcurve.surface
+                ),
+            )?;
             return Some(Ok((
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 range,
@@ -3777,7 +3770,7 @@ fn e5_boundary_curve(
         }
         let circle = isoline.curve(0.0)?;
         let range = ends.map(|at| circle.parameter(at));
-        e5_curve_from_to(
+        crate::nurbs::curve_from_to(
             CurveGeometry::Solved(circle.geometry),
             range,
             refusal,
@@ -3817,26 +3810,12 @@ fn e5_spline_isoparametric_curve(
     let Some(curve) = cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed, level)? else {
         return Ok(None);
     };
-    Ok(e5_curve_from_to(
+    Ok(crate::nurbs::curve_from_to(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         range,
         refusal,
         "e5 isoparametric boundary of a spline surface",
     ))
-}
-
-fn e5_curve_from_to(
-    curve: CurveGeometry,
-    range: [f64; 2],
-    refusal: &mut crate::nurbs::LaneRefusals,
-    record: &str,
-) -> Option<(CurveGeometry, [f64; 2])> {
-    let ordered =
-        crate::nurbs::canonical_model_curve_range(&curve, ordered_range(range), refusal, record)?;
-    if range[0] < range[1] {
-        return Some((curve, ordered));
-    }
-    crate::nurbs::reverse_curve_geometry(&curve, ordered, refusal, record)
 }
 
 fn e5_swept_isoparametric_curve(
@@ -3869,7 +3848,7 @@ fn e5_swept_isoparametric_curve(
                 Transform::identity().with_translation(offset),
                 profile.solved()?,
             )?;
-            e5_curve_from_to(
+            crate::nurbs::curve_from_to(
                 CurveGeometry::Solved(curve),
                 uv.map(|point| point.u),
                 refusal,
@@ -3900,7 +3879,7 @@ fn e5_swept_isoparametric_curve(
                 *turn.transform(sweep.axis_origin().get())?,
                 profile.solved()?,
             )?;
-            e5_curve_from_to(
+            crate::nurbs::curve_from_to(
                 CurveGeometry::Solved(curve),
                 uv.map(|point| point.v),
                 refusal,

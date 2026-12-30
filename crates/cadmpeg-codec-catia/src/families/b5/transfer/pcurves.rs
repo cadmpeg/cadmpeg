@@ -15,7 +15,6 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -31,7 +30,7 @@ use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan};
 use crate::analytic::{azimuth_sense, ChartMap};
 use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::math::{distance, unit_vector};
-use crate::nurbs::reverse_nurbs_curve;
+use crate::nurbs::{curve_from_to, LaneRefusals};
 
 const EPS_PCURVE_RESIDUAL: f64 = 1.0e-9;
 const EPS_PCURVE_PARAMETER: f64 = 1.0e-12;
@@ -108,16 +107,15 @@ pub(super) fn oriented_line_plan(
     edge_start: [f64; 3],
     edge_end: [f64; 3],
     reach: f64,
+    refusal: &mut LaneRefusals,
 ) -> Option<CurvePlan> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) = geometry else {
         return None;
     };
-    let line_origin = line_curve.origin();
-    let mut line_direction = line_curve.direction();
-    let origin = coordinates(line_origin);
-    let direction = components(&line_direction);
+    let origin = coordinates(line_curve.origin());
+    let direction = components(&line_curve.direction());
     let parameter = |point| dot(subtract(point, origin), direction);
-    let mut range = [parameter(edge_start), parameter(edge_end)];
+    let range = [parameter(edge_start), parameter(edge_end)];
     if !range.into_iter().all(f64::is_finite) || range[0] == range[1] {
         return None;
     }
@@ -126,14 +124,9 @@ pub(super) fn oriented_line_plan(
     if residual > reach {
         return None;
     }
-    if range[0] > range[1] {
-        line_direction = line_direction.reversed();
-        range = [-range[0], -range[1]];
-    }
+    let (geometry, range) = curve_from_to(geometry.clone(), range, refusal, "b5 line edge")?;
     Some(CurvePlan {
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::new(line_origin, line_direction),
-        )),
+        geometry,
         parameter_range: Some(range),
         cache_fit_tolerance: None,
     })
@@ -147,6 +140,7 @@ pub(super) fn oriented_circle_plan(
     endpoint_parameters: [f64; 2],
     [edge_start, edge_end]: [[f64; 3]; 2],
     reach: f64,
+    refusal: &mut LaneRefusals,
 ) -> Result<Option<CurvePlan>, cadmpeg_core::CodecError> {
     let Some((dimension, scale)) = isoparametric_angle_coordinate(pcurve, surface) else {
         return Ok(None);
@@ -185,18 +179,14 @@ pub(super) fn oriented_circle_plan(
             return None;
         }
 
-        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) = geometry else {
+        if !matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ) {
             return None;
-        };
-        let mut circle_curve = *circle_curve;
-        let oriented_angles = if delta < 0.0 {
-            circle_curve.reverse_parameterization();
-            [-angles[0], -angles[1]]
-        } else {
-            angles
-        };
-        let parameter_range = crate::nurbs::canonical_periodic_range(oriented_angles)?;
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve));
+        }
+        let (geometry, parameter_range) =
+            curve_from_to(geometry.clone(), angles, refusal, "b5 circular edge")?;
         let residual = match end_residual(ctx, &geometry, parameter_range, [edge_start, edge_end]) {
             Ok(residual) => residual?,
             Err(error) => return Some(Err(error)),
@@ -278,6 +268,7 @@ pub(super) fn oriented_nurbs_range(
     edge_start: [f64; 3],
     edge_end: [f64; 3],
     reach: f64,
+    refusal: &mut LaneRefusals,
 ) -> Result<Option<CurvePlan>, cadmpeg_core::CodecError> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = geometry else {
         return Ok(None);
@@ -290,16 +281,7 @@ pub(super) fn oriented_nurbs_range(
         let ends = finite(endpoint_parameters)?
             .map(|parameter| interval_end(parameter, domain_ends).unwrap_or(parameter));
         let range = bounded_occurrence_range(ends, domain_ends)?.map(FiniteReal::get);
-        let (curve, range) = if range[0] > range[1] {
-            let reflected = reflected_knots(&[range[1], range[0]], domain);
-            (
-                reverse_nurbs_curve(curve, domain).ok()?,
-                [*reflected.first()?, *reflected.last()?],
-            )
-        } else {
-            (curve.clone(), range)
-        };
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+        let (geometry, range) = curve_from_to(geometry.clone(), range, refusal, "b5 spline edge")?;
         let residual = match end_residual(ctx, &geometry, range, [edge_start, edge_end]) {
             Ok(residual) => residual?,
             Err(error) => return Some(Err(error)),

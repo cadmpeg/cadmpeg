@@ -1515,8 +1515,12 @@ pub(in crate::families) fn attach_with_journal(
                     ) else {
                         continue;
                     };
+                    let PcurveGeometry::Nurbs { nurbs } = &native_pcurve else {
+                        continue;
+                    };
+                    let record = "weighted boundary curve lifted from a plane pcurve";
                     let Some(lifted) =
-                        super::weighted_plane::lift_plane_pcurve(&native_pcurve, &plane, refusal)
+                        crate::nurbs::lift_plane_nurbs(&plane, nurbs, refusal, record)
                     else {
                         continue;
                     };

@@ -60,7 +60,6 @@ use crate::wire::bytes::{allocation_reference, compact_int, f64_le, AllocationRe
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
 use super::rolling_ball_patch::{fit_profile, pcurve_seed_knots};
-use super::weighted_plane::lift_plane_pcurve;
 use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart, SweptArcs};
 
 mod loop_chart;
@@ -2837,10 +2836,14 @@ pub(super) fn lift_pcurve_to_3d(
             return Ok(Some((curve, None)));
         }
     }
-    if let (SolvedSurfaceGeometry::Plane(plane), ConsolidatedCarrierChart::Identity) =
-        (surface, chart)
+    if let (
+        SolvedSurfaceGeometry::Plane(plane),
+        ConsolidatedCarrierChart::Identity,
+        PcurveGeometry::Nurbs { nurbs },
+    ) = (surface, chart, pcurve)
     {
-        let trimmed = lift_plane_pcurve(pcurve, plane, refusal)
+        let record = "weighted boundary curve lifted from a plane pcurve";
+        let trimmed = crate::nurbs::lift_plane_nurbs(plane, nurbs, refusal, record)
             .and_then(|exact| apply_explicit_range_to_3d_curve(exact, Some(range)));
         if let Some(trimmed) = trimmed {
             return Ok(Some((trimmed, None)));
