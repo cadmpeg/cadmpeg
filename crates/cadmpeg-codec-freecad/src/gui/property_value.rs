@@ -425,8 +425,13 @@ fn require_finite_attribute(
         ))
     })?;
     if crate::native::parse_finite(raw).is_none() {
+        let detail = if raw.parse::<f64>().is_ok() {
+            "a non-finite"
+        } else {
+            "an invalid"
+        };
         return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} {record} has an invalid or non-finite {attribute}"
+            "GUI property {property_name} {record} has {detail} {attribute}"
         )));
     }
     Ok(())

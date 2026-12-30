@@ -561,7 +561,7 @@ fn mint(
                 property,
                 value,
                 expression,
-                Some(engine),
+                Some(engine.as_str()),
             )
             .ok()
         })

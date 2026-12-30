@@ -1377,8 +1377,14 @@ fn append_operation_parameters(
             continue;
         };
         let (engine, expression) = stored_expression(ctx, properties, property, value)?;
-        let mut parameter =
-            property_parameter(object, owner.clone(), property, value, expression, engine)?;
+        let mut parameter = property_parameter(
+            object,
+            owner.clone(),
+            property,
+            value,
+            expression,
+            engine.as_deref(),
+        )?;
         if matches!(
             property.type_name.as_str(),
             "App::PropertyInteger" | "App::PropertyIntegerConstraint"
@@ -1453,7 +1459,7 @@ fn append_operation_parameters(
                 property,
                 value,
                 expression,
-                engine,
+                engine.as_deref(),
             )?);
         }
     }
@@ -1606,7 +1612,7 @@ fn property_parameter(
     property: &PropertyRecord,
     value: FiniteReal,
     expression: String,
-    engine: Option<String>,
+    engine: Option<&str>,
 ) -> Result<StoredParameter, CodecError> {
     let is_angle = property.type_name.contains("Angle")
         || (property.name == "Angle" && has_real_angle(&object.type_name));
@@ -1622,7 +1628,7 @@ fn property_parameter(
         &property.name,
         stored,
         expression,
-        engine.as_deref(),
+        engine,
     )
 }
 
