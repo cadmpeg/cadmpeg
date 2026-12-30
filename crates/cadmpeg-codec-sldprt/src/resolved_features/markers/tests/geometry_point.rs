@@ -130,8 +130,7 @@ fn marker_local_id_skips_zero_padded_legacy_extended_profile_point() {
     payload[17..21].copy_from_slice(&0_u32.to_le_bytes()); // native code 0
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]); // Locus::Profile
     payload[27..29].copy_from_slice(&1_u16.to_le_bytes()); // role 1
-    payload[33..37].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[39] = 0x04;
+    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[48..56].copy_from_slice(&1.0_f64.to_le_bytes());
     payload[56..58].copy_from_slice(&[0x1e, 0x00]);
     payload[58..66].copy_from_slice(&1.0_f64.to_le_bytes());
