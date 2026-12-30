@@ -1774,3 +1774,32 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
         "expected outward unit volume, got {signed_volume}"
     );
 }
+
+#[test]
+fn unplaced_occurrence_charges_loss_naming_its_id() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![body_id];
+    let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+    let occ_id = OccurrenceId::mint("cadir:model:occurrence#unplaced").expect("id");
+    let mut root = ProductDefinition::new(root_id, Storage::Embedded);
+    root.occurrences = vec![occ_id.clone()];
+    ir.model.product_definitions = vec![part, root];
+    ir.model.occurrences = vec![Occurrence::new(occ_id.clone(), part_id, None)];
+    ir.finalize();
+
+    let (_, report) = encode(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains(occ_id.as_str())
+        }),
+        "expected ValueUnwritable loss naming {occ_id}, got {:?}",
+        report.losses
+    );
+}

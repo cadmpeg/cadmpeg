@@ -21,7 +21,7 @@ mod layout;
 pub mod property_set;
 pub mod scan;
 
-pub use archive::evidence::PackageEvidence;
+pub use archive::evidence::{local_member_names, LocalMember, PackageEvidence};
 pub use archive::local::cp437_to_latin1;
 pub use archive::write::{
     member_options, push_central_header, push_end_of_central_directory, push_local_header,

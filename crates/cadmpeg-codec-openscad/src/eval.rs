@@ -484,32 +484,11 @@ impl Mat4 {
         if !norm.is_finite() || norm <= MIN_AXIS_NORM {
             return None;
         }
-        let ux = axis[0] / norm;
-        let uy = axis[1] / norm;
-        let uz = axis[2] / norm;
-        let (s, c) = angle_deg.to_radians().sin_cos();
-        let t = 1.0 - c;
-        Self::from_rows([
-            [
-                t * ux * ux + c,
-                t * ux * uy - uz * s,
-                t * ux * uz + uy * s,
-                0.0,
-            ],
-            [
-                t * uy * ux + uz * s,
-                t * uy * uy + c,
-                t * uy * uz - ux * s,
-                0.0,
-            ],
-            [
-                t * uz * ux - uy * s,
-                t * uz * uy + ux * s,
-                t * uz * uz + c,
-                0.0,
-            ],
-            [0.0, 0.0, 0.0, 1.0],
-        ])
+        let unit = UnitVector3::normalized(Vector3::new(axis[0], axis[1], axis[2]))?;
+        let rigid = cadmpeg_ir::transform::Turn::new(unit, angle_deg.to_radians())
+            .transform(Point3::new(0.0, 0.0, 0.0))?;
+        let [r0, r1, r2] = cadmpeg_ir::transform::Transform::from(rigid).affine_rows();
+        Self::from_rows([r0, r1, r2, [0.0, 0.0, 0.0, 1.0]])
     }
 
     pub(crate) fn mul(&self, rhs: &Self) -> Option<Self> {

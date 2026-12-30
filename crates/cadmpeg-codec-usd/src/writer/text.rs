@@ -1024,25 +1024,29 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
             }
         }
     }
-    let mut needing = Vec::new();
-    let mut reached: Vec<usize> = left_out
-        .iter()
-        .flat_map(|path| lines_below(&needs, path))
+    let reached_lines = cadmpeg_core::graph::reached(
+        left_out.iter().flat_map(|path| lines_below(&needs, path)),
+        |line| {
+            owners[line]
+                .into_iter()
+                .flat_map(|index| lines_below(&needs, prims[index].path.as_str()))
+        },
+    );
+    let mut needing: Vec<usize> = reached_lines
+        .into_iter()
+        .filter_map(|line| owners[line])
         .collect();
-    while let Some(line) = reached.pop() {
-        let Some(index) = owners[line] else {
-            continue;
-        };
-        let path = prims[index].path.as_str();
-        if below(path, &gone) {
-            continue;
-        }
-        gone.insert(path);
-        needing.push(index);
-        reached.extend(lines_below(&needs, path));
-    }
     needing.sort_unstable();
-    let needing = needing
+    needing.dedup();
+    let mut kept_needing = Vec::with_capacity(needing.len());
+    for index in needing {
+        let path = prims[index].path.as_str();
+        if !below(path, &gone) {
+            gone.insert(path);
+            kept_needing.push(index);
+        }
+    }
+    let needing = kept_needing
         .into_iter()
         .map(|index| prims[index].path.as_str())
         .filter(|path| {
