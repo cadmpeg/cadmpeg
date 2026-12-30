@@ -501,7 +501,7 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         record.extend_from_slice(&payload);
         record
     };
-    for bad in [0.0, -1.0] {
+    for bad in [0.0, f64::NAN] {
         let bytes = build(Some(bad), [0xfe, 0xff, 0xfe, 0xff]);
         let records = crate::wire::records::consolidated_records(&bytes);
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -516,9 +516,28 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         assert!(surface.is_none());
         assert!(
             refusal.note_count() > 0,
-            "non-positive weight {bad} must record a refusal"
+            "zero or non-finite weight {bad} must record a refusal"
         );
     }
+    let neg_bytes = build(Some(-1.0), [0xfe, 0xff, 0xfe, 0xff]);
+    let neg_records = crate::wire::records::consolidated_records(&neg_bytes);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&neg_bytes, &arena, &policy)
+            .expect("ctx");
+    let mut neg_refusal = crate::nurbs::LaneRefusals::new();
+    let neg_surface = super::super::decode_u32_nurbs_surface(
+        &ctx,
+        &neg_bytes,
+        &[],
+        &neg_records[0],
+        &mut neg_refusal,
+    )
+    .expect("ok")
+    .expect("marked u32le A_34 surface accepts negative finite weight");
+    assert_eq!(neg_surface.weights().map(|rows| rows[0][1]), Some(-1.0));
+    assert_eq!(neg_refusal.note_count(), 0);
     let closed_bytes = build(None, [0x00, 0x00, 0xfe, 0xff]);
     let records = crate::wire::records::consolidated_records(&closed_bytes);
     let arena = cadmpeg_core::decode::DecodeArena::new();

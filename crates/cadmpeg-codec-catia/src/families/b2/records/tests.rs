@@ -414,8 +414,51 @@ fn b2_sphere_parser_accepts_radius_scaled_chart_origin_roundoff() {
     stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 1.0e-14).to_le_bytes());
     assert_eq!(crate::families::b2::records::b2_spheres(&stream).len(), 1);
 
-    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 1.0e-12).to_le_bytes());
+    // 2-ULP roundoff past expected origin is accepted.
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 2.0e-14).to_le_bytes());
+    assert_eq!(crate::families::b2::records::b2_spheres(&stream).len(), 1);
+
+    // Uncentered chart origin whose full-turn domain still contains [az_lo*crad, az_hi*crad] is accepted.
+    let uncentered = expected + 0.025 * radius;
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&uncentered.to_le_bytes());
+    assert_eq!(crate::families::b2::records::b2_spheres(&stream).len(), 1);
+
+    // A chart origin placing the active azimuth outside [origin, origin + TAU*crad] is rejected.
+    let out_of_turn = az[0] * radius + 1.0;
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&out_of_turn.to_le_bytes());
     assert!(crate::families::b2::records::b2_spheres(&stream).is_empty());
+
+    // Latitude 1 ULP past FRAC_PI_2 is rounding and is accepted.
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&expected.to_le_bytes());
+    let lat_hi = std::f64::consts::FRAC_PI_2.next_up();
+    stream[5 + 16 * 8..5 + 17 * 8].copy_from_slice(&lat_hi.to_le_bytes());
+    assert_eq!(crate::families::b2::records::b2_spheres(&stream).len(), 1);
+
+    // Unframed garbage payloads matching b2 03 28/29/2a/2b produce no refusal notes.
+    let junk = [
+        0xb2, 0x03, 0x29, 4, 5, 1, 2, 3, 4, // wrong cone length
+        0xb2, 0x03, 0x2b, 4, 5, 1, 2, 3, 4, // wrong torus length
+        0xb2, 0x03, 0x2a, 4, 5, 1, 2, 3, 4, // wrong sphere length
+        0xb2, 0x03, 0x28, 26, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0xc0, // invalid mask bits
+    ];
+    let records = crate::wire::records::consolidated_records(&junk);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let _ =
+        crate::families::b2::records::b2_cones_with_refusals(&junk, &records, Some(&mut refusal));
+    let _ =
+        crate::families::b2::records::b2_tori_with_refusals(&junk, &records, Some(&mut refusal));
+    let _ =
+        crate::families::b2::records::b2_spheres_with_refusals(&junk, &records, Some(&mut refusal));
+    let _ = crate::families::b2::records::b2_cylinders_with_refusals(
+        &junk,
+        &records,
+        Some(&mut refusal),
+    );
+    assert!(
+        refusal.take_notes().is_empty(),
+        "unframed byte-scan hits must not emit refusal notes"
+    );
 }
 
 fn b2_spatial_circle_stream() -> Vec<u8> {

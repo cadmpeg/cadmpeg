@@ -1589,24 +1589,25 @@ fn parse_nurbs_pcurve(
         control_points.push(point);
     }
     let weights = if rational {
-        let weights = read_finite_lane(&mut view, control_count)?;
-        if let Some((index, weight)) = weights
-            .iter()
-            .enumerate()
-            .find(|(_, weight)| weight.get() <= 0.0)
-        {
-            if let Some(refusal) = refusal {
-                crate::nurbs::note_refusal::<()>(
-                    Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                        field: "e5 0xaa pcurve weights".to_owned(),
-                        index,
-                        weight: weight.get(),
-                    }),
-                    refusal,
-                    format_args!("e5 0xaa NURBS pcurve on surface {surface}"),
-                );
-            }
-            return None;
+        let raw_weights = read_lane(&mut view, control_count, 8, View::f64_le)?;
+        let mut weights = Vec::with_capacity(raw_weights.len());
+        for (index, weight) in raw_weights.into_iter().enumerate() {
+            let valid = FiniteReal::new(weight).filter(|w| w.get() > 0.0);
+            let Some(valid) = valid else {
+                if let Some(refusal) = refusal {
+                    crate::nurbs::note_refusal::<()>(
+                        Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                            field: "e5 0xaa pcurve weights".to_owned(),
+                            index,
+                            weight,
+                        }),
+                        refusal,
+                        format_args!("e5 0xaa NURBS pcurve on surface {surface}"),
+                    );
+                }
+                return None;
+            };
+            weights.push(valid);
         }
         Some(weights)
     } else {

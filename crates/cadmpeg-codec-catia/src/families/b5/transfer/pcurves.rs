@@ -616,7 +616,6 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
         B5Surface::Cone {
             origin,
             frame,
-            direction_y,
             radial_angle,
             reference_radius,
             slant_shift,
@@ -630,13 +629,9 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
                 slope: cosine / sine,
                 ratio: 1.0,
             };
-            let handedness = azimuth_sense(frame, Vector3::from(components(direction_y)));
-            let cone_map = ChartMap::cone(
-                handedness,
-                *angular_scale,
-                slant_shift.get(),
-                radial_angle.get(),
-            );
+            // Only point(first)[1] (height) is read here; factor[0] (azimuth sense) is unused.
+            let cone_map =
+                ChartMap::cone(1.0, *angular_scale, slant_shift.get(), radial_angle.get());
             let map = ChartMap {
                 factor: [cone_map.factor[0], cone_map.factor[1] * chart_scale.get()],
                 ..cone_map

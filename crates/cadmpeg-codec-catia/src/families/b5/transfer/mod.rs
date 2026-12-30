@@ -395,6 +395,7 @@ pub(in crate::families) fn transfer_groups(
     let mut planned_loops = BTreeMap::new();
     let mut planned_chart_senses = BTreeMap::new();
     let mut outcome = GroupTransfer::default();
+    let mut deferred_withheld: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
     for group in groups {
         graph.faces = group
             .faces
@@ -424,12 +425,10 @@ pub(in crate::families) fn transfer_groups(
                 withheld: Vec::new(),
             }
         };
-        let kept_rest = plan_result.is_some();
-        for (reason, withheld) in &withheld_batches {
-            push_withheld_faces(refusal, withheld, kept_rest, *reason);
-            outcome.refused.extend(withheld.iter().copied());
-        }
         let Some((kept_graph, plan)) = plan_result else {
+            for (reason, withheld) in &withheld_batches {
+                push_withheld_faces(refusal, withheld, false, *reason);
+            }
             outcome.refused.extend(&group.faces);
             outcome.refused_alone.insert(group.object_id);
             continue;
@@ -442,6 +441,9 @@ pub(in crate::families) fn transfer_groups(
             .as_ref()
             .is_some_and(|planned| !planned.edge_ids.is_disjoint(&plan.edge_ids))
         {
+            for (reason, withheld) in &withheld_batches {
+                push_withheld_faces(refusal, withheld, false, *reason);
+            }
             outcome.refused.extend(&group.faces);
             continue;
         }
@@ -466,12 +468,19 @@ pub(in crate::families) fn transfer_groups(
             Some(planned) => planned.append(plan)?,
             None => planned = Some(plan),
         }
+        for (_, withheld) in &withheld_batches {
+            outcome.refused.extend(withheld.iter().copied());
+        }
+        deferred_withheld.extend(withheld_batches);
         outcome.transferred.extend(transferred_ids);
         planned_faces.append(&mut graph.faces);
         planned_loops.append(&mut graph.loops);
         planned_chart_senses.append(&mut graph.chart_senses);
     }
     let Some(plan) = planned else {
+        for (reason, withheld) in &deferred_withheld {
+            push_withheld_faces(refusal, withheld, false, *reason);
+        }
         graph.faces = faces.into_values().collect();
         graph.loops = loops;
         graph.chart_senses = base_chart_senses;
@@ -480,8 +489,12 @@ pub(in crate::families) fn transfer_groups(
     graph.faces = planned_faces;
     graph.loops = planned_loops;
     graph.chart_senses = planned_chart_senses;
-    if !emit(ir, annotations, graph, plan, payload, refusal, admission)? {
+    let emitted = emit(ir, annotations, graph, plan, payload, refusal, admission)?;
+    if !emitted {
         outcome.refused.append(&mut outcome.transferred);
+    }
+    for (reason, withheld) in &deferred_withheld {
+        push_withheld_faces(refusal, withheld, emitted, *reason);
     }
     Ok(outcome)
 }

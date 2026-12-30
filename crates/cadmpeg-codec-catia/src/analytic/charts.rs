@@ -180,6 +180,23 @@ impl SpherePayload {
             )?,
         })
     }
+
+    pub(crate) fn surface(&self) -> Option<cadmpeg_ir::geometry::SurfaceGeometry> {
+        let [reference, _, pole] = self.scaled_frame;
+        let frame = OrthonormalFrame3::from_units(
+            UnitVector3::normalized(pole.get())?,
+            UnitVector3::normalized(reference.get())?,
+        )?;
+        Some(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(
+                cadmpeg_ir::geometry::analytic::SphereSurface::new(
+                    self.center,
+                    frame,
+                    self.radius.into(),
+                ),
+            ),
+        ))
+    }
 }
 
 /// The stored scalars of a torus chart.
@@ -397,11 +414,18 @@ impl SphereChart {
             expected_origin: expected,
         } = SpherePayload::read(payload)?;
         let chart_origin = chart_origin?;
-        let rounding = (construction_radius.get()
-            * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
+        let crad = construction_radius.get();
+        let origin_val = chart_origin.get();
+        let rounding = (crad * (azimuth_range[0].abs() + azimuth_range[1].abs() + PI)
             + expected.abs())
-            * f64::EPSILON;
-        ((chart_origin.get() - expected).abs() <= rounding).then_some(())?;
+            * (4.0 * f64::EPSILON);
+        let centered = (origin_val - expected).abs() <= rounding;
+        let half_turn = PI * crad;
+        let u_lo = azimuth_range[0] * crad;
+        let u_hi = azimuth_range[1] * crad;
+        let bounds_active = u_lo * 0.5 >= origin_val * 0.5 - rounding * 0.5
+            && u_hi * 0.5 <= origin_val * 0.5 + half_turn + rounding * 0.5;
+        (centered || bounds_active).then_some(())?;
         let [direction_x, direction_y, axis] = scaled_frame
             .map(|scaled| ExactHypotUnitVector3::from_scaled(scaled.get().into(), radius.get()));
         let direction_y = direction_y?;
@@ -542,9 +566,15 @@ impl CylinderChart {
         let u = bounds[0].endpoints();
         let factor = match view.u8()? {
             3 => {
-                // The start of a one-turn chart with the middle of the range.
-                let expected = (u[0] + u[1]) * 0.5 - PI * radius.get();
-                ((view.f64_le()? - expected).abs() <= RANGE_ORIGIN_MM).then_some(1.0)?
+                // Accept any finite range origin whose full-turn domain contains [u0, u1].
+                let range_origin = view.f64_le()?;
+                let half_turn = PI * radius.get();
+                let rounding = RANGE_ORIGIN_MM
+                    .max(4.0 * f64::EPSILON * range_origin.abs().max(u[0].abs()).max(u[1].abs()));
+                (range_origin.is_finite()
+                    && u[0] * 0.5 >= range_origin * 0.5 - rounding * 0.5
+                    && u[1] * 0.5 <= range_origin * 0.5 + half_turn + rounding * 0.5)
+                    .then_some(1.0)?
             }
             6 => PositiveReal::new(view.f64_le()?)?.get(),
             7 => 1.0,

@@ -941,7 +941,12 @@ pub(in crate::families) fn parse_from_frames(
     scope: B5GraphScope,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let records = records_from_frames(bytes, frames, None, Some(refusal));
+    let records = records_from_frames(
+        bytes,
+        frames,
+        Some(&WorkBudget::new(MAX_OBJECT_STREAM_SELECTION_WORK)),
+        Some(refusal),
+    );
     parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
@@ -1141,7 +1146,8 @@ fn parse_from_records_with_class21(
             revolution_profiles.insert(*profile_curve, directrix);
         }
     }
-    let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
+    let wave_limit = records.len().max(MAX_SURFACE_RESOLUTION_PASSES);
+    let passes = WorkBudget::new(wave_limit);
     let mut copies = surface_copy::surface_copies(records, |id| by_id.get(&id).copied());
     let mut placed_copies = HashSet::new();
     let mut placed_profiles = BTreeMap::new();
@@ -1259,9 +1265,11 @@ fn parse_from_records_with_class21(
                                         })
                                         .and_then(|profile| copy.profile(&profile))
                                     else {
+                                        dependents.entry(*profile_curve).or_default().push(item);
                                         continue;
                                     };
                                     placed_profiles.insert(object_id, profile);
+                                    changed_ids.push(object_id);
                                 }
                                 copy.surface(source, object_id)
                             }
@@ -1288,6 +1296,25 @@ fn parse_from_records_with_class21(
                             by_id,
                             &mut offset_supports,
                         ) else {
+                            if let Some(fields) = parse_offset_surface_fields(record) {
+                                if let Some(cache) = by_id
+                                    .get(&fields.carrier_surface)
+                                    .and_then(|carrier| parse_offset_cache(carrier))
+                                {
+                                    dependents
+                                        .entry(cache.source_surface)
+                                        .or_default()
+                                        .push(item);
+                                }
+                                if let Some((support, _)) = first_offset_support(
+                                    fields.source_surface,
+                                    fields.distance,
+                                    by_id,
+                                    &mut offset_supports,
+                                ) {
+                                    dependents.entry(support).or_default().push(item);
+                                }
+                            }
                             continue;
                         };
                         let carrier = if let Some(carrier) = surfaces.get(&offset.carrier_surface) {
@@ -1388,7 +1415,7 @@ fn parse_from_records_with_class21(
         }
     }
     if passes.exhausted() {
-        refusal.push_surface_resolution_bounded(MAX_SURFACE_RESOLUTION_PASSES);
+        refusal.push_surface_resolution_bounded(wave_limit);
     }
     copies.retain(|object_id, _| {
         placed_copies.contains(object_id)
@@ -5453,6 +5480,7 @@ pub(in crate::families) fn select_object_stream_population(
     streams: &[impl AsRef<[u8]>],
     shown: &HashSet<u32>,
     budget: Option<&WorkBudget>,
+    mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> ObjectStreamSelection {
     let mut stream_ranges = Vec::new();
     for stream in streams {
@@ -5535,8 +5563,12 @@ pub(in crate::families) fn select_object_stream_population(
         let mut census_records = Vec::new();
         for run in &runs {
             let frames = run_frames(run);
-            let records =
-                records_from_frames(streams[run.stream_index].as_ref(), frames, budget, None);
+            let records = records_from_frames(
+                streams[run.stream_index].as_ref(),
+                frames,
+                budget,
+                refusal.as_deref_mut(),
+            );
             if budget.is_some_and(WorkBudget::exhausted) {
                 return exhausted();
             }
@@ -5551,9 +5583,12 @@ pub(in crate::families) fn select_object_stream_population(
     let selected = &runs[selected_index];
     let selected_stream = streams[selected.stream_index].as_ref();
     let selected_frames = run_frames(selected);
-    let Some(selected_records) =
-        records_from_indexed_frames(selected_stream, selected_frames, budget, None)
-    else {
+    let Some(selected_records) = records_from_indexed_frames(
+        selected_stream,
+        selected_frames,
+        budget,
+        refusal.as_deref_mut(),
+    ) else {
         return exhausted();
     };
     let mut census_records = Vec::new();
@@ -5572,7 +5607,12 @@ pub(in crate::families) fn select_object_stream_population(
             continue;
         }
         let frames = run_frames(run);
-        let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget, None);
+        let records = records_from_frames(
+            streams[run.stream_index].as_ref(),
+            frames,
+            budget,
+            refusal.as_deref_mut(),
+        );
         if budget.is_some_and(WorkBudget::exhausted) {
             return exhausted();
         }
@@ -5874,7 +5914,24 @@ fn parse_face(
     let references = &record.references;
     let &surface = references.first()?;
     if !surfaces.contains_key(&surface) {
-        return None;
+        // Keep faces with unreadable surfaces so transfer_groups can withhold just this face
+        // instead of failing completeness for the entire body group.
+        let mut loop_ids = Vec::new();
+        for &reference in &references[1..] {
+            if loops
+                .get(&reference)
+                .is_none_or(|loop_| loop_.surface != surface)
+            {
+                return None;
+            }
+            loop_ids.push(reference);
+        }
+        return (!loop_ids.is_empty()).then_some(B5Face {
+            object_id: record.object_id,
+            surface,
+            loops: loop_ids,
+            terminal_control: record.terminal_control,
+        });
     }
     canonical_surface_id_cached(surface_aliases, surface, canonical_aliases)?;
     let mut loop_ids = Vec::new();
@@ -5985,9 +6042,6 @@ fn parse_loop(
     surfaces: &BTreeMap<u32, B5Surface>,
 ) -> Option<B5Loop> {
     let surface = record.surface;
-    if !surfaces.contains_key(&surface) {
-        return None;
-    }
     for member in &record.members {
         if (parsed_pcurves
             .get(&member.pcurve)

@@ -459,6 +459,7 @@ pub(crate) fn try_decode_freeform_surfaces(
             &logical_streams,
             &shown_ids,
             Some(&selection_budget),
+            Some(refusal),
         );
         let (
             object_stream_run_count,
@@ -1098,7 +1099,8 @@ pub(crate) fn try_decode_freeform_surfaces(
         if !owned_patch_complete {
             let line_profiles = admitted!(consolidated_line_profiles(
                 &scan.data,
-                &consolidated_records
+                &consolidated_records,
+                refusal,
             ));
             for profile in &line_profiles {
                 let id = profile.curve.id.clone();
@@ -2035,10 +2037,13 @@ struct ConsolidatedLineProfile {
 fn consolidated_line_profiles(
     data: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<ConsolidatedLineProfile>, cadmpeg_core::CodecError> {
     let mut profiles = Vec::new();
     for (index, line) in
-        crate::families::b2::records::b2_line_profiles_from_records(data, records).enumerate()
+        crate::families::b2::records::b2_line_profiles_with_refusals(data, records, Some(refusal))
+            .into_iter()
+            .enumerate()
     {
         let id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "consolidated", "line-profile-curve"),
@@ -2849,7 +2854,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
     append_consolidated_line_profiles(
         ir,
         annotations,
-        consolidated_line_profiles(data, records)?,
+        consolidated_line_profiles(data, records, refusal)?,
         admission,
     )?;
 
@@ -4707,6 +4712,7 @@ mod tests {
             &[float_stream.clone(), topology.clone()],
             &std::collections::HashSet::new(),
             None,
+            None,
         );
         assert!(selection.selected());
         assert_eq!(selection.source(), topology);
@@ -4730,6 +4736,7 @@ mod tests {
             &[topology],
             &std::collections::HashSet::new(),
             Some(&budget),
+            None,
         );
 
         assert_eq!(selection.run_count(), 1);

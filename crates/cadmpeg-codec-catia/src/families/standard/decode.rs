@@ -2488,11 +2488,12 @@ fn try_decode_standard_population<'a>(
         refusal,
     ));
     let standard_limit_curve_count = object_streams.limit_curves.len();
-    let revolution_record_count = crate::families::b2::records::b2_revolutions_from_records(
+    let revolution_record_count = crate::families::b2::records::b2_revolutions_with_refusals(
         &scan.data,
         consolidated_records,
+        Some(refusal),
     )
-    .count();
+    .len();
     let face_frame_vectors = match fbb::standard_face_frame_vectors(ctx, standard_spine, records.len()) {
         Ok(vectors) => vectors,
         Err(error) => return Some(Err(error)),

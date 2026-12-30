@@ -276,3 +276,62 @@ fn offset_to_missing_surface_withholds_face_and_keeps_other_face() {
         "unexpected withheld face note: {withheld:?}"
     );
 }
+
+#[test]
+fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
+    use crate::families::b5::graph::B5BodyGroup;
+
+    let mut graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(
+            ctx,
+            &b5_closed_triangle_stream(),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse")
+    .expect("graph");
+    // Add a second face referencing missing surface 999 inside the same body group,
+    // and make the group fail planning by dropping face 500's loop so plan_result is None.
+    let mut bad_face = graph.faces[0].clone();
+    bad_face.object_id = 501;
+    bad_face.surface = 999;
+    bad_face.loops = vec![401];
+    graph.faces.push(bad_face);
+    let mut empty_face = graph.faces[0].clone();
+    empty_face.loops.clear();
+    graph.faces[0] = empty_face;
+    let group = B5BodyGroup {
+        object_id: 700,
+        faces: vec![500, 501],
+    };
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let payload =
+        cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string()).expect("id");
+    let outcome = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+        crate::families::b5::transfer::transfer_groups(
+            &mut ir,
+            &mut annotations,
+            &mut graph,
+            &[group],
+            &payload,
+            &mut refusal,
+            &mut admission,
+        )
+    })
+    .expect("transfer_groups");
+    assert_eq!(outcome.refused, vec![500, 501]);
+    let notes = refusal.take_notes();
+    let withheld = notes
+        .iter()
+        .find(|loss| loss.code == crate::loss::CatiaLossCode::TopologyB5FacesWithheld.kind())
+        .expect("withheld face note");
+    assert!(
+        !withheld
+            .message
+            .contains("remaining closed faces are emitted"),
+        "refused group must not claim remaining faces were emitted: {withheld:?}"
+    );
+}

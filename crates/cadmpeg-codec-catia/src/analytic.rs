@@ -147,11 +147,12 @@ pub(crate) fn sphere_angular_ranges_are_valid(
     azimuth_range: [f64; 2],
     latitude_range: [f64; 2],
 ) -> bool {
+    const LATITUDE_END_EPS: f64 = 4.0 * f64::EPSILON * std::f64::consts::FRAC_PI_2;
     azimuth_range[0] < azimuth_range[1]
         && azimuth_range[1] - azimuth_range[0] <= std::f64::consts::TAU
-        && -std::f64::consts::FRAC_PI_2 <= latitude_range[0]
+        && -std::f64::consts::FRAC_PI_2 - LATITUDE_END_EPS <= latitude_range[0]
         && latitude_range[0] < latitude_range[1]
-        && latitude_range[1] <= std::f64::consts::FRAC_PI_2
+        && latitude_range[1] <= std::f64::consts::FRAC_PI_2 + LATITUDE_END_EPS
 }
 
 /// Whether a sphere class-`1d` great-circle pcurve maps intrinsic station `t`

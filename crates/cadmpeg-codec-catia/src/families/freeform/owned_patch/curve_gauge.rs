@@ -125,22 +125,7 @@ impl<'a> Plain<'a> {
         poles
             .get_mut(..=degree)?
             .copy_from_slice(self.poles.get(first..=pole_end)?);
-        for level in 1..=degree {
-            for index in (level..=degree).rev() {
-                let fi = first.checked_add(index)?;
-                let low = *self.knots.get(fi)?;
-                let high_idx = fi.checked_add(degree)?.checked_add(1)?.checked_sub(level)?;
-                let high = *self.knots.get(high_idx)?;
-                let part = (t - low) / (high - low);
-                let prev_idx = index.checked_sub(1)?;
-                let [before, at] = [poles[prev_idx], poles[index]];
-                poles[index] = [
-                    before[0] * (1.0 - part) + at[0] * part,
-                    before[1] * (1.0 - part) + at[1] * part,
-                    before[2] * (1.0 - part) + at[2] * part,
-                ];
-            }
-        }
+        cadmpeg_ir::eval::de_boor_blend(degree, &self.knots, first, t, &mut poles, None, 0.0)?;
         Some(poles[degree].into())
     }
 }

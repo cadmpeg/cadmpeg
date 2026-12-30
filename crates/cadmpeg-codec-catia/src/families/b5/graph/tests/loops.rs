@@ -323,6 +323,33 @@ fn an_offset_lies_on_the_side_that_the_sign_of_its_distance_states() {
 }
 
 #[test]
+fn an_offset_through_a_cache_wakes_when_the_cache_source_resolves_in_a_later_wave() {
+    let mut cache_payload = vec![0x81];
+    cache_payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(2));
+    for value in [3.0_f64, 0.0, 0.0, 1.0, 1.0] {
+        cache_payload.extend_from_slice(&value.to_le_bytes());
+    }
+    let cache = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x31,
+        object_id: 3,
+        payload: cache_payload,
+    };
+    let graph = carrier_graph(&[
+        plane_record(1),
+        copy_record(2, 6, 1.0, [0.0, 0.0, 0.0]),
+        copy_record(6, 1, 1.0, [0.0, 0.0, 0.0]),
+        cache,
+        offset_record(4, 3, 1, 3.0),
+    ]);
+    assert!(
+        graph.offset_surfaces.contains_key(&4),
+        "offset 4 must wake when indirect cache source 2 resolves in wave 1"
+    );
+}
+
+#[test]
 fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
     let ball = |object_id: u32| {
         let mut record = crate::test_support::test_a5a8::a8_freeform_curve_stream();

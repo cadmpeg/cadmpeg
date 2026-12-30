@@ -878,18 +878,7 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
         relative_close(stored.get(), sphere.expected_origin, SPHERE_CHART_RELATIVE)
     });
     (right_handed && origin_agrees).then_some(())?;
-    let [reference, _, pole] = sphere.scaled_frame;
-    let frame = OrthonormalFrame3::from_units(
-        UnitVector3::normalized(pole.get())?,
-        UnitVector3::normalized(reference.get())?,
-    )?;
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::new(
-            sphere.center,
-            frame,
-            sphere.radius.into(),
-        ),
-    ));
+    let geometry = sphere.surface()?;
     let scale = FiniteReal::new(1.0 / sphere.construction_radius.get())?;
     Some((geometry, [scale, scale]))
 }

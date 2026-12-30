@@ -533,6 +533,19 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
         "refused non-positive weight must record a loss note"
     );
     assert!(rational([1.0, 0.0]).is_none());
+    let mut nan_weight_refusal = crate::nurbs::LaneRefusals::new();
+    let mut nan_weight = payload[..tail].to_vec();
+    nan_weight[2] = 1;
+    for weight in [1.0_f64, f64::NAN] {
+        nan_weight.extend_from_slice(&weight.to_le_bytes());
+    }
+    nan_weight.extend_from_slice(&payload[tail..]);
+    assert!(parse_nurbs_pcurve(&nan_weight, 2, 7, Some(&mut nan_weight_refusal)).is_none());
+    assert_eq!(
+        nan_weight_refusal.note_count(),
+        1,
+        "non-finite NaN weight must record a refusal loss note"
+    );
     let limit_past_its_arc = |mode: u8, weights: &[f64]| {
         let mut stored = vec![0x81, 0x87, mode, 0];
         for value in [1_u32, 0, 0, 3, 0] {
