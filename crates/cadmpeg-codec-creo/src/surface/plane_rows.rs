@@ -143,7 +143,7 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
             scalar::replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
                 .filter(|value| value.is_finite())?
         }
-        0x19..=0x4a => lattice(head, view)?,
+        0x19..=0x4a => scalar::decode_grouped_ieee_f64(head, view)?,
         0xe4..=0xe7 => {
             let at = view.position().checked_sub(1)?;
             let (count, end) = psb::repeat_run(body, at, psb::reference_repeat_count)?;
@@ -153,12 +153,6 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
         _ => leading_bytes(&scalar::dict_head(head)?.to_be_bytes(), view.take(6)?)?,
     };
     Some((value, 1))
-}
-
-fn lattice(head: u8, view: &mut View<'_>) -> Option<f64> {
-    let mut raw = [0; 8];
-    scalar::decode_grouped_ieee(head, view, &mut raw)?;
-    View::f64_be_at(&raw, 0)
 }
 
 fn leading_bytes(lead: &[u8], tail: &[u8]) -> Option<f64> {

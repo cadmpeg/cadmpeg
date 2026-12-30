@@ -2407,7 +2407,7 @@ fn cylinder_across_diameter(
 
 fn type24_round_edge_shell_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     match body {
-        [0x1b | 0x34, _, 0x00, ..] => Some(3),
+        [head @ (0x1b | 0x34), _, 0x00, ..] => scalar::grouped_ieee_width(*head),
         [0x5a, 0xb2, ..] => Some(2),
         [0x39, 0x19 | 0x29, 0x00, ..] => Some(3),
         [0x18, ..] => Some(1),

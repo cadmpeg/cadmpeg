@@ -238,13 +238,7 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let len = match head {
         0x00..=0x02 => usize::from(head).checked_add(3)?,
         0x04..=0x10 | 0x18 => 1,
-        0x19..=0x4a => match crate::scalar::grouped_ieee_variant(head)?.1 {
-            0 => 8,
-            1 | 2 => 3,
-            3 => 4,
-            4 => 7,
-            _ => return None,
-        },
+        0x19..=0x4a => crate::scalar::grouped_ieee_width(head)?,
         0x4b..=0xdf => 7,
         0xea | 0xee => 4,
         0xeb => 5,
