@@ -37,6 +37,18 @@ impl SketchScaledAtom {
     }
 }
 
+impl super::fixed::Fixed7Scalar for SketchScaledAtom {
+    fn raw(self) -> [u8; 7] {
+        self.raw()
+    }
+    fn value(self) -> f64 {
+        self.value()
+    }
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
+        Self::from_wire(value, raw)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "MixedWire", into = "MixedWire")]
 pub(crate) struct SketchMixedScalars {
@@ -77,41 +89,6 @@ impl TryFrom<MixedWire> for SketchMixedScalars {
             binary32: ShiftedBinary32::from_wire(wire.binary32, *wire.raw_binary32)
                 .map_err(|error| format!("binary32_value/binary32_raw_value: {error}"))?,
         })
-    }
-}
-
-pub(crate) mod pair_wire {
-    use super::SketchScaledAtom;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    struct Wire {
-        values: [f64; 2],
-        raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
-    }
-
-    pub(crate) fn serialize<S: Serializer>(
-        values: &[SketchScaledAtom; 2],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        Wire {
-            values: values.map(SketchScaledAtom::value),
-            raw_values: values.map(SketchScaledAtom::raw).map(Into::into),
-        }
-        .serialize(serializer)
-    }
-
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<[SketchScaledAtom; 2], D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        let [a, b] = std::array::from_fn(|i| {
-            SketchScaledAtom::from_wire(wire.values[i], *wire.raw_values[i])
-        });
-        Ok([
-            a.map_err(serde::de::Error::custom)?,
-            b.map_err(serde::de::Error::custom)?,
-        ])
     }
 }
 

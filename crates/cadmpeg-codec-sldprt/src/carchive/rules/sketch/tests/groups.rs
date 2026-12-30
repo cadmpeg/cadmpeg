@@ -3,7 +3,7 @@
 
 use crate::carchive::reader::{Ptr, Reader, V};
 use crate::carchive::reader::{WalkedEntry, WalkedForm, WalkedOffset, WalkedRow};
-use crate::carchive::rules::sketch::{core, linpatt, offset_dimension, polygon, Rel};
+use crate::carchive::rules::sketch::{core, linpatt, offset_dimension, polygon, slot, Rel};
 use crate::test_support::carchive::read_with_classes;
 
 const LINE: u16 = 0x8001;
@@ -48,8 +48,10 @@ fn a_polygon_entry_names_its_ordinal_and_its_center() {
     let entry_read = read(&bytes, |reader| polygon(reader, 6));
     let form = WalkedForm::Polygon {
         ordinal: 2,
+        sides: 6,
         circle: Some(4),
         center: Some(3),
+        at: [0.0; 2],
     };
     let entry = WalkedEntry {
         id: Some(5),
@@ -147,4 +149,15 @@ fn an_offset_dimension_names_what_it_sizes() {
     assert_eq!(dimension("sgOffsetDim"), offset(false));
     assert_eq!(dimension("sgSkOffsetDim"), offset(true));
     assert_eq!(dimension("sgPntPntDist"), None);
+}
+
+#[test]
+fn a_slot_keeps_where_its_record_head_stands() {
+    let mut bytes = words(&[1, 0, 2, 0]);
+    bytes.extend_from_slice(&[0; 72]);
+    for index in 0..6 {
+        bytes.extend(handle(if index < 4 { LINE } else { POINT }, Some(index)));
+    }
+    let slots = read(&bytes, |reader| slot(reader).map(|_| reader.slots.clone()));
+    assert_eq!(slots.ok(), Some(vec![8]));
 }

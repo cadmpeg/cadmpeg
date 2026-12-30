@@ -1828,13 +1828,13 @@ fn structure_item(id: u64, exchange: &Exchange, entity_ids: &EntityIds<'_>) -> P
     }
     let callout = entity_ids.callouts.get(&id).copied();
     let annotation = ids::presentation(kind!("pmi"), callout.unwrap_or(id));
-    let annotates = record.partials.iter().any(|partial| {
-        partial.name == "DATUM"
-            || partial.name == "DATUM_SYSTEM"
-            || partial.name.starts_with("DIMENSIONAL_")
-            || partial.name.ends_with("_TOLERANCE")
-            || super::pmi::is_presentation_annotation(&partial.name)
-            || super::pmi::is_callout_name(&partial.name)
+    let annotates = record.any_partial(|name| {
+        name == "DATUM"
+            || name == "DATUM_SYSTEM"
+            || name.starts_with("DIMENSIONAL_")
+            || name.ends_with("_TOLERANCE")
+            || super::pmi::is_presentation_annotation(name)
+            || super::pmi::is_callout_name(name)
     });
     if annotates && entity_ids.pmi.contains(annotation.as_str()) {
         return PresentationItem::Pmi {

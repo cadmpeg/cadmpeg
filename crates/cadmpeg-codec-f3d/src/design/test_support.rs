@@ -605,7 +605,7 @@ pub(crate) fn selection_envelope_head(
     bytes.push(1);
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
     if let Some(type_id) = type_id {
-        crate::test_support::lp_ascii(&mut bytes, type_id);
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, type_id);
     }
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&presence.to_le_bytes());

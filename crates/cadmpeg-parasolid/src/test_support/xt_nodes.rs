@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::xt::driver::MISSING_TOLERANCE;
+use crate::records::fields::NULL_REAL as MISSING_TOLERANCE;
 
 const NULL: u16 = 1;
 
