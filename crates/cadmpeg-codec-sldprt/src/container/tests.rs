@@ -1015,6 +1015,8 @@ mod auxiliary_refusal;
 fn embedded_document_sections_are_the_imported_folder_and_document_extensions() {
     use super::is_embedded_document;
     assert!(is_embedded_document("ImportedComp/Pin"));
+    assert!(is_embedded_document("importedcomp/part1"));
+    assert!(is_embedded_document("ImportedComp\\part1"));
     assert!(is_embedded_document("Box.SLDASM"));
     assert!(is_embedded_document("folder/pin.sldprt"));
     assert!(!is_embedded_document("Contents/Config-0"));
@@ -1298,4 +1300,49 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
             .iter()
             .any(|field| field.ends_with(": malformed property set")));
     }
+}
+
+#[test]
+fn a_truncated_wrapped_compound_header_is_given_up() {
+    let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    wrapper.extend_from_slice(&[0x04, 0x00, 0x00, 0x00]);
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    source[1024..1024 + wrapper.len()].copy_from_slice(&wrapper);
+    source[1024 + wrapper.len()..5120].fill(0);
+    let scan = crate::test_support::container::scan(&source);
+    let [stream] = scan.compound_streams.as_slice() else {
+        panic!("one CFB stream");
+    };
+    assert_eq!(stream.decoded_payload, None);
+    let [given_up] = scan.given_up.as_slice() else {
+        panic!("the truncated wrapper is given up once");
+    };
+    assert_eq!(given_up.kind(), super::WRAPPED_MEMBER_PART);
+    assert_eq!(given_up.stream(), Some(&stream.path));
+}
+
+#[test]
+fn backslash_paths_match_sldprt_and_features_manifest_classifiers() {
+    assert!(super::is_features_manifest_name(Some(r"Contents\Features")));
+    assert!(super::is_features_manifest_name(Some(
+        r"Contents\Features__ZLB"
+    )));
+    assert!(compound_paths_are_sldprt(|test| {
+        ["Header2", r"Contents\Config-0-ResolvedFeatures"]
+            .into_iter()
+            .any(test)
+    }));
+}
+
+#[test]
+fn decode_wrapped_payload_rejects_truncated_zero_and_trailing_bytes() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut truncated_zero = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    truncated_zero.extend_from_slice(&[0; 4]);
+    let view = cadmpeg_core::decode::View::over_retained(&truncated_zero);
+    assert!(matches!(
+        super::decode_wrapped_payload(&ctx, view).unwrap(),
+        super::StreamPayload::Unreadable(range) if range == (0..truncated_zero.len())
+    ));
 }
