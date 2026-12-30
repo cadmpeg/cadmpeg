@@ -944,7 +944,7 @@ impl SourceUnitCarriers {
         &'a self,
         ir: &'a CadIr,
         procedural_id: &cadmpeg_ir::ids::ProceduralSurfaceId,
-    ) -> Option<&'a cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurface> {
+    ) -> Option<&'a cadmpeg_ir::geometry::ProceduralSurface> {
         let position = cached_index_position(
             &self.fallback_procedural_surface_indices,
             &ir.geometry.procedural_surfaces,
