@@ -265,7 +265,19 @@ impl WalkMut for CurrentState {
     }
 }
 
-walk_fields! {
+/// The definition of an override belongs to the feature it overrides, so the
+/// caller walks it as that feature's.
+impl Walk for FeatureStateOverride {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        _: &DecodeContext<'_>,
+        _: &mut V,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
+
+walk_mut_fields! {
     struct FeatureStateOverride { suppressed: _, definition }
 }
 

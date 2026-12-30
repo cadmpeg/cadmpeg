@@ -95,7 +95,7 @@ pub(crate) fn curves<'a>(
     for entity in entities.iter().filter(|entity| &entity.sketch == sketch) {
         let arranged = ArrangedEntity::from(entity);
         match arranged.role() {
-            EntityRole::Construction | EntityRole::Point => continue,
+            EntityRole::Construction | EntityRole::Point => {}
             EntityRole::NonCurve => {
                 if matches!(
                     &entity.definition,
