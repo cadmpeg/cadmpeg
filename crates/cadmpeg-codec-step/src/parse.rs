@@ -2158,7 +2158,7 @@ fn valid_schema_population(
         if decoded_bytes(address, implementation_level).is_none()
             || !valid_optional_string(time_stamp, implementation_level, valid_timestamp_text)
             || !valid_optional_string(digest, implementation_level, |text| {
-                valid_base64_text(text.as_bytes())
+                cadmpeg_ir::part21::lex::valid_base64_text(text.as_bytes())
             })
         {
             return false;
@@ -2433,47 +2433,6 @@ fn parse_ascii_digits(bytes: &[u8]) -> Option<usize> {
         let digit = usize::from(byte.checked_sub(b'0')?);
         value.checked_mul(10_usize)?.checked_add(digit)
     })
-}
-
-fn valid_base64_text(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return false;
-    }
-    let mut quantum_len = 0_usize;
-    let mut padding = 0_usize;
-    let mut finished = false;
-    for &byte in bytes {
-        let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
-        if finished || (padding != 0 && is_alphabet) {
-            return false;
-        }
-        if is_alphabet {
-            let Some(next) = quantum_len.checked_add(1_usize) else {
-                return false;
-            };
-            quantum_len = next;
-        } else if byte == b'=' {
-            if quantum_len < 2 || padding == 2 {
-                return false;
-            }
-            let Some(next_pad) = padding.checked_add(1_usize) else {
-                return false;
-            };
-            let Some(next_len) = quantum_len.checked_add(1_usize) else {
-                return false;
-            };
-            padding = next_pad;
-            quantum_len = next_len;
-        } else {
-            return false;
-        }
-        if quantum_len == 4 {
-            finished = padding != 0;
-            quantum_len = 0;
-            padding = 0;
-        }
-    }
-    quantum_len == 0
 }
 
 fn decoded_string(value: &Value, implementation_level: ImplementationLevel) -> Option<String> {

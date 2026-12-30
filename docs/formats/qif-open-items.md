@@ -12,24 +12,24 @@
 
 ### QIF-02. Exact B-rep curve and surface parameterization (`Curve12Set`, `Curve13Set`, `SurfaceSet`)
 
-**Question.** How do QIF 3.0 analytic surfaces (`<Plane>`, `<Cylinder>`, `<Cone>`, `<Sphere>`, `<Torus>`), `<Nurbs23>` knot multiplicities and weights, `<Curve12>` parameter-space curves, and `<Loop>`/`<CoEdge>` orientation flags map to canonical B-rep trim domains?
+**Question.** Across diverse QIF 3.0 authoring tools, do exporter-specific `<Nurbs23>` knot conventions, `<Curve12>` trim domains, and `<Face>`/`<CoEdge>` `turned` flags vary when paired with procedural or offset surfaces?
 
-**Known.** `<TopologySet>` stores `<Body>`, `<Shell>`, `<Face>`, `<Loop>`, `<Edge>`, and `<Vertex>` nodes referencing `<GeometrySet>` `<SurfaceSet>`, `<Curve13Set>`, `<Curve12Set>`, and `<PointSet>` records by positive integer `<Id>`.
+**Known.** `cadmpeg-codec-qif` lowers `<PointSet>`, `<Curve13Set>` (line, circle/arc, ellipse, NURBS), `<Curve12Set>` (line, circle/arc, NURBS), `<SurfaceSet>` (`<Plane>`, `<Cylinder>`, `<Cone>`, `<Sphere>`, `<Torus>`, `<Nurbs23>` and their `*23` variants), and `<TopologySet>` (`<VertexSet>`, `<EdgeSet>`, `<LoopSet>`, `<FaceSet>`, `<ShellSet>`, `<BodySet>`) into neutral CADIR B-rep with `mm_per_unit` scaling, `turned` orientation flags, `closed` solid/sheet classification, and shared-edge `radial_next` wiring. Unsupported or incomplete exact B-rep records emit `qif/brep.decode-pending`.
 
-**Need.** Export a single cylinder with a through-hole and a NURBS blend face as QIF 3.0 B-rep and compare the exact `<SurfaceSet>`, `<Curve13Set>`, `<Curve12Set>`, and `<Face>`/`<Loop>`/`<CoEdge>` records against an independently validated STEP AP242 export of the same solid.
+**Need.** Cross-check multi-exporter QIF 3.0 B-rep outputs (for example a cylinder with a through-hole and a NURBS blend face, plus offset/procedural surfaces) against independently validated STEP AP242 exports of the same solids.
 
 ### QIF-03. Semantic PMI and GD&T linkage across `Features`, `Characteristics`, and `TopologySet`
 
-**Question.** How do `<FeatureNominal>` `<EntityInternalIds>`, `<DatumDefinition>`, `<DatumReferenceFrame>`, and `<CharacteristicItem>` modifier records bind GD&T callouts to B-rep faces, edges, and annotation presentation planes?
+**Question.** Across QIF 3.0 exporters, how are annotation presentation planes (`<ViewSet>`), composite feature-control frames, and projected tolerance zones encoded alongside `<DatumDefinitions>`, `<DatumReferenceFrames>`, `<Features>`, and `<Characteristics>`?
 
-**Known.** QIF splits PMI across `<DatumDefinitions>`, `<DatumReferenceFrames>`, `<Features>` (`FeatureDefinitions`, `FeatureNominals`, `FeatureItems`), and `<Characteristics>` (`CharacteristicDefinitions`, `CharacteristicNominals`, `CharacteristicItems`), linked by integer `<Id>` references.
+**Known.** `cadmpeg-codec-qif` lowers `<DatumDefinitions>`, `<DatumReferenceFrames>` (with precedence and material modifiers), and supported geometric/dimensional `<Characteristics>` into neutral CADIR `PmiAnnotation` records bound via `<FeatureNominal>/<EntityInternalIds>` (and `<FeatureItem>`) to lowered B-rep `Face`, `Edge`, `Vertex`, and `Body` IDs while retaining all typed records in the `qif` native arenas. Unsupported or incomplete PMI records emit `qif/pmi.decode-pending`.
 
-**Need.** Export a bracket with datum A on a planar face, datum B on a cylindrical bore, and a true-position characteristic referencing datum frame `[A|B]` at MMC, then map the complete reference chain from `<CharacteristicItem>` through `<FeatureNominal>` to `<Face>` and `<ViewSet>`.
+**Need.** Compare real multi-exporter bracket files carrying datums, DRFs, composite frames, projected zones, and `<ViewSet>` presentation planes to verify remaining exporter-specific linkage patterns.
 
 ### QIF-04. `OtherUnits` scoped overrides on characteristics and measurement results
 
-**Question.** Which elements may reference `<FileUnits>/<OtherUnits>` unit overrides, and how do per-characteristic unit attributes take precedence over `<PrimaryUnits>`?
+**Question.** Which additional elements across `<Characteristics>`, `<Features>`, and `<Results>` may carry `<FileUnits>/<OtherUnits>` references in exporter output, and what precedence rules apply when both `unitId` and `linearUnit`/`angularUnit` attributes appear?
 
-**Known.** `<FileUnits>` provides `<PrimaryUnits>` for document-wide linear and angular scaling and optional `<OtherUnits>` entries for alternate units.
+**Known.** `cadmpeg-codec-qif` resolves `<FileUnits>/<OtherUnits>` (both direct and nested `<Units>` children) by `unitId` as well as `linearUnit`/`angularUnit`/`unit` attributes on `<CharacteristicDefinition>`, `<CharacteristicNominal>`, and `<ToleranceValue>`/`<TargetValue>` elements, converting neutral PMI values to canonical millimeters/radians while preserving raw values and unit metadata in the `qif` native arenas.
 
-**Need.** Export a metric part carrying one inch-specified tolerance characteristic under `<OtherUnits>` and inspect the `<CharacteristicDefinition>` unit attribute and `<OtherUnits>` reference structure.
+**Need.** Inspect exporter-produced metric parts carrying inch-specified tolerances and measurement results to confirm cross-exporter attribute precedence across `<Characteristics>` and `<Results>`.

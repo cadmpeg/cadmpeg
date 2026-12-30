@@ -44,14 +44,10 @@ const COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const CURVE_PLANE_NORMAL_EPSILON: f64 = 1.0e-10;
 
 pub(crate) fn curve_is_line(curve: &Curve) -> bool {
-    fn is_line(geometry: &SolvedCurveGeometry) -> bool {
-        match geometry {
-            SolvedCurveGeometry::Line(_) => true,
-            SolvedCurveGeometry::Transformed(placed) => is_line(placed.basis()),
-            _ => false,
-        }
-    }
-    curve.geometry.solved().is_some_and(is_line)
+    curve
+        .geometry
+        .solved()
+        .is_some_and(|geometry| matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_)))
 }
 
 pub(super) fn planar_polyline_has_self_intersection(points: &[[f64; 2]]) -> bool {

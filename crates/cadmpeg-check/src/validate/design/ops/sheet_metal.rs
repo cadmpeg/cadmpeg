@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::picks::{self, Class};
-use super::{assembly, error, warning, Site};
+use super::{assembly, error, missing_record, warning, Site};
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
@@ -213,9 +213,10 @@ pub(super) fn check_sheet_metal(
                 .is_none_or(|scope| record.scope.as_str() == scope)
         });
         if !in_scope {
-            error(
+            missing_record(
                 findings,
                 site.entity,
+                rule.as_str(),
                 cadmpeg_ir::rule!(
                     "design.sheet-metal-rule-no-rule-feature",
                     "sheet-metal rule {} is no rule of the feature's scope",

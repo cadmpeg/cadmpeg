@@ -1296,3 +1296,15 @@ fn presentation_view_composite_and_offset_curves_emit_no_false_unresolved_warnin
         "unexpected false unresolved warnings for plane curves: {warnings:#?}"
     );
 }
+
+#[test]
+fn offset_curve_2d_accepts_unknown_self_intersect() {
+    use std::f64::consts::{PI, TAU};
+    let decoded = half_circle_sheet_in_degrees(
+        "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE(180.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+#75=OFFSET_CURVE_2D('',#76,1.,.U.);
+#76=CIRCLE('',#72,6.);",
+    );
+    assert_kept_trim(&decoded, [PI, TAU], true);
+    assert_valid(decoded.ir());
+}
