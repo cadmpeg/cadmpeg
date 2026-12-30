@@ -2712,6 +2712,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 Some(PrefetchedSlot::Ready(fork)) => Some(fork),
                 _ => None,
             };
+            let checked = conflict_surfaces(&tasks[cursor]);
             if !commit_conflict_aware_step(
                 grids,
                 (&tasks[cursor], &tasks[cursor + 1..]),
@@ -2722,12 +2723,18 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             )? {
                 return Ok(());
             }
+            for surface in checked.into_iter().flatten() {
+                if !is_warm(grids, surface) {
+                    unwarmed.insert(surface);
+                }
+            }
             cursor += 1;
         }
         if cursor >= tasks.len() {
             break;
         }
         let Some(inputs) = ahead() else {
+            let checked = conflict_surfaces(&tasks[cursor]);
             prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
@@ -2738,6 +2745,11 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 &mut take,
             )? {
                 return Ok(());
+            }
+            for surface in checked.into_iter().flatten() {
+                if !is_warm(grids, surface) {
+                    unwarmed.insert(surface);
+                }
             }
             cursor += 1;
             continue;
@@ -2839,6 +2851,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             },
         );
         if forks.is_empty() {
+            let checked = conflict_surfaces(&tasks[cursor]);
             prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
@@ -2849,6 +2862,11 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 &mut take,
             )? {
                 return Ok(());
+            }
+            for surface in checked.into_iter().flatten() {
+                if !is_warm(grids, surface) {
+                    unwarmed.insert(surface);
+                }
             }
             cursor += 1;
             continue;
@@ -5260,6 +5278,7 @@ pub(super) fn restate_departures(
     ir: &mut CadIr,
     statements: &[(PcurveId, DepartureStatement)],
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
+    solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<usize, ResourceLimit> {
     restate_departures_within(
         ctx,
@@ -5267,6 +5286,7 @@ pub(super) fn restate_departures(
         statements,
         (reordered, rails),
         COMPLETED_PCURVE_STATEMENT_WORK,
+        solves,
     )
 }
 
@@ -5276,6 +5296,7 @@ pub(super) fn restate_departures_within(
     statements: &[(PcurveId, DepartureStatement)],
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
     statement_work: usize,
+    solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<usize, ResourceLimit> {
     struct Restated<'a> {
         position: usize,
@@ -5316,7 +5337,14 @@ pub(super) fn restate_departures_within(
             })
             .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let workers = cadmpeg_core::parallelism();
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = (held.len() >= 2 && max_workers > 1)
+            .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
+            .flatten();
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
+            .max(1);
         if workers > 1 && held.len() >= 2 {
             index.warm_procedural();
         }

@@ -5,6 +5,7 @@
 pub(crate) mod record;
 pub(crate) mod sketch;
 pub(crate) mod table;
+pub(crate) mod view;
 
 use serde_json::Value;
 
@@ -12,6 +13,16 @@ use serde_json::Value;
 pub(crate) const OPERANDS: &str = "cadmpeg:op";
 /// The relationship that holds the prims a record names.
 pub(crate) const REFERENCES: &str = "cadmpeg:op:_references";
+
+/// The schema of the engineering data of a physical material.
+pub(crate) const MATERIAL_DATA_API: &str = "CadmpegMaterialDataAPI";
+/// The typed properties of [`MATERIAL_DATA_API`]: the field, the type, and the
+/// property.
+pub(crate) const MATERIAL_DATA: [(&str, &str, &str); 3] = [
+    ("designation", "string", "cadmpeg:material:designation"),
+    ("family", "token", "cadmpeg:material:family"),
+    ("description", "string", "cadmpeg:material:description"),
+];
 
 pub(crate) const DESIGN: &str = "CadmpegDesign";
 pub(crate) const HISTORY: &str = "CadmpegHistory";
@@ -133,6 +144,43 @@ pub(crate) const ARENAS: &[Arena] = &[
         "publication",
         "Publication",
     )),
+    unnamed(scoped(arena(
+        "design",
+        "configuration_rules",
+        "design",
+        "configurationRules",
+        "ConfigurationRules",
+    ))),
+    scoped(arena("design", "welds", "design", "weld", "Weld")),
+    scoped(arena(
+        "design",
+        "cable_routes",
+        "design",
+        "cableRoute",
+        "CableRoute",
+    )),
+    scoped(arena(
+        "design",
+        "motion_studies",
+        "design",
+        "motionStudy",
+        "MotionStudy",
+    )),
+    unnamed(scoped(arena(
+        "design",
+        "motion_traces",
+        "design",
+        "motionTrace",
+        "MotionTrace",
+    ))),
+    scoped(arena(
+        "design",
+        "contact_sets",
+        "design",
+        "contactSet",
+        "ContactSet",
+    )),
+    arena("model", "saved_views", "presentation", "savedView", "View"),
     arena("model", "pmi", "presentation", "annotation", "Annotation"),
     arena("model", "attributes", "design", "attribute", "Attribute"),
     arena(
