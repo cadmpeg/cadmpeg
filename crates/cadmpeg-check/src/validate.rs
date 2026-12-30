@@ -613,8 +613,8 @@ fn validate_model_findings_with_index<'ir>(
         Pass::plain(&["topology"], |findings| {
             check_tolerances(ir, findings);
         }),
-        Pass::new(&["topology"], |ctx, findings| {
-            topology::check_references_with(ctx, ir, ids, &doc_records, findings)
+        Pass::plain(&["topology"], |findings| {
+            topology::check_non_entity_references(ir, ids, findings);
         })
         .first(),
         Pass::plain(&["topology"], |findings| {
@@ -678,7 +678,7 @@ fn validate_model_findings_with_index<'ir>(
         Pass::plain(&["drawings"], |findings| {
             drawings::check_drawings(ids, findings);
         }),
-        Pass::new(&["referential_integrity"], |ctx, findings| {
+        Pass::new(&["referential_integrity", "topology"], |ctx, findings| {
             referential_integrity::check_typed_references_sync_with(
                 ctx,
                 ir,
@@ -687,7 +687,6 @@ fn validate_model_findings_with_index<'ir>(
                 findings,
             )
         })
-        .reading(|finding| finding.check == Check::ReferentialIntegrity)
         .first(),
         Pass::new(&["products"], |ctx, findings| {
             let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
