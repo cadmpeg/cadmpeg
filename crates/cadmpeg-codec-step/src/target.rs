@@ -16,8 +16,8 @@ use cadmpeg_ir::native::NativeToken;
 use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
-    write_step_member_with_refs, write_step_outcome_overlay_sink_with_local_splines,
-    write_step_outcome_overlay_with_local_splines, EdgeRecoveryOverlay,
+    write_step_member_with_refs, write_step_outcome_overlay_sink_with_native,
+    write_step_outcome_overlay_with_native, EdgeRecoveryOverlay, StepNativeExportData,
 };
 use crate::loss::StepLossCode;
 use crate::stpx::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
@@ -60,30 +60,42 @@ pub(crate) fn plan(
         schema,
         codec.options.refuse_lossy_local_splines,
     )?;
+    let mfg_histories = crate::export::manufacturing::load_histories(input.ir.native.own(token));
+    let task_graphs = crate::export::manufacturing::load_task_graphs(input.ir.native.own(token));
+    let mfg_losses = crate::export::manufacturing::plan_losses(
+        &mfg_histories,
+        &task_graphs,
+        schema,
+        codec.options.manufacturing_links_policy.refuse_lossy(),
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
+    let native_export = StepNativeExportData {
+        locally_refined: &local_splines,
+        manufacturing_histories: &mfg_histories,
+    };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
-        let outcome = write_step_outcome_overlay_sink_with_local_splines(
+        let outcome = write_step_outcome_overlay_sink_with_native(
             &placed,
             &mut sink,
             schema,
             &codec.options,
             recovered.overlay,
-            &local_splines,
+            native_export,
             context,
         )?;
         (outcome, Some(sink.finish()))
     } else {
-        let outcome = write_step_outcome_overlay_with_local_splines(
+        let outcome = write_step_outcome_overlay_with_native(
             &placed,
             &mut bytes,
             schema,
             &codec.options,
             recovered.overlay,
-            &local_splines,
+            native_export,
             context,
         )?;
         (outcome, None)
@@ -91,6 +103,7 @@ pub(crate) fn plan(
     let mut losses = outcome.losses;
     losses.extend(placement_losses);
     losses.extend(local_spline_losses);
+    losses.extend(mfg_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -107,6 +120,13 @@ pub(crate) fn plan(
             native_dispositions.arena(
                 "step",
                 crate::native::LOCALLY_REFINED_SPLINES_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !mfg_histories.is_empty() {
+            native_dispositions.arena(
+                "step",
+                crate::native::MANUFACTURING_OPERATIONS_ARENA,
                 NativeDisposition::Regenerated,
             );
         }
