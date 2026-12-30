@@ -112,8 +112,8 @@ pub(crate) struct ParameterRecords<'a> {
 impl<'a> ParameterRecords<'a> {
     pub(crate) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
         ParameterRecords {
-            parameters: crate::changes::caches::first_by(parameters, |p| &p.id, |_, p| p),
-            programs: crate::changes::caches::first_by(programs, |p| &p.id, |_, p| p),
+            parameters: crate::queries::design::first_by(parameters, |p| &p.id, |_, p| p),
+            programs: crate::queries::design::first_by(programs, |p| &p.id, |_, p| p),
         }
     }
 

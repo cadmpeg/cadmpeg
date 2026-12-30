@@ -21,6 +21,25 @@ pub fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap
     }
     index
 }
+
+pub(crate) fn first_by<'a, K: Eq + std::hash::Hash, T, V>(
+    records: &'a [T],
+    id: impl Fn(&'a T) -> K,
+    value: impl Fn(usize, &'a T) -> V,
+) -> HashMap<K, V> {
+    let mut found = HashMap::with_capacity(records.len());
+    for (at, record) in records.iter().enumerate() {
+        found.entry(id(record)).or_insert_with(|| value(at, record));
+    }
+    found
+}
+
+pub(crate) fn first_places<K: Eq + std::hash::Hash + Clone, T>(
+    records: &[T],
+    id: impl Fn(&T) -> &K,
+) -> HashMap<K, usize> {
+    first_by(records, |record| id(record).clone(), |at, _| at)
+}
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 

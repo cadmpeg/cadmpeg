@@ -1206,6 +1206,8 @@ fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
     ) == Some(true)
 }
 
+const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
+
 fn is_similarity_transform(transform: crate::transform::Transform) -> bool {
     let [c0, c1, c2] = transform
         .linear_columns()
@@ -1216,7 +1218,7 @@ fn is_similarity_transform(transform: crate::transform::Transform) -> bool {
     if !(n0.is_finite() && n1.is_finite() && n2.is_finite() && n0 > 0.0) {
         return false;
     }
-    let tol = 1.0e-9 * n0;
+    let tol = SIMILARITY_TOLERANCE * n0;
     (n1 - n0).abs() <= tol
         && (n2 - n0).abs() <= tol
         && c0.dot(c1).abs() <= tol

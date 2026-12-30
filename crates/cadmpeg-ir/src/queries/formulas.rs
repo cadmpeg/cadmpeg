@@ -41,7 +41,7 @@ impl<'a> Formulas<'a> {
         ) -> Option<Cow<'a, Node<ParameterRef>>>,
     ) -> Self {
         let parameters: Vec<_> = parameters.into_iter().collect();
-        let places = crate::changes::caches::first_by(&parameters, |p| &p.id, |at, _| at);
+        let places = crate::queries::design::first_by(&parameters, |p| &p.id, |at, _| at);
         let mut trees: Vec<_> = parameters
             .iter()
             .map(|parameter| tree(parameter, &places))

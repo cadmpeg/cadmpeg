@@ -52,6 +52,7 @@ const SEED_PATCHES: usize = 4;
 const FREE_FORM_BLEND_RESIDUAL: f64 = 1.0e-3;
 const ANALYTIC_BLEND_RESIDUAL: f64 = 1.0e-4;
 const EDGE_DOMAIN_SAMPLES: usize = 16;
+const CURVE_PROJECT_STEP_FRACTION: f64 = 1.0e-12;
 
 type Evaluate<'f> = dyn FnMut(f64, f64) -> Option<Point3> + 'f;
 
@@ -2046,7 +2047,7 @@ fn trims_meet_vertices(
                         arc.push(arc.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]));
                     }
                     let span = (edge_range[1] - edge_range[0]).abs();
-                    let min_step = 1.0e-12 * span.max(1.0);
+                    let min_step = CURVE_PROJECT_STEP_FRACTION * span.max(1.0);
                     let arc_at = |t: f64| -> f64 {
                         for (seg, pair) in curve_params.windows(2).enumerate() {
                             let (t0, t1) = (pair[0], pair[1]);
@@ -2079,7 +2080,7 @@ fn trims_meet_vertices(
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .unwrap_or((0, f64::INFINITY));
                         let (mut a, mut b) = (
-                            curve_params[best_idx.saturating_sub(1)],
+                            curve_params[best_idx.checked_sub(1).unwrap_or(0)],
                             curve_params[(best_idx + 1).min(curve_params.len() - 1)],
                         );
                         let phi = 0.618_033_988_749_894_9_f64;

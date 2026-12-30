@@ -326,7 +326,7 @@ impl CadIr {
         let (levels, held) = self.configured_levels(scope, configuration)?;
         let design = self.design.design_scope(scope);
         let records =
-            crate::changes::caches::first_by(&self.model.occurrences, |r| &r.id, |_, r| r);
+            crate::queries::design::first_by(&self.model.occurrences, |r| &r.id, |_, r| r);
         let occurrences = match held {
             Some(held) => held.occurrences,
             None => self.spanned_occurrences(scope).collect(),

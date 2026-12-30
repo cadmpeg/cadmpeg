@@ -70,24 +70,7 @@ pub(super) fn settle<S, K: Ord + Clone>(
     }
 }
 
-pub(crate) fn first_by<'a, K: Eq + Hash, T, V>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> K,
-    value: impl Fn(usize, &'a T) -> V,
-) -> HashMap<K, V> {
-    let mut found = HashMap::with_capacity(records.len());
-    for (at, record) in records.iter().enumerate() {
-        found.entry(id(record)).or_insert_with(|| value(at, record));
-    }
-    found
-}
-
-pub(crate) fn first_places<K: Eq + Hash + Clone, T>(
-    records: &[T],
-    id: impl Fn(&T) -> &K,
-) -> HashMap<K, usize> {
-    first_by(records, |record| id(record).clone(), |at, _| at)
-}
+pub(crate) use crate::queries::design::{first_by, first_places};
 
 fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {
     Ok(match expression {
