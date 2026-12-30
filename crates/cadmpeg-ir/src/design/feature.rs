@@ -1041,13 +1041,13 @@ impl FeatureOperation {
     }
 
     /// Promote a leading `Boolean::Apply { op: BooleanOp::Join, .. }` on a
-    /// solid, rib, or boundary-fill output to `Boolean::NewBody`, returning the
-    /// exactness field path to mark `Exactness::Inferred`.
+    /// solid, thicken, or boundary-fill output to `Boolean::NewBody`, returning
+    /// the exactness field path to mark `Exactness::Inferred`.
     pub fn promote_leading_new_body(&mut self) -> Option<&'static str> {
         const OUTPUT: &str = "definition.operation.value.output.boolean";
         const BOOLEAN: &str = "definition.operation.value.boolean";
         let (boolean, field) = match self {
-            Self::Rib(op) => (&mut op.boolean, BOOLEAN),
+            Self::Thicken(op) => (&mut op.boolean, BOOLEAN),
             Self::BoundaryFill(op) => (&mut op.boolean, BOOLEAN),
             _ => (&mut self.solid_output_mut()?.boolean, OUTPUT),
         };

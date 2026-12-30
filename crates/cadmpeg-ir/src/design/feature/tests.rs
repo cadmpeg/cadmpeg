@@ -32,10 +32,11 @@ fn native_geometry_round_trips_with_unknown_absent() {
 }
 
 #[test]
-fn promote_leading_new_body_promotes_join_on_solid_rib_and_boundary_fill() {
+fn promote_leading_new_body_promotes_join_on_solid_thicken_and_boundary_fill() {
     use crate::design::ids::SketchId;
+    use crate::design::ops::dressup::Thicken;
     use crate::design::ops::surface::BoundaryFill;
-    use crate::design::ops::swept::{Extrude, Rib};
+    use crate::design::ops::swept::Extrude;
     use crate::design::options::{Boolean, BooleanOp, SolidOutput};
     use crate::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SetSelection};
 
@@ -71,7 +72,7 @@ fn promote_leading_new_body_promotes_join_on_solid_rib_and_boundary_fill() {
     assert_eq!(extrude.promote_leading_new_body(), None);
 
     let mut cut_extrude = FeatureOperation::Extrude(Box::new(Extrude::new(
-        profile.clone(),
+        profile,
         SolidOutput {
             boolean: cut(),
             ..SolidOutput::new()
@@ -80,25 +81,26 @@ fn promote_leading_new_body_promotes_join_on_solid_rib_and_boundary_fill() {
     assert_eq!(cut_extrude.promote_leading_new_body(), None);
     assert_eq!(cut_extrude.solid_output().unwrap().boolean, cut());
 
-    let mut rib = FeatureOperation::Rib(Box::new(Rib {
+    let faces = SetSelection::one(
+        Anchor::Input,
+        Picked::new(PickTarget::Native { within: None }),
+    );
+    let mut thicken = FeatureOperation::Thicken(Box::new(Thicken {
         boolean: join(),
-        ..Rib::new(profile)
+        ..Thicken::new(faces.clone())
     }));
     assert_eq!(
-        rib.promote_leading_new_body(),
+        thicken.promote_leading_new_body(),
         Some("definition.operation.value.boolean")
     );
-    let FeatureOperation::Rib(rib) = rib else {
-        panic!("expected rib");
+    let FeatureOperation::Thicken(thicken) = thicken else {
+        panic!("expected thicken");
     };
-    assert_eq!(rib.boolean, Some(Boolean::NewBody));
+    assert_eq!(thicken.boolean, Some(Boolean::NewBody));
 
     let mut fill = FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
         boolean: join(),
-        ..BoundaryFill::new(SetSelection::one(
-            Anchor::Input,
-            Picked::new(PickTarget::Native { within: None }),
-        ))
+        ..BoundaryFill::new(faces)
     }));
     assert_eq!(
         fill.promote_leading_new_body(),

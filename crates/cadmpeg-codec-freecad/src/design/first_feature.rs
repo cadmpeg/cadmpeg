@@ -8,7 +8,7 @@ use super::{
 use crate::native::{body_membership_property, property};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 use crate::type_names::is_primitive;
-use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
+use cadmpeg_core::body_count::{still_empty, BodyEffect};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
@@ -59,11 +59,7 @@ pub(super) fn starting_members<'a>(
         let Some(group) = body_membership_property(owned) else {
             continue;
         };
-        let mut state = if base_is_empty(owned, |_| false) {
-            EmptyBefore::Empty
-        } else {
-            EmptyBefore::NonEmpty
-        };
+        let mut empty = base_is_empty(owned, |_| false);
         let mut before = None;
         for member in group
             .links()
@@ -74,17 +70,19 @@ pub(super) fn starting_members<'a>(
             let own = properties_by_owner
                 .get(member)
                 .map_or(&[][..], Vec::as_slice);
-            let starts = state == EmptyBefore::Empty
+            let starts = empty
                 && base_is_empty(own, |base| {
                     base.document().is_none() && base.object() == before
                 });
             starts_body.insert(member, starts);
-            let effect = if starts && bool_property(ctx, own, "Suppressed")? == Some(true) {
-                BodyEffect::None
-            } else {
-                BodyEffect::InPlace
-            };
-            state = state.after(effect);
+            empty = still_empty(
+                empty,
+                if starts && bool_property(ctx, own, "Suppressed")? == Some(true) {
+                    BodyEffect::None
+                } else {
+                    BodyEffect::InPlace
+                },
+            );
             before = Some(member);
         }
     }

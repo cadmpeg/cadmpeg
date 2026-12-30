@@ -1135,11 +1135,11 @@ fn profile_of_selection_indexed(
 /// The features that can create the first body. An object that does not read
 /// can have created it, so none follows one.
 fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
-    use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
+    use cadmpeg_core::body_count::{still_empty, BodyEffect};
 
-    let mut state = EmptyBefore::Empty;
+    let mut empty = true;
     listed.iter().filter_map(move |entry| {
-        let before = state;
+        let before = empty;
         let effect = if !matches!(
             entry.kind,
             Kind::Function(_) | Kind::Group | Kind::Unreadable
@@ -1151,9 +1151,8 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
         } else {
             BodyEffect::InPlace
         };
-        state = state.after(effect);
-        (before == EmptyBefore::Empty && matches!(entry.kind, Kind::Function(_) | Kind::Group))
-            .then_some(entry.object)
+        empty = still_empty(empty, effect);
+        (before && matches!(entry.kind, Kind::Function(_) | Kind::Group)).then_some(entry.object)
     })
 }
 

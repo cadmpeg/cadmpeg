@@ -518,7 +518,7 @@ fn state(
     ctx.charge_entities(feature_entities, "IronCAD part features")?;
     let whole = part.shapes.len() == 1;
     let mut members = Vec::new();
-    let mut empty = cadmpeg_core::body_count::EmptyBefore::Empty;
+    let mut empty = true;
     for (at, (shape, verified)) in part.shapes.iter().zip(verified).enumerate() {
         let before = empty;
         let id = feature_id(key(part, shape));
@@ -545,10 +545,8 @@ fn state(
                                 op: BooleanOp::Cut,
                                 targets: None,
                             },
-                            (false, cadmpeg_core::body_count::EmptyBefore::Empty) => {
-                                Boolean::NewBody
-                            }
-                            (false, _) => Boolean::Apply {
+                            (false, true) => Boolean::NewBody,
+                            (false, false) => Boolean::Apply {
                                 op: BooleanOp::Join,
                                 targets: None,
                             },
@@ -636,7 +634,7 @@ fn state(
         ir.design
             .features
             .push(feature(id, Some(&shape.name), operation));
-        empty = empty.after(step_effect);
+        empty = cadmpeg_core::body_count::still_empty(empty, step_effect);
     }
     let container = ContainerId::mint(format!("ironcad:design:container#{}", part.result))
         .map_err(CodecError::malformed)?;

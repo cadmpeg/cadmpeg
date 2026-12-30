@@ -1193,20 +1193,20 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     const DIRECTION_TOLERANCE: f64 = 1e-9;
     const LINE_TOLERANCE: f64 = 1e-6;
 
-    let (origin, direction) = parallel::common_revolution_axis(
+    let (origin, direction) = parallel::common_axis_line(
         surfaces
             .iter()
             .filter_map(|surface| match &surface.geometry {
-                SurfaceGeometry::Solved(surface) => Some(surface),
+                SurfaceGeometry::Solved(surface) => {
+                    let (origin, direction) = surface.revolution_axis()?;
+                    Some((origin.get(), direction))
+                }
                 SurfaceGeometry::Procedural { .. } => None,
             }),
-        parallel::CommonAxisOptions {
-            min_axes: 2,
-            angular_sine: DIRECTION_TOLERANCE,
-            distance_limit: parallel::DistanceLimit::Absolute(LINE_TOLERANCE),
-            non_axisymmetric: parallel::NonAxisymmetric::Ignore,
-            sign_band: DIRECTION_TOLERANCE,
-        },
+        2,
+        DIRECTION_TOLERANCE,
+        LINE_TOLERANCE,
+        DIRECTION_TOLERANCE,
     )?;
     Some(AxisValue { origin, direction })
 }

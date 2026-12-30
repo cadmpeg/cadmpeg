@@ -13,13 +13,11 @@ use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
-use cadmpeg_ir::topology::parallel::{
-    common_revolution_axis, CommonAxisOptions, DistanceLimit, NonAxisymmetric,
-};
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
@@ -114,8 +112,12 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         .rows
         .iter()
         .filter(|row| row.feature_id == feature_id);
-    let mut surfaces = Vec::new();
+    let mut axes = Vec::new();
+    let mut plane_normals = Vec::new();
+    let mut sphere_centers = Vec::new();
+    let mut saw_row = false;
     for row in rows {
+        saw_row = true;
         if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id) != Some(row) {
             return None;
         }
@@ -125,22 +127,41 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         else {
             return None;
         };
-        surfaces.push(surface);
+        match surface {
+            SolvedSurfaceGeometry::Plane(plane) => {
+                plane_normals.push(plane.frame().axis().to_unit_length());
+            }
+            SolvedSurfaceGeometry::Sphere(sphere) => sphere_centers.push(sphere.center().get()),
+            _ => {
+                let (origin, axis) = surface.revolution_axis()?;
+                axes.push((origin.get(), axis.to_unit_length()));
+            }
+        }
     }
-    if surfaces.is_empty() {
+    if !saw_row {
         return None;
     }
-    let (origin, direction) = common_revolution_axis(
-        surfaces,
-        CommonAxisOptions {
-            min_axes: 1,
-            angular_sine: AXIS_ALIGNMENT_SINE,
-            distance_limit: DistanceLimit::RelativeScale(EPS_AXIS_OFFSET),
-            non_axisymmetric: NonAxisymmetric::ValidatePlanesAndSpheres,
-            sign_band: EPS_DIRECTION_COMPONENT,
-        },
-    )?;
-    Some(RevolutionAxis {
+    let limit = axes
+        .iter()
+        .map(|(origin, _)| origin)
+        .chain(&sphere_centers)
+        .flat_map(|point| <[f64; 3]>::from(*point))
+        .map(f64::abs)
+        .fold(1.0, f64::max)
+        * EPS_AXIS_OFFSET;
+    let (origin, direction) =
+        parallel::common_axis_line(axes, 1, AXIS_ALIGNMENT_SINE, limit, EPS_DIRECTION_COMPONENT)?;
+    let agrees = sphere_centers.iter().all(|center| {
+        parallel::lines(
+            (origin.get(), direction),
+            (*center, direction),
+            AXIS_ALIGNMENT_SINE,
+        )
+        .is_some_and(|(_, distance)| distance <= limit)
+    }) && plane_normals
+        .iter()
+        .all(|normal| parallel::directions(direction, *normal, AXIS_ALIGNMENT_SINE).is_some());
+    agrees.then_some(RevolutionAxis {
         origin,
         direction: NonzeroVector3::from(direction),
     })

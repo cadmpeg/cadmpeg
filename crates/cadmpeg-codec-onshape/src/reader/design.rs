@@ -486,7 +486,9 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
+            (Some("extrude" | "sheetMetalStart"), "depth") => {
+                matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -509,7 +511,13 @@ impl Source<'_> {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
             }
             (Some("revolve"), "angle") => {
-                !flag("fullRevolve") && tag("revolveType") != Some("FULL")
+                matches!(
+                    features::revolve_extent(self.record),
+                    Ok(features::RevolveExtent::Blind)
+                ) && self
+                    .quantities
+                    .get("angle")
+                    .is_none_or(|&angle| !features::is_full_turn(angle))
             }
             (Some("revolve"), "angleBack") => flag("hasStartBound"),
             (Some("fillet"), "radius") => tag("blendControlType") != Some("WIDTH"),

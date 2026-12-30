@@ -937,11 +937,13 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             source.usage.account(&["endBound"]);
         }
         source.usage.account(&["fullRevolve", "oppositeDirection"]);
-        let amount = angle("angle", "AlongAngle", reverse)?;
-        if matches!(amount, Dimension::Literal(angle) if features::is_full_turn(angle.get())) {
+        if source
+            .quantity_value("angle", Some)
+            .is_ok_and(features::is_full_turn)
+        {
             Limit::ThroughAll
         } else {
-            Limit::Amount(amount)
+            Limit::Amount(angle("angle", "AlongAngle", reverse)?)
         }
     };
     let span = match end {

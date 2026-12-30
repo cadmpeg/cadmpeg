@@ -1021,9 +1021,9 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
 }
 
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
-    use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
+    use cadmpeg_core::body_count::{still_empty, BodyEffect};
 
-    let mut state = EmptyBefore::Empty;
+    let mut empty = true;
     for feature in features {
         let effect = if !feature.outputs.is_empty()
             || matches!(
@@ -1037,11 +1037,16 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                 })
             ) {
             BodyEffect::InPlace
+        } else if matches!(
+            feature.operation,
+            Operation::Native { .. } | Operation::StoredGeometry
+        ) {
+            BodyEffect::Unknown
         } else {
             BodyEffect::None
         };
-        state = state.after(effect);
-        if state != EmptyBefore::Empty {
+        empty = still_empty(empty, effect);
+        if !empty {
             return true;
         }
     }

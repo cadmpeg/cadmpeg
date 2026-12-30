@@ -1582,16 +1582,16 @@ pub(crate) fn project(
             sketch_entities.extend(entities);
             sketch_constraints.extend(constraints);
         }
-        let no_body = features.iter().fold(
-            cadmpeg_core::body_count::EmptyBefore::Empty,
-            |state, feature: &Feature| {
-                state.after(if feature.is_stateless() {
+        let no_body = features.iter().fold(true, |empty, feature: &Feature| {
+            cadmpeg_core::body_count::still_empty(
+                empty,
+                if feature.is_stateless() {
                     cadmpeg_core::body_count::BodyEffect::None
                 } else {
                     cadmpeg_core::body_count::BodyEffect::InPlace
-                })
-            },
-        ) == cadmpeg_core::body_count::EmptyBefore::Empty;
+                },
+            )
+        });
         features.push(Feature {
             name: Some(feature.name.clone()),
             ..Feature::new(

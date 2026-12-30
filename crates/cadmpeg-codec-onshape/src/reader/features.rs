@@ -1482,7 +1482,7 @@ pub(super) fn map(
                     staged,
                 )?;
             }
-            enabled(feature, "oppositeDirection")?;
+            enabled(feature, extrude_reversal_key(feature))?;
             enabled(feature, "symmetric")?;
             operation(feature)?;
             Ok(Operation::Extrude { end })

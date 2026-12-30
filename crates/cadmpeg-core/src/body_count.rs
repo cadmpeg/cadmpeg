@@ -22,28 +22,12 @@ pub enum BodyEffect {
     Unknown,
 }
 
-/// Whether a timeline or container is empty immediately before a step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EmptyBefore {
-    /// No active body-changing or unknown step precedes this step.
-    Empty,
-    /// An active body-changing step precedes this step, or it opened non-empty.
-    NonEmpty,
-    /// An unread or unknown-suppression step precedes this step while empty.
-    Unknown,
-}
-
-impl EmptyBefore {
-    /// The emptiness state immediately after `effect` runs from `self`.
-    #[must_use]
-    pub const fn after(self, effect: BodyEffect) -> Self {
-        match (self, effect) {
-            (state, BodyEffect::None) => state,
-            (Self::Empty, BodyEffect::Unknown) => Self::Unknown,
-            (state, BodyEffect::Unknown) => state,
-            (_, _) => Self::NonEmpty,
-        }
-    }
+/// Whether it is certain that no body exists after `effect` runs from `empty`.
+/// `BodyEffect::None` preserves emptiness; any other effect (including
+/// `BodyEffect::Unknown`) clears it.
+#[must_use]
+pub const fn still_empty(empty: bool, effect: BodyEffect) -> bool {
+    empty && matches!(effect, BodyEffect::None)
 }
 
 /// Prove that exactly one body exists immediately before each step.
@@ -86,9 +70,8 @@ pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> V
 #[cfg(test)]
 mod tests {
     use super::{
-        single_body_before,
+        single_body_before, still_empty,
         BodyEffect::{self, Add, AddSome, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
-        EmptyBefore,
     };
 
     #[test]
@@ -144,16 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_before_preserves_empty_across_none_and_poisons_on_unknown() {
-        let state = EmptyBefore::Empty;
-        assert_eq!(state.after(BodyEffect::None), EmptyBefore::Empty);
-        assert_eq!(state.after(First), EmptyBefore::NonEmpty);
-        assert_eq!(state.after(Unknown), EmptyBefore::Unknown);
-        assert_eq!(
-            state.after(Unknown).after(BodyEffect::None),
-            EmptyBefore::Unknown
-        );
-        assert_eq!(state.after(Unknown).after(First), EmptyBefore::NonEmpty);
-        assert_eq!(EmptyBefore::NonEmpty.after(Unknown), EmptyBefore::NonEmpty);
+    fn still_empty_preserves_empty_across_none_and_clears_otherwise() {
+        assert!(still_empty(true, BodyEffect::None));
+        assert!(!still_empty(true, First));
+        assert!(!still_empty(true, Unknown));
+        assert!(!still_empty(false, BodyEffect::None));
+        assert!(!still_empty(false, First));
+        assert!(!still_empty(false, Unknown));
     }
 }

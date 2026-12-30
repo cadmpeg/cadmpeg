@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::body_count::{BodyEffect, EmptyBefore};
+use cadmpeg_core::body_count::{still_empty, BodyEffect};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -538,11 +538,7 @@ impl Statements<'_, '_, '_> {
             .map(|entity_id| member_feature_id(graph_offset, entity_id))
             .transpose()?;
         let mut in_work = None;
-        let mut state = if set.opens_empty {
-            EmptyBefore::Empty
-        } else {
-            EmptyBefore::NonEmpty
-        };
+        let mut first = set.opens_empty;
         for item in &set.members {
             let feature = member_feature_id(graph_offset, item.entity_id())?;
             for sketch in nested.before.get(&feature).into_iter().flatten() {
@@ -550,7 +546,7 @@ impl Statements<'_, '_, '_> {
                     let place = Place::Body {
                         container: &id,
                         before: &members,
-                        first: state == EmptyBefore::Empty,
+                        first,
                     };
                     let member = self.record(record, place)?;
                     members.push(member);
@@ -571,7 +567,7 @@ impl Statements<'_, '_, '_> {
                 let place = Place::Body {
                     container: &id,
                     before: &members,
-                    first: state == EmptyBefore::Empty,
+                    first,
                 };
                 let member = self.item(graph_offset, item, place)?;
                 let effect = if self.is_suppressed(item.object_record()) || item.leaves_solid() {
@@ -581,7 +577,7 @@ impl Statements<'_, '_, '_> {
                 } else {
                     BodyEffect::InPlace
                 };
-                state = state.after(effect);
+                first = still_empty(first, effect);
                 members.push(member);
             }
             if current.as_ref() == Some(&feature)
