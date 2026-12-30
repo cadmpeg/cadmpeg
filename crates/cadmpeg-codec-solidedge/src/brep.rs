@@ -692,14 +692,14 @@ fn forward_fin_ring(
             }
         }
         let edge = ptr(fin, "edge").ok_or(broken("fin has no edge"))?;
-        if !validate_fin_partner(nodes, fin, current, edge) {
-            return Err(broken("fin radial partner is not reciprocal"));
-        }
         edges
             .entry(edge)
             .or_insert_with(|| read_edge(nodes, edge))
             .as_ref()
             .map_err(|unread| *unread)?;
+        if !validate_fin_partner(nodes, fin, current, edge) {
+            return Err(broken("fin radial partner is not reciprocal"));
+        }
         sense(fin).ok_or(broken("fin has an invalid sense"))?;
         ring.push(RingFin {
             fin: current,
@@ -754,14 +754,14 @@ fn backward_fin_ring(
             return None;
         }
         let edge = ptr(fin, "edge")?;
-        if !validate_fin_partner(nodes, fin, current, edge) {
-            return None;
-        }
         edges
             .entry(edge)
             .or_insert_with(|| read_edge(nodes, edge))
             .as_ref()
             .ok()?;
+        if !validate_fin_partner(nodes, fin, current, edge) {
+            return None;
+        }
         sense(fin)?;
         walked.push(RingFin {
             fin: current,
@@ -1572,6 +1572,7 @@ pub(crate) fn project(
         let mut loop_ids = Vec::new();
         let mut face_loops = Vec::new();
         let mut face_partial = face.partial;
+        let mut last_bad_loop = None;
         for (loop_index, shape) in face.loops {
             let boundary = match shape {
                 LoopShape::Pole(vertex) => LoopBoundary::Vertex {
@@ -1583,6 +1584,7 @@ pub(crate) fn project(
                         let bad = loop_id(stream, loop_index);
                         losses.push(dropped_with(&bad, edge_id(stream, fin.edge)));
                         drop_fins(nodes, stream, loop_index, losses);
+                        last_bad_loop = Some(bad);
                         face_partial = true;
                         continue;
                     }
@@ -1598,6 +1600,7 @@ pub(crate) fn project(
                             "the fins of a loop do not form a ring",
                         ));
                         drop_fins(nodes, stream, loop_index, losses);
+                        last_bad_loop = Some(bad);
                         face_partial = true;
                         continue;
                     };
@@ -1614,6 +1617,9 @@ pub(crate) fn project(
         }
         if face_partial && loop_ids.is_empty() {
             let face_id = face_id(stream, face.index);
+            if let Some(bad) = last_bad_loop {
+                losses.push(dropped_with(&face_id, &bad));
+            }
             dropped_faces.push((face_id, face.surface));
             partial_shells.insert(shell_id(stream, face.shell));
             continue;
