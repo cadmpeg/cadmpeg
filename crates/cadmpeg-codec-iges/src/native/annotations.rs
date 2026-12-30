@@ -8,7 +8,9 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{collect_native_items, directory_entity, field_at, stride_at, OverdeclaredCounts};
+use super::{
+    collect_native_items, directory_entity, field_at, resolve_named, stride_at, OverdeclaredCounts,
+};
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::entities::annotation::{
@@ -17,10 +19,10 @@ use crate::entities::annotation::{
     section_boundary_type, AnnotationKind, Child,
 };
 use crate::global::GlobalTable;
-use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
+use crate::graph::expectation::ExpectationLabel;
 use crate::graph::{ParameterResolver, Pointer};
-use crate::parameter::{CountedList, ParameterRecord};
-use crate::profile::general_note_form_admitted;
+use crate::parameter::{two_list_counts, CountedList, ParameterRecord};
+use crate::profile::general_note_type;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -274,7 +276,7 @@ impl Subject<'_> {
 
     fn note_link(&self, index: usize) -> Option<String> {
         self.named_target(index, ExpectationLabel::Type212GeneralNote, |target| {
-            target.entity_type == 212 && general_note_form_admitted(target.form)
+            general_note_type(target.entity_type, target.form)
         })
         .map(annotation_link_id)
     }
@@ -285,12 +287,12 @@ impl Subject<'_> {
         expected: ExpectationLabel,
         accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<u32> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver.resolve(
+        resolve_named(
+            self.parameter_resolver,
             self.sequence,
             index,
-            sequence,
-            ReferenceExpectation::Named(expected),
+            self.record.and_then(|record| record.integer(index)),
+            expected,
             accepts,
         )
     }
@@ -497,13 +499,16 @@ fn flag_note(
     subject: &Subject<'_>,
     transformation: Option<String>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeAnnotation {
+) -> Result<NativeAnnotation, CodecError> {
     let record = subject.record;
-    let layout = annotation_layout(208, 0);
-    let (count_index, leader_start) = layout.and_then(|layout| layout.leaders).unwrap_or((6, 7));
-    let note_index = layout.map_or(5, |layout| layout.note);
+    let layout = annotation_layout(208, 0)
+        .ok_or_else(|| CodecError::Malformed("Type 208 Form 0 has no annotation layout".into()))?;
+    let (count_index, leader_start) = layout
+        .leaders
+        .ok_or_else(|| CodecError::Malformed("Type 208 Form 0 has no leader list".into()))?;
+    let note_index = layout.note;
     let leaders = subject.leader_list(count_index, leader_start, overdeclared);
-    NativeAnnotation::FlagNote {
+    Ok(NativeAnnotation::FlagNote {
         id: subject.id(),
         source_entity: subject.source_entity(),
         origin: [
@@ -516,27 +521,30 @@ fn flag_note(
         declared_leader_count: record.and_then(|record| record.integer(count_index)),
         leaders,
         transformation,
-    }
+    })
 }
 
 fn general_label(
     subject: &Subject<'_>,
     transformation: Option<String>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeAnnotation {
+) -> Result<NativeAnnotation, CodecError> {
     let record = subject.record;
-    let layout = annotation_layout(210, 0);
-    let (count_index, leader_start) = layout.and_then(|layout| layout.leaders).unwrap_or((2, 3));
-    let note_index = layout.map_or(1, |layout| layout.note);
+    let layout = annotation_layout(210, 0)
+        .ok_or_else(|| CodecError::Malformed("Type 210 Form 0 has no annotation layout".into()))?;
+    let (count_index, leader_start) = layout
+        .leaders
+        .ok_or_else(|| CodecError::Malformed("Type 210 Form 0 has no leader list".into()))?;
+    let note_index = layout.note;
     let leaders = subject.leader_list(count_index, leader_start, overdeclared);
-    NativeAnnotation::GeneralLabel {
+    Ok(NativeAnnotation::GeneralLabel {
         id: subject.id(),
         source_entity: subject.source_entity(),
         note: subject.note_link(note_index),
         declared_leader_count: record.and_then(|record| record.integer(count_index)),
         leaders,
         transformation,
-    }
+    })
 }
 
 fn general_symbol(
@@ -544,7 +552,7 @@ fn general_symbol(
     transformation: Option<String>,
     overdeclared: &mut OverdeclaredCounts,
     global_table: GlobalTable,
-) -> NativeAnnotation {
+) -> Result<NativeAnnotation, CodecError> {
     let record = subject.record;
     let declared_geometry_count = record.and_then(|record| record.integer(2));
     let declared_leader_count_index = declared_geometry_count
@@ -552,22 +560,31 @@ fn general_symbol(
         .and_then(|count| 3_usize.checked_add(count));
     let declared_leader_count = declared_leader_count_index
         .and_then(|index| record.and_then(|record| record.integer(index)));
-    let geometry_count = subject.counted(CountedList::after(2, 1), overdeclared);
-    let (leader_count_index, leader_count) = match (
-        declared_leader_count_index,
-        field_at(3_usize, geometry_count),
-    ) {
-        (Some(declared_index), Some(index)) if declared_index == index => (
-            Some(index),
-            subject.counted(CountedList::after(index, 1), overdeclared),
-        ),
+    let counts = record.and_then(|record| {
+        let mut on_short = overdeclared.charge_short(subject.sequence);
+        two_list_counts(
+            record,
+            2,
+            false,
+            0,
+            false,
+            subject.primary_end,
+            &mut on_short,
+        )
+    });
+    let geometry_count = counts.map_or(0, |(first, _, _, _)| first);
+    let (leader_count_index, leader_count) = match counts {
+        Some((_, index, Some(second), _)) => (Some(index), second),
         _ => (None, 0),
     };
-    NativeAnnotation::GeneralSymbol {
+    let note_index = annotation_layout(228, subject.form)
+        .ok_or_else(|| CodecError::Malformed("Type 228 has no annotation layout".into()))?
+        .note;
+    Ok(NativeAnnotation::GeneralSymbol {
         id: subject.id(),
         source_entity: subject.source_entity(),
         form: subject.form,
-        note: subject.note_link(1),
+        note: subject.note_link(note_index),
         declared_geometry_count,
         geometry: (0..geometry_count)
             .map(|offset| {
@@ -594,7 +611,7 @@ fn general_symbol(
             Vec::new()
         },
         transformation,
-    }
+    })
 }
 
 fn sectioned_area(
@@ -666,13 +683,13 @@ pub(super) fn build(
                 }
                 AnnotationKind::Leader => leader(&subject, transformation, overdeclared_counts)?,
                 AnnotationKind::FlagNote => {
-                    flag_note(&subject, transformation, overdeclared_counts)
+                    flag_note(&subject, transformation, overdeclared_counts)?
                 }
                 AnnotationKind::GeneralLabel => {
-                    general_label(&subject, transformation, overdeclared_counts)
+                    general_label(&subject, transformation, overdeclared_counts)?
                 }
                 AnnotationKind::GeneralSymbol => {
-                    general_symbol(&subject, transformation, overdeclared_counts, global_table)
+                    general_symbol(&subject, transformation, overdeclared_counts, global_table)?
                 }
                 AnnotationKind::SectionedArea => {
                     sectioned_area(&subject, transformation, overdeclared_counts)
@@ -782,7 +799,18 @@ pub(super) fn build(
                             note,
                             leaders: [
                                 leader(0),
-                                child(Child::CenterLeader, 0).and_then(|i| subject.leader_link(i)),
+                                child(Child::CenterLeader, 0).and_then(|i| {
+                                    if matches!(global_table, GlobalTable::V4_0) {
+                                        subject.leader_link(i)
+                                    } else {
+                                        let sequence =
+                                            subject.record.and_then(|record| record.integer(i))?;
+                                        subject
+                                            .parameter_resolver
+                                            .resolve_type(subject.sequence, i, sequence, 214, &[4])
+                                            .map(annotation_link_id)
+                                    }
+                                }),
                             ],
                             center: [
                                 record.and_then(|record| record.number(3)),
