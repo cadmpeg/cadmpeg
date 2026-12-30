@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Fusion `MetaStream` segment framing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
@@ -217,10 +217,13 @@ pub(crate) fn primary_record_frames(
 fn index_frames(
     meta: &MetaStream,
     bulk_len: usize,
-) -> Result<(Vec<PrimaryRecordFrame>, HashMap<u64, usize>), CodecError> {
-    let mut frames = Vec::new();
+) -> Result<(Vec<PrimaryRecordFrame>, FastMap<u64, usize>), CodecError> {
+    let mut frames = Vec::with_capacity(meta.records.len());
 
-    let mut primary_by_entity = HashMap::new();
+    let mut primary_by_entity = FastMap::with_capacity_and_hasher(
+        meta.records.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
 
     for (ordinal, record) in meta.records.iter().enumerate() {
         if primary_by_entity
@@ -257,7 +260,10 @@ fn index_frames(
 
     let mut previous_secondary_offset = None;
 
-    let mut secondary_entities = HashSet::new();
+    let mut secondary_entities = FastSet::with_capacity_and_hasher(
+        meta.secondary_records.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
 
     for record in &meta.secondary_records {
         let secondary = usize::try_from(record.bulk_offset).map_err(|_| {
@@ -301,7 +307,7 @@ pub(crate) struct RecordIndex<'a> {
     bytes: &'a [u8],
     types: &'a [SegmentTypeData],
     frames: Vec<PrimaryRecordFrame>,
-    by_entity: HashMap<u64, usize>,
+    by_entity: FastMap<u64, usize>,
 }
 
 impl<'a> RecordIndex<'a> {
@@ -337,7 +343,7 @@ impl<'a> RecordIndex<'a> {
         module: &str,
         type_guid: &str,
     ) -> impl Iterator<Item = (PrimaryRecordFrame, Option<TypedRecord<'a>>)> + '_ {
-        let mut rows = HashMap::<u64, Vec<usize>>::new();
+        let mut rows = FastMap::<u64, Vec<usize>>::default();
         for (ordinal, row) in self.types.iter().enumerate() {
             if row.module == module && row.is_type(type_guid) {
                 for &entity in row.entities.values() {

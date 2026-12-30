@@ -40,6 +40,38 @@ fn fixture() -> Vec<u8> {
 }
 
 #[test]
+fn a_negative_owner_number_keeps_its_sign() {
+    let mut data = fixture();
+    let kind = b"POSITION\0\x2a";
+    let owner = data
+        .windows(kind.len())
+        .position(|window| window == kind)
+        .expect("the owner of the second row")
+        + kind.len()
+        - 1;
+    data.insert(owner, 0xf5);
+    crate::decode::with_service_context(|ctx| {
+        let rows = attributes(ctx, View::over_retained(&data))
+            .expect("allocation")
+            .unwrap_or_else(|_| panic!("a complete table"));
+        let owners: Vec<_> = rows
+            .iter()
+            .flatten()
+            .map(|row| (row.owner, row.negative_owner))
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                (None, false),
+                (Some(0x2a), true),
+                (Some(0x2a), false),
+                (Some(0x2a), false)
+            ]
+        );
+    });
+}
+
+#[test]
 fn a_truncated_last_row_does_not_form_a_complete_table() {
     let mut data = fixture();
     data.pop();
@@ -132,5 +164,24 @@ fn signed_integers_preserve_null_sign_and_literal_boundaries() {
         assert!(
             super::signed_integer(&mut View::over_retained(bytes.get(..end).unwrap())).is_none()
         );
+    }
+}
+
+#[test]
+fn signed_integer_values_keep_their_sign_and_refuse_truncation() {
+    for (bytes, expected) in [
+        (b"\xf6".as_slice(), None),
+        (b"\x07", Some(7)),
+        (b"\xf5\x07", Some(-7)),
+        (b"\xf5\xea\x01\x00\x00", Some(-65_536)),
+        (b"\xeb\x00\x01\x00\x00", Some(65_536)),
+    ] {
+        let mut view = View::over_retained(bytes);
+        assert!(matches!(super::typed_value(&mut view, 0x34, false),
+            Some(Value::Integer(actual)) if actual == expected));
+        assert!(view.unread().is_empty());
+    }
+    for bytes in [b"\xf5".as_slice(), b"\xea\x01\x00", b"\xeb\x00\x01\x00"] {
+        assert!(super::typed_value(&mut View::over_retained(bytes), 0x34, false).is_none());
     }
 }

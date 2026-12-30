@@ -107,6 +107,7 @@ names = [
     "StepXmlWriteOptions",
     "ManufacturingLinksExportPolicy",
     "DesignRecipeExportPolicy",
+    "ConfigurationControlExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",

@@ -19,6 +19,7 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
     bodies::{BodyDisplay, DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
@@ -328,7 +329,7 @@ pub(super) fn decode_stream(
     stream: &str,
     out: &mut Vec<ConstructionRecipe>,
 ) -> Result<(), CodecError> {
-    let mut counters: HashMap<(ConstructionRecipeKind, Option<&str>), u32> = HashMap::new();
+    let mut counters: FastMap<(ConstructionRecipeKind, Option<&str>), u32> = FastMap::default();
     for &(name, kind) in RECIPES {
         let finder = memchr::memmem::Finder::new(name);
         let mut cursor = 0;
@@ -612,11 +613,14 @@ fn carrier_maps(
     let Some(index) = index else {
         return Ok(Vec::new());
     };
-    let mut frames = HashMap::new();
+    let mut frames = FastMap::with_capacity_and_hasher(
+        index.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for frame in index {
         cadmpeg_core::decode::insert_unique(&mut frames, frame.entity_id, frame);
     }
-    let mut registered = HashSet::new();
+    let mut registered = FastSet::default();
     let carriers = rows.into_iter().flat_map(|(ordinal, row)| {
         row.entities
             .values()
@@ -1665,7 +1669,7 @@ fn node_visibility(
     HashMap<u64, BrowserNodeVisibility>,
     std::collections::BTreeSet<u64>,
 ) {
-    let mut by_entity = HashMap::<u64, Vec<_>>::new();
+    let mut by_entity = FastMap::<u64, Vec<_>>::default();
     for node in nodes {
         by_entity.entry(node.entity_suffix).or_default().push(node);
     }
@@ -1695,10 +1699,10 @@ fn node_visibility(
     (out, ambiguous)
 }
 
-pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
-    let mut entities = HashMap::new();
-    let mut ambiguous = std::collections::HashSet::new();
-    for record in scan_browser_node_identities(bytes) {
+pub(crate) fn scanned_browser_node_entities(bytes: &[u8], workers: usize) -> FastMap<String, u64> {
+    let mut entities = FastMap::default();
+    let mut ambiguous = FastSet::default();
+    for record in scan_browser_node_identities(bytes, workers) {
         let key = record.guid.to_ascii_lowercase();
         if let Some(previous) = entities.get(&key) {
             if *previous != record.entity_suffix && !ambiguous.contains(&key) {
@@ -1718,12 +1722,60 @@ struct ScannedBrowserNodeIdentity {
     entity_suffix: u64,
 }
 
-fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
-    const GUID_CHARS_U32: u32 = 36;
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    while at + 4 + 36 * 2 + 2 + 9 <= bytes.len() {
-        if View::u32_le_at(bytes, at) == Some(GUID_CHARS_U32) {
+const GUID_LEN_NEEDLE: [u8; 4] = [36, 0, 0, 0];
+static GUID_LEN_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&GUID_LEN_NEEDLE));
+
+fn has_lp_ascii_guid(bytes: &[u8], start: usize) -> bool {
+    let Some(payload) = start
+        .checked_add(4)
+        .and_then(|s| s.checked_add(36 * 2).and_then(|e| bytes.get(s..e)))
+    else {
+        return false;
+    };
+    for (i, pair) in payload.chunks_exact(2).enumerate() {
+        if pair[1] != 0 {
+            return false;
+        }
+        let b = pair[0];
+        let ok = if matches!(i, 8 | 13 | 18 | 23) {
+            b == b'-'
+        } else {
+            b.is_ascii_hexdigit()
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn scan_browser_node_identities(bytes: &[u8], workers: usize) -> Vec<ScannedBrowserNodeIdentity> {
+    const MIN_TAIL: usize = 4 + 36 * 2 + 2 + 9;
+    const PARALLEL_THRESHOLD: usize = 256 * 1024;
+    let Some(limit) = bytes.len().checked_sub(MIN_TAIL) else {
+        return Vec::new();
+    };
+    let limit = limit + 1;
+    let finder = &*GUID_LEN_FINDER;
+    let scan_range = |start: usize, end: usize| {
+        let mut out = Vec::new();
+        let search_end = end
+            .checked_add(GUID_LEN_NEEDLE.len() - 1)
+            .map_or(bytes.len(), |s| s.min(bytes.len()));
+        let mut from = start;
+        while from < end {
+            let Some(rel) = finder.find(&bytes[from..search_end]) else {
+                break;
+            };
+            let at = from + rel;
+            if at >= end {
+                break;
+            }
+            from = at + 1;
+            if !has_lp_ascii_guid(bytes, at) {
+                continue;
+            }
             if let Some(payload) = super::presentation::parse_browser_node_from_guid(bytes, at) {
                 out.push(ScannedBrowserNodeIdentity {
                     guid: payload.guid,
@@ -1731,7 +1783,24 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
                 });
             }
         }
-        at += 1;
+        out
+    };
+    if workers <= 1 || bytes.len() < PARALLEL_THRESHOLD {
+        return scan_range(0, limit);
+    }
+    let chunk_size = limit.div_ceil(workers).max(64 * 1024);
+    let ranges: Vec<(usize, usize)> = (0..limit)
+        .step_by(chunk_size)
+        .map(|s| (s, (s + chunk_size).min(limit)))
+        .collect();
+    let chunks = cadmpeg_core::parallelism::Schedule::at_once(workers).map(ranges.len(), |idx| {
+        let (s, e) = ranges[idx];
+        scan_range(s, e)
+    });
+    let total = chunks.iter().map(Vec::len).sum();
+    let mut out = Vec::with_capacity(total);
+    for chunk in chunks {
+        out.extend(chunk);
     }
     out
 }
@@ -2723,7 +2792,7 @@ mod tests {
         bytes.extend_from_slice(&[0, 0, 1]);
         bytes.extend_from_slice(&42u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 0]);
-        let scanned = super::scanned_browser_node_entities(&bytes);
+        let scanned = super::scanned_browser_node_entities(&bytes, 1);
         assert_eq!(scanned.get(&GUID.to_ascii_lowercase()).copied(), Some(42));
     }
 

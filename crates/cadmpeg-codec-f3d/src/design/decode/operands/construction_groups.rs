@@ -9,7 +9,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::extrude::{
-    extrude_marked_reference_slots, is_class_296_two_sided_to_faces_scope,
+    extrude_reference_slots, is_class_296_two_sided_to_faces_scope,
 };
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -231,9 +231,7 @@ pub(crate) fn decode_construction_operand_groups(
         }
         scope.unclosed_construction_operand_groups = unclosed;
         if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude) {
-            let slots = scope
-                .extrude_prologue()
-                .and_then(|prologue| extrude_marked_reference_slots(bytes, prologue));
+            let slots = extrude_reference_slots(bytes, scope);
             let groups = &mut out[scope_group_start..];
             assign_extrude_face_roles(scope, groups, slots.and_then(|slots| slots[6]));
             assign_slotted_extrude_face_targets(scope, groups, slots);

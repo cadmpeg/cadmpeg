@@ -2,6 +2,8 @@
 //! The inspection summary of a container scan: its sections, their storage,
 //! and the dialect that admits them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{CompressionMethod, EntryStorage, VerbatimLabel};
@@ -27,7 +29,12 @@ pub(crate) fn summarize(
         }
         let expanded = expanded_section_for(scan, s);
         let compressed = section_region(&scan.framing.data, s)
-            .and_then(|region| region.get(s.raw_name.len() + 2..))
+            .and_then(|region| {
+                s.raw_name
+                    .len()
+                    .checked_add(2)
+                    .and_then(|start| region.get(start..))
+            })
             .is_some_and(|payload| payload.starts_with(UNIX_COMPRESS_MAGIC));
         if let Some(expanded) = expanded {
             attributes.insert(
@@ -49,10 +56,13 @@ pub(crate) fn summarize(
                 EntryStorage::Compressed {
                     method: CompressionMethod::UnixCompress,
                     stored: Some(cadmpeg_core::decode::u64_from_index(s.length())),
-                    expanded: expanded.map(|expanded| {
-                        cadmpeg_core::decode::u64_from_index(
-                            expanded.data.len() + s.raw_name.len() + 2,
-                        )
+                    expanded: expanded.and_then(|expanded| {
+                        expanded
+                            .data
+                            .len()
+                            .checked_add(s.raw_name.len())?
+                            .checked_add(2)
+                            .map(cadmpeg_core::decode::u64_from_index)
                     }),
                 }
             } else {

@@ -9,6 +9,7 @@ pub(crate) const LOCALLY_REFINED_SPLINES_ARENA: &str = "locally_refined_splines"
 pub(crate) const MANUFACTURING_OPERATIONS_ARENA: &str = "manufacturing_operations";
 pub(crate) const TASK_METHOD_GRAPHS_ARENA: &str = "task_method_graphs";
 pub(crate) const DESIGN_RECIPES_ARENA: &str = "design_recipes";
+pub(crate) const CONFIGURATION_CONTROL_ARENA: &str = "configuration_control";
 
 /// Resolution status of a STEP length-unit declaration or document fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

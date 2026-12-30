@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face-owner occurrences closed over source-scoped edge and carrier identities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -117,7 +119,10 @@ impl OwnerClosureIndex {
                     complete = false;
                     break;
                 }
-                let support_slot = owner.references.len() - 1;
+                let Some(support_slot) = owner.references.len().checked_sub(1) else {
+                    complete = false;
+                    break;
+                };
                 if journal.resolve_reference(
                     owner_index,
                     AllocationReference {
@@ -135,7 +140,9 @@ impl OwnerClosureIndex {
                 continue;
             }
             for (owner_index, owner) in owners {
-                let support_slot = owner.references.len() - 1;
+                let Some(support_slot) = owner.references.len().checked_sub(1) else {
+                    continue;
+                };
                 for (references, encodings) in owner.references[..support_slot]
                     .chunks_exact(2)
                     .zip(owner.reference_encodings[..support_slot].chunks_exact(2))

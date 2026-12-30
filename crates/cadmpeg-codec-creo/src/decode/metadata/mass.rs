@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `BasicText` material, density, and units, and stored material assignments.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::fields::{Token, Walker};
 use super::{section, Notes};
 use crate::container::ContainerScan;
@@ -80,7 +82,12 @@ fn bodies(scan: &ContainerScan<'_>, ir: &CadIr) -> BTreeMap<u32, cadmpeg_ir::ids
             owners.first().copied()
         {
             if let [0, 0xf5, high @ 0x80..=0xbf, low] = owner.to_be_bytes() {
-                owner = (u32::from(high & 0x3f) << 8) | u32::from(low);
+                if let Some(decoded) = u32::from(high & 0x3f)
+                    .checked_mul(256)
+                    .and_then(|shifted| shifted.checked_add(u32::from(low)))
+                {
+                    owner = decoded;
+                }
             }
             found.entry(owner).or_default().insert(body.clone());
         }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower source-bound directed line cycles into planar sheet components.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::fmt::Display;
 
@@ -150,7 +152,15 @@ fn prepare_component(
     let mut coedges = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let [start, end] = ports(line);
-        let next = ports(&lines[(index + 1) % lines.len()])[0];
+        let next_index = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("outer sheet line index overflow"))?;
+        let next_line = if next_index == lines.len() {
+            &lines[0]
+        } else {
+            &lines[next_index]
+        };
+        let next = ports(next_line)[0];
         if start.0 == end.0 || start.1 == end.1 || end != next || !vertices.insert(start.0) {
             return Ok(false);
         }

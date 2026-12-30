@@ -211,6 +211,9 @@ fn thread_references_hold(
     construction: &mut DesignThreadConstruction,
 ) -> Option<()> {
     let reference_count = scope.reference_members().len();
+    if construction.form == DesignThreadForm::StandardOwnersLeading {
+        construction.form = typed_owners_form(bytes, scope, owners, designation_at)?;
+    }
     if construction.form == DesignThreadForm::Standard {
         construction.face_group_record_indices =
             construction.form.scoped_face_groups(scope, owners);
@@ -221,6 +224,7 @@ fn thread_references_hold(
             | DesignThreadForm::CompactOwnersLeading
             | DesignThreadForm::CompactOwnersTrailing
             | DesignThreadForm::StandardOwnersLeading
+            | DesignThreadForm::StandardOwnersTrailing
     ) {
         let references = scope
             .reference_members()
@@ -248,56 +252,44 @@ fn thread_references_hold(
         DesignThreadForm::CompactExtended(_)
             | DesignThreadForm::CompactOwnersLeading
             | DesignThreadForm::CompactOwnersTrailing
-            | DesignThreadForm::StandardOwnersLeading
     ) {
         let (_, after_profile) = thread_texts(bytes, designation_at)?;
         let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
-        if construction.form == DesignThreadForm::StandardOwnersLeading {
-            let (length_owner, offset_owner, groups) =
-                typed_standard_owners_trailer(bytes, trailer)?;
-            if Some(offset_owner) != scope.reference_members().values().next().copied()
-                || Some(length_owner) != scope.reference_members().values().nth(1).copied()
-                || groups != construction.face_group_record_indices
-            {
-                return None;
-            }
-        } else {
-            let (length_at, offset_at, length_ordinal, offset_ordinal) = match construction.form {
-                DesignThreadForm::CompactOwnersTrailing => (
-                    extended_standard::LENGTH_REFERENCE,
-                    extended_standard::OFFSET_REFERENCE,
-                    reference_count.checked_sub(1)?,
-                    reference_count.checked_sub(2)?,
-                ),
-                DesignThreadForm::CompactOwnersLeading => (
-                    extended_standard::LENGTH_REFERENCE,
-                    extended_standard::OFFSET_REFERENCE,
-                    1,
-                    0,
-                ),
-                DesignThreadForm::CompactExtended(_) => (
-                    extended_compact::LENGTH_REFERENCE,
-                    extended_compact::OFFSET_REFERENCE,
-                    1,
-                    0,
-                ),
-                _ => return None,
-            };
-            if super::shared_frames::marked_record_reference(bytes, trailer + length_at)
+        let (length_at, offset_at, length_ordinal, offset_ordinal) = match construction.form {
+            DesignThreadForm::CompactOwnersTrailing => (
+                extended_standard::LENGTH_REFERENCE,
+                extended_standard::OFFSET_REFERENCE,
+                reference_count.checked_sub(1)?,
+                reference_count.checked_sub(2)?,
+            ),
+            DesignThreadForm::CompactOwnersLeading => (
+                extended_standard::LENGTH_REFERENCE,
+                extended_standard::OFFSET_REFERENCE,
+                1,
+                0,
+            ),
+            DesignThreadForm::CompactExtended(_) => (
+                extended_compact::LENGTH_REFERENCE,
+                extended_compact::OFFSET_REFERENCE,
+                1,
+                0,
+            ),
+            _ => return None,
+        };
+        if super::shared_frames::marked_record_reference(bytes, trailer + length_at)
+            != scope
+                .reference_members()
+                .values()
+                .nth(length_ordinal)
+                .copied()
+            || super::shared_frames::marked_record_reference(bytes, trailer + offset_at)
                 != scope
                     .reference_members()
                     .values()
-                    .nth(length_ordinal)
+                    .nth(offset_ordinal)
                     .copied()
-                || super::shared_frames::marked_record_reference(bytes, trailer + offset_at)
-                    != scope
-                        .reference_members()
-                        .values()
-                        .nth(offset_ordinal)
-                        .copied()
-            {
-                return None;
-            }
+        {
+            return None;
         }
     }
     (construction
@@ -310,6 +302,37 @@ fn thread_references_hold(
         )
         && construction.form.reference_count_holds(reference_count))
     .then_some(())
+}
+
+/// The typed owners form whose owner and group positions in the scope reference
+/// table hold the records that the trailer names.
+fn typed_owners_form(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
+    designation_at: usize,
+) -> Option<DesignThreadForm> {
+    let (_, after_profile) = thread_texts(bytes, designation_at)?;
+    let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
+    let (length_owner, offset_owner, groups) = typed_standard_owners_trailer(bytes, trailer)?;
+    let references = scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    [
+        DesignThreadForm::StandardOwnersLeading,
+        DesignThreadForm::StandardOwnersTrailing,
+    ]
+    .into_iter()
+    .find(|form| {
+        form.owner_ordinals(scope, owners)
+            .is_some_and(|(offset, length)| {
+                references.get(offset) == Some(&offset_owner)
+                    && references.get(length) == Some(&length_owner)
+            })
+            && form.face_groups(&references) == groups
+    })
 }
 
 fn extended_standard_face_groups(
@@ -909,3 +932,6 @@ enum ThreadTrailerKind {
     CompactOwnersLeading,
     CompactOwnersTrailing,
 }
+
+#[cfg(test)]
+mod tests;

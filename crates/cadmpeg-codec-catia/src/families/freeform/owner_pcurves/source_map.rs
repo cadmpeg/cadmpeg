@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space fit bounds selected by an edge's complete parameter map.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::families::b2::records::B2EdgeNode;
 use crate::families::consolidated::allocation::AllocationJournal;

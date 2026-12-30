@@ -2093,6 +2093,21 @@ The `tab_cyl` surface `v` parameter runs over `[0, |sweep|]` in document
 length units along the unit sweep direction, matching the stored pcurve `v`
 coordinates on adjacent edges.
 
+When a `tab_cyl` prototype carries `type = 19`, `degree = 3`, a contiguous
+four-entry `c_pnts` range starting at `id0`, the cubic Bezier knot vector
+`f8 08 18 e6 0f e6`, a right-handed orthonormal `local_sys` transform, and a
+`dum_array` field, `dum_array` stores the four local-space directrix control
+points in the exact form
+`f8 03 <P0> f1 f7 <id0_ci> e2 <P1> e2 <P2> e2 <P3>`. Each point consists of
+three consecutive member-frame scalars (§9.1), `id0_ci` matches the first
+entry of `c_pnts`, and the record must consume the entire `dum_array` body.
+Transforming the four control points through the row-major `local_sys` matrix
+and origin yields the model-space cubic Bezier directrix; the third column of
+`local_sys` is the unit sweep axis. The sweep length is the positive extent
+along that axis from the owning row's six-scalar `00 0c 9a` frame, or from
+incident ruling pcurves spanning `[0, length]` when the frame span is zero;
+when both are present they must agree.
+
 The direction/directrix form of a `geom_type = 2c` positional body begins with
 a three-scalar model-space sweep-direction frame followed by the bytes
 `00 0c 9a`. The directrix construction begins after this marker. Replay-bound
@@ -7374,7 +7389,10 @@ parallel to a model coordinate plane. A one-point outline supplies no extent
 and need not lie in the stored frame plane of a hidden construction plane
 (`NovisGeom`). The complete right-handed orthonormal frame supplies the plane
 equation and parameter axes. An active datum plane (`ActDatums`) still requires
-the outline point to lie in the stored frame plane.
+the outline point to lie in the stored frame plane. When a positional active
+datum construction plane (`Code01`, `next_surface = 0`) passes the complete
+frame and outline agreement check with a non-axis-aligned normal, its stored
+right-handed orthonormal frame supplies the reference plane carrier.
 
 A stored construction frame requires a complete counted row.
 Each materialized plane row in an incomplete counted array reports
@@ -8938,7 +8956,7 @@ null `iso_tol_tbls_ptr` or a class that does not read, a class table that is not
 ISO 2768-1 table 1, or a class in a binary record. A `standard` that is absent
 where `iso_tol_tbls_ptr` is present does not read.
 
-### 8.12 Stored material, mass, and units
+### 8.12 Stored material, mass, units, and parameters
 
 `BasicText` stores `gen_mass_prop_data`, `p_leg_dens_data`, `material_arr`,
 and `unit_arr`. The density fields are `density`, `init_dens`, `rel_density`,
@@ -8987,6 +9005,69 @@ have one unambiguous owner, and one identifier must name one body. A missing,
 repeated, or conflicting assignment receives `metadata.record-unresolved`.
 The part material remains unassigned without this join, including a multibody
 part with no stored identifier.
+
+`LargeText.relsymdata` stores the symbol sets in one of two layouts.
+`rsd_main_tbl` holds the integer `size` and one `p_set` object for each set. The
+earlier `relsym_set_arr` is an object array that holds the sets; a null slot counts
+as one set. A set has `id`, `type`, `name`, `ui_order_fixed`, `symtbl`, and optional
+`alt_symtbl`. Set type 2 is the part and has a null `id`. Set type 3 is a feature,
+and `id` is its feature identifier.
+Each symbol row has `name`, `sym_class`, `attr`, current `value`, `bak_val`,
+`description`, and restriction data. The current value's types are hexadecimal
+`32` for real, `33` for text, `34` for signed integer, `35` for logical 0 or 1,
+and `3a` for unset. `sym_rstr.unit_id` belongs to the current value;
+`sym_bak_rstr` belongs to the backup.
+
+A field label is `e0 <type> <name> 00`. Fields are numbered from one in stored
+order. An explicit `f7 <number>` selects that field. A value without a label or
+reference uses the successor of the preceding field from its previous use.
+Label types 0, 1/5/9, 2, and 10 select objects, integers, reals, and text.
+Objects use `e1` for null and `e2` or `e3` for open. An object array is
+`f8 <count> [f0] f7 <field> fb`. Scalar arrays use `f8 <count>` or matrix
+`f9 <rows> <columns>`; later scalar arrays inherit their count. Numeric
+`e4..e6` repeat the previous value one through three times; `e7 <count>` gives
+a repeat count. Object-measure matrices use `f9 <element-count> <columns>`.
+Markers `f0..f3` and `f4 <count>` close record levels.
+
+A complete symbol table satisfies the set `size` and each table's slot count.
+It ends at `rsd_shared_tbl`, `rsd_nosync_tbl`, or `restrict_table`. An unread
+symbol layout uses the neutral attribute table and reports the unread layout.
+In the neutral table, `ref_type` 2 with a null `ref_id` is the part, and `ref_type`
+3 is the feature `ref_id`.
+
+A symbol is a design parameter when its set is the part or a feature, its row is
+in `symtbl`, its `sym_class` is 39, and its name is not empty. A symbol of the part
+must also have an `attr` with none of the bits `0x00088000`. The program adds
+symbols of its own to the part, such as calculated properties and import checks.
+That the table, the class, and these bits separate them from the parameters that a
+person adds is an assumption (open item PP-4072), and the path that leaves a symbol
+out charges `metadata.parameter-origin-assumed`. A name is not a criterion: a
+symbol whose name starts with `PTC_` is a parameter when its fields state one. The
+neutral table does not store these fields. Its `designated` value is not a
+substitute, because a parameter of the author can have the value 0. All part and
+feature rows of the neutral table are therefore parameters.
+
+A part parameter has the part as its owner and its `symtbl` slot as its position. A
+feature parameter has its feature as its owner; the values of a thread or hole
+table are in this group. A row is left out with `metadata.record-unresolved` when
+its set has another type, the model does not hold its feature, its name is empty or
+is not UTF-8, or its owner already has a parameter of that name.
+
+A row with no `unit_id` states a number with no unit. The `unit_id` values 0 and 8
+are read as inch and millimetre. This is an assumption with
+`metadata.parameter-unit-assumed`: the section does not name its unit identifiers.
+Another identifier, an unknown unit name in the neutral table, and an empty unit
+name in the neutral table give a parameter with the stored number, no quantity, and
+`metadata.unit-unresolved`. Text uses strict UTF-8. A value or a description that
+does not decode leaves its parameter without it and charges
+`metadata.record-unresolved`. When the part has more than one set, the slots give
+no common order: its parameters have no position, with the same charge.
+
+`relset_code_tree` holds the relations of a set. An operand has `own_id`,
+`own_type`, and `sym_id`; `sym_id` is the slot of the symbol in the set that the
+owner fields identify. The relation text is not read into the parameter. A
+parameter that the tree of its own set names keeps its stored value, has an unread
+expression, and charges `metadata.record-unresolved`.
 
 Each reason charges one loss for a file, with the number of rows.
 

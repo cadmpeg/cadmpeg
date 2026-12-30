@@ -2,6 +2,8 @@
 //! Names of faces, edges, and vertices (`catia.md` §7.7): the label that a
 //! selection stores, and the member of the naming report that names a face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -184,7 +186,7 @@ pub(super) struct Names<'r, 'a> {
     shm_owners: HashMap<u32, Option<u32>>,
     report: Option<Report<'r>>,
     solids: HashMap<u32, Option<FeatureId>>,
-    unread: usize,
+    unread: Option<usize>,
     cells: HashMap<u32, Option<Rc<Cell>>>,
     origins: BTreeMap<TopoName, usize>,
     origin_of: HashMap<u32, usize>,
@@ -296,7 +298,7 @@ impl<'r, 'a> Names<'r, 'a> {
             shm_owners,
             report: None,
             solids: HashMap::new(),
-            unread: reports.unread,
+            unread: Some(reports.unread),
             cells: HashMap::new(),
             origins: BTreeMap::new(),
             origin_of: HashMap::new(),
@@ -323,11 +325,12 @@ impl<'r, 'a> Names<'r, 'a> {
         } else if solid_count == 0 && all.len() == 1 {
             names.report = all.pop();
         } else {
-            names.unread += if solid_count > 1 {
+            let extra = if solid_count > 1 {
                 solid_count
             } else {
                 all.len()
             };
+            names.unread = names.unread.and_then(|count| count.checked_add(extra));
         }
         let Some(report) = &names.report else {
             return names;
@@ -842,10 +845,11 @@ impl<'r, 'a> Names<'r, 'a> {
     ) -> Result<Option<Rc<Cell>>, CodecError> {
         let mut room = MAX_LABEL_NAME_NODES;
         let cell = self.evaluated(location, kind, &mut room);
-        self.ctx.charge_entities(
-            u64_from_index(MAX_LABEL_NAME_NODES - room),
-            "name a CATIA selection",
-        )?;
+        let spent = MAX_LABEL_NAME_NODES
+            .checked_sub(room)
+            .ok_or_else(|| CodecError::malformed("CATIA selection name node budget underflowed"))?;
+        self.ctx
+            .charge_entities(u64_from_index(spent), "name a CATIA selection")?;
         Ok(cell)
     }
 
@@ -1024,8 +1028,11 @@ impl<'r, 'a> Names<'r, 'a> {
             self.cells.insert(top, cell);
             open.pop();
         }
+        let spent = room
+            .checked_sub(self.room)
+            .ok_or_else(|| CodecError::malformed("CATIA report cell node budget underflowed"))?;
         self.ctx
-            .charge_entities(u64_from_index(room - self.room), "name a CATIA report cell")
+            .charge_entities(u64_from_index(spent), "name a CATIA report cell")
     }
 
     fn reported(&self, member: &ReportMember, room: &mut usize) -> Option<Rc<Cell>> {
@@ -1833,11 +1840,14 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
-        if self.unread != 0 {
-            losses.push(CatiaLossCode::DesignNamesUnstated.note(format!(
-                "the current faces have no name: {} naming report(s) have no reading, or are not the part's only report",
-                self.unread
-            )));
+        match self.unread {
+            Some(0) => {}
+            Some(count) => losses.push(CatiaLossCode::DesignNamesUnstated.note(format!(
+                "the current faces have no name: {count} naming report(s) have no reading, or are not the part's only report"
+            ))),
+            None => losses.push(CatiaLossCode::DesignNamesUnstated.note(
+                "the current faces have no name: naming report unread count overflowed usize",
+            )),
         }
         for (records, code, statement) in [
             (
@@ -2301,7 +2311,8 @@ fn made_from(
     name: impl FnOnce(Vec<TopoName>) -> TopoName,
     origin: impl FnOnce(Vec<TopoName>) -> TopoName,
 ) -> Option<Cell> {
-    let depth = 1 + sources.iter().map(|it| it.depth).max().unwrap_or(0);
+    let max_depth = sources.iter().map(|it| it.depth).max().unwrap_or(0_usize);
+    let depth = max_depth.checked_add(1)?;
     let nodes = sources
         .iter()
         .try_fold(1_usize, |nodes, it| nodes.checked_add(it.nodes))?;
@@ -2339,7 +2350,7 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
     let mut rest = text.strip_prefix('2')?;
     let mut nodes = Vec::<Node<'_>>::new();
     let mut open = Vec::<usize>::new();
-    let mut closed = 0;
+    let mut closed = 0_usize;
     loop {
         if let Some(after) = rest.strip_prefix('(') {
             let (kind, after) = match after.split_at_checked(1)? {
@@ -2380,7 +2391,7 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             if nodes[index].kind == Kind::Thickness && nodes[index].children.is_empty() {
                 return None;
             }
-            closed += 1;
+            closed = closed.checked_add(1)?;
             nodes[index].closed = closed;
             rest = after;
             if open.is_empty() {
@@ -2403,7 +2414,7 @@ type Nodes<'t> = (Vec<Node<'t>>, Vec<Option<u32>>);
 fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<Nodes<'t>> {
     let mut nodes = Vec::<Node<'t>>::new();
     let mut entities = Vec::new();
-    let mut closed = 0;
+    let mut closed = 0_usize;
     let mut room = MAX_NAME_NODES;
     crate::naming_report::walk_location(
         root,
@@ -2441,7 +2452,7 @@ fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<N
                 Some(())
             }
             crate::naming_report::WalkEvent::Close { index } => {
-                closed += 1;
+                closed = closed.checked_add(1)?;
                 nodes[index].closed = closed;
                 Some(())
             }

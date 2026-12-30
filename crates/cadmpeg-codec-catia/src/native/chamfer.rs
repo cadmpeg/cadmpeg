@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact two-support chamfer syntax and contextual compact contact identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use super::CatiaConsolidatedParameterPoint;
@@ -39,10 +41,10 @@ pub(super) fn consolidated_chamfers(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     parameter_points: &[CatiaConsolidatedParameterPoint],
-) -> Vec<CatiaConsolidatedChamfer> {
+) -> Result<Vec<CatiaConsolidatedChamfer>, CodecError> {
     let constructions = b2::chamfer::records(bytes, records);
     if constructions.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut point_ids = std::collections::HashMap::new();
     for point in parameter_points {
@@ -60,10 +62,14 @@ pub(super) fn consolidated_chamfers(
             let id = (id).to_owned();
             contacts.push(id.to_owned());
         }
+        let byte_len = construction
+            .end
+            .checked_sub(construction.pos)
+            .ok_or_else(|| CodecError::malformed("consolidated chamfer ends before it starts"))?;
         let value = CatiaConsolidatedChamfer {
             id: format!("catia:consolidated:chamfer#{index}"),
             byte_offset: u64_from_index(construction.pos),
-            byte_len: u64_from_index(construction.end - construction.pos),
+            byte_len: u64_from_index(byte_len),
             support_surfaces: construction.support_surfaces,
             support_pcurves: construction.support_pcurves,
             parameters: construction.parameters,
@@ -71,23 +77,27 @@ pub(super) fn consolidated_chamfers(
         };
         output.push(value);
     }
-    output
+    Ok(output)
 }
 
-pub(super) fn object_chamfers(bytes: &[u8]) -> Vec<CatiaObjectChamfer> {
+pub(super) fn object_chamfers(bytes: &[u8]) -> Result<Vec<CatiaObjectChamfer>, CodecError> {
     let mut output = Vec::new();
     for (index, construction) in b5::chamfer::records(bytes).into_iter().enumerate() {
+        let byte_len = construction
+            .end
+            .checked_sub(construction.pos)
+            .ok_or_else(|| CodecError::malformed("object chamfer ends before it starts"))?;
         let value = CatiaObjectChamfer {
             id: format!("catia:object:chamfer#{index}"),
             byte_offset: u64_from_index(construction.pos),
-            byte_len: u64_from_index(construction.end - construction.pos),
+            byte_len: u64_from_index(byte_len),
             object_id: construction.object_id,
             references: construction.references,
             parameters: construction.parameters,
         };
         output.push(value);
     }
-    output
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -111,7 +121,8 @@ mod tests {
         ];
         bytes.extend_from_slice(&7_u32.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        let rows = with_service_context(|_ctx| object_chamfers(&bytes));
+        let rows = with_service_context(|_ctx| object_chamfers(&bytes))
+            .expect("valid bounded chamfer scan");
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0]
@@ -133,7 +144,9 @@ mod tests {
         assert!(json::from_value::<CatiaObjectChamfer>(invalid).is_err());
         let at = bytes.len() - 22;
         bytes[at + 2] = 3;
-        assert!(with_service_context(|_ctx| object_chamfers(&bytes)).is_empty());
+        assert!(with_service_context(|_ctx| object_chamfers(&bytes))
+            .expect("valid bounded chamfer scan")
+            .is_empty());
     }
 
     #[test]
@@ -149,6 +162,8 @@ mod tests {
         let mut wrapped = vec![0xb5, 0x03, 0x42, u8::try_from(inner.len()).expect("len")];
         wrapped.extend_from_slice(&9_u32.to_le_bytes());
         wrapped.extend_from_slice(&inner);
-        assert!(with_service_context(|_ctx| object_chamfers(&wrapped)).is_empty());
+        assert!(with_service_context(|_ctx| object_chamfers(&wrapped))
+            .expect("valid bounded chamfer scan")
+            .is_empty());
     }
 }

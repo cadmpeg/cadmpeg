@@ -29,14 +29,15 @@ use cadmpeg_ir::transform::Transform;
 use super::body::{input, Source, MM_PER_CM};
 use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
 use super::read;
-use crate::design::feature_project::pattern_seeds::seed_kind_conflicts;
+use crate::design::feature_project::pattern_seeds::{seed_kind_conflicts, BODY_SEED};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::same_axis_line_within;
 use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
 use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignComponentPatternRun,
-    DesignPathPatternSettings, DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE,
-    AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
+    DesignPathPatternSettings, DesignPlane, DesignRectangularPatternConstruction,
+    AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE, AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE,
+    AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
@@ -148,9 +149,22 @@ fn named_seeds<'a>(
         .collect()
 }
 
-/// Role 0x8 selects bodies, or in a Mirror the features whose scopes every
-/// member names, and role 0x10 selects faces where every member is
-/// the operand of a bounded face. Role 0x4 selects bodies where every member is
+fn stores_body_seeds(scope: &DesignParameterScope) -> bool {
+    let rectangular = scope
+        .rectangular_pattern_construction()
+        .and_then(DesignRectangularPatternConstruction::distribution)
+        .map(|distribution| distribution.seed_kind);
+    let circular = scope
+        .circular_pattern_construction()
+        .and_then(|stored| stored.seed_kind);
+    rectangular
+        .or(circular)
+        .is_some_and(|kind| kind.value == BODY_SEED)
+}
+
+/// Role 0x8 selects bodies, or the features whose scopes every member names, and
+/// role 0x10 selects faces where every member is the operand of a bounded face.
+/// Role 0x4 selects bodies where every member is
 /// a whole-body operand, the features whose listed scopes its members name, or
 /// else faces.
 fn group_seeds(
@@ -192,7 +206,7 @@ fn group_seeds(
         if face_seeds {
             return PatternSeeds::Faces(source.members(Some(group), SEEDS));
         }
-        if source.scope.kind() == DesignFeatureKind::Mirror {
+        if source.scope.kind() != DesignFeatureKind::PathPattern && !stores_body_seeds(scope) {
             let features = named_seeds(group, source)
                 .into_iter()
                 .filter_map(|seed| source.read.feature(seed))
