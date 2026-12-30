@@ -273,6 +273,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
         withheld_cone_origin_start: None,
         rotation_frame: true,
         matrix_frame: false,
+        ruled: None,
         carrier: frame.map(|frame| InlineSurfaceCarrier::Cylinder {
             frame,
             split_bounds: None,
