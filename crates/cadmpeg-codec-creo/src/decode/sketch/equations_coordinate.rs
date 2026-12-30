@@ -795,18 +795,16 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     let Some(second) = values[local_columns[&(second, coordinate)]] else {
                         return false;
                     };
-                    let scale = first.abs().max(second.abs()).max(magnitude).max(1.0);
-                    ((second - first).abs() - magnitude).abs() <= EPS_DISTANCE_AGREEMENT * scale
+                    approximately_equal((second - first).abs(), magnitude)
                 },
             );
             if valid {
                 if have_solution {
                     for (agreed, candidate) in agreement.iter_mut().zip(&values) {
                         if let Some(first) = *agreed {
-                            if !candidate.is_some_and(|candidate| {
-                                (candidate - first).abs()
-                                    <= EPS_DISTANCE_AGREEMENT * first.abs().max(1.0)
-                            }) {
+                            if !candidate
+                                .is_some_and(|candidate| approximately_equal(candidate, first))
+                            {
                                 *agreed = None;
                             }
                         }
