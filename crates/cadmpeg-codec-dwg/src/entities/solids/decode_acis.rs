@@ -168,6 +168,14 @@ fn decode_sat_bytes(
             return Ok((None, 1.0));
         }
     };
+    for diagnostic in &stream.framing {
+        losses.push(DwgLossCode::AcisDecodePartial.note(format!(
+            "{} handle 0x{handle:x} SAT byte {}: {}",
+            kind.label(),
+            diagnostic.error.offset,
+            diagnostic.error.reason
+        )));
+    }
     // `cadmpeg-asm::sat::parse` converts declared units to cm, and B-rep emission multiplies by 10 -> mm.
     // Unitless SAT (save format < 200 or -1) stays in raw drawing units.
     let scale_factor = match stream.header.units() {
