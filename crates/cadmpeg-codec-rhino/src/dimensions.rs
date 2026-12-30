@@ -2430,13 +2430,22 @@ pub(crate) mod tests {
         common.push(1);
         common.extend(0.0_f64.to_le_bytes());
         common.extend(0.0_f64.to_le_bytes());
+        common.extend([0, 0]);
         common.extend(0_i32.to_le_bytes());
+        common.extend([0; 16]);
+        common.extend(2.0_f64.to_le_bytes());
         common.extend(0_i32.to_le_bytes());
-        common.extend([0.0_f64; 4].into_iter().flat_map(f64::to_le_bytes));
+        let linear_family = [3.0_f64, 4.0, 8.0, 9.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>();
+        let mut outer = anonymous_chunk(ArchiveVersion::V5, 1, &common);
+        outer.extend(linear_family);
+        let payload = anonymous_chunk(ArchiveVersion::V5, 0, &outer);
         let dim = test_decode(
-            &common,
+            &payload,
             LINEAR,
-            0..common.len(),
+            0..payload.len(),
             crate::test_support::millimeter_scale(1.0),
             ArchiveVersion::V5,
         )

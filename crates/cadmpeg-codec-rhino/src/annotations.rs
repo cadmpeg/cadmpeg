@@ -1581,7 +1581,7 @@ mod tests {
             user_positioned: 0,
             style_index: 12,
         }
-        .chunk(ArchiveVersion::V5, 2, true, "formula", [-1, 12]);
+        .chunk(ArchiveVersion::V5, 0, true, "formula", [-1, 12]);
         // Set the legacy leader flag word (right after chunk header + version + kind)
         // and refresh the chunk CRC.
         inner[24..28].copy_from_slice(&2_i32.to_le_bytes());
