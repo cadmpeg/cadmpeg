@@ -104,8 +104,9 @@ pub(in crate::design) fn work_point_edge_operand<'a>(
     let DesignWorkPointInputCarrier::EdgeRecipe { operand_id } = input.carrier()? else {
         return None;
     };
-    crate::design::sole_in_stream(
-        &scope.id,
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    cadmpeg_f3d_native::ids::sole_in_stream(
+        stream,
         edge_operands,
         |operand| &operand.id,
         |operand| {

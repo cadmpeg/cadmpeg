@@ -121,7 +121,7 @@ pub(super) fn unresolved_image_asset(
             .map(str::to_owned),
         AssetContent::External {
             uri: cadmpeg_core::text::NonBlankString::new(native).ok_or_else(|| {
-                CodecError::Malformed("Decal source identity must be nonempty".into())
+                CodecError::Malformed("Image source identity must be nonempty".into())
             })?,
         },
         native_record_id(native.to_owned()),

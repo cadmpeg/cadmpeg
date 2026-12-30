@@ -743,10 +743,7 @@ pub(super) struct NodeReferences {
 
 pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
-    let payload = super::presentation::parse_browser_node_from_guid(
-        record,
-        node_prefix::GUID_CODE_UNIT_COUNT,
-    )?;
+    let payload = super::presentation::parse_browser_node_payload(record)?;
     Some(NodeReferences {
         hidden: payload.hidden,
         entity: payload.entity_suffix,

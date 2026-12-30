@@ -35,13 +35,10 @@ impl Rebased {
     pub(crate) fn apply(&self, parameters: &mut BTreeMap<ParameterId, OwnParameter>) {
         crate::design::configurations::apply_cell_updates(
             parameters,
-            self.parameters.iter().map(|(id, own)| {
-                (
-                    id,
-                    own.expression.as_deref(),
-                    crate::design::configurations::ValueUpdate::Replace(own.value.as_ref()),
-                )
-            }),
+            self.parameters
+                .iter()
+                .map(|(id, own)| (id, own.expression.as_deref(), own.value.as_ref())),
+            true,
         );
     }
 }

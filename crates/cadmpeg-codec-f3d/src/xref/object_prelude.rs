@@ -6,42 +6,15 @@ use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::{legacy_prefix, take_legacy_occurrence_reference, LegacyOccurrenceTarget};
 use cadmpeg_f3d_native::bytes::{
-    lp_ascii_strict, lp_utf16_bounded_view, take_reference, Reference,
+    lp_utf16_bounded_view, take_occurrence_prelude_header, take_reference, Reference,
 };
 
 const NAME_UNITS_MAX: usize = 64;
 
 pub(super) fn end(body: &[u8], target: &LegacyOccurrenceTarget<'_>, at: usize) -> Option<usize> {
     let mut at = at;
-    let flag = match take_reference(body, &mut at)? {
-        Reference::Null => 0,
-        Reference::CrossSegment {
-            target,
-            inline_type_guid: None,
-            ..
-        } if target != 0 => 1,
-        _ => return None,
-    };
-    let count = View::u32_le_at(body, at)?;
-    if count == 0 {
-        return None;
-    }
-    at += 4;
-    for _ in 0..count {
-        let (name, next) = lp_ascii_strict(body, at, 1..=NAME_UNITS_MAX)?;
-        if !name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            return None;
-        }
-        at = next;
-    }
-    if body.get(at) != Some(&flag) {
-        return None;
-    }
-    at += 1;
     let record = View::u64_le_at(body, legacy_prefix::ENTITY)?;
-    if take_reference(body, &mut at)?.local()? != (record, None) {
-        return None;
-    }
+    take_occurrence_prelude_header(body, &mut at, record, |_| Some(()), |(), _, _| {})?;
     match take_reference(body, &mut at)? {
         Reference::Null => {}
         Reference::Local {

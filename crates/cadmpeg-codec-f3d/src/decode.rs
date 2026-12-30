@@ -233,9 +233,6 @@ fn unresolved_dimension_companions(
         },
         |frame| frame.typed_paired_flag().is_none() || related.contains(frame.id.as_str()),
     );
-    let insert_typed = |typed: &mut FastSet<_>, key| {
-        typed.insert(key);
-    };
     for constraint in &sketches.constraints {
         if !matches!(
             constraint.definition,
@@ -247,14 +244,11 @@ fn unresolved_dimension_companions(
                     .iter()
                     .find(|companion| companion.id() == *native_ref)
                 {
-                    insert_typed(
-                        &mut typed,
-                        (
-                            cadmpeg_f3d_native::ids::native_stream(native_ref)
-                                .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM),
-                            companion.record_index(),
-                        ),
-                    );
+                    typed.insert((
+                        cadmpeg_f3d_native::ids::native_stream(native_ref)
+                            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM),
+                        companion.record_index(),
+                    ));
                 }
             }
         }
@@ -327,12 +321,7 @@ fn retain_native_arenas(
             .arenas_mut()
             .retain(|name, records| keep(name.as_str(), records));
     }
-    if native
-        .own(token)
-        .is_some_and(|namespace| namespace.arenas().is_empty())
-    {
-        native.own_remove(token);
-    }
+    native.remove_if_empty(token);
 }
 
 fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &NamedRecords) {
@@ -2917,13 +2906,7 @@ impl<'a> F3dDecodeSession<'a> {
                     }
                     DesignState::Absent => false,
                 };
-                reconcile_appearance_loss(
-                    &mut self.report,
-                    &self.ir,
-                    inputs.has_appearance,
-                    inputs.decoded_appearances,
-                );
-                self.report.losses.extend(inputs.material_losses);
+                apply_bodyless_material_losses(&mut self.report, &self.ir, inputs);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
                     report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
@@ -6028,10 +6011,7 @@ impl SelectedBreps {
         forks: Vec<cadmpeg_core::decode::Forked<ModelStream>>,
         item_workers: usize,
     ) -> (Vec<Result<ModelStream, CodecError>>, bool) {
-        let mut streams = forks
-            .into_iter()
-            .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
-            .collect::<Vec<_>>();
+        let mut streams = ctx.commit_prefix(forks).map(Ok).collect::<Vec<_>>();
         let done = streams.len();
         for candidate in &wave[done..] {
             streams.push(self.stream(ctx, scan, candidate, item_workers));
@@ -6854,6 +6834,20 @@ fn container_losses(
     }
 
     losses
+}
+
+pub(crate) fn apply_bodyless_material_losses(
+    report: &mut DecodeBody,
+    ir: &CadIr,
+    inputs: &mut DeferredBodylessInputs,
+) {
+    reconcile_appearance_loss(
+        report,
+        ir,
+        inputs.has_appearance,
+        inputs.decoded_appearances,
+    );
+    report.losses.append(&mut inputs.material_losses);
 }
 
 /// Withdraws the loss of all materials once appearances are decoded, or states

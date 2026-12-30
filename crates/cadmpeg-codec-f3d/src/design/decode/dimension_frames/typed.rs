@@ -25,7 +25,7 @@ use crate::design::decode::text::design_record_id;
 use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
-use crate::metastream::indexed_record_offsets;
+use crate::metastream::{indexed_record_offsets, IndexedRecordOffsets};
 use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::{
@@ -76,24 +76,13 @@ struct StreamContext<'a> {
     governed_owners: HashMap<u32, (&'a DesignParameterOwner, &'a DesignParameter)>,
 }
 
-struct IntervalHeaders(HashMap<u32, Vec<usize>>);
-
-impl IntervalHeaders {
-    fn next_with_index(&self, from: usize, record_index: u32) -> Option<usize> {
-        let offsets = self.0.get(&record_index)?;
-        offsets
-            .get(offsets.partition_point(|at| *at < from))
-            .copied()
-    }
-}
-
 /// How the reader found a frame.
 enum Source<'a> {
     /// In the owned payload, which ends at `end`, of a dimension companion.
     Payload {
         companion_record_index: u32,
         end: usize,
-        headers: &'a IntervalHeaders,
+        headers: &'a IndexedRecordOffsets,
     },
     /// In the primary record index.
     Index(&'a CachedDesignPrimaryFrame),
@@ -281,16 +270,19 @@ pub(crate) fn decode_typed_dimension_frames(
                 .checked_add(11)
                 .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
             let offsets = indexed_record_offsets(scan_bytes.get(start..).unwrap_or_default())
-                .map(|header| (start + header.offset, header.record_index))
-                .filter(|(at, _)| *at < end)
+                .map(|mut header| {
+                    header.offset += start;
+                    header
+                })
+                .filter(|header| header.offset < end)
                 .collect::<Vec<_>>();
-            let mut by_index = HashMap::<u32, Vec<usize>>::new();
-            for (at, record_index) in &offsets {
-                by_index.entry(*record_index).or_default().push(*at);
-            }
-            let interval = IntervalHeaders(by_index);
+            let header_offsets = offsets
+                .iter()
+                .map(|header| header.offset)
+                .collect::<Vec<_>>();
+            let interval = IndexedRecordOffsets::from_headers(offsets);
             let mut position = start;
-            for (at, _) in offsets {
+            for at in header_offsets {
                 if at < position {
                     continue;
                 }
@@ -416,7 +408,7 @@ fn parse_typed_dimension_frame(
         annotation_property_block(bytes, after_operands)?;
     let paired_byte_offset = match source {
         Source::Payload { headers, .. } => {
-            headers.next_with_index(annotation_byte_offset, record_index)?
+            headers.first_at_or_after(annotation_byte_offset, record_index)?
         }
         Source::Index(record) if record.member_end < record.end => record.member_end,
         Source::Index(_) => return None,

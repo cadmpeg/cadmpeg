@@ -388,7 +388,16 @@ pub(super) fn classify_members<'a>(
                     run_ctx.with_arena(&arena, |local| {
                         let mut member_scan =
                             crate::f3z_observer::timed(&mut timing.nested_scan, || {
-                                crate::container::scan_member_metadata(local, view, member_path)
+                                crate::container::scan_with(
+                                    local,
+                                    view,
+                                    crate::container::ScanOptions {
+                                        member_path: Some(member_path),
+                                        ..crate::container::ScanOptions::new(
+                                            crate::container::ScanScope::Metadata,
+                                        )
+                                    },
+                                )
                             })?;
                         member_scan.set_lineage_members(lineage.clone());
                         let (layers, losses) =

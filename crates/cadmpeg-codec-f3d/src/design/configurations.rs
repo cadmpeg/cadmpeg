@@ -128,14 +128,10 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     candidates.is_empty().then_some(index)
 }
 
-pub(crate) enum ValueUpdate<'a> {
-    Replace(Option<&'a CellValue>),
-    SetIfPresent(Option<&'a CellValue>),
-}
-
 pub(crate) fn apply_cell_updates<'a>(
     parameters: &mut BTreeMap<ParameterId, OwnParameter>,
-    updates: impl IntoIterator<Item = (&'a ParameterId, Option<&'a str>, ValueUpdate<'a>)>,
+    updates: impl IntoIterator<Item = (&'a ParameterId, Option<&'a str>, Option<&'a CellValue>)>,
+    clear_missing: bool,
 ) {
     for (id, expression, value) in updates {
         let Some(parameter) = parameters.get_mut(id) else {
@@ -145,10 +141,8 @@ pub(crate) fn apply_cell_updates<'a>(
             parameter.cell.expression.clear();
             parameter.cell.expression.push_str(text);
         }
-        match value {
-            ValueUpdate::Replace(next) => parameter.cell.value = next.cloned(),
-            ValueUpdate::SetIfPresent(Some(next)) => parameter.cell.value = Some(next.clone()),
-            ValueUpdate::SetIfPresent(None) => {}
+        if clear_missing || value.is_some() {
+            parameter.cell.value = value.cloned();
         }
     }
 }

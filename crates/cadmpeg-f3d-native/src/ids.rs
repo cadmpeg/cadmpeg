@@ -36,6 +36,20 @@ pub fn native_stream(id: &str) -> Option<&str> {
     id.get(..prefix_len + scope.len())
 }
 
+/// Returns the sole item in `items` belonging to `stream` that satisfies `matches`.
+pub fn sole_in_stream<'a, T>(
+    stream: &str,
+    items: &'a [T],
+    item_id: impl Fn(&T) -> &str,
+    mut matches: impl FnMut(&T) -> bool,
+) -> Option<&'a T> {
+    let mut matching = items
+        .iter()
+        .filter(|item| native_stream(item_id(item)) == Some(stream) && matches(item));
+    let item = matching.next()?;
+    matching.next().is_none().then_some(item)
+}
+
 /// Parse a signed ASCII decimal integer with exact `str::parse::<i64>` semantics.
 #[inline]
 pub fn parse_ascii_i64(bytes: &[u8]) -> Option<i64> {

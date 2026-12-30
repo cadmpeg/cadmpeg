@@ -1539,6 +1539,16 @@ impl Native {
         self.0.remove(token.format.as_str())
     }
 
+    /// Removes the namespace of the token's format when it holds no arenas.
+    pub fn remove_if_empty(&mut self, token: NativeToken) {
+        if self
+            .own(token)
+            .is_some_and(|namespace| namespace.arenas().is_empty())
+        {
+            self.own_remove(token);
+        }
+    }
+
     /// The namespace of any format, for code that is not a codec.
     #[doc(hidden)]
     pub fn namespace_any(&self, format: &str) -> Option<&NativeNamespace> {

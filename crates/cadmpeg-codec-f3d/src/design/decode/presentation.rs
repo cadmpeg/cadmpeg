@@ -223,19 +223,21 @@ pub(crate) fn typed_browser_node_entities(
     meta: &crate::metastream::MetaStream,
 ) -> Result<HashMap<String, u64>, CodecError> {
     let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    let registered = meta
-        .types
-        .iter()
-        .filter(|row| row.is_type(BROWSER_NODE_TYPE_GUID))
-        .flat_map(|row| row.entities.values().copied())
-        .collect::<std::collections::HashSet<_>>();
+    let registered = meta.typed_versions(BROWSER_NODE_TYPE_GUID);
     let mut entities = HashMap::new();
     let mut ambiguous = std::collections::HashSet::new();
     for frame in frames {
-        if !registered.contains(&frame.entity_id) {
+        let Some(&version) = registered.get(&frame.entity_id) else {
+            continue;
+        };
+        if version != Some(BROWSER_NODE_TYPE_VERSION) {
             continue;
         }
-        let Some(payload) = parse_browser_node_payload(&bytes[frame.start..frame.end]) else {
+        let record = &bytes[frame.start..frame.end];
+        if View::u32_le_at(record, 7).map(u64::from) != Some(frame.entity_id) {
+            continue;
+        }
+        let Some(payload) = parse_browser_node_payload(record) else {
             continue;
         };
         let key = payload.guid.to_ascii_lowercase();

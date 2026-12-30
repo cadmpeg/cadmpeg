@@ -2649,7 +2649,7 @@ impl StateDecoder<'_> {
         });
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
-        let mut notes = Vec::new();
+        let mut notes = brep.framing_losses;
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
@@ -2700,7 +2700,7 @@ impl StateDecoder<'_> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
-        let mut notes = Vec::new();
+        let mut notes = brep.framing_losses;
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
@@ -2750,7 +2750,7 @@ impl StateDecoder<'_> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
-        let mut notes = Vec::new();
+        let mut notes = brep.framing_losses;
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,

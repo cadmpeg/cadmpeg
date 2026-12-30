@@ -429,6 +429,9 @@ pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
         .is_some()
 }
 
+/// Checks fatal link/tag overflows on `attributes`. Non-fatal malformed tag
+/// groups are reported via `Brep::framing_losses` in `Brep::from_asm` and
+/// `model_graph`.
 pub(crate) fn check_links<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
 ) -> Result<(), CodecError> {
@@ -480,6 +483,9 @@ pub(crate) fn body_link_groups(
         rest,
     }) = generic_tag_payload(attribute)
     else {
+        return Ok(Vec::new());
+    };
+    let Ok(group_count) = usize::try_from(group_count) else {
         return Ok(Vec::new());
     };
     let group_width = match version {
@@ -656,7 +662,7 @@ enum GenericTagVersion {
 
 struct GenericTagPayload<'a> {
     version: GenericTagVersion,
-    group_count: usize,
+    group_count: i64,
     rest: &'a [Option<AttributeValue>],
 }
 
@@ -669,7 +675,7 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
         return None;
     };
 
-    if left_version != right_version || marker != "generic_tag_attrib_def " || *group_count < 0 {
+    if left_version != right_version || marker != "generic_tag_attrib_def " {
         return None;
     }
     let version = match *left_version {
@@ -677,12 +683,9 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
         3 => GenericTagVersion::V3,
         _ => return None,
     };
-    let Ok(group_count) = usize::try_from(*group_count) else {
-        return None;
-    };
     Some(GenericTagPayload {
         version,
-        group_count,
+        group_count: *group_count,
         rest,
     })
 }

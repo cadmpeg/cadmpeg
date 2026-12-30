@@ -206,10 +206,19 @@ impl DecodeContext<'_> {
         items: &'i [I],
         fork: impl Fn(&DecodeContext<'_>, &'i I) -> Option<T> + Sync,
     ) -> Vec<T> {
-        self.fork_each(workers, items, fork)
+        self.commit_prefix(self.fork_each(workers, items, fork))
+            .collect()
+    }
+
+    /// Commits forks in order via [`Self::commit_fork`] and yields values for
+    /// the longest accepted prefix.
+    pub fn commit_prefix<'a, T: 'a>(
+        &'a self,
+        forks: impl IntoIterator<Item = Forked<T>> + 'a,
+    ) -> impl Iterator<Item = T> + 'a {
+        forks
             .into_iter()
             .map_while(|forked| self.commit_fork(&forked).then_some(forked.value))
-            .collect()
     }
 
     /// [`Self::fork_prefix`] for items that also spend `work`: a fork spends

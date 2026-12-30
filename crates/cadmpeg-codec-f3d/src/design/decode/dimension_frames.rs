@@ -1728,15 +1728,12 @@ pub(crate) fn decode_dimension_annotation_frames(
             .entry((stream, companion.record_index()))
             .or_insert(companion.byte_offset());
     }
-    let scope_offsets: HashMap<_, _> = scopes
-        .iter()
-        .filter_map(|scope| {
-            Some((
-                (native_stream(&scope.id)?, scope.record_index),
-                scope.byte_offset(),
-            ))
-        })
-        .collect();
+    let scope_offsets = crate::design::index_by_stream_record(scopes, |scope| {
+        (scope.id.as_str(), scope.record_index)
+    })
+    .into_iter()
+    .map(|(key, scope)| (key, scope.byte_offset()))
+    .collect::<HashMap<_, _>>();
     let mut owned_extents = HashMap::new();
     let mut parameter_of_owner = HashMap::new();
     let mut ends = HashMap::new();
@@ -2587,11 +2584,10 @@ fn parse_dimension_presentation_frame_with_offsets(
             let Some((tag, _)) = dimension_class_tag(bytes, at) else {
                 continue;
             };
-            if !tag.starts_with('0')
-                && tag
-                    .parse::<u64>()
-                    .ok()
-                    .is_some_and(|class_tag| paired_classes.contains(&class_tag))
+            if tag
+                .parse::<u64>()
+                .ok()
+                .is_some_and(|class_tag| paired_classes.contains(&class_tag))
             {
                 if bytes.get(at + 11..at + 19) != Some(&[0; 8]) || bytes.get(at + 19) != Some(&1) {
                     return None;
@@ -2607,7 +2603,6 @@ fn parse_dimension_presentation_frame_with_offsets(
             let at = next_indexed_record_offset(bytes, paired_search)?;
             let (tag, after) = dimension_class_tag(bytes, at)?;
             if View::u32_le_at(bytes, after) == Some(record_index)
-                && !tag.starts_with('0')
                 && tag
                     .parse::<u64>()
                     .ok()
@@ -2960,39 +2955,24 @@ fn parse_dimension_locus_group(
     geometry_indices: &HashSet<u32>,
     sketch_entities: &HashSet<u32>,
 ) -> Option<DesignDimensionLocusGroup> {
-    let (class_tag, after_tag) = dimension_class_tag(bytes, start)?;
-    if after_tag != start.checked_add(7)?
-        || bytes.get(start + 11..start + 19) != Some(&[0; 8])
-        || bytes.get(start + 19) != Some(&1)
-    {
-        return None;
-    }
-    let record_index = View::u32_le_at(bytes, start + 7)?;
-    let count = usize::try_from(View::u32_le_at(bytes, start + 20)?).ok()?;
-    if !(1..=64).contains(&count) {
-        return None;
-    }
-    let mut position = start.checked_add(24)?;
-
-    let mut geometry = Vec::new();
-    for _ in 0..count {
-        if bytes.get(position) != Some(&1)
-            || bytes.get(position + 5..position + 11) != Some(&[0; 6])
-        {
-            return None;
-        }
-        let geometry_record_index = View::u32_le_at(bytes, position + 1)?;
-        if !geometry_indices.contains(&geometry_record_index) {
-            return None;
-        }
-        geometry.push((
-            geometry_record_index,
-            u64_from_index(position + 1),
-            View::u32_le_at(bytes, position + 11)?,
-            u64_from_index(position + 11),
-        ));
-        position = position.checked_add(15)?;
-    }
+    let PlainDimensionFrameHead {
+        class_tag,
+        record_index,
+        operands: geometry,
+        end: mut position,
+    } = parse_plain_dimension_frame_head(
+        bytes,
+        start,
+        |pos, geometry_record_index, role| {
+            Some((
+                geometry_record_index?,
+                u64_from_index(pos + 1),
+                role,
+                u64_from_index(pos + 11),
+            ))
+        },
+        |index| geometry_indices.contains(&index).then_some(Some(index)),
+    )?;
     if bytes.get(position) != Some(&0)
         || bytes.get(position + 1) != Some(&1)
         || bytes.get(position + 6..position + 12) != Some(&[0; 6])

@@ -169,15 +169,10 @@ impl<'a> Columns<'a> {
     pub(in crate::writer) fn restate(&mut self, written: &BTreeMap<ParameterId, Written>) {
         crate::design::configurations::apply_cell_updates(
             &mut self.own,
-            written.iter().map(|(id, written)| {
-                (
-                    id,
-                    written.expression.as_deref(),
-                    crate::design::configurations::ValueUpdate::SetIfPresent(
-                        written.value.as_ref(),
-                    ),
-                )
-            }),
+            written
+                .iter()
+                .map(|(id, written)| (id, written.expression.as_deref(), written.value.as_ref())),
+            false,
         );
     }
 

@@ -14,8 +14,9 @@ pub(crate) fn exact_scope_placement<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignSketchPlacement],
 ) -> Option<&'a DesignSketchPlacement> {
-    crate::design::sole_in_stream(
-        &scope.id,
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    cadmpeg_f3d_native::ids::sole_in_stream(
+        stream,
         placements,
         |placement| &placement.id,
         |placement| placement.scope_record_index == Some(scope.record_index),

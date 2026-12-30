@@ -809,11 +809,7 @@ fn exact_circular_pattern(
         };
         let per_instance = f64::from(evaluated_count.get());
         let per_gap = per_instance - 1.0;
-        let found_before = candidates.len();
         for seed_index in 0..slots.len() {
-            if seed_index != 0 && candidates.len() > found_before {
-                break;
-            }
             let Some(Some(seed)) = slots.get(seed_index).copied() else {
                 continue;
             };
@@ -831,15 +827,7 @@ fn exact_circular_pattern(
                 for offset in 1..slots.len() {
                     let index = (seed_index + offset) % slots.len();
                     let instance = slots[index].unwrap_or_default();
-                    let step_index = if step == CircularStep::PerInstance {
-                        offset
-                    } else if seed_index == 0 {
-                        index
-                    } else {
-                        valid = false;
-                        break;
-                    };
-                    let step_index = f64_from_index(step_index)?;
+                    let step_index = f64_from_index(offset)?;
                     let rotation = evaluated_angle.get() * step_index / divisor;
                     if !seed.iter().zip(instance).all(|(source, result)| {
                         rotated_sketch_geometry_matches(
@@ -1018,10 +1006,12 @@ fn fixed_points<'a>(
         Option<&'a crate::design::sketches::SketchEntity>,
     ),
 > {
-    let by_native_ref: HashMap<&str, &crate::design::sketches::SketchEntity> = entities
-        .iter()
-        .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
-        .collect();
+    let mut by_native_ref: HashMap<&str, &crate::design::sketches::SketchEntity> = HashMap::new();
+    for entity in entities {
+        if let Some(native_ref) = entity.native_ref.as_deref() {
+            by_native_ref.entry(native_ref).or_insert(entity);
+        }
+    }
     points
         .iter()
         .filter(|point| point.fixed_form())
@@ -1076,6 +1066,15 @@ pub(crate) fn spatial_fixed_point_constraints(
                 .map(|member| (stream, member.reference.record_index())),
         );
     }
+    let mut point_entities: HashMap<&str, &crate::design::sketches::SpatialSketchEntity> =
+        HashMap::new();
+    for entity in entities {
+        if matches!(entity.geometry, SpatialSketchGeometry::Point { .. }) {
+            if let Some(native_ref) = entity.native_ref.as_deref() {
+                point_entities.entry(native_ref).or_insert(entity);
+            }
+        }
+    }
     points
         .iter()
         .filter(|point| {
@@ -1090,10 +1089,7 @@ pub(crate) fn spatial_fixed_point_constraints(
                     .is_some_and(|stream| !members.contains(&(stream, point.record_index)))
         })
         .filter_map(|point| {
-            let entity = entities.iter().find(|entity| {
-                entity.native_ref.as_deref() == Some(point.id.as_str())
-                    && matches!(entity.geometry, SpatialSketchGeometry::Point { .. })
-            })?;
+            let entity = point_entities.get(point.id.as_str()).copied()?;
             (!used.contains(entity.id())).then(|| {
                 crate::design::sketches::SpatialSketchConstraint {
                     id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(

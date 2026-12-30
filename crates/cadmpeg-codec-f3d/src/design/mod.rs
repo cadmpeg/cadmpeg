@@ -50,20 +50,6 @@ pub(crate) mod trimmed_regions;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 
-pub(crate) fn sole_in_stream<'a, T>(
-    owner_id: &str,
-    items: &'a [T],
-    item_id: impl Fn(&T) -> &str,
-    matches: impl Fn(&T) -> bool,
-) -> Option<&'a T> {
-    let stream = cadmpeg_f3d_native::ids::native_stream(owner_id)?;
-    let mut matching = items.iter().filter(|item| {
-        cadmpeg_f3d_native::ids::native_stream(item_id(item)) == Some(stream) && matches(item)
-    });
-    let item = matching.next()?;
-    matching.next().is_none().then_some(item)
-}
-
 pub(crate) fn index_by_stream_record<'a, T>(
     items: &'a [T],
     key: impl Fn(&'a T) -> (&'a str, u32),
