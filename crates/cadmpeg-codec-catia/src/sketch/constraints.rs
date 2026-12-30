@@ -5,6 +5,8 @@
 //! payload fields `ftype`, `elts`, and `values` carry the type, the ordered
 //! operands, and the value record (`catia.md` §7.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +22,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure;
 use cadmpeg_ir::design::stated_relation::CurvePoint;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::Tolerances;
 
@@ -372,9 +375,12 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 if let (Some(&curve_idx), Some(&point_idx)) =
                     (entity_index.get(curve_id), entity_index.get(point_id))
                 {
+                    let rank = selected_ranks.checked_add(order).ok_or_else(|| {
+                        CodecError::malformed("CATIA sketch constraint rank overflow")
+                    })?;
                     given
                         .entry((curve_idx, CurvePoint::Center, point_idx))
-                        .or_insert(selected_ranks + order);
+                        .or_insert(rank);
                 }
             }
         }
@@ -623,7 +629,10 @@ fn shortest_distance(first: sketch_measure::Shape, second: sketch_measure::Shape
     use sketch_measure::Shape::{Circle, Line, Point};
     Some(match (first, second) {
         (Point(point), Circle { center, radius, .. })
-        | (Circle { center, radius, .. }, Point(point)) => ((point - center).norm() - radius).abs(),
+        | (Circle { center, radius, .. }, Point(point)) => {
+            let offset = Vector3::new(point.x - center.x, point.y - center.y, point.z - center.z);
+            (offset.norm() - radius).abs()
+        }
         (Line(line), Circle { center, radius, .. })
         | (Circle { center, radius, .. }, Line(line)) => (line.distance(center) - radius).max(0.0),
         (
@@ -638,7 +647,8 @@ fn shortest_distance(first: sketch_measure::Shape, second: sketch_measure::Shape
                 ..
             },
         ) => {
-            let apart = (first - second).norm();
+            let apart =
+                Vector3::new(first.x - second.x, first.y - second.y, first.z - second.z).norm();
             let outside = apart - (first_radius + second_radius);
             let inside = (first_radius - second_radius).abs() - apart;
             outside.max(inside).max(0.0)

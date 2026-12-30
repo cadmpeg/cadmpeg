@@ -2,6 +2,8 @@
 //! The displayed feature control frame of a source tolerance
 //! (`catia.md` §7.3.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext, View};
@@ -172,7 +174,7 @@ impl Conditions {
             _ => None,
         };
         Some(Self {
-            material: match material >> 24 {
+            material: match material.checked_shr(24)? {
                 0 | 8 => None,
                 9 => Some(Material::Maximum),
                 10 => Some(Material::Least),

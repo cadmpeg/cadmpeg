@@ -764,7 +764,8 @@ fn resolves_projected_2d_arc_and_offset_headers_and_rejects_invalid() {
     let line = super::resolve_projected_curve(&cluster, &types, &frame, 301).expect("alt line");
     assert!(matches!(line.curve, PlanarCurve::Line { .. }));
 
-    // Existing resolve_projected_line stays restricted to EDGE_PROXY_HEADER.
+    // Existing resolve_projected_line stays restricted to EDGE_PROXY_HEADER and
+    // PROFILE_SET_PROXY_HEADER.
     assert!(super::resolve_projected_line(&cluster, &types, &frame, 301).is_none());
 
     // Negative controls.
@@ -787,6 +788,7 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
         super::EDGE_PROXY_ALT_HEADER,
         super::CSYS_AXIS_PROXY_HEADER,
         super::PROFILE_PROXY_HEADER,
+        super::PROFILE_SET_PROXY_HEADER,
     ];
     let variants = [(0x80, true), (0x8F, true), (0x93, true), (0x02, false)];
     let cases: Vec<_> = headers
@@ -821,6 +823,156 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
             super::resolve_projected_curve(&cluster, &types, &frame, id).is_some(),
             resolves,
             "header {header:?}, variant {variant:#04x}"
+        );
+        if header == super::PROFILE_SET_PROXY_HEADER {
+            assert_eq!(
+                super::resolve_projected_point(
+                    &cluster,
+                    &types,
+                    &frame,
+                    id,
+                    super::super::SEL_START
+                )
+                .is_some(),
+                resolves,
+                "projected point header {header:?}, variant {variant:#04x}"
+            );
+            assert_eq!(
+                super::resolve_projected_line(&cluster, &types, &frame, id).is_some(),
+                resolves,
+                "projected line header {header:?}, variant {variant:#04x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resolves_profile_set_point_proxies_under_csys_header() {
+    use cadmpeg_ir::design::ops::sketch::Operand;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let build_proxy = |total_len: usize,
+                       extended: bool,
+                       set_id: u32,
+                       profile_a: u32,
+                       profile_b: u32,
+                       extra_line: bool| {
+        let mut raw = vec![0_u8; total_len];
+        let flags: u32 = if extended { 0x8000_4085 } else { 0x0000_4085 };
+        raw[8..12].copy_from_slice(&flags.to_le_bytes());
+        let hdr_off = if extended { 20 } else { 16 };
+        raw[hdr_off..hdr_off + 5].copy_from_slice(&[0xC8, 0x06, 0x93, 0xC0, 0x02]);
+        raw[hdr_off + 5..hdr_off + 9].copy_from_slice(&set_id.to_le_bytes());
+        let marker = 95..95 + super::G2D_POINT_MARKER.len();
+        raw[marker.clone()].copy_from_slice(&super::G2D_POINT_MARKER);
+        raw[marker.end..marker.end + 8].copy_from_slice(&0.0425_f64.to_le_bytes());
+        raw[marker.end + 8..marker.end + 16].copy_from_slice(&0.085_f64.to_le_bytes());
+        if extra_line {
+            let line_at = 160..160 + super::G2D_LINE_MARKER.len();
+            raw[line_at].copy_from_slice(&super::G2D_LINE_MARKER);
+        }
+        for (from_end, profile_id) in [(176usize, profile_a), (148usize, profile_b)] {
+            let slot = total_len - from_end;
+            raw[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+            raw[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+            raw[slot + 8..slot + 12].copy_from_slice(&profile_id.to_le_bytes());
+        }
+        raw[8..].to_vec()
+    };
+
+    let classes = [
+        "CLSID_JMTopologyProxy",
+        "CLSID_JProfileSet",
+        "CLSID_JProfile",
+    ];
+    let objects = [
+        Object {
+            id: 50,
+            form: 1,
+            flags: 0x2000,
+            body: vec![0; 16],
+        },
+        Object {
+            id: 60,
+            form: 2,
+            flags: 0x2000,
+            body: vec![0; 16],
+        },
+        Object {
+            id: 61,
+            form: 2,
+            flags: 0x2000,
+            body: vec![0; 16],
+        },
+        Object {
+            id: 500,
+            form: 0,
+            flags: 0x2000,
+            body: build_proxy(552, false, 50, 60, 60, false),
+        },
+        Object {
+            id: 501,
+            form: 0,
+            flags: 0x2000,
+            body: build_proxy(689, true, 50, 60, 60, false),
+        },
+        // Wrong header target (profile instead of profile set).
+        Object {
+            id: 502,
+            form: 0,
+            flags: 0x2000,
+            body: build_proxy(552, false, 60, 60, 60, false),
+        },
+        // Mismatched duplicated profile slots.
+        Object {
+            id: 503,
+            form: 0,
+            flags: 0x2000,
+            body: build_proxy(552, false, 50, 60, 61, false),
+        },
+        // Conflicting line marker alongside point marker.
+        Object {
+            id: 504,
+            form: 0,
+            flags: 0x2000,
+            body: build_proxy(552, false, 50, 60, 60, true),
+        },
+    ];
+    let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+    let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+    let frame = xy_frame([0.0, 0.0, 0.0]);
+
+    for id in [500, 501] {
+        let resolved =
+            super::resolve_projected_point(&cluster, &types, &frame, id, super::SEL_CSYS_ORIGIN)
+                .expect("profile-set point proxy should resolve");
+        assert!((resolved.u - 42.5).abs() < 1e-9);
+        assert!((resolved.v - 85.0).abs() < 1e-9);
+        let Operand::Model(sel) = resolved.operand else {
+            panic!("expected Model operand");
+        };
+        let Picks::Named(members) = sel.picks else {
+            panic!("expected Named picks");
+        };
+        let pick = members.as_slice().iter().next().unwrap();
+        assert!(matches!(pick.target, PickTarget::Native { .. }));
+        let pt = pick.witness.as_ref().unwrap().point.unwrap().get();
+        assert!((pt.x - 42.5).abs() < 1e-9);
+        assert!((pt.y - 85.0).abs() < 1e-9);
+        assert!(pt.z.abs() < 1e-9);
+    }
+
+    assert!(
+        super::resolve_projected_point(&cluster, &types, &frame, 500, super::super::SEL_START)
+            .is_none()
+    );
+    for id in [502, 503, 504] {
+        assert!(
+            super::resolve_projected_point(&cluster, &types, &frame, id, super::SEL_CSYS_ORIGIN)
+                .is_none(),
+            "proxy {id} should be rejected"
         );
     }
 }

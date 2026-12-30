@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The direction and the members of a draft (`moDraft_c`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::framedfeature;
 use crate::carchive::reader::{Reader, Res, WalkedDraft, V};
@@ -31,11 +32,14 @@ pub(crate) fn draft(r: &mut Reader<'_>) -> Res<V> {
     let Some(first) = components.map(|object| object.at).nth(1) else {
         return Ok(n);
     };
-    if r.entities_from(first).len() + 1 != entities.len() {
+    if r.entities_from(first).len().checked_add(1) != Some(entities.len()) {
         // A member before `first` is a pointer to an earlier component.
         return Ok(n);
     }
-    let count = usize::from(r.pu16(first - 2)?);
+    let count_at = first
+        .checked_sub(2)
+        .ok_or(crate::carchive::reader::Stop::End(first))?;
+    let count = usize::from(r.pu16(count_at)?);
     if let [direction, members @ ..] = &entities[..] {
         if let Some(members) = members.get(..count).filter(|members| !members.is_empty()) {
             let draft = WalkedDraft {
@@ -58,7 +62,12 @@ fn edge_sides(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<Vec<u16>> 
             .filter(|object| span.contains(&object.at) && &*object.class == "su_CWordArray"),
     )?;
     let count = usize::from(r.pu16(array.body).ok()?);
-    let words = (1..=count).map(|index| r.pu16(array.body + 2 * index).ok());
+    let words = (1_usize..=count).map(|index| {
+        let at = index
+            .checked_mul(2)
+            .and_then(|offset| array.body.checked_add(offset))?;
+        r.pu16(at).ok()
+    });
     words.collect()
 }
 

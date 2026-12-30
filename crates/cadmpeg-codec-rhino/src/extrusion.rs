@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `ON_Extrusion` parsing and exact profile-plane construction.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use std::ops::Range;
@@ -548,12 +549,11 @@ fn source_periodic(curve: &NurbsCurve) -> bool {
     };
     let control_points = curve.pole_rows().raw_points();
     control_points.len() >= degree
-        && (0..degree).all(|offset| {
-            points_coincident(
-                control_points[degree - 1 - offset],
-                control_points[control_points.len() - 1 - offset],
-            )
-        })
+        && control_points[..degree]
+            .iter()
+            .rev()
+            .zip(control_points.iter().rev())
+            .all(|(left, right)| points_coincident(*left, *right))
 }
 
 fn curve_start(
@@ -648,10 +648,7 @@ fn transform_local(
         ));
     }
     let local = mitered_local(Vector3::new(point.x, point.y, 0.0), miter, offset)?;
-    Ok(origin.translated(
-        xaxis.scale(local.x) + yaxis.scale(local.y) + zaxis.scale(local.z),
-        1.0,
-    ))
+    Ok(origin.translated(local_to_world_vector(local, xaxis, yaxis, zaxis), 1.0))
 }
 
 fn cap_frame(
@@ -753,14 +750,12 @@ fn read_mesh_cache(
     let mut cache_children = Vec::new();
     let mut index = 0_usize;
     loop {
+        let marker_offset = cache_reader.position();
         match cache_reader.u8()? {
             0 => break,
             1 => {}
             _ => {
-                return Err(error(
-                    cache_reader.position() - 1,
-                    "invalid mesh-cache item marker",
-                ))
+                return Err(error(marker_offset, "invalid mesh-cache item marker"));
             }
         }
         let item = anonymous_chunk(&mut cache_reader, archive, "mesh-cache item")?;
@@ -970,7 +965,11 @@ fn local_to_world_vector(
     yaxis: Vector3,
     zaxis: Vector3,
 ) -> Vector3 {
-    xaxis.scale(local.x) + yaxis.scale(local.y) + zaxis.scale(local.z)
+    Vector3::new(
+        xaxis.x * local.x + yaxis.x * local.y + zaxis.x * local.z,
+        xaxis.y * local.x + yaxis.y * local.y + zaxis.y * local.z,
+        xaxis.z * local.x + yaxis.z * local.y + zaxis.z * local.z,
+    )
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical topology selections, recipe operands, and incidence records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod body_recipe;
 pub mod construction;
@@ -56,7 +57,9 @@ impl RecipeOperandFrame {
     }
 
     pub(super) fn recipe_prefix_offset(&self) -> u64 {
-        self.recipe_record_byte_offset + 11
+        self.recipe_record_byte_offset
+            .checked_add(11)
+            .unwrap_or(self.recipe_record_byte_offset)
     }
 
     pub(super) fn next_byte_offset(&self) -> u64 {

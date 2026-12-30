@@ -577,8 +577,8 @@ fn unnumbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
                 && record.tree_parent.is_none()
         }) || front.kind != top.kind
             || front.kind != right.kind
-            || top.source_ordinal() != front.source_ordinal() + 1
-            || right.source_ordinal() != top.source_ordinal() + 1
+            || front.source_ordinal().checked_add(1) != Some(top.source_ordinal())
+            || top.source_ordinal().checked_add(1) != Some(right.source_ordinal())
             || !successor.xml_tag.eq_ignore_ascii_case("Feature")
             || !successor.parameters.is_empty()
             || !successor.properties.is_empty()
@@ -588,7 +588,7 @@ fn unnumbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
             })
             || successor.source_id.is_some()
             || successor.tree_parent.is_some()
-            || successor.source_ordinal() != right.source_ordinal() + 1
+            || right.source_ordinal().checked_add(1) != Some(successor.source_ordinal())
             || successor.kind == front.kind
         {
             return None;

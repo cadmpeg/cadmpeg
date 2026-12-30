@@ -4,6 +4,7 @@
 //! The history lists one feature for each `DESIGNSTATE` of the part state
 //! context, in state order. Lengths are millimetres and angles are radians,
 //! converted from the centimetre model unit of the stream.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::math::array::cross;
@@ -1089,7 +1090,9 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         match reader.state(*id) {
             Ok((state, operation, feature)) => {
                 let expected = if reader.carries_index(operation) {
-                    indexed += 1;
+                    indexed = indexed
+                        .checked_add(1)
+                        .ok_or_else(|| bad("STEP_DATA state index overflows"))?;
                     indexed
                 } else {
                     0

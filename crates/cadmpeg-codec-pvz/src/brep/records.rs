@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! TLV records of the exact-geometry stream (§8.2 to §8.16).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
@@ -754,10 +756,14 @@ fn read_knots(
             "B-spline record at offset {offset} has order {order} and {count} knots"
         )));
     }
-    if order - 1 > MAX_BSPLINE_DEGREE {
+    let degree = order.checked_sub(1).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "B-spline record at offset {offset} has order {order} and {count} knots"
+        ))
+    })?;
+    if degree > MAX_BSPLINE_DEGREE {
         return Err(CodecError::NotImplemented(format!(
-            "B-spline record at offset {offset} has degree {}, above {MAX_BSPLINE_DEGREE}",
-            order - 1
+            "B-spline record at offset {offset} has degree {degree}, above {MAX_BSPLINE_DEGREE}"
         )));
     }
     let knots = fields.scalars(ctx, count, "pvz exact knots")?;
@@ -876,7 +882,10 @@ fn read_curve<const N: usize>(
             let order = index_from_u32(fields.view.req_u32_le()?);
             let knot_count = fields.count(1, "knot")?;
             let knots = read_knots(ctx, &mut fields, order, knot_count, offset)?;
-            let pole_count = fields.count(N + 1, "pole")?;
+            let pole_scalars = N
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("B-spline pole width overflows"))?;
+            let pole_count = fields.count(pole_scalars, "pole")?;
             if knot_count.checked_sub(order) != Some(pole_count) {
                 return Err(CodecError::malformed(format_args!(
                     "B-spline curve at offset {offset} has {pole_count} poles for {knot_count} \

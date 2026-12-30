@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded hatch payload decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
@@ -125,10 +127,15 @@ pub(crate) fn decode(
             message: format!("unsupported hatch version {major}.{minor}"),
         });
     }
-    let mut reader = BoundedReader::new(data, body.position(), range.end)?;
+    let plane_start = body.position();
+    let mut reader = BoundedReader::new(data, plane_start, range.end)?;
     let plane = crate::settings::plane(&mut reader)?;
-    body.skip(reader.position() - body.position())
-        .ok_or_else(|| GeometryError::malformed(body.position(), "hatch plane overruns body"))?;
+    let plane_len = reader
+        .position()
+        .checked_sub(plane_start)
+        .ok_or_else(|| GeometryError::malformed(plane_start, "hatch plane overruns body"))?;
+    body.skip(plane_len)
+        .ok_or_else(|| GeometryError::malformed(plane_start, "hatch plane overruns body"))?;
     let scale_offset = body.position();
     let pattern_scale = FiniteReal::new(body.req_f64_le()?).ok_or_else(|| {
         GeometryError::malformed(scale_offset, "hatch pattern scale is not finite")
@@ -176,12 +183,13 @@ pub(crate) fn decode(
                 ),
             });
         }
+        let loop_type_offset = body.position();
         let kind = match body.req_i32_le()? {
             0 => LoopKind::Outer,
             1 => LoopKind::Inner,
             _ => {
                 return Err(GeometryError::malformed(
-                    loop_offset + 1,
+                    loop_type_offset,
                     "invalid hatch loop type",
                 ))
             }
@@ -195,8 +203,12 @@ pub(crate) fn decode(
             archive,
             &mut loop_warnings,
         )?;
-        body.skip(wrapper.next_offset() - wrapper_offset)
-            .ok_or_else(|| GeometryError::malformed(body.position(), "hatch loop overruns body"))?;
+        let loop_len = wrapper
+            .next_offset()
+            .checked_sub(wrapper_offset)
+            .ok_or_else(|| GeometryError::malformed(wrapper_offset, "hatch loop overruns body"))?;
+        body.skip(loop_len)
+            .ok_or_else(|| GeometryError::malformed(wrapper_offset, "hatch loop overruns body"))?;
         let decoded = crate::curves::decode(
             expand.ctx(),
             data,
@@ -430,20 +442,21 @@ fn parse_userdata(
         });
     }
     reader.take(16)?;
-    let basepoint = [
-        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(GeometryError::malformed(
-                reader.position() - 8,
-                "invalid V5 hatch base point",
-            ))
-        })?,
-        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(GeometryError::malformed(
-                reader.position() - 8,
-                "invalid V5 hatch base point",
-            ))
-        })?,
-    ];
+    let x_offset = reader.position();
+    let x = crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(GeometryError::malformed(
+            x_offset,
+            "invalid V5 hatch base point",
+        ))
+    })?;
+    let y_offset = reader.position();
+    let y = crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(GeometryError::malformed(
+            y_offset,
+            "invalid V5 hatch base point",
+        ))
+    })?;
+    let basepoint = [x, y];
     reader.skip_remaining()?;
     Ok(basepoint)
 }

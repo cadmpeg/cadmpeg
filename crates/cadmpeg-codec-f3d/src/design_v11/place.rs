@@ -2,6 +2,8 @@
 //! Component placements and component patterns in the v11 design layer
 //! (§6.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -517,7 +519,10 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     Some(match occurrences.as_slice() {
         [] => {
-            let sources = placed.unjoined.len() + placed.occurrences.len();
+            let sources = placed
+                .unjoined
+                .len()
+                .checked_add(placed.occurrences.len())?;
             FeatureOperation::unresolved(if sources > 1 {
                 OperationFamily::PlaceSet
             } else {
@@ -662,8 +667,17 @@ fn mirrors(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue)
     let seed = origin(construction.context_placement.value());
     let at = plane.origin.get();
     let at = Vector3::new(at.x, at.y, at.z);
-    let reflected = at + reflected(seed - at, plane);
-    (reflected - origin(result.value())).norm() <= EPS_MIRRORED_ORIGIN_MM
+    let delta = Vector3::new(seed.x - at.x, seed.y - at.y, seed.z - at.z);
+    let r = reflected(delta, plane);
+    let reflected = Vector3::new(at.x + r.x, at.y + r.y, at.z + r.z);
+    let target = origin(result.value());
+    Vector3::new(
+        reflected.x - target.x,
+        reflected.y - target.y,
+        reflected.z - target.z,
+    )
+    .norm()
+        <= EPS_MIRRORED_ORIGIN_MM
 }
 
 /// Whether `plane` takes the axes of the seed of `construction` to the axes
@@ -682,14 +696,20 @@ fn turns(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue) -
         .enumerate()
         .all(|(column, sign)| {
             let turned = axis(&result, column).scale(sign);
-            (reflected(axis(&seed, column), plane) - turned).norm() <= EPS_MIRRORED_AXIS
+            let r = reflected(axis(&seed, column), plane);
+            Vector3::new(r.x - turned.x, r.y - turned.y, r.z - turned.z).norm() <= EPS_MIRRORED_AXIS
         })
 }
 
 /// The reflection of the direction `vector` across `plane`.
 fn reflected(vector: Vector3, plane: &PlaneValue) -> Vector3 {
     let normal = *plane.normal.as_raw();
-    vector - normal.scale(2.0 * vector.dot(normal))
+    let scaled = normal.scale(2.0 * vector.dot(normal));
+    Vector3::new(
+        vector.x - scaled.x,
+        vector.y - scaled.y,
+        vector.z - scaled.z,
+    )
 }
 
 fn seed_count(scope: &DesignParameterScope) -> usize {
@@ -751,8 +771,22 @@ pub(super) fn pattern(
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default();
     let seeds = source.selection(seeds, SEED);
-    let stored = placed.map_or(0, |placed| placed.occurrences.len() + placed.unjoined.len());
-    if (instances.len() + 1) * seed_count < stored.max(2 * seed_count) {
+    let stored = match placed {
+        Some(placed) => placed.occurrences.len().checked_add(placed.unjoined.len()),
+        None => Some(0_usize),
+    };
+    let min_expected = seed_count.checked_mul(2_usize);
+    let actual = instances
+        .len()
+        .checked_add(1_usize)
+        .and_then(|count| count.checked_mul(seed_count));
+    let short = match (actual, stored, min_expected) {
+        (Some(actual), Some(stored), Some(min_expected)) => actual < stored.max(min_expected),
+        (Some(_), None, _) => true,
+        (Some(actual), Some(stored), None) => actual < stored,
+        (None, _, _) => false,
+    };
+    if short {
         source.unstated("an instance of the pattern");
     }
     FeatureOperation::ComponentPattern(Box::new(ComponentPattern {

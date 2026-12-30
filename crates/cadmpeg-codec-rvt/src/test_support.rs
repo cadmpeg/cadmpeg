@@ -287,7 +287,7 @@ fn build_cfb_with_options(
     out
 }
 
-fn push_len_utf16(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn push_len_utf16(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
     out.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
     for unit in units {
@@ -295,7 +295,7 @@ fn push_len_utf16(out: &mut Vec<u8>, text: &str) {
     }
 }
 
-fn push_utf16_line(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn push_utf16_line(out: &mut Vec<u8>, text: &str) {
     for unit in text.encode_utf16() {
         out.extend_from_slice(&unit.to_le_bytes());
     }
@@ -339,17 +339,29 @@ pub(crate) fn build_basic_file_info_v10(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_basic_file_info_v14(
-    format_year: &str,
-    build: &str,
-    last_save_path: &str,
-    locale: &str,
-    doc_guid: &str,
-    doc_inc: &str,
-    author: &str,
-    client_app: &str,
-) -> Vec<u8> {
+#[derive(Clone, Copy)]
+pub(crate) struct BasicFileInfoV14<'a> {
+    pub(crate) format_year: &'a str,
+    pub(crate) build: &'a str,
+    pub(crate) last_save_path: &'a str,
+    pub(crate) locale: &'a str,
+    pub(crate) doc_guid: &'a str,
+    pub(crate) doc_inc: &'a str,
+    pub(crate) author: &'a str,
+    pub(crate) client_app: &'a str,
+}
+
+pub(crate) fn build_basic_file_info_v14(fields: BasicFileInfoV14<'_>) -> Vec<u8> {
+    let BasicFileInfoV14 {
+        format_year,
+        build,
+        last_save_path,
+        locale,
+        doc_guid,
+        doc_inc,
+        author,
+        client_app,
+    } = fields;
     let mut out = Vec::new();
     out.extend_from_slice(&14_u32.to_le_bytes());
     out.push(0);
@@ -507,16 +519,16 @@ pub(crate) fn build_revit_preview_stream(png: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn synthetic_project_rvt() -> Vec<u8> {
-    let bfi = build_basic_file_info_v14(
-        "2023",
-        "20220503_1030(x64)",
-        "sample.rvt",
-        "ENU",
-        "5062665a-0adc-4989-9c79-ce906cd5b5d7",
-        "3",
-        "Autodesk Revit",
-        "RevitApplication",
-    );
+    let bfi = build_basic_file_info_v14(BasicFileInfoV14 {
+        format_year: "2023",
+        build: "20220503_1030(x64)",
+        last_save_path: "project.rvt",
+        locale: "ENU",
+        doc_guid: "5062665a-0adc-4989-9c79-ce906cd5b5d7",
+        doc_inc: "3",
+        author: "Autodesk Revit",
+        client_app: "RevitApplication",
+    });
     let proj_info =
         build_project_information_zip("Sample Building", "2023", "Sample Project", "101");
     let transmission = build_transmission_data(
@@ -562,4 +574,671 @@ pub(crate) fn synthetic_family_rfa() -> Vec<u8> {
         CfbNode::stream("TransmissionData", &transmission),
         CfbNode::stream("PartAtom", &part_atom),
     ])
+}
+
+/// Wraps `payload` in a single RFC 1952 gzip member.
+pub(crate) fn gzip_encode(payload: &[u8]) -> Vec<u8> {
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(payload).expect("gzip write");
+    enc.finish().expect("gzip finish")
+}
+
+/// Inserts 353-byte page interstitials after every 64,896 payload bytes.
+pub(crate) fn insert_page_gaps(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for chunk in bytes.chunks(crate::pages::PAGE_DATA_LEN) {
+        out.extend_from_slice(chunk);
+        if chunk.len() == crate::pages::PAGE_DATA_LEN {
+            out.resize(out.len() + crate::pages::PAGE_GAP_LEN, 0xcd);
+        }
+    }
+    out
+}
+
+/// Encodes a length-prefixed UTF-16LE string (`u32` code-unit count + units).
+pub(crate) fn encode_u16str(text: &str) -> Vec<u8> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut out = Vec::with_capacity(4 + units.len() * 2);
+    out.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+    for u in units {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    out
+}
+
+/// Builder for a synthetic `Formats/Latest` binary class schema.
+pub(crate) struct SchemaBuilder {
+    buf: Vec<u8>,
+    next_tag: u16,
+    guid_lists: bool,
+}
+
+impl SchemaBuilder {
+    pub(crate) fn new(guid_lists: bool) -> Self {
+        Self {
+            buf: Vec::new(),
+            next_tag: crate::schema::FIRST_CLASS_TAG,
+            guid_lists,
+        }
+    }
+
+    /// Appends a top-level class definition and returns its assigned tag.
+    pub(crate) fn add_class(
+        &mut self,
+        name: &str,
+        parent_tag: u16,
+        fields: &[(&str, u32, Option<u16>)],
+    ) -> u16 {
+        let tag = self.next_tag;
+        self.next_tag += 1;
+        self.buf.extend_from_slice(&0_u16.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(name.as_bytes());
+        self.buf.extend_from_slice(&parent_tag.to_le_bytes());
+        self.buf.extend_from_slice(&1_u32.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u32::try_from(fields.len()).unwrap().to_le_bytes());
+        for &(fname, desc, ref_tag) in fields {
+            self.buf
+                .extend_from_slice(&u32::try_from(fname.len()).unwrap().to_le_bytes());
+            self.buf.extend_from_slice(fname.as_bytes());
+            self.buf.extend_from_slice(&desc.to_le_bytes());
+            if let Some(rt) = ref_tag {
+                self.buf.extend_from_slice(&rt.to_le_bytes());
+            }
+        }
+        if self.guid_lists {
+            self.buf.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        tag
+    }
+
+    /// Appends a class with a fixed-size array field (`modifier = 0x10`) for
+    /// building `XYZ` and similar geometry structs.
+    pub(crate) fn add_class_fixed_array(
+        &mut self,
+        name: &str,
+        parent_tag: u16,
+        field_name: &str,
+        base: u8,
+        array_len: u32,
+    ) -> u16 {
+        let tag = self.next_tag;
+        self.next_tag += 1;
+        self.buf.extend_from_slice(&0_u16.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(name.as_bytes());
+        self.buf.extend_from_slice(&parent_tag.to_le_bytes());
+        self.buf.extend_from_slice(&1_u32.to_le_bytes());
+        self.buf.extend_from_slice(&1_u32.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u32::try_from(field_name.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(field_name.as_bytes());
+        let desc = u32::from(base) | (0x10_u32 << 8);
+        self.buf.extend_from_slice(&desc.to_le_bytes());
+        self.buf.extend_from_slice(&array_len.to_le_bytes());
+        if self.guid_lists {
+            self.buf.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        tag
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        self.buf.extend_from_slice(&[0_u8; 8]);
+        self.buf
+    }
+}
+
+pub(crate) fn desc(base: u8, modifier: u8) -> u32 {
+    u32::from(base) | (u32::from(modifier) << 8)
+}
+
+type SyntheticTables = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+
+fn build_synthetic_schema_and_tables(
+    release: u32,
+    is_family: bool,
+    embedded_key: Option<[u8; 16]>,
+) -> SyntheticTables {
+    let id64 = release >= 2024;
+    let mut sb = SchemaBuilder::new(true);
+
+    let id_inner = if id64 {
+        sb.add_class("ElemId64Inner", 0, &[("m_id64", desc(11, 0), None)])
+    } else {
+        sb.add_class("ElemId32Inner", 0, &[("m_id", desc(4, 0), None)])
+    };
+    let elem_id = sb.add_class("ElementId", 0, &[("m_id", desc(14, 0), Some(id_inner))]);
+    let xyz = sb.add_class_fixed_array("XYZ", 0, "m_xyz", 7, 3);
+    let plane_surf = sb.add_class("Plane", 0, &[("m_origin", desc(14, 0), Some(xyz))]);
+    let elem_base = sb.add_class(
+        "Element",
+        0,
+        &[
+            ("m_id", desc(14, 0), Some(elem_id)),
+            ("m_assocLevelId", desc(14, 0), Some(elem_id)),
+            ("m_famId", desc(14, 0), Some(elem_id)),
+            ("m_createdPhaseId", desc(14, 0), Some(elem_id)),
+            ("m_demolishedPhaseId", desc(14, 0), Some(elem_id)),
+            ("m_designOptionId", desc(14, 0), Some(elem_id)),
+        ],
+    );
+    let level = sb.add_class(
+        "Level",
+        elem_base,
+        &[
+            ("m_text", desc(8, 0x60), None),
+            ("m_isBuildingStory", desc(1, 0), None),
+            ("m_pSurface", desc(14, 1), None),
+        ],
+    );
+    let family = sb.add_class(
+        "Family",
+        elem_base,
+        &[
+            ("m_name", desc(8, 0x60), None),
+            ("m_categoryId", desc(14, 0), Some(elem_id)),
+            ("m_contentKey", desc(9, 0), None),
+        ],
+    );
+    let family_symbol = sb.add_class(
+        "FamilySymbol",
+        elem_base,
+        &[
+            ("m_name", desc(8, 0x60), None),
+            ("m_categoryId", desc(14, 0), Some(elem_id)),
+        ],
+    );
+    let mat_inner = sb.add_class(
+        "Material",
+        0,
+        &[
+            ("m_name", desc(8, 0x60), None),
+            ("m_color", desc(5, 0), None),
+        ],
+    );
+    let material_elem = sb.add_class(
+        "MaterialElem",
+        elem_base,
+        &[("m_pMaterial", desc(14, 1), None)],
+    );
+    let content_marker = sb.add_class("ContentMarker", 0, &[]);
+    let content_key = sb.add_class("ContentKey", 0, &[]);
+    let segment_marker = sb.add_class("SegmentMarker", 0, &[]);
+    let segment_checkback = sb.add_class("SegmentCheckback", 0, &[]);
+
+    let guid_wrap = sb.add_class("GuidWrap", 0, &[("m_guid", desc(9, 0), None)]);
+    sb.add_class(
+        "Episode",
+        0,
+        &[
+            ("m_eGUID", desc(14, 0), Some(guid_wrap)),
+            ("m_strength", desc(2, 0), None),
+        ],
+    );
+    let episode_list = sb.add_class("EpisodeList", 0, &[("m_oEpisodes", desc(14, 0x51), None)]);
+    let history = sb.add_class(
+        "DocumentHistory",
+        0,
+        &[
+            ("m_episodeList", desc(14, 0), Some(episode_list)),
+            ("m_hdrA", desc(4, 0), None),
+            ("m_hdrB", desc(4, 0), None),
+            ("m_hdrEpisodeCount", desc(4, 0), None),
+            ("m_hdrC", desc(4, 0), None),
+            ("m_creationGUID", desc(14, 0), Some(guid_wrap)),
+            ("m_detachGUID", desc(14, 0), Some(guid_wrap)),
+            ("m_upgradeGUID", desc(14, 0), Some(guid_wrap)),
+            ("m_previousUpgradeGUID", desc(14, 0), Some(guid_wrap)),
+            ("m_saveAsGUID", desc(14, 0), Some(guid_wrap)),
+            ("m_upgradeVersions", desc(4, 0x50), None),
+        ],
+    );
+
+    let elem_hist = sb.add_class(
+        "ElemHistory",
+        0,
+        &[
+            ("m_originalElementId", desc(14, 0), Some(elem_id)),
+            ("m_creationDate", desc(14, 0), Some(elem_id)),
+            ("m_lastModificationDate", desc(14, 0), Some(elem_id)),
+            ("m_lastUserModificationDate", desc(14, 0), Some(elem_id)),
+        ],
+    );
+    let part_id = sb.add_class("PartitionId", 0, &[("m_id", desc(4, 0), None)]);
+    let elem_rec = sb.add_class(
+        "ElemRec",
+        0,
+        &[
+            ("m_id", desc(14, 0), Some(elem_id)),
+            ("m_history", desc(14, 0), Some(elem_hist)),
+            ("m_OwningElementId", desc(14, 0), Some(elem_id)),
+            ("m_partitionId", desc(14, 0), Some(part_id)),
+        ],
+    );
+    let elem_table = sb.add_class(
+        "ElemTable",
+        0,
+        &[("m_elemArr", desc(14, 0x50), Some(elem_rec))],
+    );
+
+    let inc_ver = sb.add_class(
+        "IncVersion",
+        0,
+        &[
+            ("m_causedByIncrementNumber", desc(4, 0), None),
+            ("m_totalElements", desc(5, 0), None),
+        ],
+    );
+    let ep_id = sb.add_class("EpisodeId", 0, &[("m_id", desc(4, 0), None)]);
+    let inc_row = sb.add_class(
+        "IncRow",
+        0,
+        &[
+            ("m_greatest", desc(14, 0), Some(ep_id)),
+            ("m_totalEpisodes", desc(5, 0), None),
+            ("m_totalElements", desc(5, 0), None),
+            ("m_incrementVersions", desc(14, 0x50), Some(inc_ver)),
+        ],
+    );
+    let inc_table = sb.add_class(
+        "DocumentIncrementTable",
+        0,
+        &[
+            ("m_increments", desc(14, 0x50), Some(inc_row)),
+            ("m_localIncrements", desc(14, 0x50), Some(inc_row)),
+        ],
+    );
+
+    let schema_raw = sb.finish();
+    let formats_stream = insert_page_gaps(&gzip_encode(&schema_raw));
+
+    // Helper closures for element ids.
+    let push_id = |out: &mut Vec<u8>, v: i64| {
+        if id64 {
+            out.extend_from_slice(&v.to_le_bytes());
+        } else {
+            out.extend_from_slice(&i32::try_from(v).unwrap_or(0).to_le_bytes());
+        }
+    };
+
+    // Global/History with 1 episode matching both header offsets and schema fields.
+    let proj_guid = [1_u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    let mut hist = Vec::new();
+    hist.extend_from_slice(&history.to_le_bytes()); // 0..2
+    hist.extend_from_slice(&0_u32.to_le_bytes()); // 2..6 empty m_oEpisodes
+    hist.extend_from_slice(&0_u32.to_le_bytes()); // 6..10 m_hdrA
+    hist.extend_from_slice(&0_u32.to_le_bytes()); // 10..14 m_hdrB
+    hist.extend_from_slice(&1_u32.to_le_bytes()); // 14..18 (0x0e) header episode count
+    hist.extend_from_slice(&0_u32.to_le_bytes()); // 18..22 m_hdrC
+    for _ in 0..5 {
+        hist.extend_from_slice(&proj_guid); // 0x16, 0x26, 0x36, 0x46, 0x56
+    }
+    hist.extend_from_slice(&0_u32.to_le_bytes()); // 0x66..0x6a m_upgradeVersions count
+    hist.extend_from_slice(&1_u32.to_le_bytes()); // 0x6a..0x6e 1 counted episode
+    hist.extend_from_slice(&proj_guid); // m_eGUID
+    hist.push(0x1e); // m_strength / entry terminator
+    hist.extend_from_slice(&[0_u8; 4]);
+    let mut history_stream = vec![0_u8; 8];
+    history_stream.extend_from_slice(&gzip_encode(&hist));
+
+    // Global/ElemTable with 4 elements: 10 (Level), 20 (Family), 21 (FamilySymbol), 30 (MaterialElem).
+    let ids = [10_i64, 20, 21, 30];
+    let mut et = Vec::new();
+    et.extend_from_slice(&elem_table.to_le_bytes());
+    et.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
+    for &id in &ids {
+        push_id(&mut et, id); // m_id
+        push_id(&mut et, id); // m_originalElementId
+        push_id(&mut et, 0); // m_creationDate
+        push_id(&mut et, 0); // m_lastModificationDate
+        push_id(&mut et, 0); // m_lastUserModificationDate
+        push_id(&mut et, -1); // m_OwningElementId
+        et.extend_from_slice(&0_i32.to_le_bytes()); // m_partitionId
+    }
+    et.extend_from_slice(&0_u32.to_le_bytes()); // 0 graveyard rows
+    let mut elem_table_stream = vec![0_u8; 8];
+    elem_table_stream.extend_from_slice(&gzip_encode(&et));
+
+    // Global/DocumentIncrementTable (1 row covering episode 0, 4 elements).
+    let mut inc = Vec::new();
+    inc.extend_from_slice(&inc_table.to_le_bytes());
+    for _ in 0..2 {
+        inc.extend_from_slice(&1_u32.to_le_bytes()); // 1 row
+        inc.extend_from_slice(&0_i32.to_le_bytes()); // m_greatest (EpisodeId)
+        inc.extend_from_slice(&1_u32.to_le_bytes()); // m_totalEpisodes
+        inc.extend_from_slice(&4_u32.to_le_bytes()); // m_totalElements
+        inc.extend_from_slice(&1_u32.to_le_bytes()); // 1 version
+        inc.extend_from_slice(&(-1_i32).to_le_bytes());
+        inc.extend_from_slice(&4_u32.to_le_bytes());
+    }
+    inc.extend_from_slice(&[0_u8; 4]);
+    let mut inc_stream = vec![0_u8; 8];
+    inc_stream.extend_from_slice(&gzip_encode(&inc));
+
+    let push_elem_base = |out: &mut Vec<u8>, id: i64, level_id: i64, fam_id: i64| {
+        push_id(out, id);
+        push_id(out, level_id);
+        push_id(out, fam_id);
+        push_id(out, -1); // created phase
+        push_id(out, -1); // demolished phase
+        push_id(out, -1); // design option
+    };
+
+    // Build Level (10), Family (20), FamilySymbol (21), MaterialElem (30).
+    let mut level_body = Vec::new();
+    level_body.extend_from_slice(&level.to_le_bytes());
+    push_elem_base(&mut level_body, 10, -1, -1);
+    level_body.extend_from_slice(&encode_u16str("Level 1"));
+    level_body.push(1); // isBuildingStory = true
+    level_body.extend_from_slice(&1_u32.to_le_bytes()); // ptr token 1 -> Plane
+    level_body.extend_from_slice(&plane_surf.to_le_bytes());
+    level_body.extend_from_slice(&0.0_f64.to_le_bytes());
+    level_body.extend_from_slice(&0.0_f64.to_le_bytes());
+    level_body.extend_from_slice(&10.0_f64.to_le_bytes()); // 10 ft = 3048 mm
+
+    let mut fam_body = Vec::new();
+    fam_body.extend_from_slice(&family.to_le_bytes());
+    push_elem_base(&mut fam_body, 20, -1, -1);
+    fam_body.extend_from_slice(&encode_u16str("DoorFamily"));
+    push_id(&mut fam_body, -2_000_023);
+    fam_body.extend_from_slice(&embedded_key.unwrap_or([0_u8; 16]));
+
+    let mut sym_body = Vec::new();
+    sym_body.extend_from_slice(&family_symbol.to_le_bytes());
+    push_elem_base(&mut sym_body, 21, -1, 20);
+    sym_body.extend_from_slice(&encode_u16str("900x2100"));
+    push_id(&mut sym_body, -2_000_023);
+
+    let mut mat_body = Vec::new();
+    mat_body.extend_from_slice(&material_elem.to_le_bytes());
+    push_elem_base(&mut mat_body, 30, -1, -1);
+    mat_body.extend_from_slice(&2_u32.to_le_bytes()); // ptr token 2 -> Material
+    mat_body.extend_from_slice(&mat_inner.to_le_bytes());
+    mat_body.extend_from_slice(&encode_u16str("Concrete"));
+    mat_body.extend_from_slice(&0x0080_6040_u32.to_le_bytes()); // RGB (0x40, 0x60, 0x80)
+
+    let mut group_buf = Vec::new();
+    let mut body_sum = 0_u32;
+    for (rid, body) in [
+        (10_u64, level_body),
+        (20_u64, fam_body),
+        (21_u64, sym_body),
+        (30_u64, mat_body),
+    ] {
+        if id64 {
+            group_buf.extend_from_slice(&rid.to_le_bytes());
+        } else {
+            group_buf.extend_from_slice(&u32::try_from(rid).unwrap_or(0).to_le_bytes());
+        }
+        group_buf.extend_from_slice(&0_u32.to_le_bytes()); // channel 102 word
+        let blen = u32::try_from(body.len()).unwrap();
+        group_buf.extend_from_slice(&blen.to_le_bytes());
+        group_buf.extend_from_slice(&body);
+        group_buf.extend_from_slice(&blen.to_le_bytes());
+        body_sum += blen;
+    }
+
+    let comp = gzip_encode(&group_buf);
+    let mut part = vec![0x09, 0, 0, 0, 0, 0, 0, 0];
+    // SegmentMarker for main doc channel 102.
+    part.extend_from_slice(&segment_marker.to_le_bytes());
+    part.extend_from_slice(&(1_u32 << 2).to_le_bytes()); // non-continued
+    part.extend_from_slice(&4_u32.to_le_bytes()); // 4 objects
+    let seg_sz = u32::try_from(8 + comp.len()).unwrap();
+    part.extend_from_slice(&seg_sz.to_le_bytes());
+    part.extend_from_slice(&body_sum.to_le_bytes());
+    part.extend_from_slice(&102_u64.to_le_bytes());
+    part.extend_from_slice(&comp);
+    part.extend_from_slice(&segment_checkback.to_le_bytes());
+    part.extend_from_slice(&seg_sz.to_le_bytes());
+
+    // Optional embedded family keyed block.
+    if let Some(key) = embedded_key {
+        let mut fam_sym_body = Vec::new();
+        fam_sym_body.extend_from_slice(&family_symbol.to_le_bytes());
+        push_elem_base(&mut fam_sym_body, 5, -1, -1);
+        fam_sym_body.extend_from_slice(&encode_u16str("NestedType"));
+        push_id(&mut fam_sym_body, -2_000_023);
+
+        let mut fg = Vec::new();
+        if id64 {
+            fg.extend_from_slice(&5_u64.to_le_bytes());
+        } else {
+            fg.extend_from_slice(&5_u32.to_le_bytes());
+        }
+        fg.extend_from_slice(&0_u32.to_le_bytes());
+        let flen = u32::try_from(fam_sym_body.len()).unwrap();
+        fg.extend_from_slice(&flen.to_le_bytes());
+        fg.extend_from_slice(&fam_sym_body);
+        fg.extend_from_slice(&flen.to_le_bytes());
+        let fcomp = gzip_encode(&fg);
+        let fseg_sz = u32::try_from(8 + fcomp.len()).unwrap();
+
+        part.extend_from_slice(&content_marker.to_le_bytes());
+        part.extend_from_slice(&u32::MAX.to_le_bytes());
+        part.extend_from_slice(&content_key.to_le_bytes());
+        part.extend_from_slice(&1_u32.to_le_bytes());
+        part.extend_from_slice(&key);
+        part.extend_from_slice(&segment_marker.to_le_bytes());
+        part.extend_from_slice(&(1_u32 << 2).to_le_bytes());
+        part.extend_from_slice(&1_u32.to_le_bytes());
+        part.extend_from_slice(&fseg_sz.to_le_bytes());
+        part.extend_from_slice(&flen.to_le_bytes());
+        part.extend_from_slice(&102_u64.to_le_bytes());
+        part.extend_from_slice(&fcomp);
+        part.extend_from_slice(&segment_checkback.to_le_bytes());
+        part.extend_from_slice(&fseg_sz.to_le_bytes());
+    }
+
+    // Terminal ContentMarker (token = 0, count = u32::MAX).
+    part.extend_from_slice(&content_marker.to_le_bytes());
+    part.extend_from_slice(&0_u32.to_le_bytes());
+    part.extend_from_slice(&u32::MAX.to_le_bytes());
+
+    let _ = is_family;
+    (
+        formats_stream,
+        history_stream,
+        elem_table_stream,
+        inc_stream,
+        part,
+    )
+}
+
+/// Builds a synthetic Revit project with a valid schema, global tables, and
+/// partition records for either 32-bit (`release <= 2023`) or 64-bit
+/// (`release >= 2024`) element ids, optionally embedding a keyed family block.
+pub(crate) fn synthetic_project_with_schema(
+    release: u32,
+    embedded_key: Option<[u8; 16]>,
+) -> Vec<u8> {
+    let year_str = release.to_string();
+    let bfi = build_basic_file_info_v14(BasicFileInfoV14 {
+        format_year: &year_str,
+        build: "20240101_1200(x64)",
+        last_save_path: "project.rvt",
+        locale: "ENU",
+        doc_guid: "5062665a-0adc-4989-9c79-ce906cd5b5d7",
+        doc_inc: "1",
+        author: "Autodesk Revit",
+        client_app: "RevitApplication",
+    });
+    let proj_info =
+        build_project_information_zip("Synthetic Building", &year_str, "Synthetic", "001");
+    let preview = build_revit_preview_stream(&minimal_png(16, 16));
+    let (formats, history, elem_table, inc, part) =
+        build_synthetic_schema_and_tables(release, false, embedded_key);
+
+    let mut content_docs_raw = vec![0_u8; 4];
+    if let Some(key) = embedded_key {
+        content_docs_raw.extend_from_slice(&key);
+    }
+    content_docs_raw.extend_from_slice(&[0_u8; 4]);
+    let mut content_docs_stream = vec![0_u8; 8];
+    content_docs_stream.extend_from_slice(&gzip_encode(&content_docs_raw));
+
+    build_cfb(&[
+        CfbNode::storage("Formats", vec![CfbNode::stream("Latest", &formats)]),
+        CfbNode::storage(
+            "Global",
+            vec![
+                CfbNode::stream("History", &history),
+                CfbNode::stream("ElemTable", &elem_table),
+                CfbNode::stream("DocumentIncrementTable", &inc),
+                CfbNode::stream("ContentDocuments", &content_docs_stream),
+            ],
+        ),
+        CfbNode::storage("Partitions", vec![CfbNode::stream("0", &part)]),
+        CfbNode::stream("BasicFileInfo", &bfi),
+        CfbNode::stream("RevitPreview4.0", &preview),
+        CfbNode::stream("ProjectInformation", &proj_info),
+    ])
+}
+
+/// Builds a synthetic Revit family (`.rfa`) with a valid schema, global
+/// tables, and partition records.
+pub(crate) fn synthetic_family_with_schema(release: u32) -> Vec<u8> {
+    let year_str = release.to_string();
+    let bfi = build_basic_file_info_v14(BasicFileInfoV14 {
+        format_year: &year_str,
+        build: "20240101_1200(x64)",
+        last_save_path: "family.rfa",
+        locale: "ENU",
+        doc_guid: "dddf3e0e-b92e-4c55-8121-a336004c953a",
+        doc_inc: "1",
+        author: "Autodesk Revit",
+        client_app: "RevitApplication",
+    });
+    let part_atom = build_part_atom_xml("Synthetic Family", "Doors", &year_str, Some(1));
+    let preview = build_revit_preview_stream(&minimal_png(16, 16));
+    let (formats, history, elem_table, inc, part) =
+        build_synthetic_schema_and_tables(release, true, None);
+
+    build_cfb(&[
+        CfbNode::storage("Formats", vec![CfbNode::stream("Latest", &formats)]),
+        CfbNode::storage(
+            "Global",
+            vec![
+                CfbNode::stream("History", &history),
+                CfbNode::stream("ElemTable", &elem_table),
+                CfbNode::stream("DocumentIncrementTable", &inc),
+            ],
+        ),
+        CfbNode::storage("Partitions", vec![CfbNode::stream("0", &part)]),
+        CfbNode::stream("BasicFileInfo", &bfi),
+        CfbNode::stream("RevitPreview4.0", &preview),
+        CfbNode::stream("PartAtom", &part_atom),
+    ])
+}
+
+/// Builds a `BasicFileInfo` v1 stream (Revit 2008–2009 layout).
+pub(crate) fn build_basic_file_info_v1(build: &str, last_save_path: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.push(0);
+    out.push(0);
+    push_len_utf16(&mut out, "");
+    push_len_utf16(&mut out, "");
+    push_len_utf16(&mut out, build);
+    push_len_utf16(&mut out, last_save_path);
+    out.extend_from_slice(b"\r\n");
+    push_utf16_line(&mut out, "Worksharing: Not enabled");
+    push_utf16_line(&mut out, &format!("Revit Build: {build}"));
+    push_utf16_line(&mut out, &format!("Last Save Path: {last_save_path}"));
+    out.extend_from_slice(b"\r\n");
+    out
+}
+
+/// Builds a `BasicFileInfo` v6 stream (Revit 2013–2014 layout) with an
+/// intentionally odd-aligned UTF-16LE text section.
+pub(crate) fn build_basic_file_info_v6(build: &str, last_save_path: &str, locale: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&6_u32.to_le_bytes());
+    out.push(0);
+    out.push(0);
+    push_len_utf16(&mut out, "");
+    push_len_utf16(&mut out, "");
+    push_len_utf16(&mut out, build);
+    push_len_utf16(&mut out, last_save_path);
+    out.extend_from_slice(&3_u32.to_le_bytes());
+    out.push(0);
+    push_len_utf16(&mut out, "00000000-0000-0000-0000-000000000000");
+    push_len_utf16(&mut out, locale);
+    out.extend_from_slice(b"\r\n");
+    out.push(0);
+    push_utf16_line(&mut out, "Worksharing: Not enabled");
+    push_utf16_line(&mut out, &format!("Revit Build: {build}"));
+    push_utf16_line(&mut out, &format!("Last Save Path: {last_save_path}"));
+    push_utf16_line(&mut out, &format!("Locale when saved: {locale}"));
+    out
+}
+
+impl SchemaBuilder {
+    /// Appends a class carrying a nested fixed-array field (`base = 13`),
+    /// such as `EdgePnt.uv` (`[[f64; 2]; 2]`).
+    pub(crate) fn add_class_nested_f64_2x2(&mut self, name: &str, field_name: &str) -> u16 {
+        let tag = self.next_tag;
+        self.next_tag += 1;
+        self.buf.extend_from_slice(&0_u16.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(name.as_bytes());
+        self.buf.extend_from_slice(&0_u16.to_le_bytes());
+        self.buf.extend_from_slice(&1_u32.to_le_bytes());
+        self.buf.extend_from_slice(&1_u32.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u32::try_from(field_name.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(field_name.as_bytes());
+        self.buf.extend_from_slice(&desc(13, 0x10).to_le_bytes());
+        self.buf.extend_from_slice(&2_u32.to_le_bytes());
+        let inner = "m_uv";
+        self.buf
+            .extend_from_slice(&u32::try_from(inner.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(inner.as_bytes());
+        self.buf.extend_from_slice(&desc(7, 0x10).to_le_bytes());
+        self.buf.extend_from_slice(&2_u32.to_le_bytes());
+        if self.guid_lists {
+            self.buf.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        tag
+    }
+
+    /// Appends a class with a single fixed-size pointer array (`modifier = 0x13`
+    /// token-only backref or `0x10` inline) or multi-field fixed arrays.
+    pub(crate) fn add_class_fixed_fields(
+        &mut self,
+        name: &str,
+        parent_tag: u16,
+        fields: &[(&str, u32, Option<u32>, Option<u16>)],
+    ) -> u16 {
+        let tag = self.next_tag;
+        self.next_tag += 1;
+        self.buf.extend_from_slice(&0_u16.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        self.buf.extend_from_slice(name.as_bytes());
+        self.buf.extend_from_slice(&parent_tag.to_le_bytes());
+        self.buf.extend_from_slice(&1_u32.to_le_bytes());
+        self.buf
+            .extend_from_slice(&u32::try_from(fields.len()).unwrap().to_le_bytes());
+        for &(fname, d, arr_len, ref_tag) in fields {
+            self.buf
+                .extend_from_slice(&u32::try_from(fname.len()).unwrap().to_le_bytes());
+            self.buf.extend_from_slice(fname.as_bytes());
+            self.buf.extend_from_slice(&d.to_le_bytes());
+            if let Some(len) = arr_len {
+                self.buf.extend_from_slice(&len.to_le_bytes());
+            }
+            if let Some(rt) = ref_tag {
+                self.buf.extend_from_slice(&rt.to_le_bytes());
+            }
+        }
+        if self.guid_lists {
+            self.buf.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        tag
+    }
 }

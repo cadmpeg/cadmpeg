@@ -886,3 +886,12 @@ fn body_allocations_map_unique_adjacent_0x0d_bundles_to_allocation_end() {
     assert_eq!(allocations.get(&302), Some(&300));
     assert_eq!(allocations.len(), 2);
 }
+
+#[test]
+fn truncated_edge_attribute_is_rejected() {
+    assert!(!super::is_edge_attribute(0x08, &[0x81]));
+    assert!(!super::is_edge_attribute(0x08, &[0x81, 0, 0]));
+    assert!(super::is_edge_attribute(0x08, &[0x81, 0, 0, 0, 0]));
+    assert!(!super::is_edge_attribute(0x04, &[0x81, 0, 0, 0, 0]));
+    assert!(super::is_edge_attribute(0x04, &[0x81, 0, 0, 0, 0, 0, 0]));
+}

@@ -2,6 +2,8 @@
 //! Unified `AutoCAD` `.dwg` document decode across pre-R13 legacy drawings and
 //! R13 through R2018+ drawings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};

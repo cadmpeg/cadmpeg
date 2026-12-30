@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Contiguous scalar triples anchored to ordered operation body references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::operation_record::OperationBodyInput;
 use super::scalar::PayloadScalarAtom;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ScalarTriple {
-    origin: u64,
+    source_offsets: [u64; 3],
     atoms: [PayloadScalarAtom; 3],
 }
 
 impl ScalarTriple {
     pub(crate) fn new(origin: u64, atoms: [PayloadScalarAtom; 3]) -> Option<Self> {
-        atoms.iter().try_fold(origin, |at, atom| {
-            at.checked_add(cadmpeg_core::decode::u64_from_index(atom.raw().len()))
-        })?;
-        Some(Self { origin, atoms })
+        let second =
+            origin.checked_add(cadmpeg_core::decode::u64_from_index(atoms[0].raw().len()))?;
+        let third =
+            second.checked_add(cadmpeg_core::decode::u64_from_index(atoms[1].raw().len()))?;
+        third.checked_add(cadmpeg_core::decode::u64_from_index(atoms[2].raw().len()))?;
+        Some(Self {
+            source_offsets: [origin, second, third],
+            atoms,
+        })
     }
 
     #[cfg(test)]
@@ -24,16 +31,11 @@ impl ScalarTriple {
     }
 
     pub(crate) fn source_offsets(self) -> [u64; 3] {
-        let second = self.origin + cadmpeg_core::decode::u64_from_index(self.atoms[0].raw().len());
-        [
-            self.origin,
-            second,
-            second + cadmpeg_core::decode::u64_from_index(self.atoms[1].raw().len()),
-        ]
+        self.source_offsets
     }
 
     pub(crate) fn relocate(self, base: u64) -> Option<Self> {
-        Self::new(self.origin.checked_add(base)?, self.atoms)
+        Self::new(self.source_offsets[0].checked_add(base)?, self.atoms)
     }
 }
 
@@ -70,9 +72,12 @@ pub(crate) fn operation_body_scalar_triples(
     let mut triples = Vec::new();
     for (ordinal, reference) in super::operation_body_reference_candidates(record).enumerate() {
         let parsed = (|| {
-            let end = reference.offset - record.offset() + reference.object_index.raw().len();
-            let branch = *record.bytes().get(end + 1)?;
-            let at = end + 2;
+            let end = reference
+                .offset
+                .checked_sub(record.offset())?
+                .checked_add(reference.object_index.raw().len())?;
+            let branch = *record.bytes().get(end.checked_add(1_usize)?)?;
+            let at = end.checked_add(2_usize)?;
             let origin = cadmpeg_core::decode::u64_from_index(record.offset().checked_add(at)?);
             let (atoms, _) = super::read_payload_scalar_triple(record.bytes(), at)?;
             let scalars = ScalarTriple::new(origin, atoms)?;

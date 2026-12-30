@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 23952 QIF document decode and CADIR v11 lowering.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored-body Base features and their current-model body joins.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
@@ -732,7 +733,10 @@ pub(crate) fn project(
                     cadmpeg_ir::codec_name!("inventor:base_derived_document"),
                     document.to_owned(),
                 ));
-                projection.resolved_derived += 1;
+                projection.resolved_derived =
+                    projection.resolved_derived.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor resolved derived count overflow")
+                    })?;
             }
         }
         projection

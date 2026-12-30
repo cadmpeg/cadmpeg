@@ -50,13 +50,21 @@ impl BoundaryPlane {
     }
 
     pub(crate) fn shift_offsets(&mut self, base: usize) {
-        self.row.offset += base;
-        self.parameter.offset += base;
-        self.parameter.body_offset += base;
+        add_offset(&mut self.row.offset, base);
+        add_offset(&mut self.parameter.offset, base);
+        add_offset(&mut self.parameter.body_offset, base);
         if let Some(frame) = &mut self.local_system {
-            frame.offset += base;
-            frame.row_offset += base;
+            add_offset(&mut frame.offset, base);
+            add_offset(&mut frame.row_offset, base);
         }
+    }
+}
+
+fn add_offset(offset: &mut usize, base: usize) {
+    let shifted = offset.checked_add(base);
+    assert!(shifted.is_some(), "Creo section offset overflow");
+    if let Some(shifted) = shifted {
+        *offset = shifted;
     }
 }
 

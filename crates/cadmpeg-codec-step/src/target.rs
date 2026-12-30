@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP target resolution and export reporting.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -16,8 +18,8 @@ use cadmpeg_ir::native::NativeToken;
 use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
-    write_step_member_with_refs, write_step_outcome_overlay_sink_with_local_splines,
-    write_step_outcome_overlay_with_local_splines, EdgeRecoveryOverlay,
+    write_step_member_with_refs, write_step_outcome_overlay_sink_with_native,
+    write_step_outcome_overlay_with_native, EdgeRecoveryOverlay, StepNativeExportData,
 };
 use crate::loss::StepLossCode;
 use crate::stpx::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
@@ -60,30 +62,79 @@ pub(crate) fn plan(
         schema,
         codec.options.refuse_lossy_local_splines,
     )?;
+    let mfg_histories = crate::export::manufacturing::load_histories(input.ir.native.own(token));
+    let task_graphs = crate::export::manufacturing::load_task_graphs(input.ir.native.own(token));
+    let mfg_losses = crate::export::manufacturing::plan_losses(
+        &mfg_histories,
+        &task_graphs,
+        schema,
+        codec.options.manufacturing_links_policy.refuse_lossy(),
+    )?;
+    let design_recipes = crate::export::design_recipe::load_recipes(input.ir.native.own(token));
+    let design_recipe_losses = crate::export::design_recipe::plan_losses(
+        &design_recipes,
+        schema,
+        codec.options.design_recipe_policy.refuse_lossy(),
+    )?;
+    let configuration_control =
+        crate::export::configuration_control::load_records(input.ir.native.own(token));
+    let configuration_control_losses = crate::export::configuration_control::plan_losses(
+        &configuration_control,
+        schema,
+        codec.options.configuration_control_policy.refuse_lossy(),
+    )?;
+    let kinematics = crate::export::kinematics::load_records(input.ir.native.own(token));
+    let kinematics_losses = crate::export::kinematics::plan_losses(
+        &kinematics,
+        schema,
+        codec.options.kinematics_policy.refuse_lossy(),
+    )?;
+    let harness = crate::export::harness::load_records(input.ir.native.own(token));
+    let harness_losses = crate::export::harness::plan_losses(
+        &harness,
+        schema,
+        codec.options.harness_policy.refuse_lossy(),
+    )?;
+    let additive_manufacturing =
+        crate::export::additive_manufacturing::load_records(input.ir.native.own(token));
+    let additive_losses = crate::export::additive_manufacturing::plan_losses(
+        &additive_manufacturing,
+        schema,
+        codec.options.additive_manufacturing_policy.refuse_lossy(),
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
+    let native_export = StepNativeExportData {
+        locally_refined: &local_splines,
+        manufacturing_histories: &mfg_histories,
+        design_recipes: &design_recipes,
+        configuration_control: &configuration_control,
+        kinematics: &kinematics,
+        harness: &harness,
+        additive_manufacturing: &additive_manufacturing,
+    };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
-        let outcome = write_step_outcome_overlay_sink_with_local_splines(
+        let outcome = write_step_outcome_overlay_sink_with_native(
             &placed,
             &mut sink,
             schema,
             &codec.options,
             recovered.overlay,
-            &local_splines,
+            native_export,
             context,
         )?;
         (outcome, Some(sink.finish()))
     } else {
-        let outcome = write_step_outcome_overlay_with_local_splines(
+        let outcome = write_step_outcome_overlay_with_native(
             &placed,
             &mut bytes,
             schema,
             &codec.options,
             recovered.overlay,
-            &local_splines,
+            native_export,
             context,
         )?;
         (outcome, None)
@@ -91,6 +142,12 @@ pub(crate) fn plan(
     let mut losses = outcome.losses;
     losses.extend(placement_losses);
     losses.extend(local_spline_losses);
+    losses.extend(mfg_losses);
+    losses.extend(design_recipe_losses);
+    losses.extend(configuration_control_losses);
+    losses.extend(kinematics_losses);
+    losses.extend(harness_losses);
+    losses.extend(additive_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -107,6 +164,48 @@ pub(crate) fn plan(
             native_dispositions.arena(
                 "step",
                 crate::native::LOCALLY_REFINED_SPLINES_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !mfg_histories.is_empty() {
+            native_dispositions.arena(
+                "step",
+                crate::native::MANUFACTURING_OPERATIONS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !design_recipes.is_empty() && schema.supports_design_recipes() {
+            native_dispositions.arena(
+                "step",
+                crate::native::DESIGN_RECIPES_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !configuration_control.is_empty() {
+            native_dispositions.arena(
+                "step",
+                crate::native::CONFIGURATION_CONTROL_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !kinematics.is_empty() && schema.supports_kinematics() {
+            native_dispositions.arena(
+                "step",
+                crate::native::KINEMATICS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !harness.is_empty() && schema.supports_harness() {
+            native_dispositions.arena(
+                "step",
+                crate::native::HARNESS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !additive_manufacturing.is_empty() && schema.supports_additive_manufacturing() {
+            native_dispositions.arena(
+                "step",
+                crate::native::ADDITIVE_MANUFACTURING_ARENA,
                 NativeDisposition::Regenerated,
             );
         }
@@ -866,8 +965,12 @@ pub(crate) fn recover_tolerant_edges_overlay(
     subset.tolerances = ir.tolerances;
     let mut candidate_edge_ids =
         HashSet::with_capacity_and_hasher(candidate_ordinals.len(), FastBuildHasher::default());
-    let mut vertex_ids =
-        HashSet::with_capacity_and_hasher(candidate_ordinals.len() * 2, FastBuildHasher::default());
+    let mut vertex_ids = match candidate_ordinals.len().checked_mul(2_usize) {
+        Some(vertex_cap) => {
+            HashSet::with_capacity_and_hasher(vertex_cap, FastBuildHasher::default())
+        }
+        None => HashSet::with_hasher(FastBuildHasher::default()),
+    };
     let mut replaced_pairs = Vec::with_capacity(prep.replaced.len());
     subset.geometry.edges.reserve(candidate_ordinals.len());
     for (doc_ordinal, &orig_ordinal) in candidate_ordinals.iter().enumerate() {

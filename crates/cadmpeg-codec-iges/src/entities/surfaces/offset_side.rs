@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The side of a Type 140 offset whose indicator states none.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::directory::DirectoryEntry;
 use crate::entities::geometry::SourceSequences;
 use crate::global::ProjectedGlobal;

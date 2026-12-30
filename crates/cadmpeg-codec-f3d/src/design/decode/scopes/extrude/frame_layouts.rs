@@ -5,6 +5,7 @@
 //! extents are, and which extent their codes mean. The decoder reads a prologue
 //! through a layout. The native check asks the same layouts whether the frame
 //! of a scope can store the prologue that the scope keeps.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -488,11 +489,11 @@ impl EarlyDistance {
             },
             operation,
             operation_offset: offset(self.operation)?,
-            extent_kind_offset: offset(self.operation + 4)?,
+            extent_kind_offset: offset(self.operation.checked_add(4)?)?,
             direction_reversed,
-            direction_reversed_offset: offset(self.operation + 8)?,
+            direction_reversed_offset: offset(self.operation.checked_add(8)?)?,
             solid_operation,
-            solid_operation_offset: offset(self.operation + 9)?,
+            solid_operation_offset: offset(self.operation.checked_add(9)?)?,
         })
     }
 }
@@ -505,7 +506,7 @@ pub(super) fn compact_side_extents(start: usize, reference_count: usize) -> Opti
         return None;
     }
     let width = compact_extent::SECOND_SIDE_EXTENT - compact_extent::FIRST_SIDE_EXTENT;
-    stream_offsets(start, [first, first + width])
+    stream_offsets(start, [first, first.checked_add(width)?])
 }
 
 pub(super) fn compact_distance(
@@ -590,10 +591,8 @@ impl Shifted {
     ) -> Option<DesignExtrudePrologue> {
         let extent =
             reference_aware::settled_extent(fields.direction_face_extend_values[0], codes)?;
-        let fields = Fields {
-            prefix_marker_offset: self.marker,
-            ..fields
-        };
+        let mut fields = fields;
+        fields.prefix_marker_offset = self.marker;
         Some(fields.legacy_shifted(stream_offsets(self.origin, side_extents)?, codes, extent))
     }
 

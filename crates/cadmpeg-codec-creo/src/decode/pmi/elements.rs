@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Annotation-element identities from the model data array.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -44,7 +46,10 @@ pub(super) fn elements(
             "annot_elems appears more than once in the section",
         ));
     }
-    let Some(position) = section.start().checked_add(offset + LABEL.len()) else {
+    let Some(position) = offset
+        .checked_add(LABEL.len())
+        .and_then(|end| section.start().checked_add(end))
+    else {
         return Ok(unread(
             Cause::Unreadable,
             "annot_elems offset overflows section bounds",
@@ -128,7 +133,11 @@ pub(super) fn elements(
     *first_row = Some(first);
     let last = rows.len();
     for (index, row) in rows.iter_mut().enumerate().skip(1) {
-        let Some(element) = positional(&mut section, attribute_count, index + 1 == last) else {
+        let Some(element) = positional(
+            &mut section,
+            attribute_count,
+            index.checked_add(1) == Some(last),
+        ) else {
             return Ok(unread(
                 Cause::Unreadable,
                 "annot_elems positional row is unreadable",
@@ -153,7 +162,11 @@ fn named_integer(mut view: View<'_>, header: &[u8]) -> Option<Integer> {
     let (Some(offset), None) = (hits.next(), hits.next()) else {
         return None;
     };
-    view.seek(view.start().checked_add(offset + header.len())?)?;
+    view.seek(
+        view.start()
+            .checked_add(offset)?
+            .checked_add(header.len())?,
+    )?;
     if view.unread().first() == Some(&0xf1) {
         view.skip(1)?;
     }
@@ -166,7 +179,7 @@ fn named_attribute_count(mut view: View<'_>) -> Option<usize> {
     let (Some(offset), None) = (hits.next(), hits.next()) else {
         return None;
     };
-    view.seek(view.start().checked_add(offset + LABEL.len())?)?;
+    view.seek(view.start().checked_add(offset)?.checked_add(LABEL.len())?)?;
     if view.unread().first() == Some(&0xf1) {
         view.skip(1)?;
     }

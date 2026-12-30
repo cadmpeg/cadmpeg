@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete entry sequences of indexed EXTREFSTREAM handle-set records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use crate::layout::extrefstream_handle_set_record as handle_set;
@@ -31,15 +33,17 @@ fn tail_token_len(lead: u8) -> Option<usize> {
 }
 
 fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
-    let header = view.take(handle_set::COUNT - handle_set::MARKER_A)?;
+    let header = view.take(handle_set::COUNT.checked_sub(handle_set::MARKER_A)?)?;
     if header.first() != Some(&ENTRY_MARKER) {
         return None;
     }
-    let mut slots = [0; 4];
+    let slots_base = handle_set::ID_SLOTS.checked_sub(handle_set::MARKER_A)?;
+    let mut slots = [0_u32; 4];
     for (i, slot) in slots.iter_mut().enumerate() {
-        *slot = View::u32_le_at(header, handle_set::ID_SLOTS - handle_set::MARKER_A + i * 4)?;
+        let offset = slots_base.checked_add(i.checked_mul(4_usize)?)?;
+        *slot = View::u32_le_at(header, offset)?;
     }
-    if header.get(handle_set::MARKER_B - handle_set::MARKER_A) != Some(&ENTRY_MARKER) {
+    if header.get(handle_set::MARKER_B.checked_sub(handle_set::MARKER_A)?) != Some(&ENTRY_MARKER) {
         return None;
     }
     let token = StateIndexToken::read_at(view.unread(), 0)?;
@@ -96,7 +100,7 @@ pub(super) fn parse_record(record: &[u8]) -> Option<ParsedExtrefRecord<'_>> {
         return None;
     }
     let declared_count = view.u16_be()?;
-    let declared = usize::from(declared_count.max(1) - 1);
+    let declared = usize::from(declared_count.max(1_u16).checked_sub(1_u16)?);
     let mut entries = Vec::new();
     let mut tail_start = view.position();
     let mut framed = true;

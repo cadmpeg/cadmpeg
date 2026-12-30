@@ -4,6 +4,8 @@
 //! The kind that a reader states holds the values of the feature. Its
 //! selections are unread: the operands beside it hold what they select.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
@@ -168,8 +170,11 @@ impl<'a> Reader<'_, 'a> {
             "BendExtremity_AxialLength",
         ];
         for (at, extremity) in self.records(record, name).into_iter().enumerate() {
+            let ordinal = at.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("CATIA bend extremity index overflows usize")
+            })?;
             for (field, value) in self.kept(extremity, RELIEF)? {
-                options.push((format!("{field}_{}", at + 1), value));
+                options.push((format!("{field}_{ordinal}"), value));
             }
         }
         Ok(())

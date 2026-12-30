@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bodies that a paste object takes out of their component.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
@@ -48,7 +49,7 @@ pub(super) fn read(
 fn moved_body(bytes: &[u8], view: &mut View<'_>) -> Option<DesignMovedBody> {
     zeros(view, 4)?;
     locator(bytes, view)?;
-    let offset = u64_from_index(view.position() + 1);
+    let offset = u64_from_index(view.position().checked_add(1)?);
     let source = Located {
         value: local_reference(bytes, view)?,
         offset,

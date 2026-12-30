@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The confirmation of a feature block's tail end from the class's own bytes (§2.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{bodyhead, folder_zeros, isclass, objat, ver_or, THREAD_FRAME_LEAD};
 use crate::carchive::reader::Reader;
 use crate::layout::{
@@ -47,22 +49,28 @@ pub(super) fn own_tail_spans_save_end(
 /// Whether the bytes of the classes that write no counted record stand at `at`: the own bytes of
 /// a sketch feature, a reference plane, a feature body, a fillet or a cosmetic thread (§2.3).
 fn own_bytes_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
+    const REF_PLANE_ZERO_LEN: usize = ref_plane_body::ONE_54 - ref_plane_body::ZERO_38;
     match class {
         "moProfileFeature_c" | "mo3DProfileFeature_c" => {
-            reader.zeros(at, profile_own::LEN) && objat(reader, at + profile_own::LEN)
+            reader.zeros(at, profile_own::LEN)
+                && at
+                    .checked_add(profile_own::LEN)
+                    .is_some_and(|next| objat(reader, next))
         }
         "moRefPlane_c" | "moCoordSys_c" => {
+            let Some(one_34) = at.checked_add(ref_plane_body::ONE_34) else {
+                return false;
+            };
+            let Some(zero_38) = at.checked_add(ref_plane_body::ZERO_38) else {
+                return false;
+            };
+            let Some(one_54) = at.checked_add(ref_plane_body::ONE_54) else {
+                return false;
+            };
             reader.zeros(at, ref_plane_body::ONE_34)
-                && reader
-                    .pu32(at + ref_plane_body::ONE_34)
-                    .is_ok_and(|one| one == 1)
-                && reader.zeros(
-                    at + ref_plane_body::ZERO_38,
-                    ref_plane_body::ONE_54 - ref_plane_body::ZERO_38,
-                )
-                && reader
-                    .pu32(at + ref_plane_body::ONE_54)
-                    .is_ok_and(|one| one == 1)
+                && reader.pu32(one_34).is_ok_and(|one| one == 1)
+                && reader.zeros(zero_38, REF_PLANE_ZERO_LEN)
+                && reader.pu32(one_54).is_ok_and(|one| one == 1)
         }
         "moExtrusion_c" | "moHoleWzd_c" | "moLPattern_c" | "moMirrorPattern_c"
         | "moTablePattern_c" => body_head_at(reader, class, at),
@@ -104,7 +112,9 @@ fn after_folder_own_word(reader: &Reader<'_>, at: usize) -> Option<usize> {
     if ver_or(reader, u32::MAX) < FOLDER_OWN_WORD_VERSION {
         return Some(at);
     }
-    (reader.pu32(at).ok()? == folder_own::WORD_VALUE).then_some(at + folder_own::LEN)
+    (reader.pu32(at).ok()? == folder_own::WORD_VALUE)
+        .then(|| at.checked_add(folder_own::LEN))
+        .flatten()
 }
 
 /// The offset of the own bytes of a folder that a file from [`FOLDER_OWN_WORD_VERSION`] writes
@@ -120,7 +130,8 @@ fn after_written_folder_word(reader: &Reader<'_>, at: usize) -> Option<usize> {
 fn body_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     body_folder_form(reader, at).or_else(|| {
         let own = after_written_folder_word(reader, at)?;
-        body_folder_form(reader, own).map(|length| own - at + length)
+        let length = body_folder_form(reader, own)?;
+        own.checked_sub(at)?.checked_add(length)
     })
 }
 
@@ -130,20 +141,20 @@ fn body_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
     if !reader.zeros(at, lead) {
         return None;
     }
-    let after = at + lead;
+    let after = at.checked_add(lead)?;
     let tail = if objat(reader, after) {
         0
-    } else if reader.zeros(after, 4) && objat(reader, after + 4) {
-        4
-    } else if reader
-        .pu16(after)
-        .is_ok_and(|index| index < 0x8000 && objat(reader, after + 2))
+    } else if reader.zeros(after, 4) && after.checked_add(4).is_some_and(|next| objat(reader, next))
     {
+        4
+    } else if reader.pu16(after).is_ok_and(|index| {
+        index < 0x8000 && after.checked_add(2).is_some_and(|next| objat(reader, next))
+    }) {
         2
     } else {
         return None;
     };
-    Some(lead + tail)
+    lead.checked_add(tail)
 }
 
 /// The own-bytes record of a favourite folder at `at`: u32 `0` and u32 `1`, or a u16 count from
@@ -152,7 +163,8 @@ fn body_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
 fn favourite_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     favourite_folder_form(reader, at).or_else(|| {
         let own = after_written_folder_word(reader, at)?;
-        favourite_folder_form(reader, own).map(|length| own - at + length)
+        let length = favourite_folder_form(reader, own)?;
+        own.checked_sub(at)?.checked_add(length)
     })
 }
 
@@ -161,11 +173,16 @@ fn favourite_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
 fn favourite_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
     const TWO_WORDS: usize = 8;
     const EMPTY_COUNT: usize = 2;
-    if reader.pu32(at).is_ok_and(|word| word == 0) && reader.pu32(at + 4).is_ok_and(|one| one == 1)
+    if reader.pu32(at).is_ok_and(|word| word == 0)
+        && at
+            .checked_add(4)
+            .is_some_and(|second| reader.pu32(second).is_ok_and(|one| one == 1))
     {
         return Some(TWO_WORDS);
     }
-    (reader.pu16(at).is_ok_and(|count| count == 0) && objat(reader, at + 2)).then_some(EMPTY_COUNT)
+    (reader.pu16(at).is_ok_and(|count| count == 0)
+        && at.checked_add(2).is_some_and(|next| objat(reader, next)))
+    .then_some(EMPTY_COUNT)
 }
 
 /// The own-bytes record of a history folder at `at`: the folder's u32 `0` from
@@ -173,28 +190,44 @@ fn favourite_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
 fn history_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     const COUNT: usize = 2;
     let own = after_folder_own_word(reader, at)?;
-    (reader.pu16(own).is_ok() && objat(reader, own + COUNT)).then_some(own - at + COUNT)
+    let next = own.checked_add(COUNT)?;
+    if reader.pu16(own).is_ok() && objat(reader, next) {
+        own.checked_sub(at)?.checked_add(COUNT)
+    } else {
+        None
+    }
 }
 
 /// The own-bytes record of a folder that writes no bytes of its own before the next object: the
 /// folder's u32 `0` of a file from [`FOLDER_OWN_WORD_VERSION`] at `at` (§2.3).
 fn folder_word_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     let own = after_written_folder_word(reader, at)?;
-    objat(reader, own).then_some(own - at)
+    if objat(reader, own) {
+        own.checked_sub(at)
+    } else {
+        None
+    }
 }
 
 /// The own-bytes record of a selection-set folder at `at`: u16 `0` and u32 `1`, then the next
 /// object, and from [`FOLDER_OWN_WORD_VERSION`] the folder's u32 `0` before them (§2.3).
 fn selection_set_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     let own = after_folder_own_word(reader, at)?;
-    (reader
-        .pu16(own + selection::COUNT)
+    let count_at = own.checked_add(selection::COUNT)?;
+    let one_at = own.checked_add(selection::ONE)?;
+    let end = own.checked_add(selection::LEN)?;
+    if reader
+        .pu16(count_at)
         .is_ok_and(|count| count == selection::COUNT_VALUE)
         && reader
-            .pu32(own + selection::ONE)
+            .pu32(one_at)
             .is_ok_and(|one| one == selection::ONE_VALUE)
-        && objat(reader, own + selection::LEN))
-    .then_some(own - at + selection::LEN)
+        && objat(reader, end)
+    {
+        own.checked_sub(at)?.checked_add(selection::LEN)
+    } else {
+        None
+    }
 }
 
 /// The own-bytes record of a material folder at `at`: the folder's u32 `0` from
@@ -203,14 +236,16 @@ fn selection_set_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> 
 fn material_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     let own = after_folder_own_word(reader, at)?;
     let after = reader.cstring_end(own)?;
-    let tail = if reader.pu32(after).is_ok() && objat(reader, after + 4) {
+    let tail = if reader.pu32(after).is_ok()
+        && after.checked_add(4).is_some_and(|next| objat(reader, next))
+    {
         4
     } else if ver_or(reader, u32::MAX) < MATERIAL_FOLDER_WORD_VERSION && objat(reader, after) {
         0
     } else {
         return None;
     };
-    Some(after + tail - at)
+    after.checked_add(tail)?.checked_sub(at)
 }
 
 /// Whether the feature body head of `class` parses at `at` (§2.3). The reader keeps its position,
@@ -229,7 +264,9 @@ fn thread_frame_tail(reader: &Reader<'_>, at: usize) -> bool {
     if !reader.zeros(at, THREAD_FRAME_LEAD) {
         return false;
     }
-    let frame = at + THREAD_FRAME_LEAD;
+    let Some(frame) = at.checked_add(THREAD_FRAME_LEAD) else {
+        return false;
+    };
     if ver_or(reader, u32::MAX) < THREAD_FRAME_ANY_CLASS_VERSION {
         return isclass(reader, frame, &["moCompEdge_c"]).is_ok_and(|edge| edge);
     }
@@ -245,48 +282,96 @@ const FILLET_FLAG_MAX: u32 = 1;
 /// is fixed except for the u32 that a nonzero *k* adds, so its end places the end of the block:
 /// the next object opens 68 bytes after the second table's first field.
 fn fillet_tail(reader: &Reader<'_>, at: usize) -> bool {
+    const COUNT_GAP_LEN: usize = own::KIND - own::COUNT_GAP;
+    const KIND_GAP_LEN: usize = own::ONE_34 - own::KIND_GAP;
+    const ONE_GAP_LEN: usize = own::ONE_54 - own::ONE_GAP;
+    const REST_GAP_LEN: usize = rest_table::WORD_30 - rest_table::GAP;
+    const REST_GAP_30_LEN: usize = rest_table::LAST - rest_table::GAP_30;
     if !reader.zeros(at, own::IDENTITY_COUNT) {
         return false;
     }
-    let Some(count) = reader.pu16(at + own::IDENTITY_COUNT).ok() else {
+    let Some(count_at) = at.checked_add(own::IDENTITY_COUNT) else {
         return false;
     };
-    if !reader.zeros(at + own::COUNT_GAP, own::KIND - own::COUNT_GAP)
+    let Some(count) = reader.pu16(count_at).ok() else {
+        return false;
+    };
+    let (
+        Some(count_gap_at),
+        Some(kind_at),
+        Some(kind_gap_at),
+        Some(one_34_at),
+        Some(one_gap_at),
+        Some(one_54_at),
+    ) = (
+        at.checked_add(own::COUNT_GAP),
+        at.checked_add(own::KIND),
+        at.checked_add(own::KIND_GAP),
+        at.checked_add(own::ONE_34),
+        at.checked_add(own::ONE_GAP),
+        at.checked_add(own::ONE_54),
+    )
+    else {
+        return false;
+    };
+    if !reader.zeros(count_gap_at, COUNT_GAP_LEN)
+        || !reader.pu32(kind_at).is_ok_and(|kind| kind == FILLET_KIND)
+        || !reader.zeros(kind_gap_at, KIND_GAP_LEN)
         || !reader
-            .pu32(at + own::KIND)
-            .is_ok_and(|kind| kind == FILLET_KIND)
-        || !reader.zeros(at + own::KIND_GAP, own::ONE_34 - own::KIND_GAP)
-        || !reader
-            .pu32(at + own::ONE_34)
+            .pu32(one_34_at)
             .is_ok_and(|one| one == own::ONE_34_VALUE)
-        || !reader.zeros(at + own::ONE_GAP, own::ONE_54 - own::ONE_GAP)
+        || !reader.zeros(one_gap_at, ONE_GAP_LEN)
         || !reader
-            .pu32(at + own::ONE_54)
+            .pu32(one_54_at)
             .is_ok_and(|one| one == own::ONE_54_VALUE)
     {
         return false;
     }
-    let rest = at + own::LEN + if count == 0 { 0 } else { 4 };
+    let extra: usize = if count == 0 { 0 } else { 4 };
+    let Some(rest) = at
+        .checked_add(own::LEN)
+        .and_then(|rest| rest.checked_add(extra))
+    else {
+        return false;
+    };
+    let (
+        Some(rest_count_at),
+        Some(rest_word_at),
+        Some(rest_flag_at),
+        Some(rest_value_at),
+        Some(rest_gap_at),
+        Some(rest_word_30_at),
+        Some(rest_gap_30_at),
+        Some(rest_last_at),
+        Some(end),
+    ) = (
+        rest.checked_add(rest_table::COUNT),
+        rest.checked_add(rest_table::WORD),
+        rest.checked_add(rest_table::FLAG),
+        rest.checked_add(rest_table::VALUE),
+        rest.checked_add(rest_table::GAP),
+        rest.checked_add(rest_table::WORD_30),
+        rest.checked_add(rest_table::GAP_30),
+        rest.checked_add(rest_table::LAST),
+        rest.checked_add(rest_table::LEN),
+    )
+    else {
+        return false;
+    };
     if !reader
-        .pu16(rest + rest_table::COUNT)
+        .pu16(rest_count_at)
         .is_ok_and(|count| count == rest_table::COUNT_VALUE)
-        || reader.pu32(rest + rest_table::WORD).is_err()
+        || reader.pu32(rest_word_at).is_err()
         || !reader
-            .pu32(rest + rest_table::FLAG)
+            .pu32(rest_flag_at)
             .is_ok_and(|flag| flag <= FILLET_FLAG_MAX)
-        || reader.pu32(rest + rest_table::VALUE).is_err()
-        || !reader.zeros(
-            rest + rest_table::GAP,
-            rest_table::WORD_30 - rest_table::GAP,
-        )
-        || reader.pu32(rest + rest_table::WORD_30).is_err()
-        || !reader.zeros(
-            rest + rest_table::GAP_30,
-            rest_table::LAST - rest_table::GAP_30,
-        )
-        || reader.pu32(rest + rest_table::LAST).is_err()
+        || reader.pu32(rest_value_at).is_err()
+        || !reader.zeros(rest_gap_at, REST_GAP_LEN)
+        || reader.pu32(rest_word_30_at).is_err()
+        || !reader.zeros(rest_gap_30_at, REST_GAP_30_LEN)
+        || reader.pu32(rest_last_at).is_err()
     {
         return false;
     }
-    objat(reader, rest + rest_table::LEN)
+    objat(reader, end)
 }

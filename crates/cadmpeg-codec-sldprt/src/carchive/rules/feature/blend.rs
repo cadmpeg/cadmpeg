@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The loft options block of a `moBlend_c` object.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{objat, units, PMARK};
 use crate::carchive::reader::{bad, Reader, Res, V};
@@ -38,13 +39,18 @@ fn read_options(reader: &mut Reader<'_>) -> Res<()> {
     {
         return Err(bad("loft options block: short"));
     }
-    let fixed_words = reader.pu32(start + options::ONE)? == options::ONE_VALUE
-        && reader.pu32(start + options::ZERO)? == options::ZERO_VALUE;
-    let fixed_bytes = reader.eq(start + options::ZERO_F64, &options::ZERO_F64_VALUE)
-        && reader.eq(start + options::ZERO_RUN, &options::ZERO_RUN_VALUE)
-        && reader.eq(start + options::ZERO_GAP, &options::ZERO_GAP_VALUE)
-        && reader.eq(start + options::FLAGS_LEAD, &options::FLAGS_LEAD_VALUE)
-        && reader.eq(start + options::FLAGS_TAIL, &options::FLAGS_TAIL_VALUE);
+    let at = |offset: usize| {
+        start
+            .checked_add(offset)
+            .ok_or_else(|| bad("loft options block: short"))
+    };
+    let fixed_words = reader.pu32(at(options::ONE)?)? == options::ONE_VALUE
+        && reader.pu32(at(options::ZERO)?)? == options::ZERO_VALUE;
+    let fixed_bytes = reader.eq(at(options::ZERO_F64)?, &options::ZERO_F64_VALUE)
+        && reader.eq(at(options::ZERO_RUN)?, &options::ZERO_RUN_VALUE)
+        && reader.eq(at(options::ZERO_GAP)?, &options::ZERO_GAP_VALUE)
+        && reader.eq(at(options::FLAGS_LEAD)?, &options::FLAGS_LEAD_VALUE)
+        && reader.eq(at(options::FLAGS_TAIL)?, &options::FLAGS_TAIL_VALUE);
     let unit_slots = [
         (options::UNIT_FIRST, options::UNIT_FIRST_VALUE),
         (options::UNIT_SECOND, options::UNIT_SECOND_VALUE),
@@ -52,7 +58,7 @@ fn read_options(reader: &mut Reader<'_>) -> Res<()> {
     ];
     let mut fixed_units = true;
     for (offset, value) in unit_slots {
-        fixed_units &= reader.pf64(start + offset)?.to_bits() == value.to_bits();
+        fixed_units &= reader.pf64(at(offset)?)?.to_bits() == value.to_bits();
     }
     if !(fixed_words && fixed_bytes && fixed_units) {
         return Err(bad("loft options block"));

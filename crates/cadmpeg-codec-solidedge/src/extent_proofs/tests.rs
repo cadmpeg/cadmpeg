@@ -222,6 +222,7 @@ fn hole() -> Model {
         depth: 0.0,
         thread_depth: 0.0,
         thread: None,
+        tap_drill: None,
     };
     Model::new(
         dressup_document(

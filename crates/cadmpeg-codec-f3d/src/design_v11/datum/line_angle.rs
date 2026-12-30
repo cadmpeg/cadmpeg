@@ -34,7 +34,9 @@ pub(super) fn is_turned(
     sin_angular: f64,
 ) -> bool {
     let (sin, cos) = angle.portable_sin_cos();
-    let turned = reference.scale(cos) + axis.cross(reference).scale(sin);
+    let base = reference.scale(cos);
+    let perp = axis.cross(reference).scale(sin);
+    let turned = Vector3::new(base.x + perp.x, base.y + perp.y, base.z + perp.z);
     normal.dot(turned) > 0.0 && normal.cross(turned).norm() <= sin_angular
 }
 

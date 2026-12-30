@@ -734,3 +734,310 @@ fn plane_source_jet_is_reported_when_not_already_exact() {
     assert_eq!(result.pcurves, 0);
     assert_eq!(result.unresolved_source_uses, 1);
 }
+
+#[test]
+fn compatible_plane_source_jet_is_transferred() {
+    let data = source_with_fit(0.0, 10);
+    // Replace the class-0x20 jet with a straight line in the XY plane so its
+    // lifted endpoints meet the fixture vertices on the XY plane.
+    let mut jet = vec![compact(1), compact(5), compact(2), 0x0c];
+    for parameter in [2.0_f64, 5.0] {
+        jet.extend(parameter.to_le_bytes());
+    }
+    jet.extend([compact(2), 0]);
+    for lane in [[0.0_f64, 3.0], [0.0, 0.0], [1.0, 1.0], [0.0, 0.0]] {
+        for value in lane {
+            jet.extend(value.to_le_bytes());
+        }
+    }
+    jet.push(5);
+    for value in [0.0_f64; 4].into_iter().chain(ACTIVE) {
+        jet.extend(value.to_le_bytes());
+    }
+    jet.push(7);
+    let mut jet_frame = vec![0xa5, 3, 0x20];
+    jet_frame.extend(u32::try_from(jet.len()).expect("bounded jet").to_le_bytes());
+    jet_frame.push(5);
+    jet_frame.extend(jet);
+    let records = consolidated_records(&data);
+    let second_end = records[1].range().expect("second").end;
+    let mut plane = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    plane.push(0xc0);
+    for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    let mut rebuilt = b2_frame(0x27, 5, &plane);
+    rebuilt.extend_from_slice(&jet_frame);
+    rebuilt.extend_from_slice(&data[second_end..]);
+    let mut ir = fixture();
+    ir.geometry.surfaces[0].geometry = xy_plane(Point3::new(0.0, 0.0, 0.0));
+    for (at, parameter) in ACTIVE.into_iter().enumerate() {
+        let point_id = ir.geometry.points[at].id.clone();
+        ir.geometry.points[at] = Point::new(
+            point_id,
+            FinitePoint3::new(Point3::new(parameter - 2.0, 0.0, 0.0)).expect("finite point"),
+            Some(
+                crate::assemble::cgm_source("vertex", 5 + u32::try_from(at).expect("port"))
+                    .expect("source tag"),
+            ),
+        );
+    }
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &rebuilt);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(result.unresolved_source_uses, 0);
+}
+
+#[test]
+fn spanning_plane_jet_and_class25_map_transfer_only_with_source_extents() {
+    let data = source_with_fit(0.0, 10);
+    let mut jet = vec![compact(1), compact(5), compact(2), 0x0c];
+    for parameter in [2.0_f64, 5.0] {
+        jet.extend(parameter.to_le_bytes());
+    }
+    jet.extend([compact(2), 0]);
+    for lane in [[0.0_f64, 3.0], [0.0, 0.0], [1.0, 1.0], [0.0, 0.0]] {
+        for value in lane {
+            jet.extend(value.to_le_bytes());
+        }
+    }
+    jet.push(5);
+    for value in [0.0_f64; 4].into_iter().chain(ACTIVE) {
+        jet.extend(value.to_le_bytes());
+    }
+    jet.push(7);
+    let mut jet_frame = vec![0xa5, 3, 0x20];
+    jet_frame.extend(u32::try_from(jet.len()).expect("bounded jet").to_le_bytes());
+    jet_frame.push(5);
+    jet_frame.extend(jet);
+    let records = consolidated_records(&data);
+    let second_end = records[1].range().expect("second").end;
+    let mut plane = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    plane.push(0xc0);
+    for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        plane.extend(value.to_le_bytes());
+    }
+    // Prepend one zero-delta contiguous frame so the headerless test scanner
+    // enters `continuing_run` before the spanning class-0x27 plane frame.
+    let prefix = b2_frame(0x5d, 1, &[]);
+    let plane_frame = b2_frame(0x27, 5, &plane);
+    let plane_split = prefix.len() + plane_frame.len() / 2;
+    let jet_split = prefix.len() + plane_frame.len() + jet_frame.len() / 2;
+    let mut rebuilt = prefix;
+    rebuilt.extend_from_slice(&plane_frame);
+    rebuilt.extend_from_slice(&jet_frame);
+    rebuilt.extend_from_slice(&data[second_end..]);
+    let map_start = consolidated_records(&rebuilt)
+        .last()
+        .and_then(crate::wire::records::ConsolidatedRecord::range)
+        .expect("class-25 map")
+        .start;
+    let map_split = map_start + 12;
+    let sources = [vec![
+        crate::wire::records::SourceExtent::within(&rebuilt, 0, plane_split).expect("ext 0"),
+        crate::wire::records::SourceExtent::within(&rebuilt, plane_split, jet_split)
+            .expect("ext 1"),
+        crate::wire::records::SourceExtent::within(&rebuilt, jet_split, map_split).expect("ext 2"),
+        crate::wire::records::SourceExtent::within(&rebuilt, map_split, rebuilt.len())
+            .expect("ext 3"),
+    ]];
+    let spanning_records =
+        crate::wire::records::consolidated_records_in_sources(&rebuilt, &sources)
+            .expect("scan spanning owner pcurve source");
+    let make_plane_ir = || {
+        let mut ir = fixture();
+        ir.geometry.surfaces[0].geometry = xy_plane(Point3::new(0.0, 0.0, 0.0));
+        for (at, parameter) in ACTIVE.into_iter().enumerate() {
+            let point_id = ir.geometry.points[at].id.clone();
+            ir.geometry.points[at] = Point::new(
+                point_id,
+                FinitePoint3::new(Point3::new(parameter - 2.0, 0.0, 0.0)).expect("finite point"),
+                Some(
+                    crate::assemble::cgm_source("vertex", 5 + u32::try_from(at).expect("port"))
+                        .expect("source tag"),
+                ),
+            );
+        }
+        ir
+    };
+    let journal = crate::families::consolidated::allocation::AllocationJournal::with_sources(
+        &rebuilt,
+        &sources,
+        &spanning_records,
+    );
+    let owners = crate::families::consolidated::owner_closure::OwnerClosureIndex::with_sources(
+        &rebuilt,
+        &sources,
+        &spanning_records,
+        &journal,
+    );
+    let edge_tables = super::super::weighted_edges::FileEdgeTables::default();
+    let mut missing = make_plane_ir();
+    let mut missing_notes = AnnotationBuilder::new();
+    let missing_res = crate::test_support::with_service_context(|ctx| {
+        super::attach_in_sources_with_journal(
+            &mut missing,
+            &mut missing_notes,
+            &super::OwnerPcurvesSource {
+                data: &rebuilt,
+                sources: &[],
+                records: &spanning_records,
+                journal: &journal,
+                owners: &owners,
+                edge_tables: &edge_tables,
+            },
+            &mut crate::nurbs::LaneRefusals::new(),
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("missing sources");
+    assert_eq!(missing_res.pcurves, 0);
+    assert_eq!(missing_res.unresolved_source_uses, 1);
+
+    let mut ir = make_plane_ir();
+    let mut annotations = AnnotationBuilder::new();
+    let result = crate::test_support::with_service_context(|ctx| {
+        super::attach_in_sources_with_journal(
+            &mut ir,
+            &mut annotations,
+            &super::OwnerPcurvesSource {
+                data: &rebuilt,
+                sources: &sources,
+                records: &spanning_records,
+                journal: &journal,
+                owners: &owners,
+                edge_tables: &edge_tables,
+            },
+            &mut crate::nurbs::LaneRefusals::new(),
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("spanning sources");
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(result.unresolved_source_uses, 0);
+}
+
+#[test]
+fn elided_class25_accuracy_transfers_with_zero_fit_tolerance() {
+    let mut data = source_without_map();
+    let records = consolidated_records(&data);
+    let payload = records[6].payload().expect("edge payload");
+    data[payload.start] = 4 * 4 + 3;
+    let scale = 1.0 / (ACTIVE[1] - ACTIVE[0]);
+    let offset = -ACTIVE[0] * scale;
+    let mut map = vec![0x82, 0x08, 8, 0, 0x08, 10, 0, 0x0b];
+    map.extend(0x0d87_u16.to_le_bytes());
+    for value in [0.0_f64, 1.0, 0.0, ACTIVE[0], ACTIVE[1], scale, offset] {
+        map.extend(value.to_le_bytes());
+    }
+    data.extend([0xa5, 3, 0x25]);
+    data.extend(u32::try_from(map.len()).expect("bounded map").to_le_bytes());
+    data.push(5);
+    data.extend(map);
+
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(result.unresolved_source_uses, 0);
+    assert!(ir.geometry.pcurves[0].metadata.fit_tolerance().is_none());
+}
+
+#[test]
+fn untrimmed_jet_trims_to_verified_interior_edge_subrange() {
+    let mut data = source_without_map();
+    let records = consolidated_records(&data);
+    let edge_payload = records[6].payload().expect("edge payload");
+    data[edge_payload.start] = 4 * 4 + 3;
+    // Replace the jet's active range with the wider untrimmed [2.0, 5.0] span
+    // while keeping the fixture edge vertices at ACTIVE = [2.4, 4.7].
+    let jet_end = records[1].range().expect("jet").end;
+    let range_at = jet_end - 1 - 16;
+    data[range_at..range_at + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+    data[range_at + 8..range_at + 16].copy_from_slice(&5.0_f64.to_le_bytes());
+
+    let scale = 1.0 / (5.0 - 2.0);
+    let offset = -2.0 * scale;
+    let mut map = vec![0x82, 0x08, 8, 0, 0x08, 10, 0, 0x0b];
+    map.extend(0x0d87_u16.to_le_bytes());
+    for value in [0.0_f64, 1.0, 0.0, 2.0, 5.0, scale, offset] {
+        map.extend(value.to_le_bytes());
+    }
+    data.extend([0xa5, 3, 0x25]);
+    data.extend(u32::try_from(map.len()).expect("bounded map").to_le_bytes());
+    data.push(5);
+    data.extend(map);
+
+    // Positive: matching 3D circle edge curve admits trimmed sub-interval.
+    let mut ir = fixture();
+    let mut annotations = AnnotationBuilder::new();
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 1);
+    assert_eq!(result.unresolved_source_uses, 0);
+    let stored_range = ir.geometry.pcurves[0]
+        .metadata
+        .parameter_range()
+        .expect("native jet range")
+        .get();
+    assert!((stored_range[0] - 2.0).abs() < EPSILON);
+    assert!((stored_range[1] - 5.0).abs() < EPSILON);
+    let use_range = ir.geometry.coedges[0].pcurves[0]
+        .parameter_range
+        .expect("trimmed directed use")
+        .endpoints();
+    assert!(
+        (use_range[0] - ACTIVE[0]).abs() < 1.0e-9 && (use_range[1] - ACTIVE[1]).abs() < 1.0e-9,
+        "unexpected trimmed use range: {use_range:?}"
+    );
+
+    // Negative: reversed coedge reverses the trimmed sub-interval.
+    let mut rev_ir = fixture();
+    rev_ir.geometry.coedges[0].sense = Sense::Reversed;
+    let mut rev_notes = AnnotationBuilder::new();
+    let rev_res = attach_source(&mut rev_ir, &mut rev_notes, &data);
+    assert_eq!(rev_res.pcurves, 1);
+    let rev_use = rev_ir.geometry.coedges[0].pcurves[0]
+        .parameter_range
+        .expect("reversed trimmed use")
+        .endpoints();
+    assert!(
+        (rev_use[0] - ACTIVE[1]).abs() < 1.0e-9 && (rev_use[1] - ACTIVE[0]).abs() < 1.0e-9,
+        "unexpected reversed trimmed use range: {rev_use:?}"
+    );
+
+    // Positive: procedural edge curve carrying a solved cache also matches.
+    let mut proc_ir = fixture();
+    let solved_curve = proc_ir.geometry.curves[0]
+        .geometry
+        .solved()
+        .expect("solved circle")
+        .clone();
+    proc_ir.geometry.curves[0].geometry = cadmpeg_ir::geometry::CurveGeometry::Procedural {
+        construction: cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:proc#edge")
+            .expect("procedural curve id"),
+        cache: Some(solved_curve),
+    };
+    let mut proc_notes = AnnotationBuilder::new();
+    let proc_res = attach_source(&mut proc_ir, &mut proc_notes, &data);
+    assert_eq!(proc_res.pcurves, 1);
+    assert_eq!(proc_res.unresolved_source_uses, 0);
+
+    // Negative: wrong 3D edge curve fails interior agreement check.
+    let mut wrong_ir = fixture();
+    wrong_ir.geometry.curves[0].geometry = circle_curve(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        RADIUS,
+    );
+    let mut wrong_notes = AnnotationBuilder::new();
+    let wrong_res = attach_source(&mut wrong_ir, &mut wrong_notes, &data);
+    assert_eq!(wrong_res.pcurves, 0);
+    assert_eq!(wrong_res.unresolved_source_uses, 1);
+}

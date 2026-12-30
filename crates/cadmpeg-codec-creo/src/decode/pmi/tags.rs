@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum tags and their bounded leader references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::options::NativeOptions;
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap};
@@ -90,7 +92,7 @@ pub(in crate::decode) fn transfer(
 
     let geometry = &ir.geometry;
     let index = LazyCell::new(|| TargetIndex::new(geometry));
-    let mut decoded_tags = 0usize;
+    let mut decoded_tags = 0_usize;
     let mut definition_slot_joins = Vec::new();
     let mut target_uses = TargetUses::default();
     let mut unresolved_label_joins = Vec::new();
@@ -208,7 +210,9 @@ pub(in crate::decode) fn transfer(
                             )),
                         ));
                     }
-                    decoded_tags += 1;
+                    decoded_tags = decoded_tags
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("Creo datum-tag count overflow"))?;
                 }
             }
         }

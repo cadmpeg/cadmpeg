@@ -2,10 +2,12 @@
 //! The edge tessellation stream (§7): the edge index table and one sampled
 //! polyline per exact edge.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::MemberResidue;
+use super::{add_count, MemberResidue};
 use crate::layout::{
     edge_tessellation_header as edge_header, token, vertex_block_head as vertex_block,
 };
@@ -53,7 +55,7 @@ pub(super) fn read(
                         payload.remaining()
                     )));
                 }
-                residue.edge_index_tables += 1;
+                add_count(&mut residue.edge_index_tables, 1)?;
             }
             EDGE_HEADER => {
                 let header = record.payload;
@@ -95,7 +97,7 @@ pub(super) fn read(
                 current.polyline.segments.extend(segments);
             }
             _ if record.is_terminator() => {}
-            tag => residue.edge_records.count(tag),
+            tag => residue.edge_records.count(tag)?,
         }
     }
     polylines.extend(group.map(|group| group.polyline));
@@ -152,7 +154,7 @@ fn read_segments(
     if tag == u32::from(token::TESS_LINE_STRIP) {
         return Ok(indexes.windows(2).map(|pair| [pair[0], pair[1]]).collect());
     }
-    if indexes.len() % 2 != 0 {
+    if !indexes.len().is_multiple_of(2) {
         return Err(CodecError::malformed(format_args!(
             "line segments at offset {} hold an odd number of indexes",
             payload.start()

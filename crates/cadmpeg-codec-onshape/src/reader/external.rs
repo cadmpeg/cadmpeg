@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fetched Part Studio selection.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use base64::Engine;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -109,8 +112,13 @@ pub(super) fn unresolved(manifest: &Value, instance: &Value) -> String {
     let candidate = external_entries(manifest)
         .map(|(row, _)| (row, Reference::of(row)))
         .max_by_key(|(_, entry)| {
-            usize::from(entry.document == wanted.document)
-                + usize::from(entry.element == wanted.element)
+            [
+                entry.document == wanted.document,
+                entry.element == wanted.element,
+            ]
+            .into_iter()
+            .filter(|&matched| matched)
+            .count()
         });
     let Some((row, entry)) = candidate else {
         return "no linked Part Studio was captured".into();

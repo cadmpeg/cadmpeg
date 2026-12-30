@@ -2,6 +2,8 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::psb::{array_header, complete_compact, consume_if, expect, framing};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
@@ -95,10 +97,13 @@ pub(crate) fn dimensions_with_losses(
     match slots_with_error(payload, field) {
         Ok(elements) => elements.into_iter().filter_map(|(_, row)| row).collect(),
         Err(slot) => {
+            let position = base.checked_add(field).map_or_else(
+                || format!("base {base} + {field}"),
+                |offset| offset.to_string(),
+            );
             losses.push(
                 crate::loss::CreoLossCode::DimensionTableUnread.note(format!(
-                    "dim_array at byte {} stopped at slot {slot}; its rows are withheld",
-                    base + field
+                    "dim_array at byte {position} stopped at slot {slot}; its rows are withheld"
                 )),
             );
             Vec::new()
@@ -110,7 +115,7 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
     array_elements(payload).map(|elements| elements.into_iter().map(|(span, _)| span).collect())
 }
 
-fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
+pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
     let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
     let (Some(field), None) = (fields.next(), fields.next()) else {
         return None;

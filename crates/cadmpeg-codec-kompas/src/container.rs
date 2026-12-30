@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ASCON KOMPAS-3D container detection, ZIP and OLE2 CFBF opening,
 //! cross-format disambiguation, stream classification, and `ContainerSummary`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -890,7 +891,7 @@ fn probe_c3d_bytes(bytes: &[u8], markers: &mut BTreeSet<String>) {
     if bytes.len() >= 2
         && (bytes[0] & 0x0f) == 8
         && (bytes[0] >> 4) <= 7
-        && (u16::from(bytes[0]) * 256 + u16::from(bytes[1])).is_multiple_of(31)
+        && ((u16::from(bytes[0]) << 8) | u16::from(bytes[1])).is_multiple_of(31)
     {
         markers.insert("zlib".to_owned());
     }

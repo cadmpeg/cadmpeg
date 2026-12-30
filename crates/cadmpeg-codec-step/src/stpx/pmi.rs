@@ -6,6 +6,8 @@
 //! precedence order), resolving cross-file shape/anchor/entity targets into
 //! linked Part 21 members opened from the same package archive.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
 
@@ -490,7 +492,10 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
                 "Dimension" | "DimensionalSize" | "GeometricDimension" | "GeometricTolerance"
             ) =>
             {
-                *self.unsupported.entry(effective.to_owned()).or_default() += 1;
+                let entry = self.unsupported.entry(effective.to_owned()).or_default();
+                if let Some(next) = (*entry).checked_add(1_usize) {
+                    *entry = next;
+                }
             }
             _ => {}
         }
@@ -605,11 +610,12 @@ pub(super) fn decode_pmi(
     }
 
     let mut used_keys: HashSet<String> = HashSet::new();
-    let mut counter = 0usize;
+    let mut counter = 0_usize;
     let mut next_pmi_id = |uid: Option<&str>, prefix: &'static str| -> PmiId {
         let candidate = uid
             .and_then(|u| {
-                let mut key = String::with_capacity(prefix.len() + 1 + u.len());
+                let cap = prefix.len().checked_add(1_usize)?.checked_add(u.len())?;
+                let mut key = String::with_capacity(cap);
                 key.push_str(prefix);
                 key.push('-');
                 key.push_str(u);
@@ -619,7 +625,9 @@ pub(super) fn decode_pmi(
         let key = match candidate {
             Some(key) => key,
             None => {
-                counter += 1;
+                if let Some(next) = counter.checked_add(1_usize) {
+                    counter = next;
+                }
                 key_word!("stpx-pmi").dash(counter)
             }
         };

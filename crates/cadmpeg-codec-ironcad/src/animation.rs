@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Animation` stream (`ironcad.md` §1.9).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -176,7 +178,10 @@ fn require_u32(
 
 fn require_range(bytes: &[u8], offset: usize, duration: f64) -> Result<(), AnimationError> {
     let start = View::f64_le_at(bytes, offset).ok_or(AnimationError::InvalidTiming)?;
-    let end = View::f64_le_at(bytes, offset + 8).ok_or(AnimationError::InvalidTiming)?;
+    let end = offset
+        .checked_add(8)
+        .and_then(|at| View::f64_le_at(bytes, at))
+        .ok_or(AnimationError::InvalidTiming)?;
     if start.to_bits() == DEFAULT_START.to_bits() && end.to_bits() == duration.to_bits() {
         Ok(())
     } else {

@@ -6,6 +6,8 @@
 //! that makes the part's body. A feature with no such form is left out alone;
 //! only the features that need it fall with it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -338,7 +340,9 @@ impl<'a> Plan<'a> {
     }
 
     fn absorb(&mut self, sketch: &WrittenSketch<'_>) {
-        let last = self.features.len() - 1;
+        let Some(last) = self.features.len().checked_sub(1) else {
+            return;
+        };
         if let Some(at) = self.features[..last]
             .iter()
             .position(|feature| feature.id() == sketch.feature_id)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter tables of the `Shape Data` stream (`ironcad.md` §6.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::transform::Transform;
 
@@ -54,21 +56,21 @@ impl ParameterTable {
     /// and where a sized table does not end at its stored length.
     pub(crate) fn read(bytes: &[u8]) -> Option<(Self, usize)> {
         let marker = View::i32_le_at(bytes, 0)?;
-        let (mut at, end) = match marker {
+        let (mut at, end): (usize, Option<usize>) = match marker {
             SIZED => {
                 let length = usize::try_from(View::u32_le_at(bytes, 4)?).ok()?;
-                (8, Some(length.checked_add(8)?))
+                (8_usize, Some(length.checked_add(8)?))
             }
-            _ if OPEN.contains(&marker) => (4, None),
+            _ if OPEN.contains(&marker) => (4_usize, None),
             _ => return None,
         };
         let bytes = match end {
             Some(end) => bytes.get(..end)?,
             None => bytes,
         };
-        let kind = View::u32_le_at(bytes, at + 4)?;
-        let count = View::u32_le_at(bytes, at + 12)?;
-        at += 16;
+        let kind = View::u32_le_at(bytes, at.checked_add(4)?)?;
+        let count = View::u32_le_at(bytes, at.checked_add(12)?)?;
+        at = at.checked_add(16)?;
         let count = bounded_len(u64::from(count), SLOT_LEN, bytes.get(at..)?.len())?;
         let mut slots = Vec::with_capacity(count);
         for _ in 0..count {
@@ -127,30 +129,31 @@ impl ParameterTable {
 }
 
 fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
-    let index = View::u32_le_at(bytes, at + 4)?;
-    let elements = usize::try_from(View::u32_le_at(bytes, at + 8)?).ok()?;
-    let formulas = View::u32_le_at(bytes, at + 12)?;
-    at += 16;
+    let index = View::u32_le_at(bytes, at.checked_add(4)?)?;
+    let elements = usize::try_from(View::u32_le_at(bytes, at.checked_add(8)?)?).ok()?;
+    let formulas = View::u32_le_at(bytes, at.checked_add(12)?)?;
+    at = at.checked_add(16)?;
     let formulas = bounded_len(u64::from(formulas), FORMULA_LEN, bytes.get(at..)?.len())?;
     for _ in 0..formulas {
-        let has_text = View::u32_le_at(bytes, at + 4)? != 0;
-        at += FORMULA_LEN;
+        let has_text = View::u32_le_at(bytes, at.checked_add(4)?)? != 0;
+        at = at.checked_add(FORMULA_LEN)?;
         if has_text {
             at = after_text(bytes, at, wide)?;
         }
     }
     let kind = View::u16_le_at(bytes, at)?;
-    let count = usize::from(View::u16_le_at(bytes, at + 2)?);
-    let flags = View::u16_le_at(bytes, at + 4)?;
-    at += 6;
+    let count = usize::from(View::u16_le_at(bytes, at.checked_add(2)?)?);
+    let flags = View::u16_le_at(bytes, at.checked_add(4)?)?;
+    at = at.checked_add(6)?;
     let width = match kind & !ARRAY {
         1 | 2 | 4 => 8,
         0x100 | 0x200 => 4,
         _ => return None,
     };
+    let is_array = kind & ARRAY != 0;
     let values = match flags {
         UNSET => None,
-        0 if elements == count => {
+        0 if elements == count || (is_array && count <= elements) => {
             let end = at.checked_add(count.checked_mul(width)?)?;
             let stored = bytes.get(at..end)?;
             at = end;
@@ -184,19 +187,21 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
 /// marker when `wide`, a counted ASCII name otherwise.
 fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
     if wide {
-        if bytes.get(at..at + NAME_MARKER.len())? != NAME_MARKER {
+        let marker_end = at.checked_add(NAME_MARKER.len())?;
+        if bytes.get(at..marker_end)? != NAME_MARKER {
             return None;
         }
-        at += NAME_MARKER.len();
+        at = marker_end;
     }
     let short = *bytes.get(at)?;
-    at += 1;
+    at = at.checked_add(1)?;
     let mut units = usize::from(short);
     if short == LONG_NAME {
         units = usize::from(View::u16_le_at(bytes, at)?);
-        at += 2;
+        at = at.checked_add(2)?;
     }
-    let end = at.checked_add(units * if wide { 2 } else { 1 })?;
+    let unit_bytes = units.checked_mul(if wide { 2 } else { 1 })?;
+    let end = at.checked_add(unit_bytes)?;
     (end <= bytes.len()).then_some(end)
 }
 

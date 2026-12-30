@@ -2,6 +2,8 @@
 //! Chart functions of class-`0x9b` p-curves, and the rational arcs that state
 //! circles, ellipses, and plane sections in the chart of a face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, PlaneSurface, PrincipalAxes};
 use cadmpeg_ir::geometry::pcurve::{
@@ -10,7 +12,7 @@ use cadmpeg_ir::geometry::pcurve::{
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 use super::graph::{finite_f64_le, E5Pcurve, E5PcurveKind};
@@ -519,7 +521,10 @@ pub(super) fn plane_conic(
 ) -> Option<(CurveGeometry, f64)> {
     let u_axis = *plane.frame().reference().as_raw();
     let v_axis = plane.frame().axis().as_raw().cross(u_axis);
-    let lift = |chart: Point2| u_axis.scale(chart.u) + v_axis.scale(chart.v);
+    let lift = |chart: Point2| {
+        let (u, v) = (u_axis.scale(chart.u), v_axis.scale(chart.v));
+        Vector3::new(u.x + v.x, u.y + v.y, u.z + v.z)
+    };
     let squares = [p.u.powi(2) + p.v.powi(2), q.u.powi(2) + q.v.powi(2)];
     let scale = squares[0].max(squares[1]);
     let inner = p.u * q.u + p.v * q.v;

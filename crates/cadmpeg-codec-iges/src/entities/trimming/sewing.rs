@@ -2,6 +2,8 @@
 //! Deterministic tolerance-based edge splitting, face sewing, and solid shell
 //! orientation for decoded IGES trimmed and bounded surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
 use cadmpeg_check::draft::ModelDraft;
@@ -44,6 +46,7 @@ use track::{
 
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SAMPLES: usize = 12;
+const EDGE_SAMPLE_POINTS: usize = EDGE_SAMPLES + 1;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
@@ -436,13 +439,11 @@ fn collect_c0_kink_points(
         }
         let knots = nurbs.knots();
         let eps_t = (t1 - t0) * EPS_KNOT_COMPARE;
-        let mut idx = 0;
-        while idx < knots.len() {
-            let knot = knots[idx];
-            let mut mult = 1;
-            while idx + mult < knots.len() && knots[idx + mult] == knot {
-                mult += 1;
-            }
+        let mut idx: usize = 0;
+        while let Some(&knot) = knots.get(idx) {
+            let mult = knots.get(idx..).map_or(1_usize, |rest| {
+                rest.iter().take_while(|&&k| k == knot).count()
+            });
             if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
                 let dt = (t1 - t0).min(knot - t0).min(t1 - knot) * 1.0e-3;
                 if dt > 0.0 {
@@ -471,7 +472,10 @@ fn collect_c0_kink_points(
                     }
                 }
             }
-            idx += mult;
+            let Some(next_idx) = idx.checked_add(mult) else {
+                break;
+            };
+            idx = next_idx;
         }
     }
     Ok(candidates)
@@ -697,10 +701,16 @@ impl EdgeSplit {
         let curve = edge.carrier.curve().zip(edge.carrier.param_range());
         let curve = curve.map(|(curve, range)| (curve, range.get()));
         let last = self.stops.len();
-        let parameter = |index: usize, range: [f64; 2]| match index {
-            0 => range[0],
-            index if index > last => range[1],
-            index => self.stops[index - 1].0,
+        let parameter = |index: usize, range: [f64; 2]| -> Result<f64, CodecError> {
+            match index {
+                0 => Ok(range[0]),
+                index if index > last => Ok(range[1]),
+                index => index
+                    .checked_sub(1)
+                    .and_then(|stop| self.stops.get(stop))
+                    .map(|&(param, _)| param)
+                    .ok_or_else(|| CodecError::malformed("edge split stop index out of bounds")),
+            }
         };
         let reversed = coedge.sense == Sense::Reversed;
         let mut slices = self.slices;
@@ -708,14 +718,20 @@ impl EdgeSplit {
             slices.reverse();
         }
         let mut slices = slices.into_iter();
-        let mut parts = Vec::with_capacity(last + 1);
+        let part_cap = last
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("edge split part count overflows usize"))?;
+        let mut parts = Vec::with_capacity(part_cap);
         for (index, vertices) in break_vertices.windows(2).enumerate() {
             let stem = stem.slot(index);
             let edge_id = crate::ids::edge(&stem);
             let coedge_id = crate::ids::coedge(&stem);
             let carrier = match curve {
                 Some((curve, range)) => {
-                    let part = [index, index + 1].map(|index| parameter(index, range));
+                    let next_index = index
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("edge split index overflows usize"))?;
+                    let part = [parameter(index, range)?, parameter(next_index, range)?];
                     EdgeCarrier::new(Some(curve.clone()), Some(part))
                         .map_err(|e| CodecError::malformed(e.to_string()))?
                 }
@@ -751,7 +767,11 @@ impl EdgeSplit {
 
         if let Some(lp) = ws.loops.get_mut(&coedge.owner_loop) {
             if let LoopBoundary::Ring(ring) = &lp.boundary {
-                let mut updated = Vec::with_capacity(ring.coedges().len() + last);
+                let updated_cap =
+                    ring.coedges().len().checked_add(last).ok_or_else(|| {
+                        CodecError::malformed("loop coedge count overflows usize")
+                    })?;
+                let mut updated = Vec::with_capacity(updated_cap);
                 for existing in ring.coedges() {
                     if *existing == coedge.id {
                         updated.extend(parts.iter().cloned());
@@ -833,10 +853,18 @@ fn partition_pcurves(
     let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
         return Ok(None);
     };
-    let end = (segments.len() - 1, last.range[1]);
+    let last_segment = segments
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| CodecError::malformed("pcurve segment list is empty"))?;
+    let end = (last_segment, last.range[1]);
     let mut previous = (0, first.range[0]);
     let mut placed = Vec::with_capacity(stops.len());
-    let mut slices = Vec::with_capacity(stops.len() + 1);
+    let slice_cap = stops
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("pcurve slice count overflows usize"))?;
+    let mut slices = Vec::with_capacity(slice_cap);
     for stop in stops {
         let place =
             place_on_pcurves(carrier, ctx, &segments, previous, stop, tol)?.filter(|&place| {
@@ -932,7 +960,8 @@ fn pcurves_between(
     to: (usize, f64),
 ) -> Vec<PcurveUse> {
     let mut uses = Vec::new();
-    for (index, segment) in segments.iter().enumerate().take(to.0 + 1).skip(from.0) {
+    let end_idx = to.0.checked_add(1).unwrap_or(segments.len());
+    for (index, segment) in segments.iter().enumerate().take(end_idx).skip(from.0) {
         let start = if index == from.0 {
             from.1
         } else {
@@ -1001,7 +1030,7 @@ fn sample_edge_descriptor(
     else {
         return Ok(None);
     };
-    let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let mut samples = Vec::with_capacity(EDGE_SAMPLE_POINTS);
     for step in 0..=EDGE_SAMPLES {
         let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
         let Some(point) = track.point(ctx, track.parameter(fraction))? else {
@@ -1067,7 +1096,10 @@ fn match_and_merge_edges(
     let matches = ctx.try_map_chunks(&places, EDGE_SAMPLE_CHUNK, |ctx, &i| {
         let edge = &descs[i];
         let mut matches = Vec::new();
-        for (j, other) in descs.iter().enumerate().skip(i + 1) {
+        let Some(start) = i.checked_add(1) else {
+            return Ok::<_, CodecError>(matches);
+        };
+        for (j, other) in descs.iter().enumerate().skip(start) {
             if other.aabb_min[0] - other.tol > edge.aabb_max[0] + edge.tol {
                 break;
             }
@@ -1678,7 +1710,9 @@ fn component_signed_volume(
                     for step in 0..EDGE_SAMPLES {
                         let step = match ce.sense {
                             Sense::Forward => step,
-                            Sense::Reversed => EDGE_SAMPLES - step,
+                            Sense::Reversed => EDGE_SAMPLES.checked_sub(step).ok_or_else(|| {
+                                CodecError::malformed("edge sample step exceeds EDGE_SAMPLES")
+                            })?,
                         };
                         let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
                         let Some(pt) = track.point(fork_ctx, track.parameter(fraction))? else {

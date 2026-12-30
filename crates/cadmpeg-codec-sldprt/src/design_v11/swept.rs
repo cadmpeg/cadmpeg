@@ -139,7 +139,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
         && !feature.is_suppressed()
-        && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
+        && class.is_none_or(|class| !BODILESS_CLASSES.contains(&class))
 }
 
 pub(super) const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
@@ -332,6 +332,11 @@ fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: 
             None => {}
         }
         let differences = profile_check::check(sketch, loops, &curves)?;
+        if solid && differences == [Difference::InternalEdge] {
+            let regions = profile_check::stored_regions(sketch, loops, &curves);
+            let targets = regions.map(|regions| region_targets(sketch, regions));
+            return Ok((differences, targets));
+        }
         if differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
         }

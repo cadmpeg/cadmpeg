@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry of the exact edge revisions selected by matching attributes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -112,23 +113,23 @@ pub(super) fn revision(
 }
 
 fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
-    let mut slot = 7;
+    let mut slot: usize = 7;
     let mut ends = [None, None];
     if curve.chunk_len() == slot {
         return Some((None, None));
     }
     for end in &mut ends {
         match curve.chunk(slot)? {
-            Token::False => slot += 1,
+            Token::False => slot = slot.checked_add(1)?,
             Token::True => {
-                let Token::Double(value) = curve.chunk(slot + 1)? else {
+                let Token::Double(value) = curve.chunk(slot.checked_add(1)?)? else {
                     return None;
                 };
                 if !value.is_finite() {
                     return None;
                 }
                 *end = Some(*value);
-                slot += 2;
+                slot = slot.checked_add(2)?;
             }
             _ => return None,
         }
@@ -289,7 +290,13 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     }
     let at = |t: f64| {
         let u = sign * t;
-        let offset = major.scale(u.cos()) + minor.scale(u.sin());
+        let major_part = major.scale(u.cos());
+        let minor_part = minor.scale(u.sin());
+        let offset = Vector3::new(
+            major_part.x + minor_part.x,
+            major_part.y + minor_part.y,
+            major_part.z + minor_part.z,
+        );
         FinitePoint3::new(point_mm(&[
             center.x + offset.x,
             center.y + offset.y,
@@ -306,7 +313,14 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     }
     let middle = first.midpoint(*last);
     let u = sign * middle;
-    let tangent = (major.scale(-u.sin()) + minor.scale(u.cos())).scale(sign);
+    let major_part = major.scale(-u.sin());
+    let minor_part = minor.scale(u.cos());
+    let tangent = Vector3::new(
+        major_part.x + minor_part.x,
+        major_part.y + minor_part.y,
+        major_part.z + minor_part.z,
+    )
+    .scale(sign);
     Some(EdgeGeometry {
         start,
         end,
