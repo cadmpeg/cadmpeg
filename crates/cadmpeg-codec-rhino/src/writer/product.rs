@@ -591,6 +591,12 @@ impl<'a> ProductPlan<'a> {
                 ));
             }
 
+            if occ.transform.is_none() {
+                self.omitted_occurrence_values.push((
+                    occ_key.to_owned(),
+                    "states no placement transform and was placed at the origin".to_owned(),
+                ));
+            }
             let transform = occ.transform.unwrap_or_else(Transform::identity);
             let proto_box = self
                 .idef_boxes
