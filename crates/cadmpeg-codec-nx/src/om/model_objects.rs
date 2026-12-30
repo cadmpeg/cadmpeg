@@ -633,16 +633,25 @@ pub(crate) fn parse_datum_plane(
 
 /// Decodes a 3D point from a `model` `UGS::POINT` object.
 pub(crate) fn parse_model_point(bytes: &[u8], length_scale: f64) -> Option<FinitePoint3> {
-    let mut at = find_entity_body(bytes, 0x03)?;
+    parse_model_point_with_ref(bytes, length_scale).map(|(point, _)| point)
+}
+
+fn parse_model_point_with_ref(bytes: &[u8], length_scale: f64) -> Option<(FinitePoint3, bool)> {
+    let body = find_entity_body(bytes, 0x03)?;
+    let mut at = body.offset;
     if bytes.get(at) != Some(&0x00) || !matches!(bytes.get(at + 1), Some(0x01 | 0x03)) {
         return None;
     }
     at += 2;
-    FinitePoint3::new(read_model_position(bytes, &mut at, length_scale)?)
+    Some((
+        FinitePoint3::new(read_model_position(bytes, &mut at, length_scale)?)?,
+        body.external_ref,
+    ))
 }
 
-fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<[Point3; 2]> {
-    let mut at = find_entity_body(bytes, 0x04)?;
+fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<([Point3; 2], bool)> {
+    let body = find_entity_body(bytes, 0x04)?;
+    let mut at = body.offset;
     if bytes.get(at) != Some(&0x00)
         || !matches!(bytes.get(at + 1), Some(0x01 | 0x03))
         || bytes.get(at + 2) != Some(&0x00)
@@ -650,10 +659,13 @@ fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<[Point3; 2]> {
         return None;
     }
     at += 3;
-    Some([
-        read_model_position(bytes, &mut at, length_scale)?,
-        read_model_position(bytes, &mut at, length_scale)?,
-    ])
+    Some((
+        [
+            read_model_position(bytes, &mut at, length_scale)?,
+            read_model_position(bytes, &mut at, length_scale)?,
+        ],
+        body.external_ref,
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -663,6 +675,7 @@ struct ModelArc {
     start_angle: f64,
     end_angle: f64,
     basis: [Vector3; 3],
+    external_ref: bool,
 }
 
 fn parse_model_arc(
@@ -671,7 +684,8 @@ fn parse_model_arc(
     bytes: &[u8],
     length_scale: f64,
 ) -> Option<ModelArc> {
-    let mut at = find_entity_body(bytes, 0x06)?;
+    let body = find_entity_body(bytes, 0x06)?;
+    let mut at = body.offset;
     if bytes.get(at) != Some(&0x00)
         || !matches!(bytes.get(at + 1), Some(0x01 | 0x03))
         || bytes.get(at + 2) != Some(&0x00)
@@ -697,12 +711,22 @@ fn parse_model_arc(
         start_angle,
         end_angle,
         basis: [au, av, aw],
+        external_ref: body.external_ref,
     })
 }
 
-/// Locates the geometry body after `<tag> (01|03|04) <attr:u15> 01 c0 ... <color:u15> <layer:u15>`
+#[derive(Clone, Copy)]
+struct EntityBody {
+    offset: usize,
+    /// True when the entity header carries `attr = 03` and flag byte `10` at
+    /// `01 c0 <class:u8> <flag:u8>`, marking external reference geometry
+    /// (such as extracted edges, datum curves, or external curves).
+    external_ref: bool,
+}
+
+/// Locates the geometry body after `<tag> (01|03|04) <attr:u15> 01 c0 <class> <flag> ... <color:u15> <layer:u15>`
 /// inside a `model` `POINT`, `Line`, or `ARC` object.
-fn find_entity_body(bytes: &[u8], tag: u8) -> Option<usize> {
+fn find_entity_body(bytes: &[u8], tag: u8) -> Option<EntityBody> {
     let mut at = 0;
     while at + 8 <= bytes.len() {
         if bytes[at] == tag && matches!(bytes[at + 1], 0x01 | 0x03 | 0x04) {
@@ -715,6 +739,7 @@ fn find_entity_body(bytes: &[u8], tag: u8) -> Option<usize> {
             };
             if attr_ok && bytes.get(hdr..hdr + 2) == Some(&[0x01, 0xc0]) {
                 let after_c0 = hdr + 2;
+                let external_ref = attr == Some(0x03) && bytes.get(after_c0 + 1) == Some(&0x10);
                 for gap in 2..=4 {
                     let mut cursor = after_c0 + gap;
                     if read_compact_u15(bytes, &mut cursor).is_none() {
@@ -736,7 +761,10 @@ fn find_entity_body(bytes: &[u8], tag: u8) -> Option<usize> {
                         _ => false,
                     };
                     if body_valid {
-                        return Some(cursor);
+                        return Some(EntityBody {
+                            offset: cursor,
+                            external_ref,
+                        });
                     }
                 }
             }
@@ -1041,7 +1069,7 @@ fn parse_sketch_new_sketch(
                     unprojected_entity_count += 1;
                     continue;
                 };
-                if let Some(curve) = project_entity_to_plane(
+                match project_entity_to_plane(
                     table,
                     target,
                     obj_bytes,
@@ -1053,13 +1081,17 @@ fn parse_sketch_new_sketch(
                         length_scale,
                     },
                 ) {
-                    entities.push(ResolvedSketchEntity {
-                        object_id,
-                        source_offset,
-                        curve,
-                    });
-                } else {
-                    unprojected_entity_count += 1;
+                    SketchProjection::Projected(curve) => {
+                        entities.push(ResolvedSketchEntity {
+                            object_id,
+                            source_offset,
+                            curve,
+                        });
+                    }
+                    SketchProjection::ExcludedExternalRef => {}
+                    SketchProjection::Unprojected => {
+                        unprojected_entity_count += 1;
+                    }
                 }
             }
             geom_list_decoded = list_ok;
@@ -1100,12 +1132,31 @@ struct SketchFrame {
     length_scale: f64,
 }
 
+enum SketchProjection {
+    Projected(PlanarCurve),
+    /// Off-plane external reference geometry (`attr = 03`, flag byte `10` at
+    /// `01 c0 <class:u8> <flag:u8>`), excluded rather than charged as an
+    /// unprojected planar sketch curve.
+    ExcludedExternalRef,
+    Unprojected,
+}
+
+fn is_finite_point(point: Point3) -> bool {
+    point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
+}
+
+fn is_off_plane(point: Point3, origin: Point3, normal: Vector3, plane_tol: f64) -> bool {
+    let delta = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
+    let dist = delta.dot(normal).abs();
+    dist.is_finite() && dist > plane_tol
+}
+
 fn project_entity_to_plane(
     table: &ModelObjectTable<'_>,
     index: usize,
     bytes: &[u8],
     space: &SketchFrame,
-) -> Option<PlanarCurve> {
+) -> SketchProjection {
     let SketchFrame {
         origin,
         basis,
@@ -1113,26 +1164,69 @@ fn project_entity_to_plane(
         plane_tol,
         length_scale,
     } = *space;
-    if let Some([p1, p2]) = parse_model_line(bytes, length_scale) {
-        let start = project_point(p1, origin, basis, plane_tol)?;
-        let end = project_point(p2, origin, basis, plane_tol)?;
+    if let Some(([p1, p2], external_ref)) = parse_model_line(bytes, length_scale) {
+        if external_ref
+            && is_finite_point(p1)
+            && is_finite_point(p2)
+            && (is_off_plane(p1, origin, basis[2], plane_tol)
+                || is_off_plane(p2, origin, basis[2], plane_tol))
+        {
+            return SketchProjection::ExcludedExternalRef;
+        }
+        let Some(start) = project_point(p1, origin, basis, plane_tol) else {
+            return SketchProjection::Unprojected;
+        };
+        let Some(end) = project_point(p2, origin, basis, plane_tol) else {
+            return SketchProjection::Unprojected;
+        };
         let seg_len = (end.u - start.u).portable_hypot(end.v - start.v);
-        return (seg_len > linear_tol).then_some(PlanarCurve::Line { start, end });
+        return if seg_len > linear_tol {
+            SketchProjection::Projected(PlanarCurve::Line { start, end })
+        } else {
+            SketchProjection::Unprojected
+        };
     }
     if let Some(arc) = parse_model_arc(table, index, bytes, length_scale) {
-        return project_arc(arc, origin, basis, plane_tol);
+        let normal_dot = arc.basis[2].dot(basis[2]);
+        let sweep = arc.end_angle - arc.start_angle;
+        if arc.external_ref
+            && arc.radius.is_finite()
+            && arc.radius > 0.0
+            && is_finite_point(arc.center_world)
+            && sweep.is_finite()
+            && sweep > 0.0
+            && (normal_dot.abs() - 1.0).abs() <= ARC_NORMAL_TOLERANCE
+            && is_off_plane(arc.center_world, origin, basis[2], plane_tol)
+        {
+            return SketchProjection::ExcludedExternalRef;
+        }
+        return match project_arc(arc, origin, basis, plane_tol) {
+            Some(curve) => SketchProjection::Projected(curve),
+            None => SketchProjection::Unprojected,
+        };
+    }
+    if let Some((point, external_ref)) = parse_model_point_with_ref(bytes, length_scale) {
+        if external_ref && is_off_plane(point.get(), origin, basis[2], plane_tol) {
+            return SketchProjection::ExcludedExternalRef;
+        }
+        return match project_point(point.get(), origin, basis, plane_tol) {
+            Some(projected) => SketchProjection::Projected(PlanarCurve::Point(projected)),
+            None => SketchProjection::Unprojected,
+        };
     }
     if let Some(ellipse) = parse_model_ellipse(table, index, bytes, length_scale) {
-        return project_ellipse(ellipse, origin, basis, plane_tol);
-    }
-    if let Some(point) = parse_model_point(bytes, length_scale) {
-        let projected = project_point(point.get(), origin, basis, plane_tol)?;
-        return Some(PlanarCurve::Point(projected));
+        return match project_ellipse(ellipse, origin, basis, plane_tol) {
+            Some(curve) => SketchProjection::Projected(curve),
+            None => SketchProjection::Unprojected,
+        };
     }
     if let Some(spline) = parse_model_spline(bytes, length_scale) {
-        return project_spline(spline, origin, basis, plane_tol);
+        return match project_spline(spline, origin, basis, plane_tol) {
+            Some(curve) => SketchProjection::Projected(curve),
+            None => SketchProjection::Unprojected,
+        };
     }
-    None
+    SketchProjection::Unprojected
 }
 
 const ELLIPSE_AXIS_NORM_TOLERANCE: f64 = 1.0e-12;
