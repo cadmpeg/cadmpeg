@@ -179,10 +179,10 @@ fn measure<'ir>(
 
 /// The mass properties that the document states of one entity.
 #[derive(Debug, Clone, Default)]
-struct Properties {
-    mass: Option<PositiveReal>,
-    center: Option<FinitePoint3>,
-    inertia: Option<PrincipalInertia>,
+pub(crate) struct Properties {
+    pub(crate) mass: Option<PositiveReal>,
+    pub(crate) center: Option<FinitePoint3>,
+    pub(crate) inertia: Option<PrincipalInertia>,
     /// In kilograms per cubic millimetre.
     density: Option<PositiveReal>,
 }
@@ -203,7 +203,7 @@ impl Properties {
 }
 
 /// The mass records of the document by their targets.
-struct Stated<'ir> {
+pub(crate) struct Stated<'ir> {
     assembly: &'ir Assembly,
     bodies: BTreeMap<&'ir BodyId, &'ir MassProperties>,
     occurrences: BTreeMap<&'ir OccurrenceId, &'ir MassProperties>,
@@ -212,7 +212,7 @@ struct Stated<'ir> {
 }
 
 impl<'ir> Stated<'ir> {
-    fn of(ir: &'ir CadIr, assembly: &'ir Assembly) -> Self {
+    pub(crate) fn of(ir: &'ir CadIr, assembly: &'ir Assembly) -> Self {
         let mut stated = Self {
             assembly,
             bodies: BTreeMap::new(),
@@ -270,7 +270,7 @@ impl<'ir> Stated<'ir> {
             .or(self.properties(self.definitions.get(&component.definition)))
     }
 
-    fn part(&self, part: &Part, target: &PhysicsTarget) -> Properties {
+    pub(crate) fn part(&self, part: &Part, target: &PhysicsTarget) -> Properties {
         match target {
             PhysicsTarget::Body { body } => self.body(body),
             _ => self.component(&part.chain),

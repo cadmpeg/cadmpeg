@@ -301,7 +301,9 @@ impl<'ir> JointSides<'ir> {
         axis(&met, about)
     }
 
-    fn meeting(&self, joint: &Joint) -> Option<Meeting> {
+    /// The step from each frame of `joint` to where the two meet.
+    #[must_use]
+    pub fn meeting(&self, joint: &Joint) -> Option<Meeting> {
         joint.meeting(|id| self.records.occurrences.get(id.as_str())?.transform)
     }
 
