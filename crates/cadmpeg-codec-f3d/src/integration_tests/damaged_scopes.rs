@@ -415,3 +415,21 @@ fn a_fillet_with_an_unread_set_list_reports_it_beside_its_radius_groups() {
     assert!(!native.design_fillet_radius_groups.is_empty());
     assert!(reports(&losses, code), "{losses:#?}");
 }
+
+#[test]
+fn a_shell_with_an_unread_wall_thickness_stays_a_shell() {
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+    let archive = include_bytes!("../../../../corpus/f3d/shell_one_face.f3d");
+    let thickness_offset = |native: &F3dNative| {
+        scope(native, "Shell").and_then(|shell| match shell.payload() {
+            DesignScopePayload::Shell(Some(operation)) => {
+                serde_json::to_value(operation).unwrap()["thickness_offset"].as_u64()
+            }
+            _ => None,
+        })
+    };
+    let at = thickness_offset(&read(archive).0).expect("a wall thickness");
+    let (native, _) = damaged(archive, at, &(-1.0_f64).to_le_bytes());
+    let kept = scope(&native, "Shell").expect("the shell scope");
+    assert!(matches!(kept.payload(), DesignScopePayload::Shell(Some(_))));
+}
