@@ -512,8 +512,8 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
     use cadmpeg_ir::topology::{Body, BodyKind};
     use std::sync::Arc;
 
-    let temp_body_id = BodyId::mint("f3d:brep:x:body#temp").unwrap();
-    let temp_surface_id = SurfaceId::mint("f3d:brep:x:surface#temp").unwrap();
+    let temp_body_id = BodyId::mint("f3d:brep/x:body#temp").unwrap();
+    let temp_surface_id = SurfaceId::mint("f3d:brep/x:surface#temp").unwrap();
     let unknown_id = UnknownId::mint("f3d:native:unknown#skipped").unwrap();
     let unknown_record = UnknownRecord::retained(unknown_id.clone(), 0, vec![7], Vec::new());
 
@@ -534,7 +534,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                     source: BlobSource::Bytes(&[]),
                 },
                 name: "BREP.x",
-                space: "f3d:brep:x:".to_owned(),
+                space: "f3d:brep/x:".to_owned(),
                 states: BTreeMap::new(),
             },
             History {
@@ -546,7 +546,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                     source: BlobSource::Bytes(&[]),
                 },
                 name: "BREP.y",
-                space: "f3d:brep:y:".to_owned(),
+                space: "f3d:brep/y:".to_owned(),
                 states: BTreeMap::new(),
             },
         ];
@@ -631,7 +631,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                     projected_ends: 1,
                     unknowns: vec![unknown_record.clone()],
                     notes: vec![crate::geometry_admission::Note::LineEndpointOffCarrier {
-                        edge: "f3d:brep:x:edge#skipped".to_owned(),
+                        edge: "f3d:brep/x:edge#skipped".to_owned(),
                         end: 0,
                         retained: true,
                     }],
@@ -749,7 +749,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                     &entries,
                     &[],
                     &start,
-                    "f3d:brep:x:",
+                    "f3d:brep/x:",
                     &planned,
                     (&current_bodies, &items, &arena, &design.ir.geometry),
                 )
