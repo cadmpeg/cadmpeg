@@ -10,12 +10,13 @@ use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
     USER_DEFINED_PROPERTIES,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
+use crate::container::decode_xml_text;
+use crate::metadata::saved_properties::xml::{property_children, VALUE_NAMESPACE};
 use crate::property_sections::{open, stated_code_page};
-use crate::sole::sole;
 
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
@@ -200,12 +201,20 @@ fn xml_carrier(name: &str) -> bool {
 }
 
 fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report: &mut ScrubReport) {
-    let Ok(text) = std::str::from_utf8(bytes) else {
+    let decoded = decode_xml_text(bytes, false, |units| {
+        let maximum = units
+            .checked_mul(3)
+            .ok_or_else(|| CodecError::malformed("scrub XML text length overflow"))?;
+        ctx.retain_bytes(u64_from_index(maximum), "admit scrub XML UTF16 text")
+    });
+    let Some(decoded) = decoded.ok().filter(|decoded| !decoded.utf16_damaged) else {
         report
             .unchecked
             .push(format!("{name}: unsupported XML encoding"));
         return;
     };
+    let text = decoded.text.as_ref();
+    let utf16 = matches!(decoded.text, std::borrow::Cow::Owned(_));
     if text.contains("<!DOCTYPE") {
         report
             .unchecked
@@ -228,21 +237,7 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "property")
     {
-        let mut fpvals = Vec::new();
-        let value = sole(
-            property
-                .children()
-                .filter(roxmltree::Node::is_element)
-                .filter(|child| {
-                    if child.tag_name().name() == "FPVals" && child.tag_name().namespace().is_none()
-                    {
-                        fpvals.push(*child);
-                        false
-                    } else {
-                        true
-                    }
-                }),
-        );
+        let (value, fpvals) = property_children(property);
         let equation = property.attributes().any(|attribute| {
             !matches!(attribute.name(), "name" | "pid" | "fmtid" | "IsEquation")
                 || (attribute.name() == "IsEquation" && attribute.value() != "False")
@@ -261,9 +256,31 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         }
     }
     drop(document);
+    let space: &[u8] = if utf16 { &[b' ', 0] } else { b" " };
     for range in ranges {
-        if bytes[range.clone()].iter().any(|byte| *byte != b' ') {
-            bytes[range].fill(b' ');
+        // The ranges are in the decoded text; the bytes keep their encoding.
+        let range = if utf16 {
+            let stored_at = |at: usize| {
+                text.get(..at)?
+                    .encode_utf16()
+                    .count()
+                    .checked_mul(2)?
+                    .checked_add(2)
+            };
+            let (Some(start), Some(end)) = (stored_at(range.start), stored_at(range.end)) else {
+                continue;
+            };
+            start..end
+        } else {
+            range
+        };
+        let Some(stored) = bytes.get_mut(range) else {
+            continue;
+        };
+        if stored.chunks(space.len()).any(|unit| unit != space) {
+            for unit in stored.chunks_mut(space.len()) {
+                unit.copy_from_slice(space);
+            }
             report.changed.push(format!("{name}: XML string value"));
         }
     }
@@ -281,8 +298,7 @@ fn push_xml_value_ranges(
     ranges: &mut Vec<std::ops::Range<usize>>,
     report: &mut ScrubReport,
 ) {
-    let is_vtype_string = value.tag_name().namespace()
-        == Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
+    let is_vtype_string = value.tag_name().namespace() == Some(VALUE_NAMESPACE)
         && matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr");
     let is_fpval =
         allow_fpval && value.tag_name().namespace().is_none() && value.tag_name().name() == "FPVal";

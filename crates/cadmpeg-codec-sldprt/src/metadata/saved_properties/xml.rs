@@ -7,7 +7,7 @@ use cadmpeg_ir::attributes::AttributeValue;
 
 use super::{Alias, Root, SavedValue, Stored, Table, USER_DEFINED_FMTID};
 
-const VALUE_NAMESPACE: &str =
+pub(crate) const VALUE_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes";
 
 pub(super) fn table(
@@ -124,12 +124,23 @@ fn user_defined_fmtid(text: &str) -> bool {
         .eq_ignore_ascii_case(USER_DEFINED_FMTID)
 }
 
+/// The one typed value element of a `property` element, and the `FPVals` cache
+/// elements beside it.
+pub(crate) fn property_children<'a, 'input>(
+    property: roxmltree::Node<'a, 'input>,
+) -> (
+    Option<roxmltree::Node<'a, 'input>>,
+    Vec<roxmltree::Node<'a, 'input>>,
+) {
+    let (caches, values): (Vec<_>, Vec<_>) = property
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .partition(|child| child.tag_name().name() == "FPVals" && in_no_namespace(*child));
+    (crate::sole::sole(values.into_iter()), caches)
+}
+
 fn stored(ctx: &DecodeContext<'_>, node: roxmltree::Node<'_, '_>) -> Result<Stored, CodecError> {
-    let typed = crate::sole::sole(
-        node.children()
-            .filter(roxmltree::Node::is_element)
-            .filter(|child| !(child.tag_name().name() == "FPVals" && in_no_namespace(*child))),
-    );
+    let (typed, _) = property_children(node);
     let Some(typed) = typed
         .filter(|child| child.tag_name().namespace() == Some(VALUE_NAMESPACE))
         .filter(|child| !child.children().any(|part| part.is_element()))

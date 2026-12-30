@@ -135,7 +135,10 @@ fn a_damaged_weldment_entry_keeps_the_streams_beside_it() {
     payload.extend(entry(&third));
     let streams = scan("ThirdPty/WELDMENT_STORAGE", &payload).unwrap();
     assert_eq!(
-        streams.iter().map(|s| s.payload.clone()).collect::<Vec<_>>(),
+        streams
+            .iter()
+            .map(|s| s.payload.clone())
+            .collect::<Vec<_>>(),
         [first, third]
     );
 }

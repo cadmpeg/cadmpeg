@@ -7,7 +7,7 @@ pub(crate) mod configuration_properties;
 pub(crate) mod default_properties;
 pub(crate) mod mass_properties;
 pub(crate) mod part;
-mod saved_properties;
+pub(crate) mod saved_properties;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -246,9 +246,22 @@ fn scan_transformed_reference_plane(
     Ok(())
 }
 
+/// Whether the class name at `token` stands in its class declaration: the
+/// new-class tag, schema 1 and the length of the name. A record follows a
+/// declaration only.
+fn declares_class(payload: &[u8], token: usize, name: &[u8]) -> bool {
+    let Some(head) = token
+        .checked_sub(6)
+        .and_then(|start| payload.get(start..token))
+    else {
+        return false;
+    };
+    head.starts_with(&[0xff, 0xff, 1, 0])
+        && View::u16_le_at(head, 4).map(usize::from) == Some(name.len())
+}
+
 pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64; 10]> {
-    let declaration = token.checked_sub(6)?;
-    if payload.get(declaration..token) != Some(&[0xff, 0xff, 1, 0, 21, 0]) {
+    if !declares_class(payload, token, b"moTransRefPlaneData_c") {
         return None;
     }
     let body = token.checked_add(b"moTransRefPlaneData_c".len())?;
@@ -350,6 +363,9 @@ fn scan_vectors(
             break;
         };
         cursor = next_cursor;
+        if !declares_class(payload, offset, token) {
+            continue;
+        }
         let Some(start) = offset
             .checked_add(token.len())
             .and_then(|end| end.checked_add(skip))
