@@ -251,6 +251,16 @@ The operand path supplies the occurrence or document context that contains
 that construction. The connector frame and alignment values remain fields
 of the scope independently of the referenced occurrence's placement.
 
+A connector reference can name a `JointOrigin` scope of the same stream. The
+all-zero occurrence key of a root path names the document root and no
+construction. When the path of a connector
+is the root path and its reference names exactly one `JointOrigin` scope whose
+solved frame is read, the connector stands on that joint origin: its pick is the
+`JointOrigin` datum. The connector frame remains the matrix that the scope
+stores. When the reference names no such scope, or more than one, the pick keeps
+the root key as its native name. A connector with an occurrence path keeps the
+occurrence that the path selects as its pick.
+
 The scope matrices are operand-local connector frames. Let `C0` and `C1` be
 these frames after composition with their operand poses. The mate equation
 is `C0 = C1 * T(X, Y, Z) * Rz(angle) * F`. Angle is in radians; offsets and

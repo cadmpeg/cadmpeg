@@ -1578,7 +1578,7 @@ fn project_assembly_joint(
                         .occurrence_path()
                         .is_some_and(one_record_path_wrapper_gap)
                 });
-            let projected = if skips_index {
+            let mut projected = if skips_index {
                 let complete = projected.filter(|operands| {
                     operands.iter().all(|operand| {
                         operand.subelements.is_empty()
@@ -1593,6 +1593,15 @@ fn project_assembly_joint(
                     )
                 })?
             };
+            if scope.kind()
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
+            {
+                for (projected, operand) in projected.iter_mut().zip(operands) {
+                    if let Some(origin) = root_path_joint_origin(operand, stream, scopes) {
+                        *projected = origin;
+                    }
+                }
+            }
             (frames, projected, None)
         }
         Some(
@@ -1911,6 +1920,18 @@ fn project_qualified_operands(
     ])
 }
 
+fn root_path_joint_origin(
+    operand: &cadmpeg_f3d_native::records::feature::assembly::DesignQualifiedAssemblyOperand,
+    stream: &str,
+    scopes: &[DesignParameterScope],
+) -> Option<Operand> {
+    operand
+        .qualifier
+        .occurrence_path()
+        .filter(|path| path.is_root())?;
+    project_joint_origin_operand(operand.frame.reference_record_index, stream, scopes)
+}
+
 fn project_joint_origin_operand(
     scope_record_index: u32,
     stream: &str,
@@ -1955,6 +1976,7 @@ mod tests {
 
     mod frame_conversion;
     mod joint_placed_count;
+    mod root_path_joint_origin;
     mod scope_lanes;
 
     use cadmpeg_core::decode::DecodeDepth;
