@@ -35,13 +35,11 @@ impl FsetIndexLane {
     ) -> Result<Self, &'static str> {
         let parameter_class_index = NonZeroU8::new(parameter_class_index)
             .ok_or("parameter_class_index: requires a nonzero one-based index")?;
-        let mut at = source_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(INDEX_START))
+        let mut at = crate::om::checked_relocate(source_offset, INDEX_START)
             .ok_or("source_offset: FSET prefix overflows")?;
         match &values {
             FsetIndexValues::Empty => {
-                source_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(EMPTY_LANE_LEN))
+                crate::om::checked_relocate(source_offset, EMPTY_LANE_LEN)
                     .ok_or("source_offset: empty FSET lane overflows")?;
             }
             FsetIndexValues::Counted(members) => {

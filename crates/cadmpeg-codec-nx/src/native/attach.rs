@@ -184,8 +184,7 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("record"), record_index);
-                    let offset = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                    let offset = crate::om::checked_relocate(entry_offset, record.offset)
                         .ok_or_else(|| {
                             CodecError::malformed("NX OM entity record offset overflow")
                         })?;
@@ -205,8 +204,7 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("block"), record_index);
-                    let offset = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                    let offset = crate::om::checked_relocate(entry_offset, record.offset)
                         .ok_or_else(|| CodecError::malformed("NX OM data block offset overflow"))?;
                     annotations.note(&id, &annotation_stream, offset, Some("OM_DATA_BLOCK"));
                     annotations.exactness(&id, Exactness::ByteExact);

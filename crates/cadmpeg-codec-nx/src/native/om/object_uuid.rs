@@ -122,8 +122,7 @@ pub(in crate::native) fn object_uuid_values(
             let Some(records) = NonEmpty::from_admitted_vec(record_ids) else {
                 continue;
             };
-            let Some(source_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(value.offset))
+            let Some(source_offset) = crate::om::checked_relocate(entry_offset, value.offset)
             else {
                 continue;
             };

@@ -26,7 +26,7 @@ impl<B> ThruCurveBranch<B> {
     }
 
     pub(crate) fn terminal_position(&self) -> Option<u64> {
-        let fixed = 8_u64.checked_add(u64_from_index(self.members.state_lane_len()))?;
+        let fixed = crate::om::checked_relocate(8_u64, self.members.state_lane_len())?;
         super::reference_index::checked_token_frame_end(
             0,
             fixed,
@@ -37,8 +37,7 @@ impl<B> ThruCurveBranch<B> {
     }
 
     fn byte_len(&self) -> Option<u64> {
-        self.terminal_position()?
-            .checked_add(u64_from_index(self.terminal.0.raw().len()))?
+        crate::om::checked_relocate(self.terminal_position()?, self.terminal.0.raw().len())?
             .checked_add(3_u64)
     }
 }
@@ -60,7 +59,7 @@ impl<B> ThruCurveGroup<B> {
             .as_slice()
             .iter()
             .try_fold(1_u64, |acc, branch| acc.checked_add(branch.byte_len()?))
-            .and_then(|len| len.checked_add(u64_from_index(terminator.bytes().len())))
+            .and_then(|len| crate::om::checked_relocate(len, terminator.bytes().len()))
             .ok_or("source_offset: THRU_CURVE group frame overflows")?;
         offset
             .checked_add(byte_len)

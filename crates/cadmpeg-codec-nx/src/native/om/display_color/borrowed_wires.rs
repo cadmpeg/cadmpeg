@@ -28,12 +28,19 @@ enum EncodingView {
 impl From<&RmDisplayColorAssignmentEncoding> for EncodingView {
     fn from(value: &RmDisplayColorAssignmentEncoding) -> Self {
         match value {
-            RmDisplayColorAssignmentEncoding::Linked(row) => Self::Linked {
-                object_index: row.first_index().atom.value(),
-                raw_object_index: RawCompactIndex(row.first_index().atom),
-                object_index_source_offset: row.first_index().offset,
-                fields: LinkedRowEncodingWire::from_borrowed(row),
-            },
+            RmDisplayColorAssignmentEncoding::Linked(row) => {
+                let (object_index, raw_object_index, object_index_source_offset) =
+                    super::super::column_row::wire::atom_triple(
+                        &row.first_index(),
+                        RawCompactIndex,
+                    );
+                Self::Linked {
+                    object_index,
+                    raw_object_index,
+                    object_index_source_offset,
+                    fields: LinkedRowEncodingWire::from_borrowed(row),
+                }
+            }
             RmDisplayColorAssignmentEncoding::Target(row) => Self::Target {
                 fields: TargetRowEncodingWire::from_borrowed(row),
             },

@@ -24,8 +24,7 @@ impl<B> CountedPatternReferences<B> {
         offset: u64,
         entries: BranchItems<(PayloadIndexToken, B)>,
     ) -> Result<Self, &'static str> {
-        let fixed_bytes = 2_u64
-            .checked_add(cadmpeg_core::decode::u64_from_index(TRAILER.len()))
+        let fixed_bytes = crate::om::checked_relocate(2_u64, TRAILER.len())
             .ok_or("source_offset: counted reference frame overflows")?;
         checked_token_frame_end(
             offset,
@@ -88,7 +87,7 @@ impl CountedPatternReferences<()> {
         file_base: u64,
         target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<CountedPatternReferences<B>> {
-        let fixed_bytes = 2_u64.checked_add(u64_from_index(TRAILER.len()))?;
+        let fixed_bytes = crate::om::checked_relocate(2_u64, TRAILER.len())?;
         let offset = super::reference_index::relocate_token_field(
             self.offset,
             file_base,

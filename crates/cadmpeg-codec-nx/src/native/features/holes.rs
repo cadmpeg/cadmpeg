@@ -734,13 +734,13 @@ fn owned_symbolic_thread(
             ordinal: ordinal_u32,
             value: crate::payload_text::PayloadText::new(value)
                 .map_err(|error| cadmpeg_core::CodecError::Malformed(error.to_owned()))?,
-            source_offset: entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(frame.offset))
-                .ok_or_else(|| {
+            source_offset: crate::om::checked_relocate(entry_offset, frame.offset).ok_or_else(
+                || {
                     cadmpeg_core::CodecError::malformed(
                         "NX symbolic thread text frame offset overflows",
                     )
-                })?,
+                },
+            )?,
         });
     }
     Ok(FeatureSymbolicThread {
@@ -749,39 +749,40 @@ fn owned_symbolic_thread(
         operation_record,
         text_frames,
         construction,
-        source_offset: entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(record_offset))
-            .ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("NX symbolic thread offset overflows")
-            })?,
+        source_offset: crate::om::checked_relocate(entry_offset, record_offset).ok_or_else(
+            || cadmpeg_core::CodecError::malformed("NX symbolic thread offset overflows"),
+        )?,
     })
 }
 
 pub(in crate::native) fn feature_symbolic_threads(
     container: &Container,
 ) -> Result<Vec<FeatureSymbolicThread>, cadmpeg_core::CodecError> {
-    let mut threads = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |section, section_key, entry_offset, operation_ordinal, record| {
+        "symbolic-thread",
+        |section, record, entry_offset, _id, operation_label| {
             let Some(frames) = symbolic_thread_text_frames(record.payload_view()) else {
-                return Ok(());
+                return Ok(None);
+            };
+            let Some((section_key, operation_ordinal)) =
+                super::parse_operation_label(&operation_label)
+            else {
+                return Ok(None);
             };
             let construction =
                 super::symbolic_thread::read_construction(section, record, &frames, entry_offset)?;
-            let thread = owned_symbolic_thread(
+            owned_symbolic_thread(
                 frames,
                 construction,
                 section_key,
                 entry_offset,
                 operation_ordinal,
                 record.offset(),
-            )?;
-            threads.push(thread);
-            Ok(())
+            )
+            .map(Some)
         },
-    )?;
-    Ok(threads)
+    )
 }
 
 fn hole_template_candidates<T>(
@@ -926,7 +927,7 @@ fn simple_hole_block_reference(
         block.block_ordinal == token.value()
             && crate::container::OffsetBlockId::store(&block.id) == Some(prefix)
     })?;
-    let source_offset = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))?;
+    let source_offset = crate::om::checked_relocate(entry_offset, offset)?;
     Some(SimpleHoleBlockReference {
         data_block: block.id.clone(),
         source_offset,
@@ -1117,8 +1118,7 @@ fn package_lane_references(
         resolved[slot] = Some(ConstructionReference {
             token: reference.token,
             data_block: unique_offset_data_block_id(indexed, reference.token.value())?,
-            source_offset: entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))?,
+            source_offset: crate::om::checked_relocate(entry_offset, reference.offset)?,
         });
     }
     let [Some(a), Some(b), Some(c), Some(d)] = resolved else {
@@ -1142,13 +1142,8 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
             let Some(references) = package_lane_references(&indexed, entry_offset, &lane) else {
                 return Ok(None);
             };
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(
-                    record.payload_offset(),
-                ))
-                .and_then(|base| {
-                    base.checked_add(cadmpeg_core::decode::u64_from_index(lane.offset))
-                })
+            let source_offset = crate::om::checked_relocate(entry_offset, record.payload_offset())
+                .and_then(|base| crate::om::checked_relocate(base, lane.offset))
                 .ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed(
                         "NX hole package construction group lane source offset overflows",

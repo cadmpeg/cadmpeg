@@ -22,10 +22,11 @@ pub(crate) struct DraftFeaturePayloadReferenceField {
 
 impl DraftFeaturePayloadReferenceField {
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let fixed_bytes = 2_u64
-            .checked_mul(cadmpeg_core::decode::u64_from_index(GRAPH_PREFIX.len()))?
-            .checked_add(cadmpeg_core::decode::u64_from_index(self.middle_len))?
-            .checked_add(5_u64)?;
+        let fixed_bytes = crate::om::checked_relocate(
+            2_u64.checked_mul(cadmpeg_core::decode::u64_from_index(GRAPH_PREFIX.len()))?,
+            self.middle_len,
+        )?
+        .checked_add(5_u64)?;
         self.origin =
             relocate_token_field(self.origin, base, fixed_bytes, self.tokens.iter().map(Some))?;
         self.offsets = [

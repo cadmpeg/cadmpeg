@@ -48,13 +48,11 @@ impl EnlargeEnvelope {
             return None;
         }
         let mut at = 5_usize;
-        let first = PayloadIndexToken::read(bytes.get(at..)?)?;
-        let mut references = [first; 6];
-        at = at.checked_add(first.raw().len())?;
-        for reference in &mut references[1..2] {
-            *reference = PayloadIndexToken::read(bytes.get(at..)?)?;
-            at = at.checked_add(reference.raw().len())?;
-        }
+        let head: [PayloadIndexToken; 2] =
+            super::read_fixed_array(bytes, &mut at, |bytes, offset| {
+                let token = PayloadIndexToken::read(bytes.get(offset..)?)?;
+                Some((token, token.raw().len()))
+            })?;
         let middle = FeatureReferenceToken::read(bytes.get(at..)?)?;
         at = at.checked_add(middle.raw().len())?;
         let scalar_prefix_end = at.checked_add(SCALAR_PREFIX.len())?;
@@ -62,23 +60,25 @@ impl EnlargeEnvelope {
             return None;
         }
         at = scalar_prefix_end;
-        let mut scalars = [PayloadScalarAtom::Zero; 4];
-        for scalar in &mut scalars {
-            *scalar = PayloadScalarAtom::read(bytes.get(at..)?)?;
-            if scalar.encoding() == PayloadScalarEncoding::Binary32 {
-                return None;
-            }
-            at = at.checked_add(scalar.raw().len())?;
-        }
+        let scalars: [PayloadScalarAtom; 4] =
+            super::read_fixed_array(bytes, &mut at, |bytes, offset| {
+                let scalar = PayloadScalarAtom::read(bytes.get(offset..)?)?;
+                if scalar.encoding() == PayloadScalarEncoding::Binary32 {
+                    return None;
+                }
+                Some((scalar, scalar.raw().len()))
+            })?;
         let ref_prefix_end = at.checked_add(REFERENCE_PREFIX.len())?;
         if bytes.get(at..ref_prefix_end) != Some(&REFERENCE_PREFIX) {
             return None;
         }
         at = ref_prefix_end;
-        for reference in &mut references[2..] {
-            *reference = PayloadIndexToken::read(bytes.get(at..)?)?;
-            at = at.checked_add(reference.raw().len())?;
-        }
+        let tail: [PayloadIndexToken; 4] =
+            super::read_fixed_array(bytes, &mut at, |bytes, offset| {
+                let token = PayloadIndexToken::read(bytes.get(offset..)?)?;
+                Some((token, token.raw().len()))
+            })?;
+        let references = [head[0], head[1], tail[0], tail[1], tail[2], tail[3]];
         let suffix_end = at.checked_add(SUFFIX.len())?;
         if bytes.get(at..suffix_end) != Some(&SUFFIX) {
             return None;

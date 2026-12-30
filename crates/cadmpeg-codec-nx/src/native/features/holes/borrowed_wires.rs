@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed native wires for hole feature records.
 
-use super::super::borrowed_wires::{
-    serialize_column, serialize_feature_header, serialize_located_tokens,
-};
+use super::super::borrowed_wires::{serialize_feature_header, serialize_located_tokens};
 use super::{
     FeatureHolePackageConstructionGroupLane, FeatureSimpleHoleConstructionGroup,
     FeatureSimpleHoleRepeatedScalarLane, FeatureSimpleHoleRepeatedScalarLaneBlockReferences,
@@ -116,15 +114,18 @@ impl Serialize for FeatureSimpleHoleConstructionGroup {
         wire.serialize_entry("id", &self.id)?;
         wire.serialize_entry("first_data_blocks", &self.first_data_blocks)?;
         wire.serialize_entry("second_data_blocks", &self.second_data_blocks)?;
-        serialize_column(&mut wire, "operation_labels", &self.members, |i| {
-            i.operation_label.as_str()
-        })?;
-        serialize_column(&mut wire, "scalar_lanes", &self.members, |i| {
-            i.scalar_lane.as_str()
-        })?;
-        serialize_column(&mut wire, "block_references", &self.members, |i| {
-            i.block_reference.as_str()
-        })?;
+        wire.serialize_entry(
+            "operation_labels",
+            &IterWire(self.members.iter().map(|i| i.operation_label.as_str())),
+        )?;
+        wire.serialize_entry(
+            "scalar_lanes",
+            &IterWire(self.members.iter().map(|i| i.scalar_lane.as_str())),
+        )?;
+        wire.serialize_entry(
+            "block_references",
+            &IterWire(self.members.iter().map(|i| i.block_reference.as_str())),
+        )?;
         wire.end()
     }
 }

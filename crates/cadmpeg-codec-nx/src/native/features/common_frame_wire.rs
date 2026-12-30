@@ -118,10 +118,12 @@ fn serialize_frame_suffix<M: SerializeMap>(
     wire: &mut M,
     suffix: &CommonFrameSuffix<Option<String>>,
 ) -> Result<(), M::Error> {
-    wire.serialize_entry("local_ordinal", &suffix.local_ordinal())?;
-    wire.serialize_entry(
+    super::borrowed_wires::serialize_token_pair(
+        wire,
+        "local_ordinal",
         "raw_local_ordinal",
-        &NativeBytes::from(suffix.raw_local_ordinal()),
+        suffix.local_ordinal(),
+        &suffix.raw_local_ordinal(),
     )?;
     wire.serialize_entry("object_index", &suffix.object_index())?;
     wire.serialize_entry(
@@ -303,14 +305,15 @@ impl TryFrom<TerminalFrameWire> for FeatureOperationTerminalFrame {
             wire.object_index,
             &wire.raw_object_index,
         )?;
-        let frame = TerminalFrame::<u64, Option<String>>::new(
-            suffix.with_target(wire.data_block)?,
-            wire.source_offset,
-        )
-        .ok_or("source_offset: terminal-frame end overflows")?;
-        if wire.object_index_source_offset != frame.object_index_offset() {
-            return Err("object_index_source_offset disagrees with terminal frame");
-        }
+        let frame = crate::om::check_wire(
+            TerminalFrame::<u64, Option<String>>::new(
+                suffix.with_target(wire.data_block)?,
+                wire.source_offset,
+            ),
+            |frame| wire.object_index_source_offset == frame.object_index_offset(),
+            "source_offset: terminal-frame end overflows",
+            "object_index_source_offset disagrees with terminal frame",
+        )?;
         Ok(Self {
             id: wire.id,
             operation_record: wire.operation_record,

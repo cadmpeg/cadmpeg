@@ -55,7 +55,7 @@ impl FeatureSwp104LeadingBranch {
         branch: Swp104PayloadLeadingBranch,
         resolve: impl Fn(PayloadIndexToken) -> Option<String>,
     ) -> Option<Self> {
-        source_offset.checked_add(cadmpeg_core::decode::u64_from_index(branch.byte_len()))?;
+        crate::om::checked_relocate(source_offset, branch.byte_len())?;
         let reference = |token| (token, resolve(token));
         let members = branch.members.map_indexed(|_, item| reference(item));
         let successor = reference(branch.successor);
@@ -91,20 +91,22 @@ impl FeatureSwp104LeadingBranch {
         successor: &Target,
     ) -> Option<(u64, u64, u64)> {
         let members_pos = 40_u64.checked_add(u64::from(leading_zero))?;
-        let members_len = members
-            .as_slice()
-            .iter()
-            .try_fold(0_u64, |total, (token, _)| {
-                total.checked_add(token_len(*token))
-            })?;
         let state_len = cadmpeg_core::decode::u64_from_index(state_lane.byte_len());
-        let successor_pos = members_pos
-            .checked_add(members_len)?
-            .checked_add(state_len)?
-            .checked_add(3)?;
-        let byte_len = successor_pos
-            .checked_add(token_len(successor.0))?
-            .checked_add(1)?;
+        let fixed_before_successor = members_pos.checked_add(state_len)?.checked_add(3)?;
+        let successor_pos = crate::om::reference_index::checked_token_frame_end(
+            0,
+            fixed_before_successor,
+            members.as_slice().iter().map(|(token, _)| Some(token)),
+            "",
+        )
+        .ok()?;
+        let byte_len = crate::om::reference_index::checked_token_frame_end(
+            successor_pos,
+            1,
+            std::iter::once(Some(&successor.0)),
+            "",
+        )
+        .ok()?;
         source_offset.checked_add(byte_len)?;
         let members_offset = source_offset.checked_add(members_pos)?;
         let successor_offset = source_offset.checked_add(successor_pos)?;
@@ -113,19 +115,13 @@ impl FeatureSwp104LeadingBranch {
 
     fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
         // `compute_layout` checks that the full frame extent fits in `u64`.
-        self.members
-            .as_slice()
-            .iter()
-            .scan(self.members_offset, |at, (token, _)| {
-                let offset = *at;
-                *at = (*at).checked_add(token_len(*token))?;
-                Some(offset)
-            })
+        crate::om::compact::positioned_compact_stream(
+            self.members.as_slice(),
+            self.members_offset,
+            |(token, _)| token.raw().len(),
+            |_, offset| offset,
+        )
     }
-}
-
-fn token_len(token: PayloadIndexToken) -> u64 {
-    cadmpeg_core::decode::u64_from_index(token.raw().len())
 }
 
 #[derive(Serialize, Deserialize)]

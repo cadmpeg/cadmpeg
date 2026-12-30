@@ -10,6 +10,13 @@ use crate::om::compact::{
 use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag};
 use serde::{Deserialize, Serialize};
 
+pub(in crate::native::om) fn atom_triple<T, R>(
+    index: &PositionedIndex<'_, T, u64>,
+    raw: impl FnOnce(CompactIndexAtom) -> R,
+) -> (u32, R, u64) {
+    (index.atom.value(), raw(index.atom), index.offset)
+}
+
 pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
     indices: &[PositionedIndex<'_, T, u64>; N],
     raw: impl Fn(CompactIndexAtom) -> R,
@@ -50,10 +57,12 @@ impl TargetFieldsWire<RawCompactIndex> {
         indices: &[PositionedIndex<'_, T, u64>; 3],
     ) -> Self {
         let (indices, raw_indices, index_source_offsets) = index_columns(indices, RawCompactIndex);
+        let (target_index, raw_target_index, target_index_source_offset) =
+            atom_triple(target, RawCompactIndex);
         Self {
-            target_index: target.atom.value(),
-            raw_target_index: RawCompactIndex(target.atom),
-            target_index_source_offset: target.offset,
+            target_index,
+            raw_target_index,
+            target_index_source_offset,
             indices,
             raw_indices,
             index_source_offsets,
@@ -337,11 +346,6 @@ fn split_target_blocks(blocks: [String; 4]) -> (String, [String; 3]) {
     (target, [a, b, c])
 }
 
-#[cfg(test)]
-fn owned_atom(atom: crate::om::compact::CompactIndexAtom) -> (u32, NativeBytes<Vec<u8>>) {
-    (atom.value(), atom.raw().to_vec().into())
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct DataBlockIndexRowWire {
     #[serde(flatten)]
@@ -413,7 +417,12 @@ impl TryFrom<DataBlockIndexRowWire> for DataBlockColumnRow<IndexRow<String, u64>
 #[cfg(test)]
 impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
     fn from(value: DataBlockColumnRow<IndexRow<String, u64>>) -> Self {
-        let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
+        let (first_index, raw_first_index, first_index_source_offset) =
+            atom_triple(&value.frame.first_index(), |atom| {
+                atom.raw().to_vec().into()
+            });
+        let (indices, raw_indices, index_source_offsets) =
+            index_columns(&value.frame.indices(), |atom| atom.raw().to_vec().into());
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,
@@ -426,13 +435,10 @@ impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
             ),
             first_index,
             raw_first_index,
-            first_index_source_offset: value.frame.first_index().offset,
-            indices: value.frame.indices().map(|index| index.atom.value()),
-            raw_indices: value
-                .frame
-                .indices()
-                .map(|index| index.atom.raw().to_vec().into()),
-            index_source_offsets: value.frame.indices().map(|index| index.offset),
+            first_index_source_offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
             data_blocks: value.frame.indices().map(|index| index.target.clone()),
             flag: u8::from(value.frame.flag()),
         }
@@ -484,7 +490,10 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<Strin
 #[cfg(test)]
 impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRowWire {
     fn from(value: DataBlockColumnRow<LinkedRow<String, u64>>) -> Self {
-        let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
+        let (first_index, raw_first_index, first_index_source_offset) =
+            atom_triple(&value.frame.first_index(), |atom| {
+                atom.raw().to_vec().into()
+            });
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,
@@ -497,7 +506,7 @@ impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRo
             ),
             first_index,
             raw_first_index,
-            first_index_source_offset: value.frame.first_index().offset,
+            first_index_source_offset,
             discriminator: value.frame.discriminator(),
             flag: value.frame.flag(),
             tail: TargetAndIndicesWire::from_parts(

@@ -303,10 +303,7 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
             }
             end = group.frame.end_offset();
         }
-        let expected_end = end
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                table_footer.bytes().len(),
-            ))
+        let expected_end = crate::om::checked_relocate(end, table_footer.bytes().len())
             .ok_or("table_end_offset: roll-forward table extent overflows")?;
         if wire.table_end_offset != expected_end {
             return Err(

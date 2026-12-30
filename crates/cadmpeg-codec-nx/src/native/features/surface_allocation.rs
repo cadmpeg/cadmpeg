@@ -131,13 +131,11 @@ pub(in crate::native) fn check_byte_adjacent<E>(
 }
 
 fn collect_ordered_references<'a, const N: usize>(
-    mut group: Vec<&'a FeatureSurfaceConstructionReference>,
+    group: Vec<&'a FeatureSurfaceConstructionReference>,
     rows: &mut Vec<(&'a str, u32, u64)>,
 ) -> Option<[&'a FeatureSurfaceConstructionReference; N]> {
-    group.sort_by_key(|r| r.ordinal);
-    if !has_dense_ordinals(&group, |r| r.ordinal) {
-        return None;
-    }
+    let group =
+        super::dense_resolved_group(group, |r| r.ordinal, |r| r.data_block.as_deref(), false)?;
     let array: [&FeatureSurfaceConstructionReference; N] = group.try_into().ok()?;
     for reference in array {
         rows.push((

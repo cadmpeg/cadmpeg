@@ -151,9 +151,10 @@ fn chamfer_records(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
     for _ in 0..15 {
         read_om_scalar(payload, at)?;
     }
-    for _ in 0..3 {
-        *at = at.checked_add(PayloadIndexToken::read(payload.get(*at..)?)?.raw().len())?;
-    }
+    super::read_fixed_array::<(), 3>(payload, at, |bytes, offset| {
+        let token = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        Some(((), token.raw().len()))
+    })?;
     literal(payload, at, &[0xff, 0x01])?;
     let len = read_list_len(payload, at)?;
     let records = (0..len)

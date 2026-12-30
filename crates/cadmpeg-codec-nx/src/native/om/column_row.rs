@@ -143,8 +143,7 @@ fn project_column_rows<R, F>(
             let Some(storage_offset) = records.first().map(|record| record.offset) else {
                 return Ok(());
             };
-            let source_base = entry_offset
-                .checked_add(u64_from_index(storage_offset))
+            let source_base = crate::om::checked_relocate(entry_offset, storage_offset)
                 .ok_or_else(|| CodecError::malformed("NX column row source base overflows"))?;
             let block_count = records
                 .len()

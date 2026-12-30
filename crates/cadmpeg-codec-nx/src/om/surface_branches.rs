@@ -72,30 +72,31 @@ impl<B> SurfaceBranch<B> {
         terminal: (PayloadIndexToken, B),
         suffix: SurfaceSuffix,
     ) -> Result<Self, &'static str> {
-        let member_start = offset
-            .checked_add(3)
-            .ok_or("source_offset: surface branch frame overflows")?;
-        let token_bytes = super::compact::byte_len_sum(members.as_slice(), |(t, _)| t.raw().len());
+        const ERR: &str = "source_offset: surface branch frame overflows";
+        let member_start = offset.checked_add(3).ok_or(ERR)?;
         let state_bytes = if witnessed {
             u64::from(members.declared_count())
                 .checked_add(5)
-                .ok_or("source_offset: surface branch frame overflows")?
+                .ok_or(ERR)?
         } else {
             5
         };
-        let terminal_relative = 3_u64
-            .checked_add(token_bytes)
-            .and_then(|v| v.checked_add(state_bytes))
+        let fixed_before_terminal = 3_u64
+            .checked_add(state_bytes)
             .and_then(|v| v.checked_add(3))
-            .ok_or("source_offset: surface branch frame overflows")?;
-        let terminal_offset = offset
-            .checked_add(terminal_relative)
-            .ok_or("source_offset: surface branch frame overflows")?;
-        let end_offset = terminal_offset
-            .checked_add(u64_from_index(terminal.0.raw().len()))
-            .and_then(|v| v.checked_add(1))
-            .and_then(|v| v.checked_add(u64_from_index(suffix.0.len())))
-            .ok_or("source_offset: surface branch frame overflows")?;
+            .ok_or(ERR)?;
+        let terminal_offset = super::reference_index::checked_token_frame_end(
+            offset,
+            fixed_before_terminal,
+            members.as_slice().iter().map(|(t, _)| Some(t)),
+            ERR,
+        )?;
+        let end_offset = super::reference_index::checked_token_frame_end(
+            terminal_offset,
+            crate::om::checked_relocate(1_u64, suffix.0.len()).ok_or(ERR)?,
+            std::iter::once(Some(&terminal.0)),
+            ERR,
+        )?;
         Ok(Self {
             offset,
             member_start,
@@ -294,7 +295,7 @@ impl<'a> BranchPathSearch<'a> {
                                 .is_some_and(|r| self.path_counts.get(&(next, r)) == Some(&1))
                         }
                 })?;
-            let offset = u64_from_index(payload_offset).checked_add(u64_from_index(at))?;
+            let offset = u64_from_index(payload_offsetcrate::om::checked_relocate(), at)?;
             let suffix = SurfaceSuffix::new(self.payload.get(frame.end..next)?.to_vec()).ok()?;
             path.push(
                 SurfaceBranch::new(

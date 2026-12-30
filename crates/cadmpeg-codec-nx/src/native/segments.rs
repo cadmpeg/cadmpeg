@@ -606,11 +606,11 @@ pub(super) fn om_sections_by_offset<'a>(
 > {
     let mut sections = BTreeMap::new();
     for (entry, section) in framed {
-        let Some(offset) = entry
-            .file_span()
-            .map_or(0, |(base, _)| base)
-            .checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
-        else {
+        let Some(offset) = entry.file_span().map_or(
+            0,
+            |(base, _)| basecrate::om::checked_relocate(),
+            section.offset,
+        ) else {
             continue;
         };
         sections.entry(offset).or_insert((entry, section));
@@ -627,7 +627,7 @@ pub(super) fn segment_om_links(
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let sections = om_sections_by_offset(container.om_sections()?);
     let role_at = |offset: usize| {
-        let absolute = entry_offset.checked_add(u64::try_from(offset).ok()?)?;
+        let absolute = crate::om::checked_relocate(entry_offset, offset)?;
         let (_, section) = sections.get(&absolute)?;
         Some(classify_om_schema_role(section))
     };

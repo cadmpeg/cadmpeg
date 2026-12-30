@@ -1600,27 +1600,26 @@ pub(crate) fn hole_package_construction_group_lane(
                         return None;
                     }
                     let mut at = start.checked_add(12)?;
-                    let references = std::array::from_fn::<_, 4, _>(|ordinal| {
-                        if ordinal == 2 {
-                            if record.payload().get(at) != Some(&branch.get())
-                                || record.payload().get(at.checked_add(1)?..at.checked_add(5)?)
-                                    != Some(&ZEROES)
-                            {
-                                return None;
-                            }
-                            at = at.checked_add(5)?;
-                        }
-                        let reference_offset = at;
-                        let (object_index, width) =
-                            payload_object_index(record.payload().get(at..)?)?;
-                        at = at.checked_add(width)?;
-                        Some(PayloadObjectReference {
-                            offset: record.payload_offset().checked_add(reference_offset)?,
-                            token: object_index,
-                        })
-                    });
-                    let [a, b, c, d] = references;
-                    let references = [a?, b?, c?, d?];
+                    let read_ref = |bytes: &[u8], offset: usize| {
+                        let (object_index, width) = payload_object_index(bytes.get(offset..)?)?;
+                        Some((
+                            PayloadObjectReference {
+                                offset: record.payload_offset().checked_add(offset)?,
+                                token: object_index,
+                            },
+                            width,
+                        ))
+                    };
+                    let [a, b] = read_fixed_array(record.payload(), &mut at, read_ref)?;
+                    if record.payload().get(at) != Some(&branch.get())
+                        || record.payload().get(at.checked_add(1)?..at.checked_add(5)?)
+                            != Some(&ZEROES)
+                    {
+                        return None;
+                    }
+                    at = at.checked_add(5)?;
+                    let [c, d] = read_fixed_array(record.payload(), &mut at, read_ref)?;
+                    let references = [a, b, c, d];
                     if record.payload().get(at..at.checked_add(SUFFIX.len())?) != Some(&SUFFIX) {
                         return None;
                     }

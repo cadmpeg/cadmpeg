@@ -47,8 +47,7 @@ impl<B> DatumCsysFrame<B> {
         origin: u64,
         references: [(PayloadIndexToken, B); 8],
     ) -> Result<Self, &'static str> {
-        let fixed = 14_u64
-            .checked_add(cadmpeg_core::decode::u64_from_index(TRAILER.len()))
+        let fixed = crate::om::checked_relocate(14_u64, TRAILER.len())
             .ok_or("source_offsets: datum-CSYS frame end overflows")?;
         checked_token_frame_end(
             origin,

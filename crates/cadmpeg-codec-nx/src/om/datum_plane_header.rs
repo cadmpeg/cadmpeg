@@ -121,33 +121,36 @@ pub(crate) enum DatumPlaneBranch<B> {
 
 impl<B> DatumPlaneBranch<B> {
     fn byte_len(&self) -> Option<u64> {
-        let (first_len, separator_len, second_len, suffix) = match self {
+        let (first, separator_len, second, suffix) = match self {
             Self::Single {
                 form,
                 descriptor,
                 object,
             } => (
-                descriptor.0.raw().len(),
+                &descriptor.0,
                 form.separator().len(),
-                object.0.raw().len(),
+                &object.0,
                 form.suffix_parts(),
             ),
             Self::Double {
                 form,
                 objects: [first, second],
             } => (
-                first.0.raw().len(),
+                &first.0,
                 form.separator().len(),
-                second.0.raw().len(),
+                &second.0,
                 form.suffix_parts(),
             ),
         };
-        let length = first_len
-            .checked_add(separator_len)?
-            .checked_add(second_len)?
-            .checked_add(suffix.0.len())?
-            .checked_add(suffix.1.len())?;
-        10_u64.checked_add(cadmpeg_core::decode::u64_from_index(length))
+        let fixed = crate::om::checked_relocate(
+            crate::om::checked_relocate(
+                crate::om::checked_relocate(10_u64, separator_len)?,
+                suffix.0.len(),
+            )?,
+            suffix.1.len(),
+        )?;
+        super::reference_index::checked_token_frame_end(0, fixed, [Some(first), Some(second)], "")
+            .ok()
     }
 }
 
@@ -173,9 +176,10 @@ impl<B> DatumPlaneFrame<B> {
                 objects: [first, _],
             } => (first.0.raw().len(), form.separator().len()),
         };
-        let second_offset = first_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(first_len))?
-            .checked_add(cadmpeg_core::decode::u64_from_index(separator_len))?;
+        let second_offset = crate::om::checked_relocate(
+            crate::om::checked_relocate(first_offset, first_len)?,
+            separator_len,
+        )?;
         Some(Self {
             origin,
             first_offset,

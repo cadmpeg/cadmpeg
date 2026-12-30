@@ -6,24 +6,16 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::borrowed_wires::{
-    serialize_column, serialize_feature_header, serialize_located_tokens,
-    serialize_payload_scalar_lane,
+    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
 };
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
     FeaturePatternCountedReferenceLane,
 };
+use crate::om::compact::RawCompactIndex;
 use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
-
-struct RawToken(crate::om::reference_index::PayloadIndexToken);
-
-impl Serialize for RawToken {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NativeBytes::from(self.0.raw()).serialize(serializer)
-    }
-}
 
 impl Serialize for FeaturePatternCountedReferenceLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -42,7 +34,12 @@ impl Serialize for FeaturePatternCountedReferenceLane {
                 None,
             ),
             self.references.iter().map(|(offset, token, target)| {
-                (token.value(), RawToken(token), target.as_deref(), offset)
+                (
+                    token.value(),
+                    NativeBytes::from(token.raw()),
+                    target.as_deref(),
+                    offset,
+                )
             }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
@@ -99,18 +96,16 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
             self.selectors.as_slice().iter().map(|token| {
                 (
                     token.atom.value(),
-                    NativeBytes::from(token.atom.raw()),
+                    RawCompactIndex(token.atom),
                     None,
                     token.offset,
                 )
             }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        serialize_column(
-            &mut wire,
+        wire.serialize_entry(
             "selector_source_offsets",
-            self.selectors.as_slice(),
-            |token| token.offset,
+            &IterWire(self.selectors.as_slice().iter().map(|token| token.offset)),
         )?;
         wire.end()
     }
@@ -252,7 +247,7 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             selectors.iter().map(|token| {
                 (
                     token.atom.value(),
-                    NativeBytes::from(token.atom.raw()),
+                    RawCompactIndex(token.atom),
                     None,
                     token.offset,
                 )
@@ -300,14 +295,13 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        serialize_column(&mut wire, "selector_source_offsets", selectors, |token| {
-            token.offset
-        })?;
-        serialize_column(
-            &mut wire,
+        wire.serialize_entry(
+            "selector_source_offsets",
+            &IterWire(selectors.iter().map(|token| token.offset)),
+        )?;
+        wire.serialize_entry(
             "trailing_object_index_source_offsets",
-            references,
-            |token| token.offset,
+            &IterWire(references.iter().map(|token| token.offset)),
         )?;
         wire.end()
     }

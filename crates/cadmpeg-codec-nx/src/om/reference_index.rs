@@ -248,7 +248,7 @@ impl TryFrom<ReferenceIndexWire> for PayloadIndexToken {
     }
 }
 
-pub(super) fn checked_token_frame_end<'a>(
+pub(crate) fn checked_token_frame_end<'a>(
     offset: u64,
     fixed_bytes: u64,
     tokens: impl IntoIterator<Item = Option<&'a PayloadIndexToken>>,

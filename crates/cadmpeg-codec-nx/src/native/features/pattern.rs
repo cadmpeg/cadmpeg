@@ -140,17 +140,16 @@ impl TryFrom<FeaturePatternCountedReferenceLaneWire> for FeaturePatternCountedRe
     type Error = String;
     fn try_from(wire: FeaturePatternCountedReferenceLaneWire) -> Result<Self, Self::Error> {
         let count = wire.object_indices.len();
-        if count.checked_add(1) != Some(wire.declared_count) {
-            return Err(
-                "declared_count must equal the reference count plus the implicit owner".into(),
-            );
-        }
-        if wire.raw_object_indices.len() != count
-            || wire.data_blocks.len() != count
-            || wire.object_index_source_offsets.len() != count
-        {
-            return Err("object_indices, raw_object_indices, data_blocks, and object_index_source_offsets must have equal lengths".into());
-        }
+        super::check_declared_lane_count(
+            count,
+            wire.declared_count,
+            &[
+                wire.raw_object_indices.len(),
+                wire.data_blocks.len(),
+                wire.object_index_source_offsets.len(),
+            ],
+            "object_indices, raw_object_indices, data_blocks, and object_index_source_offsets must have equal lengths",
+        )?;
         let entries = wire
             .object_indices
             .into_iter()
@@ -924,12 +923,15 @@ pub(in crate::native) fn feature_pattern_references(
                     .into_references()
                     .into_iter()
                     .map(|reference| {
-                        let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
-                        Some(((reference.token, layout), base.checked_add(offset)?))
+                        Some((
+                            (reference.token, layout),
+                            crate::om::checked_relocate(base, reference.offset)?,
+                        ))
                     })
                     .collect()
             }))
         },
+        |(token, _)| token.value(),
         |id, operation_label, ordinal, (token, layout), data_block, source_offset| {
             FeaturePatternReference {
                 id,
@@ -986,9 +988,15 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        graph.sort_by_key(|reference| reference.ordinal);
-        if !super::has_dense_ordinals(&graph, |reference| reference.ordinal)
-            || !matches!(graph.len(), 9 | 10)
+        let Some(graph) = super::dense_resolved_group(
+            graph,
+            |reference| reference.ordinal,
+            |reference| reference.data_block.as_deref(),
+            true,
+        ) else {
+            continue;
+        };
+        if !matches!(graph.len(), 9 | 10)
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
@@ -1051,8 +1059,7 @@ pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
         "NX pattern binary64 lane ordinal exceeds its local bound",
         crate::om::construction_binary64_lanes,
         |payload, id, ordinal, lane, joined| {
-            let source_offset = joined.source_offset(lane.offset())?;
-            let lane = lane.map_locations(|offset, ()| joined.source_offset(offset))?;
+            let (source_offset, lane) = super::relocate_scalar_lane(lane, joined)?;
             Some(FeaturePatternConstructionBinary64Lane {
                 id,
                 operation_label: payload.operation_label.clone(),

@@ -42,7 +42,7 @@ fn push_resolved_lanes<L, T>(
     overflow_message: &'static str,
     mut build: impl FnMut(L, u64, usize, u32) -> Result<Option<T>, CodecError>,
 ) -> Result<(), CodecError> {
-    let Some(source_base) = entry_offset.checked_add(u64_from_index(relative_offset)) else {
+    let Some(source_base) = crate::om::checked_relocate(entry_offset, relative_offset) else {
         return Ok(());
     };
     let mut ordinal: usize = 0;

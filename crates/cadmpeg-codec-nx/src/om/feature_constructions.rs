@@ -1136,29 +1136,14 @@ pub(crate) fn parse_cylinder_construction(
     // 6 unnamed constant scalars (ox, oy, oz, dx, dy, dz) + 2 named expressions (diameter, height).
     for start in 5..payload.len().min(32) {
         let mut at = start;
-        let mut tokens = [None; 8];
-        let mut ok = true;
-        for slot in &mut tokens {
-            let Some(tok) = PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])) else {
-                ok = false;
-                break;
-            };
-            *slot = Some(tok);
-            let Some(next) = at.checked_add(tok.raw().len()) else {
-                ok = false;
-                break;
-            };
-            at = next;
-        }
-        if !ok {
-            continue;
-        }
-        let [Some(t0), Some(t1), Some(t2), Some(t3), Some(t4), Some(t5), Some(t6), Some(t7)] =
-            tokens
+        let Some(tokens): Option<[PayloadIndexToken; 8]> =
+            super::read_fixed_array(payload, &mut at, |bytes, offset| {
+                let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+                Some((tok, tok.raw().len()))
+            })
         else {
             continue;
         };
-        let tokens = [t0, t1, t2, t3, t4, t5, t6, t7];
         let mut scalars = [0.0; 6];
         let mut all_scalars = true;
         for (dst, tok) in scalars.iter_mut().zip(&tokens[..6]) {
@@ -1205,12 +1190,11 @@ pub(crate) fn parse_sphere_construction(
         return None;
     }
     let mut at = 12_usize;
-    let mut coords = [0.0; 3];
-    for dst in &mut coords {
-        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at = at.checked_add(tok.raw().len())?;
-        *dst = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
-    }
+    let coords: [f64; 3] = super::read_fixed_array(payload, &mut at, |bytes, offset| {
+        let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        let val = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
+        Some((val, tok.raw().len()))
+    })?;
     let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
     at = at.checked_add(dia_tok.raw().len())?;
     if payload.get(at) != Some(&0xff) {

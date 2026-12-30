@@ -116,11 +116,9 @@ impl LocatedCsysDescriptor {
         descriptor: CsysDescriptor,
         source_offset: u64,
     ) -> Result<Self, &'static str> {
-        let identity_source_offset = source_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                descriptor.prefix.len(),
-            ))
-            .ok_or("source_offset overflows identity_source_offset")?;
+        let identity_source_offset =
+            crate::om::checked_relocate(source_offset, descriptor.prefix.len())
+                .ok_or("source_offset overflows identity_source_offset")?;
         Ok(Self {
             descriptor,
             source_offset,
