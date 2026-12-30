@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode of standalone transmit files through the shared XT driver.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -62,7 +63,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 .to_owned(),
         });
     }
-    let (mut attributes, mut losses) = preamble_metadata(&opened.preamble);
+    let (mut attributes, mut losses) = preamble_metadata(&opened.preamble)?;
     if let Some(description) = opened.description() {
         insert_text(
             &mut attributes,
@@ -106,10 +107,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         )?;
         if let Some(stop) = bare_stream.stop {
             stopped = true;
+            let file_byte = stream_start.checked_add(stop.offset).ok_or_else(|| {
+                CodecError::malformed("bare-binary XT stop offset overflows usize")
+            })?;
             losses.extend(stop_losses(
                 XtLossCode::SourceBareStreamUnframed,
                 "bare-binary",
-                stream_start + stop.offset,
+                file_byte,
                 stop.reason,
             ));
         }

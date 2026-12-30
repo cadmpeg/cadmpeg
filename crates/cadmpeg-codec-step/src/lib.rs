@@ -30,6 +30,7 @@ mod ids;
 mod locally_refined;
 mod loss;
 mod lost;
+mod manufacturing;
 mod native;
 mod options;
 mod parse;
@@ -46,7 +47,8 @@ pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, Archive
 pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{
-    Ap242XmlSchemaVersion, RegionShells, ShellRoles, StepWriteOptions, StepXmlWriteOptions,
+    Ap242XmlSchemaVersion, ManufacturingLinksExportPolicy, RegionShells, ShellRoles,
+    StepWriteOptions, StepXmlWriteOptions,
 };
 
 #[cfg(test)]

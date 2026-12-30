@@ -4621,3 +4621,53 @@ complex instances) into the `step` native `locally_refined_splines` arena.
   received Part 21 bytes directly against the declared edition (rejecting local
   spline entities on Edition 1 and validating constraints independently on
   Editions 2, 3, and 4 without requiring a source sidecar).
+
+### Manufacturing operation links and task-method graphs
+
+The reader decodes executed/directed manufacturing actions (`ACTION`,
+`EXECUTED_ACTION`, `DIRECTED_ACTION`, `ACTION_ACTUAL`, `ACTION_HAPPENING`),
+explicitly-roled `ACTION_RELATIONSHIP` links, work-instruction documents and
+revisions (`DOCUMENT`, `DOCUMENT_FILE`, `APPLIED_IDENTIFICATION_ASSIGNMENT`
+with role `version`, `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS`,
+`ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS_CONSTRAINED`,
+`APPLIED_DOCUMENT_REFERENCE`), target and responsibility assignments
+(`APPLIED_ACTION_ASSIGNMENT`, `APPLIED_ORGANIZATION_ASSIGNMENT`,
+`APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT`), and inspection observations
+(`ACTION_PROPERTY`, `ACTION_PROPERTY_REPRESENTATION`) into the `step` native
+`manufacturing_operations` arena.
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 physical record order. Only relationships with explicit precedence or
+  sequence roles participate in precedence cycle detection; rework, inspection,
+  reference, trace, and generic roles do not imply ordering.
+- Observation identities are scoped by part scope, operation key, and local
+  observation key so identical operation labels or local identifiers in two
+  parts remain distinct.
+- Missing or dangling document references are retained as unresolved stubs and
+  reported via `manufacturing.operation-document-unresolved` identifying the
+  affected operation(s). Cycles in declared precedence edges are reported via
+  `manufacturing.operation-precedence-cycle`.
+- Per-operation document overrides allow updating the document revision for one
+  operation without mutating the shared `ACTION_METHOD` or sibling operations;
+  export emits distinct `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS` records when
+  effective document sets diverge so reopening without source preserves each
+  binding independently.
+- AP242 Edition 4 task-method graphs (`TASK_METHOD`, `TASK_METHOD_VERSION`,
+  `TASK_INVOCATION`, `TASK_ELEMENT`, `TASK_ELEMENT_SEQUENCE`, `DECISION_POINT`,
+  `LOOPING_ELEMENT`, `EXIT_LOOP`, `CONCURRENT_TASK_ELEMENT`,
+  `SIMULTANEOUS_TASK_ELEMENT`, and explicit element/version relationships) are
+  stored separately in the `step` native `task_method_graphs` arena. Legal
+  loops never create precedence cycles or extra invocations, concurrent element
+  members acquire no precedence edges, and incomplete links (missing
+  `EXIT_LOOP` or missing/unresolved `TASK_METHOD_VERSION`) are reported via
+  `manufacturing.task-method-link-incomplete`.
+- On target bindings lacking these associations or Edition 4 task-method
+  entities, the exporter distinguishes a retained opaque method from a usable
+  graph, reports `manufacturing.operation-association-unavailable`,
+  `manufacturing.task-method-graph-unavailable`, and
+  `manufacturing.task-method-flattened`, and refuses export when
+  `StepWriteOptions::manufacturing_links_policy` is set to
+  `ManufacturingLinksExportPolicy::RefuseLossy`.
+- Standalone AP242 validation registers `manufacturing_operation_links` and
+  `task_method_graph_constraints` to validate received Part 21 bytes directly
+  against the declared edition without a source sidecar.

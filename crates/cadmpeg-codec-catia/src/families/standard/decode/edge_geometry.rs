@@ -256,10 +256,28 @@ pub(super) fn standard_pcurve_geometry(
     ) = (surface, edge_curve)
     {
         let normal = *circle.frame().axis().as_raw();
-        let offset = midpoint.vector_from(circle.center().get());
-        if normal.dot(offset).abs() > SUPPORT_AGREEMENT_TOLERANCE {
-            refusal.push_pcurve_circle_plane_mismatch(support.pos);
-            return Ok(None);
+        let center = circle.center().get();
+        let radius = circle.radius().get();
+        for step in 1..10 {
+            let fraction = f64::from(step) / 10.0;
+            let sample_uv = Point2::new(
+                uv[0].u + fraction * direction.u,
+                uv[0].v + fraction * direction.v,
+            );
+            let Some(sample) =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::surface_point(ctx, surface, sample_uv.u, sample_uv.v),
+                )?)?
+            else {
+                return Ok(None);
+            };
+            let offset = sample.vector_from(center);
+            if normal.dot(offset).abs() > SUPPORT_AGREEMENT_TOLERANCE
+                || (offset.norm() - radius).abs() > CIRCLE_TOLERANCE
+            {
+                refusal.push_pcurve_circle_plane_mismatch(support.pos);
+                return Ok(None);
+            }
         }
     }
     let on_curve = match &support.geometry {
@@ -457,11 +475,32 @@ pub(super) fn standard_support_section(
     // The distance to a ruling does not decide: where a plane touches the
     // cylinder, rounding of the radius moves the rulings far apart.
     let middle = is_line.then(|| start.translated(chord, 0.5));
-    for point in [start, end].into_iter().chain(middle) {
-        for surface in [left, right] {
-            if !point_on_surface(ctx, point, &surface.geometry)? {
-                return Ok(None);
+    for surface in [left, right] {
+        let on = match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                let bounds = cadmpeg_ir::eval::pole_box::PoleBox::of_surface(nurbs);
+                let mut all_on = true;
+                for point in [start, end].into_iter().chain(middle) {
+                    if !super::point_on_nurbs_surface_in_box(ctx, point, nurbs, bounds)? {
+                        all_on = false;
+                        break;
+                    }
+                }
+                all_on
             }
+            other => {
+                let mut all_on = true;
+                for point in [start, end].into_iter().chain(middle) {
+                    if !point_on_surface(ctx, point, other)? {
+                        all_on = false;
+                        break;
+                    }
+                }
+                all_on
+            }
+        };
+        if !on {
+            return Ok(None);
         }
     }
     let range = is_line.then(|| [0.0, chord.norm()]);

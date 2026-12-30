@@ -534,8 +534,9 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(scope['rust'])
 
     def test_prose_and_static_tables_skip_rust(self):
-        for path in ('docs/architecture.md', 'README.md', 'docs/codec-facade.toml',
-                     '.github/dependabot.yml', 'crates/cadmpeg-codec-inventor/README.md'):
+        for path in ('docs/architecture.md', 'README.md', 'docs/arithmetic-boundaries.toml',
+                     'docs/codec-facade.toml', '.github/dependabot.yml',
+                     'crates/cadmpeg-codec-inventor/README.md'):
             with self.subTest(path=path):
                 scope = select(ROOT, [path])
                 self.assertFalse(scope['rust'])

@@ -16,6 +16,7 @@
 //! `#<n>{512,<i>,<state>,0,7,F[{513,0,0[#<a>][#<b>]}]}`: it names the face that
 //! the fillet of that state made on its edge `i`, which lay between the faces
 //! of the records `a` and `b`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -187,8 +188,12 @@ impl Autograph {
             let text = stream.take(length)?;
             let text = std::str::from_utf8(text).ok()?;
             let open = text.find(['{', '['])?;
-            let id: u32 = text.strip_prefix('#')?.get(..open - 1)?.parse().ok()?;
-            let body = text.get(open + 1..)?;
+            let id: u32 = text
+                .strip_prefix('#')?
+                .get(..open.checked_sub(1)?)?
+                .parse()
+                .ok()?;
+            let body = text.get(open.checked_add(1)?..)?;
             let opener = text.as_bytes().get(open)?;
             if *opener == b'{' {
                 let body = body.strip_suffix('}')?;

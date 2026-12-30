@@ -138,3 +138,33 @@ fn a_travel_vector_with_roundoff_tilt_from_the_sketch_normal_states_its_normal_s
     .expect("reversed extrusion");
     assert_normal_sense(&reversed, Some(true));
 }
+
+#[test]
+fn plane_side_loss_is_not_emitted_when_extrusion_result_is_missing() {
+    let mut losses = Vec::new();
+    let feature = build_extent_extrusion(
+        ASSUMED_SIDE,
+        &[(11, 43)],
+        reverse_boolean(),
+        IDENTITY_MATRIX,
+        |index| {
+            index.properties.remove(&("generated", 7));
+        },
+        |source, label, index, _| {
+            let arena = DecodeArena::new();
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+                .expect("context");
+            let projected =
+                crate::feature::extrusion::project(&ctx, source, label, index, &mut losses);
+            assert!(projected.is_none());
+        },
+    );
+    assert!(feature.is_none());
+    assert!(losses.iter().any(|note| note.code.local_code()
+        == crate::loss::InventorLossCode::FeatureExtrusionOperandsNative.code()));
+    assert!(
+        !losses.iter().any(|note| note.code.local_code()
+            == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code()),
+        "spurious plane-side loss: {losses:?}"
+    );
+}

@@ -18,6 +18,8 @@ mod dialect;
 mod loss;
 mod pdf;
 mod prc;
+#[cfg(test)]
+mod review;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;

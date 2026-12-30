@@ -42,6 +42,7 @@ pub(super) fn decode_body(
     domain_slots: &[usize],
     resolve: impl Fn(usize, AllocationReference, bool) -> Option<usize>,
     physical: impl Fn(usize) -> Option<usize>,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<WireBody> {
     if domain_slots.is_empty() {
         return None;
@@ -109,7 +110,14 @@ pub(super) fn decode_body(
                 },
                 true,
             )?;
-            let curve = decode_edge_curve(bytes, records, curve_map_index, &resolve)?;
+            let curve = decode_edge_curve(
+                bytes,
+                records,
+                curve_map_index,
+                &resolve,
+                &physical,
+                refusal,
+            )?;
             let [lo, hi] = curve.full_knot_endpoints();
             let p_lo = curve_point(&curve, lo)?;
             let p_hi = curve_point(&curve, hi)?;
@@ -158,6 +166,8 @@ fn decode_edge_curve(
     records: &[ConsolidatedRecord],
     map_index: usize,
     resolve: &impl Fn(usize, AllocationReference, bool) -> Option<usize>,
+    physical: &impl Fn(usize) -> Option<usize>,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
     let map_frame = records.get(map_index)?;
     if map_frame.family() != Family::B
@@ -186,7 +196,13 @@ fn decode_edge_curve(
     if curve_frame.class() != 0x16 {
         return None;
     }
-    let curve = space_spline(payload(bytes, curve_frame)?)?.ok()?.nurbs;
+    let spline = space_spline(payload(bytes, curve_frame)?)?.ok()?;
+    if spline.inferred_degree.is_some() {
+        if let Some(offset) = physical(curve_frame.byte_offset()) {
+            refusal.push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+        }
+    }
+    let curve = spline.nurbs;
     let [lo, hi] = curve.full_knot_endpoints();
     if !near(lo, limit_lo) || !near(hi, limit_hi) {
         return None;

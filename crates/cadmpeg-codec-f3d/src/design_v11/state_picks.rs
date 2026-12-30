@@ -3696,6 +3696,23 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// The face of the input state that a limit or a profile member in another
+    /// component selects.
+    fn component_face(
+        &self,
+        stored: &[&LiveState],
+        &(source, face): &(&str, &DesignInputEntity),
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let face = self.states.match_slot(
+            stored,
+            self.prefix,
+            Some(source),
+            EntityKind::Face,
+            face.slot,
+        )?;
+        (entity_brep_source(face.id()) == Some(source)).then(|| (vec![face], Exactness::Inferred))
+    }
+
     fn resolve_pick_entity_slots(
         &self,
         stored: &[&LiveState],
@@ -3727,11 +3744,27 @@ impl FeatureWalker<'_, '_> {
         let names_several = tail_key.is_some_and(|key| self.tails.several.contains(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
-            || pick.context.is_some()
             || !(pick.target == (PickTarget::Native { within: None })
                 || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
+        }
+        // Without the witness of the limit, the design does not hold its
+        // occurrence. The operand can then keep a face of its own component.
+        let limit = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.component_faces.get(&key)
+            })
+            .filter(|(_, face)| {
+                pick.witness
+                    .as_ref()
+                    .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
+            });
+        if pick.context.is_some() {
+            return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
             Some((EntityKind::Face, vec![(value, None)], false))
@@ -3764,26 +3797,8 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
-        // Without the witness of the limit, the design does not hold its
-        // occurrence. The operand can then keep a face of its own component.
-        let limit = u32::try_from(value)
-            .ok()
-            .filter(|_| !asm_slot_direct)
-            .and_then(|record| {
-                let key = (self.stream, self.scope_record_index, record);
-                self.slots.component_faces.get(&key)
-            })
-            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
-        if let Some(&(source, face)) = limit {
-            let face = self.states.match_slot(
-                stored,
-                self.prefix,
-                Some(source),
-                EntityKind::Face,
-                face.slot,
-            )?;
-            return (entity_brep_source(face.id()) == Some(source))
-                .then(|| (vec![face], Exactness::Inferred));
+        if let Some(limit) = limit {
+            return self.component_face(stored, limit);
         }
         if slot_resolution.is_none() {
             if let Some(&Some(component)) = tail_key

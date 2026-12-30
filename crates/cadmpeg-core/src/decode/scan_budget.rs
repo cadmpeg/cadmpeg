@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of scan work through host-controlled cancellation.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
@@ -183,12 +184,15 @@ impl<'a> RetainedLease<'a> {
     }
 
     pub(crate) fn keep(&mut self, bytes: u64) {
-        self.bytes -= bytes.min(self.bytes);
+        self.bytes = self.bytes.abs_diff(bytes.min(self.bytes));
     }
 
-    pub(crate) fn adopt(&mut self, bytes: u64) {
-        debug_assert!(self.bytes.checked_add(bytes).is_some());
-        self.bytes += bytes;
+    pub(crate) fn adopt(&mut self, bytes: u64) -> Result<(), StopReason> {
+        self.bytes = self
+            .bytes
+            .checked_add(bytes)
+            .ok_or(StopReason::RetainedBytes)?;
+        Ok(())
     }
 
     pub(crate) fn keep_all(&mut self) {
@@ -307,7 +311,7 @@ impl<'a> ScanBudget<'a> {
     /// Returns a charge for storage that was dropped.
     pub fn release_retained(&self, bytes: u64) {
         let current = self.retained.get();
-        self.retained.set(current - bytes.min(current));
+        self.retained.set(current.abs_diff(bytes.min(current)));
     }
     /// Charges retained storage and returns a guard that releases any unkept bytes on drop.
     pub(crate) fn retain_lease(&self, bytes: u64) -> Result<RetainedLease<'_>, StopReason> {
@@ -340,7 +344,13 @@ impl<'a> ScanBudget<'a> {
         self.source.get()
     }
     pub(crate) fn expansion_available(&self) -> u64 {
-        self.limits.expanded_bytes - self.expanded.get()
+        let used = self.expanded.get();
+        debug_assert!(used <= self.limits.expanded_bytes);
+        if self.limits.expanded_bytes >= used {
+            self.limits.expanded_bytes.abs_diff(used)
+        } else {
+            0
+        }
     }
     pub(crate) fn expand(&self, bytes: u64) -> Result<(), StopReason> {
         self.charge(
@@ -351,7 +361,11 @@ impl<'a> ScanBudget<'a> {
         )
     }
     pub(crate) fn release_expansion(&self, bytes: u64) {
-        self.expanded.set(self.expanded.get() - bytes);
+        let current = self.expanded.get();
+        debug_assert!(bytes <= current);
+        if let Some(next) = current.checked_sub(bytes) {
+            self.expanded.set(next);
+        }
     }
 }
 

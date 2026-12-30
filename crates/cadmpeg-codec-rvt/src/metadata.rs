@@ -2,6 +2,8 @@
 //! Bounded parsers for Revit `PartAtom`, `ProjectInformation`, and
 //! `TransmissionData` metadata streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
 use cadmpeg_core::roxmltree::Node;

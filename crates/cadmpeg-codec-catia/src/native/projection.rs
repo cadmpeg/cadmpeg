@@ -553,8 +553,7 @@ pub(crate) fn zero_entity_record(
     records: &[CatiaZeroEntityRecord],
     ordinal: u32,
 ) -> Option<&CatiaZeroEntityRecord> {
-    let index = usize::try_from(ordinal.checked_sub(1)?).ok()?;
-    records.get(index)
+    crate::families::zero_entity::records::by_ordinal(records, ordinal)
 }
 
 pub(crate) fn zero_entity_vertex_owner(

@@ -806,6 +806,7 @@ pub(in super::super) fn build_ir(
             .iter()
             .any(|occurrence| occurrence.transform.is_some());
     push_length_unit_assumed_loss(scan, &source_carriers, has_geometry, &mut transfer_losses);
+    let blend_losses = super::design_v11::blends::settle(scan, &mut source_carriers);
     collect_feature_coverage(
         scan,
         source_carriers.features(),
@@ -835,6 +836,7 @@ pub(in super::super) fn build_ir(
         )?;
         super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
     }
+    transfer_losses.extend(blend_losses);
     let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
     let mut annotations = annotations.build();
     let read = source_carriers.record_ids();

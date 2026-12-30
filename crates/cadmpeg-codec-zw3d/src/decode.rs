@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ZW3D document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -88,7 +90,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let mut total_bytes = 0_u64;
             for preview in &opened.previews {
                 formats.insert(preview.format);
-                total_bytes += preview.len;
+                total_bytes = total_bytes.checked_add(preview.len).ok_or_else(|| {
+                    CodecError::Malformed("ZW3D preview byte total overflow".to_owned())
+                })?;
             }
             let fmt_list: Vec<&str> = formats.into_iter().collect();
             attributes.insert(

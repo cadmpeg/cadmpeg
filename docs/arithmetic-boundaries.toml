@@ -1,0 +1,373 @@
+# SPDX-License-Identifier: Apache-2.0
+# Untrusted arithmetic boundary modules, read by the `arithmetic_boundaries` and
+# `unchecked_integer_method` rules of scripts/check-source-policy.py
+# (docs/source-policy.md).
+#
+# Each crate table sets either:
+# - `modules = ["src/...", ...]`: sorted, unique crate-relative `.rs` paths that
+#   enable `clippy::arithmetic_side_effects` for production code; or
+# - `exempt = "<reason>"`: non-empty reason the crate has no enforced boundary.
+
+require_all_crates = false
+
+[cadmpeg-brep]
+modules = [
+    "src/geometry_records.rs",
+    "src/lib.rs",
+    "src/location_identity.rs",
+    "src/record_source.rs",
+    "src/selection.rs",
+    "src/topology_records.rs",
+    "src/topology_transfer.rs",
+    "src/topology_transfer/locations.rs",
+    "src/triangulation.rs",
+]
+
+[cadmpeg-codec-3dxml]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-alibre]
+modules = [
+    "src/assembly.rs",
+    "src/autograph.rs",
+    "src/constraint_check.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/design.rs",
+    "src/dimension_check.rs",
+    "src/drawing.rs",
+    "src/equation.rs",
+    "src/expand.rs",
+    "src/faces.rs",
+    "src/frame.rs",
+    "src/history.rs",
+    "src/hole_stream.rs",
+    "src/light_config.rs",
+    "src/loft_shape.rs",
+    "src/nested.rs",
+    "src/parameter_stream.rs",
+    "src/part21.rs",
+    "src/presentation.rs",
+    "src/properties.rs",
+    "src/radius_law.rs",
+    "src/references.rs",
+    "src/selections.rs",
+    "src/stored_body.rs",
+    "src/sweep_shape.rs",
+    "src/units.rs",
+]
+
+[cadmpeg-codec-brep]
+modules = [
+    "src/decode.rs",
+]
+
+[cadmpeg-codec-brlcad]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/v4.rs",
+    "src/v5.rs",
+]
+
+[cadmpeg-codec-c3d]
+modules = [
+    "src/header.rs",
+    "src/streams.rs",
+]
+
+[cadmpeg-codec-catiav4]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ebcdic.rs",
+]
+
+[cadmpeg-codec-cgr]
+modules = [
+    "src/container.rs",
+    "src/metadata.rs",
+    "src/scene_graph.rs",
+]
+
+[cadmpeg-codec-ckd]
+modules = [
+    "src/acis.rs",
+    "src/container.rs",
+    "src/metadata.rs",
+]
+
+[cadmpeg-codec-cocreate]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/lzw.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-dgn]
+modules = [
+    "src/v7.rs",
+    "src/v8.rs",
+]
+
+[cadmpeg-codec-dwf]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/stream.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-dxf]
+modules = [
+    "src/acis.rs",
+    "src/sections.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-fbx]
+modules = [
+    "src/ascii.rs",
+    "src/binary.rs",
+    "src/decode.rs",
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-idf]
+modules = [
+    "src/decode.rs",
+    "src/lower.rs",
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-idx]
+modules = [
+    "src/container.rs",
+    "src/lower.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-ifc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/parse.rs",
+]
+
+[cadmpeg-codec-jt]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/inspect.rs",
+]
+
+[cadmpeg-codec-kompas]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ole2.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-nwd]
+modules = [
+    "src/header.rs",
+    "src/streams.rs",
+]
+
+[cadmpeg-codec-plasticity]
+modules = [
+    "src/bodies.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/manifest.rs",
+]
+
+[cadmpeg-codec-pln]
+modules = [
+    "src/container.rs",
+    "src/metadata.rs",
+    "src/quicklz.rs",
+]
+
+[cadmpeg-codec-prc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pdf.rs",
+    "src/prc.rs",
+]
+
+[cadmpeg-codec-qif]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-rvt]
+modules = [
+    "src/basic_file_info.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/preview.rs",
+]
+
+[cadmpeg-codec-sat]
+modules = [
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-scdoc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/geometry.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-shapr3d]
+modules = [
+    "src/bodies.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/history/dispatch.rs",
+    "src/history/expr.rs",
+    "src/history/json_nodes.rs",
+    "src/history/mp_nodes.rs",
+    "src/history/ops.rs",
+    "src/history/ops_bodies.rs",
+    "src/history/ops_faces.rs",
+    "src/history/refs.rs",
+    "src/items.rs",
+    "src/material.rs",
+    "src/msgpack.rs",
+    "src/names.rs",
+    "src/sketch/curves.rs",
+    "src/sketch/mod.rs",
+    "src/sqlite.rs",
+]
+
+[cadmpeg-codec-sldprt]
+modules = [
+    "src/swift.rs",
+]
+
+[cadmpeg-codec-slvs]
+modules = [
+    "src/decode.rs",
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-topsolid]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/parasolid.rs",
+]
+
+[cadmpeg-codec-u3d]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pdf.rs",
+    "src/u3d.rs",
+]
+
+[cadmpeg-codec-vda]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/parser.rs",
+    "src/polynomial.rs",
+]
+
+[cadmpeg-codec-wire]
+modules = [
+    "src/container.rs",
+]
+
+[cadmpeg-codec-xt]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-zw3d]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+]
+
+[cadmpeg-container]
+modules = [
+    "src/archive.rs",
+    "src/archive/admission.rs",
+    "src/archive/entry.rs",
+    "src/archive/evidence.rs",
+    "src/archive/index.rs",
+    "src/archive/local.rs",
+    "src/archive/locate.rs",
+    "src/archive/probe.rs",
+    "src/archive/records.rs",
+    "src/compound.rs",
+    "src/compression.rs",
+    "src/property_set/frame.rs",
+    "src/property_set/value.rs",
+    "src/scan.rs",
+]
+
+[cadmpeg-core]
+modules = [
+    "src/bytes.rs",
+    "src/decode/budget.rs",
+    "src/decode/companion.rs",
+    "src/decode/context.rs",
+    "src/decode/deflate.rs",
+    "src/decode/fork.rs",
+    "src/decode/input.rs",
+    "src/decode/policy.rs",
+    "src/decode/scan_budget.rs",
+    "src/decode/scratch.rs",
+    "src/decode/transaction.rs",
+    "src/decode/tree.rs",
+    "src/decode/tree/dtd.rs",
+    "src/decode/tree/xml_document.rs",
+    "src/decode/utf16.rs",
+    "src/decode/view.rs",
+    "src/decode/whole_input.rs",
+    "src/decode/zstd.rs",
+    "src/decode/zstd/scan.rs",
+    "src/image.rs",
+    "src/scan/inflate.rs",
+    "src/scan/mod.rs",
+    "src/text.rs",
+]
+
+[cadmpeg-jt]
+modules = [
+    "src/container.rs",
+    "src/elements.rs",
+    "src/mesh.rs",
+    "src/packets.rs",
+    "src/topology.rs",
+    "src/topology/face_slots.rs",
+    "src/version.rs",
+]
+
+[cadmpeg-protein]
+modules = [
+    "src/appearance.rs",
+    "src/catalog.rs",
+    "src/framing.rs",
+    "src/lib.rs",
+    "src/physics.rs",
+    "src/property.rs",
+]
