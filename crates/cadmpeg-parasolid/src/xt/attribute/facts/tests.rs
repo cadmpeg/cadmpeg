@@ -797,7 +797,7 @@ fn unterminated_transmit_keeps_complete_attribute_and_topology_nodes() {
     assert!(!sequence.records().is_empty());
 
     let facts = attribute_facts(&fixture.bytes).unwrap();
-    assert_eq!(facts.path, AttributeFactsPath::Terminated);
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
     assert_eq!(facts.classes.len(), 1);
     assert_eq!(facts.instances.len(), 1);
     assert_eq!(

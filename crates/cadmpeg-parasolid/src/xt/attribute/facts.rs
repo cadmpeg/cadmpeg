@@ -277,8 +277,8 @@ pub fn attribute_facts_with_primary(
 ) -> Result<AttributeFacts, CodecError> {
     let primary = primary.filter(|primary| primary.has_records_or_terminated());
     let path = match primary {
-        Some(_) => AttributeFactsPath::Terminated,
-        None => AttributeFactsPath::Scanned,
+        Some(primary) if primary.is_terminated() => AttributeFactsPath::Terminated,
+        _ => AttributeFactsPath::Scanned,
     };
     let (instances, instance_copies, refused_scans) = match primary {
         Some(primary) => {
