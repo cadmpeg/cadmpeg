@@ -68,8 +68,8 @@ pub(crate) struct ConfirmedEnd {
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
     pub(crate) target: LimitPlace,
-    /// Set where an end cap of the Extrude agrees with a face of the other
-    /// component that the member names.
+    /// Set where the end is in the other component although the member also
+    /// names a face in the history of the Extrude.
     pub(crate) confirmed: Option<ConfirmedEnd>,
 }
 

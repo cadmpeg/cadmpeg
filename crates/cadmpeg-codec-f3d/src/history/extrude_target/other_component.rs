@@ -201,9 +201,11 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
 
 /// The places of `inputs`, where the end of a one-sided Extrude is confirmed
 /// whose recipe names a face of the history of the Extrude, and also names a
-/// face of the other component with which a stored end cap agrees. The operand
-/// of such an end keeps no face until [`bind`] gives back the copy of the
-/// target that the history of the Extrude can hold.
+/// face of the other component with which a stored end cap agrees. An end whose
+/// operand selects no face in the history of the Extrude is in the other
+/// component too, where its recipe names a face there. The operand of such an
+/// end keeps no face until [`bind`] gives back the copy of the target that the
+/// history of the Extrude can hold.
 pub(crate) fn confirm(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -236,10 +238,10 @@ pub(crate) fn confirm(
             let mut charged = Vec::new();
             let read = (group, &*places, limit);
             let face = inputs.entered_face(extrusion, read, operand, &ordinals, &mut charged)?;
-            if face.is_some_and(|(_, agrees)| agrees) {
+            let own = selected_slot(operand);
+            if face.is_some_and(|(_, agrees)| agrees || own.is_none()) {
                 places.confirmed = Some(ConfirmedEnd {
-                    own_copy: selected_slot(operand)
-                        .filter(|slot| inputs.ends_at_own(extrusion, *slot, limit)),
+                    own_copy: own.filter(|slot| inputs.ends_at_own(extrusion, *slot, limit)),
                 });
                 clear(operand);
             } else {

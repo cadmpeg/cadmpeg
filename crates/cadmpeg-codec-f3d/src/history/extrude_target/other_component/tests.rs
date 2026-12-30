@@ -544,6 +544,34 @@ fn a_confirmed_end_keeps_a_copy_only_where_the_cap_agrees_with_it() {
 }
 
 #[test]
+fn an_end_without_a_selected_face_of_its_own_history_is_in_the_other_component() {
+    for (selected, face, by_own_name) in [(None, Some(100), true), (Some(500), None, false)] {
+        let mut operand = operand();
+        operand.recipe_references[0].candidate_faces = [500, 501]
+            .map(cadmpeg_f3d_native::ids::brep_face_id)
+            .to_vec();
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = Vec::from_iter(selected);
+        let histories = [other_component(), own_component(6.5)];
+        let faces = run_in(&histories, &mut operand, 0.0, AUTHORED);
+        let read = faces
+            .iter()
+            .map(|(_, face)| (face.brep_source.as_str(), face.face.slot, face.by_own_name));
+        let expected = face.map(|slot| ("a.smbh", slot, by_own_name));
+        assert_eq!(
+            read.collect::<Vec<_>>(),
+            Vec::from_iter(expected),
+            "{selected:?}"
+        );
+        assert_eq!(
+            operand.resolved_face_slots,
+            Vec::from_iter(selected),
+            "{selected:?}"
+        );
+    }
+}
+
+#[test]
 fn a_two_sided_extrude_keeps_the_face_that_its_own_history_names() {
     let mut operand = operand();
     operand.recipe_references[0].candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
