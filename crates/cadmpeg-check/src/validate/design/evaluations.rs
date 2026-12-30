@@ -10,7 +10,6 @@ use cadmpeg_core::CodecError;
 use super::parameters;
 use super::selections::check_path;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{builds_tool_body, Feature, FeatureOperation, NativeGeometry};
 use cadmpeg_ir::design::ids::ConfigurationId;

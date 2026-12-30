@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use serde_json::Value as Json;
 
 use super::walk::{BoundDimension, Collect};
 use super::{Held, Holder};

@@ -32,9 +32,9 @@ pub(super) enum Agreement<'a> {
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
-pub(super) struct Context<'a> {
+pub(super) struct Context<'a, 'idx> {
     ir: &'a CadIr,
-    ids: Option<&'a ModelIndex<'a>>,
+    ids: Option<&'idx ModelIndex<'a>>,
     body_definition: FastMap<&'a str, Option<&'a str>>,
     owners: OnceCell<EntityOwners<'a>>,
     point_vertices: FastMap<&'a str, Vec<&'a str>>,
@@ -45,16 +45,16 @@ pub(super) struct Context<'a> {
     meshes: OnceCell<FastMap<&'a str, &'a Meshed>>,
 }
 
-impl<'a> Context<'a> {
+impl<'a, 'idx> Context<'a, 'idx> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
         Self::build(ir, None)
     }
 
-    pub(super) fn with_index(ir: &'a CadIr, ids: &'a ModelIndex<'a>) -> Self {
+    pub(super) fn with_index(ir: &'a CadIr, ids: &'idx ModelIndex<'a>) -> Self {
         Self::build(ir, Some(ids))
     }
 
-    fn build(ir: &'a CadIr, ids: Option<&'a ModelIndex<'a>>) -> Self {
+    fn build(ir: &'a CadIr, ids: Option<&'idx ModelIndex<'a>>) -> Self {
         let geometry = &ir.geometry;
         let mut body_definition = FastMap::default();
         let mut occurrence_definition = FastMap::default();
@@ -294,7 +294,7 @@ impl<'a> Context<'a> {
 }
 
 /// The context definitions of the targets of a document.
-pub struct PmiContexts<'a>(Context<'a>);
+pub struct PmiContexts<'a>(Context<'a, 'a>);
 
 impl<'a> PmiContexts<'a> {
     /// The contexts of `ir`.
