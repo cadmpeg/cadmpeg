@@ -35,7 +35,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Fraction;
 
 mod circular_controls;
-mod circular_spacing;
+pub(in crate::design_v11) mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
@@ -44,7 +44,7 @@ mod path_patterns;
 mod pattern_seed_scopes;
 mod pipe;
 mod shell;
-mod split_compact_selection;
+pub(in crate::design_v11) mod split_compact_selection;
 mod split_direction;
 mod split_sketch_tool;
 mod split_tool_resolution;
@@ -189,6 +189,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) member_owner: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
         HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
+    /// The component of the features that make spatial sketches.
+    pub(in crate::design_v11) spatial_sketch_component: Option<ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -225,6 +227,7 @@ impl Document {
             member: false,
             member_owner: None,
             sketch_components: HashMap::new(),
+            spatial_sketch_component: None,
         }
     }
 
@@ -431,6 +434,19 @@ impl Document {
             .sketch_components
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        read.sketch_owner_components = self
+            .sketches
+            .records
+            .iter()
+            .filter_map(|sketch| {
+                let component = self.sketch_components.get(&sketch.id)?;
+                Some((sketch.owner.clone(), component.clone()))
+            })
+            .chain(self.sketches.spatial.iter().filter_map(|sketch| {
+                let component = self.spatial_sketch_component.as_ref()?;
+                Some((sketch.owner.clone(), component.clone()))
+            }))
             .collect();
         read.member_owners = self
             .member_owner

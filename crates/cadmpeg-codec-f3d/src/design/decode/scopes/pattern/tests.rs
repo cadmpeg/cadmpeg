@@ -3,6 +3,7 @@
 use crate::test_support::{indexed_header, push_marked_reference};
 
 mod circular_axis_frame;
+mod direction_entity;
 mod distribution_blocks;
 fn append_header(bytes: &mut Vec<u8>, record_index: u32) {
     bytes.extend_from_slice(&3_u32.to_le_bytes());

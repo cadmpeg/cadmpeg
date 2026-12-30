@@ -221,12 +221,12 @@ fn a_pattern_direction_takes_no_identity_from_a_repeated_selector() {
             .expect("a pattern direction")
     };
     let stored = direction(&read(archive).0);
-    assert!(stored.selection_identity.is_some());
+    assert!(stored.selection_entity.is_some());
     let kept = direction(&with_repeated_record(
         archive,
         stored.selection_record_index,
     ));
-    assert_eq!(kept.selection_identity, None);
+    assert_eq!(kept.selection_entity, None);
 }
 
 #[test]

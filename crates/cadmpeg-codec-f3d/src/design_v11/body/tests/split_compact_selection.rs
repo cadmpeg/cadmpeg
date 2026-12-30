@@ -31,7 +31,7 @@ fn sketch_scope(record: u32) -> DesignParameterScope {
     s
 }
 
-pub(super) fn sketch_line(
+pub(in crate::design_v11) fn sketch_line(
     owner: u32,
     primary_id: u64,
     suffix: &str,
