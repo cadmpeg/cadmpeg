@@ -17,7 +17,7 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::any::Any;
 #[cfg(not(target_arch = "wasm32"))]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 #[cfg(not(target_arch = "wasm32"))]
 use std::panic::AssertUnwindSafe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,6 +78,37 @@ static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
 #[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     static ACTIVE_CALLS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static CURRENT_TASK: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static NEXT_TASK: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn current_task() -> u64 {
+    CURRENT_TASK.get()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn current_task() -> u64 {
+    0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct OwnTask(u64);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OwnTask {
+    fn enter() -> Self {
+        Self(CURRENT_TASK.replace(NEXT_TASK.fetch_add(1, Ordering::Relaxed)))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for OwnTask {
+    fn drop(&mut self) {
+        CURRENT_TASK.set(self.0);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -316,6 +347,7 @@ fn spawn_helpers<'scope, 'p: 'scope>(
                 return;
             }
             let _entered = Entered::new(calls);
+            let _task = OwnTask::enter();
             let outcome = std::panic::catch_unwind(AssertUnwindSafe(task));
             if let Err(panic) = outcome {
                 lock(helper_panic_ref).get_or_insert(panic);
