@@ -1251,6 +1251,7 @@ mod tests {
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, curve)
                 .expect("a curve id composes")
         });
+        let point = cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#10").expect("a point id");
         let mut diagnostics = BrepTransferDiagnostics {
             body_count_mismatch: true,
             ..BrepTransferDiagnostics::default()
@@ -1260,9 +1261,16 @@ mod tests {
             vec![
                 Identity::from(retained.clone()),
                 Identity::from(withheld.clone()),
+                Identity::from(point.clone()),
             ],
         );
         let mut geometry = cadmpeg_ir::brep::Topology::default();
+        geometry.points.push(cadmpeg_ir::topology::Point::new(
+            point,
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+                .expect("finite"),
+            None,
+        ));
         geometry.curves.push(Curve::new(
             retained,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),

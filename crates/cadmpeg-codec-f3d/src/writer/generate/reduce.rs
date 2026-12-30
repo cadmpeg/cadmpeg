@@ -20,6 +20,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::brep::procedural_carriers;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2536,15 +2537,7 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     let model = Carriers::new(geometry);
     let mut reductions = Vec::new();
     let mut scratch = Vec::new();
-    let mut surface_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Surface>>::new();
-    for surface in &geometry.surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            surface_carriers
-                .entry(construction.as_str())
-                .or_default()
-                .push(surface);
-        }
-    }
+    let surface_carriers = procedural_carriers(&geometry.surfaces);
     for procedural in &geometry.procedural_surfaces {
         let carriers = surface_carriers
             .get(procedural.id.as_str())
@@ -2594,15 +2587,7 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
             });
         }
     }
-    let mut curve_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Curve>>::new();
-    for curve in &geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            curve_carriers
-                .entry(construction.as_str())
-                .or_default()
-                .push(curve);
-        }
-    }
+    let curve_carriers = procedural_carriers(&geometry.curves);
     for procedural in &geometry.procedural_curves {
         let carriers = curve_carriers
             .get(procedural.id.as_str())

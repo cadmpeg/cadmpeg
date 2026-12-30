@@ -1108,12 +1108,15 @@ macro_rules! declare_model_wire {
 every_arena_registry!(declare_homes);
 
 #[cfg(test)]
+use crate::brep::ProceduralWire;
+
+#[cfg(test)]
 pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     kind: &'a str,
-    curves: ProceduralCurveRows<'a>,
-    surfaces: ProceduralSurfaceRows<'a>,
+    curves: Vec<ProceduralWire<'a, Curve>>,
+    surfaces: Vec<ProceduralWire<'a, Surface>>,
 }
 
 #[cfg(test)]
@@ -1139,75 +1142,6 @@ impl Serialize for CurveRows<'_> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
         for curve in self.0 {
             sequence.serialize_element(&CurveWire(curve))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct ProceduralSurfaceRows<'a>(Vec<(Option<&'a SurfaceId>, &'a ProceduralSurface)>);
-
-#[cfg(test)]
-impl Serialize for ProceduralSurfaceRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a SurfaceId,
-            procedural: &'a ProceduralSurface,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralSurfaceRow", 4)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("surface", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                if let Some(bounds) = self.procedural.record_bounds() {
-                    state.serialize_field("record_bounds", &bounds)?;
-                }
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural surface {} has no unique owning surface",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct ProceduralCurveRows<'a>(Vec<(Option<&'a CurveId>, &'a ProceduralCurve)>);
-
-#[cfg(test)]
-impl Serialize for ProceduralCurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a CurveId,
-            procedural: &'a ProceduralCurve,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralCurveRow", 3)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("curve", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural curve {} has no unique owning curve",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
         }
         sequence.end()
     }
@@ -1286,7 +1220,10 @@ impl Topology {
             let owners = self.procedural_curve_owners();
             self.procedural_curves
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| ProceduralWire {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         let surfaces = if self.procedural_surfaces.is_empty() {
@@ -1295,15 +1232,18 @@ impl Topology {
             let owners = self.procedural_surface_owners();
             self.procedural_surfaces
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| ProceduralWire {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         GeometrySnapshot {
             geometry: self,
             tessellations: &model.tessellations,
             kind,
-            curves: ProceduralCurveRows(curves),
-            surfaces: ProceduralSurfaceRows(surfaces),
+            curves,
+            surfaces,
         }
     }
 }

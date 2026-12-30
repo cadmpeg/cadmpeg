@@ -193,7 +193,7 @@ impl Serialize for CurveWire<'_> {
     }
 }
 
-trait ProceduralWireCarrier: procedural::ProceduralCarrier {
+pub(crate) trait ProceduralWireCarrier: procedural::ProceduralCarrier {
     fn serialize_row<S: Serializer>(
         owner: Self::Id,
         procedural: &Self::Construction,
@@ -221,9 +221,9 @@ impl ProceduralWireCarrier for Curve {
     }
 }
 
-struct ProceduralWire<'a, C: ProceduralWireCarrier> {
-    owner: Option<&'a C::Id>,
-    procedural: &'a C::Construction,
+pub(crate) struct ProceduralWire<'a, C: ProceduralWireCarrier> {
+    pub(crate) owner: Option<&'a C::Id>,
+    pub(crate) procedural: &'a C::Construction,
 }
 
 impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
@@ -617,6 +617,23 @@ impl<'a, Id> ProceduralOwners<'a, Id> {
             Some((C::construction_id_str(construction), carrier.id()))
         }))
     }
+}
+
+/// Every carrier that states each procedural construction as its own, in the
+/// order of `carriers`. A sound model lists one carrier for each construction.
+pub fn procedural_carriers<C: procedural::ProceduralCarrier>(
+    carriers: &[C],
+) -> HashMap<&str, Vec<&C>, FastBuildHasher> {
+    let mut by_construction = HashMap::<&str, Vec<&C>, FastBuildHasher>::default();
+    for carrier in carriers {
+        if let Some(construction) = carrier.procedural_construction() {
+            by_construction
+                .entry(C::construction_id_str(construction))
+                .or_default()
+                .push(carrier);
+        }
+    }
+    by_construction
 }
 
 impl Topology {
