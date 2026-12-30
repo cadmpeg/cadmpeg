@@ -783,3 +783,28 @@ fn the_line_records_of_a_sketch_include_the_projected_ones() {
     payload[first - 14..first - 10].copy_from_slice(&4_u32.to_le_bytes());
     assert_eq!(line_records(&payload, points[0]), None);
 }
+
+/// `docs/formats/sldprt.md`, "Sketch objects": a point record of mask `10 00` or `5e 00` writes two
+/// coordinates and keeps its place in the point array, and one of mask `5e 00` is a helper.
+#[test]
+fn a_point_array_holds_the_points_of_a_text_and_of_mask_10() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let places = [[0.01, 0.02], [0.03, 0.0], [0.0, 0.04]];
+    let points = places.map(|[u, v]| point(&mut payload, u, v));
+    for (at, mask) in points.into_iter().zip([0x5e_u16, 0x10, 0x1e]) {
+        payload[at + 64..at + 66].copy_from_slice(&mask.to_le_bytes());
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let line = curve(&mut payload, 1, 2, 0, None);
+
+    let lists = SketchRecordLists::new(&payload);
+    let ends = [Some(points[1]), Some(points[2])];
+    assert_eq!(lists.curve_points(&payload, line), Some(ends));
+    for (at, place) in points.into_iter().zip(places) {
+        assert_eq!(point_coordinates(&payload, at), Some(place));
+    }
+    let helpers = points.map(|at| helper_record(&payload, &lists, at, None));
+    assert_eq!(helpers[0], Some(Helper::Stated));
+    assert_eq!(helpers[1], helpers[2]);
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The digests of a document, and the canonical JSON they are taken from.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::hash::digest::Sha256Digest;
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::CanonicalJsonError;
@@ -252,7 +254,12 @@ impl crate::past_bounds::Sink for Rendered<'_> {
                     .pop_recycled(SHARED_BATCH_BYTES)
                     .unwrap_or_else(|| Vec::with_capacity(SHARED_BATCH_BYTES));
             }
-            let take = bytes.len().min(SHARED_BATCH_BYTES - self.batch.len());
+            let Some(space) = SHARED_BATCH_BYTES.checked_sub(self.batch.len()) else {
+                let full = std::mem::take(&mut self.batch);
+                self.emit_shared(spool, full);
+                continue;
+            };
+            let take = bytes.len().min(space);
             self.batch.extend_from_slice(&bytes[..take]);
             bytes = &bytes[take..];
             if self.batch.len() == SHARED_BATCH_BYTES {

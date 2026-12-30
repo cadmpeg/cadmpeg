@@ -4,6 +4,7 @@
 use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
+use crate::uniqueness::UniqueById;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     document::CadIr,
@@ -11,6 +12,7 @@ use cadmpeg_ir::{
     math::{Point3, Vector3},
     AnnotationBuilder,
 };
+use std::collections::BTreeSet;
 
 pub(in crate::decode) fn transfer_active_boundary_planes(
     ctx: &DecodeContext<'_>,
@@ -99,41 +101,54 @@ pub(in crate::decode) enum CircleInterval {
     Admitted(cadmpeg_ir::scalar::IncreasingParameterInterval),
 }
 
-fn boundary_frame(
-    scan: &ContainerScan<'_>,
-    face: u32,
-) -> Option<crate::surface::PositionalCylinderFrame> {
-    if scan.surfaces.rows.iter().any(|row| row.id == face) {
-        return crate::surface::unique_surface_parameter(&scan.surfaces.parameters, face)?
-            .positional_cylinder_frame();
+/// The stored cylinder frames of the faces, and the parameters of the curves,
+/// that bound a revolution edge.
+pub(in crate::decode) struct RevolutionBoundaries<'a> {
+    visible: BTreeSet<u32>,
+    nonvisible: BTreeSet<u32>,
+    surfaces: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
+    datum_cylinders: UniqueById<'a, crate::datum::DatumCylinder>,
+    curves: UniqueById<'a, crate::curve::CurveParameterRecord>,
+}
+
+impl<'a> RevolutionBoundaries<'a> {
+    pub(in crate::decode) fn new(scan: &'a ContainerScan<'_>) -> Self {
+        let ids = |rows: &[crate::surface::SurfaceRow]| rows.iter().map(|row| row.id).collect();
+        Self {
+            visible: ids(&scan.surfaces.rows),
+            nonvisible: ids(&scan.surfaces.nonvisible_rows),
+            surfaces: UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id),
+            datum_cylinders: UniqueById::new(&scan.planes.datum_cylinders, |cylinder| cylinder.id),
+            curves: UniqueById::new(&scan.curves.parameters, |record| record.curve_id),
+        }
     }
-    if scan
-        .surfaces
-        .nonvisible_rows
-        .iter()
-        .any(|row| row.id == face)
-    {
-        return None;
+
+    fn frame(&self, face: u32) -> Option<crate::surface::PositionalCylinderFrame> {
+        if self.visible.contains(&face) {
+            return self.surfaces.get(face)?.positional_cylinder_frame();
+        }
+        if self.nonvisible.contains(&face) {
+            return None;
+        }
+        self.datum_cylinders
+            .get(face)
+            .map(|cylinder| cylinder.frame)
     }
-    crate::uniqueness::exactly_one(
-        scan.planes
-            .datum_cylinders
-            .iter()
-            .filter(|cylinder| cylinder.id == face),
-    )
-    .map(|cylinder| cylinder.frame)
 }
 
 pub(in crate::decode) fn circle_parameter_range(
-    scan: &ContainerScan<'_>,
+    boundaries: &RevolutionBoundaries<'_>,
     geometry: &mut cadmpeg_ir::geometry::CurveGeometry,
     faces: [u32; 2],
     points: [[f64; 3]; 2],
     curve_id: u32,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> CircleInterval {
-    let frames = faces
-        .map(|face| boundary_frame(scan, face).filter(|frame| frame.parameter_bounds().is_some()));
+    let frames = faces.map(|face| {
+        boundaries
+            .frame(face)
+            .filter(|frame| frame.parameter_bounds().is_some())
+    });
     if !matches!(
         geometry.solved(),
         Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(_))
@@ -168,23 +183,18 @@ pub(in crate::decode) fn circle_parameter_range(
 }
 
 pub(in crate::decode) fn generator_carrier(
-    scan: &ContainerScan<'_>,
+    boundaries: &RevolutionBoundaries<'_>,
     row: &crate::curve::CurveTopologyRow,
     points: [[f64; 3]; 2],
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
-    let record = crate::uniqueness::exactly_one(
-        scan.curves
-            .parameters
-            .iter()
-            .filter(|record| record.curve_id == row.id),
-    )?;
+    let record = boundaries.curves.get(row.id)?;
     matches!(record.type_byte, 0x00 | 0x01 | 0x06 | 0x08).then_some(())?;
     (record.type_byte == row.type_byte).then_some(())?;
     let [Some(first_face), Some(second_face)] = row.faces else {
         return None;
     };
     let patches = [first_face, second_face].map(|face| {
-        let frame = boundary_frame(scan, face.get())?;
+        let frame = boundaries.frame(face.get())?;
         let bounds = frame.parameter_bounds()?;
         Some(CylinderPatch { frame, bounds }).filter(CylinderPatch::is_partial)
     });

@@ -10,6 +10,8 @@
 //! error. A saved-cache disagreement or an unavailable comparison is a
 //! warning.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::{fast_map_with_capacity, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -504,7 +506,18 @@ fn aggregate_view_counts(
                 "declared number of views (sum across definitions): stated {total}, recovered {actual}"
             )
         });
-        let delta = i128::from(actual) - i128::from(total);
+        let Some(delta) = i128::from(actual).checked_sub(i128::from(total)) else {
+            for (idx, _) in entries {
+                results.insert(
+                    idx,
+                    Err((
+                        Gap::SubjectUnavailable,
+                        "view count difference overflow".to_owned(),
+                    )),
+                );
+            }
+            continue;
+        };
         for (idx, _) in entries {
             results.insert(
                 idx,
@@ -561,7 +574,10 @@ fn aggregate_only_occurrence_findings(ir: &CadIr) -> Vec<Finding> {
     }
     let mut shared_prototypes: BTreeMap<&str, usize> = BTreeMap::new();
     for occ in &ir.model.occurrences {
-        *shared_prototypes.entry(occ.prototype.as_str()).or_default() += 1;
+        let slot = shared_prototypes.entry(occ.prototype.as_str()).or_default();
+        if let Some(next) = slot.checked_add(1_usize) {
+            *slot = next;
+        }
     }
     if shared_prototypes.values().any(|&count| count >= 2) {
         vec![Finding::new(
@@ -1086,7 +1102,9 @@ fn compare_count(
         }
     };
 
-    let delta = i128::from(actual) - i128::from(declared);
+    let delta = i128::from(actual)
+        .checked_sub(i128::from(declared))
+        .ok_or_else(|| Unmeasured::gap(Gap::SubjectUnavailable, "count difference overflow"))?;
     let mismatch = (actual != declared).then(|| {
         format!(
             "declared {} for {scope_desc}: stated {declared}, recovered {actual}",
