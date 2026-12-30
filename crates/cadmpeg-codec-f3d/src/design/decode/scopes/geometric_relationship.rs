@@ -580,6 +580,16 @@ pub(super) fn pose_losses(
     };
     let mut losses = Vec::new();
     for (lane, operand) in relationship.operands.iter().enumerate() {
+        if operand.occurrence_path.is_empty()
+            && !reader
+                .open_frame(operand.table)
+                .is_some_and(crate::xref::operation_pose::table_header_reads)
+        {
+            losses.push(crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+                "{}: the operation table {} of an operand is not read, so the connector states no occurrence context.",
+                scope.id, operand.table,
+            )));
+        }
         let before = reader
             .history(operand.table)
             .map(|history| poses_before(&history, scope.record_index));

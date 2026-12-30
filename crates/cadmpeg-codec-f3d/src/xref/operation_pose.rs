@@ -176,6 +176,14 @@ struct TableHeader {
     next_offset: usize,
 }
 
+/// Whether a form of the version-4 table reads the header of `body`, with or
+/// without an occurrence path.
+pub(crate) fn table_header_reads(body: &[u8]) -> bool {
+    TableForm::of_version(4)
+        .iter()
+        .any(|form| parse_header(body, *form).is_some())
+}
+
 pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
     path_record_indices_for_version(4, body)
 }
