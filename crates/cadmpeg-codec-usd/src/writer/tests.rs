@@ -1587,6 +1587,7 @@ fn instance_bodies_replace_shared_prototype_bodies_in_usd_output() {
 fn mirrored_occurrence_transform_round_trips_with_negative_determinant() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::transform::Transform;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
@@ -1601,7 +1602,6 @@ fn mirrored_occurrence_transform_round_trips_with_negative_determinant() {
     part.bodies = vec![base_body];
     let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
     root.occurrences = vec![occ_id.clone()];
-    use cadmpeg_ir::scalar::FiniteReal;
     let o = FiniteReal::ZERO;
     let i = FiniteReal::ONE;
     let n = FiniteReal::NEG_ONE;

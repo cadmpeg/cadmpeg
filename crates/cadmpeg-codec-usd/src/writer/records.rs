@@ -1079,7 +1079,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             )
             .max(t0)
             .max(t1)
-            .max(pcurve.fit_tolerance().map_or(0.0, |t| t.get()));
+            .max(
+                pcurve
+                    .fit_tolerance()
+                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+            );
         let expected = match coedge.sense {
             Sense::Forward => [v0, v1],
             Sense::Reversed => [v1, v0],

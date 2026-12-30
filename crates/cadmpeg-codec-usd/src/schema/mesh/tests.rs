@@ -271,7 +271,7 @@ fn a_hole_index_that_names_no_face_is_reported() {
     for (holes, reported) in [("[-1]", true), ("[999]", true), ("[0]", false)] {
         let body = format!("{faces}\nint[] holeIndices = {holes}");
         with_layer(&mesh_layer(&body), |stage, issues| {
-            let _ = read(stage, &stage.prims[0], issues);
+            drop(read(stage, &stage.prims[0], issues));
             let malformed = issues
                 .malformed
                 .iter()

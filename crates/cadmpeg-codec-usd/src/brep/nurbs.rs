@@ -137,7 +137,7 @@ fn sample_bracket<F: Fn(usize) -> f64>(
     let Some(last) = len.checked_sub(1) else {
         return domain;
     };
-    let left = at(best_idx.checked_sub(1).unwrap_or(0));
+    let left = best_idx.checked_sub(1).map_or_else(|| at(0), &at);
     let right = at(best_idx.checked_add(1).map_or(last, |next| next.min(last)));
     [left, right]
 }
