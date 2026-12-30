@@ -2890,6 +2890,36 @@ impl ConsolidatedCarrierChart {
     }
 }
 
+// Exactness bounds for matching two plane carrier frames (matches the `f32`
+// coordinate precision used by consolidated plane records).
+const PLANE_OFFSET_TOLERANCE: f64 = 2.0e-3;
+const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
+
+fn plane_rigid_chart(
+    source_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+    face_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+) -> Option<ConsolidatedCarrierChart> {
+    let source_u = *source_plane.frame().reference().as_raw();
+    let source_v = source_plane.frame().axis().as_raw().cross(source_u);
+    let face_u = *face_plane.frame().reference().as_raw();
+    let face_v = face_plane.frame().axis().as_raw().cross(face_u);
+    let offset = source_plane
+        .origin()
+        .get()
+        .vector_from(face_plane.origin().get());
+    let face_axis = *face_plane.frame().axis().as_raw();
+    let source_axis = *source_plane.frame().axis().as_raw();
+    let compatible = source_axis.cross(face_axis).norm() <= PLANE_NORMAL_TOLERANCE
+        && source_axis.dot(offset).abs() <= PLANE_OFFSET_TOLERANCE;
+    compatible.then_some(ConsolidatedCarrierChart::Rigid {
+        linear: [
+            [source_u.dot(face_u), source_v.dot(face_u)],
+            [source_u.dot(face_v), source_v.dot(face_v)],
+        ],
+        offset: [offset.dot(face_u), offset.dot(face_v)],
+    })
+}
+
 fn consolidated_jet_pcurve(
     pcurve: &crate::wire::records::ConsolidatedPcurve,
     chart: &ConsolidatedCarrierChart,
