@@ -1971,9 +1971,8 @@ fn light_record_without_attributes_drains_wrapper_crc_warning() {
         crate::presentation::LIGHT.to_wire(),
         &[0x10],
     );
-    // Flip the class-data CRC byte (before the trailing 12-byte TCODE_CLASS_END).
-    let crc_byte = wrapper.len() - 12 - 1;
-    wrapper[crc_byte] ^= 1;
+    // Flip the class-UUID chunk CRC byte (outer 12B + uuid chunk 12B hdr + 16B uuid + 4B crc - 1).
+    wrapper[43] ^= 1;
     wrapper.extend(crate::test_support::test_dump::short_chunk(
         ArchiveVersion::V8,
         crate::presentation::LIGHT_RECORD_END,
