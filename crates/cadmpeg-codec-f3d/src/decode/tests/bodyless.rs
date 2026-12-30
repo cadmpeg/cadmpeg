@@ -497,7 +497,7 @@ fn release_projection_inputs_prunes_annotations_of_dropped_records() {
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::annotations::AnnotationKey;
     use cadmpeg_ir::assets::{Asset, AssetContent};
-    use cadmpeg_ir::ids::{AssetId, Identity};
+    use cadmpeg_ir::ids::Identity;
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::Exactness;
 
@@ -511,12 +511,12 @@ fn release_projection_inputs_prunes_annotations_of_dropped_records() {
     let token = cadmpeg_ir::Codec::native_token(&crate::F3dCodec);
     let mut ir = cadmpeg_ir::CadIr::empty();
     let make_rec = |id: &str| {
-        let mut fields = cadmpeg_core::serde_erase::json::Value::Object(Default::default());
-        fields["id"] = cadmpeg_core::json!(id);
-        let cadmpeg_core::serde_erase::json::Value::Object(map) = fields else {
-            unreachable!();
-        };
-        NativeRecord::new(Identity::new(id).unwrap(), map).unwrap()
+        let fields = cadmpeg_core::json!({"id": id});
+        NativeRecord::new(
+            Identity::new(id).unwrap(),
+            fields.as_object().unwrap().clone(),
+        )
+        .unwrap()
     };
     let delta_id = "f3d:native:delta#1";
     let other_id = "f3d:native:other#2";
@@ -542,7 +542,7 @@ fn release_projection_inputs_prunes_annotations_of_dropped_records() {
         );
     }
     let asset = Asset::try_new(
-        AssetId::mint("f3d:asset:a#1").unwrap(),
+        cadmpeg_f3d_native::ids::neutral_asset_id("a"),
         None,
         None,
         AssetContent::External {
