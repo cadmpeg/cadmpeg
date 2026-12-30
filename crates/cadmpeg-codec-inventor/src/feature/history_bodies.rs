@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
-use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::content::{payload, same_content};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
@@ -136,29 +136,13 @@ struct Extent {
     name_bytes: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = slot)]
 pub(crate) enum Open {
     Reference,
     Kind,
     Edge,
     Rule,
-}
-
-impl Open {
-    const fn slot(self) -> usize {
-        match self {
-            Self::Reference => 0,
-            Self::Kind => 1,
-            Self::Edge => 2,
-            Self::Rule => 3,
-        }
-    }
-}
-
-impl Outcome {
-    pub(crate) fn not_closed(&self) -> usize {
-        self.open.iter().sum()
-    }
 }
 
 fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
@@ -330,14 +314,16 @@ pub(crate) fn build(
             let budget = if priority { &head_work } else { &extra_work };
             let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
                 match with_state_table(ctx, source.archive, versions, |state_ctx, table| {
-                    let decoded = inspect_with_source_carriers(
+                    let decoded = inspect(
                         state_ctx,
                         table,
-                        bytes,
-                        Some(&header.metadata),
-                        &carriers,
-                        &stream,
-                        cadmpeg_asm::asm_format!("inventor"),
+                        DecodeOptions {
+                            header: Some(&header.metadata),
+                            source_bytes: Some(bytes),
+                            subtypes: SubtypeSource::Carriers(&carriers),
+                            stream: &stream,
+                            format: cadmpeg_asm::asm_format!("inventor"),
+                        },
                     );
                     carriers.end_table();
                     let mut brep = decoded?;
@@ -395,10 +381,7 @@ pub(crate) fn build(
                             continue;
                         }
                     }
-                    Ok(None) => {
-                        built.outcome.undecoded += 1;
-                        continue;
-                    }
+                    Ok(None) => Unbuilt::Undecoded,
                     Err(why) => why,
                 };
                 match why {
@@ -458,7 +441,10 @@ fn release_current(
     };
     let current = cadmpeg_core::decode::unique_index((0..closed.active_count).filter_map(|slot| {
         let record = archive.get(&slot)?;
-        match (record.head(), record.chunk(1)) {
+        match (
+            super::naming_attribute::record_head(record),
+            record.chunk(1),
+        ) {
             ("body", Some(Token::Long(key))) => Some((*key, slot)),
             _ => None,
         }

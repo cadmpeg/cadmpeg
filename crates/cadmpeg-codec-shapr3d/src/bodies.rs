@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
@@ -34,8 +34,6 @@ use cadmpeg_parasolid::stream;
 use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
-use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
-use cadmpeg_parasolid::xt::emitted::project::EdgeAdmission;
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
@@ -44,13 +42,10 @@ use cadmpeg_parasolid::xt::identity::{
 use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
-    XtProjectionSite,
-};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
@@ -129,10 +124,7 @@ pub(crate) fn decode_bodies(
         GivenUpPart::commit_all(sink.given_up, ctx, ir, source_fidelity, losses)?;
     }
 
-    let transferred = !ir.geometry.bodies.is_empty()
-        || !ir.geometry.faces.is_empty()
-        || !ir.geometry.surfaces.is_empty()
-        || !ir.geometry.points.is_empty();
+    let transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
     Ok(BodyDecodeOutcome {
         transferred,
         scan_capped,
@@ -704,46 +696,6 @@ impl XtIdentityProfile for Shapr3dIdentity {
     }
 }
 
-struct CompletionPolicy<'p>(ParasolidProjectionPolicy<'p>);
-
-impl EmittedProjectionHost for CompletionPolicy<'_> {
-    fn profiles(&self) -> XtProfiles<'_> {
-        self.0.profiles()
-    }
-
-    fn identity_key(
-        &self,
-        site: XtProjectionSite,
-        candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        if candidate.composite.is_some() {
-            return XtKeySources::Composite;
-        }
-        self.0.identity_key(site, candidate)
-    }
-
-    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        self.0.annotation_label(site)
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        self.0.annotation_exactness(site)
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        self.0.annotation_fields(site)
-    }
-}
-
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        self.0.charge_entities(1, "admit Shapr3D B-rep entity")?;
-        Ok(())
-    }
-}
-
 struct BodyHost {
     name: StreamName,
     scope: String,
@@ -849,16 +801,13 @@ impl XtHostHooks for BodyHost {
         stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.retained,
+            stream.bytes,
             "retain Shapr3D Parasolid transmit bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
-        self.retained = true;
-        Ok(())
+            unknown,
+        )
     }
 
     fn stream_name(&self, _stream_index: usize, _stream: &XtStream<'_>) -> Option<StreamName> {
@@ -1010,20 +959,15 @@ fn decode_one_body(
         }
     };
 
-    let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
+    let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
-        None,
-        &mut decoded,
-        &CompletionPolicy(ParasolidProjectionPolicy::new(profiles)),
+        profiles,
         &name,
-        &mut Admission(ctx),
+        "admit Shapr3D B-rep entity",
+        &cadmpeg_ir::identity_namespace!("shapr3d", "brep", "torus-sheet"),
+        |loss| Shapr3dLossCode::BodyPartial.note(format!("{label}: {loss}")),
     )?;
-    decoded.state_rail_orders(ctx, None)?;
-    cadmpeg_parasolid::xt::project::retain_live_annotations(
-        &decoded.ir,
-        &decoded.unknowns,
-        &mut decoded.annotations,
-    );
+    losses.extend(carrier_losses);
 
     let mut local_given_up = std::mem::take(&mut decoded.given_up);
     losses.extend(decoded.give_up_parts(
@@ -1047,14 +991,10 @@ fn decode_one_body(
         losses.push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {issue}")));
     }
     for loss in completion_losses(&decoded.ir, &decoded.stats) {
-        let text = match loss {
-            XtCompletionLoss::PhasesBounded(t)
-            | XtCompletionLoss::LanesUnresolved(t)
-            | XtCompletionLoss::IntersectionsRejected(t) => t,
-        };
+        let text = XtCompletionLoss::into_message(loss);
         losses.push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {text}")));
     }
-    for text in completion_messages(completion) {
+    for text in completion_messages {
         losses.push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {text}")));
     }
     for fact in &host.unresolved_attributes {
@@ -1102,36 +1042,14 @@ fn decode_one_body(
             }
         }
     }
-    if geometry.bodies.is_empty()
-        && geometry.surfaces.is_empty()
-        && geometry.points.is_empty()
-        && geometry.faces.is_empty()
-        && !holds_no_node(payload)
+    if geometry.bodies.is_empty() && !geometry.has_transferred_geometry() && !holds_no_node(payload)
     {
         losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
             "{label}: transmit stream framed but produced no bodies or geometry"
         )));
     }
 
-    ir.geometry.bodies.append(&mut geometry.bodies);
-    ir.geometry.regions.append(&mut geometry.regions);
-    ir.geometry.shells.append(&mut geometry.shells);
-    ir.geometry.faces.append(&mut geometry.faces);
-    ir.geometry.loops.append(&mut geometry.loops);
-    ir.geometry.coedges.append(&mut geometry.coedges);
-    ir.geometry.edges.append(&mut geometry.edges);
-    ir.geometry.vertices.append(&mut geometry.vertices);
-    ir.geometry.points.append(&mut geometry.points);
-    ir.geometry.surfaces.append(&mut geometry.surfaces);
-    ir.geometry
-        .procedural_surfaces
-        .append(&mut geometry.procedural_surfaces);
-    ir.geometry.curves.append(&mut geometry.curves);
-    ir.geometry
-        .procedural_curves
-        .append(&mut geometry.procedural_curves);
-    ir.geometry.pcurves.append(&mut geometry.pcurves);
-    ir.geometry.subds.append(&mut geometry.subds);
+    ir.geometry.append(decoded.ir.geometry);
     ir.model.attributes.append(&mut decoded.ir.model.attributes);
     unknowns.extend(decoded.unknowns);
     source_fidelity.annotations.append(decoded.annotations)?;
@@ -1165,38 +1083,6 @@ fn apply_source_overrides(body: &mut Body, source: &BodySource) {
     if let Some(transform) = source.transform {
         body.transform = Some(transform);
     }
-}
-
-fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {
-    let mut messages = Vec::new();
-    if completion.refined > 0 {
-        messages.push(format!(
-            "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
-            completion.refined
-        ));
-    }
-    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
-    if completion.blends.dropped.support > 0 {
-        messages.push(format!(
-            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped.support
-        ));
-    }
-    if completion.blends.dropped.coedges > 0 {
-        messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
-            completion.blends.dropped.coedges
-        ));
-    }
-    if completion.fitted > 0 {
-        messages.push(format!(
-            "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
-            completion.fitted,
-            cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-        ));
-    }
-    messages.extend(completion.derived.refusals);
-    messages
 }
 
 #[cfg(test)]

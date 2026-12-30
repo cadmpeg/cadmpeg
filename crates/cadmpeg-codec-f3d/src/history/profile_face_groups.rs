@@ -3,7 +3,7 @@
 
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
-use super::topology_rows::surface_of_face;
+use super::topology_rows::{surface_of_face, FacePlanes};
 use crate::design::scope_members::{OperandPlaces, ScopeGroups};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
@@ -139,13 +139,14 @@ pub(super) fn profile_face_group_cardinality_candidates(
     member_count: usize,
 ) -> Option<Vec<i64>> {
     let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
+    let surfaces = FacePlanes::new(topology);
     let mut faces_by_carrier = FastMap::<i64, Vec<i64>>::default();
     for face in changed_faces
         .iter()
         .copied()
         .filter(|face| preceding_faces.contains(*face))
     {
-        if let Some(carrier) = surface_of_face(topology, face) {
+        if let Some(carrier) = surfaces.surface(face) {
             faces_by_carrier.entry(carrier).or_default().push(face);
         }
     }

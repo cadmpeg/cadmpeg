@@ -57,25 +57,39 @@ fn surfaces(bytes: &[u8]) -> (Vec<Surface>, Vec<CarrierRefusal>) {
 }
 
 fn curves(bytes: &[u8]) -> (Vec<Curve>, Vec<CarrierRefusal>) {
-    scanned(bytes, decode_curve_lanes)
+    let (curves, _, refusals) = curve_lanes(bytes);
+    (
+        curves,
+        refusals
+            .into_iter()
+            .filter(|refusal| refusal.family == "B_CURVE")
+            .collect(),
+    )
 }
 
 fn pcurves(bytes: &[u8]) -> (Vec<Pcurve>, Vec<CarrierRefusal>) {
-    scanned(bytes, decode_curve_lanes)
+    let (_, pcurves, refusals) = curve_lanes(bytes);
+    (
+        pcurves,
+        refusals
+            .into_iter()
+            .filter(|refusal| refusal.family == "B_CURVE pcurve")
+            .collect(),
+    )
 }
 
-fn decode_curve_lanes<T: super::BCurveCarrier>(
-    graph: &Graph,
-    lanes: &super::Lanes<'_>,
-    refusals: &mut Vec<CarrierRefusal>,
-) -> Vec<T> {
-    super::decode_b_curves(
-        graph,
+fn curve_lanes(bytes: &[u8]) -> (Vec<Curve>, Vec<Pcurve>, Vec<CarrierRefusal>) {
+    let graph = Graph::parse(bytes, &FIXTURE_LAYOUT);
+    let lanes = super::scanned_lanes(&FIXTURE_LAYOUT.nurbs(), bytes, &graph);
+    let mut refusals = Vec::new();
+    let (curves, pcurves) = super::decode_b_curves(
+        &graph,
         &lanes.arrays,
         &lanes.curve_payloads,
         &lanes.curve_descriptors,
-        refusals,
-    )
+        &mut refusals,
+    );
+    (curves, pcurves, refusals)
 }
 
 #[test]

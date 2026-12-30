@@ -7,7 +7,7 @@ use cadmpeg_ir::math::Point3;
 
 use super::super::{edge_alignment, trimmed_face, Patch, Use, GAP_MM};
 use super::face_passes::{
-    add_site, agreed, agreed_point, keep_agreeing_point, KnownVertices, Sites, ANCHOR_AGREEMENT_MM,
+    add_site, agreed, keep_agreeing_point, one_point, KnownVertices, Sites, ANCHOR_AGREEMENT_MM,
     DISPUTED_VERTEX_PENALTY,
 };
 
@@ -40,7 +40,9 @@ impl PrimarySites {
                 continue;
             }
             let points = points.into_values().collect::<Option<Vec<_>>>();
-            if let Some(point) = points.and_then(|points| agreed_point(points.into_iter())) {
+            if let Some(point) =
+                points.and_then(|points| one_point(points.into_iter(), ANCHOR_AGREEMENT_MM))
+            {
                 output.entry(body).or_default().insert(vertex, point);
             }
         }

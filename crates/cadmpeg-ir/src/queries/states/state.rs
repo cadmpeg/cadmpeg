@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 
 use super::{records, reserve_arenas, Arena, Located};
@@ -28,45 +27,11 @@ pub(super) mod graph;
 mod graph;
 
 pub use graph::RefGraph;
-use graph::Slots;
-
-#[derive(Default)]
-struct ScratchMarks {
-    words: Vec<u64>,
-    touched: Vec<u32>,
-}
-
-impl ScratchMarks {
-    fn reset(&mut self, len: usize) {
-        for word in self.touched.drain(..) {
-            self.words[index_from_u32(word)] = 0;
-        }
-        let needed = len.div_ceil(64);
-        if self.words.len() < needed {
-            self.words.resize(needed, 0);
-        }
-    }
-
-    #[inline]
-    fn insert(&mut self, id: u32) -> bool {
-        let (word, bit) = (index_from_u32(id / 64), 1_u64 << (id % 64));
-        let Some(slot) = self.words.get_mut(word) else {
-            return false;
-        };
-        if *slot & bit != 0 {
-            return false;
-        }
-        if *slot == 0 {
-            self.touched.push(id / 64);
-        }
-        *slot |= bit;
-        true
-    }
-}
+use graph::{Marks, Slots};
 
 #[derive(Default)]
 struct StateScratch {
-    primary: ScratchMarks,
+    primary: Marks,
     pending: Vec<u32>,
 }
 

@@ -175,6 +175,33 @@ pub(super) fn operand_places_hold<'a>(
         && places_hold(&scope.operand_places, groups, selects_operand)
 }
 
+/// Whether each stored tool entity of `scope` belongs to one tool of a
+/// `Combine` that stores no cross-document body.
+pub(super) fn combine_tool_entities_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    let references = scope.reference_members();
+    scope.combine_tool_entities.iter().all(|entity| {
+        let operation = references
+            .values()
+            .step_by(2)
+            .zip(references.values().skip(1).step_by(2))
+            .find(|(_, selection)| **selection == entity.record_index)
+            .map(|(operation, _)| *operation);
+        held.insert(entity.record_index)
+            && scope.combine_operation().is_some_and(|combine| {
+                combine.tools.iter().any(|tool| {
+                    tool.record_index == entity.record_index
+                        && tool.external_identity.is_none()
+                        && tool.legacy_external_identity.is_none()
+                })
+            })
+            && entity
+                .located
+                .as_ref()
+                .is_none_or(|located| Some(located.places.group_record_index) == operation)
+    })
+}
+
 fn places_hold<'a>(
     stored: &[DesignProfilePlaces],
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -1231,6 +1258,8 @@ pub(super) fn validate_parameter_scopes(
             None => scope.component_insert_placement().is_none_or(|placement| {
                 let relation = scope.reference_members().values().next().copied();
                 scope.reference_members().len() == 1
+                    && (placement.occurrence_key.is_none()
+                        || placement.carrier_record_index.is_some())
                     && placement.carrier_record_index.is_none_or(|carrier| {
                         relation.is_some_and(|relation| {
                             carrier != relation
@@ -1302,7 +1331,7 @@ pub(super) fn validate_parameter_scopes(
                             && (matrix
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
-                                || construction.carrier_moved())
+                                || construction.carrier_moved)
                     }
                     (393, _, Some(matrix)) => {
                         scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {
@@ -1895,6 +1924,7 @@ pub(super) fn validate_parameter_scopes(
             && extrude_profile_faces_hold(scope, &scope_groups)
             && extrude_cap_profile_holds(scope)
             && operand_places_hold(scope, &scope_groups)
+            && combine_tool_entities_hold(scope)
             && unique_index;
         if !valid {
             push_constant_finding(

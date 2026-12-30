@@ -204,7 +204,7 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
         frame: None,
-        axes: crate::sketch::read::SketchAxes::new(
+        axes: crate::sketch::read::PlaneFrame::new(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -909,13 +909,13 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic");
     let source = crate::sketch::read::ReadSketch {
         frame: {
-            let axes = crate::sketch::read::SketchAxes::new(
+            let axes = crate::sketch::read::PlaneFrame::new(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("placement");
-            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)
+            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())
         },
         ..sketch_read()
     };

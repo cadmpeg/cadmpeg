@@ -58,3 +58,15 @@ fn the_pieces_of_a_trimmed_line_are_one_carrier() {
     );
     assert_eq!(only_line_carrier_pair(&lines[..2], 1.0e-6, is_two), None);
 }
+
+#[test]
+fn angle_matches_accepts_reflex_angles() {
+    let x = line([0.0, 0.0], [10.0, 0.0]);
+    let y = line([0.0, 0.0], [0.0, 10.0]);
+    assert!(super::angle_matches(
+        x,
+        y,
+        3.0 * std::f64::consts::FRAC_PI_2,
+        1.0e-6
+    ));
+}

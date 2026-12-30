@@ -807,7 +807,12 @@ pub(in crate::families) fn try_decode_zero_entity(
         crate::families::zero_entity::records::zero_entity_records_in_range_checked(
             &scan.data, preamble,
         );
-    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_from_records(&scan.data, &records, refusal);
+    let surfaces = match crate::families::zero_entity::records::zero_entity_surfaces_from_records(
+        ctx, &scan.data, &records, refusal,
+    ) {
+        Ok(surfaces) => surfaces,
+        Err(error) => return Some(Err(error)),
+    };
     if surfaces.is_empty() {
         return None;
     }

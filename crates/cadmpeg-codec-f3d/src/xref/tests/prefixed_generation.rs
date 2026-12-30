@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact legacy placements with a one-byte ordinal prefix.
 
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::compact_generation::carrier;
@@ -10,8 +11,9 @@ use crate::loss::F3dLossCode;
 use crate::test_support::component_design::{nested_local_component_design_with, ExtraRecord};
 use crate::test_support::component_insert_fixture::unbound_matrix_insert;
 use crate::test_support::{
-    local_reference, lp_ascii, lp_utf16, typed_cross_document_reference, typed_local_reference,
+    local_reference, lp_utf16, typed_cross_document_reference, typed_local_reference,
 };
+use cadmpeg_test_support::bytes::push_lp;
 use cadmpeg_test_support::losses::given_up_stream;
 
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
@@ -68,7 +70,7 @@ impl Prelude {
         let mut bytes = self.object.clone();
         bytes.extend_from_slice(&u32::try_from(self.names.len()).unwrap().to_le_bytes());
         for name in &self.names {
-            lp_ascii(&mut bytes, name);
+            push_lp(&mut bytes, name);
         }
         bytes.push(self.flag);
         bytes.extend(local_reference(self.record));
@@ -78,7 +80,7 @@ impl Prelude {
         bytes.push(1);
         bytes.extend_from_slice(&71_u64.to_le_bytes());
         bytes.push(0);
-        lp_ascii(&mut bytes, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
+        push_lp(&mut bytes, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
         bytes.push(0);
         lp_utf16(&mut bytes, "0_10");
         bytes
@@ -279,6 +281,19 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         let occurrences = &decoded.ir().model.occurrences;
         assert_eq!(occurrences.len(), if joined { 1 } else { 2 });
         assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let key = native.design_parameter_scopes[0].component_insert_occurrence_key();
+        let placed = native.xref_references[0]
+            .placement_source
+            .as_ref()
+            .and_then(|source| source.occurrence_guid.as_ref());
+        assert_eq!(key.is_some(), joined);
+        assert_eq!(
+            key,
+            placed
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
+                .filter(|_| joined)
+        );
         for code in [
             F3dLossCode::ComponentInsertContainerAssumed,
             F3dLossCode::ComponentInsertLegacyFrameAssumed,
@@ -288,7 +303,70 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         ] {
             assert_eq!(charged(&decoded, code), !joined, "{code:?}");
         }
+        if joined {
+            let (mut ir, _, _) = decoded.into_parts();
+            assert!(!scope_links_rejected(&ir));
+            if let DesignScopePayloadMut::ComponentInsert(slot) =
+                crate::test_support::native_fixture::f3d_native_mut(&mut ir).design_parameter_scopes
+                    [0]
+                .payload_mut()
+            {
+                let placement = slot.unresolved_placement.as_mut().unwrap();
+                placement.carrier_record_index = None;
+            }
+            assert!(scope_links_rejected(&ir));
+        }
     }
+}
+
+#[test]
+fn a_decode_charges_the_assumed_key_of_an_identity_insertion_carrier() {
+    let record = u32::try_from(RECORD).unwrap();
+    let mut bulk =
+        crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, record);
+    let base = u64::try_from(bulk.len()).unwrap();
+    let (insert, [relation, scope]) = unbound_matrix_insert(record, record + 1, [4.0, 5.0, 6.0]);
+    bulk.extend(insert);
+    let meta = super::design_metastream_with_records(
+        &[
+            (
+                super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+                "",
+                2,
+                "Component",
+                &[RECORD],
+            ),
+            (relation.0, "", 1, "Fusion", &[relation.1]),
+            (scope.0, "", 1, "Fusion", &[scope.1]),
+        ],
+        &[
+            (RECORD, 0),
+            (relation.1, base + relation.2),
+            (scope.1, base + scope.2),
+        ],
+    );
+    let decoded = decode(super::document_with_streams(ROLE, &meta, &bulk));
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    assert_eq!(
+        native.design_parameter_scopes[0].component_insert_occurrence_key(),
+        Some("66666666-7777-8888-9999-aaaaaaaaaaaa")
+    );
+    assert!(charged(
+        &decoded,
+        F3dLossCode::FeatureComponentInsertKeyAssumed
+    ));
+}
+
+fn scope_links_rejected(ir: &cadmpeg_ir::CadIr) -> bool {
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    let scope = native.design_parameter_scopes[0].id.as_str();
+    crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
+        .unwrap()
+        .iter()
+        .any(|finding| {
+            finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+                && finding.entity.as_deref() == Some(scope)
+        })
 }
 
 fn decode(document: Vec<u8>) -> DecodeResult {
@@ -420,9 +498,9 @@ fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4];
         typed_cross_document_reference(RECORD, super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, ROLE),
     ];
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, &class.to_string());
+    push_lp(&mut bytes, class.to_string());
     bytes.extend_from_slice(&entity.to_le_bytes());
-    lp_ascii(&mut bytes, "");
+    push_lp(&mut bytes, "");
     bytes.push(1);
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     for (discriminator, element) in (0_u32..).zip(elements) {
@@ -535,9 +613,9 @@ fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
 fn deriving_document() -> Vec<u8> {
     const ENTITY: u64 = 20;
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&ENTITY.to_le_bytes());
-    lp_ascii(&mut bulk, "");
+    push_lp(&mut bulk, "");
     bulk.push(1);
     bulk.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut bulk, crate::manifest::GENERATED_ASSET_FOLDER_GUID);
@@ -546,7 +624,7 @@ fn deriving_document() -> Vec<u8> {
     bulk.push(1);
     bulk.extend_from_slice(&71_u64.to_le_bytes());
     bulk.push(0);
-    lp_ascii(&mut bulk, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
+    push_lp(&mut bulk, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
     bulk.push(0);
     for text in ["source", "source", "ExternalDerived"] {
         lp_utf16(&mut bulk, text);
@@ -610,4 +688,21 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
             definition.storage,
             cadmpeg_ir::products::Storage::External(_)
         )));
+}
+
+#[test]
+fn an_identity_carrier_assumes_its_key_only_with_control_word_one() {
+    const CONTROL: usize = 93;
+    let mut carrier =
+        crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10);
+    assert_eq!(carrier.len(), 420);
+    assert_eq!(carrier[CONTROL - 1..=CONTROL + 1], [0, 1, 0]);
+    for (word, assumed) in [(1_u8, true), (0, false)] {
+        carrier[CONTROL] = word;
+        assert_eq!(
+            crate::xref::assumes_occurrence_key(&carrier).unwrap(),
+            assumed,
+            "control word {word}"
+        );
+    }
 }

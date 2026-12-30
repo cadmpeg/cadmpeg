@@ -286,7 +286,7 @@ pub(super) struct Parameter {
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
-    feature: Cell<u64>,
+    feature: RefCell<String>,
     values: RefCell<BTreeMap<String, Known>>,
     /// The parameters that the compound expressions of one feature need.
     formulas: RefCell<BTreeMap<ParameterId, Formula>>,
@@ -294,6 +294,9 @@ pub(super) struct Scope {
     unit_param_assumed: Cell<bool>,
     power_sign_assumed: Cell<bool>,
 }
+
+/// The key of a feature, with the parameters that it needs.
+pub(super) type Owned = (String, BTreeMap<ParameterId, Formula>);
 
 /// A parameter that the document does not store: a compound expression of a
 /// feature, to which its dimensions bind.
@@ -353,7 +356,7 @@ impl Scope {
         }
         Self {
             parameters,
-            feature: Cell::default(),
+            feature: RefCell::default(),
             values: RefCell::default(),
             formulas: RefCell::default(),
             rounded_counts: Cell::default(),
@@ -417,19 +420,25 @@ impl Scope {
 
     /// The parameter that holds `formula` for the feature that is read.
     pub(super) fn mint(&self, formula: Formula) -> ParameterId {
-        let id = make::parameter_id(&format!("{}:{}", self.feature.get(), formula.name()));
+        let id = make::parameter_id(&format!("{}:{}", self.feature.borrow(), formula.name()));
         self.formulas.borrow_mut().insert(id.clone(), formula);
         id
     }
 
-    /// Starts the feature `feature`.
-    pub(super) fn enter(&self, feature: u64) {
-        self.feature.set(feature);
+    /// Starts the feature whose key is `feature`.
+    pub(super) fn enter(&self, feature: String) {
+        self.feature.replace(feature);
     }
 
     /// The parameters that the feature that is read needs.
     pub(super) fn take_formulas(&self) -> BTreeMap<ParameterId, Formula> {
         self.formulas.take()
+    }
+
+    /// The expression `text` where it states a value of `kind` in terms that
+    /// are neutral.
+    pub(super) fn neutral(&self, text: &str, kind: Kind) -> Option<Node<ParameterRef>> {
+        self.parse(text, 0, true)?.0.in_kind(kind)
     }
 
     pub(super) fn knows(&self, name: &str) -> bool {

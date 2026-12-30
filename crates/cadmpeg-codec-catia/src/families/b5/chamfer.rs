@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id class-`3b` chamfer syntax and native source records.
 
-use cadmpeg_core::decode::View;
-
 use crate::families::chamfer::ChamferParameters;
+use crate::families::object_frames::object_stream_frames;
 use crate::wire::bytes::read_f64_array;
 use crate::wire::object_reference::ObjectReference;
 
@@ -37,22 +36,17 @@ pub(crate) fn payload(bytes: &[u8]) -> Option<([ObjectReference; 5], ChamferPara
 
 pub(crate) fn records(bytes: &[u8]) -> Vec<B5Chamfer> {
     let mut records = Vec::new();
-    let Some(last) = bytes.len().checked_sub(7) else {
-        return records;
-    };
-    for pos in memchr::memmem::find_iter(bytes, &[0xb5, 0x03, 0x3b]).take_while(|pos| *pos < last) {
-        let start = pos + 8;
-        let end = start + usize::from(bytes[pos + 3]);
-        let Some((references, parameters)) = bytes.get(start..end).and_then(payload) else {
+    for frame in object_stream_frames(bytes) {
+        if frame.family != 0xb5 || frame.class != 0x3b {
             continue;
-        };
-        let Some(object_id) = View::u32_le_at(bytes, pos + 4) else {
+        }
+        let Some((references, parameters)) = frame.payload(bytes).and_then(payload) else {
             continue;
         };
         records.push(B5Chamfer {
-            pos,
-            end,
-            object_id,
+            pos: frame.start,
+            end: frame.end,
+            object_id: frame.object_id,
             references,
             parameters,
         });

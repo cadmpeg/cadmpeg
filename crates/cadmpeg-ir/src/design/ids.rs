@@ -36,6 +36,36 @@ crate::ids::id_type!(
 );
 
 crate::ids::id_type!(
+    /// Identifies a weld.
+    WeldId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a cable route.
+    CableRouteId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a motion study.
+    MotionStudyId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a motion trace.
+    MotionTraceId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies a contact set.
+    ContactSetId, compose
+);
+
+crate::ids::id_type!(
+    /// Identifies the configuration rules of a scope.
+    ConfigurationRulesId, compose
+);
+
+crate::ids::id_type!(
     /// Identifies a constraint of a spatial sketch.
     SpatialSketchConstraintId
 );

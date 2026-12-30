@@ -22,7 +22,7 @@ use crate::surface::revolution::complete_rows;
 use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
 use super::super::sweep::nurbs::interpolation_spline_surface;
-use crate::vecmath::{dot, local_system_lanes};
+use crate::vecmath::{cross, dot, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
 
@@ -118,17 +118,7 @@ pub(in super::super) type PrototypeLocalFrame = ([f64; 3], [f64; 3], [f64; 3]);
 fn prototype_local_frame(
     record: &crate::surface::SurfacePrototypeRecord,
 ) -> Option<PrototypeLocalFrame> {
-    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &record.field("local_sys")?.value
-    else {
-        return None;
-    };
-    (array.dimensions() == 4 && array.count() == 3).then_some(())?;
-    let values: &[Option<f64>; 12] = array.values().try_into().ok()?;
-    let mut slots = [0.0; 12];
-    for (slot, value) in slots.iter_mut().zip(values) {
-        *slot = (*value)?;
-    }
-    slots.iter().all(|value| value.is_finite()).then_some(())?;
+    let slots = record.field("local_sys")?.value.local_system_slots()?;
     let [first, middle, third, origin] = local_system_lanes(slots);
     let first_norm = dot(first, first).sqrt();
     let reference = normalize(first)?;
@@ -154,9 +144,7 @@ fn prototype_local_frame(
             });
     let second = second_candidates.next()?;
     second_candidates.next().is_none().then_some(())?;
-    let axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(reference).cross(cadmpeg_ir::math::Vector3::from(second)),
-    ))?;
+    let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }
 
@@ -208,6 +196,22 @@ fn prototype_analytic_local_frame(
                     let slots = values.get();
                     let reference = [slots[0], slots[3], slots[6]];
                     let axis = [slots[2], slots[5], slots[8]];
+                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                }
+            }
+        }
+    }
+    if matches!(
+        record.family,
+        crate::surface::SurfacePrototypeFamily::Plane
+            | crate::surface::SurfacePrototypeFamily::Cylinder
+            | crate::surface::SurfacePrototypeFamily::Torus(_)
+    ) {
+        if let Some((values, end)) = crate::scalar::decode_grouped_frame_local_system_prefix(body) {
+            if end == body.len() || body.get(end..) == Some(&[0xe1]) {
+                if let Some((reference, axis)) = crate::scalar::rotation_plane_axes(values.as_raw())
+                {
+                    let slots = values.get();
                     return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
                 }
             }

@@ -308,12 +308,13 @@ pub(super) fn saved_toggle_records(
 }
 
 fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64)> {
-    let mut candidates = container
-        .entries
-        .iter()
-        .filter(|entry| entry.content() == EntryContent::SaveToggleInfo);
-    let entry = candidates.next()?;
-    if candidates.next().is_some() || entry.name != ENTRY_NAME {
+    let entry = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|entry| entry.content() == EntryContent::SaveToggleInfo),
+    )?;
+    if entry.name != ENTRY_NAME {
         return None;
     }
     let (source_offset, payload) = entry.payload_in(&container.data)?;

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
+    AngleSector, DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -340,7 +340,15 @@ impl SketchScope<'_> {
         };
         let typed = stated(kind, record, self.loci)
             .and_then(|stated| stated.typed(&mut &*self.loci, bound.as_ref(), false));
-        if let Some(Statement::Relations(relation, _)) = typed {
+        if let Some(Statement::Relations(mut relation, _)) = typed {
+            if kind == "angle" {
+                if let SketchRelation::Angle { sector, .. } = &mut relation {
+                    *sector = Some(AngleSector::Directed {
+                        second_reversed: record.get("flip").and_then(Value::as_bool) == Some(true),
+                        clockwise: false,
+                    });
+                }
+            }
             self.push(relations, name, relation, NativeOptions::new());
             return;
         }
@@ -536,11 +544,69 @@ fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelati
         }
         "length" => Stated::Length(curve("l")?),
         "line_angle" => Stated::AngleToAxis(whole("l")?, PrincipalEntity::XAxis),
-        "angle" if record.get("flip").and_then(Value::as_bool) != Some(true) => {
-            Stated::Angle(curves()?)
-        }
+        "angle" => Stated::Angle(curves()?),
         "radius" => radial(RadialMeasure::Radius)?,
         "diameter" => radial(RadialMeasure::Diameter)?,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::design::ops::sketch::{AngleSector, SketchRelation};
+    use cadmpeg_ir::design::stated_relation::EntityClass;
+
+    use super::super::expr::Scope;
+    use super::super::make;
+    use super::{Loci, SketchScope};
+
+    #[test]
+    fn a_flipped_angle_states_a_directed_sector() {
+        let mut loci = Loci::new("sketch");
+        let first = make::entity_id("a");
+        let second = make::entity_id("b");
+        loci.curves.insert(1, first.clone());
+        loci.curves.insert(2, second.clone());
+        loci.classes.insert(first, EntityClass::Line);
+        loci.classes.insert(second, EntityClass::Line);
+        let sketch = make::sketch_id("sketch");
+        let scope = Scope::of(&[]);
+        let reader = SketchScope {
+            key: "sketch",
+            sketch: &sketch,
+            loci: &loci,
+            scope: &scope,
+        };
+        for (flip, reversed) in [(false, false), (true, true)] {
+            let mut record = cadmpeg_core::json!({
+                "constraints": [{
+                    "type": "angle",
+                    "id": "ang",
+                    "a": 1,
+                    "b": 2,
+                    "value": 0.5
+                }]
+            });
+            if flip {
+                record["constraints"][0]["flip"] = cadmpeg_core::json!(true);
+            }
+            let relations = reader.relations(&record, None, &[]);
+            let sector =
+                relations
+                    .constraints
+                    .iter()
+                    .find_map(|constraint| match &constraint.relation {
+                        SketchRelation::Angle { sector, .. } => Some(sector.clone()),
+                        _ => None,
+                    });
+            assert_eq!(
+                sector,
+                Some(Some(AngleSector::Directed {
+                    second_reversed: reversed,
+                    clockwise: false,
+                })),
+                "flip {flip}"
+            );
+        }
+    }
 }

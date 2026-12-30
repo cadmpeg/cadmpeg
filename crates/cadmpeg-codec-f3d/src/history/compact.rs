@@ -261,7 +261,7 @@ mod tests {
                 bytes[body] = 0x0a;
             }
         }
-        let framing = HistoryFraming::scan(&bytes, 0);
+        let framing = HistoryFraming::scan(&bytes, RefWidth::Eight, 0);
         assert!(framing.delta_offsets.len() >= 16 && bytes.len() >= 256 << 10);
         bytes
     }
@@ -336,7 +336,7 @@ mod tests {
         );
         let stream = "test";
         let width = RefWidth::Eight;
-        let framing = HistoryFraming::scan(&bytes, 0);
+        let framing = HistoryFraming::scan(&bytes, width, 0);
         let (states, usage) = with_decode_context(|ctx| {
             let states =
                 super::super::read_states(ctx, &bytes, stream, width, &framing, None).unwrap();

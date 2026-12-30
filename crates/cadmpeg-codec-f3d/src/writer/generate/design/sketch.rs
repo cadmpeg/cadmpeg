@@ -57,7 +57,8 @@ const EXTRA_OFFSET: &str = "0.00 mm";
 
 /// An origin plane of the design, with the frame Fusion stores for a sketch
 /// on it (f3d.md §3.1, "Sketch placement on an origin plane").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = u32, start = 0, method = ordinal)]
 pub(super) enum OriginPlane {
     Xy,
     Xz,
@@ -103,14 +104,6 @@ impl OriginPlane {
             Self::Xy => "XY",
             Self::Xz => "XZ",
             Self::Yz => "YZ",
-        }
-    }
-
-    pub(super) const fn ordinal(self) -> u32 {
-        match self {
-            Self::Xy => 0,
-            Self::Xz => 1,
-            Self::Yz => 2,
         }
     }
 

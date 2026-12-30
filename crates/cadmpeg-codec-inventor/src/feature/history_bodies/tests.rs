@@ -663,7 +663,11 @@ fn a_bounded_base_body_that_the_current_geometry_holds_is_not_given_up() {
         } else {
             vec![(bounded.as_str(), Unbuilt::Bounded)]
         };
-        assert_eq!(given_up(&built), expected, "{ordinal} {key}");
+        let bounded_given_up: Vec<_> = given_up(&built)
+            .into_iter()
+            .filter(|(_, why)| *why == Unbuilt::Bounded)
+            .collect();
+        assert_eq!(bounded_given_up, expected, "{ordinal} {key}");
         assert_eq!(built.outcome.bounded, usize::from(!kept));
         assert_eq!(
             built.outcome.requested,
@@ -674,4 +678,17 @@ fn a_bounded_base_body_that_the_current_geometry_holds_is_not_given_up() {
     records.push(split(SPHERE_BODY_KEY));
     let built = build_from(RefWidth::Eight, false, &records, &[feature("base")]);
     assert_eq!(built.outcome.bounded, 1);
+}
+
+#[test]
+fn absent_key_in_decoded_state_records_give_up() {
+    let mut state = record(BASE_TAG, "base", Some(0), Some(1000));
+    state.state_after = Some(StateRef {
+        ordinal: 1,
+        state_id: 13,
+    });
+    let built = build_from(RefWidth::Eight, false, &[state], &[feature("base")]);
+    assert_eq!(built.outcome.undecoded, 1);
+    assert_eq!(built.unbuilt.len(), 1);
+    assert_eq!(built.unbuilt[0].1, Unbuilt::Undecoded);
 }

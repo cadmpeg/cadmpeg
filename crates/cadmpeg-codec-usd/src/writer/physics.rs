@@ -1061,6 +1061,8 @@ impl Writer<'_, '_> {
             super::physx::joint_placeholder(feature.id.as_str()),
             self.out.path(),
         );
+        let path = self.out.path();
+        self.scene.hold_prim(feature.id.as_str(), &path);
         for line in &settings_lines {
             self.out.line(line);
         }
@@ -1385,10 +1387,16 @@ impl Writer<'_, '_> {
                 .cloned()
                 .unwrap_or_default();
             let mut metadata = vec![api_schemas(&["PhysicsMaterialAPI"])];
+            if material.data.is_some() {
+                metadata.push(api_schemas(&[crate::design::MATERIAL_DATA_API]));
+            }
             metadata.extend(settings_schemas);
             metadata.extend(super::display_name(material.name.as_deref(), &name));
             self.prim_head("def Material", &name, &metadata);
             self.out.open();
+            let path = self.out.path();
+            self.scene
+                .hold(material.id.as_str(), &path, crate::design::MATERIAL, None);
             for line in &settings_lines {
                 self.out.line(line);
             }
@@ -1424,6 +1432,9 @@ impl Writer<'_, '_> {
                         None => self.unwritten.physics_properties += 1,
                     }
                 }
+            }
+            if let Some(data) = &material.data {
+                self.material_data(data);
             }
             self.out.close();
         }

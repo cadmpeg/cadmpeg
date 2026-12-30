@@ -325,15 +325,21 @@ fn a_usable_state_is_current_through_its_whole_chain() {
     ];
     let limits = ResourceLimits::default();
     let usable = |ir: &CadIr, positions: &[Position]| {
-        ir.usable_state_at(&id("definition", 1), None, positions, &limits)
-            .expect("no ceiling")
-            .map(|(evaluation, state)| {
-                assert_eq!(
-                    Ok(state),
-                    ir.resolved_evaluation_state(&evaluation.id, &limits)
-                );
-                evaluation.id.clone()
-            })
+        let found = ir.usable_state_at(&id("definition", 1), None, positions, &limits);
+        let mut session = ir.evaluation_resolver();
+        for _ in 0..2 {
+            assert_eq!(
+                session.usable_state_at(&id("definition", 1), None, positions, &limits),
+                found
+            );
+        }
+        found.expect("no ceiling").map(|(evaluation, state)| {
+            assert_eq!(
+                Ok(state),
+                ir.resolved_evaluation_state(&evaluation.id, &limits)
+            );
+            evaluation.id.clone()
+        })
     };
     let (one, two) = (position(2), position(3));
     assert_eq!(
@@ -371,9 +377,25 @@ fn a_usable_state_is_current_through_its_whole_chain() {
         max_state_chain_depth: 1,
         ..limits
     };
-    assert!(ir
-        .usable_state_at(&id("definition", 1), None, [&two], &one_link)
-        .is_err());
+    let refused = ir.usable_state_at(&id("definition", 1), None, [&two], &one_link);
+    assert_eq!(
+        refused.as_ref().err().map(|limit| limit.dimension),
+        Some(cadmpeg_core::decode::ResourceDimension::RecursionDepth)
+    );
+    let mut session = ir.evaluation_resolver();
+    assert_eq!(
+        session.usable_state_at(&id("definition", 1), None, [&two], &one_link),
+        refused
+    );
+    assert_eq!(
+        session.usable_state_at(
+            &id("definition", 1),
+            Some(&id("configuration", 1)),
+            [&two],
+            &limits
+        ),
+        Ok(None)
+    );
 }
 
 #[test]

@@ -25,7 +25,6 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::chains;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, Selection, SetSelection};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::EdgeCarrier;
 
@@ -171,14 +170,12 @@ fn on_line(topology: &StateTopology<'_>, edge: &str) -> Option<bool> {
     else {
         return None;
     };
-    match topology.curves.get(curve.as_str())?.geometry.solved()? {
-        SolvedCurveGeometry::Line(_) => Some(true),
-        SolvedCurveGeometry::Circle(_)
-        | SolvedCurveGeometry::Ellipse(_)
-        | SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_) => Some(false),
-        _ => None,
-    }
+    topology
+        .curves
+        .get(curve.as_str())?
+        .geometry
+        .solved()?
+        .stated_line()
 }
 
 fn support(condition: &SectionCondition) -> Option<&SetSelection> {

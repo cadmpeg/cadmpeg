@@ -59,9 +59,10 @@ fn a_corner_closure_states_its_edges_and_its_square_relief() {
     assert_ne!(dominant[0], submissive[0]);
     assert_eq!(seam["relief"]["kind"], "square", "{sheet}");
     assert!((scalar(&ir, &seam["relief"]["value"]["width"]) - 6.0).abs() < 1e-9);
-    let rule = rows(&ir["design"]["sheet_metal_rules"])
-        .iter()
-        .find(|rule| rule["id"] == seam["rule"])
-        .unwrap_or_else(|| panic!("the rule of {sheet}"));
+    let rule = cadmpeg_test_support::wire::row(
+        &ir["design"]["sheet_metal_rules"],
+        "id",
+        seam["rule"].as_str().expect("rule id"),
+    );
     assert_eq!(rule["name"], "Steel (mm) (Convert)", "{rule}");
 }

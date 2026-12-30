@@ -3,7 +3,8 @@
 use super::curve_cells::{marker_locus, Locus};
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
-    inferred_point_coordinates_by_index, legacy_undetailed_profile_line, sorted_markers,
+    feature_roster, inferred_point_coordinates_by_index, legacy_undetailed_profile_line,
+    sorted_markers,
 };
 use super::grid::{located, native_cell, quantize, GridPoint, QUANTUM};
 use super::markers::{marker_native_code, spatial_relation_marker_coordinates};
@@ -16,8 +17,7 @@ use super::relation_loci::{
     at_angle, marker_transform_candidates_by_feature, profile_axis_for_relation,
     profile_loci_by_marker, profile_locus_point, relation_contradicts_geometry,
     relation_operand_marker, same_dimension_angle, same_dimension_length,
-    same_relation_dimension_length, typed_relation_definition,
-    typed_relation_definition_with_profile_axis,
+    same_relation_dimension_length, typed_relation_definition_with_profile_axis,
 };
 use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
@@ -250,10 +250,12 @@ fn spatial_relation_point(
         entity.sketch == *sketch && entity.native_ref.as_deref() == Some(marker.id())
     });
     if let Some(entity) = matches.next() {
-        let drawn = matches!(*entity.geometry.definition(),
+        let entity = sole(std::iter::once(entity).chain(matches))?;
+        let drawn = matches!(
+            *entity.geometry.definition(),
             SpatialSketchGeometryDefinition::Point { position: candidate } if candidate == position
         );
-        return (drawn && matches.next().is_none()).then(|| (entity.id().clone(), None));
+        return drawn.then(|| (entity.id().clone(), None));
     }
     let id_text = format!("{}:relation-point:{}", sketch.as_str(), marker.offset());
     let id = SpatialSketchEntityId::mint(id_text).ok()?;
@@ -278,8 +280,7 @@ fn spatial_relation_point_line_entities(
         ParameterValue::Length(length) => length.get().abs(),
         _ => return None,
     };
-    let feature_markers =
-        sorted_markers(&lane.sketch_entities, Some(&relation.feature_ref), |_| true);
+    let feature_markers = feature_roster(&lane.sketch_entities, Some(&relation.feature_ref));
     let point_markers = feature_markers
         .iter()
         .filter_map(|marker| {
@@ -2082,7 +2083,7 @@ fn declared_entity_handle_declared_child_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
 ) -> Vec<[&'a SketchInputEntity; 2]> {
-    let feature_markers = sorted_markers(lane.sketch_entities.iter(), Some(feature), |_| true);
+    let feature_markers = feature_roster(lane.sketch_entities.iter(), Some(feature));
     let markers = sorted_markers(feature_markers.iter().copied(), Some(feature), |marker| {
         marker.coordinates_m.is_some()
             && matches!(
@@ -2209,6 +2210,7 @@ pub(crate) fn project_relation_bindings(
             context: super::lane_cache::CachedLaneContext::default(),
         },
     )
+    .map(|(rows, _)| rows)
 }
 
 pub(crate) fn project_relation_bindings_with_cache(
@@ -2219,13 +2221,15 @@ pub(crate) fn project_relation_bindings_with_cache(
     sketch_entities: &[SketchEntity],
     parameters: &[Parameter],
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
-) -> Result<RowRelations, cadmpeg_core::CodecError> {
+) -> Result<(RowRelations, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
+    let mut losses = Vec::new();
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let placement = MarkerPlacement::new(nodes, sketches, sketch_entities, lanes);
     let markers_by_id = &placement.markers_by_id;
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, sketch_entities, lanes)?;
     let values = RelationValues::new(cache, nodes, parameters, lanes);
+    let mut slot_records = HashSet::new();
     let entity_sketches = sketch_entities
         .iter()
         .map(|entity| (entity.id().as_str(), &entity.sketch))
@@ -2290,7 +2294,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             entities.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
             entities.dedup();
             entities.retain(|entity| entity_sketches.get(entity.as_str()) == Some(sketch));
-            let typed_definition = match relation.family {
+            let (typed_definition, relation_loss) = match relation.family {
                 FeatureInputRelationFamily::PointPointHorizontalDistance
                 | FeatureInputRelationFamily::PointPointVerticalDistance => {
                     profile_axis_for_relation(
@@ -2312,18 +2316,22 @@ pub(crate) fn project_relation_bindings_with_cache(
                         )
                     })
                     .transpose()?
-                    .flatten()
+                    .unwrap_or((None, None))
                 }
-                _ => typed_relation_definition(
+                _ => typed_relation_definition_with_profile_axis(
                     ctx,
                     relation,
                     parameter,
-                    sketch,
-                    sketch_entities,
+                    super::roster::SketchRelationEntities {
+                        sketch,
+                        sketch_entities,
+                    },
                     markers_by_id,
                     &loci_by_marker,
+                    None,
                 )?,
             };
+            losses.extend(relation_loss);
             let typed_definition = typed_definition
                 .filter(|definition| names_only_own_entities(definition, sketch, &entity_sketches));
             let typed_definition = match typed_definition {
@@ -2388,6 +2396,11 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
         for marker in &lane.sketch_entities {
+            let exact = input_lanes.context.exact;
+            if exact.is_some_and(|exact| exact.is_slot(&lane.id, marker.offset())) {
+                slot_records.insert(marker.id().to_owned());
+                continue;
+            }
             if listed_markers.contains(marker.id()) {
                 continue;
             }
@@ -2462,13 +2475,18 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
     }
-    Ok(super::relation_table::project_relation_tables_with_cache(
+    let read = super::relation_table::project_relation_tables_with_cache(
         input_lanes.context,
         constraints,
         &placement.sketches_by_feature,
         sketch_entities,
         lanes,
-    ))
+    );
+    let read = RowRelations {
+        slot_records,
+        ..read
+    };
+    Ok((read, losses))
 }
 
 pub(crate) fn owned_relation_parameters<'a>(

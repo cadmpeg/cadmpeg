@@ -26,31 +26,7 @@ use super::{
     Selection, Stating, Transform,
 };
 
-pub(super) fn base(
-    source: &FeatureId,
-    stating: &Stating<'_>,
-    losses: &mut Vec<LossNote>,
-) -> (FeatureOperation, bool) {
-    extract(Some(source), "BaseFeature", None, stating, losses)
-}
-
-pub(super) fn refine(
-    source: &ReadSelection,
-    stating: &Stating<'_>,
-    losses: &mut Vec<LossNote>,
-) -> (FeatureOperation, bool) {
-    extract(whole(source), "Source", None, stating, losses)
-}
-
-pub(super) fn reverse(
-    source: &ReadSelection,
-    stating: &Stating<'_>,
-    losses: &mut Vec<LossNote>,
-) -> (FeatureOperation, bool) {
-    extract(whole(source), "Source", Some(true), stating, losses)
-}
-
-fn whole(selection: &ReadSelection) -> Option<&FeatureId> {
+pub(super) fn whole(selection: &ReadSelection) -> Option<&FeatureId> {
     match selection.links.as_slice() {
         [Some(link)] if link.subelements.is_empty() => {
             link.target.as_ref().map(ReadTarget::feature)
@@ -59,7 +35,7 @@ fn whole(selection: &ReadSelection) -> Option<&FeatureId> {
     }
 }
 
-fn extract(
+pub(super) fn extract(
     source: Option<&FeatureId>,
     name: &str,
     reversed: Option<bool>,

@@ -556,12 +556,16 @@ fn decode_kind_table(
     slot: i64,
 ) -> Result<Result<Option<Box<Topology>>, Unbuilt>, CodecError> {
     ctx.scratch(input_bytes, |scratch| {
-        let Some(brep) = readable(cadmpeg_asm::brep::inspect_with_table(
+        let Some(brep) = readable(cadmpeg_asm::brep::inspect(
             scratch,
             table,
-            (Some(header), subtypes),
-            "f3d:history",
-            cadmpeg_f3d_native::ids::ID_FORMAT,
+            cadmpeg_asm::brep::DecodeOptions {
+                header: Some(header),
+                source_bytes: None,
+                subtypes: cadmpeg_asm::brep::SubtypeSource::Table(subtypes),
+                stream: "f3d:history",
+                format: cadmpeg_f3d_native::ids::ID_FORMAT,
+            },
         ))?
         else {
             return Ok(None);

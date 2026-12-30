@@ -28,32 +28,12 @@ fn require_local_fields(fields: &[NativeBytes<[u8; 6]>]) -> Result<(), String> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = u8, error = "mode must be 0 or 1")]
 pub enum DesignBaseFeatureCompactMode {
     Zero = 0,
     One = 1,
-}
-
-impl From<DesignBaseFeatureCompactMode> for u8 {
-    fn from(value: DesignBaseFeatureCompactMode) -> Self {
-        match value {
-            DesignBaseFeatureCompactMode::Zero => 0,
-            DesignBaseFeatureCompactMode::One => 1,
-        }
-    }
-}
-
-impl TryFrom<u8> for DesignBaseFeatureCompactMode {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Zero),
-            1 => Ok(Self::One),
-            _ => Err("mode must be 0 or 1"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

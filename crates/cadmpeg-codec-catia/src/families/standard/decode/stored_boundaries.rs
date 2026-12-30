@@ -46,6 +46,7 @@ impl StoredBoundaries {
         tables: &VisualizationTables,
         spine: &[u8],
         owners: &[[usize; 2]],
+        whole: &[bool],
     ) -> Result<Option<Self>, CodecError> {
         let Some(spine) = SpineRows::read(ctx, spine)? else {
             return Ok(None);
@@ -82,7 +83,7 @@ impl StoredBoundaries {
         let Some((_, uses, table)) = best else {
             return Ok(None);
         };
-        Ok(uses.into_boundaries(spine, &positions, &table))
+        Ok(uses.into_boundaries(spine, &positions, &table, whole))
     }
 }
 
@@ -497,6 +498,7 @@ impl RowUses {
         spine: SpineRows,
         positions: &StoredPositions,
         table: &BoundTable<'_>,
+        whole: &[bool],
     ) -> Option<StoredBoundaries> {
         let open = (0..self.cycles.len())
             .map(|face| self.is_open(face))
@@ -546,7 +548,7 @@ impl RowUses {
             });
             faces.push(directed.collect::<Vec<_>>());
         }
-        let body_kind = self.body_kind(&faces, &open);
+        let body_kind = self.body_kind(&faces, &open, whole);
         let edge_vertices = split_shared_positions(&faces, &self.ends, positions);
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
@@ -572,7 +574,12 @@ impl RowUses {
         })
     }
 
-    fn body_kind(&self, faces: &[Vec<Vec<(usize, bool)>>], open: &[bool]) -> BodyKind {
+    fn body_kind(
+        &self,
+        faces: &[Vec<Vec<(usize, bool)>>],
+        open: &[bool],
+        whole: &[bool],
+    ) -> BodyKind {
         let mut directions = vec![[0usize; 2]; self.owners.len()];
         let mut first_face = vec![None; self.owners.len()];
         let mut uses = Vec::new();
@@ -587,7 +594,8 @@ impl RowUses {
         let mut closes = BTreeMap::<usize, bool>::new();
         for (face, loops) in faces.iter().enumerate() {
             if loops.is_empty() && !open[face] {
-                closes.insert(parts[face], false);
+                let closed = whole.get(face).copied().unwrap_or(false);
+                *closes.entry(parts[face]).or_insert(true) &= closed;
             }
         }
         for (row, [forward, reversed]) in directions.into_iter().enumerate() {

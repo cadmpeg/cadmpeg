@@ -117,24 +117,7 @@ macro_rules! some {
     };
 }
 
-/// The native parameter of each point of `chart` on `supports`. `None` when the
-/// supports give no tangent at one of its inner points.
-///
-/// # Errors
-///
-/// Propagates the resource refusal of a support evaluation.
-pub(crate) fn native_chart_parameters(
-    index: &ModelIndex<'_>,
-    supports: [&SurfaceId; 2],
-    chart: &PointChart,
-    budget: &GeometryWorkBudget<'_>,
-) -> Found<Vec<f64>> {
-    Ok(search(index, supports, chart, budget, |_| true)?
-        .0
-        .and_then(|tangents| chart.parameters(&tangents)))
-}
-
-/// [`native_chart_parameters`], reused from another decode of the site that
+/// Chart parameters on `supports`, reused from another decode of the site that
 /// `solves` holds. A reused result takes no work. A search that reads the rail
 /// order of a blend is not shared, because each decode notes that order.
 ///
@@ -149,7 +132,9 @@ pub(crate) fn shared_chart_parameters(
     budget: &GeometryWorkBudget<'_>,
 ) -> Found<Arc<[f64]>> {
     let Some(solves) = solves else {
-        return Ok(native_chart_parameters(index, supports, chart, budget)?.map(Arc::from));
+        return Ok(chart_tangents(index, supports, chart, budget, |_| true)?
+            .and_then(|tangents| chart.parameters(&tangents))
+            .map(Arc::from));
     };
     let mut unshared = None;
     let solved = solves.point_chart(budget.ctx, chart_key(index, supports, chart), || {
@@ -358,7 +343,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
     Ok(results)
 }
 
-/// All that [`native_chart_parameters`] reads. `None` when a support has a
+/// All that a chart-parameter search reads. `None` when a support has a
 /// construction other than an offset, a rolling ball, an axis revolution or a
 /// linear sweep.
 pub(crate) fn chart_key(

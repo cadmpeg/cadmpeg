@@ -310,7 +310,7 @@ impl<'a> Resolver<'a> {
             .or_else(numbered)?
             .into_iter()
             .map(|(shape, index)| {
-                let edge = (*self.occurrences.get(&(shape.id.as_str(), "Edge", index))?)?;
+                let edge = occurrence_id(&self.occurrences, shape.id.as_str(), "Edge", index)?;
                 uses.first_face_is_against(&shape.id, edge)
             })
             .collect()
@@ -323,9 +323,7 @@ impl<'a> Resolver<'a> {
         index: usize,
         entities: &FastMap<&str, &T>,
     ) -> Option<T> {
-        let id = (*self
-            .occurrences
-            .get(&(shape.id.as_str(), indexed_name, index))?)?;
+        let id = occurrence_id(&self.occurrences, shape.id.as_str(), indexed_name, index)?;
         entities.get(id).copied().cloned()
     }
 }
@@ -701,6 +699,16 @@ fn indexed(name: &str) -> Option<(&'static str, usize)> {
         .find_map(|kind| Some((kind, indexed.strip_prefix(kind)?.parse().ok()?)))
 }
 
+/// The unique topology record mapped to `(property, kind, index)`.
+fn occurrence_id<'a>(
+    occurrences: &FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
+    property: &str,
+    kind: &str,
+    index: usize,
+) -> Option<&'a str> {
+    *occurrences.get(&(property, kind, index))?
+}
+
 fn native_occurrence<'a>(
     pick: &Picked,
     owners: &HashMap<FeatureId, String>,
@@ -722,7 +730,7 @@ fn native_occurrence<'a>(
         return None;
     };
     let (kind, index) = indexed(name.as_str())?;
-    let id = (*occurrences.get(&(shape.id.as_str(), kind, index))?)?;
+    let id = occurrence_id(occurrences, shape.id.as_str(), kind, index)?;
     Some((kind, id))
 }
 
@@ -777,11 +785,9 @@ mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
-    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::selection::{
@@ -805,10 +811,7 @@ mod tests {
         let sk_id = SketchId::mint("fcstd:design:sketch#Sketch2").unwrap();
 
         let pick = Picked {
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(NonBlankString::new("Face1".to_owned()).unwrap()),
-            }),
+            native: crate::facts::native_name("Face1"),
             ..Picked::new(PickTarget::Native {
                 within: Some(NativeOwner::Feature(pad_id.clone())),
             })
@@ -823,6 +826,7 @@ mod tests {
             FeatureDefinition::new(FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pad"),
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
             }),
@@ -842,6 +846,7 @@ mod tests {
             FeatureDefinition::new(FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pocket"),
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::from([(
                     cadmpeg_ir::codec_name!("fcstd:Support"),
                     NativeOption::Selection(sel),

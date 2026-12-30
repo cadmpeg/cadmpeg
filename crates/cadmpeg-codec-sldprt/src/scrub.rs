@@ -26,11 +26,13 @@ pub struct ScrubReport {
     pub unchecked: Vec<String>,
 }
 
-/// Patch supported property values without reallocating model streams.
-pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
+/// Patch supported property values under `policy` without reallocating model streams.
+pub fn scrub_with_policy(
+    bytes: &[u8],
+    policy: &DecodePolicy,
+) -> Result<(Vec<u8>, ScrubReport), CodecError> {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)?;
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, policy)?;
     let snapshot = CompoundSnapshot::new(&ctx, root)?;
     snapshot.require_canonical()?;
     let mut output = bytes.to_vec();
@@ -86,6 +88,12 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
     }
     report.clean = report.unchecked.is_empty();
     Ok((output, report))
+}
+
+/// Patch supported property values under [`DecodePolicy::service`] without
+/// reallocating model streams.
+pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
+    scrub_with_policy(bytes, &DecodePolicy::service())
 }
 
 fn properties(

@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+use super::extrude::profile_places::DesignProfilePlaces;
 use crate::records::identity::Located;
 use crate::records::mesh::DesignRelaxedGuidText;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -13,6 +14,7 @@ pub struct DesignCombineScope {
     pub named_tail: Option<super::scope::DesignNamedScopeReferences>,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_located, DesignCombineToolPlaces, "located");
 cadmpeg_core::named_optional_field!(
     deserialize_external_identity,
     DesignCombineExternalBodyIdentity,
@@ -412,6 +414,48 @@ pub struct DesignCombineBodySelection {
         deserialize_with = "deserialize_body_node"
     )]
     pub body_node: Option<DesignCombineBodyNode>,
+}
+
+/// A `Combine` tool whose selection stores the Design entity of its body.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignCombineToolEntity {
+    /// Body-selection record index of the tool.
+    pub record_index: u32,
+    /// Design entity suffix of the body.
+    pub body_entity_suffix: u32,
+    /// Body context of the component that holds the body.
+    pub context_id: DesignRelaxedGuidText,
+    /// What the locators of the operation record of the tool name.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_located"
+    )]
+    pub located: Option<DesignCombineToolPlaces>,
+}
+
+impl DesignCombineToolEntity {
+    /// Whether the locator of the tool names another component than its body
+    /// selection.
+    pub fn is_located_elsewhere(&self) -> bool {
+        self.located.as_ref().is_some_and(|located| {
+            !located
+                .context_id
+                .as_str()
+                .eq_ignore_ascii_case(self.context_id.as_str())
+        })
+    }
+}
+
+/// The component of a `Combine` and that of one of its tools, at the pick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignCombineToolPlaces {
+    /// Body context of the component that the locator of the tool names.
+    pub context_id: DesignRelaxedGuidText,
+    /// The two components.
+    pub places: DesignProfilePlaces,
 }
 
 /// Browser node of one body selected by an operand-list `Combine` or a join

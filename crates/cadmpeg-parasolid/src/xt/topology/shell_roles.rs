@@ -490,7 +490,7 @@ mod tests {
         }
         for (xmt, back, front) in [(30, 10, 13), (31, 11, 14), (32, 12, 15)] {
             let mut fields = references(&[1]);
-            fields.extend(crate::xt::driver::MISSING_TOLERANCE.to_be_bytes());
+            fields.extend(crate::records::fields::NULL_REAL_BYTES);
             fields.extend(references(&[1, 1, 1, back, 1]));
             fields.push(b'+');
             fields.extend(references(&[1, 1, 1, 1, front]));

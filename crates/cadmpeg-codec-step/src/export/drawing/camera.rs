@@ -15,6 +15,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 use super::extent::Bounds;
 use super::{curves, PlannedView, Writer};
 use crate::geometry;
+use crate::reader::ORIGIN_ASSUMED;
 use crate::writer::{refs, string, Emitter, Ref};
 
 const HIDDEN: [EdgeClass; 4] = [
@@ -23,8 +24,6 @@ const HIDDEN: [EdgeClass; 4] = [
     EdgeClass::HiddenSeam,
     EdgeClass::HiddenIso,
 ];
-
-pub(super) const ORIGIN_ASSUMED: &str = "origin assumed";
 
 const NO_AXES: &str = "its camera, of which the document does not state the axes";
 const NO_SHOWN: &str = "its camera; the document does not state what it shows";

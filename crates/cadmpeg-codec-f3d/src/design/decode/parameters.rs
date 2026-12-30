@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::bytes::zeros_in;
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
 use crate::design::decode::dimension_frames::CompanionBounds;
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::scopes::sheet_metal_rule::rule_values;
 use crate::design::decode::text::design_record_id;
 use crate::layout::design_parameter_comment_discriminated_prefix as comment_prefix;
@@ -55,14 +56,7 @@ macro_rules! parameter_text {
 
 pub(crate) fn decode_recipes(scan: &ContainerScan) -> Result<Vec<ConstructionRecipe>, CodecError> {
     let mut out = Vec::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        decode_stream(bytes, &entry.name, &mut out)?;
-    }
+    super::decode_design_bulk_streams(scan, |_, name, bytes| decode_stream(bytes, name, &mut out))?;
     Ok(out)
 }
 
@@ -104,6 +98,10 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let offsets = scan.design_record_offsets(&entry.name)?;
+        let meta = super::meta::metadata_for_bulk_stream(scan, &entry.name)?;
+        let primary = crate::metastream::primary_header_offsets(
+            meta.as_ref().map_or(&[], |meta| meta.records.as_slice()),
+        );
         let tail_targets = parameter_tail_targets(scan, &entry.name)?;
         let mut position = 0usize;
         let mut emitted_record_indices = HashSet::new();
@@ -118,11 +116,12 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
             let grammar = parse_design_parameter(frame)?;
             let refused = grammar.is_some() && tail_targets.refuses(frame);
             if let Some(parsed) = grammar.filter(|_| !refused) {
-                // The Design primary index exposes one live header for each
-                // logical record index. Keep the first serialized parameter
-                // frame so stale copies cannot create duplicate owner
-                // bindings or duplicate neutral parameter identities.
-                if emitted_record_indices.contains(&parsed.record_index) {
+                // The primary index names the live sibling. A header-shaped
+                // run at another offset is payload. An entity that index does
+                // not name keeps the earliest run.
+                if offsets.live_offset(&primary, parsed.record_index) != Some(at)
+                    || emitted_record_indices.contains(&parsed.record_index)
+                {
                     position = end;
                     continue;
                 }
@@ -225,9 +224,9 @@ fn rule_thickness_parameters(
     let types = super::meta::StreamTypes::of(&meta.types);
     let records = scan.design_record_offsets(stream)?;
     Ok(types
-        .keys()
-        .filter_map(|index| {
-            let index = u32::try_from(*index).ok()?;
+        .iter()
+        .filter_map(|(index, _)| {
+            let index = u32::try_from(index).ok()?;
             rule_values(bytes, &records, &types, index).map(|rule| rule.thickness_parameter)
         })
         .collect())
@@ -1509,7 +1508,8 @@ pub(crate) fn decode_parameter_owners(
             .ok_or_else(|| malformed("has no Design stream identity"))?;
         if let Some((ordinal, flagged)) = emitted.get(&(scope.to_owned(), owner_index)).copied() {
             if out[ordinal].parameter_record_index() != parameter.record_index {
-                return Err(malformed("does not link back to its referencing parameter"));
+                unparsed.push(parameter.id.clone());
+                continue;
             }
             if flagged {
                 if let Some((entry, _, _)) = streams.get(scope) {
@@ -1577,7 +1577,8 @@ pub(crate) fn decode_parameter_owners(
         if owner.record_index() != owner_index
             || owner.parameter_record_index() != parameter.record_index
         {
-            return Err(malformed("does not link back to its referencing parameter"));
+            unparsed.push(parameter.id.clone());
+            continue;
         }
 
         if trailer_flag {
@@ -2125,26 +2126,31 @@ fn parse_admitted_legacy_parameter_owner_88(
 pub(crate) fn decode_parameter_companions(
     scan: &ContainerScan,
     owners: &[DesignParameterOwner],
-    headers: &[DesignRecordHeader],
-) -> Result<Vec<DesignParameterCompanion>, CodecError> {
-    let mut headers_by_record = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        headers_by_record.insert(key, header);
-    }
+    headers: &OperandHeaderIndex,
+) -> Result<(Vec<DesignParameterCompanion>, NamedRecords), CodecError> {
     let mut out = Vec::new();
+    let mut unread = NamedRecords::default();
     for owner in owners {
         let Some(scope) = native_stream(owner.id()) else {
             continue;
         };
-        let Some(header) = headers_by_record.get(&(scope, owner.companion_record_index())) else {
+        let companion_index = owner.companion_record_index();
+        let entry = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, scope);
+        let fallback_name;
+        let stream_name = match entry {
+            Some(entry) => entry.name.as_str(),
+            None => {
+                fallback_name = cadmpeg_f3d_native::ids::stream_entry_name(scope)
+                    .unwrap_or_else(|| scope.to_owned());
+                fallback_name.as_str()
+            }
+        };
+        let Some(header) = headers.get(&(scope, companion_index)) else {
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, scope)
-        else {
+        let Some(entry) = entry else {
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
@@ -2153,21 +2159,24 @@ pub(crate) fn decode_parameter_companions(
             .and_then(|at| bytes.get(at..))
             .and_then(parse_parameter_companion)
         else {
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         };
-        if parsed.record_index != owner.companion_record_index()
+        if parsed.record_index != companion_index
             || parsed.owner_record_index != owner.record_index()
         {
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         }
-        let Some(companion) = parsed.into_record(&entry.name, header.byte_offset) else {
+        let Some(companion) = parsed.into_record(stream_name, header.byte_offset) else {
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         };
 
         out.push(companion);
     }
     out.sort_by(|a, b| a.id().cmp(b.id()));
-    Ok(out)
+    Ok((out, unread))
 }
 
 struct ParsedParameterCompanion {

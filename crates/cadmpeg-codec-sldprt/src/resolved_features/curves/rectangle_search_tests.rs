@@ -10,6 +10,7 @@ use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::math::Point2;
 
 use super::QUANTUM;
+use crate::sole::sole;
 
 fn marker(id: usize, u_mm: f64, v_mm: f64) -> SketchInputEntity {
     let mut marker = SketchInputEntity::new(
@@ -72,9 +73,8 @@ fn exhaustive<'a>(
                         continue;
                     }
                     let found = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)].map(|corner| {
-                        let mut hits = points.iter().filter(|(_, cell)| *cell == corner);
-                        let (marker, _) = hits.next()?;
-                        hits.next().is_none().then_some(*marker)
+                        sole(points.iter().filter(|(_, cell)| *cell == corner))
+                            .map(|(marker, _)| *marker)
                     });
                     let [Some(first), Some(second), Some(third), Some(fourth)] = found else {
                         continue;

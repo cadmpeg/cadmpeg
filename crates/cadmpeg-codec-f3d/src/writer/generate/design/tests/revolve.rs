@@ -237,9 +237,14 @@ fn tube_design() -> CadIr {
 }
 
 fn decided(ir: &CadIr) -> Result<usize, String> {
-    let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
-        .expect("a plan")
-        .expect("a design scope");
+    let design = plan(
+        ir,
+        MissingStateForm::GeometryTrue,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &Fallback::default(),
+    )
+    .expect("a plan")
+    .expect("a design scope");
     match design.item {
         Decision::Items(items) => match items.as_slice() {
             [Item::Revolve(plan)] => {
@@ -563,9 +568,14 @@ fn bound_to(parameters: Vec<DesignParameter>) -> CadIr {
 }
 
 fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
-    let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
-        .expect("a plan")
-        .expect("a design scope");
+    let design = plan(
+        ir,
+        MissingStateForm::GeometryTrue,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &Fallback::default(),
+    )
+    .expect("a plan")
+    .expect("a design scope");
     match design.item {
         Decision::Items(items) => match items.as_slice() {
             [Item::Revolve(plan)] => Ok(plan.angle.clone()),
@@ -651,9 +661,14 @@ fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
 fn a_revolve_refused_after_its_angle_row_leaves_the_parameter_a_user_parameter() {
     let mut ir = bound_to(vec![turn_parameter(360.0)]);
     ir.geometry.bodies[0].kind = BodyKind::Sheet;
-    let design = plan(&ir, MissingStateForm::GeometryTrue, &Fallback::default())
-        .expect("a plan")
-        .expect("a design scope");
+    let design = plan(
+        &ir,
+        MissingStateForm::GeometryTrue,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &Fallback::default(),
+    )
+    .expect("a plan")
+    .expect("a design scope");
     let Decision::BaseFeature { reason, .. } = &design.item else {
         panic!("the Base Feature holds the revolve: {:?}", design.item);
     };

@@ -30,6 +30,27 @@ pub(crate) fn with_decode_context<T>(
     )
 }
 
+/// The features of a part in the order of its one timeline.
+pub(crate) fn timeline_features(
+    design: &cadmpeg_ir::document::Design,
+) -> Vec<&cadmpeg_ir::design::feature::Feature> {
+    let [cadmpeg_ir::design::container::Container::Ordered { members, .. }] =
+        design.containers.as_slice()
+    else {
+        panic!("one timeline");
+    };
+    members
+        .iter()
+        .map(|member| {
+            let features = design.features.iter();
+            let mut same = features.filter(|feature| {
+                *member == cadmpeg_ir::design::refs::Member::Feature(feature.id.clone())
+            });
+            same.next().expect("a timeline of features")
+        })
+        .collect()
+}
+
 #[track_caller]
 pub(crate) fn decode_prt(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec;

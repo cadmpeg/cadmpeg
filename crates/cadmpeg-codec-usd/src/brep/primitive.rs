@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B-rep records of the `UsdGeom` intrinsic primitives (spec §11.5), in
 //! scene units, so that a primitive becomes a B-rep body through the same
-//! import as a `BrepArray` prim.
+//! import as a B-rep prim.
 //!
 //! A solid of revolution comes from a profile in `(ρ, z)` that runs from the
 //! axis at the bottom to the axis at the top: each segment is a face, each

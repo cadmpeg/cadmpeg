@@ -4,8 +4,7 @@
 
 use cadmpeg_core::CodecError;
 
-use crate::records::transcode::little_endian::{LittleEndian, LittleEndianForm};
-use crate::records::transcode::transcode;
+use crate::records::transcode::little_endian::{self, LittleEndianForm};
 
 /// Rewrites a native binary transmit as the neutral-binary encoding of §1.
 ///
@@ -16,19 +15,13 @@ use crate::records::transcode::transcode;
 /// header states user fields, or when a node index exceeds the neutral
 /// pointer range.
 pub fn to_neutral(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let mut source = LittleEndian::new(bytes, LittleEndianForm::Native);
-    let mut out = Vec::with_capacity(bytes.len());
-    let read = transcode(&mut source, |node| {
-        out.extend_from_slice(node);
-        Ok(())
-    })?;
-    if let Some(stop) = read.stop {
+    let (out, stop) = little_endian::transcode_to_vec(bytes, LittleEndianForm::Native)?;
+    if let Some(stop) = stop {
         return Err(CodecError::malformed(format_args!(
             "Parasolid native transmit at byte {}: {}",
             stop.offset, stop.reason
         )));
     }
-    out.extend_from_slice(source.view.unread());
     Ok(out)
 }
 

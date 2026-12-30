@@ -7,7 +7,7 @@
 //! and one loop region per face. The font file of a text is not read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -21,6 +21,7 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -28,6 +29,8 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
+use cadmpeg_ir::numeric::planar::{boxes_overlap, merged_bounds};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
@@ -47,8 +50,6 @@ use crate::native::id_key;
 const MAX_TEXT_FACES: usize = 4096;
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
-
-const ROUND: f64 = 1e-9;
 
 type Reason = &'static str;
 
@@ -300,8 +301,11 @@ struct Shape {
 struct Ring {
     uses: Vec<Use>,
     corners: Vec<Point2>,
-    low: Point2,
-    high: Point2,
+    spans: Vec<(PlanarSpans, bool)>,
+    bounds: [Point2; 2],
+    area: f64,
+    tolerance: f64,
+    ends: Option<[End; 2]>,
 }
 
 struct Use {
@@ -310,13 +314,128 @@ struct Use {
 }
 
 impl Ring {
-    fn leaves_out(&self, other: &Self) -> bool {
-        other.corners.iter().any(|corner| {
-            corner.u < self.low.u
-                || corner.u > self.high.u
-                || corner.v < self.low.v
-                || corner.v > self.high.v
-        })
+    fn open() -> Self {
+        Self {
+            uses: Vec::new(),
+            corners: Vec::new(),
+            spans: Vec::new(),
+            bounds: [Point2::new(0.0, 0.0); 2],
+            area: 0.0,
+            tolerance: 0.0,
+            ends: None,
+        }
+    }
+
+    fn add(
+        &mut self,
+        records: &Records<'_>,
+        edge: &Edge,
+        [from, to]: [End; 2],
+        reversed: bool,
+        tolerance: f64,
+        flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
+    ) -> Result<(), Reason> {
+        let corners = [flat(from.0)?, flat(to.0)?];
+        let Drawing { curve, against } =
+            curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
+        let [enters, leaves] = if reversed { [to, from] } else { [from, to] };
+        let [first, before] = self.ends.unwrap_or([enters; 2]);
+        if !joined(records, before, enters) {
+            return Err(OPEN);
+        }
+        self.ends = Some([first, leaves]);
+        let reversed = reversed != against;
+        let span = curve_spans(&curve).ok_or("a curve of its stored shape has no certain span")?;
+        self.spans.push((span, reversed));
+        self.tolerance = self.tolerance.max(tolerance);
+        self.corners.extend(corners.map(FinitePoint2::get));
+        self.uses.push(Use { curve, reversed });
+        Ok(())
+    }
+
+    fn closed(mut self, records: &Records<'_>) -> Result<Self, Reason> {
+        let [first, last] = self.ends.ok_or(OPEN)?;
+        if !joined(records, last, first) {
+            return Err(OPEN);
+        }
+        self.bounds =
+            merged_bounds(self.spans.iter().map(|(span, _)| span.bounds())).ok_or(OPEN)?;
+        let about = self.corners.first().copied().ok_or(OPEN)?;
+        self.area = self
+            .spans
+            .iter()
+            .map(|(span, reversed)| {
+                let [lo, hi] = span.domain();
+                if *reversed {
+                    span.doubled_area(hi, lo, about)
+                } else {
+                    span.doubled_area(lo, hi, about)
+                }
+            })
+            .sum::<f64>()
+            .abs();
+        Ok(self)
+    }
+
+    fn passes(&self, point: Point2, tolerance: f64) -> bool {
+        self.spans
+            .iter()
+            .any(|(span, _)| span.passes(span.domain(), point, tolerance))
+    }
+
+    fn turned(&self, point: Point2) -> f64 {
+        self.spans
+            .iter()
+            .map(|(span, reversed)| {
+                let [lo, hi] = span.domain();
+                if *reversed {
+                    span.turned(hi, lo, point)
+                } else {
+                    span.turned(lo, hi, point)
+                }
+            })
+            .sum::<f64>()
+            .abs()
+    }
+
+    fn contains(&self, other: &Self) -> bool {
+        if self.area <= other.area {
+            return false;
+        }
+        let tolerance = self.tolerance.max(other.tolerance);
+        if !boxes_overlap(self.bounds, other.bounds, tolerance) {
+            return false;
+        }
+        let mut any_strictly_inside = false;
+        for (span, _) in &other.spans {
+            let mut nodes = Vec::new();
+            for (outer_span, _) in &self.spans {
+                if !boxes_overlap(span.bounds(), outer_span.bounds(), tolerance) {
+                    continue;
+                }
+                let mut work = MAX_PAIR_EVALS;
+                let Some(found) = span.crossings(None, outer_span, None, tolerance, &mut work)
+                else {
+                    return false;
+                };
+                nodes.extend(found);
+            }
+            let Some(params) = span.split_parameters(span.domain(), &nodes, tolerance) else {
+                return false;
+            };
+            for pair in params.windows(2) {
+                let mid = span.point_at(pair[0].midpoint(pair[1]));
+                if self.passes(mid, tolerance) {
+                    continue;
+                }
+                let winding = self.turned(mid);
+                if !winding.is_finite() || winding <= PI {
+                    return false;
+                }
+                any_strictly_inside = true;
+            }
+        }
+        any_strictly_inside
     }
 }
 
@@ -397,12 +516,7 @@ fn sprocket_shape<'a>(
                     return Err(NOT_WIRES);
                 };
                 let edge = records.stored.edges(id.as_str()).ok_or(MISSING)?;
-                if !used.insert(&edge.id) {
-                    return Err("two loops of its stored shape share a curve");
-                }
-                if used.len() > MAX_TEXT_CURVES {
-                    return Err("it has more curves than one sketch states");
-                }
+                reserve_edge(used, &edge.id)?;
                 body_edges.push(edge);
             }
         }
@@ -414,9 +528,7 @@ fn sprocket_shape<'a>(
             return Err("it has more loops than one sketch states");
         }
         if body_rings.len() > 1 {
-            let outer_idx = outer(&body_rings)?;
-            let outer_ring = body_rings.remove(outer_idx);
-            body_rings.insert(0, outer_ring);
+            move_outer_first(&mut body_rings)?;
         }
         placed_alike(
             records,
@@ -474,16 +586,9 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             continue;
         }
         let loop_start_id = list[start_idx].start_id;
-        let loop_start_end = list[start_idx].from;
-        let mut ring = Ring {
-            uses: Vec::new(),
-            corners: Vec::new(),
-            low: Point2::new(f64::INFINITY, f64::INFINITY),
-            high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        };
+        let mut ring = Ring::open();
         let mut cur_idx = start_idx;
         let mut cur_start = loop_start_id;
-        let mut prev_end: Option<End> = None;
         loop {
             if visited[cur_idx] {
                 return Err(OPEN);
@@ -497,15 +602,7 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             } else {
                 return Err(OPEN);
             };
-            let (enters, leaves, next_id) = if reversed {
-                (info.to, info.from, info.start_id)
-            } else {
-                (info.from, info.to, info.end_id)
-            };
-            if prev_end.is_some_and(|before| !joined(records, before, enters)) {
-                return Err(OPEN);
-            }
-            prev_end = Some(leaves);
+            let next_id = if reversed { info.start_id } else { info.end_id };
             let tolerance = records.tolerance([info.edge.tolerance, info.from.1, info.to.1]);
             let flat = |point: FinitePoint3| {
                 if point.z.abs() > tolerance {
@@ -513,32 +610,9 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
                 }
                 FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
             };
-            let corners = [flat(info.from.0)?, flat(info.to.0)?];
-            let Drawing {
-                curve: planar_curve,
-                hull,
-                against,
-            } = curve(
-                records,
-                info.edge,
-                [info.from.0, info.to.0],
-                corners,
-                tolerance,
-                flat,
-            )?;
-            for point in &hull {
-                ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
-                ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
-            }
-            ring.corners.extend(corners.map(FinitePoint2::get));
-            ring.uses.push(Use {
-                curve: planar_curve,
-                reversed: reversed != against,
-            });
+            let ends = [info.from, info.to];
+            ring.add(records, info.edge, ends, reversed, tolerance, flat)?;
             if next_id == loop_start_id {
-                if !joined(records, leaves, loop_start_end) {
-                    return Err(OPEN);
-                }
                 break;
             }
             let next_idx = adj
@@ -551,7 +625,7 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
             cur_idx = next_idx;
             cur_start = next_id;
         }
-        rings.push(ring);
+        rings.push(ring.closed(records)?);
     }
     Ok(rings)
 }
@@ -602,16 +676,31 @@ fn rings<'a>(
         .map(|id| ring(records, face, plane, id, used))
         .collect::<Result<Vec<_>, _>>()?;
     if matches!(boundary, FaceBoundary::Unspecified(_)) {
-        let outer = outer(&rings)?;
-        let outer = rings.remove(outer);
-        rings.insert(0, outer);
+        move_outer_first(&mut rings)?;
     }
     Ok(rings)
 }
 
+fn reserve_edge<'a>(used: &mut BTreeSet<&'a EdgeId>, id: &'a EdgeId) -> Result<(), Reason> {
+    if !used.insert(id) {
+        return Err("two loops of its stored shape share a curve");
+    }
+    if used.len() > MAX_TEXT_CURVES {
+        return Err("it has more curves than one sketch states");
+    }
+    Ok(())
+}
+
+fn move_outer_first(rings: &mut Vec<Ring>) -> Result<(), Reason> {
+    let outer = outer(rings)?;
+    let outer = rings.remove(outer);
+    rings.insert(0, outer);
+    Ok(())
+}
+
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
     Nesting::new(rings.len(), |outer, inner| {
-        !rings[outer].leaves_out(&rings[inner])
+        rings[outer].contains(&rings[inner])
     })
     .outermost()
     .ok_or("the outer loop of a face of its stored shape is not certain")
@@ -628,23 +717,11 @@ fn ring<'a>(
     let LoopBoundary::Ring(boundary) = &record.boundary else {
         return Err(OPEN);
     };
-    let mut ring = Ring {
-        uses: Vec::new(),
-        corners: Vec::new(),
-        low: Point2::new(f64::INFINITY, f64::INFINITY),
-        high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-    };
-    let mut joint = None;
-    let mut start = None;
+    let mut ring = Ring::open();
     for coedge in boundary.coedges() {
         let coedge = records.stored.coedges(coedge.as_str()).ok_or(MISSING)?;
         let edge = records.stored.edges(coedge.edge.as_str()).ok_or(MISSING)?;
-        if !used.insert(&edge.id) {
-            return Err("two loops of its stored shape share a curve");
-        }
-        if used.len() > MAX_TEXT_CURVES {
-            return Err("it has more curves than one sketch states");
-        }
+        reserve_edge(used, &edge.id)?;
         let ends = edge.ends.as_ref().ok_or(OPEN)?;
         let from = records.vertex(&ends.start)?;
         let to = records.vertex(&ends.end)?;
@@ -658,33 +735,10 @@ fn ring<'a>(
             }
             FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
         };
-        let corners = [flat(from.0)?, flat(to.0)?];
-        let Drawing {
-            curve,
-            hull,
-            against,
-        } = curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
-        for point in &hull {
-            ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
-            ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
-        }
         let reversed = coedge.sense == Sense::Reversed;
-        let (enters, leaves) = if reversed { (to, from) } else { (from, to) };
-        if joint.is_some_and(|before| !joined(records, before, enters)) {
-            return Err(OPEN);
-        }
-        start.get_or_insert(enters);
-        joint = Some(leaves);
-        ring.corners.extend(corners.map(FinitePoint2::get));
-        ring.uses.push(Use {
-            curve,
-            reversed: reversed != against,
-        });
+        ring.add(records, edge, [from, to], reversed, tolerance, flat)?;
     }
-    match (joint, start) {
-        (Some(end), Some(start)) if joined(records, end, start) => Ok(ring),
-        _ => Err(OPEN),
-    }
+    ring.closed(records)
 }
 
 type End = (FinitePoint3, Option<PositiveLength>);
@@ -695,7 +749,6 @@ fn joined(records: &Records<'_>, a: End, b: End) -> bool {
 
 struct Drawing {
     curve: PlanarCurve,
-    hull: Vec<FinitePoint2>,
     against: bool,
 }
 
@@ -741,7 +794,6 @@ fn curve(
             let [start, end] = corners;
             Ok(Drawing {
                 curve: PlanarCurve::Line { start, end },
-                hull: corners.to_vec(),
                 against: false,
             })
         }
@@ -762,19 +814,11 @@ fn curve(
             })) {
                 return Err(APART);
             }
-            let hull = [-1.0, 1.0]
-                .map(|side| {
-                    let reach = side * radius.get();
-                    FinitePoint2::new(Point2::new(center.u + reach, center.v + reach))
-                        .ok_or(OUT_OF_PLANE)
-                })
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>()?;
             let against = circle.frame().axis().as_raw().z < 0.0;
             let [first, last] = range;
             let turn = last - first;
             let whole = ends[0].distance(ends[1].get()) <= tolerance;
-            let curve = if whole && (turn - TAU).abs() <= ROUND {
+            let curve = if whole && (turn - TAU).abs() <= crate::native::FULL_TURN_RAD {
                 PlanarCurve::Circle { center, radius }
             } else if whole || !(0.0..TAU).contains(&turn) {
                 return Err("an arc of its stored shape has no certain length");
@@ -792,11 +836,7 @@ fn curve(
                     end: Angle::new(end).ok_or(OUT_OF_PLANE)?,
                 }
             };
-            Ok(Drawing {
-                curve,
-                hull,
-                against,
-            })
+            Ok(Drawing { curve, against })
         }
         Some(SolvedCurveGeometry::Nurbs(spline)) => {
             let poles = spline.control_points();
@@ -809,6 +849,29 @@ fn curve(
             planar_spline(spline, flat)
         }
         _ => Err("a curve of its stored shape is not a line, a circle, or a spline"),
+    }
+}
+
+fn curve_spans(curve: &PlanarCurve) -> Option<PlanarSpans> {
+    match curve {
+        PlanarCurve::Line { start, end } => PlanarSpans::of_line(start.get(), end.get()),
+        PlanarCurve::Circle { center, radius } => {
+            let (center, radius) = (center.get(), radius.get());
+            PlanarSpans::of_ellipse(center, [0.0, TAU], |angle| on_circle(center, radius, angle))
+        }
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let (center, radius) = (center.get(), radius.get());
+            PlanarSpans::of_ellipse(center, [start.get(), end.get()], |angle| {
+                on_circle(center, radius, angle)
+            })
+        }
+        PlanarCurve::Nurbs(curve) => PlanarSpans::build(curve),
+        _ => None,
     }
 }
 
@@ -866,7 +929,6 @@ fn planar_spline(
         .map_err(|_| UNSTATED)?;
     Ok(Drawing {
         curve: PlanarCurve::Nurbs(curve),
-        hull,
         against: false,
     })
 }

@@ -2684,13 +2684,11 @@ fn rendered_nominal(
     unique_measurement(candidates)
 }
 
-const RENDERED_BYTES: std::ops::RangeInclusive<usize> = 2..=256;
-
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
-    for offset in 0..payload.len() {
-        if !text_range(payload, offset).is_some_and(|text| RENDERED_BYTES.contains(&text.len())) {
+    for offset in memchr::memmem::find_iter(payload, &crate::framed_string::MARKER) {
+        if text_range(payload, offset).is_none_or(|text| text.len() < 2) {
             continue;
         }
         let Some((text, _)) = text_at(payload, offset) else {

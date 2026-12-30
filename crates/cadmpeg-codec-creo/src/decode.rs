@@ -20,6 +20,7 @@ use cadmpeg_ir::ExternalDocument;
 use crate::container;
 
 pub(crate) mod analytic;
+mod appearance;
 mod assembly;
 mod build;
 mod coverage;

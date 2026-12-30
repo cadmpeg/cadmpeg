@@ -6,8 +6,6 @@ use cadmpeg_core::bytes::find_from as find;
 use super::{BoundaryType, SurfaceKind, SurfaceRow};
 use crate::psb;
 
-const PACKED_ROW_FIELD_MIN: u32 = 0x4000;
-
 const FRAME_END_LABELS: [&[u8]; 4] = [
     b"srf_array\0",
     b"crv_array\0",
@@ -32,17 +30,15 @@ pub(super) enum RowReading {
 }
 
 /// A canonical packed `c0..df XX YY` field that ends at or before `limit`
-/// and before the next frame label, and whose two value bytes hold no `e3`
-/// and start no named-record header.
+/// and before the next frame label, and whose two value bytes start no
+/// named-record header. Its value bytes are raw big-endian integer bits and
+/// may equal `e3` (the compound-close token byte).
 fn packed_field(payload: &[u8], offset: usize, limit: usize) -> Option<(u32, usize)> {
     matches!(payload.get(offset), Some(0xc0..=0xdf)).then_some(())?;
     let limit = limit.min(label_limit(payload, offset, PACKED_FIELD_LEN));
-    let (value, end) = psb::packed_compact_int(payload.get(..limit)?, offset)?;
-    (value >= PACKED_ROW_FIELD_MIN).then_some(())?;
+    let (value, end) = psb::canonical_packed_int(payload.get(..limit)?, offset)?;
     (offset.checked_add(1)?..end)
-        .all(|at| {
-            payload.get(at) != Some(&ROW_CLOSE) && super::named_record_length(payload, at).is_none()
-        })
+        .all(|at| super::named_record_length(payload, at).is_none())
         .then_some((value, end))
 }
 

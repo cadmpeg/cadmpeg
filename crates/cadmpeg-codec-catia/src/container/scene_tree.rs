@@ -36,6 +36,7 @@ struct Representation {
     span: Range<usize>,
     node: usize,
     auxiliary: bool,
+    allocation_end: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +57,7 @@ pub(crate) enum Symbol {
 pub(crate) struct SceneTree {
     nodes: Vec<SceneNode>,
     representations: Vec<Representation>,
+    pub(crate) truncated: bool,
 }
 
 impl SceneTree {
@@ -64,7 +66,12 @@ impl SceneTree {
             return None;
         }
         let mut tree = Self::default();
-        tree.node(mds, 6, 0, None)?;
+        if tree.node(mds, 6, 0, None).is_none() {
+            if tree.nodes.is_empty() {
+                return None;
+            }
+            tree.truncated = true;
+        }
         Some(tree)
     }
 
@@ -75,15 +82,25 @@ impl SceneTree {
     }
 
     pub(crate) fn chain_at(&self, offset: usize) -> Option<Vec<SceneNode>> {
-        let mut holding = self
+        let index = self
+            .representations
+            .partition_point(|representation| representation.span.end <= offset);
+        let representation = self.representations.get(index)?;
+        representation
+            .span
+            .contains(&offset)
+            .then(|| self.chain(representation.node))
+    }
+
+    /// The ancestor chain of the unique non-auxiliary representation whose
+    /// `cgm_allocation_end` equals `allocation_end`.
+    pub(crate) fn chain_for_allocation_end(&self, allocation_end: u32) -> Option<Vec<SceneNode>> {
+        let mut matches = self
             .representations
             .iter()
-            .filter(|representation| representation.span.contains(&offset));
-        let representation = holding.next()?;
-        holding
-            .next()
-            .is_none()
-            .then(|| self.chain(representation.node))
+            .filter(|rep| !rep.auxiliary && rep.allocation_end == Some(allocation_end));
+        let only = matches.next()?;
+        matches.next().is_none().then(|| self.chain(only.node))
     }
 
     pub(crate) fn symbols(&self, mds: &[u8]) -> BTreeMap<u32, Symbol> {
@@ -134,7 +151,7 @@ impl SceneTree {
         View::u32_be_at(mds, marker_pos + bagrep_hdr::HAS_SPHERE)?;
         let ident = View::u32_le_at(mds, marker_pos + bagrep_hdr::ENTITY_ID)?;
         let kind = mds.get(marker_pos + bagrep_hdr::KIND..marker_pos + bagrep_hdr::KIND + 2)?;
-        if kind != [0xff, 0x03] && kind != [0xff, 0xff] {
+        if !matches!(kind, [0xff, 0x03 | 0xff] | [0x09, 0x00]) {
             return None;
         }
         let vis_byte = *mds.get(marker_pos + bagrep_hdr::VIS_BYTE)?;
@@ -169,6 +186,7 @@ impl SceneTree {
                         span: rstart..rend,
                         node,
                         auxiliary: false,
+                        allocation_end: rep_allocation_end(mds, rstart, rend),
                     });
                     cur = rend;
                 }
@@ -193,6 +211,7 @@ impl SceneTree {
                             span: rstart..rend,
                             node,
                             auxiliary: true,
+                            allocation_end: None,
                         });
                     }
                     cur = rend;
@@ -467,5 +486,91 @@ mod tests {
                 end: Vector3::new(7.0, 0.0, 0.0),
             }
         );
+    }
+
+    #[test]
+    fn a_scene_tree_with_an_unknown_child_keeps_earlier_nodes() {
+        let mut body = build_bagrep_header(1, 0x00, 1, 2);
+        body.extend([0x00, 0x95, 0x04, 0, 0, 0, 0]);
+        body.extend([0x00, 0x61]);
+        let mds = mds_from_body(body);
+        let tree = SceneTree::read(&mds).expect("earlier node stays");
+        assert!(tree.truncated);
+        assert_eq!(tree.nodes.len(), 1);
+        assert_eq!(tree.representations.len(), 1);
+    }
+
+    #[test]
+    fn a_bagrep_node_with_kind_0900_is_read() {
+        let kind_at = 3 + super::bagrep_hdr::KIND;
+        let mut child = build_bagrep_header(11, 0x30, 1, 1);
+        child[kind_at..kind_at + 2].copy_from_slice(&[0x09, 0x00]);
+        child.extend([0x00, 0x95, 0x04, 0, 0, 0, 0]);
+
+        let mut mid = build_bagrep_header(3, 0x30, 1, 1);
+        mid[kind_at..kind_at + 2].copy_from_slice(&[0x09, 0x00]);
+        mid.extend([0x00, 0x62]);
+        mid.extend(child);
+
+        let mut body = build_bagrep_header(1, 0x00, 1, 1);
+        body.extend([0x00, 0x62]);
+        body.extend(mid);
+
+        let mds = mds_from_body(body);
+        let tree = SceneTree::read(&mds).expect("the tree has a reading");
+        assert!(!tree.truncated);
+        assert_eq!(chains(&mds), [[(1, true), (3, true), (11, true)]]);
+    }
+
+    #[test]
+    fn a_bagrep_node_with_an_unknown_kind_truncates_the_tree() {
+        let kind_at = 3 + super::bagrep_hdr::KIND;
+        let mut child = build_bagrep_header(3, 0x30, 1, 0);
+        child[kind_at..kind_at + 2].copy_from_slice(&[0x08, 0x00]);
+
+        let mut body = build_bagrep_header(1, 0x00, 1, 1);
+        body.extend([0x00, 0x62]);
+        body.extend(child);
+
+        let mds = mds_from_body(body);
+        let tree = SceneTree::read(&mds).expect("earlier node stays");
+        assert!(tree.truncated);
+        assert_eq!(tree.nodes.len(), 1);
+    }
+
+    #[test]
+    fn chain_for_allocation_end_requires_a_unique_non_auxiliary_span() {
+        let rep = |allocation_end: u32| {
+            let mut inner = vec![0x04, 0xfd, 0xff];
+            inner.extend(1_u32.to_be_bytes());
+            inner.extend([0; 21]);
+            inner.extend(allocation_end.to_le_bytes());
+            let mut span = vec![0x00, 0x95, u8::try_from(inner.len()).expect("short rep")];
+            span.extend(inner);
+            span
+        };
+        let mut child_a = build_bagrep_header(11, 0x30, 1, 1);
+        child_a.extend(rep(40));
+        let mut child_b = build_bagrep_header(12, 0x30, 1, 1);
+        child_b.extend(rep(300));
+        let mut child_c = build_bagrep_header(13, 0x30, 1, 1);
+        child_c.extend(rep(300));
+        let mut body = build_bagrep_header(1, 0x00, 1, 3);
+        for child in [child_a, child_b, child_c] {
+            body.extend([0x00, 0x62]);
+            body.extend(child);
+        }
+        let mds = mds_from_body(body);
+        let tree = SceneTree::read(&mds).expect("the tree has a reading");
+        let chain = tree
+            .chain_for_allocation_end(40)
+            .expect("unique allocation end resolves");
+        assert_eq!(
+            chain.iter().map(|node| node.entity_id).collect::<Vec<_>>(),
+            [1, 11]
+        );
+        // Ambiguous allocation end and absent allocation end return None.
+        assert!(tree.chain_for_allocation_end(300).is_none());
+        assert!(tree.chain_for_allocation_end(999).is_none());
     }
 }

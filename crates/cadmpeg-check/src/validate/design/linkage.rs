@@ -173,7 +173,7 @@ fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Findin
             cadmpeg_ir::report::check::Check::Design,
             &RULE,
             owner,
-            target,
+            target.as_str(),
             findings,
         );
     });

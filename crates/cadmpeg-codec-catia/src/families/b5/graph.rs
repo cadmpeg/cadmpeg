@@ -45,7 +45,6 @@ use crate::analytic::charts::{ConeChart, CylinderPayload, SphereChart, TorusChar
 use crate::analytic::{
     azimuth_sense, periodic_angular_range_is_valid, sphere_circle_chart_u,
     sphere_circle_expression_agrees, sphere_circle_stations, sphere_circle_uses_affine_station,
-    SPHERE_CIRCLE_TOLERANCE,
 };
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -920,7 +919,8 @@ fn topology_runs(
             graphs.push((range, graph));
         }
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );
@@ -1065,7 +1065,7 @@ fn parse_from_records_with_class21(
     }
 
     for frame in frames {
-        let Some(surface) = crate::families::a5a8::records::a8_surface(bytes, frame, refusal)?
+        let Some(surface) = crate::families::a5a8::records::a8_surface(ctx, bytes, frame, refusal)?
         else {
             continue;
         };
@@ -1349,7 +1349,14 @@ fn parse_from_records_with_class21(
         }
         merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, candidate);
     }
-    curve_wrapper::complete_incidences(&edges, by_id, &pcurves, &mut parameter_incidences, refusal);
+    curve_wrapper::complete_incidences(
+        &edges,
+        by_id,
+        &surfaces,
+        &pcurves,
+        &mut parameter_incidences,
+        refusal,
+    );
     let stations = pcurve_stations(&parameter_incidences, by_id);
     let stations_of = |pcurve: u32| stations.get(&pcurve).map_or(&[][..], Vec::as_slice);
     for record in records
@@ -1399,8 +1406,11 @@ fn parse_from_records_with_class21(
             edge_parameter_incidences.insert(object_id, edge.parameter_incidences);
         }
     }
-    let implicit_pcurves =
+    let (implicit_pcurves, ambiguous_implicit_pcurves) =
         implicit_pcurve_bindings(records, by_id, &pcurves, &opaque_pcurves, &surfaces);
+    if ambiguous_implicit_pcurves > 0 {
+        refusal.push_b5_implicit_pcurves_ambiguous(ambiguous_implicit_pcurves);
+    }
     for pcurve in pcurves.values_mut() {
         pcurve.lifted_endpoints = if let (Some(surface), Some(first), Some(last)) = (
             surfaces.get(&pcurve.surface),
@@ -1495,7 +1505,16 @@ fn parse_from_records_with_class21(
             faces.push(face);
         }
     }
-    if scope != B5GraphScope::Carriers && (faces.is_empty() || loops.is_empty()) {
+    let has_whole_face = faces.iter().any(|face| {
+        face.loops.is_empty()
+            && matches!(
+                surfaces.get(&face.surface),
+                Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+            )
+    });
+    if scope != B5GraphScope::Carriers
+        && (faces.is_empty() || (loops.is_empty() && !has_whole_face))
+    {
         return Ok(None);
     }
     let mut vertex_incidence_links = BTreeMap::new();
@@ -2071,7 +2090,7 @@ fn implicit_pcurve_bindings(
     pcurves: &BTreeMap<u32, B5Pcurve>,
     opaque_pcurves: &BTreeMap<u32, B5OpaquePcurve>,
     surfaces: &BTreeMap<u32, B5Surface>,
-) -> BTreeMap<u32, u32> {
+) -> (BTreeMap<u32, u32>, usize) {
     let mut bindings = BTreeMap::new();
     let mut ambiguous = HashSet::new();
     for record in records.iter().filter(|record| record.class == 0x62) {
@@ -2122,7 +2141,7 @@ fn implicit_pcurve_bindings(
         }
     }
     bindings.retain(|pcurve, _| !ambiguous.contains(pcurve));
-    bindings
+    (bindings, ambiguous.len())
 }
 
 pub(super) fn evaluate_pcurve(
@@ -4766,15 +4785,6 @@ fn parse_sphere_great_circle_pcurve(
     let v_bounds = [v0, v1];
     let chart_scale = PositiveReal::new(chart_scale.get())?;
     let (u0, u1, v0, v1) = (u0.get(), u1.get(), v0.get(), v1.get());
-    let surface_u_bounds = azimuth_range
-        .endpoints()
-        .map(|angle| chart_scale.get() * angle);
-    let u_scale = surface_u_bounds
-        .into_iter()
-        .chain([u0, u1])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let u_tolerance = EPS_B5_GRAPH_EXACT_GEOMETRY * u_scale;
     let reflected_state = if reflected {
         Some(sphere_circle_stations(
             [u0, u1],
@@ -4785,19 +4795,24 @@ fn parse_sphere_great_circle_pcurve(
         None
     };
     (sphere_circle_expression_agrees(affine, circle, sphere_chart_scale.get(), v1 - v0)
-        && u0 >= surface_u_bounds[0] - u_tolerance
-        && u1 <= surface_u_bounds[1] + u_tolerance
-        && (v0 - chart_origin.get()).abs() <= SPHERE_CIRCLE_TOLERANCE)
-        .then_some(B5SphereGreatCirclePcurve {
-            u_bounds,
-            v_bounds,
-            chart_shift,
-            direction: FiniteReal::new(direction)?,
-            chart_scale,
-            slope,
-            phase,
-            reflected: reflected_state,
-        })
+        && crate::analytic::sphere_circle_within_chart(
+            [u0, u1],
+            v0,
+            chart_scale.get(),
+            azimuth_range.endpoints(),
+            chart_origin.get(),
+            EPS_B5_GRAPH_EXACT_GEOMETRY,
+        ))
+    .then_some(B5SphereGreatCirclePcurve {
+        u_bounds,
+        v_bounds,
+        chart_shift,
+        direction: FiniteReal::new(direction)?,
+        chart_scale,
+        slope,
+        phase,
+        reflected: reflected_state,
+    })
 }
 
 fn sphere_great_circle_point(
@@ -5200,7 +5215,8 @@ pub(in crate::families) fn object_stream_populations<'stream>(
         }
         owned_populations.insert(range.start, population);
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         stream_populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );

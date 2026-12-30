@@ -7,7 +7,9 @@
 //! streams or zlib-compressed streams inside a transmit wrapper. Stream
 //! descriptions identify partition, deltas, and feature-profile payloads.
 
-use cadmpeg_container::compression::{inflate_zlib_exact_owned, inflate_zlib_member};
+use cadmpeg_container::compression::{
+    inflate_zlib_exact_owned, inflate_zlib_member_probe, ZlibMemberProbe,
+};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -44,7 +46,7 @@ pub(crate) enum StreamCarrier {
 }
 
 /// Work allowed to the legacy zlib probe per byte of the outer payload. Each
-/// zlib candidate charges the payload bytes after it.
+/// zlib candidate charges the input bytes the inflater consumed.
 pub(crate) const PROBE_WORK_PER_PAYLOAD_BYTE: usize = 16;
 
 #[derive(Debug)]
@@ -163,11 +165,12 @@ fn extract_streams_with_offsets_mode(
     }
 
     // Preserve older nested wrappers that do not carry the chained-section
-    // prefix. Try each zlib member; the first that inflates to a `PS\0\0`-leading
-    // stream is the embedded body. zlib headers are `78 01` / `78 9c` / `78 da`.
-    // Each candidate charges the payload bytes after it; the probe stops at
-    // `PROBE_WORK_PER_PAYLOAD_BYTE` times the payload length and reports the
-    // stop. A payload too large to state that limit is reported unprobed.
+    // prefix. Try each zlib member; one that inflates to a `PS\0\0`-leading
+    // stream is an embedded body. zlib headers are `78 01` / `78 9c` / `78 da`.
+    // Each candidate charges the input bytes the inflater consumed; the probe
+    // stops at `PROBE_WORK_PER_PAYLOAD_BYTE` times the payload length and
+    // reports the stop. A payload too large to state that limit is reported
+    // unprobed.
     let Some(probe_limit) = payload.len().checked_mul(PROBE_WORK_PER_PAYLOAD_BYTE) else {
         return Ok(ExtractedStreams {
             streams: out,
@@ -185,34 +188,45 @@ fn extract_streams_with_offsets_mode(
         });
     };
     for i in memchr::memchr_iter(0x78, &payload[..probe_end]) {
-        if matches!(payload[i + 1], 0x01 | 0x9c | 0xda) {
-            if !work.charge_by(payload.len() - i) {
-                probe_capped = true;
-                break;
-            }
-            let inner = match readable(inflate_zlib_member(
-                ctx,
-                View::over_retained(&payload[i..]),
-                ExpandSpec::Unknown,
-            ))? {
-                Some((view, consumed)) if view.window().starts_with(b"PS\0\0") => {
-                    if let Some(header) = stream_header(view.window())? {
+        if !matches!(payload[i + 1], 0x01 | 0x9c | 0xda) {
+            continue;
+        }
+        match inflate_zlib_member_probe(
+            ctx,
+            View::over_retained(&payload[i..]),
+            ExpandSpec::Unknown,
+        )? {
+            ZlibMemberProbe::Ok { inflated, consumed } => {
+                let admitted = if inflated.starts_with(b"PS\0\0") {
+                    if let Some(header) = stream_header(&inflated)? {
                         Some(ExtractedStream {
                             offset: i,
                             carrier: StreamCarrier::Zlib(i..i + consumed),
                             payload: ctx
-                                .retained_copy(view.window(), "retain Parasolid zlib candidate")?,
+                                .retained_copy(&inflated, "retain Parasolid zlib candidate")?,
                             header,
                         })
                     } else {
                         None
                     }
+                } else {
+                    None
+                };
+                let charged = work.charge_by(consumed.max(1));
+                if let Some(stream) = admitted {
+                    if !stream_payload_present(&out, &stream.payload) {
+                        out.push(stream);
+                    }
                 }
-                _ => None,
-            };
-            if let Some(stream) = inner {
-                if !stream_payload_present(&out, &stream.payload) {
-                    out.push(stream);
+                if !charged {
+                    probe_capped = true;
+                    break;
+                }
+            }
+            ZlibMemberProbe::Invalid { consumed } => {
+                if !work.charge_by(consumed.max(2)) {
+                    probe_capped = true;
+                    break;
                 }
             }
         }

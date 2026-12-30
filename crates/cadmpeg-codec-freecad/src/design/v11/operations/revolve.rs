@@ -4,15 +4,14 @@
 use std::collections::BTreeMap;
 
 use crate::design::operand::ReadMultiFace;
-use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve, ReadRevolveExtent};
+use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve};
 
 use cadmpeg_ir::design::construction::Relation;
 
 use super::{
-    along_line, face_maker_loops, geometry_limit, kinds, stated_boolean, symmetric_span, unread,
+    along_line, extent_span, face_maker_loops, geometry_limit, kinds, stated_boolean, unread,
     Angle, AxisValue, BodyForm, Construction, ConstructionInput, Dimension, FeatureOperation,
-    InputReference, Limit, LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Span,
-    Stating,
+    InputReference, Limit, LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Stating,
 };
 
 pub(super) fn state(
@@ -48,17 +47,11 @@ pub(super) fn state(
             direction: read.direction,
         }),
     );
-    let span = match &read.extent {
-        ReadRevolveExtent::OneSided(angular) => Span::one_side(limit(angular, stating, "Angle")),
-        ReadRevolveExtent::TwoSided { first, second } => Span::between(
-            limit(second, stating, "Angle2"),
-            limit(first, stating, "Angle"),
-        ),
-        ReadRevolveExtent::Symmetric(angular) => {
-            let limit = limit(angular, stating, "Angle");
-            symmetric_span(&limit).unwrap_or_else(|| Span::each_side(limit))
-        }
-    };
+    let span = extent_span(
+        &read.extent,
+        |angular, reversed, _| limit(angular, stating, if reversed { "Angle2" } else { "Angle" }),
+        &mut dropped,
+    );
     let mut native_options = BTreeMap::new();
     let loops = if let Some(class) = &read.face_maker {
         let mapped = face_maker_loops(class);
@@ -88,10 +81,11 @@ pub(super) fn state(
         );
     }
     stating.note(&dropped, losses);
+    let unstated = span.is_none();
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
         loops,
         axis: Some(axis),
-        span: Some(span),
+        span,
         native_options,
         ..Revolve::new(
             profile,
@@ -106,7 +100,7 @@ pub(super) fn state(
             },
         )
     }));
-    (operation, false)
+    (operation, unstated)
 }
 
 fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angle> {

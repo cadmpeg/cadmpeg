@@ -35,6 +35,15 @@ pub(crate) struct Operation {
     pub(crate) outputs: Vec<BodyId>,
     pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
+    pub(crate) combined: CombinedResults,
+}
+
+/// The bodies that an operation combines, each by the feature that wrote it
+/// last. `None` where one of a list is not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CombinedResults {
+    pub(crate) targets: Option<Vec<FeatureId>>,
+    pub(crate) tools: Option<Vec<FeatureId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +146,7 @@ pub(crate) enum Definition {
     Pattern {
         geometry: bool,
         resolved: Option<ResolvedPattern>,
+        repeats: Option<PatternRecord>,
     },
     Hole(Hole),
     Native {
@@ -205,6 +215,11 @@ pub(crate) struct Extrude {
     pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
     pub(crate) form: Option<ExtrudeForm>,
+    /// The curves of the profile in loop order, where they are a part of the
+    /// curves of `sketch` or lie in several sketches.
+    pub(crate) curves: Vec<SketchEntityId>,
+    /// The sketch curve that makes a face, by the label of the face.
+    pub(crate) sides: BTreeMap<u32, SketchEntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -240,13 +255,32 @@ pub(crate) struct ChamferRecord {
     pub(crate) edges: Option<Vec<PickedEdge>>,
 }
 
+/// What a pattern of features repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternRecord {
+    pub(crate) seeds: Vec<FeatureId>,
+    /// The index of each instance and its features, one for each seed in the
+    /// order of the seeds. `None` where the instances are not read.
+    pub(crate) members: Option<Vec<(Vec<i32>, Vec<FeatureId>)>>,
+}
+
 /// An edge that an operation picks, by the two faces beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PickedEdge {
-    /// The feature that made each face, and the label of the face in it.
-    pub(crate) faces: [(FeatureId, u32); 2],
+    pub(crate) faces: [PickedFace; 2],
     /// The number of the edge among the edges of the same two faces.
     pub(crate) number: u32,
+}
+
+/// A face beside a picked edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedFace {
+    /// The feature that made the face.
+    pub(crate) feature: FeatureId,
+    /// The label of the face in the feature.
+    pub(crate) label: u32,
+    /// The sketch curve that the feature made the face from.
+    pub(crate) curve: Option<SketchEntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -264,6 +298,7 @@ pub(crate) struct DraftRecord {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct MirrorFeatureRecord {
     pub(crate) plane: Option<PlaneValue>,
+    pub(crate) repeats: Option<PatternRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -469,7 +504,22 @@ pub(crate) struct SketchRecord {
     pub(crate) plane: Option<FrameValue>,
     pub(crate) native_ref: String,
     pub(crate) entities: Vec<SketchEntityRecord>,
+    /// Whether the sketch has entities that are not read.
     pub(crate) entities_unprojected: bool,
+    /// The earlier coordinate system whose frame is the plane of the sketch.
+    pub(crate) frame: Option<FeatureId>,
+}
+
+impl SketchRecord {
+    /// Whether the plane and every curve are read.
+    pub(crate) fn is_solved(&self) -> bool {
+        self.plane.is_some()
+            && !self.entities_unprojected
+            && self
+                .entities
+                .iter()
+                .all(|entity| matches!(entity.content, SketchEntityContent::Solved(_)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

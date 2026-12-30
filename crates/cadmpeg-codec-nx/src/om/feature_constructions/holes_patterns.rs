@@ -272,20 +272,9 @@ fn resolve_named_count(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<u32> {
-    let link = ext_links.get(ref_index)?;
-    let mut found = None;
-    for table in exp_tables {
-        let Some(idx) = table.index_by_oid(link.object_id) else {
-            continue;
-        };
-        if let Some(val) = table.named_expression_scalar(idx) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(val);
-        }
-    }
-    let val = found?;
+    let val = super::resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
+        table.named_expression_scalar(idx)
+    })?;
     if !val.is_finite() || val < 1.0 || val > f64::from(u32::MAX) {
         return None;
     }

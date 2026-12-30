@@ -3,10 +3,15 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [
           {
@@ -76,7 +81,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -128,6 +134,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -347,6 +354,18 @@
           },
           "message": "No B-rep geometry was transferred: no gate-passing analytic carrier was found in the embedded Parasolid streams (they may hold only B-spline/procedural geometry this codec does not yet type). The streams are preserved verbatim as unknown passthrough records.",
           "severity": "blocking"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "container.offset-store-control-untyped",
+              "kind": "record_not_typed",
+              "namespace": "nx"
+            }
+          },
+          "message": "1 offset-store control class reference(s) rest on a class list that is not proved complete.",
+          "severity": "warning"
         }
       ],
       "notes": [

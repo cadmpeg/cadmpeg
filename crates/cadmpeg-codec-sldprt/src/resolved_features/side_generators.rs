@@ -204,7 +204,7 @@ impl SurfaceClasses {
         let mut classified = BTreeMap::new();
         let mut side_inline = None;
         let mut end = false;
-        for ((_, inline_at, name), cell) in inline.into_iter().zip(cells) {
+        for (cell, &(_, inline_at, name)) in cells.into_iter().zip(&inline) {
             if first_use.get(&cell).is_none_or(|first| *first <= inline_at) {
                 return None;
             }

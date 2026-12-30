@@ -498,7 +498,7 @@ pub(super) fn bspline_basis_scaled_derivatives(
 /// Replace the basis one degree below `DEGREE` with the derivative
 /// basis over the sliced knot window `[span - DEGREE ..= span + DEGREE + 1]`.
 /// `level` holds `DEGREE` values on entry and `DEGREE + 1` on return. `None`
-/// when a knot difference is not finite, with `level` partly replaced.
+/// when a knot difference is not finite, and `level` is left unchanged.
 ///
 /// # Panics
 ///
@@ -509,10 +509,45 @@ pub fn differentiate_window_const<const DEGREE: usize>(
     window: &[f64],
     level: &mut [f64],
 ) -> Option<()> {
-    differentiate_window(DEGREE, &window[..2 * DEGREE + 2], &mut level[..=DEGREE])
+    differentiate_window_inline::<DEGREE>(&window[..2 * DEGREE + 2], &mut level[..=DEGREE])
 }
 
-#[inline]
+fn differentiate_window_inline<const DEGREE: usize>(
+    window: &[f64],
+    level: &mut [f64],
+) -> Option<()> {
+    const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    const INF_BITS: u64 = f64::INFINITY.to_bits();
+    let degree_real = if DEGREE < DEGREE_F64.len() {
+        DEGREE_F64[DEGREE]
+    } else {
+        f64_from_index(DEGREE)?
+    };
+    let mut ok = ((window[DEGREE] - window[0]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS
+        && ((window[2 * DEGREE + 1] - window[DEGREE + 1]).to_bits() & 0x7fff_ffff_ffff_ffff)
+            < INF_BITS;
+    let mut denoms = [0.0_f64; DEGREE];
+    for (local, slot) in denoms.iter_mut().enumerate() {
+        let d = window[DEGREE + 1 + local] - window[local + 1];
+        *slot = d;
+        ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
+    }
+    if !ok {
+        return None;
+    }
+    let mut rights = [0.0_f64; DEGREE];
+    for ((right, &d), &lv) in rights.iter_mut().zip(&denoms).zip(level.iter()) {
+        *right = if d == 0.0 { 0.0 } else { degree_real * lv / d };
+    }
+    let mut left = 0.0;
+    for (lv, &right) in level.iter_mut().zip(&rights) {
+        *lv = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
+}
+
 pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f64]) -> Option<()> {
     const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
     let degree_real = if degree < DEGREE_F64.len() {

@@ -42,6 +42,11 @@ pub(super) fn resolve(
             match &found.definition.operation {
                 FeatureOperation::Stored {
                     bodies: Some(bodies),
+                    origin: StoredOrigin::Linked(_),
+                    ..
+                } if bodies.is_empty() => None,
+                FeatureOperation::Stored {
+                    bodies: Some(bodies),
                     origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
                     ..
                 } => Some(bodies.clone()),

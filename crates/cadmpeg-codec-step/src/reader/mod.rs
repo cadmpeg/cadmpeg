@@ -34,16 +34,15 @@ use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Va
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
-use self::closure_ids::ClosureIds;
 
 mod anchors;
 mod byte_classes;
 mod claims;
-mod closure_ids;
 mod composites;
 mod csg;
 pub(crate) mod dependencies;
 mod drawing;
+pub(crate) use self::drawing::ORIGIN_ASSUMED;
 pub(crate) mod geometry;
 mod groups;
 mod header;
@@ -219,6 +218,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                     StepLossCode::ImplementationLevelUnverified,
                     "implementation_level",
                 ),
+                crate::parse::ParseDiagnosticKind::ReferenceUnresolved => {
+                    (StepLossCode::ParseNoncanonicalSyntax, "reference")
+                }
             };
             let message = diagnostic.message.clone();
             let loss = code.note(message).with_provenance(
@@ -519,7 +521,8 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
+        let mut counts =
+            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
         let mut validation = validation::decode(
             validation::ValidationSources {
                 input,
@@ -559,12 +562,7 @@ fn decode_exchange_mode(
             session.ctx,
             &mut session.admitted_ir_entities,
         )?;
-        if !session.ir.geometry.points.is_empty()
-            || !session.ir.geometry.curves.is_empty()
-            || !session.ir.geometry.surfaces.is_empty()
-            || !session.ir.geometry.bodies.is_empty()
-            || !session.ir.model.tessellations.is_empty()
-        {
+        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
@@ -724,7 +722,9 @@ fn decode_exchange_mode(
             let mut links = BTreeSet::new();
             for partial in &record.partials {
                 for value in &partial.parameters {
-                    collect_references(value, &mut links, session.ctx)?;
+                    reference::each_entity(value, session.ctx, "step_reference_walk", |id| {
+                        links.insert(id);
+                    })?;
                 }
             }
             let unknown_id = &opaque_ids[&id];
@@ -1008,7 +1008,9 @@ fn drop_with_lost_reference(
         .iter()
         .flat_map(|partial| &partial.parameters)
     {
-        collect_references(value, &mut references, ctx)?;
+        reference::each_entity(value, ctx, "step_reference_walk", |id| {
+            references.insert(id);
+        })?;
     }
     Ok(drop_with_lost(exchange, id, references))
 }
@@ -1385,7 +1387,7 @@ fn step_source_association(id: u64) -> SourceObjectAssociation {
     )
 }
 
-fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &ClosureIds) -> bool {
+fn retains_carrier(identity: &str, removed_closure: &Claims, protected: &Claims) -> bool {
     step_instance_id(identity)
         .is_none_or(|id| !removed_closure.contains(id) || protected.contains(id))
 }
@@ -1398,8 +1400,8 @@ fn record_closure(
     roots: impl IntoIterator<Item = u64>,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<ClosureIds, CodecError> {
-    let mut closure = ClosureIds::default();
+) -> Result<Claims, CodecError> {
+    let mut closure = Claims::default();
     let mut pending = Vec::new();
     for root in roots {
         if closure.contains(root) {
@@ -1416,7 +1418,7 @@ fn record_closure(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                reference::each_entity(value, ctx, "step_reference_walk", |id| {
                     if closure.insert(id) {
                         pending.push(id);
                     }
@@ -1533,7 +1535,7 @@ fn referenced_record_ids<'a>(
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            for_each_reference(parameter, ctx, "step_reference_walk", &mut |id| {
+            reference::each_entity(parameter, ctx, "step_reference_walk", |id| {
                 note(id, typed_source);
             })?;
         }
@@ -1848,6 +1850,44 @@ fn decode_text(
     }
 }
 
+fn decode_metadata_text(
+    exchange: &Exchange,
+    value: &Value,
+    losses: &mut Vec<LossNote>,
+    record_id: u64,
+    field: &str,
+) -> Option<String> {
+    decode_text(
+        exchange,
+        value,
+        losses,
+        record_id,
+        field,
+        StepLossCode::MetadataStringInvalid,
+    )
+}
+
+fn item_name_value<'a>(record: &'a RawRecord, extra_types: &[&str]) -> Option<&'a Value> {
+    if record.partials.len() == 1 {
+        return record.parameter(0);
+    }
+    std::iter::once("REPRESENTATION_ITEM")
+        .chain(extra_types.iter().copied())
+        .find_map(|name| record.partial(name)?.parameters.first())
+}
+
+fn decode_metadata_name(
+    exchange: &Exchange,
+    record: &RawRecord,
+    id: u64,
+    extra_types: &[&str],
+    field: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    let value = item_name_value(record, extra_types)?;
+    decode_metadata_text(exchange, value, losses, id, field).filter(|name| !name.is_empty())
+}
+
 fn string_text(
     exchange: &Exchange,
     value: &Value,
@@ -1863,42 +1903,14 @@ fn string_text(
         .map_err(|error| format!("STEP record #{record_id} has an invalid {field} string: {error}"))
 }
 
-fn for_each_reference(
-    value: &Value,
-    ctx: &DecodeContext<'_>,
-    operation: &'static str,
-    visit: &mut impl FnMut(u64),
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested(operation)?;
-    match value {
-        Value::Reference(id) => visit(*id),
-        Value::List(values) => {
-            for value in values {
-                for_each_reference(value, ctx, operation, visit)?;
-            }
-        }
-        Value::Typed(_, value) => for_each_reference(value, ctx, operation, visit)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn collect_references(
-    value: &Value,
-    output: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
-        output.insert(id);
-    })
-}
-
 /// Record accessors shared by the reader submodules.
 trait RecordExt {
     fn simple_name(&self) -> Option<&str>;
     fn parameters(&self) -> &[Value];
     fn parameter(&self, index: usize) -> Option<&Value>;
     fn partial(&self, name: &str) -> Option<&PartialRecord>;
+    fn any_partial(&self, matches: impl FnMut(&str) -> bool) -> bool;
+    fn has_any_partial(&self, names: &[&str]) -> bool;
 }
 
 impl RecordExt for RawRecord {
@@ -1913,6 +1925,12 @@ impl RecordExt for RawRecord {
     }
     fn partial(&self, name: &str) -> Option<&PartialRecord> {
         self.partials.iter().find(|partial| partial.name == name)
+    }
+    fn any_partial(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.partials.iter().any(|partial| matches(&partial.name))
+    }
+    fn has_any_partial(&self, names: &[&str]) -> bool {
+        self.any_partial(|name| names.contains(&name))
     }
 }
 
@@ -1982,7 +2000,12 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
+pub(super) const SURFACE_CURVE_NAMES: [&str; 4] = [
+    "SURFACE_CURVE",
+    "SEAM_CURVE",
+    "INTERSECTION_CURVE",
+    "BOUNDED_SURFACE_CURVE",
+];
 
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
     names
@@ -2010,14 +2033,11 @@ fn inherited_attribute<'a, T>(
         .find_map(read)
 }
 
-fn listed_pcurves<'a>(
-    record: &'a RawRecord,
-    complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
-) -> impl Iterator<Item = u64> + 'a {
+fn listed_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
     let value = if record.partials.len() == 1 {
         record.parameter(2)
     } else {
-        first_partial(record, &SURFACE_CURVE_NAMES).and_then(complex_list)
+        first_partial(record, &SURFACE_CURVE_NAMES).and_then(|partial| partial.parameters.get(1))
     };
     value
         .and_then(ValueExt::list)

@@ -5,8 +5,9 @@ use super::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurf
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
-use crate::scalar::{FinitePoint3, OrthonormalFrame3};
-use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength};
+use crate::scalar::{
+    Angle, FinitePoint3, NonNegativeLength, NonZeroLength, OrthonormalFrame3, PositiveLength,
+};
 
 /// Rounding steps of the largest term within which an origin lies on the
 /// offset construction.
@@ -18,9 +19,13 @@ impl SolvedSurfaceGeometry {
     /// and at the end of each normal, so the result is also the cache of an
     /// offset construction.
     ///
+    /// An offset past an axis or a center keeps the parameters: the reference
+    /// of a cylinder and of a cone turns about, and the radius of a sphere and
+    /// of a tube changes its sign.
+    ///
     /// None where no analytic surface does this: the source is not a plane,
-    /// cylinder, sphere, torus or circular cone, or the offset collapses or
-    /// turns through its center or axis.
+    /// cylinder, sphere, torus or circular cone, or the offset is the axis, the
+    /// center or the center line.
     #[must_use]
     pub fn analytic_offset(&self, distance: f64) -> Option<Self> {
         Some(match self {
@@ -28,26 +33,31 @@ impl SolvedSurfaceGeometry {
                 along_axis(plane.origin(), plane.frame(), distance)?,
                 *plane.frame(),
             )),
-            Self::Cylinder(cylinder) => Self::Cylinder(CylinderSurface::new(
-                cylinder.origin(),
-                *cylinder.frame(),
-                PositiveLength::new(cylinder.radius().get() + distance)?,
-            )),
+            Self::Cylinder(cylinder) => {
+                let radius = cylinder.radius().get() + distance;
+                Self::Cylinder(CylinderSurface::new(
+                    cylinder.origin(),
+                    turned_about(cylinder.frame(), radius < 0.0),
+                    PositiveLength::new(radius.abs())?,
+                ))
+            }
             Self::Cone(cone) if cone.ratio().get() == 1.0 => {
                 let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
                 let outward = turned(distance, cosine < 0.0);
+                let radius = cone.radius().get() + outward * cosine;
+                let past_axis = radius < 0.0;
                 Self::Cone(ConeSurface::new(
                     along_axis(cone.origin(), cone.frame(), -outward * sine)?,
-                    *cone.frame(),
-                    NonNegativeLength::new(cone.radius().get() + outward * cosine)?,
+                    turned_about(cone.frame(), past_axis),
+                    NonNegativeLength::new(radius.abs())?,
                     cone.ratio(),
-                    cone.half_angle(),
+                    Angle::new(turned(cone.half_angle().get(), past_axis))?,
                 ))
             }
             Self::Sphere(sphere) => Self::Sphere(SphereSurface::new(
                 sphere.center(),
                 *sphere.frame(),
-                offset_radius(sphere.radius(), distance)?,
+                NonZeroLength::new(sphere.radius().get() + distance)?,
             )),
             Self::Torus(torus) => {
                 let radius = torus.minor_radius();
@@ -56,7 +66,7 @@ impl SolvedSurfaceGeometry {
                     torus.center(),
                     *torus.frame(),
                     torus.major_radius(),
-                    offset_radius(radius, growth)?,
+                    NonZeroLength::new(radius.get() + growth)?,
                     torus.parameter_frame_reversed(),
                 ))
             }
@@ -71,8 +81,8 @@ impl SolvedSurfaceGeometry {
     /// The signed distance along the oriented normal of this surface at which
     /// `offset` is its [`Self::analytic_offset`].
     ///
-    /// None where the two are not such a pair with equal parameters: the
-    /// frames, half angles, major radii and handedness are equal, and the
+    /// None where the offset passes an axis or a center, and where the two are
+    /// not such a pair with equal parameters: the frames, half angles, major radii and handedness are equal, and the
     /// origins differ along the axis as the distance states. A torus whose tube
     /// reaches its axis has none, because its offset passes through itself.
     #[must_use]
@@ -178,9 +188,14 @@ fn along_axis(
     FinitePoint3::new(origin.get().translated(*frame.axis().as_raw(), distance))
 }
 
-fn offset_radius(radius: NonZeroLength, distance: f64) -> Option<NonZeroLength> {
-    NonZeroLength::new(radius.get() + distance)
-        .filter(|offset| (offset.get() < 0.0) == (radius.get() < 0.0))
+/// `frame`, with its reference turned about its axis by a half turn where
+/// `half_turn` holds.
+fn turned_about(frame: &OrthonormalFrame3, half_turn: bool) -> OrthonormalFrame3 {
+    if half_turn {
+        frame.with_reference_reversed()
+    } else {
+        *frame
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +250,22 @@ mod tests {
         )
     }
 
+    fn assert_moves_along_normals(source: &SolvedSurfaceGeometry, distance: f64) {
+        let offset = source
+            .analytic_offset(distance)
+            .expect("an analytic offset");
+        for (u, v) in [(0.0, 0.0), (0.7, 0.4), (2.5, -0.9)] {
+            let standard = EvaluationAdmission::Standard;
+            let support = surface_second_partials(standard, source, u, v).unwrap();
+            let expected = offset_surface_partials(support, distance).unwrap();
+            let actual = surface_partials(standard, &offset, u, v).unwrap();
+            assert!(
+                actual.point.get().distance(expected.point.get()) < 1.0e-12,
+                "{source:?} at {distance}, ({u}, {v})"
+            );
+        }
+    }
+
     #[test]
     fn an_offset_moves_each_parameter_point_along_its_normal() {
         let plane =
@@ -261,31 +292,34 @@ mod tests {
                     back.is_some_and(|back| (back - distance).abs() < 1.0e-13),
                     "{source:?} at {distance} gives {back:?}"
                 );
-                for (u, v) in [(0.0, 0.0), (0.7, 0.4), (2.5, -0.9)] {
-                    let standard = EvaluationAdmission::Standard;
-                    let support = surface_second_partials(standard, &source, u, v).unwrap();
-                    let expected = offset_surface_partials(support, distance).unwrap();
-                    let actual = surface_partials(standard, &offset, u, v).unwrap();
-                    assert!(
-                        actual.point.get().distance(expected.point.get()) < 1.0e-12,
-                        "{source:?} at {distance}, ({u}, {v})"
-                    );
-                }
+                assert_moves_along_normals(&source, distance);
             }
         }
     }
 
     #[test]
-    fn an_offset_through_the_center_or_axis_is_no_analytic_surface() {
+    fn an_offset_past_the_center_or_axis_keeps_the_parameters_of_its_source() {
         for (source, distance) in [
-            (cylinder(10.0), -10.0),
             (cylinder(10.0), -11.0),
-            (sphere(10.0), -10.0),
             (sphere(10.0), -11.0),
             (sphere(-10.0), 11.0),
             (torus(5.0, false), -6.0),
             (torus(-5.0, false), -6.0),
+            (torus(5.0, true), 6.0),
             (cone(1.0, 1.0, 0.5), -2.0),
+            (cone(1.0, 1.0, -0.5), -2.0),
+            (cone(1.0, 1.0, 2.8), -2.0),
+        ] {
+            assert_moves_along_normals(&source, distance);
+        }
+    }
+
+    #[test]
+    fn an_offset_onto_the_center_or_axis_is_no_analytic_surface() {
+        for (source, distance) in [
+            (cylinder(10.0), -10.0),
+            (sphere(10.0), -10.0),
+            (torus(5.0, false), -5.0),
             (cone(10.0, 1.5, 0.5), 1.0),
             (SolvedSurfaceGeometry::Unknown { record: None }, 1.0),
         ] {

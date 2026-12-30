@@ -485,5 +485,5 @@ pub(super) fn nearest_on_segment(p: Point3, a: Point3, b: Point3) -> (f64, Point
 }
 
 pub(super) fn point_segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    p.distance(nearest_on_segment(p, a, b).1)
+    p.segment_distance(a, b)
 }

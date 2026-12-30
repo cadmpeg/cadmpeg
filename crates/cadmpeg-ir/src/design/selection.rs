@@ -798,6 +798,20 @@ impl OccurrencePath {
             .map(|step| step.occurrence.occurrence_id())
             .collect()
     }
+
+    /// The occurrence id of the first step, or `None` if the path is empty or
+    /// its first step is `Native`.
+    #[must_use]
+    pub fn first_occurrence_id(&self) -> Option<&OccurrenceId> {
+        self.0.first()?.occurrence.occurrence_id()
+    }
+
+    /// The occurrence id of the last step, or `None` if the path is empty or
+    /// its last step is `Native`.
+    #[must_use]
+    pub fn last_occurrence_id(&self) -> Option<&OccurrenceId> {
+        self.0.last()?.occurrence.occurrence_id()
+    }
 }
 
 /// The path through occurrences of this document, outermost first, each read

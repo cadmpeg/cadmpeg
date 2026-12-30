@@ -28,6 +28,15 @@ pub(crate) fn plane_row(meta_stream: &str, identity: u64) -> SegmentType {
     )
 }
 
+pub(crate) fn origin_point_row(meta_stream: &str, identity: u64) -> SegmentType {
+    type_row(
+        meta_stream,
+        "0E18EEF2-0D6F-480C-997E-5EBC7369AE5F",
+        600,
+        [identity],
+    )
+}
+
 pub(crate) fn plane_entity_row(meta_stream: &str, identity: u64) -> SegmentType {
     let mut row = plane_row(meta_stream, identity);
     row.set_version(1);

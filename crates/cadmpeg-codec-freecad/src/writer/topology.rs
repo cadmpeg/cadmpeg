@@ -30,7 +30,7 @@ mod trims;
 
 // resource-cap: MAX_ARCS = N
 const MAX_ARCS: u32 = 64;
-const EPS_VERTEX: f64 = 1.0e-7;
+use crate::native::CONFUSION_MM as EPS_VERTEX;
 /// The share of a period by which a fitted boundary may pass the seam.
 const EPS_PERIOD: f64 = 1.0e-4;
 

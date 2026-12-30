@@ -102,17 +102,19 @@ pub(super) fn configuration_states(
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
             Some(bodies) => {
-                if let Some(note) = shared_bodies(&configuration.id, bodies, &current) {
-                    losses.push(note);
+                let Some(topology) = inactive.hold_bodies(
+                    &ir.geometry,
+                    &configuration.id,
+                    bodies,
+                    &current,
+                    losses,
+                    |extents| extents.records(bodies).map(sorted),
+                )?
+                else {
                     continue;
-                }
+                };
                 let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
                     .link(evaluation_id(&configuration.id))?;
-                let topology = inactive
-                    .extents(&ir.geometry)?
-                    .records(bodies)
-                    .map(sorted)
-                    .map_err(CodecError::malformed)?;
                 let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
                 records += topology_len(&topology) + table.len();
                 topology_ids(&topology, |id| {
@@ -186,6 +188,23 @@ impl<'g> Inactive<'g> {
         }
     }
 
+    fn hold_bodies<T>(
+        &mut self,
+        geometry: &'g Topology,
+        owner: &ConfigurationId,
+        bodies: &[BodyId],
+        current: &HashSet<&BodyId>,
+        losses: &mut Vec<LossNote>,
+        read: impl FnOnce(&ExtentIndex<'g>) -> Result<T, cadmpeg_ir::queries::EditError>,
+    ) -> Result<Option<T>, CodecError> {
+        if let Some(note) = shared_bodies(owner, bodies, current) {
+            losses.push(note);
+            return Ok(None);
+        }
+        let value = read(self.extents(geometry)?).map_err(CodecError::malformed)?;
+        Ok(Some(value))
+    }
+
     fn retired(self, current: &[BodyId]) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
         let mut held = self.held;
         if let Some(extents) = self.extents.filter(|_| !held.is_empty()) {
@@ -242,12 +261,18 @@ pub(super) fn retired_records(
             continue;
         };
         let owner = neutral_configuration_id(&configuration.id)?;
-        if let Some(note) = shared_bodies(&owner, bodies, &current_ids) {
-            losses.push(note);
+        let Some(held) = inactive.hold_bodies(
+            &ir.geometry,
+            &owner,
+            bodies,
+            &current_ids,
+            losses,
+            |extents| extents.ids(bodies),
+        )?
+        else {
             continue;
-        }
-        let held = inactive.extents(&ir.geometry)?.ids(bodies);
-        for id in held.map_err(CodecError::malformed)? {
+        };
+        for id in held {
             inactive.hold(id, &owner);
         }
     }

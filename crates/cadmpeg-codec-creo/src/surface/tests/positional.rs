@@ -230,6 +230,36 @@ fn positional_torus_frame_rejects_nonfinite_or_invalid_components() {
 mod cones;
 
 #[test]
+fn positional_torus_admits_rotation_prefix_within_support_frame_tolerance() {
+    // Column 0 = (1 + 3e-10, 0, 0), column 1 = (0, 1, 0), column 2 = (0, 0, 1).
+    // rigid_deviation is ~6e-10: within 1e-9 (admitted by rotation_plane_axes),
+    // outside 2e-10 (previously rejected by orthonormal_local_system_frame).
+    let mut body = Vec::new();
+    let near_unit: f64 = 1.0 + 3.0e-10;
+    body.push(0x28);
+    body.extend_from_slice(&near_unit.to_be_bytes()[1..]);
+    // Remaining 8 rotation slots + 3 origin slots: 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+    body.extend_from_slice(&[0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
+    // major radius = 10.0, minor radius = 2.0 (0x2d = 0x40-high 7-byte IEEE form).
+    body.push(0x2d);
+    body.extend_from_slice(&10.0_f64.to_be_bytes()[1..]);
+    body.push(0x2d);
+    body.extend_from_slice(&2.0_f64.to_be_bytes()[1..]);
+
+    let cache = crate::scalar::ScalarCache::default();
+    let prefix = crate::scalar::decode_cylinder_rotation_prefix(&body, &cache);
+    assert!(
+        prefix.is_some(),
+        "test setup must be admitted by decode_cylinder_rotation_prefix"
+    );
+    let torus = crate::surface::decode_positional_torus_after_envelope(&body, 0, &cache);
+    assert!(
+        torus.is_some(),
+        "decode_positional_torus_after_envelope must match decode_cylinder_rotation_prefix tolerance"
+    );
+}
+
+#[test]
 fn positional_frames_admit_by_the_ir_orthonormal_frame_measurement() {
     use crate::surface::PositionalFrame;
     use cadmpeg_ir::math::Vector3;
@@ -347,23 +377,30 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         .expect("positional 0x2a ruled_srf arc_z carrier");
     assert_eq!(ruled.height, 10.0);
     assert_eq!(
-        ruled.first.center.get(),
+        ruled.first.arc_z().expect("arc_z rail").center.get(),
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
     );
     assert_eq!(
-        ruled.second.center.get(),
+        ruled.second.arc_z().expect("arc_z rail").center.get(),
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
     );
-    assert_eq!(ruled.first.radius.get(), 5.0);
-    assert_eq!(ruled.second.radius.get(), 5.0);
-    assert_eq!(ruled.first.t0, 0.0);
-    assert!((ruled.first.t1 - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert_eq!(ruled.first.arc_z().expect("arc_z rail").radius.get(), 5.0);
+    assert_eq!(ruled.second.arc_z().expect("arc_z rail").radius.get(), 5.0);
+    assert_eq!(ruled.first.arc_z().expect("arc_z rail").t0, 0.0);
+    assert!(
+        (ruled.first.arc_z().expect("arc_z rail").t1 - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
+    );
     assert_eq!(
-        *ruled.first.axis.as_raw(),
+        *ruled.first.arc_z().expect("arc_z rail").axis.as_raw(),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
     );
     assert_eq!(
-        *ruled.first.ref_direction.as_raw(),
+        *ruled
+            .first
+            .arc_z()
+            .expect("arc_z rail")
+            .ref_direction
+            .as_raw(),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
     );
 
@@ -409,15 +446,25 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         .ruled_arc_z_frame()
         .expect("placed local_sys ruled_srf arc_z carrier");
     assert_eq!(
-        placed_frame.first.center.get(),
+        placed_frame.first.arc_z().expect("arc_z rail").center.get(),
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
     );
     assert_eq!(
-        placed_frame.second.center.get(),
+        placed_frame
+            .second
+            .arc_z()
+            .expect("arc_z rail")
+            .center
+            .get(),
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 13.0)
     );
     assert_eq!(
-        *placed_frame.first.ref_direction.as_raw(),
+        *placed_frame
+            .first
+            .arc_z()
+            .expect("arc_z rail")
+            .ref_direction
+            .as_raw(),
         cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
     );
 

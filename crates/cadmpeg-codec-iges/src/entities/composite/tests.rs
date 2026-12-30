@@ -32,9 +32,7 @@ use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_directory_fields;
 use crate::test_support::test_owned::OwnedTestEntity;
 
-use super::{
-    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance, joining_senses, CompositeIndex,
-};
+use super::{bounded_nurbs_for_curve, joining_senses, CompositeIndex};
 use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
 
 fn test_nurbs(
@@ -315,29 +313,21 @@ fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
         add_vertex(&mut ir, "end", "end-point");
         add_edge(&mut ir, "edge", &curve_id, [0.0, 1.0], ["start", "end"]);
 
-        assert!(bounded_nurbs_for_curve_with_tolerance(
-            &ir,
-            &curve_id,
-            Some(0.001),
-            decode_ctx,
-            None
-        )
-        .expect("carrier lanes pair")
-        .is_none());
+        assert!(
+            bounded_nurbs_for_curve(&ir, &curve_id, Some(0.001), decode_ctx, None)
+                .expect("carrier lanes pair")
+                .is_none()
+        );
 
         ir.geometry.points[0].set_position(
             cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.000_999, 0.0, 0.0))
                 .expect("a finite position is a point"),
         );
-        assert!(bounded_nurbs_for_curve_with_tolerance(
-            &ir,
-            &curve_id,
-            Some(0.001),
-            decode_ctx,
-            None
-        )
-        .expect("carrier lanes pair")
-        .is_some());
+        assert!(
+            bounded_nurbs_for_curve(&ir, &curve_id, Some(0.001), decode_ctx, None)
+                .expect("carrier lanes pair")
+                .is_some()
+        );
     });
 }
 
@@ -431,7 +421,7 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
 
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::default()).unwrap();
-    let error = bounded_nurbs_for_curve(&ir, &child_id, &ctx, None)
+    let error = bounded_nurbs_for_curve(&ir, &child_id, None, &ctx, None)
         .expect_err("a composite deeper than the limit is refused");
     assert!(matches!(
         error,
@@ -517,9 +507,9 @@ fn composite_index_lookups_match_the_unindexed_scan() {
                 .map(|curve| curve.geometry.clone()),
         );
         for curve_id in [bounded, edgeless, absent] {
-            let scanned = bounded_nurbs_for_curve(&ir, &curve_id, decode_ctx, None)
+            let scanned = bounded_nurbs_for_curve(&ir, &curve_id, None, decode_ctx, None)
                 .expect("carrier lanes pair");
-            let indexed = bounded_nurbs_for_curve(&ir, &curve_id, decode_ctx, Some(&index))
+            let indexed = bounded_nurbs_for_curve(&ir, &curve_id, None, decode_ctx, Some(&index))
                 .expect("carrier lanes pair");
             assert_eq!(
                 scanned.as_ref().map(|(carrier, range)| (
@@ -538,6 +528,7 @@ fn composite_index_lookups_match_the_unindexed_scan() {
         assert!(bounded_nurbs_for_curve(
             &ir,
             &CurveId::mint("test:model:curve#bounded").expect("identity grammar"),
+            None,
             decode_ctx,
             Some(&index)
         )
@@ -546,6 +537,7 @@ fn composite_index_lookups_match_the_unindexed_scan() {
         assert!(bounded_nurbs_for_curve(
             &ir,
             &CurveId::mint("test:model:curve#edgeless").expect("identity grammar"),
+            None,
             decode_ctx,
             Some(&index)
         )
@@ -554,6 +546,7 @@ fn composite_index_lookups_match_the_unindexed_scan() {
         assert!(bounded_nurbs_for_curve(
             &ir,
             &CurveId::mint("test:model:curve#absent").expect("identity grammar"),
+            None,
             decode_ctx,
             Some(&index)
         )
@@ -625,13 +618,13 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
     policy.limits.max_entities = 64;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
-    let (nurbs, range) = bounded_nurbs_for_curve(&ir, &levels[6], &ctx, None)
+    let (nurbs, range) = bounded_nurbs_for_curve(&ir, &levels[6], None, &ctx, None)
         .unwrap()
         .expect("the composite flattens");
     assert_eq!(nurbs.pole_count(), 2 * 64 + 1);
     assert_eq!(range, [0.0, 128.0]);
 
-    let refusal = bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)
+    let refusal = bounded_nurbs_for_curve(&ir, &levels[50], None, &ctx, None)
         .expect_err("the children hold more poles than one composite admits")
         .non_resource()
         .expect("the limit refuses this composite alone");

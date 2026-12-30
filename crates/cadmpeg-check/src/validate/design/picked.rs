@@ -6,10 +6,11 @@
 //! setback fits its edge; a point lies on a face.
 //!
 //! A pick is read in each stored state its anchor names, where the feature's
-//! definition in that state's configuration is the one that holds it, and
-//! only where it resolves without a context: by its `resolved` entities, else
-//! by the entities its name matches. A surface or curve the document does not
-//! state analytically is not judged.
+//! definition in that state's configuration, or in an arrangement of its
+//! scope over that configuration, is the one that holds it, and only where it
+//! resolves without a context: by its `resolved` entities, else by the
+//! entities its name matches. A surface or curve the document does not state
+//! analytically is not judged.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -48,8 +49,19 @@ pub(super) fn check<'a>(
     let ir = index.records.ir;
     let reverse = OnceCell::new();
     let mut overrides_by_feature: HashMap<&'a str, Vec<&'a FeatureDefinition>> = HashMap::new();
-    for configuration in &ir.design.configurations {
-        for (feature_id, state) in &configuration.overrides.features {
+    for overrides in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+    {
+        for (feature_id, state) in &overrides.features {
             if let Some(definition) = &state.definition {
                 overrides_by_feature
                     .entry(feature_id.as_str())
@@ -300,15 +312,27 @@ impl<'a> Probe<'_, 'a> {
             anchor,
             owner: self.index.owner_definition(self.feature.id.as_str()),
         };
+        let scope = records.scope_of(cadmpeg_ir::queries::design::MemberKey::Feature(
+            self.feature.id.as_str(),
+        ));
         anchored_states(self.index, self.matchers.states(), site)
             .into_iter()
             .filter_map(|stored| {
                 let configuration = stored.configuration(records);
-                let applies = std::ptr::eq(
-                    records.definition_in(self.feature, configuration, None)?,
-                    self.definition,
-                );
-                applies.then_some(())?;
+                let defined = |arrangement| {
+                    records
+                        .definition_in(self.feature, configuration, arrangement)
+                        .is_some_and(|definition| std::ptr::eq(definition, self.definition))
+                };
+                let arranged = records.ir.design.arrangements.iter().any(|arrangement| {
+                    scope.is_some_and(|scope| arrangement.scope.as_str() == scope)
+                        && arrangement
+                            .configuration
+                            .as_ref()
+                            .is_none_or(|named| configuration == Some(named.as_str()))
+                        && defined(Some(arrangement))
+                });
+                (defined(None) || arranged).then_some(())?;
                 Some(InState {
                     matcher: self.matchers.get(&stored)?,
                     stored,

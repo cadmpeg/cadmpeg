@@ -96,8 +96,16 @@ impl NameField<String, usize, ()> {
 }
 
 pub(crate) fn scan(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
+    scan_from(bytes, 0)
+}
+
+/// Names whose frames start at `from` or later.
+///
+/// A leading `0x03` is a name only at byte 0 of `bytes`, so this scans the
+/// full buffer from `from` instead of a suffix.
+pub(crate) fn scan_from(bytes: &[u8], from: usize) -> Vec<NameField<&str, usize, ()>> {
     let mut fields = Vec::new();
-    if bytes.first() == Some(&3) {
+    if from == 0 && bytes.first() == Some(&3) {
         if let Some(value) = name_text(bytes, 1) {
             fields.push(NameField {
                 form: Form::Leading,
@@ -105,12 +113,10 @@ pub(crate) fn scan(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
             });
         }
     }
-    for start in bytes
-        .len()
-        .checked_sub(5)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
+    let Some(last) = bytes.len().checked_sub(5) else {
+        return fields;
+    };
+    for start in from..last {
         if bytes[start] != 0x66 {
             continue;
         }

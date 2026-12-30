@@ -23,6 +23,8 @@ use crate::decode::operation::{self, Edges, Faces, HoleForm, HolePlacement, Roun
 use super::super::options;
 use super::{selections, swept, Projected, Stated};
 
+const EPS_HOLE_DIRECTION_AGREEMENT: f64 = 1.0e-9;
+
 fn edge_dressup<O: MemberOrder>(
     edges: &Edges,
     length: Option<PositiveLength>,
@@ -30,10 +32,10 @@ fn edge_dressup<O: MemberOrder>(
     stated: &Stated<'_>,
     build: impl FnOnce(Selection<O>, Option<Dimension<PositiveLength>>) -> FeatureOperation,
 ) -> Projected {
-    let edges = selections::edges(edges, holder, stated).unwrap_or_else(selections::unread);
+    let selection = selections::edges(edges, holder, stated).unwrap_or_else(selections::unread);
     Projected {
-        partial: length.is_none(),
-        operation: build(edges, length.map(Dimension::Literal)),
+        partial: super::super::super::coverage::edge_dressup_incomplete(edges, length),
+        operation: build(selection, length.map(Dimension::Literal)),
     }
 }
 
@@ -107,13 +109,24 @@ fn bottom(value: &operation::Hole) -> Option<HoleBottom> {
 }
 
 fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::scalar::UnitVector3> {
-    let directions = placements.iter().map(|placement| match placement {
-        HolePlacement::Directed { direction, .. } => {
-            cadmpeg_ir::scalar::UnitVector3::normalized_nonzero((*direction).into())
+    let mut first: Option<cadmpeg_ir::scalar::UnitVector3> = None;
+    for placement in placements {
+        let HolePlacement::Directed { direction, .. } = placement else {
+            return None;
+        };
+        let unit = cadmpeg_ir::scalar::UnitVector3::normalized_nonzero((*direction).into())?;
+        match first {
+            None => first = Some(unit),
+            Some(expected) => {
+                if crate::vecmath::dot((*expected.as_raw()).into(), (*unit.as_raw()).into())
+                    < 1.0 - EPS_HOLE_DIRECTION_AGREEMENT
+                {
+                    return None;
+                }
+            }
         }
-        HolePlacement::Axis { .. } => None,
-    });
-    crate::uniqueness::all_equal(directions).flatten()
+    }
+    first
 }
 
 pub(super) fn hole(
@@ -234,10 +247,7 @@ pub(super) fn shell(
 ) -> Projected {
     let selection = selections::faces(removed, holder, stated);
     Projected {
-        partial: *removed == Faces::Unread
-            || removed.is_native()
-            || thickness.is_none()
-            || side.is_none(),
+        partial: super::super::super::coverage::shell_incomplete(removed, thickness, side.as_ref()),
         operation: FeatureOperation::Shell(Box::new(
             cadmpeg_ir::design::ops::dressup::ShellFeature {
                 thickness: (thickness.is_some() || side.is_some()).then(|| Thickness::OneSide {

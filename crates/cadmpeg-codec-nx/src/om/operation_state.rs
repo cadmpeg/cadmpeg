@@ -41,9 +41,9 @@ impl OperationState {
 /// The state of an operation whose payload holds exactly one state frame.
 pub(crate) fn operation_state(record: OperationPayload<'_>) -> Option<OperationState> {
     let payload = record.payload();
-    let mut frames = (0..payload.len()).filter_map(|start| state_frame(payload.get(start..)?));
-    let state = frames.next()?;
-    frames.next().is_none().then_some(state)
+    super::unique_candidate(
+        (0..payload.len()).filter_map(|start| state_frame(payload.get(start..)?)),
+    )
 }
 
 struct Tokens<'a>(&'a [u8]);
@@ -75,29 +75,39 @@ impl Tokens<'_> {
         self.skip(token.raw().len())
     }
 
-    fn feature_reference(&mut self) -> Option<()> {
+    fn feature_reference_value(&mut self) -> Option<u32> {
         let token = CanonicalFeatureReferenceToken::read(self.0)?;
+        let value = token.value();
+        self.skip(token.raw().len())?;
+        Some(value)
+    }
+
+    fn nullable_object(&mut self) -> Option<()> {
+        if self.literal(&[0xff]).is_some() {
+            return Some(());
+        }
+        let token = PayloadIndexToken::read(self.0)?;
         self.skip(token.raw().len())
     }
 
     fn object(&mut self) -> Option<()> {
-        if self.literal(&[0xff]).is_some() {
+        if self.nullable_object().is_some() {
             return Some(());
         }
-        if let Some(token) = PayloadIndexToken::read(self.0) {
-            return self.skip(token.raw().len());
-        }
-        self.feature_reference()
+        self.feature_reference_value().map(|_| ())
     }
 }
 
-/// Reads `00 00, object, feature_number, tagged, (01 | tagged), small[2],
-/// compact[3], (01 | 03), (01 | 02), state, small[2], bool[2], small, 00,
-/// group_count, ordinal[2]` at the start of `bytes`.
-fn state_frame(bytes: &[u8]) -> Option<OperationState> {
-    let mut tokens = Tokens(bytes);
+/// Reads the shared frame prefix and `kind, form, state` bytes.
+fn read_state_body(tokens: &mut Tokens<'_>, two_objects: bool) -> Option<OperationState> {
     tokens.literal(&[0x00, 0x00])?;
-    tokens.object()?;
+    if two_objects {
+        tokens.nullable_object()?;
+        tokens.literal(&[0x00])?;
+        tokens.nullable_object()?;
+    } else {
+        tokens.object()?;
+    }
     tokens.compact()?;
     tokens.tagged()?;
     if tokens.literal(&[0x01]).is_none() {
@@ -108,19 +118,71 @@ fn state_frame(bytes: &[u8]) -> Option<OperationState> {
         tokens.compact()?;
     }
     let [kind, form, state] = tokens.array::<3>()?;
-    let [first, second, third, fourth, fifth, zero, groups] = tokens.array::<7>()?;
-    tokens.feature_reference()?;
-    tokens.feature_reference()?;
     (matches!(kind, 0x01 | 0x03)
         && matches!(form, 0x01 | 0x02)
-        && small
-            .into_iter()
-            .chain([first, second, fifth, groups])
-            .all(|value| value <= SMALL_MAX)
+        && small.into_iter().all(|value| value <= SMALL_MAX))
+    .then_some(OperationState(state))
+}
+
+fn read_tail_seven(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut tokens = Tokens(bytes);
+    let [first, second, third, fourth, fifth, zero, groups] = tokens.array::<7>()?;
+    let first_ord = tokens.feature_reference_value()?;
+    let second_ord = tokens.feature_reference_value()?;
+    ([first, second, fifth, groups]
+        .into_iter()
+        .all(|value| value <= SMALL_MAX)
         && third <= 1
         && fourth <= 1
         && zero == 0)
-        .then_some(OperationState(state))
+        .then_some((first_ord, second_ord))
+}
+
+fn read_tail_eight(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut tokens = Tokens(bytes);
+    let [first, second, third, fourth, fifth, sixth, seventh, groups] = tokens.array::<8>()?;
+    let first_ord = tokens.feature_reference_value()?;
+    let second_ord = tokens.feature_reference_value()?;
+    ([first, second, sixth, seventh, groups]
+        .into_iter()
+        .all(|value| value <= SMALL_MAX)
+        && third <= 1
+        && fourth <= 1
+        && fifth <= 1)
+        .then_some((first_ord, second_ord))
+}
+
+/// Reads the single-object state frame:
+/// `00 00, object, feature_number, tagged, (01 | tagged), small[2],
+/// compact[3], (01 | 03), (01 | 02), state, u8[7], ordinal[2]`.
+fn state_frame_single_object(bytes: &[u8]) -> Option<OperationState> {
+    let mut tokens = Tokens(bytes);
+    let state = read_state_body(&mut tokens, false)?;
+    read_tail_seven(tokens.0)?;
+    Some(state)
+}
+
+/// Reads the two-object state frame (`00 00, object, 00, object, ...`) whose
+/// trailing flag lane holds seven or eight bytes before `ordinal[2]`.
+/// When both tail lengths parse, exactly one must carry equal ordinals.
+fn state_frame_two_objects(bytes: &[u8]) -> Option<OperationState> {
+    let mut tokens = Tokens(bytes);
+    let state = read_state_body(&mut tokens, true)?;
+    match (read_tail_seven(tokens.0), read_tail_eight(tokens.0)) {
+        (Some(_), None) | (None, Some(_)) => Some(state),
+        (Some((a0, a1)), Some((b0, b1))) if (a0 == a1) != (b0 == b1) => Some(state),
+        _ => None,
+    }
+}
+
+fn state_frame(bytes: &[u8]) -> Option<OperationState> {
+    match (
+        state_frame_single_object(bytes),
+        state_frame_two_objects(bytes),
+    ) {
+        (Some(state), None) | (None, Some(state)) => Some(state),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

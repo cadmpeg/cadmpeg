@@ -481,7 +481,7 @@ pub(super) fn check_rigid_group(
                 ),
             );
         }
-        if let Some(StepRef::Occurrence(first)) = path.0.first().map(|step| &step.occurrence) {
+        if let Some(first) = path.first_occurrence_id() {
             check_owned(index, site, "RigidGroup.members", first.as_str(), findings);
         }
     }
@@ -587,8 +587,7 @@ fn path_occurrences(path: &OccurrencePath) -> Option<Vec<&str>> {
 /// `component` where stated, else its scope's definition (§5.8).
 fn owner_definition<'a>(site: Site<'_, 'a>) -> Option<&'a str> {
     site.index
-        .and_then(|index| index.features.get(site.feature))
-        .and_then(|feature| feature.component.as_ref())
+        .and_then(|index| index.owner_definition(site.feature))
         .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
         .or(site.scope)
 }
@@ -1137,11 +1136,9 @@ pub(super) fn check_driven_definition(
                 .filter_map(|path| last_prototype(index, path)),
         );
     }
-    let own = feature
-        .component
-        .as_ref()
-        .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
-        .or_else(|| index.scope_of(MemberKey::Feature(feature.id.as_str())));
+    let own = index
+        .owner_definition(feature.id.as_str())
+        .map(cadmpeg_ir::ids::ProductDefinitionId::as_str);
     if let (true, Some(own)) = (stated, own) {
         if !targets.contains(own) {
             error(
@@ -1447,13 +1444,9 @@ fn check_participant_operands(
                 else {
                     continue;
                 };
-                let held_by = index.features.get(feature.as_str()).and_then(|record| {
-                    record
-                        .component
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
-                        .or_else(|| index.scope_of(MemberKey::Feature(feature.as_str())))
-                });
+                let held_by = index
+                    .owner_definition(feature.as_str())
+                    .map(cadmpeg_ir::ids::ProductDefinitionId::as_str);
                 if held_by.is_some_and(|held_by| held_by != definition) {
                     error(
                         findings,

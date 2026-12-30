@@ -106,7 +106,7 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
             EntityChange::Update { .. } => continue,
         };
         if let Some(record) = record {
-            if record.head() == "body"
+            if super::naming_attribute::record_head(record) == "body"
                 && body_key(record).is_some_and(|key| part_keys.contains(&key))
             {
                 return Some(StepEffect::MakesOrRemovesPartSolid);
@@ -116,27 +116,41 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
     None
 }
 
-fn part_solid_reach(
+fn is_part_solid_body(
+    revision: i64,
+    archive: &HashMap<i64, Record>,
+    part_keys: &HashSet<i64>,
+) -> bool {
+    archive.get(&revision).is_some_and(|record| {
+        super::naming_attribute::record_head(record) == "body"
+            && body_key(record).is_some_and(|key| part_keys.contains(&key))
+    })
+}
+
+fn refresh_part_body(
+    slot: i64,
+    live: &mut HashSet<i64>,
     versions: &BTreeMap<i64, i64>,
     archive: &HashMap<i64, Record>,
     part_keys: &HashSet<i64>,
-) -> Option<HashSet<i64>> {
-    let mut seen = HashSet::new();
-    let mut queue = VecDeque::new();
-    for (&slot, &revision) in versions {
-        let Some(record) = archive.get(&revision) else {
-            continue;
-        };
-        if record.head() == "body"
-            && body_key(record).is_some_and(|key| part_keys.contains(&key))
-            && seen.insert(slot)
-        {
-            queue.push_back(slot);
-        }
+) {
+    if versions
+        .get(&slot)
+        .is_some_and(|&revision| is_part_solid_body(revision, archive, part_keys))
+    {
+        live.insert(slot);
+    } else {
+        live.remove(&slot);
     }
-    if seen.is_empty() {
-        return None;
-    }
+}
+
+fn part_solid_reach_from(
+    roots: &HashSet<i64>,
+    versions: &BTreeMap<i64, i64>,
+    archive: &HashMap<i64, Record>,
+) -> HashSet<i64> {
+    let mut seen: HashSet<i64> = roots.iter().copied().collect();
+    let mut queue: VecDeque<i64> = roots.iter().copied().collect();
     while let Some(slot) = queue.pop_front() {
         let Some(&revision) = versions.get(&slot) else {
             continue;
@@ -152,23 +166,30 @@ fn part_solid_reach(
             }
         }
     }
-    Some(seen)
+    seen
 }
 
+fn step_touches_after(steps: &[StepChange], reach_after: &HashSet<i64>) -> bool {
+    steps.iter().any(|step| match step.change {
+        EntityChange::Insert { .. } => reach_after.contains(&step.slot),
+        EntityChange::Update { .. } => step.changes_payload() && reach_after.contains(&step.slot),
+        EntityChange::Delete { .. } => false,
+    })
+}
+
+fn step_deletes_before(steps: &[StepChange], reach_before: &HashSet<i64>) -> bool {
+    steps.iter().any(|step| {
+        matches!(step.change, EntityChange::Delete { .. }) && reach_before.contains(&step.slot)
+    })
+}
+
+#[cfg(test)]
 fn decide_with_reach(
     steps: &[StepChange],
     reach_after: &HashSet<i64>,
     reach_before: &HashSet<i64>,
 ) -> StepEffect {
-    let touched_after = steps.iter().any(|step| match step.change {
-        EntityChange::Insert { .. } => reach_after.contains(&step.slot),
-        EntityChange::Update { .. } => step.changes_payload() && reach_after.contains(&step.slot),
-        EntityChange::Delete { .. } => false,
-    });
-    let deleted_before = steps.iter().any(|step| {
-        matches!(step.change, EntityChange::Delete { .. }) && reach_before.contains(&step.slot)
-    });
-    if !touched_after && !deleted_before {
+    if !step_touches_after(steps, reach_after) && !step_deletes_before(steps, reach_before) {
         StepEffect::NoPartSolidTouched
     } else {
         StepEffect::ChangesSolid
@@ -266,46 +287,114 @@ pub(crate) fn classify(
         return Ok(out);
     };
 
-    let mut needed: HashSet<u32> = HashSet::new();
-    for &(_, ordinal, _) in &residual {
-        needed.insert(ordinal);
-        needed.insert(ordinal - 1);
+    let mut by_after: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut by_before: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut has_after_candidate = Vec::with_capacity(residual.len());
+    let mut has_delete = Vec::with_capacity(residual.len());
+    for (pos, &(_, ordinal, ref steps)) in residual.iter().enumerate() {
+        by_after.entry(ordinal).or_default().push(pos);
+        by_before.entry(ordinal - 1).or_default().push(pos);
+        has_after_candidate.push(steps.iter().any(|step| match step.change {
+            EntityChange::Insert { .. } => true,
+            EntityChange::Update { .. } => step.changes_payload(),
+            EntityChange::Delete { .. } => false,
+        }));
+        has_delete.push(
+            steps
+                .iter()
+                .any(|step| matches!(step.change, EntityChange::Delete { .. })),
+        );
     }
+
     let work = WorkBudget::new(work_cap);
-    let mut reach: HashMap<u32, HashSet<i64>> = HashMap::new();
+    let mut after_touched: Vec<Option<bool>> = vec![None; residual.len()];
+    let mut decided: Vec<bool> = vec![false; residual.len()];
+    let mut live_part_bodies: Option<HashSet<i64>> = None;
+    let mut previous_changes: Option<&[EntityChange]> = None;
+
     let walked = closed.walk_back_to(oldest, |state| {
-        if !needed.contains(&state.ordinal) {
+        let roots = match (&mut live_part_bodies, previous_changes) {
+            (None, _) => {
+                if !work.charge_by(work_units(state.versions.len())) {
+                    return Err(Cut::Bounded);
+                }
+                let initial = state
+                    .versions
+                    .iter()
+                    .filter(|(_, &revision)| is_part_solid_body(revision, archive, part_keys))
+                    .map(|(&slot, _)| slot)
+                    .collect();
+                live_part_bodies.insert(initial)
+            }
+            (Some(live), Some(changes)) => {
+                if !work.charge_by(work_units(changes.len())) {
+                    return Err(Cut::Bounded);
+                }
+                for change in changes {
+                    refresh_part_body(change.slot(), live, state.versions, archive, part_keys);
+                }
+                live
+            }
+            (Some(live), None) => live,
+        };
+        previous_changes = Some(&state.view.changes);
+
+        let after_list = by_after.get(&state.ordinal).map_or(&[][..], Vec::as_slice);
+        let before_list = by_before.get(&state.ordinal).map_or(&[][..], Vec::as_slice);
+        if after_list.is_empty() && before_list.is_empty() {
             return Ok(());
         }
-        if !work.charge_by(work_units(state.versions.len())) {
-            return Err(Cut::Bounded);
+        if roots.is_empty() {
+            return Ok(());
         }
-        if let Some(reached) = part_solid_reach(state.versions, archive, part_keys) {
+
+        let need_reach = after_list.iter().any(|&pos| has_after_candidate[pos])
+            || before_list
+                .iter()
+                .any(|&pos| after_touched[pos] == Some(false) && has_delete[pos]);
+        let reach = if need_reach {
+            let reached = part_solid_reach_from(roots, state.versions, archive);
             if !work.charge_by(work_units(reached.len())) {
                 return Err(Cut::Bounded);
             }
-            reach.insert(state.ordinal, reached);
+            Some(reached)
+        } else {
+            None
+        };
+
+        for &pos in after_list {
+            let touched = match reach.as_ref().filter(|_| has_after_candidate[pos]) {
+                Some(reached) => step_touches_after(&residual[pos].2, reached),
+                None => false,
+            };
+            after_touched[pos] = Some(touched);
+        }
+
+        for &pos in before_list {
+            let Some(touched) = after_touched[pos] else {
+                continue;
+            };
+            let effect = if touched {
+                StepEffect::ChangesSolid
+            } else if let Some(reached) = reach.as_ref().filter(|_| has_delete[pos]) {
+                if step_deletes_before(&residual[pos].2, reached) {
+                    StepEffect::ChangesSolid
+                } else {
+                    StepEffect::NoPartSolidTouched
+                }
+            } else {
+                StepEffect::NoPartSolidTouched
+            };
+            out.insert(records[residual[pos].0].feature.clone(), effect);
+            decided[pos] = true;
         }
         Ok(())
     })?;
     if walked == Walked::Bounded {
-        let unread = residual.iter().filter(|(_, ordinal, _)| {
-            !reach.contains_key(ordinal) || !reach.contains_key(&(ordinal - 1))
-        });
-        closed.note_cut(StateReader::StepEffects, unread.count());
+        let unread = decided.iter().filter(|&&done| !done).count();
+        closed.note_cut(StateReader::StepEffects, unread);
     }
 
-    for (index, ordinal, steps) in residual {
-        let (Some(reach_after), Some(reach_before)) =
-            (reach.get(&ordinal), reach.get(&(ordinal - 1)))
-        else {
-            continue;
-        };
-        out.insert(
-            records[index].feature.clone(),
-            decide_with_reach(&steps, reach_after, reach_before),
-        );
-    }
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(out.len()),
         "classify Inventor feature step effects",

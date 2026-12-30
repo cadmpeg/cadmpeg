@@ -2,7 +2,7 @@
 //! Token readings of the text transmit form (`parasolid.md` §3.2).
 
 use super::{read, TextAssumptions, Tokens};
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES as NULL_REAL;
 use crate::records::transcode::{Encoding, TransmitStop, TransmitStopReason};
 use crate::records::{DataType, PrimaryRecords};
 use crate::stream::{read as read_header, TransmitForm};
@@ -25,6 +25,7 @@ fn value(
         out,
         TextAssumptions {
             null_composites: tokens.null_composites,
+            comma_decimals: tokens.comma_decimals,
             ..TextAssumptions::default()
         },
     ))
@@ -321,4 +322,28 @@ fn a_stream_that_opens_with_another_byte_has_no_header() {
     let (binary, stop, _) = read_stream(b"PS");
     assert!(binary.is_empty());
     assert_eq!(stop.unwrap().reason, TransmitStopReason::Header);
+}
+
+#[test]
+fn real_tokens_accept_locale_comma_decimals_and_integers_reject_them() {
+    for (token, expected) in [
+        ("0,25 ", 0.25_f64),
+        ("-0,0238\n100 ", -0.02381_f64),
+        ("+1,5e-3 ", 1.5e-3_f64),
+        (",0015 ", 0.0015_f64),
+    ] {
+        let (bytes, assumed) = value(token, DataType::Real).unwrap();
+        assert_eq!(f64::from_be_bytes(bytes.try_into().unwrap()), expected);
+        assert_eq!(assumed.comma_decimals, 1);
+    }
+    for invalid in ["0,5.2 ", "0.5,2 ", "1,2,3 "] {
+        assert_eq!(
+            value(invalid, DataType::Real),
+            Err(TransmitStopReason::InvalidToken)
+        );
+    }
+    assert_eq!(
+        value("1,5 ", DataType::Integer),
+        Err(TransmitStopReason::InvalidToken)
+    );
 }

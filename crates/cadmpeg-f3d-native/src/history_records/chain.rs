@@ -12,6 +12,7 @@ use super::{
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_asm::history::StateChain;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -514,26 +515,37 @@ impl<'h> SlidingTopologies<'h> {
         let hit = self.prev.as_ref().is_some_and(|(p, _)| *p == before_pos)
             && self.curr.as_ref().is_some_and(|(p, _)| *p == after_pos);
         if !hit {
+            let spacing = checkpoint_spacing(self.history.states.len());
             let (pos, mut topo) = match self.curr.take() {
-                Some((curr_pos, curr_topo)) if curr_pos <= before_pos => (curr_pos + 1, curr_topo),
+                Some((curr_pos, curr_topo))
+                    if curr_pos <= before_pos && before_pos - curr_pos <= spacing =>
+                {
+                    (curr_pos + 1, curr_topo)
+                }
                 _ => {
                     self.prev = None;
-                    (0, AsmHistoricalTopology::default())
+                    if let Some(arc) = self.history.topology(before) {
+                        (before_pos + 1, (*arc).clone())
+                    } else {
+                        (0, AsmHistoricalTopology::default())
+                    }
                 }
             };
-            let newest_first = self.history.bound_chain_newest_first()?;
-            let start = newest_first.len().checked_sub(before_pos + 1)?;
-            let end = newest_first.len().checked_sub(pos)?;
-            let slice = newest_first.get(start..end)?;
-            replay_slice(
-                &self.history.states,
-                slice,
-                Some(&self.validity),
-                &mut topo,
-                false,
-                true,
-                |_, _, _| {},
-            )?;
+            if pos <= before_pos {
+                let newest_first = self.history.bound_chain_newest_first()?;
+                let start = newest_first.len().checked_sub(before_pos + 1)?;
+                let end = newest_first.len().checked_sub(pos)?;
+                let slice = newest_first.get(start..end)?;
+                replay_slice(
+                    &self.history.states,
+                    slice,
+                    Some(&self.validity),
+                    &mut topo,
+                    false,
+                    true,
+                    |_, _, _| {},
+                )?;
+            }
             let mut next = topo.clone();
             let after_transition = self.history.states.get(after_idx)?.transition.as_ref()?;
             after_transition
@@ -1884,6 +1896,413 @@ fn reserve_table<T>(
     }
 }
 
+fn total_topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
+    topology
+        .families()
+        .iter()
+        .try_fold(0usize, |acc, family| acc.checked_add(family.len()))
+}
+
+fn apply_window_parallel(
+    states: &[AsmDeltaState],
+    window_newest_first: &[usize],
+    topology: &mut AsmHistoricalTopology,
+    workers: usize,
+) -> bool {
+    enum TableTask {
+        Slot {
+            id: u8,
+            data: crate::history_records::PagedSlots,
+        },
+        Repeated {
+            id: u8,
+            data: crate::history_records::PagedSlots,
+        },
+        Radii(crate::history_records::SharedVec<super::AsmHistoricalSurfaceRadius>),
+        Cylinders(crate::history_records::SharedVec<super::AsmHistoricalCylinder>),
+        Planes(crate::history_records::SharedVec<super::AsmHistoricalPlane>),
+        Axes(crate::history_records::SharedVec<super::AsmHistoricalSurfaceAxis>),
+        Cones(crate::history_records::SharedVec<super::AsmHistoricalCone>),
+        CurveAxes(crate::history_records::SharedVec<super::AsmHistoricalCurveAxis>),
+        PickTags(crate::history_records::SharedVec<super::AsmHistoricalPickTags>),
+        BodyRegions(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        RegionShells(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        ShellFaces(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        ShellWireEdges(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        ShellFreeVertices(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        BodyDesignLinks(crate::history_records::SharedVec<super::AsmHistoricalBodyDesignLink>),
+        FaceLoops(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        LoopCoedges(crate::history_records::SharedVec<AsmHistoricalRelation>),
+        CoedgeTopology(crate::history_records::SharedVec<super::AsmHistoricalCoedge>),
+        EdgeVertices(crate::history_records::SharedVec<super::AsmHistoricalEdge>),
+        FaceSurfaces(crate::history_records::SharedVec<AsmHistoricalCarrierBinding>),
+        FaceSenses(crate::history_records::SharedVec<super::AsmHistoricalFaceSense>),
+        VertexPoints(crate::history_records::SharedVec<AsmHistoricalCarrierBinding>),
+        EdgeCurves(crate::history_records::SharedVec<AsmHistoricalOptionalCarrierBinding>),
+        CoedgePcurves(crate::history_records::SharedVec<AsmHistoricalOptionalCarrierBinding>),
+        PointPositions(crate::history_records::SharedVec<super::AsmHistoricalPoint>),
+        EdgeSamples(crate::history_records::SharedVec<super::AsmHistoricalEdgeSample>),
+        FaceSamples(crate::history_records::SharedVec<super::AsmHistoricalFaceSample>),
+        PersistentTags(
+            crate::history_records::SharedVec<super::AsmHistoricalPersistentSubentityTag>,
+        ),
+    }
+
+    impl TableTask {
+        fn len(&self) -> usize {
+            match self {
+                Self::Slot { data, .. } | Self::Repeated { data, .. } => data.len(),
+                Self::Radii(d) => d.len(),
+                Self::Cylinders(d) => d.len(),
+                Self::Planes(d) => d.len(),
+                Self::Axes(d) => d.len(),
+                Self::Cones(d) => d.len(),
+                Self::CurveAxes(d) => d.len(),
+                Self::PickTags(d) => d.len(),
+                Self::BodyRegions(d) => d.len(),
+                Self::RegionShells(d) => d.len(),
+                Self::ShellFaces(d) => d.len(),
+                Self::ShellWireEdges(d) => d.len(),
+                Self::ShellFreeVertices(d) => d.len(),
+                Self::BodyDesignLinks(d) => d.len(),
+                Self::FaceLoops(d) => d.len(),
+                Self::LoopCoedges(d) => d.len(),
+                Self::CoedgeTopology(d) => d.len(),
+                Self::EdgeVertices(d) => d.len(),
+                Self::FaceSurfaces(d) => d.len(),
+                Self::FaceSenses(d) => d.len(),
+                Self::VertexPoints(d) => d.len(),
+                Self::EdgeCurves(d) => d.len(),
+                Self::CoedgePcurves(d) => d.len(),
+                Self::PointPositions(d) => d.len(),
+                Self::EdgeSamples(d) => d.len(),
+                Self::FaceSamples(d) => d.len(),
+                Self::PersistentTags(d) => d.len(),
+            }
+        }
+
+        fn apply(
+            &mut self,
+            states: &[AsmDeltaState],
+            window_newest_first: &[usize],
+        ) -> Result<(), AsmTransitionError> {
+            let transitions = || {
+                window_newest_first
+                    .iter()
+                    .rev()
+                    .filter_map(|&ordinal| states.get(ordinal)?.transition.as_ref())
+            };
+            macro_rules! run_row {
+                ($data:expr, $field:ident) => {{
+                    reserve_table(
+                        $data,
+                        transitions().map(|tr| {
+                            let d = &tr.rows.$field;
+                            (d.set.len(), d.removed.len())
+                        }),
+                    );
+                    for tr in transitions() {
+                        tr.rows
+                            .$field
+                            .apply_inner_shared($data, ApplyMode::Validated)?;
+                    }
+                    Ok(())
+                }};
+            }
+            match self {
+                Self::Slot { id, data } => {
+                    macro_rules! run_slot {
+                        ($field:ident) => {{
+                            reserve_table(
+                                data,
+                                transitions().map(|tr| {
+                                    let d = &tr.topology.$field;
+                                    (d.inserted.len(), d.deleted.len())
+                                }),
+                            );
+                            for tr in transitions() {
+                                apply_membership_paged(
+                                    &tr.topology.$field,
+                                    data,
+                                    &tr.records.updated,
+                                    ApplyMode::Validated,
+                                )?;
+                            }
+                            Ok(())
+                        }};
+                    }
+                    match *id {
+                        0 => run_slot!(bodies),
+                        1 => run_slot!(regions),
+                        2 => run_slot!(shells),
+                        3 => run_slot!(faces),
+                        4 => run_slot!(loops),
+                        5 => run_slot!(coedges),
+                        6 => run_slot!(edges),
+                        7 => run_slot!(vertices),
+                        8 => run_slot!(points),
+                        _ => run_slot!(pcurves),
+                    }
+                }
+                Self::Repeated { id, data } => {
+                    macro_rules! run_rep {
+                        ($field:ident, $repeats:ident) => {{
+                            reserve_table(
+                                data,
+                                transitions().map(|tr| {
+                                    let d = &tr.topology.$field;
+                                    (d.inserted.len(), d.deleted.len())
+                                }),
+                            );
+                            for tr in transitions() {
+                                apply_slot_repeats_paged(
+                                    &tr.topology.$field,
+                                    &tr.rows.$repeats,
+                                    data,
+                                    &tr.records.updated,
+                                    ApplyMode::Validated,
+                                )?;
+                            }
+                            Ok(())
+                        }};
+                    }
+                    if *id == 0 {
+                        run_rep!(surfaces, surface_repeats)
+                    } else {
+                        run_rep!(curves, curve_repeats)
+                    }
+                }
+                Self::Radii(d) => run_row!(d, surface_radii),
+                Self::Cylinders(d) => run_row!(d, surface_cylinders),
+                Self::Planes(d) => run_row!(d, surface_planes),
+                Self::Axes(d) => run_row!(d, surface_axes),
+                Self::Cones(d) => run_row!(d, surface_cones),
+                Self::CurveAxes(d) => run_row!(d, curve_axes),
+                Self::PickTags(d) => run_row!(d, pick_tags),
+                Self::BodyRegions(d) => run_row!(d, body_regions),
+                Self::RegionShells(d) => run_row!(d, region_shells),
+                Self::ShellFaces(d) => run_row!(d, shell_faces),
+                Self::ShellWireEdges(d) => run_row!(d, shell_wire_edges),
+                Self::ShellFreeVertices(d) => run_row!(d, shell_free_vertices),
+                Self::BodyDesignLinks(d) => run_row!(d, body_design_links),
+                Self::FaceLoops(d) => run_row!(d, face_loops),
+                Self::LoopCoedges(d) => run_row!(d, loop_coedges),
+                Self::CoedgeTopology(d) => run_row!(d, coedge_topology),
+                Self::EdgeVertices(d) => run_row!(d, edge_vertices),
+                Self::FaceSurfaces(d) => run_row!(d, face_surfaces),
+                Self::FaceSenses(d) => run_row!(d, face_senses),
+                Self::VertexPoints(d) => run_row!(d, vertex_points),
+                Self::EdgeCurves(d) => run_row!(d, edge_curves),
+                Self::CoedgePcurves(d) => run_row!(d, coedge_pcurves),
+                Self::PointPositions(d) => run_row!(d, point_positions),
+                Self::EdgeSamples(d) => run_row!(d, edge_samples),
+                Self::FaceSamples(d) => run_row!(d, face_samples),
+                Self::PersistentTags(data) => {
+                    reserve_table(
+                        data,
+                        transitions().map(|tr| {
+                            let d = &tr.rows.persistent_subentity_tags;
+                            let added = d.set.iter().map(|g| g.tags.len()).sum();
+                            (added, d.removed.len())
+                        }),
+                    );
+                    for tr in transitions() {
+                        let tags = &tr.rows.persistent_subentity_tags;
+                        if !tags.is_empty() {
+                            replace_key_runs_shared(
+                                data,
+                                |tag| tag.entity_ref,
+                                tags.set.iter().map(|g| (g.entity_ref, g.tags.as_slice())),
+                                &tags.removed,
+                            )?;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        fn put_back(self, topology: &mut AsmHistoricalTopology) {
+            match self {
+                Self::Slot { id, data } => match id {
+                    0 => topology.bodies = data,
+                    1 => topology.regions = data,
+                    2 => topology.shells = data,
+                    3 => topology.faces = data,
+                    4 => topology.loops = data,
+                    5 => topology.coedges = data,
+                    6 => topology.edges = data,
+                    7 => topology.vertices = data,
+                    8 => topology.points = data,
+                    _ => topology.pcurves = data,
+                },
+                Self::Repeated { id, data } => {
+                    if id == 0 {
+                        topology.surfaces = data;
+                    } else {
+                        topology.curves = data;
+                    }
+                }
+                Self::Radii(d) => topology.surface_radii = d,
+                Self::Cylinders(d) => topology.surface_cylinders = d,
+                Self::Planes(d) => topology.surface_planes = d,
+                Self::Axes(d) => topology.surface_axes = d,
+                Self::Cones(d) => topology.surface_cones = d,
+                Self::CurveAxes(d) => topology.curve_axes = d,
+                Self::PickTags(d) => topology.pick_tags = d,
+                Self::BodyRegions(d) => topology.body_regions = d,
+                Self::RegionShells(d) => topology.region_shells = d,
+                Self::ShellFaces(d) => topology.shell_faces = d,
+                Self::ShellWireEdges(d) => topology.shell_wire_edges = d,
+                Self::ShellFreeVertices(d) => topology.shell_free_vertices = d,
+                Self::BodyDesignLinks(d) => topology.body_design_links = d,
+                Self::FaceLoops(d) => topology.face_loops = d,
+                Self::LoopCoedges(d) => topology.loop_coedges = d,
+                Self::CoedgeTopology(d) => topology.coedge_topology = d,
+                Self::EdgeVertices(d) => topology.edge_vertices = d,
+                Self::FaceSurfaces(d) => topology.face_surfaces = d,
+                Self::FaceSenses(d) => topology.face_senses = d,
+                Self::VertexPoints(d) => topology.vertex_points = d,
+                Self::EdgeCurves(d) => topology.edge_curves = d,
+                Self::CoedgePcurves(d) => topology.coedge_pcurves = d,
+                Self::PointPositions(d) => topology.point_positions = d,
+                Self::EdgeSamples(d) => topology.edge_samples = d,
+                Self::FaceSamples(d) => topology.face_samples = d,
+                Self::PersistentTags(d) => topology.persistent_subentity_tags = d,
+            }
+        }
+    }
+
+    let mut tasks: Vec<(usize, TableTask)> = Vec::new();
+    macro_rules! push_slot {
+        ($id:expr, $field:ident) => {
+            if window_newest_first.iter().any(|&ord| {
+                states[ord]
+                    .transition
+                    .as_ref()
+                    .is_some_and(|tr| !tr.topology.$field.is_empty())
+            }) {
+                let data = std::mem::take(&mut topology.$field);
+                let task = TableTask::Slot { id: $id, data };
+                tasks.push((task.len(), task));
+            }
+        };
+    }
+    macro_rules! push_rep {
+        ($id:expr, $field:ident, $repeats:ident) => {
+            if window_newest_first.iter().any(|&ord| {
+                states[ord].transition.as_ref().is_some_and(|tr| {
+                    !tr.topology.$field.is_empty() || !tr.rows.$repeats.is_empty()
+                })
+            }) {
+                let data = std::mem::take(&mut topology.$field);
+                let task = TableTask::Repeated { id: $id, data };
+                tasks.push((task.len(), task));
+            }
+        };
+    }
+    macro_rules! push_row {
+        ($variant:ident, $field:ident) => {
+            if window_newest_first.iter().any(|&ord| {
+                states[ord]
+                    .transition
+                    .as_ref()
+                    .is_some_and(|tr| !tr.rows.$field.is_empty())
+            }) {
+                let data = std::mem::take(&mut topology.$field);
+                let task = TableTask::$variant(data);
+                tasks.push((task.len(), task));
+            }
+        };
+    }
+    push_slot!(0, bodies);
+    push_slot!(1, regions);
+    push_slot!(2, shells);
+    push_slot!(3, faces);
+    push_slot!(4, loops);
+    push_slot!(5, coedges);
+    push_slot!(6, edges);
+    push_slot!(7, vertices);
+    push_slot!(8, points);
+    push_slot!(9, pcurves);
+    push_rep!(0, surfaces, surface_repeats);
+    push_rep!(1, curves, curve_repeats);
+    push_row!(Radii, surface_radii);
+    push_row!(Cylinders, surface_cylinders);
+    push_row!(Planes, surface_planes);
+    push_row!(Axes, surface_axes);
+    push_row!(Cones, surface_cones);
+    push_row!(CurveAxes, curve_axes);
+    push_row!(PickTags, pick_tags);
+    push_row!(BodyRegions, body_regions);
+    push_row!(RegionShells, region_shells);
+    push_row!(ShellFaces, shell_faces);
+    push_row!(ShellWireEdges, shell_wire_edges);
+    push_row!(ShellFreeVertices, shell_free_vertices);
+    push_row!(BodyDesignLinks, body_design_links);
+    push_row!(FaceLoops, face_loops);
+    push_row!(LoopCoedges, loop_coedges);
+    push_row!(CoedgeTopology, coedge_topology);
+    push_row!(EdgeVertices, edge_vertices);
+    push_row!(FaceSurfaces, face_surfaces);
+    push_row!(FaceSenses, face_senses);
+    push_row!(VertexPoints, vertex_points);
+    push_row!(EdgeCurves, edge_curves);
+    push_row!(CoedgePcurves, coedge_pcurves);
+    push_row!(PointPositions, point_positions);
+    push_row!(EdgeSamples, edge_samples);
+    push_row!(FaceSamples, face_samples);
+    push_row!(PersistentTags, persistent_subentity_tags);
+
+    if tasks.is_empty() {
+        return true;
+    }
+    if tasks.len() == 1 || workers <= 1 {
+        let mut ok = true;
+        for (_, mut task) in tasks {
+            if task.apply(states, window_newest_first).is_err() {
+                ok = false;
+            }
+            task.put_back(topology);
+        }
+        return ok;
+    }
+
+    tasks.sort_by_key(|(len, _)| std::cmp::Reverse(*len));
+    let bucket_count = workers.min(tasks.len());
+    let mut loads: Vec<Option<usize>> = (0..bucket_count).map(|_| Some(0)).collect();
+    let mut buckets: Vec<Vec<TableTask>> = (0..bucket_count).map(|_| Vec::new()).collect();
+    for (len, task) in tasks {
+        let target = loads
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, &load)| (load.is_none(), load))
+            .map_or(0, |(idx, _)| idx);
+        loads[target] = loads[target].and_then(|load| load.checked_add(len.max(1)));
+        buckets[target].push(task);
+    }
+    let slots: Vec<Mutex<Vec<TableTask>>> = buckets.into_iter().map(Mutex::new).collect();
+    let results = Schedule::at_once(workers).map(slots.len(), |idx| {
+        let mut bucket = slots[idx].lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ok = true;
+        for task in &mut *bucket {
+            if task.apply(states, window_newest_first).is_err() {
+                ok = false;
+                break;
+            }
+        }
+        ok
+    });
+    let ok = results.into_iter().all(|r| r);
+    for slot in slots {
+        let bucket = slot.into_inner().unwrap_or_else(PoisonError::into_inner);
+        for task in bucket {
+            task.put_back(topology);
+        }
+    }
+    ok
+}
+
 fn reserve_topology_prefix(
     states: &[AsmDeltaState],
     ordinals_newest_first: &[usize],
@@ -2351,31 +2770,97 @@ impl AsmHistory {
         let start_pos = order.len() - 1 - start_rank;
         let validity = self.transition_validity(order);
         if let Some(slice) = order.get(target_pos..=start_pos) {
-            replay_slice(
-                &self.states,
-                slice,
-                Some(validity),
-                &mut materialized,
-                false,
-                true,
-                |offset, ordinal, materialized| {
-                    let pos = target_pos + offset;
-                    let rank = order.len() - 1 - pos;
-                    if rank.is_multiple_of(spacing) {
+            let workers = cadmpeg_core::parallelism();
+            if history_len > 64 && workers > 1 {
+                let mut end = slice.len();
+                while end > 0 {
+                    let mut start = end;
+                    while start > 0 {
+                        start -= 1;
+                        let pos = target_pos + start;
+                        let rank = order.len() - 1 - pos;
+                        if rank.is_multiple_of(spacing) {
+                            break;
+                        }
+                    }
+                    let window = &slice[start..end];
+                    let valid = window.iter().rev().all(|&ordinal| {
+                        validity.get(ordinal).copied().unwrap_or(false)
+                            && self
+                                .states
+                                .get(ordinal)
+                                .is_some_and(|s| s.transition.is_some())
+                    });
+                    if !valid {
+                        break;
+                    }
+                    let avail_workers = cadmpeg_core::parallelism::available_helpers()
+                        .checked_add(1)
+                        .unwrap_or(1)
+                        .min(workers);
+                    let applied = if avail_workers > 1
+                        && total_topology_slots(&materialized).is_some_and(|n| n >= 16_384)
+                    {
+                        apply_window_parallel(
+                            &self.states,
+                            window,
+                            &mut materialized,
+                            avail_workers,
+                        )
+                    } else {
+                        replay_slice(
+                            &self.states,
+                            window,
+                            Some(validity),
+                            &mut materialized,
+                            false,
+                            true,
+                            |_, _, _| {},
+                        )
+                        .is_some()
+                    };
+                    if !applied {
+                        break;
+                    }
+                    let last_ordinal = window[0];
+                    let last_pos = target_pos + start;
+                    let last_rank = order.len() - 1 - last_pos;
+                    if last_rank.is_multiple_of(spacing) {
                         let arc = Arc::new(materialized.clone());
                         let mut cache = self.state_cache();
-                        cache.checkpoint(ordinal, rank, &arc);
+                        cache.checkpoint(last_ordinal, last_rank, &arc);
                         drop(cache);
-                        (guard.notify)(rank / spacing);
-                        let next = order.len()
-                            - 1
-                            - rank
-                                .checked_add(spacing)
-                                .map_or(target_rank, |next| next.min(target_rank));
-                        reserve_topology_prefix(&self.states, &order[next..pos], materialized);
+                        (guard.notify)(last_rank / spacing);
                     }
-                },
-            );
+                    end = start;
+                }
+            } else {
+                replay_slice(
+                    &self.states,
+                    slice,
+                    Some(validity),
+                    &mut materialized,
+                    false,
+                    true,
+                    |offset, ordinal, materialized| {
+                        let pos = target_pos + offset;
+                        let rank = order.len() - 1 - pos;
+                        if rank.is_multiple_of(spacing) {
+                            let arc = Arc::new(materialized.clone());
+                            let mut cache = self.state_cache();
+                            cache.checkpoint(ordinal, rank, &arc);
+                            drop(cache);
+                            (guard.notify)(rank / spacing);
+                            let next = order.len()
+                                - 1
+                                - rank
+                                    .checked_add(spacing)
+                                    .map_or(target_rank, |next| next.min(target_rank));
+                            reserve_topology_prefix(&self.states, &order[next..pos], materialized);
+                        }
+                    },
+                );
+            }
         }
         drop(guard);
     }

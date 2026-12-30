@@ -120,7 +120,8 @@ pub struct DesignRecipeReference {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternate_selector_edges: Vec<EdgeId>,
     /// Byte offset of the counted operand this name belongs to, when a
-    /// standard recipe prefix counts the persistent names of each operand.
+    /// standard or grouped recipe prefix counts the persistent names of each
+    /// operand.
     /// The names of one operand share its operand ordinal.
     #[serde(
         default,
@@ -536,7 +537,7 @@ fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
 pub struct DesignDimensionAnnotationFrame {
     /// Globally unique deterministic identifier for this native record.
     pub id: String,
-    /// Companion record containing this frame, absent before the first companion in a scope.
+    /// Companion in whose payload the decoder read this frame, absent where it read it elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_record_index: Option<u32>,
     /// Companion record of the dimension parameter governed by this frame.
@@ -892,7 +893,7 @@ crate::wire_forms::wire_forms! {
     {
         /// Globally unique deterministic identifier for this native record.
         id: String => &'a str,
-        /// Companion record containing this frame, absent before the first companion in a scope.
+        /// Companion in whose payload the decoder read this frame, absent where it read it elsewhere.
         #[serde(default, deserialize_with = "deserialize_companion_record_index", skip_serializing_if = "Option::is_none")]
         companion_record_index: Option<u32>,
         /// Companion record of the dimension parameter governed by this frame.

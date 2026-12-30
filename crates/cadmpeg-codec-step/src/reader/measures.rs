@@ -50,6 +50,41 @@ pub(super) fn canonical(
     scale(exchange, unit, &mut BTreeSet::new(), ctx)
 }
 
+/// The factor and real-valued `[length, mass, angle, time]` exponents of a
+/// derived unit.
+pub(super) struct RealScale {
+    pub(super) factor: f64,
+    pub(super) exponents: [f64; 4],
+}
+
+/// The outcome of resolving a `DERIVED_UNIT`'s elements.
+enum DerivedScale {
+    None,
+    Resolved(RealScale),
+    Unreadable(String),
+}
+
+/// The scale and real-valued `[length, mass, angle, time]` exponents of a
+/// `DERIVED_UNIT` (or unit with derived elements), allowing fractional element
+/// exponents.
+pub(super) fn derived_unit_scale(
+    exchange: &Exchange,
+    unit: u64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<RealScale>, CodecError> {
+    let Some(record) = exchange.records().get(unit) else {
+        return Ok(None);
+    };
+    let Some(elements) = derived_elements(record) else {
+        return Ok(None);
+    };
+    let mut active = BTreeSet::from([unit]);
+    Ok(match derived_scale(exchange, elements, &mut active, ctx)? {
+        DerivedScale::Resolved(resolved) => Some(resolved),
+        DerivedScale::None | DerivedScale::Unreadable(_) => None,
+    })
+}
+
 fn scale(
     exchange: &Exchange,
     unit: u64,
@@ -78,8 +113,22 @@ fn scale(
         }
     } else if let Some(elements) = derived_elements(record) {
         match derived_scale(exchange, elements, active, ctx)? {
-            Some(Err(name)) => return Ok(Err(name)),
-            derived => derived.and_then(Result::ok),
+            DerivedScale::Unreadable(name) => return Ok(Err(name)),
+            DerivedScale::None => None,
+            DerivedScale::Resolved(RealScale { factor, exponents }) => {
+                let [length, mass, angle, time] = exponents;
+                match (
+                    exact_i8(length),
+                    exact_i8(mass),
+                    exact_i8(angle),
+                    exact_i8(time),
+                ) {
+                    (Some(l), Some(m), Some(a), Some(t)) => {
+                        Some((factor, Quantity::of(l, m, a, t)))
+                    }
+                    _ => None,
+                }
+            }
         }
     } else {
         record.partial("RATIO_UNIT").map(|_| (1.0, Quantity::REAL))
@@ -115,39 +164,54 @@ fn si_scale(unit: &PartialRecord) -> Option<Scale> {
     Some((prefix * factor, quantity))
 }
 
-/// The scale of the product of `elements`, the name of a unit in it that has
-/// none, or `None` where an element states no unit with an integer exponent.
+/// The scale and real-valued `[length, mass, angle, time]` dimension of the
+/// product of `elements`.
 fn derived_scale(
     exchange: &Exchange,
     elements: &[Value],
     active: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Result<Scale, String>>, CodecError> {
+) -> Result<DerivedScale, CodecError> {
     let (mut over, mut under) = (1.0, 1.0);
-    let mut product = Quantity::REAL;
+    let mut exponents = [0.0f64; 4];
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(elements.len()),
         "STEP derived unit elements",
     )?;
     for element in elements {
-        let Some((base, power)) = derived_element(exchange, element) else {
-            return Ok(None);
+        let Some((base, exponent)) = derived_element(exchange, element) else {
+            return Ok(DerivedScale::None);
         };
         let (factor, quantity) = match scale(exchange, base, active, ctx)? {
             Ok(scale) => scale,
-            Err(name) => return Ok(Some(Err(name))),
+            Err(name) => return Ok(DerivedScale::Unreadable(name)),
         };
-        if power < 0 {
-            under *= factor.powi(-i32::from(power));
-        } else {
-            over *= factor.powi(i32::from(power));
+        match exact_i8(exponent) {
+            Some(power) if power < 0 => under *= factor.powi(-i32::from(power)),
+            Some(power) => over *= factor.powi(i32::from(power)),
+            None => over *= factor.powf(exponent),
         }
-        let Some(combined) = product.combined(quantity, power) else {
-            return Ok(None);
-        };
-        product = combined;
+        for (slot, q) in exponents.iter_mut().zip([
+            quantity.length,
+            quantity.mass,
+            quantity.angle,
+            quantity.time,
+        ]) {
+            *slot += f64::from(q) * exponent;
+        }
     }
-    Ok(Some(Ok((over / under, product))))
+    let factor = over / under;
+    Ok(if factor.is_finite() && factor > 0.0 {
+        DerivedScale::Resolved(RealScale { factor, exponents })
+    } else {
+        DerivedScale::None
+    })
+}
+
+fn exact_i8(value: f64) -> Option<i8> {
+    cadmpeg_core::convert::truncate_f64_to_i64(value)
+        .filter(|_| value.fract() == 0.0)
+        .and_then(|power| i8::try_from(power).ok())
 }
 
 fn derived_elements(record: &RawRecord) -> Option<&[Value]> {
@@ -158,17 +222,17 @@ fn derived_elements(record: &RawRecord) -> Option<&[Value]> {
         .filter(|elements| !elements.is_empty())
 }
 
-fn derived_element(exchange: &Exchange, element: &Value) -> Option<(u64, i8)> {
+fn derived_element(exchange: &Exchange, element: &Value) -> Option<(u64, f64)> {
     let element = exchange.records().get(element.reference()?)?;
     let element = element.partial("DERIVED_UNIT_ELEMENT")?;
     let exponent = element.parameters.get(1)?.number()?;
-    let power = cadmpeg_core::convert::truncate_f64_to_i64(exponent)
-        .filter(|_| exponent.fract() == 0.0)
-        .and_then(|power| i8::try_from(power).ok())?;
-    Some((element.parameters.first()?.reference()?, power))
+    exponent
+        .is_finite()
+        .then(|| Some((element.parameters.first()?.reference()?, exponent)))
+        .flatten()
 }
 
-fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u64)> {
+pub(super) fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u64)> {
     let factor = exchange.records().get(conversion_record(record)?)?;
     let parameters = || {
         factor
@@ -182,7 +246,7 @@ fn conversion_factor(exchange: &Exchange, record: &RawRecord) -> Option<(f64, u6
     ))
 }
 
-fn conversion_record(record: &RawRecord) -> Option<u64> {
+pub(super) fn conversion_record(record: &RawRecord) -> Option<u64> {
     record
         .partial("CONVERSION_BASED_UNIT")?
         .parameters

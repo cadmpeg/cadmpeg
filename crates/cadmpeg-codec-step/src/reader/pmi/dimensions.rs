@@ -16,7 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonzeroVector;
 
 use super::super::geometry::GeometryData;
-use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};
+use super::super::{named_parameter, representation, RecordExt, ValueExt};
 use super::qualifications::{Qualification, Qualifications};
 use super::{introduced, is_dimension_name, pmi_id};
 use crate::loss::StepLossCode;
@@ -98,7 +98,9 @@ impl Statements {
     ) {
         let mut directions = self.directions.values();
         if let Some(direction) = directions.next() {
-            if directions.all(|other| other == direction) {
+            if directions
+                .all(|other| super::frames::vectors_agree(*other.as_raw(), *direction.as_raw()))
+            {
                 dimension.along = Some(MeasuredAlong::Direction(*direction));
             } else {
                 losses.push(StepLossCode::PmiOrientationAmbiguous.note(format!(
@@ -285,14 +287,7 @@ impl StatementReader<'_, '_> {
     }
 
     fn text(&mut self, id: u64, value: Option<&Value>, field: &str) -> Option<String> {
-        decode_text(
-            self.exchange,
-            value?,
-            self.losses,
-            id,
-            field,
-            StepLossCode::MetadataStringInvalid,
-        )
+        super::super::decode_metadata_text(self.exchange, value?, self.losses, id, field)
     }
 
     fn representation(&mut self, representation: u64, target: &mut Statements) {
@@ -448,4 +443,26 @@ pub(super) fn named_size(category: &str) -> Option<PmiDimensionKind> {
         "curve length" => PmiDimensionKind::CurveLength { path: Vec::new() },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimension_directions_agree_within_frame_tolerance() {
+        let mut statements = Statements::default();
+        statements
+            .directions
+            .insert(1, NonzeroVector::new([0.6, 0.8, 0.0]).expect("unit"));
+        statements.directions.insert(
+            2,
+            NonzeroVector::new([0.600_000_000_000_000_1, 0.8, 0.0]).expect("unit"),
+        );
+        let mut dimension = PmiDimension::new(PmiDimensionKind::Linear);
+        let mut losses = Vec::new();
+        statements.apply_direction(10, &mut dimension, &mut losses);
+        assert!(dimension.along.is_some());
+        assert!(losses.is_empty(), "{losses:?}");
+    }
 }

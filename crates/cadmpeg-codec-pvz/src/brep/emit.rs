@@ -619,13 +619,12 @@ impl Writer<'_, '_, '_, '_> {
                     EdgeCarrier::Curve(self.ids.curve(*edge))
                 }
                 Some(chart) => {
-                    match curve_interval(&record.geometry).map(|range| chart.interval(range)) {
-                        Some(range) if range[0] <= range[1] => {
-                            let interval =
-                                ParameterInterval::new(range).map_err(CodecError::malformed)?;
-                            EdgeCarrier::Bounded(self.ids.curve(*edge), interval)
-                        }
-                        _ => EdgeCarrier::Curve(self.ids.curve(*edge)),
+                    match curve_interval(&record.geometry)
+                        .map(|range| chart.interval(range))
+                        .and_then(|range| ParameterInterval::new(range).ok())
+                    {
+                        Some(interval) => EdgeCarrier::Bounded(self.ids.curve(*edge), interval),
+                        None => EdgeCarrier::Curve(self.ids.curve(*edge)),
                     }
                 }
                 None => EdgeCarrier::Free,

@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The entities that the inputs of datum features and the point limits of
-//! Extrudes name in their input states.
+//! The entities that the inputs of datum features, the point limits of Extrudes
+//! and the targets of Decals name in their input states.
 
 #[cfg(test)]
 use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::brep_source::historical_brep_source;
-use super::face_operand_history::bind_historical_recipe_reference_candidates;
+use super::face_operand_history::{
+    bind_historical_recipe_reference_candidates, historical_recipe_faces,
+};
 use super::feature_states::{last_states, FeatureStates, StateIndex};
-use super::recipe_index::RecipeTopologyCache;
+use super::history_stream;
+use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
-use super::topology_rows::{plane_of_surface, surface_of_face};
+use super::topology_rows::{outward, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
-    DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
+    DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+};
 use cadmpeg_f3d_native::records::dimensions::reference_lanes;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::datum_input::{
@@ -29,10 +34,19 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
-use cadmpeg_ir::topology::parallel;
+use cadmpeg_ir::topology::{parallel, Sense};
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
+
+/// Largest distance, in millimetres, of the centre of a Decal from the plane
+/// of its target face, and outside the cylinder of its target face.
+const EPS_DECAL_CENTER_MM: f64 = 1.0e-5;
+
+/// Largest depth, as a part of the radius, of the centre of a Decal inside the
+/// cylinder of its target face. The centre is assumed to lie on a chord of the
+/// display mesh.
+const DECAL_CHORD_DEPTH: f64 = 1.0e-2;
 
 pub(crate) const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
@@ -43,9 +57,15 @@ pub(super) struct Found {
     position: Option<FinitePoint3>,
 }
 
+#[derive(Clone, Copy)]
+enum Sought<'a> {
+    Recipe(&'a DatumRecipe),
+    Body(&'a DatumBody),
+}
+
 pub(super) struct DatumInputJob<'a> {
     pick: usize,
-    recipe: &'a DatumRecipe,
+    sought: Sought<'a>,
 }
 
 pub(super) fn prepare_datum_inputs<'a>(
@@ -60,8 +80,10 @@ pub(super) fn prepare_datum_inputs<'a>(
     let mut states = HashMap::new();
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
-        let DatumInputName::Recipe(recipe) = &pick.name else {
-            continue;
+        let sought = match &pick.name {
+            DatumInputName::Recipe(recipe) => Sought::Recipe(recipe),
+            DatumInputName::Body(body) => Sought::Body(body),
+            DatumInputName::Unread | DatumInputName::SketchPoint(_) => continue,
         };
         let states = states.entry(pick.scope).or_insert_with(|| {
             let Some(scope) = scopes.get(pick.scope) else {
@@ -79,7 +101,7 @@ pub(super) fn prepare_datum_inputs<'a>(
                 state,
                 DatumInputJob {
                     pick: position,
-                    recipe,
+                    sought,
                 },
             ));
         }
@@ -103,12 +125,16 @@ pub(super) fn visit_datum_input_group<'a>(
     };
     let mut queries = TopologyQueryCache::default();
     let positions = VertexPositions::new(topology);
-    let (limits, jobs): (Vec<&DatumInputJob<'_>>, Vec<&DatumInputJob<'_>>) = jobs
-        .iter()
-        .copied()
-        .partition(|job| job.recipe.locus == DatumLocus::Unplaced);
-    for job in limits {
-        let mut names = job.recipe.references.clone();
+    let mut placed = Vec::new();
+    for job in jobs {
+        let recipe = match job.sought {
+            Sought::Recipe(recipe) if recipe.locus == DatumLocus::Unplaced => recipe,
+            Sought::Recipe(_) | Sought::Body(_) => {
+                placed.push(job);
+                continue;
+            }
+        };
+        let mut names = recipe.references.clone();
         match common_recipe_vertex(&mut names, topology, recipe_topologies, &mut queries) {
             Ok(vertex) => out.extend(vertex.and_then(|slot| {
                 let position = positions.position(slot)?;
@@ -128,12 +154,16 @@ pub(super) fn visit_datum_input_group<'a>(
             Err(error) => out.push(Err(error)),
         }
     }
-    if jobs.is_empty() {
+    if placed.is_empty() {
         return;
     }
     let surroundings = Surroundings::new(topology);
-    for job in jobs {
-        match surroundings.select(job.recipe, recipe_topologies) {
+    for job in placed {
+        let selected = match job.sought {
+            Sought::Recipe(recipe) => surroundings.select(recipe, recipe_topologies),
+            Sought::Body(body) => surroundings.select_of_body(body, recipe_topologies),
+        };
+        match selected {
             Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
                 pick: job.pick,
                 history: history_index,
@@ -156,6 +186,7 @@ pub(super) fn finish_datum_inputs(
     picks: Vec<DatumInputPick>,
     results: impl IntoIterator<Item = Result<Found, CodecError>>,
     scopes: &mut [DesignParameterScope],
+    (histories, model_blobs): (&[AsmHistory], &[String]),
 ) -> Result<(), CodecError> {
     let mut found = BTreeMap::<usize, BTreeMap<usize, _>>::new();
     for result in results {
@@ -172,14 +203,10 @@ pub(super) fn finish_datum_inputs(
         let entity = found
             .remove(&position)
             .filter(|entities| entities.len() == 1)
-            .and_then(|entities| entities.into_values().next());
-        let (entity, position) = match entity {
-            Some((entity, position)) => (Some(entity), position),
-            None => (None, None),
-        };
+            .and_then(|entities| entities.into_iter().next());
         let point_native_id = match pick.name {
             DatumInputName::SketchPoint(id) => Some(id),
-            DatumInputName::Unread | DatumInputName::Recipe(_) => None,
+            DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => None,
         };
         let Some(scope) = scopes.get_mut(pick.scope) else {
             continue;
@@ -188,6 +215,17 @@ pub(super) fn finish_datum_inputs(
             scope.kind(),
             DesignFeatureKind::JointOrigin | DesignFeatureKind::CoordinateSystem
         );
+        let decal = matches!(scope.kind(), DesignFeatureKind::Decal);
+        let entity = entity.filter(|(history, _)| {
+            !decal
+                || histories
+                    .get(*history)
+                    .is_some_and(|history| in_model(history, model_blobs))
+        });
+        let (entity, position) = match entity {
+            Some((_, (entity, position))) => (Some(entity), position),
+            None => (None, None),
+        };
         let limit = scope.extrude_prologue().is_some();
         if frame || limit || entity.is_some() || point_native_id.is_some() {
             scope.datum_inputs.push(DesignDatumInput {
@@ -201,6 +239,15 @@ pub(super) fn finish_datum_inputs(
     Ok(())
 }
 
+/// Whether a slot of `history` can name an entity of the model. An entity or a
+/// history can lack the name of its blob, so a slot of a blob outside the model
+/// would select an entity of the model.
+fn in_model(history: &AsmHistory, model_blobs: &[String]) -> bool {
+    let entry = history_stream(&history.id);
+    let blob = entry.as_deref().and_then(|entry| entry.rsplit('/').next());
+    blob.is_some_and(|blob| model_blobs.iter().any(|model| model == blob))
+}
+
 #[cfg(test)]
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
@@ -208,6 +255,7 @@ pub(crate) fn bind(
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
+    model_blobs: &[String],
 ) -> Result<(), CodecError> {
     let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
     let batches = visit_histories_with_topology(
@@ -227,7 +275,12 @@ pub(crate) fn bind(
             );
         },
     );
-    finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)
+    finish_datum_inputs(
+        picks,
+        batches.into_iter().flatten(),
+        scopes,
+        (histories, model_blobs),
+    )
 }
 
 struct Surroundings<'a> {
@@ -237,6 +290,7 @@ struct Surroundings<'a> {
     vertex_faces: FastMap<i64, Vec<i64>>,
     ends: EdgeEndpoints,
     vertices: VertexPositions,
+    samples: FastMap<i64, &'a AsmHistoricalFaceSample>,
 }
 
 impl<'a> Surroundings<'a> {
@@ -261,6 +315,10 @@ impl<'a> Surroundings<'a> {
             faces.sort_unstable();
             faces.dedup();
         }
+        let mut samples = FastMap::default();
+        for sample in &topology.face_samples {
+            samples.entry(sample.face).or_insert(sample);
+        }
         Self {
             topology,
             boundaries,
@@ -268,6 +326,7 @@ impl<'a> Surroundings<'a> {
             vertex_faces,
             ends,
             vertices: VertexPositions::new(topology),
+            samples,
         }
     }
 
@@ -313,16 +372,33 @@ impl<'a> Surroundings<'a> {
             ),
             ConstructionRecipeKind::Body => return Ok(None),
         };
-        let agreeing = named
+        let mut agreeing = named
             .iter()
             .copied()
             .filter(|&slot| self.agrees(kind, slot, recipe.locus))
             .collect::<Vec<_>>();
-        if let [slot] = agreeing.as_slice() {
-            let unchecked = kind == DesignDatumEntityKind::Edge
-                && named
+        let mut by_name = false;
+        if let DatumLocus::Facing {
+            point,
+            normal,
+            sole,
+        } = recipe.locus
+        {
+            if agreeing.is_empty() && kind == DesignDatumEntityKind::Face {
+                by_name = true;
+                agreeing = named
                     .iter()
-                    .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
+                    .copied()
+                    .filter(|&face| !sole || self.faces(face, point, normal).is_none())
+                    .collect();
+            }
+        }
+        if let [slot] = agreeing.as_slice() {
+            let unchecked = by_name
+                || kind == DesignDatumEntityKind::Edge
+                    && named
+                        .iter()
+                        .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
             return Ok(Some((kind, *slot, unchecked)));
         }
         let ranks = agreeing
@@ -346,6 +422,53 @@ impl<'a> Surroundings<'a> {
         Ok(leader
             .filter(|_| leading.next().is_none())
             .map(|slot| (kind, slot, true)))
+    }
+
+    fn select_of_body(
+        &self,
+        body: &DatumBody,
+        recipe_topologies: &mut RecipeTopologyCache<'a>,
+    ) -> Result<Option<(DesignDatumEntityKind, i64, bool)>, CodecError> {
+        let mut named = FastSet::default();
+        for reference in &body.design_references {
+            let faces = historical_recipe_faces(
+                *reference,
+                self.topology,
+                recipe_topologies,
+                ReferenceJoin::Plain,
+            )?;
+            named.extend(faces.iter().filter_map(|face| stable_ref(face.as_str())));
+        }
+        let mut agreeing = named
+            .into_iter()
+            .filter(|face| self.boundaries.contains(*face))
+            .filter(|&face| self.face_agrees(face, body.locus));
+        let face = agreeing.next().filter(|_| agreeing.next().is_none());
+        Ok(face.map(|face| (DesignDatumEntityKind::Face, face, false)))
+    }
+
+    /// Whether the plane or the cylinder of `face` passes through the centre
+    /// `point` of a Decal with its outward normal there along `normal`. `None`
+    /// for a face on another surface.
+    fn faces(&self, face: i64, point: Point3, normal: UnitVector3) -> Option<bool> {
+        let sample = *self.samples.get(&face)?;
+        let depth = match &sample.surface {
+            HistoricalFaceSurface::Plane(_) => EPS_DECAL_CENTER_MM,
+            HistoricalFaceSurface::Cylinder(cylinder) => {
+                cylinder.radius().get() * DECAL_CHORD_DEPTH
+            }
+            _ => return None,
+        };
+        let surface = sample.surface.to_solved();
+        Some(
+            surface
+                .signed_distance(point)
+                .is_some_and(|distance| (-depth..=EPS_DECAL_CENTER_MM).contains(&distance))
+                && surface.normal_at(point).is_some_and(|away| {
+                    parallel::directions(outward(sample, away), normal, DATUM_INPUT_LINE_SINE)
+                        == Some(Sense::Forward)
+                }),
+        )
     }
 
     fn edges(&self, lanes: &[FastSet<i64>]) -> FastSet<i64> {
@@ -423,6 +546,9 @@ impl<'a> Surroundings<'a> {
     }
 
     fn face_agrees(&self, face: i64, locus: DatumLocus) -> bool {
+        if let DatumLocus::Facing { point, normal, .. } = locus {
+            return self.faces(face, point, normal) == Some(true);
+        }
         let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
@@ -467,7 +593,7 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Axis(point, direction) => {
                 normal_to(point, direction) || on_line(point, direction)
             }
-            DatumLocus::Unplaced => false,
+            DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
         }
     }
 
@@ -483,7 +609,7 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Line(point, direction) | DatumLocus::Axis(point, direction) => {
                 straight.is_some_and(|line| same_line(line, (point, direction)))
             }
-            DatumLocus::Normal(..) | DatumLocus::Unplaced => false,
+            DatumLocus::Normal(..) | DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
         }
     }
 

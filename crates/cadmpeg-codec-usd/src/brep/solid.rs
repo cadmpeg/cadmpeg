@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The packed arrays of a `BrepArray` prim (spec §17): encoded from NURBS
-//! B-rep records and decoded into them.
+//! The packed arrays of a B-rep prim (spec §17): encoded from NURBS B-rep
+//! records and decoded into them.
 
 use std::collections::BTreeMap;
 
@@ -10,10 +10,18 @@ use super::{
     Brep, Catalog, EdgeRecord, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
     OrientedEdgeRecord, ShellRecord, SolidRecord, DEFAULT_TOLERANCE,
 };
-use crate::schema::{integer_tuples, integers, reals, tokens, vectors3, Issues};
+use crate::schema::{integer_tuples, integers, reals, tokens, vector, vectors3, Issues};
 use crate::stage::Prim;
 
-pub(crate) const PRIM_TYPE: &str = "BrepArray";
+pub(crate) mod exact;
+
+pub(crate) const PRIM_TYPE: &str = "PrelimBrep";
+/// The type of a prim that holds more than one B-rep (spec §17.6).
+const ARRAY_TYPE: &str = "BrepArray";
+/// The API schema of a mesh that shows a B-rep prim, and the relationship
+/// that names the prim (spec §17.5).
+pub(crate) const MESH_API: &str = "CadmpegBrepMeshAPI";
+pub(crate) const MESH_SOURCE: &str = "cadmpeg:brepMesh:source";
 pub(crate) const VERTEX_POINT_API: &str = "BrepPointAPI:vertexPoint";
 pub(crate) const EDGE_CURVE_API: &str = "BrepCurve3dNurbAPI:edge3dNurb";
 pub(crate) const SURFACE_API: &str = "BrepSurfaceNurbAPI";
@@ -21,11 +29,16 @@ pub(crate) const TRIM_CURVE_API: &str = "BrepCurveUvNurbAPI";
 const CURVE_TYPE: &str = "BrepCurve3dNurbAPI";
 const POINT_TYPE: &str = "BrepPointAPI";
 /// The `customData` key of a prim that is a fallback of a sibling
-/// `BrepArray` prim (spec §17.5).
+/// `BrepArray` prim (spec §17.6).
 pub(crate) const FALLBACK_KEY: &str = "brepArray";
 pub(crate) const NO_VERTEX: u32 = u32::MAX;
 
 pub(crate) type Refusal = String;
+
+/// Whether a prim type holds B-reps (spec §17, §17.6).
+pub(crate) fn is_brep_type(type_name: Option<&str>) -> bool {
+    matches!(type_name, Some(PRIM_TYPE | "Brep" | ARRAY_TYPE))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fault {
@@ -81,7 +94,8 @@ impl<const N: usize> Curves<N> {
         self.vertex_count.len()
     }
 
-    fn unpack(&self, name: &str) -> Result<Vec<NurbsCurveRecord<N>>, Fault> {
+    /// The curves, with `None` for one whose order and vertex count are 0.
+    fn unpack_stated(&self, name: &str) -> Result<Vec<Option<NurbsCurveRecord<N>>>, Fault> {
         if self.order.len() != self.vertex_count.len() {
             return Err(Fault::broken(format!(
                 "{name}: order and vertexCount differ in length"
@@ -97,6 +111,10 @@ impl<const N: usize> Curves<N> {
         let (mut point, mut knot) = (0, 0);
         for (vertices, order) in self.vertex_count.iter().zip(&self.order) {
             let (vertices, order) = (as_index(*vertices), as_index(*order));
+            if order == 0 && vertices == 0 {
+                out.push(None);
+                continue;
+            }
             if order == 0 || order > vertices {
                 return Err(Fault::broken(format!(
                     "{name}: an order is 0 or above its vertex count"
@@ -106,13 +124,13 @@ impl<const N: usize> Curves<N> {
                 .knots
                 .get(knot..knot + vertices + order)
                 .ok_or_else(|| Fault::broken(format!("{name}: the knots end early")))?;
-            out.push(NurbsCurveRecord {
+            out.push(Some(NurbsCurveRecord {
                 order,
                 points: self.control_vertices[point..point + vertices].to_vec(),
                 weights: self.weights[point..point + vertices].to_vec(),
                 knots: knots.to_vec(),
                 form: Form::Open,
-            });
+            }));
             point += vertices;
             knot += vertices + order;
         }
@@ -122,6 +140,15 @@ impl<const N: usize> Curves<N> {
             )));
         }
         Ok(out)
+    }
+
+    fn unpack(&self, name: &str) -> Result<Vec<NurbsCurveRecord<N>>, Fault> {
+        self.unpack_stated(name)?
+            .into_iter()
+            .map(|curve| {
+                curve.ok_or_else(|| Fault::broken(format!("{name}: a curve has no control vertex")))
+            })
+            .collect()
     }
 }
 
@@ -165,6 +192,7 @@ pub(crate) struct Packed {
     pub(crate) edge_curves: Curves<3>,
     pub(crate) surfaces: Surfaces,
     pub(crate) trim_curves: Option<Curves<2>>,
+    pub(crate) exact: exact::Carriers,
 }
 
 fn count(value: usize) -> Result<u32, Refusal> {
@@ -592,11 +620,23 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Packed, Fault
     } else {
         None
     };
+    let region_shell_count = indices(issues, "region:shellCount")?;
+    let (intersect_tol, region_count) = if prim.type_name() == Some(ARRAY_TYPE) {
+        (
+            reals(prim, "brep:intersectTol3d", 1, issues).unwrap_or_default(),
+            indices(issues, "brep:regionCount")?,
+        )
+    } else {
+        (
+            vector(prim, "brep:intersectTol3d", 1, issues).unwrap_or_default(),
+            vec![count(region_shell_count.len()).map_err(Fault::unread)?],
+        )
+    };
     let packed = Packed {
-        intersect_tol: reals(prim, "brep:intersectTol3d", 1, issues).unwrap_or_default(),
-        extent: vectors3(prim, "brep:extent", issues).unwrap_or_default(),
-        region_count: indices(issues, "brep:regionCount")?,
-        region_shell_count: indices(issues, "region:shellCount")?,
+        intersect_tol,
+        extent: Vec::new(),
+        region_count,
+        region_shell_count,
         region_solid: flags(issues, "region:type", "solidRegion", "voidRegion")?,
         shell_faceuse_count: indices(issues, "shell:faceuseCount")?,
         shell_wire_edge_count: indices(issues, "shell:wireEdgeCount")?,
@@ -634,6 +674,7 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Packed, Fault
             weights: reals(prim, "brep:surface:nurb:weights", 1, issues).unwrap_or_default(),
         },
         trim_curves,
+        exact: exact::read(prim, issues),
     };
     if packed.edge_curves.len() != edge_curve_count
         || packed.edge_vertices.len() != edge_curve_count
@@ -668,12 +709,26 @@ pub(crate) fn breaks_rules(brep: &Brep) -> bool {
         })
 }
 
+/// The place in the arrays of each record face, edge, and vertex of one
+/// B-rep.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+    pub(crate) faces: Vec<usize>,
+    pub(crate) edges: Vec<usize>,
+    pub(crate) vertices: Vec<usize>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Decoded {
     pub(crate) breps: Vec<Brep>,
-    pub(crate) faces: Vec<Vec<usize>>,
+    pub(crate) places: Vec<Places>,
     pub(crate) untransferred: usize,
+    /// Exact carriers that are unread or do not agree with their NURBS form.
+    pub(crate) carriers: usize,
     pub(crate) underived_pcurves: usize,
+    /// Stated trim curves that do not have the parameters of the exact
+    /// surface that the face took.
+    pub(crate) untraced_pcurves: usize,
 }
 
 fn ranges(counts: &[u32]) -> Vec<std::ops::Range<usize>> {
@@ -762,7 +817,7 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let curves = packed.edge_curves.unpack("BrepCurve3dNurbAPI:edge3dNurb")?;
     let trims = match &packed.trim_curves {
         Some(trims) => {
-            let unpacked = trims.unpack("BrepCurveUvNurbAPI")?;
+            let unpacked = trims.unpack_stated("BrepCurveUvNurbAPI")?;
             if unpacked.len() != packed.edgeuse_edge.len() {
                 return Err(Fault::broken(
                     "BrepCurveUvNurbAPI does not have one curve for each edgeuse",
@@ -780,6 +835,7 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let mut out = Decoded {
         untransferred: packed.wire_edge_count
             + packed.shell_point.iter().filter(|point| **point).count(),
+        carriers: packed.exact.unread,
         ..Decoded::default()
     };
 
@@ -888,9 +944,8 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                         }
                     };
                     let same = packed.edgeuse_same[edgeuse];
-                    let pcurve = match &trims {
-                        Some(trims) => {
-                            let curve = &trims[edgeuse];
+                    let pcurve = match trims.as_ref().and_then(|trims| trims[edgeuse].as_ref()) {
+                        Some(curve) => {
                             brep.nurbs_pcurves.push(if sense {
                                 curve.clone()
                             } else {
@@ -982,10 +1037,31 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 }
             }
         }
-        if trims.is_none() {
+        let stated: Vec<bool> = brep
+            .oriented_edges
+            .iter()
+            .map(|record| record.pcurve.is_some())
+            .collect();
+        if stated.contains(&false) {
             out.underived_pcurves += super::convert::derive_pcurves(&mut brep);
         }
-        out.faces.push(faces_in_order);
+        let places = |map: BTreeMap<usize, usize>| {
+            let mut places: Vec<(usize, usize)> = map
+                .into_iter()
+                .map(|(place, record)| (record, place))
+                .collect();
+            places.sort_unstable();
+            places.into_iter().map(|(_, place)| place).collect()
+        };
+        let places = Places {
+            faces: faces_in_order,
+            edges: places(edge_map),
+            vertices: places(vertex_map),
+        };
+        let (refused, untrimmed) = packed.exact.apply(&mut brep, &places.faces, &places.edges);
+        out.carriers += refused;
+        out.untraced_pcurves += untrimmed.iter().filter(|use_| stated[**use_]).count();
+        out.places.push(places);
         out.breps.push(brep);
     }
     Ok(out)

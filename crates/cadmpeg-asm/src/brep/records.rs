@@ -184,43 +184,15 @@ native_record! {
 }
 
 /// Endpoint selected by a native vertex ownership record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0, method = code, error = "endpoint_index must be 0 or 1")]
 pub enum EndpointSlot {
     /// Start vertex of the owning edge.
     Start,
     /// End vertex of the owning edge.
     End,
-}
-
-impl EndpointSlot {
-    /// Native endpoint index.
-    #[must_use]
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Start => 0,
-            Self::End => 1,
-        }
-    }
-}
-
-impl From<EndpointSlot> for u8 {
-    fn from(value: EndpointSlot) -> Self {
-        value.code()
-    }
-}
-
-impl TryFrom<u8> for EndpointSlot {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Start),
-            1 => Ok(Self::End),
-            _ => Err("endpoint_index must be 0 or 1"),
-        }
-    }
 }
 
 /// Conditional containment direction on a double-sided ASM face.

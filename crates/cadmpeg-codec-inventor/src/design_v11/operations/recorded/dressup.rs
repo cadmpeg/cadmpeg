@@ -222,10 +222,10 @@ pub(super) fn shell(
 pub(super) fn thicken(
     faces: &FaceRead,
     thickness: PositiveLength,
-    controls: Option<(u16, u16)>,
+    controls: Option<(Option<u16>, u16)>,
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
-        thickness: Some(match controls.map(|c| c.0) {
+        thickness: Some(match controls.and_then(|c| c.0) {
             Some(2) => Thickness::Symmetric(Dimension::Literal(thickness)),
             Some(side) => Thickness::OneSide {
                 value: Some(Dimension::Literal(thickness)),

@@ -242,6 +242,59 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
 }
 
 #[test]
+fn a_list_with_an_unnamed_weight_and_no_radius_group_is_charged_as_native() {
+    use crate::design::decode::operands::fillets::fillet_set_list_losses;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+
+    let mut scope = localized_fillet_scope();
+    let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
+        panic!("fillet scope")
+    };
+    slot.sets = Some(
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "form": "compact", "rolling_ball_corner": true,
+            "sets": [
+                {
+                    "record_index": 300, "byte_offset": 0, "frame_length": 97,
+                    "group_record_index": 100,
+                    "law": {"kind": "chordal", "chord_length_owner_record_index": 20},
+                    "tangency_weight_owner_record_index": 10,
+                    "tangent_chain": true, "curvature_continuity": false
+                },
+                {
+                    "record_index": 301, "byte_offset": 0, "frame_length": 80,
+                    "group_record_index": 101,
+                    "law": {"kind": "constant", "radius_owner_record_index": 30},
+                    "tangent_chain": true
+                }
+            ]
+        }))
+        .unwrap(),
+    );
+    let groups = [
+        localized_fillet_group(100, 0, vec![200]),
+        localized_fillet_group(101, 1, vec![201]),
+    ];
+    let parameters = [
+        localized_fillet_parameter(10, 11, "TangencyWeight", None, 1.0),
+        localized_fillet_parameter(20, 21, "ChordLen", Some("mm"), 0.3),
+        localized_fillet_parameter(30, 31, "Radius", Some("mm"), 0.2),
+    ];
+    let owners = [
+        localized_fillet_owner(10, 11, 0),
+        localized_fillet_owner(20, 21, 1),
+        localized_fillet_owner(30, 31, 2),
+    ];
+    let scopes = std::slice::from_ref(&scope);
+    let assignments = decode_fillet_radius_groups(scopes, &groups, &owners, &parameters);
+    assert!(assignments.is_empty());
+    let losses = fillet_set_list_losses(scopes, &groups, &assignments, &owners);
+    let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+    let native = crate::loss::F3dLossCode::FeatureFilletSetListNative.kind();
+    assert_eq!(codes, [&native]);
+}
+
+#[test]
 fn detached_fillet_owner_supplies_no_radius() {
     let scope = localized_fillet_scope();
     let operand_groups = [localized_fillet_group(100, 0, vec![200])];

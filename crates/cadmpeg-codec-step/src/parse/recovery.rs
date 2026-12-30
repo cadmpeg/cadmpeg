@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded exchange statement recovery and DATA dependency closure.
 
+use std::collections::VecDeque;
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::expansion::{omitted_anchor_named, BoundedExpansions};
+use super::expansion::{BoundedExpansions, ExpansionBound};
 use super::{
     AnchorEntry, BTreeMap, BTreeSet, DataRecords, DecodeContext, GiveUpCause, GivenUpStatement,
-    ParseDiagnostic, ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable,
-    ReferenceEntry, TokenKind, Value,
+    ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable, ReferenceEntry,
+    TokenKind, Value,
 };
 
 fn omitted_for(
@@ -112,11 +114,7 @@ impl Parser<'_, '_, '_> {
         kind: ParseDiagnosticKind,
         message: std::fmt::Arguments<'_>,
     ) {
-        self.diagnostics.push(ParseDiagnostic {
-            offset,
-            kind,
-            message: message.to_string(),
-        });
+        super::push_diagnostic(&mut self.diagnostics, offset, kind, message);
     }
 
     /// Leaves out a later statement of a name: the first statement stands,
@@ -456,8 +454,10 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    fn anchor_part(&self, bound: &str) -> Option<usize> {
-        omitted_anchor_named(bound).and_then(|anchor| self.given_up_anchors.get(anchor).copied())
+    fn anchor_part(&self, bound: &ExpansionBound) -> Option<usize> {
+        bound
+            .omitted_anchor()
+            .and_then(|anchor| self.given_up_anchors.get(anchor).copied())
     }
 
     pub(super) fn omit_unresolved_records(
@@ -558,8 +558,9 @@ impl Parser<'_, '_, '_> {
                 queue.push((id, part));
             }
         }
+        let mut queue = VecDeque::from(queue);
         let mut queued = queue.iter().map(|&(id, ..)| id).collect::<BTreeSet<_>>();
-        while let Some((id, part)) = queue.pop() {
+        while let Some((id, part)) = queue.pop_front() {
             if let Some(span) = records.remove(id) {
                 self.given_up_names.insert(id, part);
                 self.drop_for_part(part, format!("#{id}"), span, omitted);
@@ -571,7 +572,7 @@ impl Parser<'_, '_, '_> {
                         continue;
                     }
                     if queued.insert(user) && records.contains_key(user) {
-                        queue.push((user, part));
+                        queue.push_back((user, part));
                     }
                 }
             }
@@ -585,18 +586,12 @@ pub(super) fn visit_references(
     budget: &DecodeContext<'_>,
     visit: &mut impl FnMut(u64, bool) -> Result<(), ParseError>,
 ) -> Result<(), ParseError> {
-    let _depth = budget.enter_nested("step_reference_visit_depth")?;
-
-    match value {
-        Value::Reference(id) => visit(*id, false)?,
-        Value::ExternalReference(id) => visit(*id, true)?,
-        Value::List(values) => {
-            for value in values {
-                visit_references(value, budget, visit)?;
-            }
+    for reference in super::reference::references_with(value, budget, "step_reference_visit_depth")
+    {
+        match reference? {
+            super::reference::StepRef::Entity(id) => visit(id, false)?,
+            super::reference::StepRef::External(id) => visit(id, true)?,
         }
-        Value::Typed(_, value) => visit_references(value, budget, visit)?,
-        _ => {}
     }
     Ok(())
 }

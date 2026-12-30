@@ -48,6 +48,26 @@ fn length(value: f64) -> Length {
     Length::new(value).unwrap()
 }
 
+fn bound_depth<T>(value: Option<f64>) -> (CadIr, ProcessDimension<T>) {
+    let mut ir = document();
+    ir.process.parameters[0].value =
+        value.map(|value| ParameterValue::Number(FiniteReal::new(value).unwrap()));
+    let dimension = Dimension::Parameter(ParamRef::Process(id("parameter", "depth")));
+    (ir, dimension)
+}
+
+fn rule_counts(ir: &CadIr, rule: &str) -> (usize, usize) {
+    use cadmpeg_ir::report::Severity;
+    let findings = process_findings(ir);
+    let of = |severity| {
+        findings
+            .iter()
+            .filter(|finding| finding.rule.as_str() == rule && finding.severity == severity)
+            .count()
+    };
+    (of(Severity::Error), of(Severity::Warning))
+}
+
 fn turning(ir: &mut cadmpeg_ir::document::CadIr) {
     ir.process.operations[2].kind = cadmpeg_ir::process::operation::OperationKind::Machining {
         class: OperationClass::Turning(TurningClass::Contouring),
@@ -708,4 +728,146 @@ fn tool_dimensions_and_insert_designation_are_checked() {
         }),
         "{findings:?}"
     );
+}
+
+#[test]
+fn a_cached_tool_dimension_outside_its_range_is_a_warning() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::ValueKind;
+    use cadmpeg_ir::process::groups::ProcessOwner;
+    use cadmpeg_ir::process::settings::Linking;
+    use cadmpeg_ir::process::tool::ToolClass;
+    use cadmpeg_ir::report::Severity;
+    use cadmpeg_ir::test_support::process::{parameter, tool};
+
+    let rule = "process.tool-dimension-range";
+    let mut missed = Vec::new();
+    let expect =
+        |missed: &mut Vec<String>, label: &str, ir: &CadIr, rule: &str, want: (usize, usize)| {
+            let got = rule_counts(ir, rule);
+            if got != want {
+                missed.push(format!(
+                    "{label}: {rule} errors,warnings {got:?}, want {want:?}"
+                ));
+            }
+            if want.1 > 0 {
+                let literal = process_findings(ir).into_iter().any(|finding| {
+                    finding.rule.as_str() == rule
+                        && finding.severity == Severity::Warning
+                        && finding.message.contains("literal")
+                });
+                if literal {
+                    missed.push(format!("{label}: warning text says literal"));
+                }
+            }
+        };
+
+    let diameter = |value: Option<f64>| {
+        let (mut ir, dimension) = bound_depth(value);
+        let mut cutting = tool("turn", ToolClass::TurningGeneral);
+        cutting.cutter.diameter = Some(dimension);
+        ir.process.tools.push(cutting);
+        ir
+    };
+    expect(
+        &mut missed,
+        "diameter -5",
+        &diameter(Some(-5.0)),
+        rule,
+        (0, 1),
+    );
+    expect(
+        &mut missed,
+        "diameter 5",
+        &diameter(Some(5.0)),
+        rule,
+        (0, 0),
+    );
+    expect(
+        &mut missed,
+        "diameter uncached",
+        &diameter(None),
+        rule,
+        (0, 0),
+    );
+
+    let mut literal = document();
+    let mut cutting = tool("turn", ToolClass::TurningGeneral);
+    cutting.cutter.diameter = Some(lit(length(-5.0)));
+    literal.process.tools.push(cutting);
+    expect(&mut missed, "diameter literal", &literal, rule, (1, 0));
+
+    let mut flutes = document();
+    let mut cutting = tool("turn", ToolClass::TurningGeneral);
+    let mut count = parameter("flutes", ProcessOwner::Tool(id("tool", "turn")));
+    count.kind = Some(ValueKind::Integer);
+    count.value = Some(ParameterValue::Integer(0));
+    cutting.cutter.flutes = Some(Dimension::Parameter(ParamRef::Process(count.id.clone())));
+    flutes.process.parameters.push(count);
+    flutes.process.tools.push(cutting);
+    expect(
+        &mut missed,
+        "flutes 0",
+        &flutes,
+        "process.tool-flute-count-positive",
+        (0, 1),
+    );
+
+    let (mut lift, dimension) = bound_depth(Some(-1.0));
+    lift.process.operations[2].linking = Some(Linking::new(None, Some(dimension), None));
+    expect(
+        &mut missed,
+        "lift",
+        &lift,
+        "process.literal-linking-lift-negative-lift-raises",
+        (0, 1),
+    );
+
+    let (mut lead, dimension) = bound_depth(Some(2.0));
+    lead.process.operations[2].leads = Some(Leads {
+        entry: Some(lead_on(
+            LineTurn::Angle {
+                angle: Some(dimension),
+                from: None,
+                along: None,
+            },
+            lit(length(0.0)),
+        )),
+        ..Leads::new()
+    });
+    expect(
+        &mut missed,
+        "lead",
+        &lead,
+        "process.literal-lead-angle-lies-outside-0",
+        (0, 1),
+    );
+
+    let (mut through, dimension) = bound_depth(Some(-0.5));
+    if let Some(depth) = through.process.operations[1]
+        .cycle
+        .as_mut()
+        .and_then(|cycle| cycle.depth.as_mut())
+    {
+        depth.break_through = Some(dimension);
+    }
+    expect(
+        &mut missed,
+        "break-through",
+        &through,
+        "process.literal-cycle-depth-break-through-negative",
+        (0, 1),
+    );
+
+    let (mut overlap, dimension) = bound_depth(Some(-1.0));
+    overlap.process.operations[2].technology.closed_pass_overlap = Some(dimension);
+    expect(
+        &mut missed,
+        "overlap",
+        &overlap,
+        "process.technology-value-ranges",
+        (0, 1),
+    );
+
+    assert!(missed.is_empty(), "{missed:#?}");
 }

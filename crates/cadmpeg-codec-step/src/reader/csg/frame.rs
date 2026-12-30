@@ -6,7 +6,7 @@ use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Frame {
     pub(super) origin: Point3,
     pub(super) x: Vector3,

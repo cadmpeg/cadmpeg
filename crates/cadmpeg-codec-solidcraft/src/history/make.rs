@@ -7,7 +7,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
-    ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
+    CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
+    MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
@@ -42,6 +43,12 @@ minter!(parameter_id, ParameterId, "parameter");
 minter!(product_id, ProductDefinitionId, "product");
 minter!(occurrence_id, OccurrenceId, "occurrence");
 minter!(attribute_id, AttributeId, "attribute");
+minter!(weld_id, WeldId, "weld");
+minter!(route_id, CableRouteId, "cable-route");
+minter!(study_id, MotionStudyId, "motion-study");
+minter!(trace_id, MotionTraceId, "motion-trace");
+minter!(contact_id, ContactSetId, "contact-set");
+minter!(rules_id, ConfigurationRulesId, "configuration-rules");
 
 pub(super) fn container_id(key: &str) -> Option<ContainerId> {
     ContainerId::mint(format!("solidcraft:design:container#{key}")).ok()
@@ -239,10 +246,15 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
     Some(match value {
         Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
-        Value::Number(number) => match number.as_i64() {
-            Some(integer) => NativeOption::Integer(Dimension::Literal(integer)),
-            None => NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?)),
-        },
+        Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                NativeOption::Integer(Dimension::Literal(integer))
+            } else if let Some(unsigned) = number.as_u64() {
+                NativeOption::unsigned(unsigned)
+            } else {
+                NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
+            }
+        }
         Value::String(value) => NativeOption::text(value.as_str()),
         Value::Null | Value::Array(_) | Value::Object(_) => return None,
     })
@@ -281,9 +293,23 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::design::options::BodyForm;
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption};
 
-    use super::{json, output};
+    use super::{json, option, output};
+
+    #[test]
+    fn an_unsigned_above_i64_keeps_its_decimal() {
+        assert_eq!(
+            option(&json!(i64::MAX)),
+            Some(NativeOption::Integer(
+                cadmpeg_ir::design::dimension::Dimension::Literal(i64::MAX)
+            ))
+        );
+        assert_eq!(
+            option(&json!(u64::MAX)),
+            Some(NativeOption::text("18446744073709551615"))
+        );
+    }
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {

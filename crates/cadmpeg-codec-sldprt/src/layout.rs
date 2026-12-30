@@ -6324,3 +6324,49 @@ pub(crate) mod managed_component_feature_tail {
     /// Offset of `source_id` (`u32`, little-endian). Spec §11.9.
     pub(crate) const SOURCE_ID: usize = 5;
 }
+
+/// Byte offsets for the `face_move_lead` record.
+///
+/// Spec §2.3. Record length 16 B.
+///
+/// ```text
+/// The words of a face move before its first face.
+/// ```
+pub(crate) mod face_move_lead {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `motion` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const MOTION: usize = 0;
+    /// Offset of `zero` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const ZERO: usize = 4;
+    /// Stated value of `zero` (`u16`). Spec §2.3.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
+    /// Offset of `reversed` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const REVERSED: usize = 6;
+    /// Offset of `one` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE: usize = 10;
+    /// Stated value of `one` (`u32`). Spec §2.3.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `face_count` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const FACE_COUNT: usize = 14;
+}
+
+/// Byte offsets for the `face_move_frame_tail` record.
+///
+/// Spec §2.3. Record length 200 B.
+///
+/// ```text
+/// The frame of a face move from its rotation to the bytes that close it.
+/// ```
+pub(crate) mod face_move_frame_tail {
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §2.3.
+    pub(crate) const ROTATION: usize = 0;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §2.3.
+    pub(crate) const TRANSLATION: usize = 76;
+    /// Offset of `end` (`bytes[14]`). Spec §2.3.
+    pub(crate) const END: usize = 186;
+    /// Stated value of `end` (`bytes[14]`). Spec §2.3.
+    pub(crate) const END_VALUE: [u8; 14] = [
+        0x03, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}

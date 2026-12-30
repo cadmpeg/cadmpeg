@@ -134,6 +134,7 @@ pub(crate) fn project(
                 FeatureOperation::Native {
                     kind: codec_name(&record.command_id.to_string())?,
                     marker: None,
+                    geometry: None,
                     native_options: options.into_map(),
                     source_settings: source_settings(record)?,
                 },
@@ -173,6 +174,7 @@ pub(crate) fn project(
                 FeatureOperation::Native {
                     kind: pending.kind.clone(),
                     marker: None,
+                    geometry: None,
                     native_options,
                     source_settings: NativeOptions::default(),
                 },
@@ -626,7 +628,14 @@ impl Values<'_, '_, '_, '_> {
                 .map_err(GeometryError::Codec)?;
             return Ok(surface_stated(value.support_class, &value.surface));
         }
-        let decoded = crate::curves::decode(ctx, data, value.class_id, range, scale, archive)?;
+        let decoded = crate::curves::decode(
+            ctx,
+            data,
+            value.class_id,
+            range,
+            crate::curves::CurveSpace::Model(scale),
+            archive,
+        )?;
         let options = &mut self.options;
         match decoded {
             DecodedGeometry::Point { position, .. } => options

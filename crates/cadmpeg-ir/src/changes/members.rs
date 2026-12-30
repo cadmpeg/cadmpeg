@@ -43,6 +43,15 @@ fn new_member(records: &Design) -> Result<Member, EditError> {
         ("arrangements", records.arrangements.is_empty()),
         ("publications", records.publications.is_empty()),
         ("evaluations", records.evaluations.is_empty()),
+        ("welds", records.welds.is_empty()),
+        ("cable_routes", records.cable_routes.is_empty()),
+        ("motion_studies", records.motion_studies.is_empty()),
+        ("motion_traces", records.motion_traces.is_empty()),
+        ("contact_sets", records.contact_sets.is_empty()),
+        (
+            "configuration_rules",
+            records.configuration_rules.is_empty(),
+        ),
         ("names", records.names.entries().is_empty()),
     ];
     if let Some((arena, _)) = others.iter().find(|(_, empty)| !empty) {

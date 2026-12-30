@@ -857,7 +857,7 @@ fn legacy_curve_segments(
             })?;
         segments.push(legacy_spline(data, spline_stuff.body(), scale)?);
         reader
-            .skip(spline.next_offset() - reader.position())
+            .advance_past(&spline)
             .map_err(|error| malformed(&error))?;
     }
     Ok(segments)
@@ -878,22 +878,20 @@ fn nested_chunk(
     reader: &mut BoundedReader<'_>,
     typecode: u32,
 ) -> Result<crate::chunks::Chunk, CodecError> {
-    let chunk = chunk_at(
+    let chunk = crate::chunks::long_chunk_at(
         data,
         reader.position(),
         reader.end(),
         ArchiveVersion::V1,
-        false,
-    )
-    .map_err(|error| malformed(&error))?;
-    if chunk.short() || chunk.typecode != typecode {
-        return Err(CodecError::malformed(format_args!(
+        typecode,
+        format!(
             "expected V1 nested chunk {typecode:#010x} at offset {}",
             reader.position()
-        )));
-    }
+        ),
+    )
+    .map_err(|error| malformed(&error))?;
     reader
-        .skip(chunk.next_offset() - reader.position())
+        .advance_past(&chunk)
         .map_err(|error| malformed(&error))?;
     Ok(chunk)
 }
@@ -2127,6 +2125,7 @@ fn transfer_brep(
         mesh_budget: &mut crate::mesh::MeshBudget::new(),
     })
     .map_err(geometry_error)?;
+    let staged = crate::decode::admit_brep_draft(ctx, ir.tolerances, staged)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(staged.draft.entity_count()),
         "Rhino V1 Brep topology",

@@ -797,7 +797,7 @@ pub(crate) fn uses_double_precision(records: &[ParameterRecord]) -> bool {
     })
 }
 
-trait DirectoryMap {
+pub(crate) trait DirectoryMap {
     fn entry(&self, sequence: u32) -> Option<&DirectoryEntry>;
 }
 
@@ -1162,7 +1162,7 @@ fn connect_node_primary_end(record: &ParameterRecord) -> usize {
 /// `docs/formats/iges.md`). A malformed known layout returns `record.tokens.len()`.
 pub(crate) fn entity_primary_end_for_global_table(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     global_table: GlobalTable,
 ) -> Option<usize> {
     entity_primary_end_for_global_table_in(record, directory, global_table)

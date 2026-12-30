@@ -234,11 +234,15 @@ impl<'a> Reader<'a> {
         let tags = (0..self.archive.len())
             .filter_map(|offset| self.hop_tag_at(offset))
             .collect::<BTreeSet<_>>();
-        (tags.len() == self.identity_classes().count()).then(|| {
-            tags.into_iter()
-                .zip(self.identity_classes().map(|declared| declared.name))
-                .collect()
-        })
+        let classes = self
+            .identity_classes()
+            .map(|declared| declared.name)
+            .collect::<Vec<_>>();
+        let tags = tags.into_iter().collect::<Vec<_>>();
+        if tags.len() != classes.len() {
+            return None;
+        }
+        Some(tags.into_iter().zip(classes).collect())
     }
 
     fn identity_classes(&self) -> impl Iterator<Item = &Declaration<'a>> {
@@ -262,9 +266,10 @@ impl<'a> Reader<'a> {
         if tags.len() == declared.len() {
             return tags
                 .into_iter()
-                .zip(&declared)
-                .filter(|(_, declared)| declared.name == FACE_REFERENCE_CLASS)
-                .map(|(tag, _)| tag)
+                .zip(declared)
+                .filter_map(|(tag, declared)| {
+                    (declared.name == FACE_REFERENCE_CLASS).then_some(tag)
+                })
                 .collect();
         }
         let anchors = self.anchors();

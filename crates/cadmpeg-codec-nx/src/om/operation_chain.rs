@@ -144,10 +144,7 @@ pub(crate) fn operation_places(
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
     let linked: BTreeSet<usize> = links.values().filter_map(|target| *target).collect();
-    let mut starts = links.keys().filter(|index| !linked.contains(index));
-    let (Some(first), None) = (starts.next(), starts.next()) else {
-        return None;
-    };
+    let first = super::unique_candidate(links.keys().filter(|index| !linked.contains(index)))?;
     let mut places = BTreeMap::new();
     let mut next = Some(*first);
     while let Some(index) = next {

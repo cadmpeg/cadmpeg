@@ -336,7 +336,7 @@ fn parse_xml_userdata(
         1 => {
             let bytes = settings::utf16_payload(&mut reader)?;
             cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| {
-                if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
+                if crate::loss::PartError::is_limit(&error) {
                     error.into()
                 } else {
                     FramingError::structural(reader.position(), "invalid UTF-16 surrogate sequence")

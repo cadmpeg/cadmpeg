@@ -13,7 +13,7 @@ use crate::validate::design::selections::{check_path, check_unconfigured};
 use crate::validate::{record_finding, record_related_finding};
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::nested_override::RepresentationRef;
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::design::units::{Quantity, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{
@@ -135,14 +135,14 @@ pub(in crate::validate) fn last_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    records.prototype(path.0.last()?.occurrence.occurrence_id()?.as_str())
+    records.prototype(path.last_occurrence_id()?.as_str())
 }
 
 pub(in crate::validate) fn settled_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    let occurrence = path.0.last()?.occurrence.occurrence_id()?.as_str();
+    let occurrence = path.last_occurrence_id()?.as_str();
     (!records.prototype_is_replaced(occurrence))
         .then(|| records.prototype(occurrence))
         .flatten()
@@ -399,7 +399,7 @@ fn check_replacement(
     path: &OccurrencePath,
     findings: &mut Vec<Finding>,
 ) {
-    let Some(StepRef::Occurrence(last)) = path.0.last().map(|step| &step.occurrence) else {
+    let Some(last) = path.last_occurrence_id() else {
         return;
     };
     let placed = records.occurrences.get(last.as_str());

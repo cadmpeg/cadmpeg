@@ -50,11 +50,23 @@ pub(super) fn resolve_with_head_consumed(
         scope_definition,
         inputs: *inputs,
         head_consumed,
+        head_working: &BTreeSet::new(),
+        placed_sources: &BTreeSet::new(),
     };
+    resolve_request(ir, records, &request, marks, losses)
+}
+
+pub(super) fn resolve_request(
+    ir: &mut CadIr,
+    records: &Records,
+    request: &ScopePickRequest<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     let cleared = super::super::resolve(
         ir,
         records,
-        &request,
+        request,
         &cadmpeg_core::decode::ResourceLimits::default(),
         marks,
         losses,

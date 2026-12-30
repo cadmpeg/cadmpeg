@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The references of a counted construction branch in its stored native record.
 
+use crate::om::branch_items::BranchItems;
 use crate::om::reference_index::PayloadIndexToken;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,17 @@ impl BranchReference {
     pub(super) fn take_target(&mut self) -> Target {
         (self.token, self.data_block.take())
     }
+}
+
+pub(super) fn take_branch_items(
+    members: &mut [BranchReference],
+) -> Result<BranchItems<Target>, String> {
+    let mut targets = Vec::new();
+    targets
+        .try_reserve_exact(members.len())
+        .map_err(|_| "members: allocation failed")?;
+    targets.extend(members.iter_mut().map(BranchReference::take_target));
+    BranchItems::new(targets).map_err(|error| format!("members: {error}"))
 }
 
 pub(super) fn check_references(

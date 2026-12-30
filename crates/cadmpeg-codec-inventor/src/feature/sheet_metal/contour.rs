@@ -31,7 +31,6 @@ use crate::units::MM_PER_CM;
 pub(in crate::feature) mod attachment;
 
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
-const CORNER_SHARED: [(usize, usize); 4] = [(9, 0), (12, 3), (0, 4), (15, 6)];
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AttachmentEdges {
@@ -79,7 +78,9 @@ fn attachment_edges<'a>(
     let mut sources = HashSet::new();
     let mut owners = HashSet::new();
     for collection in operands::attachment_list(property(selection)?, &property)? {
-        for (item, source) in historical::selection_sources(collection, &property)? {
+        for (item, source) in
+            historical::sources(collection, &property, historical::EmptyItems::Reject)?
+        {
             let owner = resolve(item, source)?;
             if source == 0 || owner < 0 || !sources.insert((item, source)) || !owners.insert(owner)
             {
@@ -217,7 +218,7 @@ pub(crate) fn operands<'a>(
             {
                 attachment
             }
-            _ => return Err(PlateRefusal::ReservedSlot),
+            _ => return Err(PlateRefusal::AttachmentEdgesUnread),
         };
         if property(slots[16]).and_then(PmDcFeatureProperty::part_operation) != Some(3) {
             return Err(PlateRefusal::EdgeAttached(attachment.edges.len()));
@@ -280,7 +281,7 @@ pub(crate) fn operands<'a>(
         PlateRefusal::Bend,
     )?;
     require(
-        corner_repeats(plate, corner, &property),
+        operands::corner_shares_plate(plate, corner, &property),
         PlateRefusal::Corner,
     )?;
     Ok(ContourOperands {
@@ -290,23 +291,6 @@ pub(crate) fn operands<'a>(
         inside_radius,
         side,
     })
-}
-
-fn corner_repeats<'a>(
-    plate: &PmDcFeature,
-    corner: &PmDcFeature,
-    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> bool {
-    let p = plate.properties.references();
-    let c = corner.properties.references();
-    c.len() == 7
-        && plate.identity.segment_token == corner.identity.segment_token
-        && CORNER_SHARED
-            .iter()
-            .all(|&(left, right)| same(p[left], c[right]))
-        && c[1].index() == 0
-        && c[5].index() == 0
-        && operands::feature_dimensions(property(c[2]))
 }
 
 pub(crate) fn children<'a>(
@@ -354,12 +338,14 @@ pub(in crate::feature) fn project_all<'a>(
                 Some(((flange.identity.segment_token.as_str(), plate), flange))
             }),
     );
+    let features = crate::record_identity::record_index(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut outcomes = Outcomes::default();
     for (key, flange) in flanges {
         let Some(flange) = flange else {
             continue;
         };
-        let members = projection::members(flange, &inventory.features, &inventory.labels, |o| {
+        let members = projection::members(flange, &features, &labels, |o| {
             sketches.contains(&(key.0, o))
         });
         let outcome = match members {
@@ -431,8 +417,7 @@ fn project<'a>(
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
         .refuse(PlateRefusal::ProfileSketch)?;
-    let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
-        .refuse(PlateRefusal::ProfileSketch)?;
+    let normal = sketch.axes.normal;
     let direction = |reference: PmDcReference| {
         index
             .directions
@@ -546,43 +531,26 @@ fn source_options(
     Ok(options)
 }
 
-#[derive(Debug, Default)]
-pub(in crate::feature) struct Refusals(BTreeMap<String, PlateRefusal>);
+pub(in crate::feature) type Refusals = super::refusal::Refusals<PlateRefusal>;
 
-impl Refusals {
-    pub(in crate::feature) fn contains(&self, source: &str) -> bool {
-        self.0.contains_key(source)
-    }
-
-    pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
-        self.0.entry(source).or_insert(refusal);
-    }
-
-    pub(in crate::feature) fn losses(
-        &self,
-        nodes: crate::feature::node::Nodes<'_>,
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        nodes
-            .native()
-            .filter_map(|(node, _)| {
-                let refusal = self.0.get(node.record.as_str())?;
-                let attachment = match refusal {
-                    PlateRefusal::EdgeAttached(count) => format!("; decoded attachment selects {count} input edge(s)"),
-                    _ => String::new(),
-                };
-                Some(
-                    crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(
-                        format!(
-                            "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
-                            node.id,
-                            refusal.detail(),
-                            attachment
-                        ),
-                    ),
-                )
-            })
-            .collect()
-    }
+pub(in crate::feature) fn losses(
+    refusals: &Refusals,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    refusals.native_losses(nodes, |node, refusal| {
+        let attachment = match refusal {
+            PlateRefusal::EdgeAttached(count) => {
+                format!("; decoded attachment selects {count} input edge(s)")
+            }
+            _ => String::new(),
+        };
+        crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(format!(
+            "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
+            node.id,
+            refusal.detail(),
+            attachment
+        ))
+    })
 }
 
 pub(crate) fn is_child(flanges: &[Flange], source: &PmDcFeature) -> bool {

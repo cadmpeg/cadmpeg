@@ -1862,3 +1862,12 @@ fn a_bare_length_without_a_document_unit_reads_alike_in_a_profile_and_a_thread()
         Some(Limit::Amount(Dimension::Parameter(parameter("D2"))))
     );
 }
+
+#[test]
+fn conflicting_hole_families_are_reported_as_unread() {
+    let mut data = hole_record(&data_header(0), 220, 0);
+    data.extend(hole_record(&data_header(0), 220, 9));
+    let (hole, unread, _) = hole_with_data("", &data);
+    assert_eq!(bore(&hole).head, None);
+    assert!(unread.contains("the family of a hole"), "{unread}");
+}

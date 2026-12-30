@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The neutral topology and carriers of B-rep records: the B-reps of a
-//! `BrepArray` prim (spec §17) and of the intrinsic primitives (spec §11.5).
+//! B-rep prim (spec §17) and of the intrinsic primitives (spec §11.5).
 //!
 //! Lengths are scaled to millimetres and angles to radians. Each analytic
 //! carrier keeps its record parameterization, so a parameter maps to the
@@ -69,27 +69,17 @@ fn vector(values: [f64; 3]) -> Vector3 {
     Vector3::new(values[0], values[1], values[2])
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let unit = UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)?;
-    let Vector3 { x, y, z } = *unit.as_raw();
-    Some([x, y, z])
+fn unit(values: [f64; 3]) -> Option<UnitVector3> {
+    UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)
 }
 
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
     let axis = unit(frame.axis).ok_or("a frame axis is zero or not finite")?;
-    let along = dot(frame.ref_direction, axis);
-    let reference = unit([
-        frame.ref_direction[0] - along * axis[0],
-        frame.ref_direction[1] - along * axis[1],
-        frame.ref_direction[2] - along * axis[2],
-    ])
-    .ok_or("a frame reference direction is parallel to its axis")?;
+    let reference = axis
+        .perpendicular_direction(vector(frame.ref_direction))
+        .ok_or("a frame reference direction is parallel to its axis")?;
     let [x, y, z] = frame.position.map(|value| value * scale);
-    Ok((Point3::new(x, y, z), vector(axis), vector(reference)))
+    Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
 fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
@@ -124,7 +114,7 @@ fn curve_geometry(
                 CurveKind::Line => {
                     let axis = unit(record.frame.axis).ok_or("a line direction is zero")?;
                     let [x, y, z] = record.frame.position.map(|value| value * scale);
-                    (Point3::new(x, y, z), vector(axis), vector(axis))
+                    (Point3::new(x, y, z), *axis.as_raw(), *axis.as_raw())
                 }
                 _ => orthonormal(&record.frame, scale)?,
             };
@@ -203,7 +193,7 @@ fn surface_shape(
                         .and_then(&profile)
                         .ok_or("an extrusion has no profile curve")?;
                     let axis = unit(record.frame.axis).ok_or("an extrusion direction is zero")?;
-                    return LinearSweepSurfaceConstruction::try_new(directrix, vector(axis))
+                    return LinearSweepSurfaceConstruction::try_new(directrix, *axis.as_raw())
                         .map(|construction| {
                             SurfaceShape::Constructed(Box::new(
                                 ProceduralSurfaceDefinition::LinearSweep(construction),
@@ -216,10 +206,8 @@ fn surface_shape(
                         .profile
                         .and_then(&profile)
                         .ok_or("a revolution has no profile curve")?;
-                    let axis = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
+                    let direction = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
                     let origin = finite_point(record.frame.position, scale)?;
-                    let direction = cadmpeg_ir::scalar::UnitVector3::new(vector(axis))
-                        .ok_or("a revolution axis is not a unit vector")?;
                     return Ok(SurfaceShape::Constructed(Box::new(
                         ProceduralSurfaceDefinition::AxisRevolution(
                             AxisRevolutionSurfaceConstruction::from_parts(
@@ -561,8 +549,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 let factor = unit_factor(brep, scale, brep_scale::curve_param_unit(brep, curve));
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
-                    let turns = (range[0] / std::f64::consts::TAU).floor();
-                    range = range.map(|value| value - turns * std::f64::consts::TAU);
+                    range = crate::brep::convert::first_turn(range);
                 }
                 if range[0].partial_cmp(&range[1]) != Some(std::cmp::Ordering::Less) {
                     return Err(format!(
@@ -797,6 +784,21 @@ fn decode_brep(
     (decoded, breps, issues)
 }
 
+/// The path of the B-rep prim that `prim` is a fallback of (spec §17.5,
+/// §17.6).
+fn shown_brep(prim: &crate::stage::Prim<'_>) -> Option<String> {
+    if let Some(path) = prim
+        .relationship_targets(crate::brep::solid::MESH_SOURCE)
+        .into_iter()
+        .next()
+    {
+        return Some(path);
+    }
+    let name = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY)?;
+    let (parent, _) = prim.path.rsplit_once('/')?;
+    Some(format!("{parent}/{name}"))
+}
+
 pub(super) fn merge_issues(dst: &mut crate::schema::Issues, src: Option<crate::schema::Issues>) {
     if let Some(issues) = src {
         dst.malformed.extend(issues.malformed);
@@ -835,21 +837,13 @@ fn brep_key(key: &str, ordinal: usize) -> String {
 
 impl super::Builder<'_, '_, '_, '_> {
     pub(super) fn is_fallback_brep(&mut self, prim: &crate::stage::Prim<'_>) -> bool {
-        let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
+        let Some(source) = shown_brep(prim).and_then(|path| self.stage.find(&path)) else {
             return false;
         };
-        let Some((parent, _)) = prim.path.rsplit_once('/') else {
-            return false;
-        };
-        let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
-        let Some(sibling) = self.stage.find(&sibling) else {
-            return false;
-        };
-        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
-            && has_breps(&mut self.breps, sibling)
+        crate::brep::solid::is_brep_type(source.type_name()) && has_breps(&mut self.breps, source)
     }
 
-    /// The `BrepArray` child of a group prim whose other children are all its
+    /// The B-rep child of a group prim whose other children are all its
     /// fallbacks (spec §17.5), when its B-reps decode.
     pub(super) fn folded_brep(&mut self, prim: &crate::stage::Prim<'_>) -> Option<usize> {
         if !matches!(prim.type_name(), None | Some("Xform")) {
@@ -859,17 +853,16 @@ impl super::Builder<'_, '_, '_, '_> {
         let mut source = None;
         for child in &prim.children {
             let child_prim = stage.prims.get(*child)?;
-            if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
+            if crate::brep::solid::is_brep_type(child_prim.type_name()) && source.is_none() {
                 source = Some(*child);
             }
         }
         let source = source?;
         let source_prim = stage.prims.get(source)?;
-        let name = &source_prim.name;
         let all_fallbacks = prim.children.iter().all(|child| {
             *child == source
                 || stage.prims.get(*child).is_some_and(|child| {
-                    child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                    shown_brep(child).as_ref() == Some(&source_prim.path)
                         || crate::schema::physics::is_primitive_collider(child, &mut self.issues)
                 })
         });
@@ -937,6 +930,20 @@ impl super::Builder<'_, '_, '_, '_> {
                 .entry(prim.path.clone())
                 .or_default() += decoded.untransferred;
         }
+        if decoded.carriers > 0 {
+            *self
+                .tallies
+                .brep_carriers
+                .entry(prim.path.clone())
+                .or_default() += decoded.carriers;
+        }
+        if decoded.untraced_pcurves > 0 {
+            *self
+                .tallies
+                .brep_untraced_pcurves
+                .entry(prim.path.clone())
+                .or_default() += decoded.untraced_pcurves;
+        }
         if decoded.underived_pcurves > 0 {
             *self
                 .tallies
@@ -952,6 +959,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 Ok(body) => {
                     if folded {
                         self.body_material(prim, &body_key, &body)?;
+                    }
+                    if self.reads_design() {
+                        let elements = self.elements.entry(prim.path.clone()).or_default();
+                        if let Some(places) = decoded.places.get(ordinal) {
+                            elements.add(&body_key, places);
+                        }
+                        elements.body.get_or_insert_with(|| body.to_string());
                     }
                     bodies.push(body);
                     keys.insert(ordinal, body_key);
@@ -970,7 +984,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
         }
-        self.brep_subsets(prim, key, &decoded.faces, &keys, folded)?;
+        self.brep_subsets(prim, key, &decoded.places, &keys, folded)?;
         if let Some(body) = bodies.first() {
             for (ordinal, fallback) in fallbacks.iter().enumerate() {
                 let Some(fallback) = self.stage.prims.get(*fallback) else {
@@ -988,22 +1002,22 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(bodies)
     }
 
-    /// Binds the materials of the face and B-rep subsets of the `BrepArray`
-    /// prim `prim` (spec §17.4). `faces` gives the array face of each record
+    /// Binds the materials of the face and B-rep subsets of the B-rep
+    /// prim `prim` (spec §17.4). `places` gives the array face of each record
     /// face of each B-rep, and `keys` the body key of each imported B-rep.
     fn brep_subsets(
         &mut self,
         prim: &crate::stage::Prim<'_>,
         key: &str,
-        faces: &[Vec<usize>],
+        places: &[crate::brep::solid::Places],
         keys: &BTreeMap<usize, String>,
         folded: bool,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let by_face = std::cell::LazyCell::new(|| {
             let mut lookup = std::collections::HashMap::new();
-            for (brep, list) in faces.iter().enumerate() {
+            for (brep, places) in places.iter().enumerate() {
                 if let Some(key) = keys.get(&brep) {
-                    for (record, &face) in list.iter().enumerate() {
+                    for (record, &face) in places.faces.iter().enumerate() {
                         lookup.entry(face).or_insert((key, record));
                     }
                 }
@@ -1108,6 +1122,7 @@ impl super::Builder<'_, '_, '_, '_> {
             format!("{key}/{}", prim.name)
         };
         let id = crate::ids::tessellation(&tessellation_key);
+        self.fallback_ids.insert(prim.path.clone(), id.to_string());
         let binding = crate::ids::appearance_binding(&format!("{tessellation_key}#fallback"));
         self.unconsumed_primvars(prim, super::Role::Mesh);
         let since = self.issues.malformed.len();

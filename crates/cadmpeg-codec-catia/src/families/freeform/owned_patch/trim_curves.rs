@@ -90,6 +90,8 @@ fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeomet
 pub(super) struct SphereCircle {
     /// Increasing chart-U interval of the curve.
     pub(super) range: [f64; 2],
+    /// Lower latitude chart bound (`v0`) of the record.
+    pub(super) v0: f64,
     /// Increasing intrinsic station interval of the curve.
     station_range: [f64; 2],
     pub(super) equator_reflected: bool,
@@ -146,6 +148,7 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     if !view.is_empty() {
         return None;
     }
+    circle.v0 = v.lower();
     if reflected {
         circle.slope = -circle.slope;
         circle.equator_reflected = true;
@@ -198,6 +201,7 @@ fn sphere_equation(
     }
     Some(SphereCircle {
         range,
+        v0: 0.0,
         station_range: range,
         equator_reflected: false,
         radius: scale,

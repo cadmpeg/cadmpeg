@@ -230,16 +230,14 @@ fn parse_frame(view: View<'_>) -> Option<ParsedFrame<'_>> {
 pub(in crate::native) fn assembly_placements(
     container: &Container<'_>,
 ) -> Result<(Vec<AssemblyPlacement>, Vec<u64>), CodecError> {
-    let mut entries = container
-        .entries
-        .iter()
-        .filter(|e| e.content() == EntryContent::PartPayload);
-    let Some(entry) = entries.next() else {
+    let Some(entry) = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|e| e.content() == EntryContent::PartPayload),
+    ) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    if entries.next().is_some() {
-        return Ok((Vec::new(), Vec::new()));
-    }
     let Some((offset, length)) = entry.file_span() else {
         return Ok((Vec::new(), Vec::new()));
     };

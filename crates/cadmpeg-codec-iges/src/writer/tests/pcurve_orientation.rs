@@ -215,10 +215,10 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
         context
             .map(&[PcurveUse::new(id)])
             .map_err(|error| error.to_string()),
-        Ok(vec![(
+        Ok(vec![[
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(0.0, 0.0, 2.0)
-        )])
+        ]])
     );
 }
 

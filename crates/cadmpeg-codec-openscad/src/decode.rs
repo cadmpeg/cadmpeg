@@ -633,6 +633,7 @@ impl Lowerer<'_> {
                     FeatureOperation::Native {
                         kind: codec_name_for(kind.keyword()),
                         marker: None,
+                        geometry: None,
                         native_options: opts,
                         source_settings: NativeOptions::new(),
                     },
@@ -669,6 +670,7 @@ impl Lowerer<'_> {
                 FeatureOperation::Native {
                     kind: cadmpeg_ir::codec_name!("openscad:module_call"),
                     marker: None,
+                    geometry: None,
                     native_options: opts,
                     source_settings: NativeOptions::new(),
                 },
@@ -1225,6 +1227,7 @@ impl Lowerer<'_> {
             FeatureOperation::Native {
                 kind: codec_name_for(&call.name),
                 marker: None,
+                geometry: None,
                 native_options: opts,
                 source_settings: NativeOptions::new(),
             },
@@ -1250,6 +1253,7 @@ impl Lowerer<'_> {
             FeatureOperation::Native {
                 kind: codec_name_for(&call.name),
                 marker: None,
+                geometry: None,
                 native_options: opts,
                 source_settings: NativeOptions::new(),
             },

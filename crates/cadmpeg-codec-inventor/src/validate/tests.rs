@@ -623,9 +623,60 @@ fn join_findings(
     references: &[(u16, u32)],
     occurrences: &[(u32, bool)],
 ) -> TestResult<Vec<String>> {
+    let unread = UnreadEntries {
+        count: 0,
+        records: 0,
+    };
+    join_findings_of(document_kind, references, &[], occurrences, unread)
+}
+
+fn occurrence_record(id: u32) -> crate::native::AssemblyOccurrenceRecord {
+    crate::native::AssemblyOccurrenceRecord {
+        id: format!("inventor:assembly:occurrence#{id}"),
+        occurrence: crate::native::AssemblyOccurrence {
+            segment_token: "segment".into(),
+            record_ordinal: id,
+            header_value: 0,
+            header_id: 0,
+            next_reference: 0,
+            flags: 0,
+            owner_reference: 0,
+            node_index: 0,
+            state: [0, 0],
+            ordinal_key: id,
+            related_references: Vec::new(),
+            child_reference: 0,
+            occurrence_id: id,
+        },
+    }
+}
+
+/// The entries of an occurrence table after the one that ended its read.
+#[derive(Clone, Copy)]
+struct UnreadEntries {
+    count: u64,
+    /// The `AmDc` records that no read entry names.
+    records: u32,
+}
+
+/// `members` are the member references after `references`: the id of the factory and the
+/// occurrence count of each.
+fn join_findings_of(
+    document_kind: &str,
+    references: &[(u16, u32)],
+    members: &[(u32, u32)],
+    occurrences: &[(u32, bool)],
+    unread: UnreadEntries,
+) -> TestResult<Vec<String>> {
     let mut external_references = Vec::new();
-    for (reference_id, (state, occurrence_count)) in (1..).zip(references) {
-        external_references.push(json::from_value(cadmpeg_core::json!({
+    let plain = references
+        .iter()
+        .map(|(state, count)| (*state, *count, None));
+    let members = members
+        .iter()
+        .map(|(factory, count)| (0, *count, Some(*factory)));
+    for (reference_id, (state, occurrence_count, factory)) in (1..).zip(plain.chain(members)) {
+        let mut reference = cadmpeg_core::json!({
             "id": format!("inventor:ufrx:external-reference#{reference_id}"),
             "ordinal": reference_id,
             "path": "part.ipt",
@@ -639,7 +690,12 @@ fn join_findings(
             "occurrence_count": occurrence_count,
             "version": 0,
             "flags": 0
-        }))?);
+        });
+        if let Some(factory) = factory {
+            reference["member_row"] = "part-02".into();
+            reference["member_value"] = factory.into();
+        }
+        external_references.push(json::from_value(reference)?);
     }
     let mut data = empty_data();
     let mut listed = Vec::new();
@@ -656,27 +712,12 @@ fn join_findings(
             "record_sha256": "0".repeat(64)
         }))?);
         if *recorded {
-            data.assembly_occurrences
-                .push(crate::native::AssemblyOccurrenceRecord {
-                    id: format!("inventor:assembly:occurrence#{id}"),
-                    occurrence: crate::native::AssemblyOccurrence {
-                        segment_token: "segment".into(),
-                        record_ordinal: id,
-                        header_value: 0,
-                        header_id: 0,
-                        next_reference: 0,
-                        flags: 0,
-                        owner_reference: 0,
-                        node_index: 0,
-                        state: [0, 0],
-                        ordinal_key: id,
-                        related_references: Vec::new(),
-                        child_reference: 0,
-                        occurrence_id: id,
-                    },
-                });
+            data.assembly_occurrences.push(occurrence_record(id));
         }
     }
+    let records = (1_000..).take(usize::try_from(unread.records)?);
+    data.assembly_occurrences
+        .extend(records.map(occurrence_record));
     data.ufrx = UfrxRecord::ParsedPrefix(Box::new(UfrxParsedPrefix {
         id: "inventor:ufrx:state#root".into(),
         directory_id: 3,
@@ -691,6 +732,7 @@ fn join_findings(
         external_references,
         embedded_references: Vec::new(),
         occurrences: listed,
+        unread_occurrence_count: std::num::NonZeroU64::new(unread.count),
         tail_len: 0,
         tail_sha256: "0".repeat(64).try_into()?,
     }));
@@ -715,7 +757,7 @@ fn join_findings(
 }
 
 #[test]
-fn an_occurrence_without_a_record_joins_a_state_0x2000_reference_only() -> TestResult {
+fn an_occurrence_without_a_record_joins_a_reference_with_state_0x2000() -> TestResult {
     const BIT: u16 = 0x2000;
     let unresolved =
         "Inventor UFRxDoc occurrence does not resolve to its file and assembly records";
@@ -724,10 +766,18 @@ fn an_occurrence_without_a_record_joins_a_state_0x2000_reference_only() -> TestR
         format!("Inventor external references declare {declared} occurrences, but the typed assembly table contains {stored}")
     };
     for (references, occurrences, expected) in [
-        // The declared count of the reference is that of its occurrences, or more.
+        // The declared count of the reference is that of its occurrences.
         (vec![(0, 1), (BIT, 1)], vec![(1, true), (2, false)], vec![]),
-        (vec![(0, 1), (BIT, 2)], vec![(1, true), (2, false)], vec![]),
-        (vec![(0, 1), (BIT, 2)], vec![(1, true)], vec![]),
+        (
+            vec![(0, 1), (BIT, 2)],
+            vec![(1, true), (2, false)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 1), (BIT, 2)],
+            vec![(1, true)],
+            vec![count.to_owned(), sum(3, 1)],
+        ),
         (
             vec![(0, 1), (0, 1)],
             vec![(1, true), (2, false)],
@@ -737,6 +787,14 @@ fn an_occurrence_without_a_record_joins_a_state_0x2000_reference_only() -> TestR
             vec![(0, 1), (BIT, 0)],
             vec![(1, true), (2, false)],
             vec![count.to_owned()],
+        ),
+        // An occurrence that names no reference has a record or none.
+        (vec![(0, 1)], vec![(0, false), (1, true)], vec![]),
+        (vec![(0, 1)], vec![(0, true), (1, true)], vec![]),
+        (
+            vec![(0, 2)],
+            vec![(0, true), (1, true)],
+            vec![count.to_owned(), sum(3, 2)],
         ),
         // One of two occurrences of a reference has a record.
         (vec![(BIT, 2)], vec![(1, true), (1, false)], vec![]),
@@ -775,6 +833,195 @@ fn an_occurrence_without_a_record_joins_a_state_0x2000_reference_only() -> TestR
     for (declared, expected) in [(1, vec![]), (2, vec![count.to_owned()])] {
         let found = join_findings("part", &[(BIT, declared)], &[(1, false)])?;
         assert_eq!(found, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_factory_reference_counts_the_member_references_that_name_it() -> TestResult {
+    let unresolved =
+        "Inventor UFRxDoc occurrence does not resolve to its file and assembly records";
+    let count = "Inventor external-reference occurrence count does not match its typed records";
+    let sum = |declared: u32, stored: u32| {
+        format!("Inventor external references declare {declared} occurrences, but the typed assembly table contains {stored}")
+    };
+    for (references, members, occurrences, expected) in [
+        // The factory is reference 1, and the member after it is placed.
+        (vec![(0, 1)], vec![(1, 1)], vec![(2, true)], vec![]),
+        (
+            vec![(0, 2)],
+            vec![(1, 1), (1, 1)],
+            vec![(2, true), (3, true)],
+            vec![],
+        ),
+        // The document lists the factory too, with a record or without one.
+        (
+            vec![(0, 2)],
+            vec![(1, 1)],
+            vec![(2, true), (1, false)],
+            vec![],
+        ),
+        (
+            vec![(0, 2)],
+            vec![(1, 1)],
+            vec![(2, true), (1, true)],
+            vec![],
+        ),
+        // The count is that of the members and the listed occurrences, no more and no less.
+        (
+            vec![(0, 2)],
+            vec![(1, 1)],
+            vec![(2, true)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 1)],
+            vec![(1, 1)],
+            vec![(2, true), (1, false)],
+            vec![count.to_owned()],
+        ),
+        (
+            vec![(0, 0)],
+            vec![(1, 1)],
+            vec![(2, true)],
+            vec![count.to_owned()],
+        ),
+        // A member of one factory does not count for another reference.
+        (
+            vec![(0, 1), (0, 1)],
+            vec![(1, 1)],
+            vec![(3, true), (2, false)],
+            vec![unresolved.to_owned(), sum(2, 1)],
+        ),
+        // A member that names no reference, itself, or another member counts for none.
+        (
+            vec![(0, 1)],
+            vec![(9, 1)],
+            vec![(1, true), (2, true)],
+            vec![],
+        ),
+        (
+            vec![(0, 2)],
+            vec![(9, 1)],
+            vec![(1, true), (2, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+        (
+            vec![(0, 1)],
+            vec![(2, 2)],
+            vec![(1, true), (2, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+        (
+            vec![(0, 1)],
+            vec![(3, 1), (1, 2)],
+            vec![(2, true), (3, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+    ] {
+        let found = join_findings_of(
+            "assembly",
+            &references,
+            &members,
+            &occurrences,
+            UnreadEntries {
+                count: 0,
+                records: 0,
+            },
+        )?;
+        assert_eq!(
+            found, expected,
+            "{references:?} {members:?} {occurrences:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unread_table_entries_explain_the_gaps_of_the_declared_counts() -> TestResult {
+    const BIT: u16 = 0x2000;
+    let count = "Inventor external-reference occurrence count does not match its typed records";
+    let sum = |declared: u32, stored: u32| {
+        format!(
+            "Inventor external references declare {declared} occurrences, but the typed assembly table contains {stored}"
+        )
+    };
+    // Each occurrence of `listed` has an `AmDc` record. `more` counts the other `AmDc` records.
+    for (references, listed, unread, more, expected) in [
+        (vec![(0, 2)], vec![1], 1, 1, vec![]),
+        (vec![(0, 2)], vec![1], 0, 1, vec![count.to_owned()]),
+        (vec![(0, 2)], vec![1], 1, 0, vec![sum(2, 1)]),
+        // One unread entry does not explain two gaps.
+        (
+            vec![(0, 2), (0, 1)],
+            vec![1],
+            1,
+            2,
+            vec![count.to_owned(), count.to_owned()],
+        ),
+        // The unread entry can be the only one of a reference with the state bit.
+        (vec![(0, 1), (BIT, 1)], vec![1], 1, 0, vec![]),
+        (vec![(0, 1), (BIT, 1)], vec![1], 1, 1, vec![]),
+        (
+            vec![(0, 1), (BIT, 1)],
+            vec![1],
+            0,
+            1,
+            vec![count.to_owned()],
+        ),
+        (vec![(0, 1), (BIT, 1)], vec![1], 9, 2, vec![sum(2, 3)]),
+        // Its declared occurrences are all among the unread entries.
+        (vec![(BIT, 2)], vec![], 1, 1, vec![count.to_owned()]),
+        (vec![(BIT, 2)], vec![], 2, 2, vec![]),
+        (
+            vec![(BIT, 2), (BIT, 1)],
+            vec![],
+            1,
+            1,
+            vec![count.to_owned(), count.to_owned(), sum(3, 1)],
+        ),
+        (
+            vec![(0, 2), (BIT, 1)],
+            vec![1],
+            1,
+            2,
+            vec![count.to_owned(), count.to_owned()],
+        ),
+        // The unread entry of a reference with the state bit can lack a record.
+        (vec![(BIT, 2)], vec![1], 1, 1, vec![]),
+        (vec![(BIT, 2)], vec![1], 1, 0, vec![]),
+        (vec![(BIT, 2), (0, 2)], vec![1, 2], 2, 0, vec![sum(4, 2)]),
+    ] {
+        let occurrences = listed.iter().map(|id| (*id, true)).collect::<Vec<_>>();
+        let found = join_findings_of(
+            "assembly",
+            &references,
+            &[],
+            &occurrences,
+            UnreadEntries {
+                count: unread,
+                records: more,
+            },
+        )?;
+        assert_eq!(found, expected, "{references:?} {listed:?} {unread} {more}");
+    }
+    // Two factories with one placed member each. The unread entry lists the second factory, and
+    // it does not explain a gap of the first one too.
+    for (first, expected) in [
+        (1, vec![]),
+        (2, vec![count.to_owned(), count.to_owned(), sum(4, 2)]),
+    ] {
+        let found = join_findings_of(
+            "assembly",
+            &[(BIT, first), (BIT, 2)],
+            &[(1, 1), (2, 1)],
+            &[(3, true), (4, true)],
+            UnreadEntries {
+                count: 1,
+                records: 0,
+            },
+        )?;
+        assert_eq!(found, expected, "count {first}");
     }
     Ok(())
 }

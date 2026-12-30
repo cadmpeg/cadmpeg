@@ -15,33 +15,15 @@ use crate::records::references::DesignClassTag;
 use serde::Deserialize;
 use serde::Serialize;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(repr = u32, start = 0, error = "selection serialization form must be 0 or 1")]
 pub enum SelectionSerializationForm {
     #[default]
     Zero,
     One,
-}
-
-impl TryFrom<u32> for SelectionSerializationForm {
-    type Error = &'static str;
-
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Zero),
-            1 => Ok(Self::One),
-            _ => Err("selection serialization form must be 0 or 1"),
-        }
-    }
-}
-
-impl From<SelectionSerializationForm> for u32 {
-    fn from(value: SelectionSerializationForm) -> Self {
-        match value {
-            SelectionSerializationForm::Zero => 0,
-            SelectionSerializationForm::One => 1,
-        }
-    }
 }
 
 /// Persistent Design entity selected through a nested indexed-record frame.

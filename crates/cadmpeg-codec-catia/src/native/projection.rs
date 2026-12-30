@@ -868,11 +868,12 @@ pub(crate) fn native_object_graph(
             .owner_entity_id()
             .map(|owner| design_object_id(u64_from_index(graph.pos), owner));
     }
-    let record_indices = records
-        .iter()
-        .enumerate()
-        .filter_map(|(index, record)| Some((record.entity_id()?, index)))
-        .collect::<std::collections::HashMap<_, _>>();
+    let record_indices = cadmpeg_core::decode::unique_index(
+        records
+            .iter()
+            .enumerate()
+            .filter_map(|(index, record)| Some((record.entity_id()?, index))),
+    );
     for index in 0..records.len() {
         let storage_ref = records[index]
             .storage

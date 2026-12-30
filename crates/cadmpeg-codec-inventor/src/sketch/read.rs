@@ -25,7 +25,9 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform2;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
@@ -93,28 +95,35 @@ impl ReadEntity {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct PlaneFrame {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) normal: UnitVector3,
+    pub(crate) u_axis: UnitVector3,
+}
+
+impl PlaneFrame {
+    pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
+        let unit = |axis| UnitVector3::normalized_nonzero(NonzeroVector3::new(axis)?.into());
+        let frame = Self {
+            origin: FinitePoint3::new(origin)?,
+            normal: unit(normal)?,
+            u_axis: unit(u_axis)?,
+        };
+        cadmpeg_ir::design::construction::PlaneValue {
+            origin: frame.origin,
+            normal: frame.normal,
+            x_axis: frame.u_axis,
+        }
+        .is_orthonormal(&Tolerances::default())
+        .then_some(frame)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveUse {
     pub(crate) entity: SketchEntityId,
     pub(crate) reversed: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SketchAxes {
-    pub(crate) origin: FinitePoint3,
-    pub(crate) normal: FiniteVector3,
-    pub(crate) u_axis: FiniteVector3,
-}
-
-impl SketchAxes {
-    pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
-        let axis = |vector: Vector3| FiniteVector3::new(vector).filter(|_| vector.norm() > 0.0);
-        Some(Self {
-            origin: FinitePoint3::new(origin)?,
-            normal: axis(normal)?,
-            u_axis: axis(u_axis)?,
-        })
-    }
 }
 
 impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
@@ -134,7 +143,7 @@ pub(crate) struct ReadSketch {
     pub(crate) owner: FeatureId,
     pub(crate) name: Option<String>,
     pub(crate) frame: Option<FrameValue>,
-    pub(crate) axes: SketchAxes,
+    pub(crate) axes: PlaneFrame,
     pub(crate) profiles: Vec<Vec<CurveUse>>,
     pub(crate) native_ref: Option<String>,
 }

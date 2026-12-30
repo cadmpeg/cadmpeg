@@ -33,13 +33,36 @@ use cadmpeg_f3d_native::records::parameters::{
 
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
 
-pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
-    let value = parameter.evaluated_value().get() * 10.0;
+fn design_scalar<T>(
+    parameter: &DesignParameter,
+    unit_ok: fn(&str) -> bool,
+    scale: f64,
+    wrap: fn(f64) -> Option<T>,
+) -> Option<T> {
     (parameter
         .unit()
         .map(|field| field.value.as_str())
-        .is_some_and(design_length_unit))
-    .then_some(cadmpeg_ir::scalar::Length::new(value)?)
+        .is_some_and(unit_ok))
+    .then(|| wrap(parameter.evaluated_value().get() * scale))
+    .flatten()
+}
+
+pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
+    design_scalar(
+        parameter,
+        design_length_unit,
+        DESIGN_LENGTH_TO_MILLIMETRE,
+        cadmpeg_ir::scalar::Length::new,
+    )
+}
+
+pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Angle> {
+    design_scalar(
+        parameter,
+        design_angle_unit,
+        1.0,
+        cadmpeg_ir::scalar::Angle::new,
+    )
 }
 
 pub(crate) fn design_length_unit(unit: &str) -> bool {
@@ -209,6 +232,7 @@ impl Parameter {
         };
         match unit.as_deref() {
             None => Some((Quantity::REAL, *value)),
+            Some(unit) if design_no_unit(unit) => Some((Quantity::REAL, *value)),
             Some(unit) if design_length_unit(unit) => Some((
                 Quantity::LENGTH,
                 FiniteReal::new(value.get() * DESIGN_LENGTH_TO_MILLIMETRE)?,
@@ -383,12 +407,12 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
         })
         .collect::<Vec<_>>();
     bind_names(&mut parameters, &feature_order);
-    open_cycles(&mut parameters);
+    open_cycles(&mut parameters, losses);
     parameters.sort_by(|left, right| left.id.cmp(&right.id));
     parameters
 }
 
-fn open_cycles(parameters: &mut [Parameter]) {
+fn open_cycles(parameters: &mut [Parameter], losses: &mut Vec<LossNote>) {
     let by_id = parameters
         .iter()
         .enumerate()
@@ -414,6 +438,10 @@ fn open_cycles(parameters: &mut [Parameter]) {
         .collect::<Vec<_>>();
     for (index, needed) in closing {
         parameters[index].dependencies.retain(|id| *id != needed);
+        losses.push(F3dLossCode::ParameterDependencyCycleBroken.note(format!(
+            "Parameter {} dropped cyclic dependency on {} to break a same-owner expression cycle.",
+            parameters[index].id, needed
+        )));
     }
 }
 

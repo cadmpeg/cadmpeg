@@ -508,6 +508,19 @@ fn a_datum_whose_record_is_unread_states_an_unread_input_and_is_named() {
 }
 
 #[test]
+fn a_plane_whose_frame_readings_disagreed_reports_disagreement() {
+    let mut part = part();
+    let plane_id = part.record("Plane2");
+    part.datums.planes.entry(plane_id).or_default().frame_form =
+        crate::resolved_features::datums::PlaneDataForm::Disagreed;
+    let (_, _, typed) = part.typed();
+    let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
+    assert!(message.contains("\"Plane2\""), "{message}");
+    assert!(message.contains("disagreed"), "{message}");
+    assert!(!message.contains("state neither"), "{message}");
+}
+
+#[test]
 fn an_axis_is_coincident_with_the_two_planes_its_object_names() {
     let mut part = part();
     let axis = part.record("Axis1");

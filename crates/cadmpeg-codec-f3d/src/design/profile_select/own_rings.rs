@@ -131,7 +131,8 @@ pub(super) fn operand_is_whole(
         .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
 }
 
-fn resolve_operand(
+/// The areas of the stored rings of `operand`.
+pub(super) fn resolve_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
     path: &EntitySelectionPathResolution<'_>,
@@ -427,15 +428,8 @@ fn region_of_one_face(
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.holds(ProfileNotes::COINCIDENT) {
-        work.note(ProfileNotes::COINCIDENT);
-    }
-    if region.is_some()
-        && selected
-            .assumptions
-            .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE)
-    {
-        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
+    if region.is_some() {
+        work.note(selected.assumptions);
     }
     Ok(region)
 }

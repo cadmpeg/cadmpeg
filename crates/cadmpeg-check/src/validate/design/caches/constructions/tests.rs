@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
-use crate::validate::design::fixture::design_findings;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
@@ -30,14 +27,7 @@ fn construction<K: ConstructionKind>(
     inputs: Vec<ConstructionInput>,
     value: Option<K::Value>,
 ) -> Construction<K> {
-    Construction {
-        inputs,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: value,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(inputs, value)
 }
 
 fn input(
@@ -96,14 +86,14 @@ fn offset_plane(distance: Dimension<Length>, resolved: PlaneValue) -> Constructi
 }
 
 fn warnings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning
-                && finding.rule.as_str() == "design.construction-misses-input"
-        })
-        .map(|finding| finding.message)
-        .collect()
+    crate::validate::design::fixture::design_rule_findings(
+        ir,
+        "design.construction-misses-input",
+        Some(Severity::Warning),
+    )
+    .into_iter()
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]

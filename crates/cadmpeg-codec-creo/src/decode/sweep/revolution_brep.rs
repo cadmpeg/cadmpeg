@@ -3,7 +3,7 @@
 
 use super::super::feature_history::axes::revolution_axis_for_transfer;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -71,6 +71,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut transferred = 0;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
@@ -116,7 +117,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has no resolved axis; its B-rep was skipped");
             continue;
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };

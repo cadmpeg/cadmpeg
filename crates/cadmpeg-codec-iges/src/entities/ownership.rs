@@ -184,10 +184,7 @@ impl ArcOwners {
         directory: &[DirectoryEntry],
         records: &BTreeMap<u32, &ParameterRecord>,
     ) -> Self {
-        let entries: BTreeMap<u32, &DirectoryEntry> = directory
-            .iter()
-            .map(|entry| (entry.sequence, entry))
-            .collect();
+        let entries = crate::directory::seq_index(directory);
         let mut chained = Vec::new();
         for owner in directory {
             let Some(record) = records.get(&owner.sequence).copied() else {
@@ -228,13 +225,13 @@ impl ArcOwners {
 fn model_curves(
     owner: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> Vec<(usize, u32)> {
     let mut curves = Vec::new();
     visit_support_fields(owner, record, &mut |index, space| {
         let target = super::pointer(record, index).filter(|target| {
             space == SupportSpace::Model
-                && entries.get(target).is_some_and(|entry| {
+                && entries.get(*target).is_some_and(|entry| {
                     matches!(
                         entry.entity_type,
                         100 | 102 | 104 | 106 | 110 | 112 | 126 | 130 | 142
@@ -250,7 +247,7 @@ fn model_curves(
 /// Type 102, the base of a Type 130, and the model curve of a Type 142.
 fn with_constituents(
     curves: impl IntoIterator<Item = u32>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> BTreeSet<u32> {
     let mut pending: Vec<u32> = curves.into_iter().collect();
@@ -259,7 +256,7 @@ fn with_constituents(
         if !reached.insert(sequence) {
             continue;
         }
-        if let (Some(entry), Some(record)) = (entries.get(&sequence), records.get(&sequence)) {
+        if let (Some(entry), Some(record)) = (entries.get(sequence), records.get(&sequence)) {
             if matches!(entry.entity_type, 102 | 130 | 142) {
                 pending.extend(
                     model_curves(entry, record, entries)

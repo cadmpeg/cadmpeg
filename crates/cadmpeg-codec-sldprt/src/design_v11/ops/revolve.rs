@@ -32,6 +32,7 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::design_read::relations::ArrayKind;
 use crate::history::parameters::EndConditionToken as Token;
 use crate::loss::SldprtLossCode;
 use crate::records::classify;
@@ -40,7 +41,8 @@ use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
-use crate::sole::same_ends;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::sole::{same_ends, sole};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
@@ -378,7 +380,10 @@ impl<'a> Reader<'a> {
         let revolve = (self.feature.id.clone(), self.feature.name.clone());
         self.out.revolves.sense.push(revolve);
         self.inferred("definition.operation.value.span");
-        let face = self.context.read.turn_face(self.record);
+        let face = self
+            .context
+            .read
+            .held(self.record, ExactProfiles::turn_face);
         let plane = face.filter(|face| match face {
             WalkedEntity::Datum(source) => self
                 .preceding(*source)
@@ -497,7 +502,7 @@ impl<'a> Reader<'a> {
         let spans = |on: &OnAxis<'_>| line.segment.is_some_and(|segment| on.spans(segment));
         let mut spanning = lines.iter().filter(|&on| spans(on));
         let first_spanning = spanning.next();
-        let sole_spanning = first_spanning.filter(|_| spanning.next().is_none());
+        let sole_spanning = sole(first_spanning.iter().copied().chain(spanning));
         let chord = derived_chord.and_then(|chord| lines.iter().find(|on| on.spans(chord)));
         let picked = read.or(first_spanning).or(chord).or(lines.first());
         let pick = (
@@ -618,6 +623,12 @@ fn on_axis<'a>(
             })
         })
         .collect::<Vec<_>>();
+    if lines
+        .iter()
+        .any(|on| !context.deleted.contains(&on.line.id))
+    {
+        lines.retain(|on| !context.deleted.contains(&on.line.id));
+    }
     lines.sort_by_key(|on| on.line.construction != Some(true));
     Some(lines)
 }
@@ -627,6 +638,11 @@ fn line_record<'a>(
     position: u16,
     context: &'a Context<'_>,
 ) -> Option<&'a SketchEntity<Planar>> {
+    let slot = (sketch.clone(), ArrayKind::Line, position);
+    if let Some(entity) = context.slots.get(&slot) {
+        let line = super::outside::kept(context, entity);
+        return context.entities.iter().find(|entity| &entity.id == line);
+    }
     let mut lines = Vec::new();
     // A curve of an unread kind can be a line.
     let mut unread = false;

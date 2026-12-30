@@ -35,15 +35,15 @@ impl<O: Copy + Add<Output = O> + From<u16>> DatumIndexLane<O> {
         self.offset
     }
     pub(crate) fn indices(&self) -> impl Iterator<Item = LocatedCompactIndex<O>> + Clone + '_ {
-        let mut offset = self.offset + O::from(2);
-        self.indices.as_slice().iter().map(move |atom| {
-            let token = LocatedCompactIndex {
+        super::compact::positioned_compact_stream(
+            self.indices.as_slice(),
+            self.offset + O::from(2),
+            |atom| atom.byte_len(),
+            |atom, offset| LocatedCompactIndex {
                 atom: *atom,
                 offset,
-            };
-            offset = offset + O::from(u16::from(atom.byte_len()));
-            token
-        })
+            },
+        )
     }
 }
 

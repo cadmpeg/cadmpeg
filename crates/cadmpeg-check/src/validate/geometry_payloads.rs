@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Focused validation checks for geometry payloads.
 
-use std::collections::HashMap;
-
-use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::ids::{BodyId, FaceId};
-use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
@@ -27,34 +23,7 @@ pub(super) fn check_tessellations_with(
     if ir.model.tessellations.is_empty() {
         return;
     }
-    let bodies = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for body in &ir.geometry.bodies {
-            add(body.id.as_str(), ());
-        }
-    });
-    let faces = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for face in &ir.geometry.faces {
-            add(face.id.as_str(), ());
-        }
-    });
     let face_bodies = ir.geometry.body_owners().of_faces(&ir.geometry.faces);
-    let assets = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for asset in &ir.model.assets {
-            add(asset.id.as_str(), ());
-        }
-    });
-    let definitions: std::collections::BTreeMap<&str, &cadmpeg_ir::products::ProductDefinition> =
-        ir.model
-            .product_definitions
-            .iter()
-            .map(|definition| (definition.id.as_str(), definition))
-            .collect();
-    let pmi: std::collections::BTreeMap<&str, &cadmpeg_ir::pmi::PmiAnnotation> = ir
-        .model
-        .pmi
-        .iter()
-        .map(|annotation| (annotation.id.as_str(), annotation))
-        .collect();
     let mut evaluations = std::collections::HashMap::new();
     if ir
         .model
@@ -84,12 +53,20 @@ pub(super) fn check_tessellations_with(
         });
         let meshed = match (&mesh.of, &mesh.state, state) {
             (
-                cadmpeg_ir::tessellation::Meshed::Body { .. },
+                cadmpeg_ir::tessellation::Meshed::Body { body, faces },
                 Some(_),
                 Some((states, evaluation)),
-            ) => meshed_state_error(mesh, states, evaluation),
+            ) => meshed_body_error(
+                faces,
+                states.holds_id(evaluation, "bodies", body.as_str()) != Some(false),
+                |face| states.holds_id(evaluation, "faces", face.as_str()) != Some(false),
+                |face| {
+                    states.holds_id(evaluation, "faces", face.as_str()) == Some(true)
+                        && states.body_of_face(evaluation, face.as_str()) != Some(body.as_str())
+                },
+            ),
             (cadmpeg_ir::tessellation::Meshed::Body { .. }, Some(_), None) => None,
-            _ => meshed_error(mesh, &bodies, &faces, &face_bodies, &definitions, &pmi),
+            _ => meshed_error(mesh, index, &face_bodies),
         };
         if let Some(message) = meshed {
             super::record_finding(
@@ -128,7 +105,10 @@ pub(super) fn check_tessellations_with(
             );
         }
         for assignment in mesh.texture_assignments() {
-            if !assets.contains(assignment.texture.as_str()) {
+            if index
+                .assets(assignment.texture.as_str(), StandardIndex)
+                .is_none()
+            {
                 super::record_finding(
                     findings,
                     Check::Tessellation,
@@ -145,78 +125,69 @@ pub(super) fn check_tessellations_with(
     }
 }
 
-fn meshed_state_error(
-    mesh: &cadmpeg_ir::tessellation::Tessellation,
-    states: &super::design::states::States<'_>,
-    evaluation: &str,
+fn meshed_body_error(
+    faces: &[cadmpeg_ir::ids::FaceId],
+    body_present: bool,
+    face_present: impl Fn(&cadmpeg_ir::ids::FaceId) -> bool,
+    face_outside: impl Fn(&cadmpeg_ir::ids::FaceId) -> bool,
 ) -> Option<&'static str> {
-    let cadmpeg_ir::tessellation::Meshed::Body { body, faces } = &mesh.of else {
-        return None;
-    };
-    if states.holds_id(evaluation, "bodies", body.as_str()) == Some(false) {
+    if !body_present {
         return Some("references a missing tessellation body");
     }
-    if faces
-        .iter()
-        .any(|face| states.holds_id(evaluation, "faces", face.as_str()) == Some(false))
-    {
+    if faces.iter().any(|face| !face_present(face)) {
         return Some("references a missing tessellation face");
     }
     faces
         .iter()
-        .any(|face| {
-            states.holds_id(evaluation, "faces", face.as_str()) == Some(true)
-                && states.body_of_face(evaluation, face.as_str()) != Some(body.as_str())
-        })
+        .any(face_outside)
         .then_some("covers a face outside the tessellation body")
 }
 
 fn meshed_error(
     mesh: &cadmpeg_ir::tessellation::Tessellation,
-    bodies: &cadmpeg_ir::index::identities::BorrowedIdentities<'_, ()>,
-    faces: &cadmpeg_ir::index::identities::BorrowedIdentities<'_, ()>,
-    face_bodies: &HashMap<&FaceId, &BodyId, FastBuildHasher>,
-    definitions: &std::collections::BTreeMap<&str, &cadmpeg_ir::products::ProductDefinition>,
-    pmi: &std::collections::BTreeMap<&str, &cadmpeg_ir::pmi::PmiAnnotation>,
+    index: &ModelIndex<'_>,
+    face_bodies: &std::collections::HashMap<
+        &cadmpeg_ir::ids::FaceId,
+        &cadmpeg_ir::ids::BodyId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
 ) -> Option<&'static str> {
     use cadmpeg_ir::tessellation::Meshed;
     match &mesh.of {
         Meshed::Body {
             body,
             faces: covered,
-        } => {
-            if !bodies.contains(body.as_str()) {
-                return Some("references a missing tessellation body");
+        } => meshed_body_error(
+            covered,
+            index.bodies(body.as_str(), StandardIndex).is_some(),
+            |face| index.faces(face.as_str(), StandardIndex).is_some(),
+            |face| face_bodies.get(face) != Some(&body),
+        ),
+        Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
+            match index.product_definitions(definition.as_str(), StandardIndex) {
+                None => Some("references a missing tessellation product definition"),
+                Some(found)
+                    if matches!(found.storage, cadmpeg_ir::products::Storage::External(_)) =>
+                {
+                    Some("references an external tessellation product definition")
+                }
+                Some(_) => None,
             }
-            if covered.iter().any(|face| !faces.contains(face.as_str())) {
-                return Some("references a missing tessellation face");
-            }
-            covered
-                .iter()
-                .any(|face| face_bodies.get(face) != Some(&body))
-                .then_some("covers a face outside the tessellation body")
         }
-        Meshed::Display { definition } | Meshed::Definition { definition, .. } => match definitions
-            .get(definition.as_str())
-        {
-            None => Some("references a missing tessellation product definition"),
-            Some(found) if matches!(found.storage, cadmpeg_ir::products::Storage::External(_)) => {
-                Some("references an external tessellation product definition")
+        Meshed::Presentation { presentation } => {
+            match index.pmi(presentation.as_str(), StandardIndex) {
+                None => Some("references a missing presentation"),
+                Some(found)
+                    if !matches!(
+                        found.definition,
+                        cadmpeg_ir::pmi::PmiDefinition::Presentation(_)
+                    ) =>
+                {
+                    Some("references a PMI annotation that is not a presentation")
+                }
+                Some(_) => None,
             }
-            Some(_) => None,
-        },
-        Meshed::Presentation { presentation } => match pmi.get(presentation.as_str()) {
-            None => Some("references a missing presentation"),
-            Some(found)
-                if !matches!(
-                    found.definition,
-                    cadmpeg_ir::pmi::PmiDefinition::Presentation(_)
-                ) =>
-            {
-                Some("references a PMI annotation that is not a presentation")
-            }
-            Some(_) => None,
-        },
+        }
         Meshed::Unresolved => mesh
             .state
             .is_some()

@@ -78,7 +78,12 @@ fn an_edit_of_a_compound_face_writes_the_block_that_the_decoder_reads() {
             )
             .expect("patch the face");
         edits
-            .patch_procedural_surface_fit(&mut bytes, &records[0], 0.02)
+            .patch_procedural_fit(
+                &mut bytes,
+                &records[0],
+                crate::edit::ProceduralCacheKind::Surface,
+                0.02,
+            )
             .expect("patch the fit");
 
         let tokens = crate::test_support::sab::frame(&bytes, 0, bytes.len(), int_width)
@@ -256,7 +261,12 @@ fn a_context_first_curve_reads_and_writes_the_block_after_its_source() {
                     )
                     .expect("patch the curve");
                 edits
-                    .patch_procedural_curve_fit(&mut bytes, &records[0], 0.02)
+                    .patch_procedural_fit(
+                        &mut bytes,
+                        &records[0],
+                        crate::edit::ProceduralCacheKind::Curve,
+                        0.02,
+                    )
                     .expect("patch the fit");
                 assert_eq!(bytes, record_with(&moved_block, 0.002).0);
             }
@@ -339,4 +349,53 @@ fn the_fit_tolerance_belongs_to_the_explicit_pcurve() {
     let scope = subtype_span(&scope, 0).expect("a closed scope");
     assert!(explicit_pcurve_cache(scope).is_some());
     assert_eq!(pcurve_fit_tolerance(scope), Some(0.25));
+}
+
+/// `docs/formats/asm.md` stores closure as open (0), closed (1), or periodic (2).
+/// The reader keeps only periodic, so an edit that passes that flag must leave
+/// a stored closed curve closed, clear a periodic curve that is no longer
+/// periodic, and write 2 when the edit is periodic.
+#[test]
+fn a_non_periodic_edit_keeps_a_closed_curve_and_clears_only_periodic() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        for (stored, periodic, written) in [(1_i64, false, 1_i64), (2, false, 0), (0, true, 2)] {
+            let source = curve_block_with_endpoint(int_width, [3.0, 0.0, 0.0]);
+            let mut solved = curve_block_with_endpoint(int_width, [1.0, 0.0, 0.0]);
+            // `nubs` is 6 bytes, then the degree tag, its payload, and the closure tag.
+            let closure_at = 8 + int_width.bytes();
+            let width = int_width.bytes();
+            solved[closure_at..closure_at + width].copy_from_slice(&stored.to_le_bytes()[..width]);
+            let mut scope = vec![0x0f];
+            push_ident(&mut scope, "subset_int_cur");
+            scope.extend_from_slice(&source);
+            push_f64(&mut scope, 0.0);
+            push_f64(&mut scope, 1.0);
+            scope.extend_from_slice(&solved);
+            push_f64(&mut scope, 0.001);
+            scope.push(0x10);
+            let (mut bytes, records) = framed_record("intcurve", &scope, int_width);
+            let curve = block_curve(&solved, int_width);
+            let block_at = bytes
+                .windows(solved.len())
+                .rposition(|window| window == solved)
+                .expect("solved block");
+            crate::edit::AsmEditSet::from_framed(records.clone(), int_width)
+                .patch_nurbs_curve(
+                    &mut bytes,
+                    &records[0],
+                    crate::edit::NurbsCurveEdit {
+                        curve: &curve,
+                        periodic: Some(periodic),
+                    },
+                    crate::edit::CacheTarget::Solved,
+                )
+                .expect("patch the curve");
+            let payload = &bytes[block_at + closure_at..block_at + closure_at + width];
+            assert_eq!(
+                payload,
+                &written.to_le_bytes()[..width],
+                "stored {stored} with periodic {periodic} at width {int_width}"
+            );
+        }
+    }
 }

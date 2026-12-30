@@ -5,7 +5,7 @@ use crate::loss::Diagnostics;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{next_class_wrapper, parse_class_wrapper};
 use crate::polyedge::{EdgeDomains, PolyEdge, Segment};
 use crate::records::{OpaqueRecord, Record};
@@ -16,7 +16,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
 
 const HISTORY_RECORD: u32 = 0x2000_807b;
-const ANONYMOUS: u32 = 0x4000_8000;
 const HISTORY_CLASS: Uuid = Uuid::from_canonical([
     0xec, 0xd0, 0xfd, 0x2f, 0x20, 0x88, 0x49, 0xdc, 0x96, 0x41, 0x9c, 0xf7, 0xa2, 0x8f, 0xfa, 0x6b,
 ]);
@@ -206,30 +205,24 @@ fn anonymous(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(BoundedReader<'_>, usize, u32), FramingError> {
-    let chunk = chunk_at(bytes, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            offset,
-            "expected long anonymous chunk",
-        ));
-    }
-    let mut reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.u32()?;
-    if major != 1 || minor > i32::MAX.unsigned_abs() {
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        bytes,
+        offset,
+        end,
+        archive,
+        "expected long anonymous chunk",
+    )?;
+    if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             "unsupported anonymous major version",
         ));
     }
-    Ok((reader, chunk.next_offset(), minor))
+    Ok((reader, chunk.next_offset(), minor.cast_unsigned()))
 }
 
 fn count(reader: &mut BoundedReader<'_>, element_size: usize) -> Result<usize, FramingError> {
-    let offset = reader.position();
-    let value = reader.i32()?;
-    checked_count_bytes(value, element_size, reader.remaining(), VALUE_CAP, offset)?;
-    usize::try_from(value).map_err(|_| FramingError::Overflow { offset })
+    reader.checked_count(element_size, VALUE_CAP)
 }
 
 fn uuid_list(

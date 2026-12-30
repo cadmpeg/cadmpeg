@@ -324,8 +324,36 @@ fn project_fix(
     let Some(entity) = View::u32_le_at(b, fix_2d::ENTITY) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if b.get(fix_2d::TAIL..fix_2d::LEN) != Some(&FIX_WHOLE_ENTITY[..]) {
-        return Ok(MemberOutcome::Unread("unsupported fix selector"));
+    let whole = b.get(fix_2d::TAIL..fix_2d::LEN) == Some(&FIX_WHOLE_ENTITY[..]);
+    if !whole {
+        if b.get(fix_2d::TAIL + 4..fix_2d::LEN) != Some(&FIX_WHOLE_ENTITY[4..]) {
+            return Ok(MemberOutcome::Unread("unsupported fix selector"));
+        }
+        let kind = match View::u32_le_at(b, fix_2d::TAIL) {
+            Some(0) => PointKind::Start,
+            Some(1) => PointKind::End,
+            _ => return Ok(MemberOutcome::Unread("unsupported fix selector")),
+        };
+        if !rctx
+            .sketch
+            .curves
+            .get(&entity)
+            .is_some_and(|(_, curve)| is_line(curve))
+        {
+            return Ok(MemberOutcome::Unread("unsupported fix operand"));
+        }
+        let Some(plan) = rctx.keypoints.plan_canonical(rctx.sketch, entity, kind) else {
+            return Ok(MemberOutcome::Unread("unsupported fix selector"));
+        };
+        let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+        rctx.emit(
+            constraint_id(rctx.source_profile, object.id),
+            "project Solid Edge sketch point fix",
+            SketchRelation::Fixed {
+                of: Operand::Entity(point),
+            },
+        )?;
+        return Ok(MemberOutcome::Emitted);
     }
     let Some((id, _)) = rctx.sketch.curves.get(&entity) else {
         return Ok(MemberOutcome::Unread(

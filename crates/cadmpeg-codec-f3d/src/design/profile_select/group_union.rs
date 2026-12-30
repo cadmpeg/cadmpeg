@@ -2,7 +2,7 @@
 //! A typed-reference region group whose first region is the union of its
 //! further regions.
 
-use super::region_outline::{boundaries_agree, outline_uses};
+use super::region_outline::{boundaries_agree, outline_uses, without_shared};
 use crate::design::geometry::{boundary_use_samples, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchEntityUse};
@@ -16,12 +16,14 @@ pub(super) fn remove_union_first_region(
     regions: &mut Vec<SketchProfileRegion>,
     group_start: usize,
     first_end: usize,
+    entities: &[SketchEntity],
 ) -> Option<SketchProfileRegion> {
     if first_end.checked_sub(group_start) != Some(1) {
         return None;
     }
     let (first, further) = regions.get(group_start..)?.split_at_checked(1)?;
-    (further.len() >= 2 && boundaries_agree(first, further)).then(|| regions.remove(group_start))
+    (further.len() >= 2 && boundaries_agree(first, further, entities))
+        .then(|| regions.remove(group_start))
 }
 
 pub(super) fn further_regions_compose_first(
@@ -62,34 +64,38 @@ pub(super) fn further_loop_regions_compose_first(
     further: &[SketchProfileRegion],
     first: &SketchProfileRegion,
 ) -> bool {
-    fn add_counts(
-        region: &SketchProfileRegion,
-        counts: &mut std::collections::BTreeMap<u32, i64>,
-    ) -> Option<()> {
+    fn signed_loops(region: &SketchProfileRegion) -> Option<Vec<(u32, bool)>> {
         let SketchProfileRegion::Loops { loops } = region else {
             return None;
         };
-        *counts.entry(loops.outer()).or_default() += 1;
-        for hole in loops.holes() {
-            *counts.entry(*hole).or_default() -= 1;
-        }
-        Some(())
+        Some(
+            std::iter::once((loops.outer(), false))
+                .chain(loops.holes().iter().map(|hole| (*hole, true)))
+                .collect(),
+        )
     }
     let distinct: HashSet<_> = further.iter().collect();
     if distinct.is_empty() || distinct.contains(&first) {
         return false;
     }
-    let mut expected = std::collections::BTreeMap::new();
-    let mut summed = std::collections::BTreeMap::new();
-    if add_counts(first, &mut expected).is_none()
-        || distinct
-            .iter()
-            .any(|region| add_counts(region, &mut summed).is_none())
-    {
+    let Some(mut expected) = signed_loops(first) else {
         return false;
+    };
+    let mut all = Vec::new();
+    for region in distinct {
+        let Some(loops) = signed_loops(region) else {
+            return false;
+        };
+        all.extend(
+            loops
+                .into_iter()
+                .map(|(loop_id, is_hole)| (loop_id, is_hole, (loop_id, is_hole))),
+        );
     }
-    summed.retain(|_, count| *count != 0);
-    summed == expected
+    let mut remaining: Vec<_> = without_shared(all.into_iter()).collect();
+    expected.sort_unstable();
+    remaining.sort_unstable();
+    remaining == expected
 }
 
 /// Whether `regions` lie around the closed loop `ring` and leave the area

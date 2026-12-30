@@ -230,7 +230,7 @@ impl PlanarPairBudget {
 pub(super) fn admit_planar_pairs(budget: &cadmpeg_core::decode::WorkBudget, points: usize) -> bool {
     points
         .checked_mul(points)
-        .is_some_and(|pairs| pairs <= budget.remaining() && budget.charge_by(pairs))
+        .is_some_and(|pairs| budget.charge_if_affordable(pairs))
 }
 
 pub(super) fn planar_segments_contain_point(point: [f64; 2], segment: [[f64; 2]; 2]) -> bool {
@@ -257,40 +257,53 @@ pub(super) fn plane_coordinates(
         .then_some(coordinates)
 }
 
+pub(super) fn linear_samples<P: Copy, S>(
+    degree: u32,
+    knots: &[f64],
+    pole_rows: &cadmpeg_ir::geometry::nurbs::NurbsPoles<P>,
+    periodic: bool,
+    range: [f64; 2],
+    rejects_weight: impl Fn(f64) -> bool,
+    mut sample: impl FnMut(f64) -> Result<Option<S>, CodecError>,
+) -> Result<Option<Vec<S>>, CodecError> {
+    if (0..pole_rows.count()).any(|index| pole_rows.weight_at(index).is_some_and(&rejects_weight)) {
+        return Ok(None);
+    }
+    let Some(parameters) =
+        linear_nurbs_parameters(degree, knots, pole_rows.count(), periodic, range)
+    else {
+        return Ok(None);
+    };
+    let mut points = Vec::new();
+    for parameter in parameters {
+        let Some(point) = sample(parameter)? else {
+            return Ok(None);
+        };
+        points.push(point);
+    }
+    Ok(Some(points))
+}
+
 pub(super) fn linear_nurbs_points(
     nurbs: &NurbsCurve,
     range: [f64; 2],
     rejects_weight: impl Fn(f64) -> bool,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point3>>, CodecError> {
-    if (0..nurbs.pole_count()).any(|index| {
-        nurbs
-            .pole_rows()
-            .weight_at(index)
-            .is_some_and(&rejects_weight)
-    }) {
-        return Ok(None);
-    }
-    let Some(parameters) = linear_nurbs_parameters(
+    linear_samples(
         nurbs.degree(),
         nurbs.knots(),
-        nurbs.pole_count(),
+        nurbs.pole_rows(),
         nurbs.periodic(),
         range,
-    ) else {
-        return Ok(None);
-    };
-    let mut points = Vec::new();
-    for parameter in parameters {
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, parameter),
-        )?)?
-        else {
-            return Ok(None);
-        };
-        points.push(point.get());
-    }
-    Ok(Some(points))
+        rejects_weight,
+        |parameter| {
+            Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, parameter),
+            )?)?
+            .map(FinitePoint3::get))
+        },
+    )
 }
 
 pub(super) fn linear_nurbs_parameters(
@@ -447,7 +460,7 @@ fn flash_shape_valid(
 
 fn point_display_symbol_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> bool {
     match record.value(4) {
@@ -505,12 +518,12 @@ fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
 
 fn curve_ends(
     sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     depth: usize,
     members: &mut BTreeMap<(u32, usize), Option<CurveEnds>>,
 ) -> Option<CurveEnds> {
-    let entry = entries.get(&sequence)?;
+    let entry = entries.get(sequence)?;
     let record = records.get(&sequence)?;
     if depth > MAX_TRANSFORM_DEPTH || (depth > 0 && entry.transform != 0) {
         return None;
@@ -601,7 +614,7 @@ fn curve_ends(
 /// whose `PROP2` is 1. Coincidence is the Global minimum resolution.
 fn flash_form0_target_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     length_factor_mm: f64,
     minimum_resolution_mm: f64,
@@ -609,7 +622,7 @@ fn flash_form0_target_valid(
     let Some(sequence) = super::pointer(record, 6) else {
         return false;
     };
-    let Some(target) = entries.get(&sequence) else {
+    let Some(target) = entries.get(sequence) else {
         return false;
     };
     let Some(target_record) = records.get(&sequence) else {
@@ -1316,7 +1329,7 @@ impl TransformResolutionError {
 
 pub(crate) fn entry_transform(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
@@ -1333,7 +1346,7 @@ pub(crate) fn entry_transform(
 
 pub(crate) fn resolve_transform(
     sequence: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     matrices: MatrixContext,
     path: &mut BTreeSet<u32>,
@@ -1360,7 +1373,7 @@ pub(crate) fn resolve_transform(
     path.insert(sequence);
     let result: Result<Transform, TransformResolutionError> = (|| {
         let entry = entries
-            .get(&sequence)
+            .get(sequence)
             .copied()
             .ok_or(TransformFailure::MissingEntry(sequence))?;
         if entry.entity_type != 124 || !matches!(entry.form, 0 | 1) {
@@ -1508,10 +1521,77 @@ impl ProjectionOutcome {
     }
 }
 
+fn emit_placed_point(
+    entry: &DirectoryEntry,
+    local: Point3,
+    analytic_surface_locations: &BTreeSet<u32>,
+    input: &mut WireProjectionInput<'_, '_>,
+    decoded: &mut BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
+    free_vertices: &mut Vec<VertexId>,
+) -> Result<(), CodecError> {
+    let Some(transform) = super::require_geometry_transform(
+        entry,
+        input.entries,
+        input.records,
+        input.global,
+        input.ctx,
+        losses,
+    )?
+    else {
+        return Ok(());
+    };
+    let Some(position) = transform.apply_point(local) else {
+        super::push_geometry_loss(
+            losses,
+            entry,
+            Cause::Undecoded,
+            format_args!("placement produces a non-finite point"),
+        );
+        return Ok(());
+    };
+    let stem = crate::ids::Stem::directory(entry.sequence);
+    let point = crate::ids::point(&stem);
+    input.sequences.record_point(&point, &stem);
+    input.ctx.charge_entities(1, GEOMETRY_OPERATION)?;
+    input.ir.geometry.points.push(Point::new(
+        point.clone(),
+        position,
+        Some(source_object(entry)?),
+    ));
+    if !entry.status.is_physically_dependent()
+        && (entry.status.subordinate() == Some(Subordinate::Independent)
+            || !analytic_surface_locations.contains(&entry.sequence))
+    {
+        let vertex = crate::ids::vertex(&stem);
+        input.ctx.charge_entities(1, GEOMETRY_OPERATION)?;
+        input
+            .ir
+            .geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
+        free_vertices.push(vertex);
+    }
+    decoded.insert(entry.sequence);
+    Ok(())
+}
+
+pub(super) struct WireProjectionInput<'a, 'c> {
+    pub(super) ir: &'a mut CadIr,
+    pub(super) directory: &'a [DirectoryEntry],
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
+    pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
+    pub(super) global: &'a ProjectedGlobal,
+    pub(super) ctx: &'a DecodeContext<'c>,
+    pub(super) sequences: &'a mut SourceSequences,
+}
+
+#[derive(Default)]
 pub(super) struct WireProjectionOutcome {
     pub(super) decoded: BTreeSet<u32>,
     pub(super) losses: Vec<LossNote>,
     pub(super) wire_edges: Vec<EdgeId>,
+    pub(super) free_vertices: Vec<VertexId>,
 }
 
 impl WireProjectionOutcome {
@@ -1520,14 +1600,12 @@ impl WireProjectionOutcome {
         decoded: &mut BTreeSet<u32>,
         losses: &mut Vec<LossNote>,
         wire_edges: &mut Vec<EdgeId>,
+        free_vertices: &mut Vec<VertexId>,
     ) {
-        for sequence in self.decoded {
-            decoded.insert(sequence);
-        }
-
+        decoded.extend(self.decoded);
         losses.extend(self.losses);
-
         wire_edges.extend(self.wire_edges);
+        free_vertices.extend(self.free_vertices);
     }
 }
 
@@ -1549,12 +1627,12 @@ fn consumed_support_sequences(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> BTreeSet<u32> {
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut transform_sequences = BTreeSet::new();
     for entry in directory {
         if let Some(sequence) = stated_sequence(entry.transform).filter(|sequence| {
             entries
-                .get(sequence)
+                .get(*sequence)
                 .is_some_and(|target| target.entity_type == 124)
         }) {
             transform_sequences.insert(sequence);
@@ -1576,7 +1654,7 @@ fn consumed_support_sequences(
                 .and_then(stated_sequence)
                 .filter(|sequence| {
                     entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|target| target.entity_type == 124)
                 })
             {
@@ -1607,7 +1685,7 @@ fn consumed_support_sequences(
                     .and_then(stated_sequence)
                     .filter(|sequence| {
                         entries
-                            .get(sequence)
+                            .get(*sequence)
                             .is_some_and(|target| target.entity_type == 123 && target.form == 0)
                     })
             {
@@ -1621,12 +1699,12 @@ fn consumed_support_sequences(
         if !consumed.insert(sequence) {
             continue;
         }
-        let Some(entry) = entries.get(&sequence).copied() else {
+        let Some(entry) = entries.get(sequence).copied() else {
             continue;
         };
         if let Some(parent) = stated_sequence(entry.transform).filter(|parent| {
             entries
-                .get(parent)
+                .get(*parent)
                 .is_some_and(|target| target.entity_type == 124)
         }) {
             transform_sequences.insert(parent);
@@ -1821,20 +1899,6 @@ impl CoplanarCheck<'_, '_, '_> {
     }
 }
 
-pub(super) fn admit<T>(
-    result: Result<T, &str>,
-    entry: &DirectoryEntry,
-    losses: &mut Vec<LossNote>,
-) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(message) => {
-            super::push_geometry_loss(losses, entry, Cause::Undecoded, format_args!("{message}"));
-            None
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceObjectId(u32);
 
@@ -1991,7 +2055,7 @@ const TYPE126_CHUNK: usize = 32;
 
 fn stage_type126_entry(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
@@ -2440,10 +2504,15 @@ pub(crate) fn project_geometry(
         } else if !entry.line_font.is_none_or(|font| {
             base_geometry_line_font_valid(entry.entity_type, entry.form, font, global_table)
         }) {
-            losses.push(IgesLossCode::DirectoryMetadataNoncanonical.note(format!(
-                "Directory D{} Line Font must be nonzero for this IGES 4.0 geometry entity; geometry retained",
-                entry.sequence,
-            )));
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Line Font must be nonzero for this IGES 4.0 geometry entity; geometry retained",
+                    entry.sequence,
+                ),
+            );
         }
     }
     let admitted_directory = if directory.iter().any(|entry| !admitted(entry)) {
@@ -2459,7 +2528,7 @@ pub(crate) fn project_geometry(
     };
     let directory = admitted_directory.as_deref().unwrap_or(directory);
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut boundary_vertex_derivations = Vec::new();
     let consumed = consumed_support_sequences(directory, &records);
@@ -2483,14 +2552,14 @@ pub(crate) fn project_geometry(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let components = [record.number(1), record.number(2), record.number(3)];
-        let [Some(x), Some(y), Some(z)] = components else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("direction components are not numeric"),
-            );
+        let Some([x, y, z]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "direction components are not numeric",
+        ) else {
             continue;
         };
         let direction = Vector3::new(x, y, z);
@@ -2743,58 +2812,37 @@ pub(crate) fn project_geometry(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let coordinates = [record.number(1), record.number(2), record.number(3)];
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("X, Y, or Z is not numeric"),
-            );
+        let Some([x, y, z]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "X, Y, or Z is not numeric",
+        ) else {
             continue;
         };
         if !point_display_symbol_valid(record, &entries, global.global_table()) {
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::DisplayDataNotProjected,
                 format_args!("Type 116 display symbol pointer is invalid for the effective specification family"));
         }
-        let Some(transform) =
-            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
-        else {
-            continue;
-        };
-        let Some(position) = transform.apply_point(Point3::new(x * factor, y * factor, z * factor))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placement produces a non-finite point"),
-            );
-            continue;
-        };
-        let point = crate::ids::point(&crate::ids::Stem::directory(entry.sequence));
-        sequences.record_point(&point, &crate::ids::Stem::directory(entry.sequence));
-
-        ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            position,
-            Some(source_object(entry)?),
-        ));
-        if !entry.status.is_physically_dependent()
-            && (entry.status.subordinate() == Some(Subordinate::Independent)
-                || !analytic_surface_locations.contains(&entry.sequence))
-        {
-            let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
-
-            ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry
-                .vertices
-                .push(Vertex::new(vertex.clone(), point));
-
-            free_vertices.push(vertex);
-        }
-        decoded.insert(entry.sequence);
+        emit_placed_point(
+            entry,
+            Point3::new(x * factor, y * factor, z * factor),
+            &analytic_surface_locations,
+            &mut WireProjectionInput {
+                ir,
+                directory,
+                entries: &entries,
+                records: &records,
+                global,
+                ctx,
+                sequences: &mut sequences,
+            },
+            &mut decoded,
+            &mut losses,
+            &mut free_vertices,
+        )?;
     }
     for entry in directory
         .iter()
@@ -2804,14 +2852,14 @@ pub(crate) fn project_geometry(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let coordinates = [record.number(1), record.number(2)];
-        let [Some(x), Some(y)] = coordinates else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("X or Y reference coordinate is not numeric"),
-            );
+        let Some([x, y]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "X or Y reference coordinate is not numeric",
+        ) else {
             continue;
         };
         let Some(x) = FiniteReal::new(x) else {
@@ -2872,45 +2920,23 @@ pub(crate) fn project_geometry(
                 format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry that defines a closed area; the flash keeps its reference point and its shape stays native"),
             );
         }
-        let Some(transform) =
-            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
-        else {
-            continue;
-        };
-        let Some(position) =
-            transform.apply_point(Point3::new(x.get() * factor, y.get() * factor, 0.0))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placement produces a non-finite point"),
-            );
-            continue;
-        };
-        let point = crate::ids::point(&crate::ids::Stem::directory(entry.sequence));
-        sequences.record_point(&point, &crate::ids::Stem::directory(entry.sequence));
-
-        ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            position,
-            Some(source_object(entry)?),
-        ));
-        if !entry.status.is_physically_dependent()
-            && (entry.status.subordinate() == Some(Subordinate::Independent)
-                || !analytic_surface_locations.contains(&entry.sequence))
-        {
-            let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
-
-            ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry
-                .vertices
-                .push(Vertex::new(vertex.clone(), point));
-
-            free_vertices.push(vertex);
-        }
-        decoded.insert(entry.sequence);
+        emit_placed_point(
+            entry,
+            Point3::new(x.get() * factor, y.get() * factor, 0.0),
+            &analytic_surface_locations,
+            &mut WireProjectionInput {
+                ir,
+                directory,
+                entries: &entries,
+                records: &records,
+                global,
+                ctx,
+                sequences: &mut sequences,
+            },
+            &mut decoded,
+            &mut losses,
+            &mut free_vertices,
+        )?;
     }
     for entry in directory
         .iter()
@@ -3026,55 +3052,52 @@ pub(crate) fn project_geometry(
     for (entry, staged) in type126_entries.iter().zip(staged) {
         commit_type126(entry, staged);
     }
-    super::conics::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
-        &mut decoded,
-        &mut losses,
-        &mut wire_edges,
-    );
-
-    super::copious::project(
+    let mut wire = WireProjectionInput {
         ir,
         directory,
-        parameters,
+        entries: &entries,
+        records: &records,
         global,
-        limits,
         ctx,
-        &mut sequences,
-    )?
-    .merge_into(
+        sequences: &mut sequences,
+    };
+    super::conics::project(&mut wire)?.merge_into(
         &mut decoded,
         &mut losses,
         &mut wire_edges,
         &mut free_vertices,
     );
-
-    super::splines::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
+    super::copious::project(&mut wire, limits)?.merge_into(
         &mut decoded,
         &mut losses,
         &mut wire_edges,
+        &mut free_vertices,
     );
-
-    super::composite::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
+    super::splines::project(&mut wire)?.merge_into(
         &mut decoded,
         &mut losses,
         &mut wire_edges,
+        &mut free_vertices,
     );
-
-    super::offsets::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
+    super::composite::project(&mut wire, super::composite::CompositePass::Standard)?.merge_into(
         &mut decoded,
         &mut losses,
         &mut wire_edges,
+        &mut free_vertices,
     );
-
-    super::composite::project_type_130_children(
-        ir,
-        directory,
-        parameters,
-        global,
-        ctx,
-        &mut sequences,
-    )?
-    .merge_into(&mut decoded, &mut losses, &mut wire_edges);
+    super::offsets::project(&mut wire)?.merge_into(
+        &mut decoded,
+        &mut losses,
+        &mut wire_edges,
+        &mut free_vertices,
+    );
+    super::composite::project(&mut wire, super::composite::CompositePass::Type130Children)?
+        .merge_into(
+            &mut decoded,
+            &mut losses,
+            &mut wire_edges,
+            &mut free_vertices,
+        );
 
     super::analytic_surfaces::project(ir, directory, parameters, global, ctx, &mut sequences)?
         .merge_into(&mut decoded, &mut losses);

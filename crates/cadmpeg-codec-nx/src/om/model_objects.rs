@@ -6,10 +6,9 @@
 //! `UGS::SKETCH_new_sketch`, planar sketch `Line`/`ARC`/`POINT` entities, and
 //! `DatumAxis`/`DatumPlane` records).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
@@ -162,131 +161,38 @@ fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
 /// Object offsets are relative to `section_start + 15` (immediately following
 /// the 15-byte `OM` prefix).
 #[derive(Debug)]
-pub(crate) struct ModelObjectTable<'a> {
-    section: &'a [u8],
-    section_file_offset: u64,
-    offsets: Vec<u32>,
-    object_ids: Vec<u32>,
-    by_oid: BTreeMap<u32, usize>,
-}
-
-fn find_monotone_object_table(
-    section: &[u8],
-    max_off_u32: u32,
-    min_tail: usize,
-    allow_exact_count: bool,
-) -> Option<(usize, usize, usize, usize)> {
-    let mut best: Option<(usize, usize, usize, usize)> = None;
-    let mut at = 16;
-    while at + min_tail <= section.len() {
-        let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
-            break;
-        };
-        let zero_pos = at + rel;
-        let offs_start = zero_pos + 4;
-        let Some(first) = View::u32_le_at(section, offs_start) else {
-            break;
-        };
-        let Some(second) = View::u32_le_at(section, offs_start + 4) else {
-            break;
-        };
-        if first > 0 && first <= second && second <= max_off_u32 {
-            let mut cursor = offs_start;
-            let mut prev = first;
-            let mut run = 0usize;
-            while let Some(value) = View::u32_le_at(section, cursor) {
-                if value >= prev && value <= max_off_u32 {
-                    prev = value;
-                    run += 1;
-                    cursor += 4;
-                } else {
-                    break;
-                }
-            }
-            if run >= 2 {
-                if let Some(count_u32) = View::u32_le_at(section, cursor) {
-                    let count = cadmpeg_core::decode::index_from_u32(count_u32);
-                    let ids_start = cursor + 4;
-                    let ids_end = count
-                        .checked_mul(4)
-                        .and_then(|bytes| ids_start.checked_add(bytes));
-                    let run_ok =
-                        run == count + 1 || run == count + 2 || (allow_exact_count && run == count);
-                    if count >= 1 && run_ok && ids_end.is_some_and(|end| end <= section.len()) {
-                        if best.is_none_or(|(best_count, ..)| count > best_count) {
-                            best = Some((count, offs_start, run, ids_start));
-                        }
-                        at = ids_end.unwrap_or(section.len());
-                        continue;
-                    }
-                }
-            }
-            at = offs_start;
-        } else {
-            at = zero_pos + 1;
-        }
-    }
-    best
-}
+pub(crate) struct ModelObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
 impl<'a> ModelObjectTable<'a> {
     /// Locates the largest valid monotone object-offset and object-ID table
     /// inside a framed OM section.
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
-        let section = span.bytes;
-        let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
-        let max_off_u32 = u32::try_from(max_off).ok()?;
-        let (count, offs_start, run, ids_start) =
-            find_monotone_object_table(section, max_off_u32, 16, false)?;
-        let mut offsets = Vec::with_capacity(run);
-        for index in 0..run {
-            offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
-        }
-        let mut object_ids = Vec::with_capacity(count);
-        let mut by_oid = BTreeMap::new();
-        for index in 0..count {
-            let oid = View::u32_le_at(section, ids_start + index * 4)?;
-            object_ids.push(oid);
-            by_oid.entry(oid).or_insert(index);
-        }
-        Some(Self {
-            section,
-            section_file_offset: span.file_offset,
-            offsets,
-            object_ids,
-            by_oid,
-        })
+        super::index_table::FixedObjectTable::parse(
+            span.bytes,
+            span.file_offset,
+            OM_OBJECT_BASE_OFFSET,
+            16,
+            false,
+        )
+        .map(Self)
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.object_ids.len()
+        self.0.len()
     }
 
     /// Returns the object byte slice and its absolute file offset.
     pub(crate) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
-        if index >= self.object_ids.len() {
-            return None;
-        }
-        let start = OM_OBJECT_BASE_OFFSET.checked_add(cadmpeg_core::decode::index_from_u32(
-            *self.offsets.get(index)?,
-        ))?;
-        let end = OM_OBJECT_BASE_OFFSET.checked_add(cadmpeg_core::decode::index_from_u32(
-            *self.offsets.get(index + 1)?,
-        ))?;
-        let bytes = self.section.get(start..end)?;
-        let file_offset = self
-            .section_file_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(start))?;
-        Some((bytes, file_offset))
+        self.0.object(index)
     }
 
     pub(crate) fn object_id(&self, index: usize) -> Option<u32> {
-        self.object_ids.get(index).copied()
+        self.0.object_id(index)
     }
 
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
-        self.by_oid.get(&oid).copied()
+        self.0.index_by_oid(oid)
     }
 }
 
@@ -296,52 +202,28 @@ impl<'a> ModelObjectTable<'a> {
 /// offset) and shift object starts by one byte relative to `model` sections
 /// (`section_start + 14`).
 #[derive(Debug)]
-pub(crate) struct ExpressionObjectTable<'a> {
-    section: &'a [u8],
-    offsets: Vec<u32>,
-    by_oid: BTreeMap<u32, usize>,
-}
+pub(crate) struct ExpressionObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
 impl<'a> ExpressionObjectTable<'a> {
     /// Parses an `expressions` OM section when it declares `UGS::EXP_expression`.
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
-        let section = span.bytes;
-        find(section, b"UGS::EXP_expression")?;
-        let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
-        let max_off_u32 = u32::try_from(max_off).ok()?;
-        let (count, offs_start, run, ids_start) =
-            find_monotone_object_table(section, max_off_u32, 12, true)?;
-        let mut offsets = Vec::with_capacity(run.max(count + 1));
-        for index in 0..run {
-            offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
-        }
-        if run == count {
-            offsets.push(max_off_u32);
-        }
-        let mut by_oid = BTreeMap::new();
-        for index in 0..count {
-            let oid = View::u32_le_at(section, ids_start + index * 4)?;
-            by_oid.entry(oid).or_insert(index);
-        }
-        Some(Self {
-            section,
-            offsets,
-            by_oid,
-        })
+        find(span.bytes, b"UGS::EXP_expression")?;
+        super::index_table::FixedObjectTable::parse(
+            span.bytes,
+            span.file_offset,
+            EXPRESSION_OBJECT_BASE_OFFSET,
+            12,
+            true,
+        )
+        .map(Self)
     }
 
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
-        self.by_oid.get(&oid).copied()
+        self.0.index_by_oid(oid)
     }
 
     fn object_bytes(&self, index: usize) -> Option<&'a [u8]> {
-        let start = EXPRESSION_OBJECT_BASE_OFFSET.checked_add(
-            cadmpeg_core::decode::index_from_u32(*self.offsets.get(index)?),
-        )?;
-        let end = OM_OBJECT_BASE_OFFSET.checked_add(cadmpeg_core::decode::index_from_u32(
-            *self.offsets.get(index + 1)?,
-        ))?;
-        self.section.get(start..end)
+        self.0.object(index).map(|(bytes, _)| bytes)
     }
 
     /// Reads the ASCII expression name (`04 <len> <name> 00`) from an expression
@@ -969,9 +851,11 @@ fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     if bytes.get(hdr + 4) != Some(&0x04) {
         return None;
     }
-    let num_poles = usize::from(*bytes.get(hdr + 5)?).checked_sub(1)?;
-    let order = usize::from(*bytes.get(hdr + 6)?).checked_sub(1)?;
-    let form = *bytes.get(hdr + 7)?;
+    let mut hat = hdr + 5;
+    let num_poles = read_list_len(bytes, &mut hat)?;
+    let order = read_list_len(bytes, &mut hat)?;
+    let form = *bytes.get(hat)?;
+    hat += 1;
     // Forms 5 (open) and 8 (periodic/closed) encode polynomial B-splines whose
     // homogeneous weights are all 1.0.
     if !matches!(form, 5 | 8) || order < 2 || num_poles < order {
@@ -980,15 +864,12 @@ fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     let degree = u32::try_from(order - 1).ok()?;
     let expected_knots = num_poles.checked_add(order)?;
 
-    let kp = find(bytes.get(hdr + 8..)?, &SPLINE_KNOTS_MARKER)? + hdr + 8;
+    let kp = find(bytes.get(hat..)?, &SPLINE_KNOTS_MARKER)? + hat;
     let mut at = kp + SPLINE_KNOTS_MARKER.len();
-    let raw_knot_count = usize::from(read_compact_u15(bytes, &mut at)?);
-    if raw_knot_count.checked_sub(1) != Some(expected_knots)
-        && !(raw_knot_count >= 0x100 && raw_knot_count == expected_knots)
-    {
+    let knot_count = read_list_len(bytes, &mut at)?;
+    if knot_count != expected_knots {
         return None;
     }
-    let knot_count = expected_knots;
     let mut knots = Vec::with_capacity(knot_count);
     for _ in 0..knot_count {
         knots.push(read_om_scalar(bytes, &mut at)?);
@@ -997,10 +878,8 @@ fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     let pp = find(bytes.get(at..)?, &SPLINE_POLES_MARKER)? + at;
     let mut pat = pp + SPLINE_POLES_MARKER.len();
     let expected_coords = num_poles.checked_mul(4)?;
-    let raw_coord_count = usize::from(read_compact_u15(bytes, &mut pat)?);
-    if raw_coord_count.checked_sub(1) != Some(expected_coords)
-        && !(raw_coord_count >= 0x100 && raw_coord_count == expected_coords)
-    {
+    let coord_count = read_list_len(bytes, &mut pat)?;
+    if coord_count != expected_coords {
         return None;
     }
     let mut poles = Vec::with_capacity(num_poles);
@@ -1493,93 +1372,119 @@ pub(crate) fn parse_section_sketch_refs(table: &ModelObjectTable<'_>, index: usi
     }
 
     // `UGS::SECTION_section` -> chain rule object -> source sketch curves.
-    if let Some(pos) = find_section_header(bytes) {
-        let mut at = pos + SECTION_HEADER_LEN;
-        let mut ok = true;
-        for _ in 0..4 {
-            if read_om_scalar(bytes, &mut at).is_none() {
-                ok = false;
-                break;
-            }
-        }
-        if ok && bytes.get(at..at + 2) == Some(&[0x01, 0x01]) {
-            at += 2;
-            if let Some(count) = read_compact_u15(bytes, &mut at)
-                .map(usize::from)
-                .filter(|&c| (2..=64).contains(&c))
-            {
-                for _ in 0..(count - 1) {
-                    let Some(chain_idx) =
-                        read_model_ref(bytes, &mut at, index).and_then(ModelRef::index)
-                    else {
-                        break;
-                    };
-                    parse_section_chain_curves(table, chain_idx, &mut out);
-                }
+    for row in section_chain_rows(table, index) {
+        match row.source {
+            ChainSource::Curve(curve) => out.extend(curve),
+            ChainSource::Between { next, previous } => {
+                out.extend([next, previous].into_iter().flatten());
             }
         }
     }
     out
 }
 
-fn parse_section_chain_curves(table: &ModelObjectTable<'_>, chain_idx: usize, out: &mut Vec<u32>) {
-    let Some((bytes, _)) = table.object(chain_idx) else {
-        return;
-    };
-    let Some(pos) = find_section_header(bytes) else {
-        return;
-    };
-    let mut at = pos + SECTION_HEADER_LEN;
-    if bytes.get(at) != Some(&0x01) {
-        return;
+/// A row of a section chain, which puts one curve into a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChainRow {
+    /// The object id of the curve in the profile.
+    pub(crate) curve: Option<u32>,
+    pub(crate) source: ChainSource,
+}
+
+/// The sketch curves that a chain row names, by object id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainSource {
+    /// The sketch curve that the curve in the profile is.
+    Curve(Option<u32>),
+    /// The next and the previous sketch curve of the loop, which trim the curve
+    /// in the profile.
+    Between {
+        next: Option<u32>,
+        previous: Option<u32>,
+    },
+}
+
+/// The rows of the chains of a `UGS::SECTION_section` object.
+pub(crate) fn section_chain_rows(table: &ModelObjectTable<'_>, index: usize) -> Vec<ChainRow> {
+    let mut rows = Vec::new();
+    for chain in section_chains(table, index).unwrap_or_default() {
+        read_chain_rows(table, chain, &mut rows);
     }
+    rows
+}
+
+/// The indexes of the chain objects of a `UGS::SECTION_section` object.
+fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usize>> {
+    let (bytes, _) = table.object(index)?;
+    let mut at = find_section_header(bytes)? + SECTION_HEADER_LEN;
+    for _ in 0..4 {
+        read_om_scalar(bytes, &mut at)?;
+    }
+    if bytes.get(at..at + 2) != Some(&[0x01, 0x01]) {
+        return None;
+    }
+    at += 2;
+    let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
+    Some(
+        (0..len)
+            .map_while(|_| read_model_ref(bytes, &mut at, index).and_then(ModelRef::index))
+            .collect(),
+    )
+}
+
+/// The five references of a chain row and the `03 00` after them.
+fn read_chain_refs(bytes: &[u8], at: &mut usize, chain: usize) -> Option<[Option<usize>; 5]> {
+    let mut refs = [None; 5];
+    for slot in &mut refs {
+        *slot = read_model_ref(bytes, at, chain)?.index();
+    }
+    (bytes.get(*at..*at + 2)? == [0x03, 0x00]).then_some(())?;
+    *at += 2;
+    Some(refs)
+}
+
+/// The parameter interval `<start:om_scalar> <end:om_scalar> 00` of a chain row.
+fn read_chain_interval(bytes: &[u8], at: &mut usize) -> Option<()> {
+    read_om_scalar(bytes, at)?;
+    read_om_scalar(bytes, at)?;
+    (*bytes.get(*at)? == 0x00).then_some(())?;
+    *at += 1;
+    Some(())
+}
+
+/// Adds the rows of the object `chain` to `rows`, up to the first that does not
+/// read.
+fn read_chain_rows(
+    table: &ModelObjectTable<'_>,
+    chain: usize,
+    rows: &mut Vec<ChainRow>,
+) -> Option<()> {
+    let (bytes, _) = table.object(chain)?;
+    let mut at = find_section_header(bytes)? + SECTION_HEADER_LEN;
+    (*bytes.get(at)? == 0x01).then_some(())?;
     at += 1;
-    let Some(count) = read_compact_u15(bytes, &mut at)
-        .map(usize::from)
-        .filter(|&c| (2..=512).contains(&c))
-    else {
-        return;
-    };
-    for _ in 0..(count - 1) {
-        let mut refs = [None; 5];
-        for slot in &mut refs {
-            let Some(mref) = read_model_ref(bytes, &mut at, chain_idx) else {
-                return;
-            };
-            *slot = mref.index();
-        }
-        if bytes.get(at..at + 2) != Some(&[0x03, 0x00]) {
-            return;
-        }
-        at += 2;
-        if refs[2].is_none() && refs[3].is_none() {
-            // Optional parameter-interval pair (`<start:om_scalar> <end:om_scalar> 00`)
-            // when a closed/trimmed curve (e.g. an arc) carries bounds.
+    let len = read_list_len(bytes, &mut at).filter(|len| *len < 512)?;
+    for _ in 0..len {
+        let refs = read_chain_refs(bytes, &mut at, chain)?;
+        let [_, source, next, previous, curve] =
+            refs.map(|index| index.and_then(|index| table.object_id(index)));
+        let source = if refs[2].is_none() && refs[3].is_none() {
+            // The interval is optional here, and the references of the next row
+            // can read as one.
             let mut probe = at;
-            if read_om_scalar(bytes, &mut probe).is_some()
-                && read_om_scalar(bytes, &mut probe).is_some()
-                && bytes.get(probe) == Some(&0x00)
+            if read_chain_refs(bytes, &mut { at }, chain).is_none()
+                && read_chain_interval(bytes, &mut probe).is_some()
             {
-                at = probe + 1;
+                at = probe;
             }
-            if let Some(oid) = refs[1].and_then(|i| table.object_id(i)) {
-                out.push(oid);
-            }
+            ChainSource::Curve(source)
         } else {
-            if read_om_scalar(bytes, &mut at).is_none()
-                || read_om_scalar(bytes, &mut at).is_none()
-                || bytes.get(at) != Some(&0x00)
-            {
-                return;
-            }
-            at += 1;
-            for idx in [refs[2], refs[3]].into_iter().flatten() {
-                if let Some(oid) = table.object_id(idx) {
-                    out.push(oid);
-                }
-            }
-        }
+            read_chain_interval(bytes, &mut at)?;
+            ChainSource::Between { next, previous }
+        };
+        rows.push(ChainRow { curve, source });
     }
+    Some(())
 }
 
 /// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
@@ -1588,19 +1493,10 @@ pub(crate) fn resolve_unique_model<T>(
     oid: u32,
     mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let index = table.index_by_oid(oid)?;
+        decode(table, index)
+    }))
 }
 
 #[cfg(test)]

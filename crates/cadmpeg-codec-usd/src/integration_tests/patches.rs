@@ -523,7 +523,7 @@ fn an_authored_range_bounds_the_face() {
 }
 
 fn without_brep_array(text: &str) -> String {
-    let start = text.find("def BrepArray").expect("a BrepArray prim");
+    let start = text.find("def PrelimBrep").expect("a PrelimBrep prim");
     let mut depth = 0_usize;
     let mut end = start;
     for (offset, character) in text[start..].char_indices() {
@@ -549,7 +549,7 @@ fn a_trimmed_patch_round_trips_through_its_trim_curves() {
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
     let (text, _) = encode(&ir);
-    assert!(!text.contains("def BrepArray"), "{text}");
+    assert!(!text.contains("def PrelimBrep"), "{text}");
     assert!(text.contains("trimCurve:points"), "{text}");
     let second = decode(&text);
     assert_square_with_hole(&second, ROUNDED);
@@ -583,7 +583,7 @@ fn bounded_patches_round_trip_through_a_brep_array() {
     ] {
         let first = decode(&text);
         let (written, _) = encode(first.ir());
-        assert!(written.contains("def BrepArray"), "{written}");
+        assert!(written.contains("def PrelimBrep"), "{written}");
         let second = decode(&written);
         assert_valid(&second);
         assert_eq!(shape(second.ir()), shape(first.ir()), "{written}");
@@ -636,7 +636,7 @@ fn a_pole_with_no_trim_curve_leaves_the_other_trims_of_its_brep_array() {
         }
         assert!(poles > 0);
         let (written, report) = encode(&ir);
-        assert!(written.contains("def BrepArray"), "{written}");
+        assert!(written.contains("def PrelimBrep"), "{written}");
         assert!(written.contains("brep:curveUv:nurb"), "{written}");
         let reported =
             |code: UsdLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
@@ -717,6 +717,6 @@ fn unclassified_loops_write_no_trim_curves_without_a_brep_array() {
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
     let (text, _) = encode(&ir);
-    assert!(!text.contains("def BrepArray"), "{text}");
+    assert!(!text.contains("def PrelimBrep"), "{text}");
     assert!(!text.contains("trimCurve"), "{text}");
 }

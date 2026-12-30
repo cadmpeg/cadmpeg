@@ -15,9 +15,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader};
+use crate::chunks::{open_long_chunk, warn_checksum, ArchiveVersion, BoundedReader};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -26,7 +26,7 @@ use crate::nurbs_join::exact_nurbs;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
-use crate::wire::{vector, Uuid};
+use crate::wire::{increasing_interval, open_uuid_list, vector, Uuid};
 
 const EPS_SURFACE_DEGENERATE: f64 = 1.0e-10;
 
@@ -284,14 +284,14 @@ fn read_clipping_plane_surface(
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let outer = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(error(
-            reader.position(),
-            "invalid clipping-plane outer chunk",
-        ));
-    }
-    let mut payload = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+    let (outer, mut payload) = open_long_chunk(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane outer chunk",
+    )?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(GeometryError::unsupported(
@@ -299,29 +299,28 @@ fn read_clipping_plane_surface(
             "unsupported clipping-plane surface version",
         ));
     }
-    let plane_chunk = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if plane_chunk.typecode != ANONYMOUS || plane_chunk.short() {
-        return Err(error(
-            plane_chunk.header_start,
-            "invalid clipping-plane carrier chunk",
-        ));
-    }
-    let mut plane_reader =
-        BoundedReader::new(data, plane_chunk.body().start, plane_chunk.body().end)?;
+    let (plane_chunk, mut plane_reader) = open_long_chunk(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane carrier chunk",
+    )?;
     let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
     plane_reader.skip_remaining()?;
-    warn_checksum(data, &plane_chunk, "clipping-plane carrier", warnings)?;
-    payload.skip(plane_chunk.next_offset() - payload.position())?;
+    warn_checksum(data, &plane_chunk, &[], "clipping-plane carrier", warnings)?;
+    payload.advance_past(&plane_chunk)?;
     let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &outer,
         &[plane_chunk.range(), clipping_plane_range],
         "clipping-plane surface",
         warnings,
     )?;
-    reader.skip(outer.next_offset() - reader.position())?;
+    reader.advance_past(&outer)?;
     Ok(DecodedSurface::Typed {
         geometry,
         derived: scale != MillimeterScale::IDENTITY,
@@ -335,11 +334,14 @@ fn read_clipping_plane(
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(chunk.header_start, "invalid clipping-plane chunk"));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut payload) = open_long_chunk(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane chunk",
+    )?;
     if payload.i32()? != 1 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
@@ -359,7 +361,13 @@ fn read_clipping_plane(
     validate_plane(native_plane, payload.position())?;
     let _enabled = payload.bool()?;
     let uuid_list_range = if minor != 0 {
-        Some(read_uuid_list(data, &mut payload, archive, warnings)?)
+        let (chunk, mut list, count) =
+            open_uuid_list(&mut payload, archive, "clipping viewport list")?;
+        list.skip(count * 16)?;
+        list.skip_remaining()?;
+        warn_checksum(data, &chunk, &[], "clipping viewport list", warnings)?;
+        payload.advance_past(&chunk)?;
+        Some(chunk.range())
     } else {
         None
     };
@@ -376,41 +384,14 @@ fn read_clipping_plane(
         read_clipping_participation(&mut payload)?;
     }
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         uuid_list_range.as_slice(),
         "clipping plane",
         warnings,
     )?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(chunk.range())
-}
-
-fn read_uuid_list(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<Range<usize>, GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(chunk.header_start, "invalid clipping viewport list"));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    if version.0 != 1 || version.1 < 0 {
-        return Err(GeometryError::unsupported(
-            chunk.body().start,
-            "unsupported clipping viewport-list version",
-        ));
-    }
-    let count = crate::wire::element_count(&mut payload, 16)?;
-    payload.skip(count * 16)?;
-    payload.skip_remaining()?;
-    warn_checksum(data, &chunk, "clipping viewport list", warnings)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(chunk.range())
 }
 
@@ -477,7 +458,7 @@ fn read_revolution(
         })?
         .get();
     let angular_interval =
-        increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?;
+        increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?.get();
     if angular_interval[1] - angular_interval[0] > TAU + EPS_SURFACE_DEGENERATE {
         return Err(error(
             reader.position(),
@@ -490,6 +471,7 @@ fn read_revolution(
             reader.position(),
             "revolution parameter interval",
         )?
+        .get()
     } else {
         angular_interval
     };
@@ -820,12 +802,14 @@ fn read_plane_surface_with_parameterization(
     }
     let native_plane = plane(reader)?;
     let frame = validate_plane(native_plane, reader.position())?;
-    let domain = increasing_interval(interval(reader)?.0, reader.position(), "plane U domain")?;
-    let v_domain = increasing_interval(interval(reader)?.0, reader.position(), "plane V domain")?;
+    let domain =
+        increasing_interval(interval(reader)?.0, reader.position(), "plane U domain")?.get();
+    let v_domain =
+        increasing_interval(interval(reader)?.0, reader.position(), "plane V domain")?.get();
     let (u_extents, v_extents) = if version & 0x0f == 1 {
         (
-            increasing_interval(interval(reader)?.0, reader.position(), "plane U extents")?,
-            increasing_interval(interval(reader)?.0, reader.position(), "plane V extents")?,
+            increasing_interval(interval(reader)?.0, reader.position(), "plane U extents")?.get(),
+            increasing_interval(interval(reader)?.0, reader.position(), "plane V extents")?.get(),
         )
     } else {
         (domain, v_domain)
@@ -1154,19 +1138,6 @@ fn checked_positive(value: i32, offset: usize, label: &str) -> Result<usize, Geo
         return Err(error(offset, label));
     }
     usize::try_from(value).map_err(|_| error(offset, label))
-}
-
-fn increasing_interval(
-    value: FiniteVector<2>,
-    offset: usize,
-    label: &str,
-) -> Result<[f64; 2], GeometryError> {
-    let value = value.get();
-    if value[0] < value[1] {
-        Ok(value)
-    } else {
-        Err(error(offset, label))
-    }
 }
 
 fn validate_plane(value: Plane, offset: usize) -> Result<OrthonormalFrame3, GeometryError> {

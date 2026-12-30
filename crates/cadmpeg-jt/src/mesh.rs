@@ -7,8 +7,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteBinary32;
 
 use crate::elements::{
-    jt9_topology_packet_frames, parse_jt9_tri_strip_lod_header, PREFIX_PACKET_COUNT,
-    SPLIT_PACKET_COUNT,
+    decode_raw_u32_vec, jt9_topology_packet_frames, parse_jt9_tri_strip_lod_header,
+    PREFIX_PACKET_COUNT, SPLIT_PACKET_COUNT,
 };
 use crate::packet_role::{TopologyContext, TopologyPacketRole};
 use crate::packets::{
@@ -107,11 +107,17 @@ pub fn decode_jt9_tri_strip_mesh(
     let mut split_faces = Vec::new();
     let mut split_positions = Vec::new();
 
-    for (role, (_value_count, _codec, byte_len)) in roles.zip(frames) {
+    for (role, (_value_count, codec, byte_len)) in roles.zip(frames) {
         let Some(remaining) = representation.get(cursor..) else {
             return Ok(None);
         };
-        let Some((residuals, decoded_len)) = decode_int32_cdp2(ctx, work_bound, remaining)? else {
+        let Some((residuals, decoded_len)) =
+            (if codec == 0 && matches!(role, TopologyPacketRole::HighDegreeFaceAttributeMasks(0)) {
+                decode_raw_u32_vec(remaining)
+            } else {
+                decode_int32_cdp2(ctx, work_bound, remaining)?
+            })
+        else {
             return Ok(None);
         };
         if decoded_len != byte_len {

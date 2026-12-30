@@ -267,7 +267,7 @@ impl CadIr {
     ) -> Result<bool, EditError> {
         let resolver = PathResolver::of(self);
         if let Some(path) = &target.path {
-            if let Some(StepRef::Occurrence(first)) = path.0.first().map(|step| &step.occurrence) {
+            if let Some(first) = path.first_occurrence_id() {
                 if crate::products::owner(&self.model.product_definitions, first)
                     .is_some_and(|owner| self.definition_inactive(&owner.id))
                 {

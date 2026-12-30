@@ -18,7 +18,7 @@ use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
+use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 use cadmpeg_ir::SourceFidelity;
 
 use super::merge::InstanceScopes;
@@ -160,45 +160,28 @@ impl MemberKeys {
 
     fn rekey_text(&self, text: &str) -> Option<String> {
         let definition = MEMBER_DEFINITION_SCOPE;
-        let mut out = String::new();
-        let mut last = 0;
-        for (at, _) in text.match_indices(SCHEME_PREFIX) {
-            if at < last {
-                continue;
-            }
-            let start = at + SCHEME_PREFIX.len();
-            let rest = &text[start..];
-            let end = rest
-                .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
-                .unwrap_or(rest.len());
-            let local = rest[end..].strip_prefix('@').unwrap_or(rest);
+        super::merge::rewrite_scheme_ids(text, false, |full, head, after| {
+            let local = after
+                .strip_prefix('@')
+                .unwrap_or(&full[SCHEME_PREFIX.len()..]);
             let read_at = local.strip_prefix(definition).and_then(|tail| {
                 self.read
                     .iter()
                     .filter(|scope| tail.starts_with(scope.as_str()))
                     .max_by_key(|scope| scope.len())
             });
-            let (span, target) = match read_at {
+            match read_at {
                 Some(read_at) => {
-                    let span = rest.len() - local.len() + definition.len() + read_at.len();
+                    let prefix_len = full.len() - SCHEME_PREFIX.len() - local.len();
+                    let span = prefix_len + definition.len() + read_at.len();
                     let target = self
-                        .map(&text[at..start + span])
-                        .and_then(|id| id.strip_prefix(SCHEME_PREFIX).map(str::to_owned));
-                    (span, target)
+                        .map(&full[..SCHEME_PREFIX.len() + span])
+                        .and_then(|id| id.strip_prefix(SCHEME_PREFIX).map(str::to_owned))?;
+                    Some((span, target))
                 }
-                None if rest[end..].starts_with('@') => (end, self.keys.get(&rest[..end]).cloned()),
-                None => continue,
-            };
-            let Some(target) = target else {
-                continue;
-            };
-            out.push_str(&text[last..start]);
-            out.push_str(&target);
-            last = start + span;
-        }
-        (last != 0).then(|| {
-            out.push_str(&text[last..]);
-            out
+                None if after.starts_with('@') => Some((head.len(), self.keys.get(head)?.clone())),
+                None => None,
+            }
         })
     }
 
@@ -214,15 +197,12 @@ impl MemberKeys {
         if self.keys.is_empty() {
             return Ok(());
         }
-        for loss in losses.iter_mut() {
-            cadmpeg_ir::unknown::part::rescope_stream(loss, &|stream| self.map(stream))?;
-            if let Some(message) = self.rekey_text(&loss.message) {
-                loss.message = message;
-            }
-            cadmpeg_ir::unknown::part::map_give_up(loss, |id| {
-                Ok(self.rekey_text(id).unwrap_or_else(|| id.to_owned()))
-            })?;
-        }
+        super::merge::rescope_losses(
+            losses,
+            |stream| self.map(stream),
+            |message| self.rekey_text(message),
+            |id| self.rekey_text(id).unwrap_or_else(|| id.to_owned()),
+        )?;
         let mut taken = HashSet::<String, FastBuildHasher>::default();
         let mut mapped = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -298,7 +278,7 @@ impl MemberKeys {
         )?;
         let mut model = std::mem::take(&mut ir.model);
         let attributes = std::mem::take(&mut model.attributes);
-        let mut rewrite = Rekey {
+        let mut rewrite = super::merge::MemberRewrite {
             native_text: &native_text,
             ctx,
             map: &map,
@@ -310,7 +290,7 @@ impl MemberKeys {
                 .chunks((attributes.len() / workers).clamp(32, 256))
                 .collect::<Vec<_>>();
             ctx.fork_prefix(workers, &chunks, |ctx, chunk| {
-                let mut rewrite = Rekey {
+                let mut rewrite = super::merge::MemberRewrite {
                     native_text: &native_text,
                     ctx,
                     map: &map,
@@ -355,28 +335,6 @@ impl MemberKeys {
             .file_digests
             .retain(|definition, _| files.contains(definition));
         Ok(())
-    }
-}
-
-struct Rekey<'r, 'a> {
-    native_text: &'r TextReplacements<'r>,
-    ctx: &'r DecodeContext<'a>,
-    map: &'r dyn Fn(&str) -> Option<String>,
-}
-
-impl EntityRewrite for Rekey<'_, '_> {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        let mut map =
-            IdentityMap::new(|id: &str| Ok((self.map)(id).unwrap_or_else(|| id.to_owned())))
-                .with_text_replacements(self.native_text);
-        let rewritten = entity.rewrite_identities(self.ctx, &mut map);
-        map.finish()?;
-        rewritten
     }
 }
 

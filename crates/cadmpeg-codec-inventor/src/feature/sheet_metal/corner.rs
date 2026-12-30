@@ -9,8 +9,8 @@ use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 
-use super::operands::{self, boolean, enumeration};
-use super::{projection, SheetMetalProperty};
+use super::operands::{self, enumeration};
+use super::projection;
 use crate::feature::edge_selection::historical::EdgeKey;
 use crate::{
     feature::{
@@ -49,75 +49,67 @@ pub(crate) fn read<'a>(
 ) -> Option<Operands> {
     let slots = source.properties.references();
     let plate_slots = plate.properties.references();
-    if !matches!(slots.len(), 6 | 7)
-        || plate_slots.len() < 13
-        || source.identity.segment_token != plate.identity.segment_token
-        || slots[5].index() != 0
-        || (slots.len() == 7 && slots[1].index() != 0)
-        || (slots.len() == 6
-            && (!operands::same(slots[1], plate_slots[6])
-                || !matches!(
-                    property(slots[1])?.kind,
-                    PmDcFeaturePropertyKind::SurfaceBody { .. }
-                )))
-        || ![(0, 9), (3, 12), (4, 0)]
-            .into_iter()
-            .all(|(a, b)| operands::same(slots[a], plate_slots[b]))
-        || (slots.len() == 7
-            && !matches!(
-                property(slots[6])?.kind,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::ObjectCollection,
-                    ..
-                }
-            ))
-        || !matches!(
-            property(slots[2])?.kind,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::FeatureDimensions,
-                ..
-            }
-        )
-        || !matches!(
-            property(slots[4])?.kind,
-            PmDcFeaturePropertyKind::ProfileSelection { .. }
-        )
-    {
+    let slots_valid = match slots.len() {
+        7 => {
+            operands::corner_shares_plate(plate, source, &property)
+                && matches!(
+                    property(slots[4]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::ProfileSelection { .. })
+                )
+                && matches!(
+                    property(slots[6]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::ObjectCollection,
+                        ..
+                    })
+                )
+        }
+        6 => {
+            plate_slots.len() >= 13
+                && source.identity.segment_token == plate.identity.segment_token
+                && slots[5].index() == 0
+                && operands::same(slots[1], plate_slots[6])
+                && matches!(
+                    property(slots[1]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::SurfaceBody { .. })
+                )
+                && [(0, 9), (3, 12), (4, 0)]
+                    .into_iter()
+                    .all(|(a, b)| operands::same(slots[a], plate_slots[b]))
+                && matches!(
+                    property(slots[2]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::FeatureDimensions,
+                        ..
+                    })
+                )
+                && matches!(
+                    property(slots[4]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::ProfileSelection { .. })
+                )
+        }
+        _ => false,
+    };
+    if !slots_valid {
         return None;
     }
-    let SheetMetalProperty::Corner {
-        control,
-        gap,
-        size,
-        relief_form,
-        corner_form,
-        secondary_form,
-        jacobi_radius,
-        value,
-        option,
-    } = operands::sheet(property(slots[0])?)?
-    else {
-        return None;
-    };
-    let relief_form = enumeration(property(*relief_form)?)?;
-    let secondary_form = enumeration(property(*secondary_form)?)?;
-    let corner_form = enumeration(property(*corner_form)?)?;
-    if !matches!(relief_form.0, 304 | 501)
-        || !matches!(secondary_form.0, 304 | 501)
-        || corner_form.0 != 8
+    let c = operands::corner_control(property(slots[0])?, &property, &length)?;
+    if !matches!(c.relief_form.0, 304 | 501)
+        || !matches!(c.secondary_form.0, 304 | 501)
+        || c.corner_form.0 != 8
     {
         return None;
     }
     Some(Operands {
-        gap: length(*gap)?,
-        size: length(*size)?,
-        jacobi_radius: length(*jacobi_radius)?,
-        control: boolean(property(*control)?)?,
-        option: boolean(property(*option)?)?,
-        relief_form,
-        secondary_form,
-        corner_form,
-        raw_value: *value,
+        gap: c.gap,
+        size: c.size,
+        jacobi_radius: c.jacobi_radius,
+        control: c.control,
+        option: c.option,
+        relief_form: c.relief_form,
+        secondary_form: c.secondary_form,
+        corner_form: c.corner_form,
+        raw_value: c.raw_value,
         selection_sources: operands::selection_sources(plate, property)?,
     })
 }
@@ -272,13 +264,14 @@ pub(in crate::feature) fn project(
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
+    let features = crate::record_identity::record_index(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let owners: BTreeMap<_, _> =
         unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
             let token = flange.identity.segment_token.as_str();
-            let members =
-                projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
-                    sketches.contains(&(token, ordinal))
-                })?;
+            let members = projection::members(flange, &features, &labels, |ordinal| {
+                sketches.contains(&(token, ordinal))
+            })?;
             Some(((token, members.corner), (flange, members)))
         }))
         .into_iter()
@@ -287,12 +280,7 @@ pub(in crate::feature) fn project(
         let Some((flange, members)) = owner else {
             continue;
         };
-        let source = |record| {
-            inventory.features.iter().find(|source| {
-                source.identity.segment_token.as_str() == token
-                    && source.identity.record_ordinal == record
-            })
-        };
+        let source = |record| features.get(&(token, record)).copied().flatten();
         let Some(((source, plate), bend_record)) = source(corner)
             .zip(source(members.plate))
             .zip(source(members.bend))
@@ -437,12 +425,6 @@ pub(in crate::feature) fn project(
                 losses.extend(assumed_treatment_loss(&values, &item.node));
                 losses.extend(unchanged_edges_loss(&values, &item.node));
             }
-        }
-        if !item.neutral {
-            losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
-                "Feature {} has unstated native operation parameters.",
-                item.node.id
-            )));
         }
     }
     let ordinals: BTreeMap<_, _> = projected

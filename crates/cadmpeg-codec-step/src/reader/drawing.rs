@@ -35,12 +35,14 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::geometry::GeometryData;
 use super::placement2::{placement2, Placement2};
 use super::reference::references;
-use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
+use super::{named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
 mod saved;
 
 pub(super) use saved::is_saved_view;
+
+pub(crate) const ORIGIN_ASSUMED: &str = "origin assumed";
 
 struct Area<'a> {
     name: &'a Value,
@@ -184,7 +186,7 @@ pub(super) fn decode(
     if has_saved {
         drawings.extend(reader.saved_views(ir)?);
     }
-    reader.check_view_count();
+    reader.check_view_count(ir);
     drawings.sort_by_key(|(offset, _)| *offset);
     ir.model
         .drawings
@@ -222,15 +224,8 @@ impl<'a> Reader<'a> {
     }
 
     fn text(&mut self, id: u64, value: &Value, field: &str) -> Option<NonBlankString> {
-        decode_text(
-            self.exchange,
-            value,
-            &mut self.losses,
-            id,
-            field,
-            StepLossCode::MetadataStringInvalid,
-        )
-        .and_then(NonBlankString::new)
+        super::decode_metadata_text(self.exchange, value, &mut self.losses, id, field)
+            .and_then(NonBlankString::new)
     }
 
     fn name(&mut self, id: u64, value: &Value) -> Option<String> {
@@ -238,24 +233,20 @@ impl<'a> Reader<'a> {
             .map(|name| name.as_str().to_owned())
     }
 
-    fn length_unit(&self, context: Option<u64>) -> Result<PositiveReal, CodecError> {
+    fn context_units(
+        &self,
+        context: Option<u64>,
+    ) -> Result<(PositiveReal, PositiveReal), CodecError> {
         let stated = match context {
             Some(context) => {
-                super::geometry::context_unit_scales(context, self.exchange, self.ctx)?.0
+                super::geometry::context_unit_scales(context, self.exchange, self.ctx)?
             }
-            None => None,
+            None => (None, None),
         };
-        Ok(stated.unwrap_or_else(|| self.geometry.units.length([])))
-    }
-
-    fn angle_unit(&self, context: Option<u64>) -> Result<PositiveReal, CodecError> {
-        let stated = match context {
-            Some(context) => {
-                super::geometry::context_unit_scales(context, self.exchange, self.ctx)?.1
-            }
-            None => None,
-        };
-        Ok(stated.unwrap_or_else(|| self.geometry.units.angle([])))
+        Ok((
+            stated.0.unwrap_or_else(|| self.geometry.units.length([])),
+            stated.1.unwrap_or_else(|| self.geometry.units.angle([])),
+        ))
     }
 
     fn shape_representations(&self) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
@@ -383,7 +374,8 @@ impl<'a> Reader<'a> {
         let Some(items) = area.items else {
             return Ok(self.area_drawing(id, ENTITY, &area, native(ENTITY), &[]));
         };
-        let unit = self.length_unit(area.context)?;
+        let (unit, angle) = self.context_units(area.context)?;
+        let angle = angle.get();
         let mut unstated: Vec<_> = self
             .sizes
             .get(&id)
@@ -423,7 +415,6 @@ impl<'a> Reader<'a> {
             _ => unstated.extend(cameras.iter().map(|camera| format!("camera #{camera}"))),
         }
         let scale = view.scale.map_or(1.0, PositiveReal::get);
-        let angle = self.angle_unit(area.context)?.get();
         if view.scale.is_none() && !strokes.is_empty() && cameras.is_empty() {
             view.scale = Some(PositiveReal::ONE);
         }
@@ -468,8 +459,9 @@ impl<'a> Reader<'a> {
             return Ok(());
         };
         let shown = self.record(camera.representation);
-        let model_unit =
-            self.length_unit(shown.and_then(super::geometry::representation_context))?;
+        let model_unit = self
+            .context_units(shown.and_then(super::geometry::representation_context))?
+            .0;
         match self.shapes.get(&camera.representation) {
             Some(products) => view.shows.extend(products.iter().map(|product| {
                 InstanceTarget::new(PmiTarget::Product {
@@ -648,7 +640,7 @@ impl<'a> Reader<'a> {
         let Some(items) = area.items else {
             return Ok(self.area_drawing(id, ENTITY, &area, native(ENTITY), &[]));
         };
-        let unit = self.length_unit(area.context)?;
+        let unit = self.context_units(area.context)?.0;
         let mut unstated = Vec::new();
         let size = self.sheet_size(id, unit, &mut unstated);
         let corner = match size {
@@ -757,7 +749,7 @@ impl<'a> Reader<'a> {
             .record(view)
             .and_then(|record| area(record, "PRESENTATION_VIEW"))
             .and_then(|area| area.context);
-        let view_unit = self.length_unit(context)?;
+        let view_unit = self.context_units(context)?.0;
         let origin = parameter(map, "REPRESENTATION_MAP", 0)
             .and_then(|id| placement2(self.exchange, id, view_unit.get()));
         let target = parameter(item, "MAPPED_ITEM", 2)
@@ -1068,7 +1060,7 @@ impl Projection {
                         Some(_) => model_record.parameter(0),
                         None => named_parameter(model_record, "REPRESENTATION_ITEM", 0),
                     },
-                    Some(Value::String(name)) if name[..] == b"origin assumed"[..]
+                    Some(Value::String(name)) if name[..] == *ORIGIN_ASSUMED.as_bytes()
                 ),
                 system: system.reference()?,
                 central: volume.first()?.enumeration() == Some("CENTRAL"),

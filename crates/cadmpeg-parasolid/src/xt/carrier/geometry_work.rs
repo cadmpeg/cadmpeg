@@ -2,7 +2,7 @@
 //! Shared work accounting for adaptive geometry certification.
 
 use cadmpeg_core::decode::{AtomicWorkPool, BudgetExhausted, DecodeContext, WorkBudget};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -70,21 +70,35 @@ pub(crate) fn lane_geometry_work_limit(floor: usize, records: usize, charts: usi
 pub struct GeometryWorkBudget<'a> {
     work: WorkBudget,
     limit: usize,
+    workers: Cell<usize>,
     pub(crate) ctx: &'a DecodeContext<'a>,
     blend_frame_cache: Rc<RefCell<super::blend::BlendSurfaceFrameCache>>,
 }
 
 impl<'a> GeometryWorkBudget<'a> {
+    fn build(
+        ctx: &'a DecodeContext<'_>,
+        work: WorkBudget,
+        limit: usize,
+        blend_frame_cache: super::blend::BlendSurfaceFrameCache,
+    ) -> Self {
+        Self {
+            work,
+            limit,
+            workers: Cell::new(cadmpeg_core::parallelism()),
+            ctx,
+            blend_frame_cache: Rc::new(RefCell::new(blend_frame_cache)),
+        }
+    }
+
     /// Start one model-wide geometry budget from the caller context and limit.
     pub fn from_context(ctx: &'a DecodeContext<'_>, limit: usize) -> Self {
-        Self {
-            work: WorkBudget::new(limit),
-            limit,
+        Self::build(
             ctx,
-            blend_frame_cache: Rc::new(RefCell::new(
-                super::blend::BlendSurfaceFrameCache::default(),
-            )),
-        }
+            WorkBudget::new(limit),
+            limit,
+            super::blend::BlendSurfaceFrameCache::default(),
+        )
     }
 
     pub(crate) fn from_context_drawing_from(
@@ -92,14 +106,28 @@ impl<'a> GeometryWorkBudget<'a> {
         pool: &Arc<AtomicWorkPool>,
         limit: usize,
     ) -> Self {
-        Self {
-            work: WorkBudget::drawing_from(pool, limit),
-            limit,
+        Self::build(
             ctx,
-            blend_frame_cache: Rc::new(RefCell::new(
-                super::blend::BlendSurfaceFrameCache::default(),
-            )),
+            WorkBudget::drawing_from(pool, limit),
+            limit,
+            super::blend::BlendSurfaceFrameCache::default(),
+        )
+    }
+
+    pub(crate) fn workers(&self) -> usize {
+        self.workers.get()
+    }
+
+    pub(crate) fn with_workers<R>(&self, workers: usize, run: impl FnOnce() -> R) -> R {
+        struct Restore<'b, 'a>(&'b GeometryWorkBudget<'a>, usize);
+        impl Drop for Restore<'_, '_> {
+            fn drop(&mut self) {
+                self.0.workers.set(self.1);
+            }
         }
+        let previous = self.workers.replace(workers);
+        let _restore = Restore(self, previous);
+        run()
     }
 
     pub(super) fn lane_slice(&self, limit: usize) -> Option<GeometryWorkBudget<'_>> {
@@ -124,6 +152,7 @@ impl<'a> GeometryWorkBudget<'a> {
     ) -> GeometryWorkBudget<'a> {
         GeometryWorkBudget {
             limit: work.remaining(),
+            workers: Cell::new(self.workers.get()),
             work,
             ctx: self.ctx,
             blend_frame_cache,
@@ -198,14 +227,12 @@ impl<'a> GeometryWorkBudget<'a> {
         limit: usize,
         frozen: &Arc<super::blend::BlendSurfaceFrameCache>,
     ) -> Self {
-        Self {
-            work: WorkBudget::new(limit),
-            limit,
+        Self::build(
             ctx,
-            blend_frame_cache: Rc::new(RefCell::new(super::blend::BlendSurfaceFrameCache::fork(
-                frozen,
-            ))),
-        }
+            WorkBudget::new(limit),
+            limit,
+            super::blend::BlendSurfaceFrameCache::fork(frozen),
+        )
     }
 
     pub(super) fn into_blend_frame_fork(self) -> Option<super::blend::BlendSurfaceFrameCache> {
@@ -223,6 +250,69 @@ impl<'a> GeometryWorkBudget<'a> {
 
     pub(super) fn absorb_blend_frame_fork(&self, fork: super::blend::BlendSurfaceFrameCache) {
         self.blend_frame_cache.borrow_mut().absorb(fork);
+    }
+
+    pub(super) fn admit_fork<T>(
+        &self,
+        fork: Option<cadmpeg_core::decode::Forked<T>>,
+        min_remaining: usize,
+        frames: impl FnOnce(&T) -> &super::blend::BlendSurfaceFrameCache,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        fork.filter(|fork| {
+            !self.exhausted()
+                && self.remaining() >= min_remaining
+                && check(&fork.value)
+                && self.admits_blend_frame_fork(frames(&fork.value))
+                && self.ctx.commit_fork(fork)
+        })
+        .map(|fork| fork.value)
+    }
+
+    pub(super) fn take_side_fork<T>(
+        &self,
+        fork: Option<
+            cadmpeg_core::decode::Forked<(T, usize, super::blend::BlendSurfaceFrameCache)>,
+        >,
+        min_remaining: usize,
+        side_budget: &WorkBudget,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        let (value, side_work, frames) = self.admit_fork(
+            fork,
+            min_remaining,
+            |(_, _, frames)| frames,
+            |(value, side_work, _)| side_budget.remaining() >= *side_work && check(value),
+        )?;
+        if side_work > 0 {
+            let charged = side_budget.charge_by(side_work);
+            debug_assert!(charged);
+        }
+        self.absorb_blend_frame_fork(frames);
+        Some(value)
+    }
+
+    pub(super) fn accept_fork<T>(
+        &self,
+        fork: Option<
+            cadmpeg_core::decode::Forked<(T, usize, super::blend::BlendSurfaceFrameCache)>,
+        >,
+        min_remaining: usize,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        let min_remaining = fork
+            .as_ref()
+            .map_or(min_remaining, |fork| min_remaining.max(fork.value.1));
+        let (value, work, frames) = self.admit_fork(
+            fork,
+            min_remaining,
+            |(_, _, frames)| frames,
+            |(v, _, _)| check(v),
+        )?;
+        let charged = self.consume_work(work).is_ok();
+        debug_assert!(charged);
+        self.absorb_blend_frame_fork(frames);
+        Some(value)
     }
 
     pub(super) fn consume_work(&self, work: usize) -> Result<(), BudgetExhausted> {

@@ -1274,6 +1274,7 @@ fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
 /// also states whether its carrier uses an assumed form. `data` holds the E5
 /// records in logical order, and `file_offset` maps its positions to the file.
 fn associate_standard_freeform_e5_surfaces(
+    ctx: &DecodeContext<'_>,
     records: &[StandardSurfaceRecord],
     data: &[u8],
     file_offset: &dyn Fn(usize) -> usize,
@@ -1282,7 +1283,7 @@ fn associate_standard_freeform_e5_surfaces(
     let carrier_ids = standard_freeform_e5_carrier_ids(data);
 
     let mut surfaces = HashMap::<u32, Option<(SurfaceGeometry, bool)>>::new();
-    for surface in crate::families::e5::records::e5_surfaces(data, file_offset, refusal)? {
+    for surface in crate::families::e5::records::e5_surfaces(ctx, data, file_offset, refusal)? {
         insert_agreeing(
             &mut surfaces,
             surface.record_id,
@@ -1614,13 +1615,16 @@ impl<'a> StandardSharedConsolidated<'a> {
 
     fn ensure_a5_carriers(
         &self,
+        ctx: &DecodeContext<'_>,
         data: &[u8],
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<(), cadmpeg_core::CodecError> {
         if self.a5_carriers.borrow().is_none() {
             let carriers = crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
                 data,
                 self.consolidated_records,
+                crate::families::a5a8::records::A5SurfaceScope::Standard,
                 refusal,
             )?;
             *self.a5_carriers.borrow_mut() = Some(carriers);
@@ -1666,10 +1670,10 @@ fn freeform_tag_surfaces(
             .surface_geometries;
     let (e5_stream, file_offset) = scan.e5_stream();
     let carriers =
-        associate_standard_freeform_e5_surfaces(records, e5_stream, &file_offset, refusal)?;
+        associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
     let assumed = carriers.values().filter(|(_, assumed)| *assumed).count();
     if assumed > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed);
+        push_e5_nurbs_assumed(refusal, assumed);
     }
     surfaces.extend(
         carriers
@@ -1677,6 +1681,16 @@ fn freeform_tag_surfaces(
             .map(|(tag, (geometry, _))| (tag, geometry)),
     );
     Ok(surfaces)
+}
+
+fn push_e5_nurbs_assumed(refusal: &mut crate::nurbs::LaneRefusals, faces: usize) {
+    refusal.push_counted(
+        crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
+        faces,
+        format!(
+            "{faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
+        ),
+    );
 }
 
 pub(crate) fn try_decode_standard(
@@ -1699,7 +1713,8 @@ pub(crate) fn try_decode_standard(
         }
     }
     let surface_alias_tags = if matches!(scan.variant, Variant::StandardNested) {
-        crate::object_graph::surface_alias_tag_map(&scan.data, &scan.finjpl_segments)
+        let framed = scan.inventory_extents(ctx)?;
+        crate::object_graph::surface_alias_tag_map(&scan.data, &scan.finjpl_segments, &framed)
     } else {
         HashMap::new()
     };
@@ -2429,6 +2444,7 @@ fn try_decode_standard_population<'a>(
         &shared.face_carriers,
         (brep, &records),
         (&mut plane_normals, &mut inferred_plane_normals),
+        refusal,
     );
     let plane_rows = crate::families::standard::records::plane_params(brep, &records, &plane_normals);
     let mut planes = HashMap::new();
@@ -2442,7 +2458,7 @@ fn try_decode_standard_population<'a>(
     }
     let mut freeform_geometries = std::mem::take(&mut object_evidence.surface_geometries);
     let (e5_stream, file_offset) = scan.e5_stream();
-    let e5_freeform_geometries = match associate_standard_freeform_e5_surfaces(&records, e5_stream, &file_offset, refusal) {
+    let e5_freeform_geometries = match associate_standard_freeform_e5_surfaces(ctx, &records, e5_stream, &file_offset, refusal) {
         Ok(geometries) => geometries,
         Err(error) => return Some(Err(error)),
     };
@@ -2513,11 +2529,17 @@ fn try_decode_standard_population<'a>(
     };
     let assumed_e5_faces = faces_of(&assumed_e5_tags);
     if assumed_e5_faces > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed_e5_faces);
+        push_e5_nurbs_assumed(refusal, assumed_e5_faces);
     }
     let assumed_ball_faces = faces_of(&assumed_ball_tags);
     if assumed_ball_faces > 0 {
-        refusal.push_e5_rolling_ball_form_assumed(assumed_ball_faces);
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryE5FormAssumed,
+            assumed_ball_faces,
+            format!(
+                "{assumed_ball_faces} standard freeform face(s) use an E5 rolling-ball record with maximal limits wider than its section or knots wider than its spine range; its stored stations are used."
+            ),
+        );
     }
     let mut surface_annotations = Vec::new();
     let mut face_bindings = Vec::new();
@@ -2966,7 +2988,7 @@ fn try_decode_standard_population<'a>(
             &mut annotations,
             &consolidated_revolutions,
         ));
-    try_pass!(shared.ensure_a5_carriers(&scan.data, refusal));
+    try_pass!(shared.ensure_a5_carriers(ctx, &scan.data, refusal));
     let a5_carriers_ref = shared.a5_carriers.borrow();
     let a5_carriers = a5_carriers_ref.as_deref().unwrap_or(&[]);
     let built_pool = if shared.shared_freeform_pool.borrow().is_none() {
@@ -3225,19 +3247,19 @@ topology_failure.map(StandardTopologyFailure::message));
     }
     if source_jet_pcurves.unresolved_source_uses != 0 {
         report.losses.push(CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-            "{} source-owned spherical pcurve use(s) lacked a complete A20/A25 boundary binding",
+            "{} source-owned analytic pcurve use(s) lacked a complete A20/A25 boundary binding",
             source_jet_pcurves.unresolved_source_uses,
         )));
     }
     if source_jet_pcurves.unresolved_existing_uses != 0 {
         report.losses.push(CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-            "{} source-owned spherical pcurve use(s) retained their existing coedge bindings",
+            "{} source-owned analytic pcurve use(s) retained their existing coedge bindings",
             source_jet_pcurves.unresolved_existing_uses,
         )));
     }
     if source_jet_pcurves.unresolved_identity_collisions != 0 {
         report.losses.push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-            "{} source-owned spherical pcurve identity collision(s) were withheld",
+            "{} source-owned analytic pcurve identity collision(s) were withheld",
             source_jet_pcurves.unresolved_identity_collisions,
         )));
     }
@@ -4667,7 +4689,24 @@ fn attach_standard_topology(
         refusal,
         admission,
     } = inputs;
-    if supports.is_empty() {
+    let surface_indices = ir
+        .geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .map(|(index, surface)| (surface.id.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let whole = bindings
+        .iter()
+        .map(|(id, _, _)| {
+            surface_indices
+                .get(id)
+                .and_then(|&index| ir.geometry.surfaces.get(index))
+                .and_then(|surface| surface.geometry.solved())
+                .is_some_and(SolvedSurfaceGeometry::sphere_or_torus)
+        })
+        .collect::<Vec<_>>();
+    if supports.is_empty() && !whole.iter().any(|&w| w) {
         return Err(StandardTopologyFailure::NoCurveSupports.into());
     }
     let face_bounds = if face_bounds.len() == ir.geometry.faces.len() {
@@ -4685,18 +4724,11 @@ fn attach_standard_topology(
         body_kind,
         edge_samples,
         assumptions,
-    }) = StoredBoundaries::read(ctx, tables, spine, &owners)
+    }) = StoredBoundaries::read(ctx, tables, spine, &owners, &whole)
         .map_err(StandardTopologyError::Codec)?
     else {
         return Err(StandardTopologyFailure::NoTopologySolution.into());
     };
-    let surface_indices = ir
-        .geometry
-        .surfaces
-        .iter()
-        .enumerate()
-        .map(|(index, surface)| (surface.id.clone(), index))
-        .collect::<HashMap<_, _>>();
     if owners
         .iter()
         .flatten()

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::collections::HashMap;
+
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -9,7 +11,8 @@ use cadmpeg_ir::design::selection::{
     OccurrencePath, PickContext, PickTarget, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::ExternalDocument;
 
 use super::structure::Structure;
@@ -1199,4 +1202,63 @@ fn an_inner_state_that_does_not_transfer_is_counted() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn a_definition_outside_the_root_span_assigns_no_component() {
+    let mut stored = Stored::of_type(2, &[("CstAttr_Orientation", 2)]);
+    stored.value = Some(-4.0);
+    let families = [
+        plane(3, "_Reference", 1),
+        plane(NESTED_LINK, "_Related", -1),
+    ];
+    let mut structure = graph_structure(&test_constraint::product(2, &stored, &families))
+        .expect("product structure");
+    let outside_entity = 900;
+    for constraint in &mut structure.constraints.stated {
+        constraint.definition = outside_entity;
+    }
+    let root: ProductDefinitionId = "catia:model:product-definition#root"
+        .try_into()
+        .expect("root");
+    let child: ProductDefinitionId = "catia:model:product-definition#child"
+        .try_into()
+        .expect("child");
+    let outside: ProductDefinitionId = "catia:model:product-definition#outside"
+        .try_into()
+        .expect("outside");
+    let occurrence: OccurrenceId = "catia:product:occurrence#child"
+        .try_into()
+        .expect("occurrence");
+    let mut ir = CadIr::empty();
+    let mut root_definition = ProductDefinition::new(
+        root.clone(),
+        Storage::File {
+            document: ExternalDocument::default(),
+            source: None,
+        },
+    );
+    root_definition.occurrences.push(occurrence.clone());
+    ir.model.product_definitions.push(root_definition);
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(child.clone(), Storage::Embedded));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occurrence, child.clone(), None));
+    ir.model.product_definitions.push(ProductDefinition::new(
+        outside.clone(),
+        Storage::External(ExternalDocument::path("other.CATProduct")),
+    ));
+    let span = ir.spanned_definitions(&root);
+    assert!(span.len() > 1 && span.contains(child.as_str()), "{span:?}");
+    assert!(!span.contains(outside.as_str()), "{span:?}");
+    let mut definitions = HashMap::new();
+    definitions.insert(structure.definitions[0].entity_id, root);
+    definitions.insert(outside_entity, outside);
+    with_service_context(|ctx| {
+        super::joints::emit(ctx, &mut ir, &structure, &definitions).expect("joints");
+    });
+    let (feature, _) = only_joint(&ir);
+    assert!(feature.component.is_none(), "{:?}", feature.component);
 }

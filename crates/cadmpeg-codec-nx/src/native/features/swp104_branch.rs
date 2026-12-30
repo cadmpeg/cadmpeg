@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::branch_reference::{check_references, BranchReference, Target};
+use super::branch_reference::{check_references, take_branch_items, BranchReference, Target};
 use crate::om::{
     branch_items::BranchItems, reference_index::PayloadIndexToken, scalar::ShiftedBinary64,
     swp104_state::Swp104StateLane, Swp104PayloadLeadingBranch,
@@ -174,11 +174,7 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
         let [a, b, c, d] = std::array::from_fn::<_, 4, _>(|i| {
             ShiftedBinary64::from_wire(wire.scalars[i], *wire.raw_scalars[i])
         });
-        let members = wire
-            .members
-            .iter_mut()
-            .map(BranchReference::take_target)
-            .collect();
+        let members = take_branch_items(&mut wire.members)?;
         let branch = Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -190,7 +186,7 @@ impl TryFrom<FeatureSwp104LeadingBranchWire> for FeatureSwp104LeadingBranch {
                 wire.witnessed_count,
                 wire.state_lane.into_inner(),
             )?,
-            members: BranchItems::new(members).map_err(|error| format!("members: {error}"))?,
+            members,
             successor: wire.successor.take_target(),
             source_offset: wire.source_offset,
         };

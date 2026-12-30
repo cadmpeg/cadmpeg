@@ -123,12 +123,14 @@ pub(crate) fn project(
         .values()
         .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
+    let spanned = ir.spanned_definitions(&definition);
     ownership::assign(
         &mut features,
         objects,
         properties,
         &assembly.nodes.records,
         &ir.model.product_definitions,
+        &spanned,
         losses,
     );
     let mut grouped = history
@@ -226,18 +228,13 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let mut minted = joints.parameters;
-    let existing = document
-        .read
-        .parameters
-        .iter()
-        .chain(&minted)
-        .map(|parameter| parameter.id.clone())
-        .collect::<BTreeSet<_>>();
     minted.extend(component_pattern::parameters(
         &assembly.nodes.patterns,
         objects,
+        properties,
+        &document.read.parameters,
+        &minted,
         &source,
-        &existing,
         losses,
     )?);
     let mut parameters = parameters::project(
@@ -260,6 +257,7 @@ pub(crate) fn project(
         &assembly.nodes.patterns,
         &mut features,
         &operations::index(&parameters, &document.read.parameters),
+        &spanned,
         losses,
     );
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
@@ -1005,10 +1003,13 @@ fn feature(
     source: &Source<'_>,
     sheets: &BTreeMap<&FeatureId, Spreadsheet>,
 ) -> Feature {
-    let operation = match sheets.get(&read.id) {
+    let mut operation = match sheets.get(&read.id) {
         Some(sheet) => FeatureOperation::Spreadsheet(sheet.id.clone()),
         None => operation(read),
     };
+    if let FeatureOperation::Native { geometry, .. } = &mut operation {
+        *geometry = read.geometry;
+    }
     let placed = read.kind.starts_with("Part::")
         && !matches!(
             read.operation,

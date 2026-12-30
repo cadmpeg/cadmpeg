@@ -234,10 +234,7 @@ pub(super) fn resolving_definition<'a>(
     pick: &'a Picked,
 ) -> Option<&'a str> {
     let last = |path: &'a OccurrencePath| -> Option<&'a str> {
-        match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => index.records.prototype(occurrence.as_str()),
-            StepRef::Native(_) => None,
-        }
+        crate::validate::products::definitions::last_prototype(&index.records, path)
     };
     match &pick.context {
         None => owner.map(ProductDefinitionId::as_str),
@@ -1170,9 +1167,9 @@ fn check_target_order<'a>(
     );
 }
 
-/// Whether `target` is a stateless feature (§5.4), in every configuration
-/// of its scope, that `holder`, a member of an unordered container, picks
-/// from a selection anchored `Current`: the attachment depend-orders
+/// Whether `target` is a joint, or a stateless feature (§5.4) in every
+/// configuration of its scope, that `holder`, a member of an unordered
+/// container, picks from a selection anchored `Current`: the attachment depend-orders
 /// `target` before the member's `Current` selections (§5.3). The pick itself
 /// makes `holder` depend on `target`.
 fn attached(index: &DesignIndex<'_>, site: Site<'_>, holder: &str, target: &str) -> bool {
@@ -1182,7 +1179,8 @@ fn attached(index: &DesignIndex<'_>, site: Site<'_>, holder: &str, target: &str)
             index.place(MemberKey::Feature(holder)),
             Some((Container::Unordered { .. }, _))
         )
-        && stateless_everywhere(index, target)
+        && (matches!(index.operation(target), Some(FeatureOperation::Joint(_)))
+            || stateless_everywhere(index, target))
 }
 
 /// Whether `feature` is stateless (§5.4) in every configuration of its

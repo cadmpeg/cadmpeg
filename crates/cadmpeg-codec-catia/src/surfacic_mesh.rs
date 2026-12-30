@@ -54,7 +54,15 @@ pub(crate) fn attach(
             None => unread += 1,
         }
     }
-    let held = if stored_vertices_on_mesh(source, &read) {
+    let (vertices_hold, vertices_truncated) = stored_vertices_on_mesh(source, &read);
+    if vertices_truncated {
+        report
+            .losses
+            .push(CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.note(
+            "counted vertex table scan reached its local work budget before the end of the stream",
+        ));
+    }
+    let held = if vertices_hold {
         meshes_hold_faces(ir, &read)
     } else {
         vec![false; read.len()]
@@ -716,17 +724,21 @@ fn points_on_surface(
     })
 }
 
-fn stored_vertices_on_mesh(main: &[u8], tessellations: &[Tessellation]) -> bool {
-    let mut stored = counted_vertex_tables(main).into_iter().flatten().peekable();
+fn stored_vertices_on_mesh(main: &[u8], tessellations: &[Tessellation]) -> (bool, bool) {
+    let (tables, truncated) = counted_vertex_tables(main);
+    let mut stored = tables.into_iter().flatten().peekable();
     if stored.peek().is_none() {
-        return true;
+        return (true, truncated);
     }
     let mesh = tessellations
         .iter()
         .flat_map(mesh_points)
         .collect::<Vec<_>>();
     let index = MeshIndex::new(&mesh);
-    stored.all(|vertex| !index.corner_sites(vertex.get()).is_empty())
+    (
+        stored.all(|vertex| !index.corner_sites(vertex.get()).is_empty()),
+        truncated,
+    )
 }
 
 pub(crate) struct VertexBoxes {

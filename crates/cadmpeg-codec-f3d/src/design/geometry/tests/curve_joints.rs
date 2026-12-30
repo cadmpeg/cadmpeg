@@ -180,6 +180,33 @@ fn far_apart_curves_cost_no_pair_work() {
 }
 
 #[test]
+fn the_curves_beside_the_largest_group_lie_apart() {
+    let corner = [
+        line("a", (0.0, 0.0), (4.0, 0.0)),
+        line("b", (4.0, 0.0), (4.0, 3.0)),
+        line("c", (4.0, 3.0), (0.0, 3.0)),
+    ];
+    let away = [
+        line("d", (10.0, 0.0), (14.0, 0.0)),
+        line("e", (14.0, 0.0), (14.0, 3.0)),
+        line("f", (0.0, 9.0), (4.0, 9.0)),
+    ];
+    let detached = |curves: &[&SketchEntity]| {
+        super::super::detached_curves(curves, TOLERANCE, &ProfileGeometryWork::new())
+    };
+    let [bottom, right, top] = corner.each_ref();
+    let [far, beside_far, above] = away.each_ref();
+    assert_eq!(
+        detached(&[bottom, far, right, above, beside_far, top]),
+        Some(vec![false, true, false, true, true, false])
+    );
+    assert_eq!(
+        detached(&[bottom, right, far, beside_far, above]),
+        Some(vec![false, false, false, false, true])
+    );
+}
+
+#[test]
 fn a_boundary_use_holds_only_the_points_of_its_own_part() {
     let whole = line("whole", (0.0, 0.0), (10.0, 0.0));
     let spline = entity(

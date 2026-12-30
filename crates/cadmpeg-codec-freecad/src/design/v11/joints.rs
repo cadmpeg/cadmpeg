@@ -60,6 +60,7 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Joints {
     let products = Products::of(ir, objects, properties);
+    let spanned = ir.spanned_definitions(root);
     let mut shapes = None;
     let mut joints = Joints {
         features: Vec::new(),
@@ -300,7 +301,10 @@ pub(super) fn project(
                 joints.features.push(Feature {
                     name: source.label(record.object()),
                     suppressed: record.parameters().suppressed().map(Dimension::Literal),
-                    component: (definition != root).then(|| definition.clone()),
+                    component: (definition != root
+                        && spanned.len() > 1
+                        && spanned.contains(definition.as_str()))
+                    .then(|| definition.clone()),
                     native_ref: native_record_id(record.object().to_owned()),
                     ..Feature::new(
                         id,
@@ -563,7 +567,7 @@ fn reslotted(placement: FiniteFrame, from: FiniteFrame, to: FiniteFrame) -> Fini
         .unwrap_or(placement)
 }
 
-const CONFUSION: f64 = 1e-7;
+use crate::native::CONFUSION_MM as CONFUSION;
 
 fn key(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)

@@ -55,6 +55,13 @@ pub(super) fn native_carrier_face_sense(
     loop_orientation: &BTreeMap<u32, OrientedLoop>,
 ) -> Option<Sense> {
     let reverse_chart = carrier_chart_reversed(graph, face)?;
+    if face.loops.is_empty() {
+        return Some(if reverse_chart {
+            Sense::Reversed
+        } else {
+            Sense::Forward
+        });
+    }
     let mut outer = None;
     for loop_id in &face.loops {
         let loop_ = graph.loops.get(loop_id)?;
@@ -87,10 +94,16 @@ pub(super) fn ownership_plan(
     let mut face_ids = HashSet::new();
 
     let mut loop_owners = HashMap::<u32, usize>::new();
+    let mut whole = Vec::with_capacity(graph.faces.len());
     for (face_index, face) in graph.faces.iter().enumerate() {
-        if !face_ids.insert(face.object_id) || face.loops.is_empty() {
+        let is_whole = matches!(
+            graph.surfaces.get(&face.surface),
+            Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+        );
+        if !face_ids.insert(face.object_id) || (face.loops.is_empty() && !is_whole) {
             return Ok(None);
         }
+        whole.push(is_whole);
         for loop_id in &face.loops {
             if loop_owners.insert(*loop_id, face_index).is_some() {
                 return Ok(None);
@@ -115,7 +128,7 @@ pub(super) fn ownership_plan(
             edge_uses.push((face, member.edge));
         }
     }
-    let groups = face_groups(ctx, graph.faces.len(), &edge_uses)?;
+    let groups = face_groups(ctx, graph.faces.len(), &edge_uses, &whole)?;
     Ok(Some(OwnershipPlan {
         bodies: vec![BodyPlan {
             group: None,
@@ -450,6 +463,98 @@ pub(super) fn emit_faces(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::graph::{B5Face, B5Graph, B5Surface};
+    use cadmpeg_ir::topology::BodyKind;
+
+    fn closed_carrier(surface: B5Surface) -> B5Graph {
+        let mut surfaces = std::collections::BTreeMap::new();
+        surfaces.insert(2, surface);
+        B5Graph {
+            complete: true,
+            faces: vec![B5Face {
+                object_id: 1,
+                surface: 2,
+                loops: Vec::new(),
+                terminal_control: None,
+            }],
+            face_records: std::collections::BTreeMap::new(),
+            loops: std::collections::BTreeMap::new(),
+            pcurves: std::collections::BTreeMap::new(),
+            opaque_pcurves: std::collections::BTreeMap::new(),
+            implicit_pcurves: std::collections::BTreeMap::new(),
+            surfaces,
+            surface_aliases: std::collections::BTreeMap::new(),
+            surface_copies: std::collections::BTreeMap::new(),
+            chart_senses: std::collections::BTreeMap::new(),
+            offset_surfaces: std::collections::BTreeMap::new(),
+            extrusion_surfaces: std::collections::BTreeMap::new(),
+            revolution_profiles: std::collections::BTreeMap::new(),
+            supported_surfaces: std::collections::BTreeMap::new(),
+            parameter_incidences: std::collections::BTreeMap::new(),
+            edges: std::collections::BTreeMap::new(),
+            vertex_incidence_links: std::collections::BTreeMap::new(),
+            vertices: crate::families::b5::graph::vertex_refs::B5Vertices::default(),
+            edge_parameter_incidences: std::collections::BTreeMap::new(),
+            vertex_residuals: std::collections::BTreeMap::new(),
+            vertex_gaps: std::collections::BTreeMap::new(),
+            profiles: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn sphere() -> B5Surface {
+        use crate::test_support::test_b5 as b5;
+        B5Surface::Sphere {
+            center: b5::point([0.0, 0.0, 0.0]),
+            frame: b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            direction_y: b5::unit([0.0, 1.0, 0.0]),
+            radius: b5::positive_length(5.0),
+            azimuth_range: b5::increasing([0.0, std::f64::consts::TAU]),
+            latitude_range: b5::increasing([
+                -std::f64::consts::FRAC_PI_2,
+                std::f64::consts::FRAC_PI_2,
+            ]),
+            construction_radius: b5::positive_length(8.0),
+            chart_origin: b5::finite(0.0),
+        }
+    }
+
+    fn torus() -> B5Surface {
+        use crate::test_support::test_b5 as b5;
+        B5Surface::Torus {
+            center: b5::point([0.0, 0.0, 0.0]),
+            frame: b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            direction_y: b5::exact_unit([0.0, 1.0, 0.0]),
+            major_radius: b5::positive_length(4.0),
+            minor_radius: b5::positive_length(1.0),
+            major_angular_range: b5::increasing([0.0, std::f64::consts::TAU]),
+            major_angular_domain: b5::increasing([0.0, std::f64::consts::TAU]),
+            minor_angular_range: b5::increasing([0.0, std::f64::consts::TAU]),
+            minor_angular_domain: b5::increasing([0.0, std::f64::consts::TAU]),
+            major_scale: b5::positive(1.0),
+            minor_scale: b5::positive(1.0),
+        }
+    }
+
+    #[test]
+    fn a_complete_sphere_or_torus_without_loops_is_a_solid() {
+        let kind = |surface| {
+            crate::test_support::with_service_context(|ctx| {
+                super::ownership_plan(ctx, &closed_carrier(surface))
+            })
+            .expect("ownership plan")
+        };
+        let sphere = kind(sphere()).expect("a complete sphere is owned");
+        assert_eq!(sphere.bodies[0].kind, BodyKind::Solid);
+        let torus = kind(torus()).expect("a complete torus is owned");
+        assert_eq!(torus.bodies[0].kind, BodyKind::Solid);
+        assert!(kind(B5Surface::Unknown {
+            family: 0,
+            class: 0,
+            payload: Vec::new(),
+        })
+        .is_none());
+    }
+
     #[test]
     fn two_faces_that_traverse_an_edge_in_one_direction_get_opposite_senses() {
         let bytes = include_bytes!(concat!(

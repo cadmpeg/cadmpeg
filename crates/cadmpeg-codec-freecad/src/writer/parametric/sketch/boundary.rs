@@ -10,7 +10,7 @@ use cadmpeg_ir::numeric::planar::{orientation, segments_intersect};
 use super::{refuse, Curve};
 
 fn key(p: Point2) -> [u64; 2] {
-    [p.u, p.v].map(|x| if x == 0.0 { 0 } else { x.to_bits() })
+    [p.u, p.v].map(|x| cadmpeg_ir::math::normalize_zero(x).to_bits())
 }
 
 pub(super) fn check(geometry: &[Curve]) -> Result<(), CodecError> {

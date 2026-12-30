@@ -541,3 +541,263 @@ End-of-ASM-data\n";
     })
     .unwrap();
 }
+
+#[test]
+fn cacheless_sumsur_support_resolves_intersection_support_surface() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::math::Point3;
+
+    // Record 7 (subtype ref 0): cacheless sumsur (straight along +X in [0, 10], straight-nurbs along +Y in [0, 10]).
+    // Record 8: surfintcur lying on z=0 plane and sumsur along u=t, v=t (t in [0, 10]).
+    let source = "600 0 13 0\n\
+1 T 4 ACIS 1 D\n\
+1 1e-6 1e-10\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 $-1 $4 $2 $-1 $7 forward single #\n\
+loop $-1 $-1 $5 $3 #\n\
+coedge $-1 $5 $5 $-1 $6 forward $4 $-1 #\n\
+edge $-1 $9 0 $10 10 $5 $8 forward 7 unknown #\n\
+spline-surface $-1 forward { sumsur \
+straight 0 0 0 1 0 0 I I \
+intcurve forward { exactcur full nubs 1 open 2 0 1 10 1 0 0 0 0 10 0 0 null_surface null_surface nullbs nullbs I I 0 0 0 I I } I I \
+0 0 0 none F 0 F 10 F 0 F 10 OPEN OPEN NON_SINGULAR NON_SINGULAR 0 0 0 0 0 0 } I I I I #\n\
+intcurve-curve $-1 forward { surfintcur full \
+nubs 1 open 2 0 1 10 1 0 0 0 10 10 0 0 \
+spline forward { ref 0 } I I I I \
+plane 0 0 0 0 0 1 1 0 0 forward_v I I I I \
+nubs 1 open 2 0 1 10 1 0 0 10 10 \
+nullbs \
+F 0 F 10 0 0 0 } I I #\n\
+vertex $-1 $6 $11 #\n\
+vertex $-1 $6 $12 #\n\
+point $-1 0 0 0 #\n\
+point $-1 10 10 0 #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let brep = decode_parsed(ctx, &parsed, source.as_bytes());
+        assert_eq!(brep.procedural_curves.len(), 1);
+        let pc = &brep.procedural_curves[0].1;
+        assert_eq!(
+            pc.unmapped_support_sides().count(),
+            0,
+            "cacheless sumsur side with pcurve must emit a neutral Sum support surface"
+        );
+        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+            context,
+            ..
+        } = pc.definition()
+        else {
+            panic!("expected intersection procedural curve");
+        };
+        let support_id = context.sides()[0]
+            .surface
+            .as_ref()
+            .expect("side 0 support surface should be emitted")
+            .clone();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.geometry.points = brep.points;
+        ir.geometry.curves = brep.curves;
+        ir.geometry.procedural_curves = brep
+            .procedural_curves
+            .into_iter()
+            .map(|(_, curve)| curve)
+            .collect();
+        ir.geometry.pcurves = brep.pcurves;
+        ir.geometry.surfaces = brep.surfaces;
+        ir.geometry.procedural_surfaces = brep
+            .procedural_surfaces
+            .into_iter()
+            .map(|(_, surface)| surface)
+            .collect();
+        let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+        let pt = cadmpeg_ir::eval::model_surface_point_by_id(
+            EvaluationAdmission::Standard,
+            &index,
+            &support_id,
+            4.0,
+            4.0,
+        )
+        .expect("emitted sum support evaluates")
+        .get();
+        let expected = Point3::new(4.0, 4.0, 0.0);
+        assert!(
+            pt.distance(expected) < 1.0e-9,
+            "sum support(4, 4) = {pt:?}, expected {expected:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_rbblnsur_with_summary_tail_decodes_as_blend() {
+    let source = "500 0 1 0\n\
+7 Unknown 13 ACIS 5.0.1 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 reversed { rbblnsur \
+11 blendsupsur cone 0 0 0 0 0 1 5 0 0 1 I I 0 1 5 forward I I I I null_curve nullbs 0 0 0 \
+11 blendsupsur plane 0 0 0 0 1 0 1 0 0 forward_v I I I I null_curve nullbs 0 0 0 \
+ellipse 0 0 0 0 0 1 5 0 0 1 F 0 F 1.5707963267948966 \
+-2 -2 no_radius F 0 F 1 I I 1 0.05 0.04 1 \
+summary 3 0 0.5 1 2 0 1 0.04 OPEN OPEN NON_SINGULAR NON_SINGULAR \
+0 0 0 0 0 0 } I I I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+        )
+        .expect("unstamped rbblnsur with summary tail should decode")
+        .unwrap();
+        assert_eq!(
+            decoded.cache_fit_tolerance(),
+            None,
+            "summary tail carries no solved surface cache fit tolerance"
+        );
+        let crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition::Blend {
+            supports,
+            spine,
+            radius_offsets,
+            cross_section,
+            native,
+        } = decoded.definition()
+        else {
+            panic!("expected Blend definition");
+        };
+        assert!(supports[0].is_some() && supports[1].is_some());
+        assert!(spine.is_some());
+        assert_eq!(*radius_offsets, [-2.0, -2.0]);
+        assert_eq!(
+            *cross_section,
+            cadmpeg_ir::geometry::blends::BlendCrossSection::Circular
+        );
+        assert!(native.is_none());
+    })
+    .unwrap();
+}
+
+#[test]
+fn save_format_106_numeric_bounds_decode_spline_intcurve_and_pcurve_geometrically() {
+    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
+    use cadmpeg_ir::math::Point3;
+
+    // Quarter-cylinder patch encoded as rational 2x1 B-spline surface with
+    // numeric optional bounds (`0` absent, `1 <value>` present), matching
+    // legacy ACIS 106 serialization.
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let source = format!(
+        "106 10 1 0\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $1 #\n\
+face $-1 $-1 $4 $2 $-1 $5 0 0 #\n\
+loop $-1 $-1 $6 $3 #\n\
+spline-surface $-1 0 {{ exactsur nurbs 2 1 both open open none none 2 2 \
+0 2 1 2 0 1 10 1 \
+10 0 0 1 10 10 0 {w} 0 10 0 1 \
+10 0 10 1 10 10 10 {w} 0 10 10 1 0 }} 1 0 1 1 1 0 1 10 #\n\
+coedge $-1 $6 $6 $-1 $7 0 $4 $8 #\n\
+edge $-1 $9 $10 $6 $11 0 #\n\
+pcurve $-1 0 0 {{ exppc nubs 1 open 2 0 1 1 1 0 0 1 0 0 spline 0 {{ ref 0 }} 1 0 1 1 1 0 1 10 }} 0 0 #\n\
+vertex $-1 $7 $12 #\n\
+vertex $-1 $7 $13 #\n\
+intcurve-curve $-1 0 {{ exactcur nurbs 2 open 2 0 2 1 2 \
+10 0 0 1 10 10 0 {w} 0 10 0 1 0 null_surface null_surface nullbs nullbs }} 1 0 1 1 #\n\
+point $-1 10 0 0 #\n\
+point $-1 0 10 0 #\n\
+End-of-ACIS-data\n"
+    );
+    let eval_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.legacy_cache_tail_records, 0);
+        let brep = decode_parsed(ctx, &parsed, source.as_bytes());
+        assert_eq!(brep.surfaces.len(), 1);
+        assert_eq!(brep.curves.len(), 1);
+        assert_eq!(brep.pcurves.len(), 1);
+        assert!(
+            brep.surfaces[0].geometry.solved().is_some(),
+            "spline-surface must decode to a solved NURBS surface"
+        );
+        assert!(
+            brep.curves[0].geometry.solved().is_some(),
+            "intcurve-curve must decode to a solved NURBS curve"
+        );
+        let surface = &brep.surfaces[0].geometry;
+        let curve = &brep.curves[0].geometry;
+        let pcurve = &brep.pcurves[0].geometry;
+        for i in 0..=8 {
+            let t = f64::from(i) / 8.0;
+            let uv = pcurve_uv(&eval_ctx, pcurve, t).unwrap().get();
+            let on_surf = surface_point(&eval_ctx, surface, uv.u, uv.v).unwrap().get();
+            let on_curve = curve_point(&eval_ctx, curve, t).unwrap().get();
+            let dist = Point3::distance(on_surf, on_curve);
+            assert!(dist < 1.0e-12, "t={t}: dist={dist}");
+        }
+        let v0 = brep.points[0].position().get();
+        let v1 = brep.points[1].position().get();
+        let c0 = curve_point(&eval_ctx, curve, 0.0).unwrap().get();
+        let c1 = curve_point(&eval_ctx, curve, 1.0).unwrap().get();
+        assert!(Point3::distance(c0, v0) < 1.0e-12);
+        assert!(Point3::distance(c1, v1) < 1.0e-12);
+    })
+    .unwrap();
+}
+
+#[test]
+fn cacheless_rbblnsur_intersection_support_resolves_to_blend_slot() {
+    let source = "500 0 1 0\n\
+7 Unknown 13 ACIS 5.0.1 NT 24 Wed Aug 11 22:26:29 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 reversed { rbblnsur \
+11 blendsupsur cone 0 0 0 0 0 1 5 0 0 1 I I 0 1 5 forward I I I I null_curve nullbs 0 0 0 \
+11 blendsupsur plane 0 0 0 0 1 0 1 0 0 forward_v I I I I null_curve nullbs 0 0 0 \
+ellipse 0 0 0 0 0 1 5 0 0 1 F 0 F 1.5707963267948966 \
+-2 -2 no_radius F 0 F 1 I I 1 0.05 0.04 1 \
+summary 3 0 0.5 1 2 0 1 0.04 OPEN OPEN NON_SINGULAR NON_SINGULAR \
+0 0 0 0 0 0 } I I I I #\n\
+intcurve-curve $-1 forward { surfintcur full nubs 1 open 2 0 1 1 1 \
+0 0 0 1 0 0 0.001 \
+spline forward { ref 0 } I I I I \
+plane 0 0 0 0 0 1 1 0 0 forward_v I I I I \
+nubs 1 open 2 0 1 1 1 0 2 1 5 nullbs \
+F 0 F 1 0 0 0 } I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_curve::procedural_curve_resolving_refs(
+            ctx,
+            &parsed.records[1].tokens,
+            &table,
+        )
+        .expect("surfintcur should decode")
+        .unwrap();
+        let crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(context, _) =
+            decoded.construction
+        else {
+            panic!("expected Intersection construction");
+        };
+        assert!(
+            matches!(
+                &context.surfaces[0],
+                crate::nurbs::proc_curve::SupportSlot::Blend(_)
+            ),
+            "cacheless rbblnsur support should resolve to SupportSlot::Blend"
+        );
+        let pcurve = context.pcurves[0]
+            .as_ref()
+            .expect("blend support pcurve should be retained");
+        let poles = pcurve.control_points();
+        assert_eq!(poles[0].get(), cadmpeg_ir::math::Point2::new(2.0, 0.0));
+        assert_eq!(poles[1].get(), cadmpeg_ir::math::Point2::new(5.0, 1.0));
+    })
+    .unwrap();
+}

@@ -14,14 +14,16 @@ use cadmpeg_ir::scalar::{
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, warn_checksum,
-    warn_direct_checksum, ArchiveVersion, BoundedReader, FramingError,
+    checked_count_bytes, checksum_note, open_long_chunk, warn_checksum, ArchiveVersion,
+    BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
 };
 use crate::records::{OpaqueRecord, Record, Table};
-use crate::wire::{finite, read_finite, read_uuid_list, uuid, DecoderBound, Uuid};
+use crate::wire::{
+    finite, read_finite, read_finite_array, read_uuid_list, uuid, DecoderBound, Uuid,
+};
 
 // resource-cap: MAX_STRING_BYTES = 2
 const MAX_STRING_BYTES: usize = 1 << 20;
@@ -883,15 +885,17 @@ fn finite_array<const N: usize>(
 }
 
 pub(crate) fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, FramingError> {
-    let offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    Ok(Point3(finite_array(offset, values, "point")?))
+    Ok(Point3(FiniteVector::from(read_finite_array::<
+        3,
+        FiniteReal,
+    >(reader, "point")?)))
 }
 
 pub(crate) fn vector(reader: &mut BoundedReader<'_>) -> Result<Vector3, FramingError> {
-    let offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    Ok(Vector3(finite_array(offset, values, "vector")?))
+    Ok(Vector3(FiniteVector::from(read_finite_array::<
+        3,
+        FiniteReal,
+    >(reader, "vector")?)))
 }
 
 pub(crate) fn interval(reader: &mut BoundedReader<'_>) -> Result<Interval, FramingError> {
@@ -1026,20 +1030,14 @@ fn parse_layer_extensions(
     parent_id: Option<Uuid>,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<LayerPerViewportSettings>, FramingError> {
-    let outer = chunk_at(
+    let (outer, mut outer_reader) = open_long_chunk(
         data,
         descriptor.payload_range.start,
         descriptor.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "layer extensions payload is not a long anonymous chunk",
     )?;
-    if outer.short() || outer.typecode != ANONYMOUS {
-        return Err(FramingError::structural(
-            outer.header_start,
-            "layer extensions payload is not a long anonymous chunk",
-        ));
-    }
-    let mut outer_reader = BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let major = outer_reader.i32()?;
     let minor = outer_reader.i32()?;
     if major != 1 || minor < 0 {
@@ -1048,34 +1046,19 @@ fn parse_layer_extensions(
             "layer extensions version is unsupported",
         ));
     }
-    let count = outer_reader.i32()?;
-    let count = checked_count_bytes(
-        count,
-        1,
-        outer_reader.remaining(),
-        MAX_ARRAY_ITEMS,
-        outer_reader.position(),
-    )?;
+    let count = outer_reader.checked_count(1, MAX_ARRAY_ITEMS)?;
     let parent_is_nil = parent_id.is_none_or(Uuid::is_nil);
 
     let mut values = Vec::new();
     let mut entry_ranges = Vec::new();
 
     for _ in 0..count {
-        let entry = chunk_at(
-            data,
-            outer_reader.position(),
-            outer.body().end,
+        let entry = crate::chunks::anonymous_chunk(
+            &outer_reader,
             archive,
-            false,
+            "layer extensions entry is not a long anonymous chunk",
         )?;
-        if entry.short() || entry.typecode != ANONYMOUS {
-            return Err(FramingError::structural(
-                entry.header_start,
-                "layer extensions entry is not a long anonymous chunk",
-            ));
-        }
-        warn_checksum(data, &entry, "layer extensions entry", warnings)?;
+        warn_checksum(data, &entry, &[], "layer extensions entry", warnings)?;
         entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(data, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
@@ -1173,10 +1156,10 @@ fn parse_layer_extensions(
                 persistent_visibility,
             });
         }
-        outer_reader.skip(entry.next_offset() - outer_reader.position())?;
+        outer_reader.advance_past(&entry)?;
     }
     outer_reader.skip_remaining()?;
-    warn_direct_checksum(data, &outer, &entry_ranges, "layer extensions", warnings)?;
+    warn_checksum(data, &outer, &entry_ranges, "layer extensions", warnings)?;
     values.sort_by(|a, b| {
         a.viewport_id
             .cmp(&b.viewport_id)
@@ -1464,17 +1447,16 @@ fn anonymous_payload<'a>(
     label: &str,
     warnings: &mut Diagnostics,
 ) -> Result<(BoundedReader<'a>, Range<usize>), FramingError> {
-    let start = reader.position();
-    let chunk = chunk_at(data, start, reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            start,
-            format!("{label} must be a long anonymous chunk"),
-        ));
-    }
-    warn_checksum(data, &chunk, label, warnings)?;
-    let payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    reader.skip(chunk.next_offset() - start)?;
+    let (chunk, payload) = crate::chunks::open_long_chunk(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        format!("{label} must be a long anonymous chunk"),
+    )?;
+    warn_checksum(data, &chunk, &[], label, warnings)?;
+    reader.advance_past(&chunk)?;
     Ok((payload, chunk.range()))
 }
 
@@ -1513,14 +1495,7 @@ fn parse_plugin_list(
                 ));
             }
             let mut untyped_suffix = version.1 > 0;
-            let count_offset = reader.position();
-            let count = crate::chunks::checked_count_bytes(
-                reader.i32()?,
-                1,
-                reader.remaining(),
-                MAX_ARRAY_ITEMS,
-                count_offset,
-            )?;
+            let count = reader.checked_count(1, MAX_ARRAY_ITEMS)?;
             let mut plugins = Vec::with_capacity(count);
             for _ in 0..count {
                 let (mut payload, range) =
@@ -2064,19 +2039,11 @@ pub(crate) struct RenderingChannel {
 }
 
 fn rendering_chunk(
-    data: &[u8],
     reader: &BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<crate::chunks::Chunk, FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} must be anonymous"),
-        ));
-    }
-    Ok(chunk)
+    crate::chunks::anonymous_chunk(reader, archive, format!("{label} must be anonymous"))
 }
 
 fn rendering_count(reader: &mut BoundedReader<'_>) -> Result<usize, FramingError> {
@@ -2105,8 +2072,8 @@ pub(crate) fn read_rendering_channel(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, RenderingChannel), FramingError> {
-    let chunk = rendering_chunk(data, reader, archive, "rendering mapping channel")?;
-    rendering_checksum(checksum_note(data, &chunk)?, warnings);
+    let chunk = rendering_chunk(reader, archive, "rendering mapping channel")?;
+    rendering_checksum(checksum_note(data, &chunk, &[])?, warnings);
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     if payload.i32()? != 1 {
         return Err(FramingError::unsupported(
@@ -2133,7 +2100,7 @@ pub(crate) fn read_rendering_channel(
         None
     };
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((
         chunk.range(),
         RenderingChannel {
@@ -2152,7 +2119,7 @@ pub(crate) fn parse_rendering_attributes(
     warnings: &mut Diagnostics,
 ) -> Result<RenderingAttributes, FramingError> {
     let start = reader.position();
-    let chunk = rendering_chunk(data, reader, archive, "rendering attributes")?;
+    let chunk = rendering_chunk(reader, archive, "rendering attributes")?;
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = payload.i32()?;
     let minor = payload.i32()?;
@@ -2167,7 +2134,7 @@ pub(crate) fn parse_rendering_attributes(
     let mut non_finite = None;
     let mut children = Vec::new();
     for _ in 0..rendering_count(&mut payload)? {
-        let material = rendering_chunk(data, &payload, archive, "rendering material reference")?;
+        let material = rendering_chunk(&payload, archive, "rendering material reference")?;
         let mut material_payload =
             BoundedReader::new(data, material.body().start, material.body().end)?;
         let material_major = material_payload.i32()?;
@@ -2206,7 +2173,7 @@ pub(crate) fn parse_rendering_attributes(
         };
         material_payload.skip_remaining()?;
         rendering_checksum(
-            direct_checksum_note(data, &material, &obsolete_mappings)?,
+            checksum_note(data, &material, &obsolete_mappings)?,
             warnings,
         );
         values.materials.push(RenderingMaterial {
@@ -2215,11 +2182,11 @@ pub(crate) fn parse_rendering_attributes(
             back_face,
         });
         children.push(material.range());
-        payload.skip(material.next_offset() - payload.position())?;
+        payload.advance_past(&material)?;
     }
     if object {
         for _ in 0..rendering_count(&mut payload)? {
-            let mapping = rendering_chunk(data, &payload, archive, "rendering mapping reference")?;
+            let mapping = rendering_chunk(&payload, archive, "rendering mapping reference")?;
             let mut mapping_payload =
                 BoundedReader::new(data, mapping.body().start, mapping.body().end)?;
             let mapping_major = mapping_payload.i32()?;
@@ -2247,13 +2214,10 @@ pub(crate) fn parse_rendering_attributes(
                 channels.push(channel);
             }
             mapping_payload.skip_remaining()?;
-            rendering_checksum(
-                direct_checksum_note(data, &mapping, &channel_ranges)?,
-                warnings,
-            );
+            rendering_checksum(checksum_note(data, &mapping, &channel_ranges)?, warnings);
             values.mappings.push(RenderingMapping { plugin, channels });
             children.push(mapping.range());
-            payload.skip(mapping.next_offset() - payload.position())?;
+            payload.advance_past(&mapping)?;
         }
         if minor >= 2 {
             if !payload.bool()? {
@@ -2268,8 +2232,8 @@ pub(crate) fn parse_rendering_attributes(
         }
     }
     payload.skip_remaining()?;
-    rendering_checksum(direct_checksum_note(data, &chunk, &children)?, warnings);
-    reader.skip(chunk.next_offset() - reader.position())?;
+    rendering_checksum(checksum_note(data, &chunk, &children)?, warnings);
+    reader.advance_past(&chunk)?;
     Ok(RenderingAttributes {
         range: start..reader.position(),
         values: match non_finite {
@@ -2288,16 +2252,13 @@ fn begin_direct_object<'a>(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let chunk = crate::chunks::chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} must be an object chunk"),
-        ));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    Ok((chunk, payload, version))
+    crate::chunks::open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        format!("{label} must be an object chunk"),
+    )
 }
 
 fn skip_model_attributes(
@@ -2306,20 +2267,21 @@ fn skip_model_attributes(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, FramingError> {
-    let chunk = crate::chunks::chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if chunk.typecode != MODEL_ATTRIBUTES || chunk.short() {
-        return Err(FramingError::structural(
-            payload.position(),
-            "missing model-component attributes chunk",
-        ));
-    }
-    if let Some(warning) = checksum_note(data, &chunk)? {
+    let chunk = crate::chunks::long_chunk_at(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        MODEL_ATTRIBUTES,
+        "missing model-component attributes chunk",
+    )?;
+    if let Some(warning) = checksum_note(data, &chunk, &[])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
         );
     }
-    payload.skip(chunk.next_offset() - payload.position())?;
+    payload.advance_past(&chunk)?;
     Ok(chunk.range())
 }
 
@@ -2441,13 +2403,13 @@ pub(crate) fn parse_direct_linetype<'a>(
         read_linetype_style(&mut payload, version.1, |_| {})?;
     }
     payload.skip_remaining()?;
-    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
+    if let Some(warning) = checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
         );
     }
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(EmbeddedDescriptor {
         source: SourceRange {
             range: chunk.range(),
@@ -2549,13 +2511,13 @@ pub(crate) fn parse_direct_section_style<'a>(
         let _next_item = payload.u8()?;
     }
     payload.skip_remaining()?;
-    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
+    if let Some(warning) = checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
         );
     }
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(EmbeddedDescriptor {
         source: SourceRange {
             range: chunk.range(),
@@ -3175,6 +3137,30 @@ pub(crate) fn scaled_coordinate(
     } else {
         Unscaled::NonFinite
     })
+}
+
+pub(crate) fn scaled_framing_coordinate(
+    value: f64,
+    scale: MillimeterScale,
+    offset: usize,
+    label: &str,
+) -> Result<FiniteReal, FramingError> {
+    scaled_coordinate(value, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            offset,
+            format!("scaled {label} is invalid"),
+        ))
+    })
+}
+
+pub(crate) fn read_scaled_length(
+    reader: &mut BoundedReader<'_>,
+    scale: MillimeterScale,
+    label: &str,
+) -> Result<FiniteReal, FramingError> {
+    let offset = reader.position();
+    let value = reader.f64()?;
+    scaled_framing_coordinate(value, scale, offset, label)
 }
 
 pub(crate) fn scaled_point(

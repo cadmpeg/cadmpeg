@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -66,6 +69,13 @@
                       }
                     }
                   }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#25af6c43944b8025:6"
+                  },
+                  null
                 ]
               ],
               "owners": {
@@ -2666,6 +2676,31 @@
                   {
                     "kind": "body",
                     "value": "solidcraft:cache:body#dd661e55794eda8b"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#25af6c43944b8025:6"
+                  },
+                  {
+                    "name": {
+                      "kind": "generated",
+                      "value": {
+                        "feature": "solidcraft:design:feature#2",
+                        "kind": "face",
+                        "role": {
+                          "kind": "side"
+                        }
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#dd661e55794eda8b:1"
                   },
                   null
                 ]
@@ -6129,6 +6164,8 @@
           }
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [
         [
           {
@@ -6144,6 +6181,24 @@
                 "kind": "body",
                 "role": {
                   "kind": "body"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "solidcraft:cache:face#dd661e55794eda8b:1"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "solidcraft:design:feature#2",
+                "kind": "face",
+                "role": {
+                  "kind": "side"
                 }
               }
             }
@@ -6187,7 +6242,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -9347,6 +9403,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -9898,7 +9955,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "a0b6fd4a16e13ef867e30a04d1ee69e598452643e37e0a1133cbd2179d102f71",
+    "content_digest": "7cce160f5bdb5855d28623cbc26a8ae7873d3370a4c817ed9e689fb998c1cec7",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

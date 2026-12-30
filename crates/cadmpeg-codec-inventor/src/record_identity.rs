@@ -49,12 +49,44 @@ pub(crate) struct RecordIdentity {
     pub(crate) type_id: RecordTypeId,
 }
 
+pub(crate) fn write_record_id(
+    out: &mut impl std::fmt::Write,
+    kind: &str,
+    segment_token: &impl std::fmt::Display,
+    record_ordinal: u32,
+) -> std::fmt::Result {
+    write!(out, "inventor:pmdc:{kind}#{segment_token}-{record_ordinal}")
+}
+
+pub(crate) fn record_id(
+    kind: &str,
+    segment_token: impl std::fmt::Display,
+    record_ordinal: u32,
+) -> String {
+    let mut text = String::new();
+    // Writing into a String does not fail. The format string stays in `write_record_id`.
+    write_record_id(&mut text, kind, &segment_token, record_ordinal).unwrap_or(());
+    text
+}
+
 impl RecordIdentity {
-    fn id(&self, kind: &str) -> String {
-        format!(
-            "inventor:pmdc:{kind}#{}-{}",
-            self.segment_token, self.record_ordinal
-        )
+    pub(crate) fn id(&self, kind: &str) -> String {
+        record_id(kind, &self.segment_token, self.record_ordinal)
+    }
+
+    pub(crate) fn admit(
+        ctx: &DecodeContext<'_>,
+        type_id: [u8; 16],
+        segment_token: &IdentityKey,
+        record_ordinal: u32,
+        operation: &'static str,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, operation)?;
+        Ok(Self {
+            segment_token: segment_token.clone(),
+            record_ordinal,
+            type_id: RecordTypeId::from_bytes(type_id),
+        })
     }
 
     pub(crate) fn key(&self) -> Result<IdentityKey, CodecError> {
@@ -74,20 +106,27 @@ pub(crate) struct Located<T> {
 }
 
 impl<T> Located<T> {
+    pub(crate) fn with_identity(value: T, identity: RecordIdentity) -> Self {
+        Self {
+            identity,
+            payload: value,
+        }
+    }
+
     pub(crate) fn new(
         value: T,
         type_id: RecordTypeId,
         segment_token: IdentityKey,
         record_ordinal: u32,
     ) -> Self {
-        Self {
-            identity: RecordIdentity {
+        Self::with_identity(
+            value,
+            RecordIdentity {
                 segment_token,
                 record_ordinal,
                 type_id,
             },
-            payload: value,
-        }
+        )
     }
 
     pub(crate) fn edit(&mut self, change: impl FnOnce(&mut T)) {
@@ -122,14 +161,14 @@ pub(crate) fn push_record<T>(
     record: &RseRecordFrame<'_>,
     operation: &'static str,
 ) -> Result<(), CodecError> {
-    ctx.charge_entities(1, operation)?;
-
-    records.push(Located::new(
-        value,
-        RecordTypeId::from_bytes(record.type_id),
-        segment_token.clone(),
+    let identity = RecordIdentity::admit(
+        ctx,
+        record.type_id,
+        segment_token,
         record.ordinal,
-    ));
+        operation,
+    )?;
+    records.push(Located::with_identity(value, identity));
     Ok(())
 }
 
@@ -140,12 +179,13 @@ pub(crate) fn push_identity(
     record: &RseRecordFrame<'_>,
     operation: &'static str,
 ) -> Result<(), CodecError> {
-    ctx.charge_entities(1, operation)?;
-    records.push(RecordIdentity {
-        segment_token: segment_token.clone(),
-        record_ordinal: record.ordinal,
-        type_id: RecordTypeId::from_bytes(record.type_id),
-    });
+    records.push(RecordIdentity::admit(
+        ctx,
+        record.type_id,
+        segment_token,
+        record.ordinal,
+        operation,
+    )?);
     Ok(())
 }
 
@@ -179,12 +219,11 @@ struct LocatedId<'a, T: RecordPayload> {
 
 impl<T: RecordPayload> std::fmt::Display for LocatedId<'_, T> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
+        write_record_id(
             formatter,
-            "inventor:pmdc:{}#{}-{}",
             T::KIND,
-            self.identity.segment_token,
-            self.identity.record_ordinal
+            &self.identity.segment_token,
+            self.identity.record_ordinal,
         )
     }
 }
@@ -306,5 +345,23 @@ mod tests {
         )
         .expect("append the parsed record");
         assert_eq!(records.len(), 1);
+    }
+
+    #[test]
+    fn a_record_id_names_its_kind_segment_and_ordinal() {
+        let token = cadmpeg_ir::ids::IdentityKey::try_new("segment").expect("token");
+        let identity = super::RecordIdentity {
+            segment_token: token,
+            record_ordinal: 4,
+            type_id: super::RecordTypeId::from_bytes([0x11; 16]),
+        };
+        assert_eq!(
+            identity.id("sketch-entity"),
+            "inventor:pmdc:sketch-entity#segment-4"
+        );
+        assert_eq!(
+            super::record_id("parameter", "seg", 2),
+            "inventor:pmdc:parameter#seg-2"
+        );
     }
 }

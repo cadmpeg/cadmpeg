@@ -757,6 +757,22 @@ impl WorkBudget {
         charged
     }
 
+    /// Charges `work` units if this counter can pay them, and stays usable
+    /// where it cannot.
+    ///
+    /// The refusal exhausts a counter that draws from a pool: what the other
+    /// threads hold at that moment decides there, and the result of such a fork
+    /// must not stand.
+    pub fn charge_if_affordable(&self, work: usize) -> bool {
+        if self.affords(work) {
+            return self.charge_by(work);
+        }
+        for account in self.chain().filter(|account| account.pool.is_some()) {
+            account.remaining.set(None);
+        }
+        false
+    }
+
     #[inline]
     fn debit(&self, work: usize) -> bool {
         let Some(remaining) = self.account.remaining.get() else {
@@ -1055,6 +1071,20 @@ mod tests {
         assert!(!budget.exhausted());
         assert!(!budget.charge());
         assert_eq!(pool.remaining(), 0);
+    }
+
+    #[test]
+    fn a_refusal_that_another_thread_can_cause_exhausts_the_counter() {
+        let own = WorkBudget::new(10);
+        assert!(!own.charge_if_affordable(11) && !own.exhausted());
+        assert!(own.charge_if_affordable(10));
+
+        let pool = Arc::new(AtomicWorkPool::new(10, 1));
+        let other = WorkBudget::drawing_from(&pool, 10);
+        assert!(other.charge_if_affordable(6));
+        let fork = WorkBudget::drawing_from(&pool, 10);
+        assert!(!fork.charging_slice(5).charge_if_affordable(5));
+        assert!(fork.exhausted() && !other.exhausted());
     }
 
     #[test]

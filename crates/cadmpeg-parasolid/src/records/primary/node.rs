@@ -7,7 +7,7 @@ use cadmpeg_core::decode::View;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES;
 
 #[derive(Debug)]
 pub(crate) struct FieldLayout {
@@ -323,11 +323,20 @@ impl<'r> Node<'r> {
         self.declared_range(name, |_| true)
     }
 
-    fn scalar(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
+    fn declared_view(
+        &self,
+        name: &str,
+        data_type: DataType,
+        admits_extent: impl FnOnce(u32) -> bool,
+    ) -> Option<View<'r>> {
         let range = self.declared_range(name, |field| {
-            field.data_type == data_type && field.n_elements == 0
+            field.data_type == data_type && admits_extent(field.n_elements)
         })?;
         Some(View::over_retained(self.source.get(range)?))
+    }
+
+    fn scalar(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
+        self.declared_view(name, data_type, |extent| extent == 0)
     }
 
     fn declared_range(
@@ -411,12 +420,9 @@ impl<'r> Node<'r> {
     }
 
     fn fixed<const N: usize>(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
-        let range = self.declared_range(name, |field| {
-            field.data_type == data_type
-                && usize::try_from(field.n_elements).is_ok_and(|extent| extent == N)
-                && N > 1
-        })?;
-        Some(View::over_retained(self.source.get(range)?))
+        self.declared_view(name, data_type, |extent| {
+            N > 1 && usize::try_from(extent).is_ok_and(|count| count == N)
+        })
     }
 
     /// The nonzero encoded indices of a fixed pointer array of `N` elements.
@@ -544,14 +550,14 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn is_null(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Real)?;
-        Some(view.take(NULL_REAL.len())? == NULL_REAL)
+        Some(view.take(NULL_REAL_BYTES.len())? == NULL_REAL_BYTES)
     }
 
     #[must_use]
     pub(crate) fn is_null_vector(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Vector)?;
         for _ in 0..3 {
-            if view.take(NULL_REAL.len())? != NULL_REAL {
+            if view.take(NULL_REAL_BYTES.len())? != NULL_REAL_BYTES {
                 return Some(false);
             }
         }

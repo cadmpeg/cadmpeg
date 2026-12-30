@@ -125,10 +125,7 @@ pub(crate) fn links(
                 base::external_link(source, scope.target, reference, counts, &links_by_header)?
             {
                 joined.push(WrapperLink {
-                    id: format!(
-                        "inventor:pmdc:body-wrapper-link#{}-{}",
-                        wrapper.identity.segment_token, wrapper.identity.record_ordinal
-                    ),
+                    id: wrapper.identity.id("body-wrapper-link"),
                     wrapper: wrapper.id(),
                     link: link.id(),
                     reference,

@@ -324,9 +324,25 @@ fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
 #[test]
 fn a_face_whose_moved_trims_miss_their_edges_is_written() {
     let ir = cylinder_spanning_two_periods(0.01);
-    let (decoded, losses) = written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:#?}");
-    assert_loops_meet("off the edges", &decoded);
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert!(
+        decoded.ir().geometry.faces.is_empty(),
+        "inconsistent Brep must not commit faces: {losses:#?}"
+    );
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::TopologyBrepFallback.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
     assert!(
         losses
             .iter()

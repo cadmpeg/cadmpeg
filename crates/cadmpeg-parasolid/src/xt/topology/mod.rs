@@ -853,37 +853,28 @@ pub struct SurfaceCurve {
 }
 
 /// Admitted serialized offset-surface status discriminator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "char", into = "char")]
+#[wire(repr = char, error = "invalid offset-surface discriminator")]
 pub enum OffsetSurfaceDiscriminator {
     /// Standard serialized status.
+    #[wire(code = 'V')]
     V,
     /// Standard serialized status.
+    #[wire(code = 'I')]
     I,
     /// Standard serialized status.
+    #[wire(code = 'U')]
     U,
-}
-
-impl From<OffsetSurfaceDiscriminator> for char {
-    fn from(value: OffsetSurfaceDiscriminator) -> Self {
-        match value {
-            OffsetSurfaceDiscriminator::V => 'V',
-            OffsetSurfaceDiscriminator::I => 'I',
-            OffsetSurfaceDiscriminator::U => 'U',
-        }
-    }
-}
-
-impl TryFrom<char> for OffsetSurfaceDiscriminator {
-    type Error = &'static str;
-    fn try_from(value: char) -> Result<Self, Self::Error> {
-        match value {
-            'V' => Ok(Self::V),
-            'I' => Ok(Self::I),
-            'U' => Ok(Self::U),
-            _ => Err("invalid offset-surface discriminator"),
-        }
-    }
 }
 
 /// A type-60 offset surface referencing its support carrier.
@@ -970,12 +961,7 @@ pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<Composit
 }
 
 fn valid_intersection_references(references: [u32; 6]) -> bool {
-    let chart_with_optional_terms =
-        references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    references.iter().all(|reference| *reference != 0)
-        && (chart_with_optional_terms || null_witness)
-        && (references[0] > 1 || references[1] > 1)
+    references.iter().all(|reference| *reference != 0) && (references[0] > 1 || references[1] > 1)
 }
 
 impl Graph {
@@ -1139,9 +1125,7 @@ impl Graph {
 }
 
 /// Whether `value` is the null real of the format.
-fn is_null_real(value: f64) -> bool {
-    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
-}
+use crate::records::fields::is_null_real;
 
 /// The profile bounds that a `SPUN_SURF` states with `start_param` and
 /// `end_param`: none where one is null or not finite, or where both are the
@@ -2399,10 +2383,12 @@ impl Graph {
     fn walk_shell_faces(&self, shell: &Node, mut collect: Option<&mut Vec<u32>>) -> Option<usize> {
         let fields = shell.shell_fields()?;
         if fields.last_face.is_some() {
-            (fields.last_face == fields.first_face).then_some(())?;
-            self.get_target(NodeKind::Face, fields.first_face)
-                .and_then(Node::face_fields)
-                .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
+            // The chains of the back faces and of the front faces of a sheet can start at two faces.
+            for head in [fields.first_face, fields.last_face] {
+                self.get_target(NodeKind::Face, head)
+                    .and_then(Node::face_fields)
+                    .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
+            }
             let faces = self.faces_by_shell.get(&shell.xmt())?;
             if let Some(out) = collect.as_deref_mut() {
                 out.extend_from_slice(faces);

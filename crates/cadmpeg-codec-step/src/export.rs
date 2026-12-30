@@ -4775,7 +4775,13 @@ impl<'a> Builder<'a> {
                     .and_then(|curve| curve.parameter_range)
                 {
                     let [start, end] = range.endpoints();
-                    self.emitter.emit("TRIMMED_CURVE", &format!("'',{reference},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.", Emitter::real(start), Emitter::real(end)))
+                    geometry::trimmed_parameter_curve(
+                        &mut self.emitter,
+                        reference,
+                        start,
+                        end,
+                        true,
+                    )
                 } else {
                     reference
                 };

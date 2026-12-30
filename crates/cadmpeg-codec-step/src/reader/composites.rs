@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::product::{
     LAMINATE_TABLE_TYPES, PRODUCT_DEFINITION_FORMATION_TYPES, PRODUCT_DEFINITION_TYPES,
 };
-use super::{for_each_reference, representation, string_text, RecordExt, ValueExt};
+use super::{representation, string_text, RecordExt, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, PartialRecord, RawRecord};
 
@@ -400,7 +400,7 @@ fn joins(name: &str) -> bool {
 
 /// Whether `partial` states a property, shape, placement, or style of the
 /// record `subject`.
-fn states(partial: &PartialRecord, subject: u64) -> bool {
+fn states(partial: &PartialRecord, simple: bool, subject: u64) -> bool {
     let at =
         |index: usize| partial.parameters.get(index).and_then(ValueExt::reference) == Some(subject);
     match partial.name.as_str() {
@@ -408,9 +408,10 @@ fn states(partial: &PartialRecord, subject: u64) -> bool {
         | "PRODUCT_DEFINITION_SHAPE"
         | "MATERIAL_PROPERTY"
         | "SHAPE_ASPECT" => at(2),
-        "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" | "REPRESENTATION_MAP" | "MAPPED_ITEM" => at(1),
+        "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" | "REPRESENTATION_MAP" => at(1),
+        "MAPPED_ITEM" => at(usize::from(simple)),
         name if DEFINITION_REPRESENTATIONS.contains(&name) => at(0),
-        name if name.ends_with("STYLED_ITEM") => at(2),
+        name if name.ends_with("STYLED_ITEM") => at(if simple { 2 } else { 1 }),
         name if joins(name) => partial
             .parameters
             .iter()
@@ -443,10 +444,11 @@ impl<'a> Users<'a> {
         while let Some(subject) = pending.pop() {
             for &user in self.by_record.get(&subject).into_iter().flatten() {
                 let stated = self.exchange.records().get(user).is_some_and(|record| {
+                    let simple = record.partials.len() == 1;
                     record
                         .partials
                         .iter()
-                        .any(|partial| states(partial, subject))
+                        .any(|partial| states(partial, simple, subject))
                 });
                 if stated && withheld.insert(user) {
                     pending.push(user);
@@ -466,7 +468,7 @@ fn references(
         .iter()
         .flat_map(|partial| &partial.parameters)
     {
-        for_each_reference(value, ctx, "step_composite_reference_walk", &mut visit)?;
+        super::reference::each_entity(value, ctx, "step_composite_reference_walk", &mut visit)?;
     }
     Ok(())
 }
@@ -513,10 +515,8 @@ fn exclusive_items(
     for (id, record) in exchange.records() {
         let holds = !items.contains(id)
             && !withheld.contains(id)
-            && !record.partials.iter().any(|partial| {
-                joins(&partial.name)
-                    || partial.name.ends_with("STYLED_ITEM")
-                    || partial.name.ends_with("_ASSIGNMENT")
+            && !record.any_partial(|name| {
+                joins(name) || name.ends_with("STYLED_ITEM") || name.ends_with("_ASSIGNMENT")
             });
         if holds {
             let maps = record.partial("REPRESENTATION_MAP").is_some();

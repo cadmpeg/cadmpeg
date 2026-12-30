@@ -8,19 +8,18 @@ pub(crate) use pmi::{project, Site};
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     next_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
 use crate::settings::{
     plane, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane,
 };
-use crate::wire::{uuid, Uuid};
+use crate::wire::{read_finite_array, uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveAngle, PositiveReal};
 
-const ANONYMOUS: u32 = 0x4000_8000;
 pub(crate) const V5_DIM_EXTRA: Uuid = Uuid::from_canonical([
     0x8a, 0xd5, 0xb9, 0xfc, 0x0d, 0x5c, 0x47, 0xfb, 0xad, 0xfd, 0x74, 0xc2, 0x8b, 0x6f, 0x66, 0x1e,
 ]);
@@ -227,21 +226,19 @@ fn anonymous(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(BoundedReader<'_>, usize, i32), FramingError> {
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            offset,
-            "expected dimension anonymous chunk",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    if reader.i32()? != 1 {
+    let (chunk, reader, (major, version)) = crate::chunks::open_versioned_anonymous(
+        data,
+        offset,
+        end,
+        archive,
+        "expected dimension anonymous chunk",
+    )?;
+    if major != 1 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             "unsupported dimension chunk major version",
         ));
     }
-    let version = reader.i32()?;
     if version < 0 {
         return Err(FramingError::structural(
             chunk.body().start + 4,
@@ -252,10 +249,10 @@ fn anonymous(
 }
 
 fn point2(reader: &mut BoundedReader<'_>) -> Result<FiniteVector<2>, FramingError> {
-    let value = [reader.f64()?, reader.f64()?];
-    FiniteVector::new(value).ok_or_else(|| {
-        FramingError::structural(reader.position() - 16, "dimension point is not finite")
-    })
+    Ok(FiniteVector::from(read_finite_array::<2, FiniteReal>(
+        reader,
+        "dimension point",
+    )?))
 }
 
 fn text_content(

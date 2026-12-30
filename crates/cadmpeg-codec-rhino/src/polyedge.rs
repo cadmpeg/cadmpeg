@@ -11,7 +11,7 @@ use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{chunk_at, ArchiveVersion, FramingError};
+use crate::chunks::{chunk_at, long_chunk_at, ArchiveVersion, FramingError};
 use crate::class_wrapper::parse_class_wrapper;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
@@ -135,13 +135,14 @@ fn segment(
     range: Range<usize>,
     archive: ArchiveVersion,
 ) -> Result<Segment<PersistentReference, FiniteVector<2>>, FramingError> {
-    let chunk = chunk_at(data, range.start, range.end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            range.start,
-            "invalid polyedge-segment framing",
-        ));
-    }
+    let chunk = long_chunk_at(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "invalid polyedge-segment framing",
+    )?;
     let mut body = root
         .child(chunk.body().start, chunk.body().end)
         .ok_or_else(|| {

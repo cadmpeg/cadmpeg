@@ -262,12 +262,15 @@ fn standard_freeform_face_uses_exact_e5_surface_wrapper_identity() {
 
     let records = [freeform_face(7)];
 
-    let associated = associate_standard_freeform_e5_surfaces(
-        &records,
-        &stream,
-        &|at| at,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    let associated = crate::test_support::with_service_context(|ctx| {
+        associate_standard_freeform_e5_surfaces(
+            ctx,
+            &records,
+            &stream,
+            &|at| at,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("associate standard freeform E5 surfaces");
     assert!(matches!(
         associated.get(&7),
@@ -740,12 +743,15 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
         let mut stream = Vec::new();
         append_e5_record(&mut stream, 0xe7, 42, &payload);
         append_e5_record(&mut stream, 0x00, 7, &[0x82, 0xaa, 0x89, 1, 0]);
-        let associated = associate_standard_freeform_e5_surfaces(
-            &records,
-            &stream,
-            &|at| at,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
+        let associated = crate::test_support::with_service_context(|ctx| {
+            associate_standard_freeform_e5_surfaces(
+                ctx,
+                &records,
+                &stream,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
         .expect("associate standard freeform E5 surfaces");
         let Some((geometry, assumed_form)) = associated.get(&7) else {
             panic!("the face names one E5 carrier");

@@ -6,7 +6,7 @@ use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, object_after_zeros,
-    ver_or,
+    ver_or, SUOBLIST,
 };
 use super::frame::{frame, frame_end};
 use crate::framed_string::MARKER as STRING_MARKER;
@@ -102,6 +102,14 @@ fn short_favourite(r: &Reader<'_>) -> bool {
 /// `swVersion` is below [`NAMED_STRING_VERSION`]: it has the short form.
 fn sketch_favourite(r: &Reader<'_>) -> bool {
     before_named_string(r) && r.open.iter().any(|(class, _)| &**class == "sgSketch")
+}
+
+/// Whether a `suObList` with a count from 1 and a first entry that is an object stands at `at`.
+fn object_list_at(r: &Reader<'_>, at: usize) -> bool {
+    isclass(r, at, SUOBLIST).unwrap_or(false)
+        && r.tagged_class_at(at).is_some()
+        && r.pu16(at + 2).is_ok_and(|count| count > 0)
+        && objat(r, at + 4)
 }
 
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -297,7 +305,14 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     } else {
         50
     };
-    let short = if fl & 0x10080 == 0 && !objat(r, r.p + l) {
+    let short = if fl == 0
+        && ver_or(r, 99999) < FAVOURITE_LAST_STRING_VERSION
+        && r.zeros(r.p, FAV_OLD_DISPLAY_TAIL)
+        && object_list_at(r, r.p + FAV_OLD_DISPLAY_TAIL)
+    {
+        // The list's first entry stands four bytes after its tag, where the longer tail ends.
+        Some(FAV_OLD_DISPLAY_TAIL)
+    } else if fl & 0x10080 == 0 && !objat(r, r.p + l) {
         [28_usize, 30]
             .into_iter()
             .find(|&k| objat(r, r.p + k))
@@ -497,8 +512,10 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::favblock;
-    use crate::test_support::carchive::read_with;
+    use std::collections::HashMap;
+
+    use super::{favblock, favhandle};
+    use crate::test_support::carchive::{read_with, read_with_classes};
     use cadmpeg_test_support::bytes::push_fields;
 
     /// `docs/formats/sldprt.md`, "Dimension display objects": a view block ends with a zero byte
@@ -525,5 +542,32 @@ mod tests {
             assert_eq!(read, Some(len), "{word}");
         }
         assert_eq!(block(2).0, None);
+    }
+
+    /// `docs/formats/sldprt.md`, "Dimension display objects": below `swVersion` 11000 a zero flag
+    /// word has 42 zero bytes after it before an object list of one or more objects.
+    #[test]
+    fn a_zero_flag_word_before_11000_has_42_bytes_before_an_object_list() {
+        const EMPTY: &str = "ff fe ff 00";
+        let after_flag = |version: u32, count: u16| {
+            let mut bytes = Vec::new();
+            push_fields(
+                &mut bytes,
+                &format!("00*206 {EMPTY} {EMPTY} {EMPTY} {EMPTY} 00*92 {EMPTY} {EMPTY}"),
+            );
+            push_fields(&mut bytes, &format!("00*12 {EMPTY} 00*40 u32:0"));
+            let flag_end = bytes.len();
+            push_fields(&mut bytes, "00*42 01 80");
+            bytes.extend(count.to_le_bytes());
+            push_fields(&mut bytes, "02 80 00*16");
+            let known = HashMap::from([(1, "suObList".into()), (2, "moCompFace_c".into())]);
+            read_with_classes(&bytes, known, 3, Some(version), |reader| {
+                favhandle(reader).map(|_| reader.p - flag_end)
+            })
+        };
+        for version in [9000, 10000] {
+            assert_eq!(after_flag(version, 1), Ok(42), "{version}");
+        }
+        assert_ne!(after_flag(9000, 0), Ok(42));
     }
 }

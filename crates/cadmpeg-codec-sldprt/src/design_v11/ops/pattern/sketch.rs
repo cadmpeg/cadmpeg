@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::picks::through;
-use super::{one, PatternLayout, PatternOperands, Reader};
+use super::{PatternLayout, PatternOperands, Reader};
 use crate::design_read::sketches::Helper;
 use crate::design_v11::sketch::selection;
+use crate::sole::sole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::CodecName;
@@ -34,7 +35,7 @@ pub(super) fn read(
         reader.unread("the geometry-pattern switch of a sketch-driven pattern");
     }
     keep("copy_word", copy_word.map(u32::from));
-    let layout = one(&operands.point_layouts).and_then(|layout| {
+    let layout = sole(&operands.point_layouts).cloned().and_then(|layout| {
         let sketch = reader.sketch_of(&layout.sketch.id)?;
         let records = reader.context.point_records;
         let stated = reader

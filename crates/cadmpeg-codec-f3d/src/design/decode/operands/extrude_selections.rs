@@ -2,7 +2,7 @@
 //! Extrude selection groups, members, and identity frames.
 
 use super::construction_groups::take_record_reference;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -30,9 +30,8 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn decode_extrude_selection_groups(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionGroup>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes.iter().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
@@ -109,27 +108,22 @@ pub(super) fn parse_extrude_selection_group(
             .unzip::<_, _, Vec<_>, Vec<_>>();
         let opaque_index = View::u32_le_at(bytes, position)?;
         let opaque_scalar = View::f64_le_at(bytes, position + 4)?;
-        if View::u32_le_at(bytes, position + 12)? != opaque_index
-            || reference(position + 16)? != header.record_index.checked_add(2)?
-        {
+        if View::u32_le_at(bytes, position + 12)? != opaque_index {
             return None;
         }
-        // Two zero bytes or, in the plain form, `01 + u8 variant + 00`
-        // follow the first nested reference.
-        let after_first = position + 16 + width;
-        let (variant, second_at) = match bytes.get(after_first..after_first + 3)? {
-            [0, 0, _] => (None, after_first + 2),
-            [1, variant @ (0 | 1), 0] if !typed => (Some(*variant != 0), after_first + 3),
+        let close = super::tail_marker::exact_selection_close(
+            bytes,
+            position + 16,
+            header.record_index,
+            scope.record_index,
+            None,
+        )?;
+        let variant = match close.separator {
+            [0, 0] => None,
+            [1, variant @ (0 | 1), 0] if !typed => Some(*variant != 0),
             _ => return None,
         };
-        let scope_at = second_at + width + 1;
-        if reference(second_at)? != header.record_index.checked_add(1)?
-            || bytes.get(second_at + width) != Some(&0)
-            || reference(scope_at)? != scope.record_index
-        {
-            return None;
-        }
-        let paired_at = scope_at.checked_add(width)?;
+        let paired_at = close.paired_at;
         let (paired_class_tag, after_paired_tag) =
             lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
         if View::u32_le_at(bytes, after_paired_tag)? != header.record_index {
@@ -169,9 +163,8 @@ pub(crate) fn decode_extrude_selection_members(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignExtrudeSelectionGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionMember>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let extrude_scopes = scopes
         .iter()
         .filter_map(|scope| {
@@ -221,6 +214,65 @@ pub(crate) fn decode_extrude_selection_members(
     Ok(out)
 }
 
+pub(crate) fn member_geometry(
+    member: &DesignExtrudeSelectionMember,
+    stream: &str,
+    sketch: u32,
+    points: &[SketchPoint],
+    curves: &[SketchCurveIdentity],
+) -> Option<SketchRelationOperand> {
+    let point_operands = points.iter().filter_map(|point| {
+        (native_stream(&point.id) == Some(stream)
+            && (point.owner_reference.is_none() || point.owner_reference == Some(sketch))
+            && point.persistent_id() == Some(member.local_id))
+        .then_some(SketchRelationOperand::Point {
+            record_index: point.record_index,
+            persistent_id: point.persistent_id(),
+        })
+    });
+    let curve_operands = curves.iter().filter_map(|curve| {
+        (native_stream(&curve.id) == Some(stream)
+            && (curve.owner_reference.is_none() || curve.owner_reference == Some(sketch))
+            && (curve.primary_id.get() == member.local_id
+                || curve.secondary_id != 0 && curve.secondary_id == member.local_id))
+            .then_some(SketchRelationOperand::Curve {
+                record_index: curve.record_index,
+                primary_id: curve.primary_id.get(),
+                secondary_id: curve.secondary_id,
+            })
+    });
+    let mut matches = point_operands.chain(curve_operands);
+    let resolved = matches.next()?;
+    matches.next().is_none().then_some(resolved)
+}
+
+pub(crate) fn member_identities<'a>(
+    member: &DesignExtrudeSelectionMember,
+    stream: &str,
+    identities: &'a [DesignConstructionOperandIdentity],
+) -> Vec<&'a DesignConstructionOperandIdentity> {
+    let mut matches = identities
+        .iter()
+        .filter(|identity| {
+            native_stream(&identity.id) == Some(stream)
+                && identity.following_record_index() == member.record_index()
+                && identity.following_byte_offset() == member.byte_offset()
+                && identity.persistent_identity().is_some_and(|persistent| {
+                    persistent.local_id == member.local_id
+                        && persistent.asset_id == member.asset_id
+                        && persistent.context_id == member.context_id
+                })
+        })
+        .collect::<Vec<_>>();
+    matches.sort_by_key(|identity| {
+        identity
+            .wrappers()
+            .first()
+            .map(|wrapper| wrapper.byte_offset)
+    });
+    matches
+}
+
 pub(crate) fn bind_extrude_selection_geometry(
     members: &mut [DesignExtrudeSelectionMember],
     groups: &[DesignExtrudeSelectionGroup],
@@ -256,34 +308,7 @@ pub(crate) fn bind_extrude_selection_geometry(
         let Ok(entity_suffix) = u32::try_from(*entity_suffix) else {
             continue;
         };
-        let point_operands = points.iter().filter_map(|point| {
-            (native_stream(&point.id) == Some(stream)
-                && (point.owner_reference.is_none()
-                    || point.owner_reference == Some(entity_suffix))
-                && point.persistent_id() == Some(member.local_id))
-            .then_some(SketchRelationOperand::Point {
-                record_index: point.record_index,
-                persistent_id: point.persistent_id(),
-            })
-        });
-        let curve_operands = curves.iter().filter_map(|curve| {
-            (native_stream(&curve.id) == Some(stream)
-                && (curve.owner_reference.is_none()
-                    || curve.owner_reference == Some(entity_suffix))
-                && (curve.primary_id.get() == member.local_id
-                    || curve.secondary_id != 0 && curve.secondary_id == member.local_id))
-                .then_some(SketchRelationOperand::Curve {
-                    record_index: curve.record_index,
-                    primary_id: curve.primary_id.get(),
-                    secondary_id: curve.secondary_id,
-                })
-        });
-        let mut matches = point_operands.chain(curve_operands);
-        if let (Some(resolved), None) = (matches.next(), matches.next()) {
-            member.resolved_geometry = Some(resolved);
-        } else {
-            member.resolved_geometry = None;
-        }
+        member.resolved_geometry = member_geometry(member, stream, entity_suffix, points, curves);
     }
 }
 
@@ -295,26 +320,7 @@ pub(crate) fn bind_extrude_selection_identities(
         let Some(stream) = native_stream(&member.id) else {
             continue;
         };
-        let mut matches = identities
-            .iter()
-            .filter(|identity| {
-                native_stream(&identity.id) == Some(stream)
-                    && identity.following_record_index() == member.record_index()
-                    && identity.following_byte_offset() == member.byte_offset()
-                    && identity.persistent_identity().is_some_and(|persistent| {
-                        persistent.local_id == member.local_id
-                            && persistent.asset_id == member.asset_id
-                            && persistent.context_id == member.context_id
-                    })
-            })
-            .collect::<Vec<_>>();
-        matches.sort_by_key(|identity| {
-            identity
-                .wrappers()
-                .first()
-                .map(|wrapper| wrapper.byte_offset)
-        });
-        member.operand_identity_ids = matches
+        member.operand_identity_ids = member_identities(member, stream, identities)
             .into_iter()
             .map(|identity| identity.id.clone())
             .collect();

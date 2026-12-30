@@ -54,6 +54,30 @@ impl TakenNames {
     }
 }
 
+/// Replaces every character outside ASCII alphanumeric and `_` with `_`, and
+/// prepends `_` when the result is empty, starts with an ASCII digit, or
+/// satisfies `is_reserved`.
+#[must_use]
+pub fn legal_identifier(name: &str, is_reserved: impl Fn(&str) -> bool) -> String {
+    let mut legal = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if legal.is_empty()
+        || legal.starts_with(|character: char| character.is_ascii_digit())
+        || is_reserved(&legal)
+    {
+        legal.insert(0, '_');
+    }
+    legal
+}
+
 #[cfg(test)]
 mod tests {
     use super::TakenNames;
@@ -89,5 +113,14 @@ mod tests {
         }
         let unique = source.map(|name| names.unique(name, "#", 1));
         assert_eq!(unique, ["Angle", "Angle#2", "Angle#1"]);
+    }
+
+    #[test]
+    fn legal_identifier_replaces_punctuation_and_prefixes_invalid_starts() {
+        let reserved = |name: &str| name == "pi";
+        assert_eq!(super::legal_identifier("a-b c", reserved), "a_b_c");
+        assert_eq!(super::legal_identifier("1x", reserved), "_1x");
+        assert_eq!(super::legal_identifier("pi", reserved), "_pi");
+        assert_eq!(super::legal_identifier("", reserved), "_");
     }
 }

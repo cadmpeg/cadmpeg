@@ -3,7 +3,9 @@
 use cadmpeg_test_support::ids::mint;
 use std::collections::HashSet;
 
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::sketches::{
+    Helper, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 
@@ -93,5 +95,15 @@ fn a_curve_outside_the_profile_joins_none() {
     let profiles = marker_sketch_profiles(&entities, |_| true, &HashSet::new());
     assert!(profiles.is_empty());
     let profiles = marker_sketch_profiles(&entities, |_| true, &HashSet::from([id("ac")]));
+    assert_eq!(members(&profiles), [["ab", "bc", "cd", "da"]]);
+}
+
+#[test]
+fn a_deleted_curve_joins_no_profile() {
+    let mut entities = square();
+    let mut deleted = line("ac", "a", "c");
+    deleted.helper = Some(Helper::Deleted);
+    entities.push(deleted);
+    let profiles = marker_sketch_profiles(&entities, |_| true, &HashSet::new());
     assert_eq!(members(&profiles), [["ab", "bc", "cd", "da"]]);
 }

@@ -71,22 +71,12 @@ impl<B> Extrude32Frame<B> {
     }
     fn second_position(&self) -> u64 {
         self.first_position()
-            + self
-                .first
-                .as_slice()
-                .iter()
-                .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>()
+            + super::branch_items::byte_len_sum(self.first.as_slice(), |(t, _)| t.raw().len())
             + 2
     }
     fn terminal_position(&self) -> u64 {
         self.second_position()
-            + self
-                .second
-                .as_slice()
-                .iter()
-                .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>()
+            + super::branch_items::byte_len_sum(self.second.as_slice(), |(t, _)| t.raw().len())
             + 2
     }
 

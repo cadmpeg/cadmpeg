@@ -232,7 +232,13 @@ impl<'a> DesignOwners<'a> {
             arrangements,
             publications,
             programs,
-            sheet_metal_rules
+            sheet_metal_rules,
+            welds,
+            cable_routes,
+            motion_studies,
+            motion_traces,
+            contact_sets,
+            configuration_rules
         );
         index
     }

@@ -38,13 +38,13 @@ The UsdGeom `NurbsPatch` schema carries the trim loops in the attributes of §14
 
 With the default sense, the Trim Curve Sense section draws the inside of the trim loops, and the table removes it.
 
-## 2. BrepArray
+## 2. PrelimBrep
 
 ### USD-02. Trim curve of an edgeuse
 
 **Question.** How does a curve of `BrepCurveUvNurbAPI` name the edgeuse that it trims?
 
-**Known.** `usd.md` §17.1 states that curve `i` is the trim curve of edgeuse `i` when the API holds one curve for each edgeuse. The schema gives the number of curves and no edgeuse index. The proposal text states that an edgeuse stores the index of its trim curve. When the API is absent, the decoder projects each edge curve onto the surface of each face that uses it; when its count differs from the edgeuse count, the decoder refuses the `BrepArray` as unreadable per §18.
+**Known.** `usd.md` §17.1 states that curve `i` is the trim curve of edgeuse `i` when the API holds one curve for each edgeuse. The schema gives the number of curves and no edgeuse index. The proposal text states that an edgeuse stores the index of its trim curve. The decoder reads a curve with order 0 and vertex count 0 as a curve that the prim does not state. When the API is absent or does not state a curve, the decoder projects the edge curve onto the surface of each face that uses it. When its count differs from the edgeuse count, the decoder refuses the B-rep prim as unreadable per §18.
 
 **Need.** We must read a prim whose trim curves cover some edgeuses only.
 
@@ -82,34 +82,26 @@ With the default sense, the Trim Curve Sense section draws the inside of the tri
 
 **Need.** We must keep the face sense of a closed sheet, which other formats state.
 
-### USD-07. Counts of faces, edges, and vertices of a B-rep
-
-**Question.** Does a B-rep state the counts of its faces, edges, and vertices?
-
-**Known.** `usd.md` §17.1 partitions regions, shells, faceuses, loops, and edgeuses by count arrays. The `BrepArray` documentation names `brep:edgeCount` and a start shell index, and the schema has no such attribute. The decoder finds the faces of a B-rep from its faceuses, and the edges and vertices from the faces.
-
-**Need.** We must read a B-rep that has wire edges or point shells and no faces.
-
 ### USD-08. Subset element types
 
-**Question.** Are `face` and `brep` element types of `GeomSubset` on a `BrepArray` prim, and which family names go with them?
+**Question.** Is `face` an element type of `GeomSubset` on a `PrelimBrep` prim, and which family names go with it?
 
-**Known.** `usd.md` §17.4 gives the proposal examples, which bind materials through subsets with `elementType = "face"` and `elementType = "brep"`. `UsdGeomSubset` registers neither token for a `BrepArray`. The decoder binds the material of such a subset to the faces or bodies it selects, and the encoder writes a `face` subset for each material bound to faces of a body.
+**Known.** `usd.md` §17.4 gives subsets with `elementType = "face"`, which the proposal examples use to bind materials. `UsdGeomSubset` does not register the token for a `PrelimBrep`. The decoder binds the material of such a subset to the faces it selects, and the encoder writes a `face` subset for each material bound to faces of a body.
 
-**Need.** We must read face and B-rep appearances.
+**Need.** We must read face appearances.
 
 ### USD-4065. Layer-local `over` specifications with no defining prim
 
 **Question.** How should a standalone layer reader classify `over` prim specifications whose target path has no `def` or composition arc in that layer?
 
-**Known.** `crates/cadmpeg-codec-usd/src/model.rs:1896` skips `over`-only prims and charges `usd/composition.over-undefined`. In self-contained packages without an external sublayer, such specs can hold unused prototype overrides or opinions targeting omitted layer entries.
+**Known.** The decoder (`crates/cadmpeg-codec-usd/src/model.rs`) skips `over`-only prims and charges `usd/composition.over-undefined`. In self-contained packages without an external sublayer, such specs can hold unused prototype overrides or opinions targeting omitted layer entries.
 
 **Need.** Layers containing `over`-only prim specs opened with full USD composition, identifying whether those specs represent uncomposed external targets, dead export remnants, or opinions that expect implicit creation.
 
-### USD-4065A. `BrepArray` edge-loop poles without a trim curve
+### USD-4065A. `PrelimBrep` edge-loop poles without a trim curve
 
-**Question.** How does a `BrepArray` prim encode a singular pole vertex inside an edge loop when the loop has no UV trim curve for that pole?
+**Question.** How does a `PrelimBrep` prim encode a singular pole vertex inside an edge loop when the loop has no UV trim curve for that pole?
 
-**Known.** `crates/cadmpeg-codec-usd/src/writer.rs:2755-2762` omits poles of edge loops that lack a trim curve and charges `usd/export.brep-pole-not-written`. `usd.md` §17 defines the loop and edgeuse arrays without specifying a zero-curve representation for singular poles.
+**Known.** The writer (`crates/cadmpeg-codec-usd/src/writer.rs`) omits poles of edge loops that lack a trim curve and charges `usd/export.brep-pole-not-written`. `usd.md` §17 defines the loop and edgeuse arrays without specifying a zero-curve representation for singular poles.
 
-**Need.** A `BrepArray` example containing a spherical or conical pole vertex loop, showing the `loop:vertexIndex`, `loop:edgeuseCount`, and `BrepCurveUvNurbAPI` entries expected by conforming readers.
+**Need.** A `PrelimBrep` example containing a spherical or conical pole vertex loop, showing the `loop:vertexIndex`, `loop:edgeuseCount`, and `BrepCurveUvNurbAPI` entries expected by conforming readers.

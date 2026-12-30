@@ -220,7 +220,7 @@ fn boss_of(
     Boss {
         extrude: extrude.as_ref().clone(),
         unstated: feature.unstated,
-        notes: typed.operations,
+        notes: typed.operation_notes(),
         dimensions: dimensions
             .iter()
             .map(|(name, _)| (*name, entries.owned(&feature.id, name).unwrap().clone()))
@@ -1513,4 +1513,62 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
             named
         );
     }
+}
+
+/// The regions of a contour chooser, here one known by its box, are what the extrude takes.
+#[test]
+fn an_extrude_picks_the_contour_that_its_profile_names() {
+    use crate::carchive::reader::{ContourBox, WalkedRegion, WalkedSelection};
+
+    let (_, native, stated) =
+        fixture_of("moExtrusion_c", boss_keywords(&[("D1", "10")]).as_bytes());
+    let lane = native.feature_input_lanes[0].id.clone();
+    // The hole of the fixture, about its center (25, 15).
+    let radius = 5.0;
+    let mut entities = stated.sketch_entities.iter();
+    let hole = entities.find(|entity| entity.id().as_str().contains("hole"));
+    let hole = hole.unwrap().id().clone();
+    let (origin, normal, across) = stated.sketches[0].resolved_placement().unwrap();
+    let up = normal.as_raw().cross(*across.as_raw());
+    let center = origin.get() + across.as_raw().scale(25.0) + up.scale(15.0);
+    let taken = |offset: f64, chains: Vec<Vec<u32>>| {
+        let around = ContourBox {
+            center: [center.x + offset, center.y, center.z].map(|value| value / 1000.0),
+            diagonal: 2.0 * 2.0_f64.sqrt() * radius / 1000.0,
+        };
+        let selection = WalkedSelection {
+            name: "Sketch1".to_owned(),
+            regions: if chains.is_empty() {
+                vec![WalkedRegion {
+                    curves: Vec::new(),
+                    around: Some(around),
+                }]
+            } else {
+                Vec::new()
+            },
+            chosen: chains.is_empty(),
+            chains,
+        };
+        let selected = |objects: &mut Objects<'_>, _: &str, _: &mut DesignRead| {
+            let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+            walk_of(&mut exact, &lane).selections = vec![selection];
+            objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
+        };
+        let boss = boss_of("moExtrusion_c", &[("D1", "10")], None, selected, |_| {
+            Vec::new()
+        });
+        let Picks::Named(picks) = &boss.extrude.profile.picks else {
+            panic!("a named profile")
+        };
+        let picks = picks.as_slice().iter().map(|pick| match &pick.target {
+            PickTarget::SketchRegion { region, .. } => Some(region.outer[0].entity.clone()),
+            _ => None,
+        });
+        let unmatched = boss.noted(SldprtLossCode::DesignProfileContourUnmatched);
+        (picks.collect::<Vec<_>>(), unmatched)
+    };
+    assert_eq!(taken(0.0, Vec::new()), (vec![Some(hole)], false));
+    assert_eq!(taken(1.0, Vec::new()), (vec![None], true));
+    // A chain alone that names no curve of the sketch selects nothing.
+    assert_eq!(taken(0.0, vec![vec![9999]]), (vec![None], true));
 }

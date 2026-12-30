@@ -58,10 +58,11 @@ use serde::Serialize;
 
 use crate::collection;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
-    assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
-    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_rigid_set,
-    assembly_tangent, old_constraint_entry, old_constraints_collection, references_collection,
+    assembly_angular, assembly_angular_operand, assembly_angular_three_picks, assembly_axial,
+    assembly_axial_compact, assembly_axis_pick, assembly_center_plane, assembly_coordinate_system,
+    assembly_gear, assembly_ground, assembly_planar, assembly_plane_pick, assembly_point,
+    assembly_ref_plane_frame, assembly_ref_plane_prefix, assembly_rigid_set, assembly_tangent,
+    old_constraint_entry, old_constraints_collection, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -145,7 +146,7 @@ pub(super) struct Placed {
 
 pub(super) type Placements = BTreeMap<u32, Placed>;
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct OperandRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     occurrence: Option<OccurrenceId>,
@@ -154,6 +155,8 @@ struct OperandRecord {
     pick: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plane: Option<PlaneRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<crate::proxy::EdgeLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reversed: Option<bool>,
 }
@@ -172,33 +175,26 @@ fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
     unit_axis(direction.into(), EPS_UNIT_VEC)
 }
 
-/// Header tag and plane-geometry marker inside a `JAsmRefPlane` object (§9.7).
-const ASM_REF_PLANE_TAG: u32 = 0x4101;
+const ASM_REF_PLANE_WORDS: [u32; 3] = [0x4101, 0x4001, 0x4000];
 const ASM_REF_PLANE_NAME_UNITS_MAX: usize = 256;
-const ASM_REF_PLANE_HEADER: [u8; 8] = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E];
-/// Byte width of the point, normal, and x-axis block following [`ASM_REF_PLANE_HEADER`].
-const ASM_REF_PLANE_FRAME_LEN: usize = 72;
 
 fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
-    if View::u32_le_at(bytes, 8)? != ASM_REF_PLANE_TAG {
+    if bytes.len() < assembly_ref_plane_prefix::LEN {
         return None;
     }
-    let (name, header_at) = crate::counted_span(bytes, 12, 2)?;
+    let (name, header_at) = crate::counted_span(bytes, assembly_ref_plane_prefix::NAME_COUNT, 2)?;
     if name.len() > 2 * ASM_REF_PLANE_NAME_UNITS_MAX {
         return None;
     }
-    if bytes.get(header_at..header_at.checked_add(ASM_REF_PLANE_HEADER.len())?)?
-        != ASM_REF_PLANE_HEADER
+    let frame = bytes.get(header_at..header_at.checked_add(assembly_ref_plane_frame::LEN)?)?;
+    if frame.get(assembly_ref_plane_frame::HEADER..assembly_ref_plane_frame::POINT)?
+        != assembly_ref_plane_frame::HEADER_VALUE
     {
         return None;
     }
-    let frame_at = header_at.checked_add(ASM_REF_PLANE_HEADER.len())?;
-    if bytes.len() < frame_at.checked_add(ASM_REF_PLANE_FRAME_LEN)? {
-        return None;
-    }
-    let point = vec3_at(bytes, frame_at)?;
-    let normal = vec3_at(bytes, frame_at + 24)?;
-    let x_axis = vec3_at(bytes, frame_at + 48)?;
+    let point = vec3_at(frame, assembly_ref_plane_frame::POINT)?;
+    let normal = vec3_at(frame, assembly_ref_plane_frame::NORMAL)?;
+    let x_axis = vec3_at(frame, assembly_ref_plane_frame::X_AXIS)?;
     unit_axes(
         [normal, x_axis].map(Vector3::from),
         EPS_UNIT_VEC,
@@ -208,6 +204,11 @@ fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
         point: point.map(|value| value * MM_PER_M),
         normal,
     })
+}
+
+fn line_pick(bytes: &[u8]) -> Option<crate::proxy::EdgeLine> {
+    let line = crate::proxy::edge_line(bytes)?;
+    (line.start.is_finite() && line.length.is_finite()).then_some(line)
 }
 
 fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
@@ -264,6 +265,12 @@ fn cylinder_pick(bytes: &[u8]) -> Option<(LocalPick, f64)> {
 type LocalPick = (FinitePoint3, UnitVector3);
 
 enum TypedRelation {
+    PlanarOnLine {
+        plane_first: bool,
+        occurrence: OccurrenceId,
+        plane: LocalPick,
+        line: LocalPick,
+    },
     Planar {
         opposed: bool,
         offset_mm: Option<f64>,
@@ -366,6 +373,24 @@ fn joint_id(object: u32) -> FeatureId {
 
 fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
     match typed {
+        TypedRelation::PlanarOnLine {
+            plane_first,
+            occurrence,
+            plane: (origin, normal),
+            line: (start, direction),
+        } => {
+            let mut connectors = [
+                plane_connector(Some(occurrence.clone()), *origin, *normal),
+                axis_connector(None, *start, *direction),
+            ];
+            if !*plane_first {
+                connectors.swap(0, 1);
+            }
+            Ok(Joint::new(
+                connectors,
+                JointKind::Coincident { offset: None },
+            ))
+        }
         TypedRelation::Planar {
             opposed,
             offset_mm,
@@ -487,15 +512,23 @@ fn axial_connectors(
 ) -> Result<[JointConnector; 2], CodecError> {
     let mut connectors = Vec::with_capacity(2);
     for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
-        connectors.push(JointConnector::Axis(Construction::on_pick(
-            Some(ConstructionRelation::Coincident),
-            pick_selection(Some(occurrence.clone()), origin, direction),
-            Some(AxisValue { origin, direction }),
-        )));
+        connectors.push(axis_connector(Some(occurrence.clone()), origin, direction));
     }
     connectors
         .try_into()
         .map_err(|_| CodecError::malformed("expected two axial connectors"))
+}
+
+fn axis_connector(
+    occurrence: Option<OccurrenceId>,
+    origin: FinitePoint3,
+    direction: UnitVector3,
+) -> JointConnector {
+    JointConnector::Axis(Construction::on_pick(
+        Some(ConstructionRelation::Coincident),
+        pick_selection(occurrence, origin, direction),
+        Some(AxisValue { origin, direction }),
+    ))
 }
 
 fn placed_pick(
@@ -537,6 +570,12 @@ fn verify_planar(
             return Err("missing occurrence");
         }
     }
+    if let Some(line) = &second.line {
+        return verify_planar_on_line(placements, first, line, true, offset_mm, free_offset);
+    }
+    if let Some(line) = &first.line {
+        return verify_planar_on_line(placements, second, line, false, offset_mm, free_offset);
+    }
     let (Some(p1), Some(p2)) = (&first.plane, &second.plane) else {
         return Err("unreadable plane pick");
     };
@@ -576,6 +615,41 @@ fn verify_planar(
         offset_mm: typed_offset,
         occurrences: [first.occurrence.clone(), second.occurrence.clone()],
         planes,
+    })
+}
+
+fn verify_planar_on_line(
+    placements: &Placements,
+    operand: &OperandRecord,
+    line: &crate::proxy::EdgeLine,
+    plane_first: bool,
+    offset_mm: f64,
+    free_offset: bool,
+) -> Result<TypedRelation, &'static str> {
+    if free_offset || offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+        return Err("plane-on-line offset is not fixed zero");
+    }
+    let occurrence = operand.occurrence.clone().ok_or("missing occurrence")?;
+    let plane = operand.plane.as_ref().ok_or("unreadable plane pick")?;
+    let normal = stored_unit(plane.normal).ok_or("non-unit plane normal")?;
+    let point = FinitePoint3::new(Point3::from(plane.point)).ok_or("non-finite placed pick")?;
+    let local = (point, normal);
+    let (point, normal) = placed_pick(placements, operand, local)?;
+    let direction = unit_axis(line.direction, EPS_UNIT_VEC).ok_or("non-unit line direction")?;
+    if normal.as_raw().dot(*direction.as_raw()).abs() > EPS_PARALLEL_SINE {
+        return Err("line direction is not in plane");
+    }
+    let start = FinitePoint3::new(Point3::new(line.start.x, line.start.y, line.start.z))
+        .ok_or("non-finite line start")?;
+    let distance = start.get().vector_from(point).dot(*normal.as_raw());
+    if !distance.is_finite() || (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
+        return Err("line is not on plane");
+    }
+    Ok(TypedRelation::PlanarOnLine {
+        plane_first,
+        occurrence,
+        plane: local,
+        line: (start, direction),
     })
 }
 
@@ -736,8 +810,8 @@ fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> R
     Ok(())
 }
 
-/// The relations of the relation list (§9.5). Form 1 has entries of its own;
-/// the other forms are the entries of an occurrence list.
+/// The relations of the relation list (§9.5). Form 1 has entries of its own and
+/// form 2 has none; the other forms are the entries of an occurrence list.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
     let Some(object) = cluster
         .objects()
@@ -746,6 +820,9 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
         return Vec::new();
     };
     let bytes = object.bytes;
+    if bytes.get(references_collection::FORM) == Some(&collection::FORM_EMPTY) {
+        return Vec::new();
+    }
     if View::u32_le_at(bytes, references_collection::COUNT).is_none() {
         losses.push(
             SolidEdgeLossCode::AssemblyRelationUnread
@@ -771,7 +848,7 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
     } else {
         if let Some(form) = found.assumed_form {
             losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
-                "collection form {form} is neither 1 nor 3; the list is read as form 3"
+                "collection form {form} is unknown; the list is read as form 3"
             )));
         }
         found.entries.iter().map(|entry| entry.object).collect()
@@ -815,8 +892,7 @@ fn operand_record(
         occurrence: Some(operand(placements, reference)?.occurrence.clone()),
         reference,
         pick,
-        plane: None,
-        reversed: None,
+        ..OperandRecord::default()
     })
 }
 
@@ -880,40 +956,49 @@ fn pair(
     types: &TypeTable,
     placements: &Placements,
     bytes: &[u8],
+    allow_assembly_line: bool,
 ) -> Result<Vec<OperandRecord>, String> {
-    let first = word(bytes, assembly_planar::OPERAND_FIRST)?;
-    let second = word(bytes, assembly_planar::OPERAND_SECOND)?;
-    let first_pick = pick(cluster, types, word(bytes, assembly_planar::PICK_FIRST)?)?;
-    let second_pick = pick(cluster, types, word(bytes, assembly_planar::PICK_SECOND)?)?;
-    let make_operand = |reference, id| {
-        if reference == 0
-            && cluster.object(id).is_some_and(|object| {
-                same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
-            })
-        {
-            Ok(OperandRecord {
-                occurrence: None,
+    let mut operands = Vec::with_capacity(2);
+    for (reference_at, pick_at) in [
+        (assembly_planar::OPERAND_FIRST, assembly_planar::PICK_FIRST),
+        (
+            assembly_planar::OPERAND_SECOND,
+            assembly_planar::PICK_SECOND,
+        ),
+    ] {
+        let reference = word(bytes, reference_at)?;
+        let id = word(bytes, pick_at)?;
+        let object = cluster.object(id);
+        let class = object
+            .as_ref()
+            .and_then(|object| types.class_name(object.form, object.flags));
+        if allow_assembly_line && reference == 0 && same_class(class, crate::proxy::PROXY_CLASS) {
+            operands.push(OperandRecord {
                 reference,
                 pick: Some(id),
-                plane: None,
-                reversed: None,
-            })
-        } else {
-            operand_record(placements, reference, Some(id))
+                line: object.and_then(|object| line_pick(object.bytes)),
+                ..OperandRecord::default()
+            });
+            continue;
         }
-    };
-    let mut operands = vec![
-        make_operand(first, first_pick)?,
-        make_operand(second, second_pick)?,
-    ];
-    for (operand, id) in operands.iter_mut().zip([first_pick, second_pick]) {
-        operand.plane = cluster.object(id).and_then(|object| {
-            if same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS) {
+        let id = pick(cluster, types, id)?;
+        let mut operand = if reference == 0 && same_class(class, REF_PLANE_CLASS) {
+            OperandRecord {
+                reference,
+                pick: Some(id),
+                ..OperandRecord::default()
+            }
+        } else {
+            operand_record(placements, reference, Some(id))?
+        };
+        operand.plane = object.and_then(|object| {
+            if same_class(class, REF_PLANE_CLASS) {
                 asm_ref_plane_pick(object.bytes)
             } else {
                 plane_pick(object.bytes)
             }
         });
+        operands.push(operand);
     }
     Ok(operands)
 }
@@ -948,7 +1033,7 @@ fn placement(
         } else {
             "axial"
         };
-        record.operands = pair(cluster, types, placements, bytes)?;
+        record.operands = pair(cluster, types, placements, bytes, false)?;
         record.unread_controls = Some(NativeBytes::new(
             bytes[assembly_planar::PICK_SECOND + 4..].to_vec(),
         ));
@@ -1035,7 +1120,9 @@ fn placement(
             }
         }
         POINT_CLASS => {
-            check_len(bytes, assembly_point::LEN, "point relation")?;
+            if bytes.len() != assembly_point::FLAGS + size_of::<u32>() {
+                check_len(bytes, assembly_point::LEN, "point relation")?;
+            }
             record.kind = "point";
             record.operands = [
                 (assembly_point::OPERAND_FIRST, assembly_point::PICK_FIRST),
@@ -1054,6 +1141,7 @@ fn placement(
                 u32::from(bytes[assembly_point::SELECTOR_FIRST]),
                 u32::from(bytes[assembly_point::SELECTOR_SECOND]),
             ]);
+            record.suppressed = relation_suppressed(bytes, assembly_point::STATE, &mut notes)?;
             let flags = word(bytes, assembly_point::FLAGS)?;
             record.range = Some(flags & POINT_RANGE_BYTE != 0);
             record.flags = Some(flags);
@@ -1066,7 +1154,7 @@ fn placement(
         GEAR_CLASS => {
             check_len(bytes, assembly_gear::LEN, "gear relation")?;
             record.kind = "gear";
-            record.operands = pair(cluster, types, placements, bytes)?;
+            record.operands = pair(cluster, types, placements, bytes, false)?;
             let ids = [
                 word(bytes, assembly_gear::RATIO_FIRST)?,
                 word(bytes, assembly_gear::RATIO_SECOND)?,
@@ -1088,7 +1176,7 @@ fn placement(
         }
         PLANAR_CLASS => {
             check_len(bytes, assembly_planar::LEN, "planar relation")?;
-            record.operands = pair(cluster, types, placements, bytes)?;
+            record.operands = pair(cluster, types, placements, bytes, true)?;
             record.kind = "planar";
             let offset_mm = real(bytes, assembly_planar::OFFSET)? * MM_PER_M;
             record.offset = Some(offset_mm);
@@ -1103,7 +1191,7 @@ fn placement(
             } else if record
                 .operands
                 .iter()
-                .any(|op| op.reference == 0 && op.plane.is_none())
+                .any(|op| op.reference == 0 && op.plane.is_none() && op.line.is_none())
             {
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
@@ -1127,7 +1215,7 @@ fn placement(
             if !compact {
                 check_len(bytes, assembly_axial::LEN, "axial relation")?;
             }
-            record.operands = pair(cluster, types, placements, bytes)?;
+            record.operands = pair(cluster, types, placements, bytes, false)?;
             record.kind = "axial";
             let (offset_at, one_at, flags_at, tail_at) = if compact {
                 (
@@ -1175,7 +1263,7 @@ fn placement(
         }
         _ => {
             check_len(bytes, assembly_tangent::LEN, "tangent relation")?;
-            record.operands = pair(cluster, types, placements, bytes)?;
+            record.operands = pair(cluster, types, placements, bytes, false)?;
             record.kind = "tangent";
             let offset_mm = real(bytes, TANGENT_OFFSET)? * MM_PER_M;
             record.offset = Some(offset_mm);
@@ -1232,12 +1320,47 @@ fn relation_suppressed(
     Ok(Some(state == 0x8000_0200))
 }
 
+fn angular_operand(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    placements: &Placements,
+    reference: u32,
+    picked: u32,
+    notes: &mut Vec<String>,
+) -> Result<OperandRecord, String> {
+    let mut operand = operand_record(placements, reference, Some(picked))?;
+    match pick(cluster, types, picked) {
+        Ok(id) => {
+            operand.plane = cluster
+                .object(id)
+                .and_then(|object| plane_pick(object.bytes));
+        }
+        Err(reason) => notes.push(reason),
+    }
+    Ok(operand)
+}
+
+fn angular_repeated_references(bytes: &[u8]) -> bool {
+    [
+        assembly_angular::FIRST_GROUP,
+        assembly_angular::SECOND_GROUP,
+    ]
+    .into_iter()
+    .all(|at| {
+        let reference = View::u32_le_at(bytes, at + assembly_angular_operand::REFERENCE);
+        reference.is_some()
+            && reference == View::u32_le_at(bytes, at + assembly_angular_operand::REFERENCE_AGAIN)
+            && matches!(bytes.get(at + assembly_angular_operand::TAG), Some(2 | 3))
+    })
+}
+
 fn angular_group(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     placements: &Placements,
     bytes: &[u8],
     at: usize,
+    notes: &mut Vec<String>,
 ) -> Result<OperandRecord, String> {
     let reference = word(bytes, at + assembly_angular_operand::REFERENCE)?;
     let again = word(bytes, at + assembly_angular_operand::REFERENCE_AGAIN)?;
@@ -1248,15 +1371,14 @@ fn angular_group(
     if !matches!(tag, Some(2 | 3)) {
         return Err("an operand group lacks its tag byte".into());
     }
-    let picked = pick(
+    let mut operand = angular_operand(
         cluster,
         types,
+        placements,
+        reference,
         word(bytes, at + assembly_angular_operand::PICK)?,
+        notes,
     )?;
-    let mut operand = operand_record(placements, reference, Some(picked))?;
-    operand.plane = cluster
-        .object(picked)
-        .and_then(|object| plane_pick(object.bytes));
     operand.reversed = Some(tag == Some(3));
     Ok(operand)
 }
@@ -1269,35 +1391,86 @@ fn angular(
 ) -> Result<Relation, String> {
     let bytes = object.bytes;
     let mut notes = Vec::new();
-    check_len(bytes, assembly_angular::LEN, "angular relation")?;
-    let first = angular_group(
-        cluster,
-        types,
-        placements,
-        bytes,
-        assembly_angular::FIRST_GROUP,
-    )?;
-    let second = angular_group(
-        cluster,
-        types,
-        placements,
-        bytes,
-        assembly_angular::SECOND_GROUP,
-    )?;
+    let mut record = RelationRecord {
+        id: relation_id(object.id),
+        kind: "angular",
+        object: object.id,
+        ..RelationRecord::default()
+    };
+    if angular_repeated_references(bytes) {
+        check_len(bytes, assembly_angular::LEN, "angular relation")?;
+        for at in [
+            assembly_angular::FIRST_GROUP,
+            assembly_angular::SECOND_GROUP,
+        ] {
+            record.operands.push(angular_group(
+                cluster, types, placements, bytes, at, &mut notes,
+            )?);
+        }
+    } else {
+        if bytes.len() != assembly_angular_three_picks::LEN {
+            check_len(bytes, assembly_angular::LEN, "three-pick angular relation")?;
+        }
+        for (reference, picked) in [
+            (
+                assembly_angular_three_picks::OPERAND_FIRST,
+                assembly_angular_three_picks::PICK_FIRST,
+            ),
+            (
+                assembly_angular_three_picks::OPERAND_SECOND,
+                assembly_angular_three_picks::PICK_SECOND,
+            ),
+        ] {
+            record.operands.push(angular_operand(
+                cluster,
+                types,
+                placements,
+                word(bytes, reference)?,
+                word(bytes, picked)?,
+                &mut notes,
+            )?);
+        }
+        record.unread_controls = Some(NativeBytes::new(
+            bytes[assembly_angular_three_picks::DIRECTION_FIRST
+                ..assembly_angular_three_picks::ANGLE]
+                .to_vec(),
+        ));
+        expect_word(
+            bytes,
+            assembly_angular_three_picks::ZERO,
+            assembly_angular_three_picks::ZERO_VALUE,
+            &mut notes,
+        )?;
+        for (at, want) in [
+            (
+                assembly_angular_three_picks::DIRECTION_FIRST,
+                assembly_angular_three_picks::DIRECTION_FIRST_VALUE,
+            ),
+            (
+                assembly_angular_three_picks::DIRECTION_SECOND,
+                assembly_angular_three_picks::DIRECTION_SECOND_VALUE,
+            ),
+        ] {
+            if bytes[at] != want {
+                notes.push(format!(
+                    "the control byte at offset {at} is {:#x}, not {want:#x}",
+                    bytes[at]
+                ));
+            }
+        }
+    }
     let suppressed = relation_suppressed(bytes, assembly_angular::ONE, &mut notes)?;
     Ok(Relation {
         record: RelationRecord {
-            id: relation_id(object.id),
-            kind: "angular",
-            object: object.id,
-            operands: vec![first, second],
-            offset: None,
             angle: Some(real(bytes, assembly_angular::ANGLE)?),
-            opposed: None,
             flags: Some(word(bytes, assembly_angular::FLAGS)?),
-            dimension: Some(word(bytes, assembly_angular::DIMENSION)?),
+            dimension: if bytes.len() == assembly_angular::LEN {
+                Some(word(bytes, assembly_angular::DIMENSION)?)
+            } else {
+                None
+            },
             suppressed,
-            ..RelationRecord::default()
+            ..record
         },
         grounded: None,
         frame: None,
@@ -1358,23 +1531,36 @@ pub(super) fn project(
         match read_relation(cluster, types, placements, id) {
             Ok(relation) => {
                 for operand in &relation.record.operands {
+                    let Some(object) = operand.pick.and_then(|id| cluster.object(id)) else {
+                        continue;
+                    };
+                    if !same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS) {
+                        continue;
+                    }
                     if operand.plane.is_none() {
-                        if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
-                            if same_class(
-                                types.class_name(object.form, object.flags),
-                                REF_PLANE_CLASS,
-                            ) {
-                                losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
-                                    "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
-                                ));
-                            }
+                        losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
+                            "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
+                        ));
+                    } else if let Some(word) =
+                        View::u32_le_at(object.bytes, assembly_ref_plane_prefix::WORD)
+                    {
+                        if !ASM_REF_PLANE_WORDS.contains(&word) {
+                            losses.push(SolidEdgeLossCode::AssemblyRefPlaneWordAssumed.note(format!(
+                                "JAsmRefPlane word {word:#x} is assumed to use the counted name and orthogonal plane frame"
+                            )));
                         }
                     }
                 }
                 if relation.record.unread_controls.is_some() {
-                    losses.push(SolidEdgeLossCode::AssemblyOldRelationPrefixAssumed.note(format!(
-                        "relation object {id:#x}: the four operand and pick slots use the current prefix; control bytes are kept without interpretation"
-                    )));
+                    if relation.record.kind == "angular" {
+                        losses.push(SolidEdgeLossCode::AssemblyAngularThirdPickAssumed.note(format!(
+                            "angular relation object {id:#x}: the third pick is assumed to supply the measurement reference; the third pick and both control bytes are kept without interpretation"
+                        )));
+                    } else {
+                        losses.push(SolidEdgeLossCode::AssemblyOldRelationPrefixAssumed.note(format!(
+                            "relation object {id:#x}: the four operand and pick slots use the current prefix; control bytes are kept without interpretation"
+                        )));
+                    }
                 }
                 if relation
                     .record

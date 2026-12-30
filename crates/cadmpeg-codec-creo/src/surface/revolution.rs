@@ -8,6 +8,7 @@ use super::{
     SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
+use crate::vecmath::dot;
 use crate::{psb, scalar};
 
 const EPS_ROTATION_DOT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
@@ -59,21 +60,18 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
             };
             parameter_literal |= decoded.is_some();
             let (value, count, end) = decoded.or_else(|| {
-                if rotation_lane {
-                    revolution_frames::run_rotation(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
+                let kind = if rotation_lane {
+                    scalar::StatefulScalarKind::CylinderRotation
                 } else {
-                    revolution_frames::run(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
-                }
+                    scalar::StatefulScalarKind::Plane
+                };
+                revolution_frames::run(
+                    body,
+                    cursor,
+                    slot.checked_sub(1).map(|i| values[i]),
+                    cache,
+                    kind,
+                )
             })?;
             let next = slot.checked_add(count)?;
             values.get_mut(slot..next)?.fill(value);
@@ -104,14 +102,9 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
         .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
-pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
-    let span = bounds[1] - bounds[0];
-    span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
-}
-
 pub(super) fn has_invalid_inline_angular_domain(body: &[u8], cache: &scalar::ScalarCache) -> bool {
     envelope(body, cache).is_some_and(|envelope| {
-        envelope.parameter_literal && !angular_interval_valid(envelope.bounds[0])
+        envelope.parameter_literal && !super::angular_interval_valid(envelope.bounds[0])
     })
 }
 
@@ -120,10 +113,9 @@ fn bounded_frame(
     slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    angular_interval_valid(envelope.bounds[0]).then_some(())?;
+    super::angular_interval_valid(envelope.bounds[0]).then_some(())?;
     let m = slots.get();
     let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
     (dot(columns[1], columns[2]).abs() <= EPS_ROTATION_DOT_ROUNDOFF).then_some(())?;
     let origin = [m[9], m[10], m[11]];
@@ -150,36 +142,23 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         .chain(frame.frame().origin())
         .map(f64::abs)
         .fold(frame.radius().get().max(1.0), f64::max);
-    for (coordinate, computed) in frame.patch_box(envelope.bounds).into_iter().enumerate() {
-        let stored = [
-            envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
-            envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
-        ];
-        if computed.into_iter().any(|value| !value.is_finite()) {
-            return false;
-        }
-        let tolerance = EPS_INLINE_WITNESS * scale;
-        let extent_tolerance = ENVELOPE_EXTENT_TOLERANCE * scale;
-        let axial_coordinate = axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        if stored[0] < computed[0] - extent_tolerance
-            || stored[1] > computed[1] + extent_tolerance
-            || ((exact || axial_coordinate)
-                && computed
-                    .into_iter()
-                    .zip(stored)
-                    .any(|(a, b)| (a - b).abs() > tolerance))
-        {
-            return false;
-        }
-    }
-    true
+    let Some(axes) = frame.patch_box_intervals(envelope.bounds, envelope.corners) else {
+        return false;
+    };
+    axes.into_iter().enumerate().all(|(i, [stored, computed])| {
+        let ext = ENVELOPE_EXTENT_TOLERANCE * scale;
+        let tol = EPS_INLINE_WITNESS * scale;
+        let equal = exact || axis[i].abs() >= 1.0 - super::EPS_INLINE_FRAME;
+        super::box_interval_excess(stored, computed, ext).is_some()
+            && (!equal
+                || ((stored[0] - computed[0]).abs() <= tol
+                    && (stored[1] - computed[1]).abs() <= tol))
+    })
 }
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     let envelope = envelope(body, cache)?;
-    body.get(envelope.end..)?
-        .starts_with(b"\xe0\0srf_prim_ptr(cylinder)\0")
-        .then_some(envelope.end)
+    super::starts_with_cylinder_prototype(body, envelope.end).then_some(envelope.end)
 }
 
 fn inline_matrix<'a>(body: &'a [u8], cache: &scalar::ScalarCache) -> Option<&'a [u8]> {
@@ -294,6 +273,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
         withheld_cone_origin_start: None,
         rotation_frame: true,
         matrix_frame: false,
+        ruled: None,
         carrier: frame.map(|frame| InlineSurfaceCarrier::Cylinder {
             frame,
             split_bounds: None,

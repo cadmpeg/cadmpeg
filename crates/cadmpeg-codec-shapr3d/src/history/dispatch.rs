@@ -381,6 +381,7 @@ pub(crate) fn emit_native_step(
     StepOutcome::new(FeatureOperation::Native {
         kind,
         marker: None,
+        geometry: None,
         native_options,
         source_settings,
     })

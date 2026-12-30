@@ -105,6 +105,7 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
         None,
+        &mut crate::resolved_features::stream_votes::StreamVotes::new(None),
     )
     .unwrap();
     let pattern = &operands["pattern-native"];
@@ -133,6 +134,7 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
         None,
+        &mut crate::resolved_features::stream_votes::StreamVotes::new(None),
     )
     .unwrap();
     assert_eq!(
@@ -156,6 +158,7 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         &histories,
         std::slice::from_ref(&lane),
         None,
+        &mut crate::resolved_features::stream_votes::StreamVotes::new(None),
     )
     .unwrap();
     assert_eq!(operands["pattern-native"].seeds[0].id, "seed-native");

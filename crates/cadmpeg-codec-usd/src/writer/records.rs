@@ -614,6 +614,8 @@ impl Unwritten {
 pub(super) struct Exported {
     pub(super) brep: Brep,
     pub(super) faces: Vec<FaceId>,
+    pub(super) edges: Vec<(EdgeId, usize)>,
+    pub(super) vertices: Vec<(VertexId, usize)>,
     pub(super) unwritten: Unwritten,
     pub(super) meshes: FaceMeshes,
     pub(super) placed_skipped: bool,
@@ -1252,7 +1254,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             positions.push(position);
             polygons.push(polygon);
         }
-        let outer = nesting(&polygons, periods).outermost()?;
+        let outer = nesting(&polygons, periods).ok()?.outermost()?;
         positions.get(outer).copied()
     }
 
@@ -1314,8 +1316,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         if periods.iter().all(Option::is_none) {
             return;
         }
-        if let Some(start) = (1..oriented.len()).find(|at| {
-            matches!(self.brep.oriented_edges[oriented[at - 1]].pcurve, Some((Catalog::Nurbs, index))
+        if let Some(start) = (0..oriented.len()).find(|at| {
+            let before = at.checked_sub(1).unwrap_or(oriented.len() - 1);
+            matches!(self.brep.oriented_edges[oriented[before]].pcurve, Some((Catalog::Nurbs, index))
                 if self.brep.nurbs_pcurves[index].points.last().is_some_and(|end| self.at_pole(surface, *end)))
         }) {
             oriented.rotate_left(start);
@@ -1568,6 +1571,12 @@ fn export_from<'ir>(
     Some(Exported {
         brep: exporter.brep,
         faces: exporter.faces,
+        edges: exporter
+            .edges
+            .into_iter()
+            .filter_map(|(id, index)| Some((id, index?)))
+            .collect(),
+        vertices: exporter.vertices.into_iter().collect(),
         unwritten: exporter.unwritten,
         meshes: exporter.meshes,
         placed_skipped: exporter.placed_skipped,
@@ -1587,35 +1596,27 @@ pub(super) fn use_range(
     sense: Sense,
     edge: Option<[f64; 2]>,
 ) -> UseRange {
-    let stated = pcurve.stated_range_of(use_);
-    if use_.parameter_range.is_some() {
-        return stated.map_or(UseRange::Missing, UseRange::Range);
+    if let Some(range) = pcurve.directed_range_of(use_, sense) {
+        return UseRange::Range(range.endpoints());
     }
-    let [start, end] = if let Some(range) = stated {
-        range
-    } else {
-        let Some([start, end]) = edge else {
-            return UseRange::Missing;
-        };
-        if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
-            let (low, high) = (first.min(last), first.max(last));
-            let tol = DOMAIN_ROUNDING * (high - low);
-            if start.min(end) < low - tol || start.max(end) > high + tol {
-                return UseRange::OutsideDomain;
-            }
-            let clamped = [start.clamp(low, high), end.clamp(low, high)];
-            if start != end && clamped[0] == clamped[1] {
-                return UseRange::OutsideDomain;
-            }
-            clamped
-        } else {
-            [start, end]
-        }
+    let Some([start, end]) = edge else {
+        return UseRange::Missing;
     };
-    UseRange::Range(match sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    })
+    let range = if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
+        let (low, high) = (first.min(last), first.max(last));
+        let tol = DOMAIN_ROUNDING * (high - low);
+        if start.min(end) < low - tol || start.max(end) > high + tol {
+            return UseRange::OutsideDomain;
+        }
+        let clamped = [start.clamp(low, high), end.clamp(low, high)];
+        if start != end && clamped[0] == clamped[1] {
+            return UseRange::OutsideDomain;
+        }
+        clamped
+    } else {
+        [start, end]
+    };
+    UseRange::Range(sense.along(range))
 }
 
 fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {

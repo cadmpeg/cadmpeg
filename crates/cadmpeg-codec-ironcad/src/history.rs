@@ -735,6 +735,7 @@ fn native_operation(shape: &Shape) -> Result<FeatureOperation, CodecError> {
                 None => FeatureOperation::Native {
                     kind: name("edge_treatment")?,
                     marker: None,
+                    geometry: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 },

@@ -9,7 +9,12 @@ use super::{split_shared_positions, RowUses, StoredBoundaries};
 use crate::families::standard::decode::point_table::{BoundTable, SpineRows, StoredPositions};
 use crate::visualization_table::VisualizationTable;
 
-fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> StoredBoundaries {
+fn read_with_whole(
+    vertices: u8,
+    rows: &[(&[u32], [usize; 2])],
+    faces: &[&[&[u32]]],
+    whole: &[bool],
+) -> StoredBoundaries {
     let handles = rows
         .iter()
         .flat_map(|(handles, _)| handles.iter())
@@ -35,8 +40,12 @@ fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> Sto
     let table = VisualizationTable::of_row_bits(&(0..handles).map(point).collect::<Vec<_>>());
     let table = BoundTable::bind(&table, &spine, &positions).expect("bound table");
     let uses = RowUses::read(&spine, &table, &owners);
-    uses.into_boundaries(spine, &positions, &table)
+    uses.into_boundaries(spine, &positions, &table, whole)
         .expect("closed boundaries")
+}
+
+fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> StoredBoundaries {
+    read_with_whole(vertices, rows, faces, &[])
 }
 
 fn uses(read: &StoredBoundaries) -> Vec<[usize; 2]> {
@@ -244,4 +253,20 @@ fn stored_vertices_with_one_coordinate_take_one_vertex_fan_each() {
     assert_eq!(apexes, [0, 7]);
     assert_eq!(pairs[3..6], ends[3..]);
     assert_eq!(pairs[9..], second[3..]);
+}
+
+#[test]
+fn an_edgeless_whole_surface_is_solid_and_an_ordinary_one_is_sheet() {
+    assert_eq!(
+        read_with_whole(0, &[], &[&[]], &[true]).body_kind,
+        BodyKind::Solid
+    );
+    assert_eq!(
+        read_with_whole(0, &[], &[&[]], &[false]).body_kind,
+        BodyKind::Sheet
+    );
+    assert_eq!(
+        read_with_whole(0, &[], &[&[]], &[]).body_kind,
+        BodyKind::Sheet
+    );
 }

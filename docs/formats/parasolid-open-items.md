@@ -178,10 +178,10 @@ field lists, such as pre-11004 schema `5041`, `12102`, `14000`, `16004`,
 type 176 of schema 26105 and the mesh and polyline types of schema 30000
 state?
 
-**Known.** `parasolid.md` §2, §2.1, §2.2, and §2.3 give the base-11004,
-base-13006, schema-30100, schema-26105, schema-30000, and pre-11004
+**Known.** `parasolid.md` §2, §2.1, §2.2, §2.3, and §2.4 give the base-11004,
+base-13006, schema-30100, schema-26105, schema-30000, pre-11004
 (`1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`,
-`10004`) field lists. Schema
+`10004`), and schema-35001 field lists. Schema
 32001 declares the same edits over base 13006 as schema 30100 for each type
 that both declare. A direct stream whose schema number is below 13006 and at
 least 11004 frames to its terminator under the base-11004 lists, and one whose

@@ -42,11 +42,17 @@ impl<'a> BodyOwners<'a> {
         }
     }
 
+    /// The body that holds `region`.
+    #[must_use]
+    pub fn body_of_region(&self, region: &RegionId) -> Option<&'a BodyId> {
+        self.regions.get(region.as_str()).copied()
+    }
+
     /// The body that holds `shell`.
     #[must_use]
     pub fn of_shell(&self, shell: &ShellId) -> Option<&'a BodyId> {
         let region = self.shells.get(shell.as_str())?;
-        self.regions.get(region.as_str()).copied()
+        self.body_of_region(region)
     }
 
     /// The body that holds `face`.

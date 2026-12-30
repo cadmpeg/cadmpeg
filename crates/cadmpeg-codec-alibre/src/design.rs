@@ -1092,6 +1092,7 @@ impl Projection<'_> {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
                     .ok_or_else(|| invalid("an operation record has no name"))?,
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },

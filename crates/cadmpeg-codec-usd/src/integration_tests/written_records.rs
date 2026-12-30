@@ -343,7 +343,7 @@ fn the_outer_loop_of_an_unclassified_face_is_written_first() {
         ir.geometry.faces[0].loops = FaceLoops::unspecified(loops);
         assert_eq!(sizes(&ir), [3, 4]);
         let (text, _) = encode(&ir);
-        assert!(text.contains("def BrepArray"), "{text}");
+        assert!(text.contains("def PrelimBrep"), "{text}");
         assert_eq!(sizes(decode(&text).ir()), [4, 3], "{text}");
     }
 }

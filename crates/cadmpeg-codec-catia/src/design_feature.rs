@@ -179,10 +179,7 @@ fn record(
     object: &CatiaDesignObject,
     operation: impl FnOnce(&FeatureId) -> Operation,
 ) -> Result<OperationRecord, CodecError> {
-    let id = FeatureId::from(neutral_history_id(
-        &object.id,
-        &cadmpeg_ir::identity_component!("feature"),
-    )?);
+    let id = crate::native::feature_id(&object.id)?;
     ctx.charge_entities(1, "admit CATIA design feature")?;
     let operation = operation(&id);
     Ok(OperationRecord {
@@ -338,12 +335,7 @@ fn admit_compact_features(
             continue;
         };
         let native_id = crate::native::design_object_id(graph.byte_offset, entity.entity_id);
-        let Some(feature) = history_id(&native_id, &cadmpeg_ir::identity_component!("feature"))?
-            .map(FeatureId::from)
-        else {
-            transfer.unpaired_compact_count += 1;
-            continue;
-        };
+        let feature = crate::native::feature_id(&native_id)?;
         if !admitted.insert(feature.clone()) {
             continue;
         }

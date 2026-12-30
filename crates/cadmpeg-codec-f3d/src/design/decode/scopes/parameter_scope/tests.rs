@@ -140,12 +140,90 @@ fn parameter_scope_chunked_parallel_matches_single_stream_parse() {
             super::PrereqMode::FullDesign,
             &[entry],
         )
-        .unwrap();
+        .unwrap()
+        .decoded;
         serial.scopes.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(parallel.scopes.len(), 72);
         assert_eq!(parallel.scopes, serial.scopes);
         assert_eq!(parallel.losses, serial.losses);
     });
+}
+
+/// A Position of the first stream has a joined path, and one of the second
+/// stream a path that each scope can have.
+#[test]
+fn a_joined_position_path_takes_no_budget_of_a_scope_in_a_later_stream() {
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::position::{append_identity_locator_paths, fixture, OCCURRENCE_KEY};
+    use crate::test_support::zip_fixture::with_scan;
+    use std::io::{Cursor, Write};
+    let keys = [OCCURRENCE_KEY; 32];
+    let streams: [(&str, &[&[&str]]); 2] = [
+        ("Design1", &[&keys, &keys]),
+        ("FusionDesignSegmentType2", &[&keys]),
+    ];
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    let mut rows = Vec::new();
+    for (stream, paths) in streams {
+        let (mut bytes, _, mut types) = fixture(&[Some([[1.0; 4]; 4])]);
+        append_identity_locator_paths(&mut bytes, &mut types, 6, paths);
+        zip.start_file(
+            format!("FusionAssetName[Active]/{stream}/BulkStream.dat"),
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&bytes).unwrap();
+        let meta = format!("f3d:FusionAssetName[Active]/{stream}/MetaStream.dat");
+        let position = types.get(500_u64).unwrap();
+        let entities = [(1, position), (500, position)]
+            .into_iter()
+            .chain((700..706_u64).filter_map(|entity| Some((entity, types.get(entity)?))));
+        for (ordinal, (entity, (guid, version))) in entities.enumerate() {
+            let at = u64::try_from(ordinal).unwrap();
+            rows.push(crate::design::test_support::segment_type(
+                format!("{meta}:design-type#{at}"),
+                at,
+                guid,
+                version,
+                vec![entity],
+            ));
+        }
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let read = with_scan(&archive, |scan| {
+        let sources = super::ParameterScopeSources {
+            types: &rows,
+            ..Default::default()
+        };
+        let mut read = Vec::new();
+        for limit in (0..256 * 1024).step_by(1024) {
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                let scopes = super::decode_parameter_scopes(ctx, scan, &sources)
+                    .unwrap()
+                    .scopes;
+                let paths = scopes.iter().map(|scope| {
+                    let positions = scope.captured_positions.as_ref()?;
+                    Some(positions.rows[0].path_index)
+                });
+                read.push(paths.collect::<Vec<_>>());
+            });
+        }
+        read.dedup();
+        read
+    });
+    assert_eq!(
+        read,
+        [
+            [None, None],
+            [Some(None), None],
+            [Some(None), Some(Some(0))],
+            [Some(Some(0)), Some(Some(0))]
+        ]
+    );
 }
 
 #[test]

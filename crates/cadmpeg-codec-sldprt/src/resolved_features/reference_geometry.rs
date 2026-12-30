@@ -373,21 +373,26 @@ pub(super) fn reference_planes(
             {
                 own.retain(|(_, reading)| reading.tagged.is_none());
             }
+            let had_readings = !own.is_empty();
             let read = own
                 .iter()
                 .map(|(lane, reading)| (*lane, Some(reading.frame)));
             plane.frame = votes
                 .settle(id, &read.collect::<Vec<_>>())
                 .filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
+            let disagreed = plane.frame.is_none() && had_readings;
             own.retain(|(_, reading)| Some(reading.frame) == plane.frame);
             plane.constructed = !own.is_empty()
                 && own.iter().all(|(_, reading)| {
                     reading.u_axis == SketchPlaneUAxisSource::ConstructedMidPlane
                 });
-            plane.frame_form = own
-                .iter()
-                .find_map(|(_, reading)| reading.tagged)
-                .unwrap_or_default();
+            plane.frame_form = if disagreed {
+                PlaneDataForm::Disagreed
+            } else {
+                own.iter()
+                    .find_map(|(_, reading)| reading.tagged)
+                    .unwrap_or_default()
+            };
         }
     }
     Ok(planes)
@@ -745,9 +750,14 @@ fn resolved_coordinate_system(record: &[u8]) -> Option<(Point3, Vector3, Vector3
 /// The frame at `origin` whose x axis points along `x_axis` and whose y axis
 /// is the part of `y_source` perpendicular to it.
 fn orthonormal_frame(origin: Point3, x_axis: Vector3, y_source: Vector3) -> Option<AxesFrame> {
-    let x_axis = x_axis.unit()?;
-    let y_axis = (y_source - x_axis.scale(x_axis.dot(y_source))).unit()?;
-    Some((origin, x_axis, y_axis, x_axis.cross(y_axis).unit()?))
+    let x_axis = UnitVector3::normalized(x_axis)?;
+    let y_axis = x_axis.perpendicular_direction(y_source)?;
+    Some((
+        origin,
+        *x_axis.as_raw(),
+        *y_axis.as_raw(),
+        x_axis.as_raw().cross(*y_axis.as_raw()).unit()?,
+    ))
 }
 
 enum NumericalFrame {

@@ -31,6 +31,12 @@ pub(crate) struct Issues {
 }
 
 impl Issues {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.malformed.extend(other.malformed);
+        self.animated.extend(other.animated);
+        self.color_spaces.extend(other.color_spaces);
+    }
+
     pub(crate) fn malformed(&mut self, prim: &Prim<'_>, name: &str, reason: impl Into<String>) {
         self.malformed
             .push((format!("{}.{name}", prim.path), reason.into()));

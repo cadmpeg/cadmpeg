@@ -532,6 +532,7 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
 }
 
 pub(crate) fn designs() -> Vec<Design> {
+    let records = crate::test_support::scope_records::scope_records("1", "1", "1", "1");
     vec![
         Design::default(),
         Design {
@@ -544,6 +545,12 @@ pub(crate) fn designs() -> Vec<Design> {
             configurations: design_configurations(),
             arrangements: arrangements(),
             evaluations: evaluations(),
+            welds: records.welds,
+            cable_routes: records.cable_routes,
+            motion_studies: records.motion_studies,
+            motion_traces: records.motion_traces,
+            contact_sets: records.contact_sets,
+            configuration_rules: records.configuration_rules,
             names: name_tables().remove(1),
             ..crate::design::ops::tests::sketch::sketch_arenas()
         },

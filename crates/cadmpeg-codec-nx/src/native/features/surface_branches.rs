@@ -3,13 +3,12 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::branch_reference::{check_references, BranchReference};
+use super::branch_reference::{check_references, take_branch_items, BranchReference};
 use super::{
     format_feature_history_id, try_visit_feature_history_operation_records,
     unique_offset_data_block_id,
 };
 use crate::container::Container;
-use crate::om::branch_items::BranchItems;
 use crate::om::discriminators::SurfaceBranchMode;
 use crate::om::surface_branches::{
     surface_feature_payload_branches, SurfaceBranch, SurfaceFamily, SurfaceSuffix,
@@ -104,16 +103,12 @@ impl TryFrom<SurfaceBranchWire> for FeatureSurfaceConstructionBranch {
             .and_then(|order| u8::try_from(order).ok())
             .and_then(NonZeroU8::new)
             .ok_or("ordinal must be 0 through 254")?;
-        let members = wire
-            .members
-            .iter_mut()
-            .map(BranchReference::take_target)
-            .collect();
+        let members = take_branch_items(&mut wire.members)?;
         let references = SurfaceBranch::new(
             wire.source_offset,
             wire.mode,
             wire.witnessed,
-            BranchItems::new(members).map_err(|error| format!("members: {error}"))?,
+            members,
             wire.terminal.take_target(),
             SurfaceSuffix::new(wire.suffix.into_inner())?,
         )?;

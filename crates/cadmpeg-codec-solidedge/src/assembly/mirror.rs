@@ -2,34 +2,40 @@
 //! Assembly mirror copy features (`CLSID_JAssemblyCopyFeature`,
 //! `docs/formats/solidedge.md` §9.16).
 //!
-//! Each `CLSID_JAssemblyCopyFeature` with mirror kind `3`, a readable
-//! `ReferencePlaneObject` mirror plane, valid `(seed, copy, ext_ref)` entries,
-//! a confirmed reversal axis in each `CLSID_JExtRefObject`, and exact geometric
-//! placement agreement via [`mirrored_placement`] projects as a typed
-//! [`MirrorComponents`] feature in dependency order. Unmatched copy features
-//! are left for [`crate::features`] to retain as native operations.
+//! A copy names its excluded seeds and its seed-to-result pairs. The part
+//! plane and seed placement of each external reference determine the result
+//! placement. Unread external references use the placed pair with an assumption.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::assembly::{
     mirrored_placement, MirrorComponents, MirrorOrientation, MirrorPivot, MirrorResult,
     MirrorReversal,
 };
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef,
+    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, Picked, Picks, Selection, StepRef,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 
 use super::relations::Placements;
 use crate::feature_list::feature_id;
-use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
+use crate::layout::{
+    assembly_copy_external as external, assembly_copy_header as header,
+    assembly_copy_links as links, assembly_plane_header, assembly_plane_tail,
+};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
+use crate::units::MM_PER_M;
 
 const COPY_FEATURE_CLASS: &str = "CLSID_JAssemblyCopyFeature";
 const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
@@ -37,9 +43,8 @@ const EXT_REF_CLASS: &str = "CLSID_JExtRefObject";
 
 /// Copy-feature kind word for an assembly mirror copy (§9.16).
 const MIRROR_COPY_KIND: u32 = 3;
-/// Leading zero bytes between the plane link and the context reference count (§9.16).
+/// Leading zero bytes between the plane link and the excluded seed count (§9.16).
 const HEADER_ZERO_BYTES: usize = 16;
-const CONTEXT_COUNT_OFFSET: usize = links::PLANE + 4 + HEADER_ZERO_BYTES;
 
 /// Tag and UTF-16LE byte length of a `"References"` block (§9.16).
 const REF_BLOCK_TAG: u32 = 2;
@@ -53,18 +58,8 @@ const PAIR_ENTRY_LEN: usize = REF_BLOCK_LEN + 4 + 4 + REF_BLOCK_LEN;
 // resource-cap: MAX_COPY_NAME_UNITS = 1
 const MAX_COPY_NAME_UNITS: usize = 512;
 
-/// Offsets inside a mirror-copy `CLSID_JExtRefObject` (§9.16).
-const EXT_REF_MODE: usize = 56;
-const EXT_REF_MODE_OPPOSITE_HAND: u32 = 1;
-const EXT_REF_MODE_ROTATED_COPY: u32 = 5;
-const EXT_REF_ROTATION: usize = 68;
-const EXT_REF_TRANSLATION: usize = 140;
-const EXT_REF_UNIT: usize = 164;
-const EXT_REF_COPY_FLAG: usize = 172;
-const EXT_REF_COPY_FLAG_VALUE: u8 = 1;
-const EXT_REF_AXIS_CODE: usize = 175;
-const EXT_REF_AXIS_VECTOR: usize = 203;
-const EXT_REF_MIN_LEN: usize = EXT_REF_AXIS_VECTOR + 24;
+const FLAG_ROTATED: u32 = 0x4;
+const COPY_FLAG: u8 = 1;
 
 const EPS_AXIS: f64 = 1e-6;
 const EPS_MIRROR_ROT: f64 = 1e-4;
@@ -93,51 +88,232 @@ fn read_ref_block(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     Some((id, end))
 }
 
-fn read_ext_ref_reversal(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    ext_ref_id: u32,
-    seed_transform: cadmpeg_ir::transform::Transform,
-) -> Option<(MirrorReversal, bool)> {
-    let object = cluster.object_of_class(types, ext_ref_id, EXT_REF_CLASS)?;
-    let bytes = object.bytes;
-    if bytes.len() < EXT_REF_MIN_LEN {
-        return None;
-    }
-    let opposite_hand = match View::u32_le_at(bytes, EXT_REF_MODE)? {
-        EXT_REF_MODE_ROTATED_COPY => false,
-        EXT_REF_MODE_OPPOSITE_HAND => true,
-        _ => return None,
-    };
-    let stored_seed =
-        crate::placement::placement(bytes, EXT_REF_ROTATION, EXT_REF_TRANSLATION, EXT_REF_UNIT)
-            .ok()?;
-    if !stored_seed.agrees_with(seed_transform, EPS_MIRROR_MM, EPS_MIRROR_ROT) {
-        return None;
-    }
-    if *bytes.get(EXT_REF_COPY_FLAG)? != EXT_REF_COPY_FLAG_VALUE {
-        return None;
-    }
-    let (reversed, expected_axis) = match View::u32_le_at(bytes, EXT_REF_AXIS_CODE)? {
-        0 => (MirrorReversal::Z, [0.0, 0.0, 1.0]),
-        1 => (MirrorReversal::X, [1.0, 0.0, 0.0]),
-        2 => (MirrorReversal::Y, [0.0, 1.0, 0.0]),
-        _ => return None,
-    };
-    let axis = View::finite_f64s_le_at::<3>(bytes, EXT_REF_AXIS_VECTOR)?;
-    if (0..3).any(|index| (axis[index] - expected_axis[index]).abs() > EPS_AXIS) {
-        return None;
-    }
-    Some((reversed, opposite_hand))
+fn read_pair(bytes: &[u8]) -> Option<(u32, u32, u32)> {
+    let (seed, after_seed) = read_ref_block(bytes, 0)?;
+    let copy = View::u32_le_at(bytes, after_seed)?;
+    let external = View::u32_le_at(bytes, after_seed.checked_add(4)?)?;
+    let (repeated, _) = read_ref_block(bytes, after_seed.checked_add(8)?)?;
+    (repeated == copy).then_some((seed, copy, external))
 }
 
-fn component_pick(occurrence: &OccurrenceId) -> Picked {
-    Picked {
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![
-            PathStep::new(StepRef::Occurrence(occurrence.clone())),
-        ]))),
-        ..Picked::new(PickTarget::Component)
+struct Making {
+    flags: u32,
+    kind: u32,
+    seed: Transform,
+    point: [f64; 3],
+    normal: [f64; 3],
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+fn reflect(normal: [f64; 3], vector: [f64; 3]) -> [f64; 3] {
+    let along = 2.0 * dot(normal, vector);
+    [0, 1, 2].map(|i| vector[i] - along * normal[i])
+}
+
+fn read_making(bytes: &[u8]) -> Option<Making> {
+    let flags = View::u32_le_at(bytes, external::FLAGS)?;
+    let kind = View::u32_le_at(bytes, external::PART_PLANE_KIND)?;
+    if *bytes.get(external::COPY_FLAG)? != COPY_FLAG {
+        return None;
     }
+    let seed = crate::placement::placement(
+        bytes,
+        external::ROTATION,
+        external::TRANSLATION,
+        external::UNIT,
+    )
+    .ok()?;
+    let point = View::finite_f64s_le_at::<3>(bytes, external::PART_PLANE_POINT)?
+        .map(|value| value * MM_PER_M);
+    let normal = View::finite_f64s_le_at::<3>(bytes, external::PART_PLANE_NORMAL)?;
+    if !point.iter().all(|value| value.is_finite())
+        || (dot(normal, normal).sqrt() - 1.0).abs() > EPS_AXIS
+    {
+        return None;
+    }
+    Some(Making {
+        flags,
+        kind,
+        seed,
+        point,
+        normal,
+    })
+}
+
+impl Making {
+    fn rotated(&self) -> bool {
+        self.flags & FLAG_ROTATED != 0
+    }
+
+    fn orientation(&self) -> Option<MirrorOrientation> {
+        let expected = match self.kind {
+            0 => Some([0.0, 0.0, 1.0]),
+            1 => Some([1.0, 0.0, 0.0]),
+            2 => Some([0.0, 1.0, 0.0]),
+            3 | 4 => None,
+            _ => return None,
+        };
+        if expected.is_some_and(|axis| (0..3).any(|i| (axis[i] - self.normal[i]).abs() > EPS_AXIS))
+        {
+            return None;
+        }
+        let reversed = [MirrorReversal::X, MirrorReversal::Y, MirrorReversal::Z]
+            .into_iter()
+            .zip(self.normal)
+            .find(|(_, component)| (component.abs() - 1.0).abs() <= EPS_AXIS)?
+            .0;
+        Some(MirrorOrientation::SeedAxes {
+            reversed,
+            about: (dot(self.normal, self.point).abs() <= EPS_MIRROR_MM)
+                .then_some(MirrorPivot::Origin),
+        })
+    }
+
+    fn gives(&self, plane: &PlaneValue, seed: Transform, stored: Transform) -> bool {
+        let normal: [f64; 3] = Vector3::from(plane.normal).into();
+        let origin: [f64; 3] = plane.origin.get().into();
+        let seed = seed.affine_rows();
+        let turned = |vector| seed.map(|row| dot([row[0], row[1], row[2]], vector));
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let columns = axes.map(|axis| reflect(normal, turned(reflect(self.normal, axis))));
+        let offset = 2.0 * dot(self.normal, self.point);
+        let image = turned(self.normal.map(|value| offset * value));
+        let from_plane = [0, 1, 2].map(|i| image[i] + seed[i][3] - origin[i]);
+        let reflected = reflect(normal, from_plane);
+        let rows = [0, 1, 2].map(|i| {
+            [
+                columns[0][i],
+                columns[1][i],
+                columns[2][i],
+                reflected[i] + origin[i],
+            ]
+        });
+        Transform::affine(rows)
+            .is_some_and(|expected| stored.agrees_with(expected, EPS_MIRROR_MM, EPS_MIRROR_ROT))
+    }
+}
+
+fn inferred_orientation(
+    plane: &PlaneValue,
+    seed: Transform,
+    stored: Transform,
+) -> Option<MirrorOrientation> {
+    let origin = Some(MirrorPivot::Origin);
+    [
+        (MirrorReversal::X, origin),
+        (MirrorReversal::Y, origin),
+        (MirrorReversal::Z, origin),
+        (MirrorReversal::All, origin),
+        (MirrorReversal::X, None),
+        (MirrorReversal::Y, None),
+        (MirrorReversal::Z, None),
+    ]
+    .into_iter()
+    .find_map(|(reversed, about)| {
+        let orientation = MirrorOrientation::SeedAxes { reversed, about };
+        let expected = mirrored_placement(plane, Some(&orientation), seed, stored)?;
+        stored
+            .agrees_with(expected, EPS_MIRROR_MM, EPS_MIRROR_ROT)
+            .then_some(orientation)
+    })
+}
+
+fn object_list(values: impl IntoIterator<Item = u32>) -> NativeOption {
+    NativeOption::List(
+        values
+            .into_iter()
+            .map(|value| NativeOption::Integer(Dimension::Literal(i64::from(value))))
+            .collect(),
+    )
+}
+
+fn part_plane_options(options: &mut NativeOptions, copy: u32, making: &Making) -> Option<()> {
+    for (name, value) in [
+        (
+            "flags",
+            NativeOption::Integer(Dimension::Literal(i64::from(making.flags))),
+        ),
+        (
+            "part-plane-kind",
+            NativeOption::Integer(Dimension::Literal(i64::from(making.kind))),
+        ),
+        (
+            "mode",
+            NativeOption::text(if making.rotated() {
+                "rotated"
+            } else {
+                "mirrored"
+            }),
+        ),
+        (
+            "part-plane-point-mm",
+            NativeOption::Point(FinitePoint3::new(Point3::from(making.point))?),
+        ),
+        (
+            "part-plane-normal",
+            NativeOption::Vector(FiniteVector3::new(Vector3::from(making.normal))?),
+        ),
+    ] {
+        if let Some(key) = CodecName::new(
+            &cadmpeg_ir::codec_id!("solidedge"),
+            &format!("result-{copy}-{name}"),
+        ) {
+            options.insert(key, value);
+        }
+    }
+    Some(())
+}
+
+fn mirror_plane(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> Option<Construction<kinds::Plane>> {
+    let object = cluster.object(id)?;
+    match types.class_name(object.form, object.flags)? {
+        REF_PLANE_CLASS => reference_planes::plane(&object).ok(),
+        "JAsmRefPlane" | "CLSID_JAsmRefPlane" => {
+            let bytes = object.bytes;
+            if View::u32_le_at(bytes, assembly_plane_header::TAG)?
+                != assembly_plane_header::TAG_VALUE
+            {
+                return None;
+            }
+            let (name, end) = crate::counted_span(bytes, assembly_plane_header::NAME_UNITS, 2)?;
+            if name.len() > 2 * MAX_COPY_NAME_UNITS {
+                return None;
+            }
+            let tail = bytes.get(end..end.checked_add(assembly_plane_tail::LEN)?)?;
+            if tail.get(..assembly_plane_tail::HEADER_VALUE.len())?
+                != assembly_plane_tail::HEADER_VALUE
+            {
+                return None;
+            }
+            let point = View::finite_f64s_le_at::<3>(tail, assembly_plane_tail::POINT)?;
+            let normal = View::finite_f64s_le_at::<3>(tail, assembly_plane_tail::NORMAL)?;
+            let x_axis = View::finite_f64s_le_at::<3>(tail, assembly_plane_tail::X_AXIS)?;
+            if (dot(normal, normal).sqrt() - 1.0).abs() > EPS_AXIS
+                || (dot(x_axis, x_axis).sqrt() - 1.0).abs() > EPS_AXIS
+                || dot(normal, x_axis).abs() > EPS_AXIS
+            {
+                return None;
+            }
+            let plane = PlaneValue {
+                origin: FinitePoint3::new(Point3::from(point.map(|value| value * MM_PER_M)))?,
+                normal: UnitVector3::normalized(Vector3::from(normal))?,
+                x_axis: UnitVector3::normalized(Vector3::from(x_axis))?,
+            };
+            Some(Construction::new(Vec::new(), Some(plane)))
+        }
+        _ => None,
+    }
+}
+
+fn component_pick(step: StepRef) -> Picked {
+    Picked::component(OccurrencePath(vec![PathStep::new(step)]))
 }
 
 fn read_mirror(
@@ -151,22 +327,28 @@ fn read_mirror(
     if end > header::LEN + 2 * MAX_COPY_NAME_UNITS {
         return None;
     }
-    if View::u32_le_at(bytes, end)? != MIRROR_COPY_KIND {
-        return None;
-    }
+    let reference = View::u32_le_at(bytes, end.checked_add(links::REFERENCE)?)?;
+    let linked = match View::u32_le_at(bytes, end.checked_add(links::KIND)?)? {
+        MIRROR_COPY_KIND => false,
+        2 => {
+            cluster.object_of_class(types, reference, "CLSID_JAssemblyCopyReference")?;
+            true
+        }
+        _ => return None,
+    };
     let plane_id = View::u32_le_at(bytes, end.checked_add(links::PLANE)?)?;
-    let plane_object = cluster.object_of_class(types, plane_id, REF_PLANE_CLASS)?;
-    let plane_construction = reference_planes::plane(&plane_object).ok()?;
+    let plane_construction = mirror_plane(cluster, types, plane_id)?;
     let plane_value: PlaneValue = plane_construction.resolved.clone()?;
     let zeros_start = end.checked_add(links::PLANE + 4)?;
-    let count_at = end.checked_add(CONTEXT_COUNT_OFFSET)?;
+    let count_at = end.checked_add(links::EXCLUDED_COUNT)?;
     if bytes.get(zeros_start..count_at)? != [0_u8; HEADER_ZERO_BYTES] {
         return None;
     }
-    let (contexts, pairs_at) = crate::counted_span(bytes, count_at, REF_BLOCK_LEN)?;
-    for context in contexts.chunks_exact(REF_BLOCK_LEN) {
-        read_ref_block(context, 0)?;
-    }
+    let (excluded, pairs_at) = crate::counted_span(bytes, count_at, REF_BLOCK_LEN)?;
+    let excluded = excluded
+        .chunks_exact(REF_BLOCK_LEN)
+        .map(|entry| read_ref_block(entry, 0).map(|(id, _)| id))
+        .collect::<Option<Vec<_>>>()?;
     let (pairs, _) = crate::counted_span(bytes, pairs_at, PAIR_ENTRY_LEN)?;
     if pairs.is_empty() {
         return None;
@@ -176,59 +358,153 @@ fn read_mirror(
     let mut copy_ids = Vec::with_capacity(pair_count);
     let mut seed_picks = Vec::with_capacity(pair_count);
     let mut results = Vec::with_capacity(pair_count);
-    let mut seen_seeds = BTreeSet::new();
-    let mut seen_copies = BTreeSet::new();
-    for pair in pairs.chunks_exact(PAIR_ENTRY_LEN) {
-        let (seed_id, after_seed) = read_ref_block(pair, 0)?;
-        let copy_id = View::u32_le_at(pair, after_seed)?;
-        let ext_ref_id = View::u32_le_at(pair, after_seed.checked_add(4)?)?;
-        let (copy_repeat, _) = read_ref_block(pair, after_seed.checked_add(8)?)?;
-        if copy_repeat != copy_id
-            || seed_id == copy_id
-            || !seen_seeds.insert(seed_id)
-            || !seen_copies.insert(copy_id)
-        {
-            return None;
-        }
-        let seed_placed = placements.get(&seed_id)?;
-        let copy_placed = placements.get(&copy_id)?;
-        let seed_transform = *seed_placed.transform.as_ref().ok()?;
-        let copy_transform = *copy_placed.transform.as_ref().ok()?;
-        let (reversed, opposite_hand) =
-            read_ext_ref_reversal(cluster, types, ext_ref_id, seed_transform)?;
-        if opposite_hand != (seed_placed.site != copy_placed.site) {
-            return None;
-        }
-        let orientation = MirrorOrientation::SeedAxes {
-            reversed,
-            about: Some(MirrorPivot::Origin),
+    let mut native_options = NativeOptions::new();
+    native_options.insert(
+        cadmpeg_ir::codec_name!("solidedge:copy-reference-object"),
+        NativeOption::Integer(Dimension::Literal(i64::from(reference))),
+    );
+    native_options.insert(
+        cadmpeg_ir::codec_name!("solidedge:mirror-plane-object"),
+        NativeOption::Integer(Dimension::Literal(i64::from(plane_id))),
+    );
+    native_options.insert(
+        cadmpeg_ir::codec_name!("solidedge:excluded-seed-objects"),
+        object_list(excluded),
+    );
+    let mut inferred = Vec::new();
+    let mut pending = Vec::new();
+    let mut native_seeds = Vec::new();
+    let mut unread_results = Vec::new();
+    let entries: Vec<_> = pairs.chunks_exact(PAIR_ENTRY_LEN).map(read_pair).collect();
+    let mut seed_counts = BTreeMap::<u32, usize>::new();
+    let mut copy_counts = BTreeMap::<u32, usize>::new();
+    for &(seed, copy, _) in entries.iter().flatten() {
+        *seed_counts.entry(seed).or_default() += 1;
+        *copy_counts.entry(copy).or_default() += 1;
+    }
+    for (bytes, entry) in pairs.chunks_exact(PAIR_ENTRY_LEN).zip(entries) {
+        let Some((seed_id, copy_id, ext_ref_id)) = entry else {
+            unread_results.push(View::u32_le_at(bytes, REF_BLOCK_LEN)?);
+            continue;
         };
-        let expected = mirrored_placement(
-            &plane_value,
-            Some(&orientation),
-            seed_transform,
-            copy_transform,
-        )?;
-        if !copy_transform.agrees_with(expected, EPS_MIRROR_MM, EPS_MIRROR_ROT) {
-            return None;
+        if (!linked && seed_id == copy_id)
+            || seed_counts.get(&seed_id) != Some(&1)
+            || copy_counts.get(&copy_id) != Some(&1)
+        {
+            unread_results.push(copy_id);
+            continue;
         }
-        seed_ids.push(seed_id);
+        let read_result = || {
+            let seed_placed = if linked {
+                None
+            } else {
+                Some(placements.get(&seed_id)?)
+            };
+            let seed_transform = seed_placed
+                .map(|seed| seed.transform.as_ref().copied())
+                .transpose()
+                .ok()?;
+            let copy_placed = placements.get(&copy_id)?;
+            let copy_transform = *copy_placed.transform.as_ref().ok()?;
+            let site_opposite = seed_placed.map(|seed| seed.site != copy_placed.site);
+            let external = cluster.object_of_class(types, ext_ref_id, EXT_REF_CLASS);
+            let making = match external {
+                Some(object) if object.bytes.len() >= external::PART_PLANE_NORMAL + 24 => {
+                    Some(read_making(object.bytes)?)
+                }
+                _ => None,
+            };
+            let (orientation, opposite_hand) = if let Some(making) = &making {
+                let seed = seed_transform.unwrap_or(making.seed);
+                if site_opposite.is_some_and(|opposite| making.rotated() == opposite)
+                    || !making.seed.agrees_with(seed, EPS_MIRROR_MM, EPS_MIRROR_ROT)
+                    || !making.gives(&plane_value, seed, copy_transform)
+                {
+                    return None;
+                }
+                (making.orientation()?, !making.rotated())
+            } else {
+                (
+                    inferred_orientation(&plane_value, seed_transform?, copy_transform)?,
+                    site_opposite?,
+                )
+            };
+            Some((seed_placed, copy_placed, orientation, opposite_hand, making))
+        };
+        let Some((seed_placed, copy_placed, orientation, opposite_hand, making)) = read_result()
+        else {
+            unread_results.push(copy_id);
+            continue;
+        };
+        if let Some(making) = &making {
+            if part_plane_options(&mut native_options, copy_id, making).is_none() {
+                unread_results.push(copy_id);
+                continue;
+            }
+        } else {
+            inferred.push(copy_id);
+        }
+        if matches!(orientation, MirrorOrientation::SeedAxes { about: None, .. }) {
+            pending.push(copy_id);
+        }
+        let step = if let Some(seed) = seed_placed {
+            seed_ids.push(seed_id);
+            StepRef::Occurrence(seed.occurrence.clone())
+        } else {
+            native_seeds.push(seed_id);
+            StepRef::Native(NativeName {
+                codec: cadmpeg_ir::codec_id!("solidedge"),
+                value: NativeNameValue::Integers(vec![i64::from(reference), i64::from(seed_id)]),
+            })
+        };
         copy_ids.push(copy_id);
-        seed_picks.push(component_pick(&seed_placed.occurrence));
+        seed_picks.push(component_pick(step));
         results.push(MirrorResult {
             orientation: (!opposite_hand).then_some(orientation),
             ..MirrorResult::new(copy_placed.occurrence.clone())
         });
     }
+    if results.is_empty() {
+        return None;
+    }
+    let incomplete = !pending.is_empty() || !native_seeds.is_empty() || !unread_results.is_empty();
+    let mut source_settings = NativeOptions::new();
+    if !unread_results.is_empty() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("solidedge:native-result-objects"),
+            object_list(unread_results),
+        );
+    }
+    if !inferred.is_empty() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("solidedge:inferred-result-objects"),
+            object_list(inferred),
+        );
+    }
+    if !native_seeds.is_empty() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("solidedge:native-seed-objects"),
+            object_list(native_seeds),
+        );
+    }
+    if !pending.is_empty() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("solidedge:unstated-pivot-result-objects"),
+            object_list(pending),
+        );
+    }
     let seeds: OrderedSelection =
         Selection::new(Anchor::Input, Picks::Named(Members::new(seed_picks).ok()?));
     let feature = Feature {
         name: (!name.is_empty()).then_some(name),
+        unstated: incomplete.then_some(cadmpeg_ir::topology::Unstated::Members),
         ..Feature::new(
             feature_id(object.id),
             FeatureDefinition::new(FeatureOperation::MirrorComponents(Box::new(
                 MirrorComponents {
                     results,
+                    native_options,
+                    source_settings,
                     ..MirrorComponents::new(seeds, plane_construction)
                 },
             ))),

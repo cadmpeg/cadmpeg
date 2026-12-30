@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::body_consumers::{removals_of_moved_bodies, EXTRUDE_TYPE_GUID};
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -180,11 +180,29 @@ pub(crate) fn decode_parameter_scopes_with_mode(
         &entries,
         |ctx, entry| read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)),
     )?;
-    for part in parts {
-        given_up.extend(part.given_up);
-        out.extend(part.scopes);
-        losses.extend(part.losses);
-        work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+    let mut waiting = Vec::new();
+    for (entry, part) in entries.iter().zip(parts) {
+        let StreamScopes {
+            decoded,
+            open_paths,
+        } = part;
+        given_up.extend(decoded.given_up);
+        let first = out.len();
+        out.extend(decoded.scopes);
+        losses.extend(decoded.losses);
+        work_plane_inferred_axes.extend(decoded.work_plane_inferred_axes);
+        waiting.push((entry, first..out.len(), open_paths));
+    }
+    for (entry, range, open_paths) in waiting {
+        join_position_paths(
+            ctx,
+            scan,
+            sources,
+            entry,
+            &mut out[range],
+            open_paths,
+            &mut losses,
+        );
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|a, b| a.id == b.id);
@@ -280,6 +298,14 @@ struct HeaderChunkOutput {
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
     identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
+    open_paths: HashMap<String, super::position::OpenPaths>,
+}
+
+/// The scopes of one stream, and the Position paths, by scope, that wait until
+/// the scopes of every stream are read.
+struct StreamScopes {
+    decoded: DecodedParameterScopes,
+    open_paths: HashMap<String, super::position::OpenPaths>,
 }
 
 fn read_streams(
@@ -288,7 +314,7 @@ fn read_streams(
     sources: &ParameterScopeSources<'_>,
     mode: PrereqMode,
     entries: &[&cadmpeg_core::ContainerEntry],
-) -> Result<DecodedParameterScopes, CodecError> {
+) -> Result<StreamScopes, CodecError> {
     let ParameterScopeSources {
         types,
         parameter_owners,
@@ -298,6 +324,7 @@ fn read_streams(
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
+    let mut open_paths = HashMap::new();
     let full_history_payloads = mode == PrereqMode::FullDesign;
     for &entry in entries {
         let stream_scope_start = out.len();
@@ -470,6 +497,7 @@ fn read_streams(
             work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
             direct_joint_origin_offsets.extend(part.direct_joint_origin_offsets);
             identity_joint_origins.extend(part.identity_joint_origins);
+            open_paths.extend(part.open_paths);
         }
         super::edge_flange::bind(
             ctx,
@@ -518,7 +546,12 @@ fn read_streams(
             &direct_joint_origin_offsets,
             &mut losses,
         );
-        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..]);
+        bind_axial_assembly_operand_targets(
+            bytes,
+            &records,
+            &mut out[stream_scope_start..],
+            &mut losses,
+        );
         fill_identity_joint_origins(
             bytes,
             &mut out[stream_scope_start..],
@@ -534,8 +567,23 @@ fn read_streams(
         )?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            let unread =
-                records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
+            let moves_to_components = body_owners.values().flatten().any(|owner| !owner.pastes());
+            let removals = moves_to_components
+                .then(|| {
+                    crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .and_then(|metadata| removals_of_moved_bodies(stream_view, &metadata).ok())
+                .unwrap_or_default();
+            let unread = records_without_scope(
+                bytes,
+                &records,
+                &stream_types,
+                &out[stream_scope_start..],
+                &removals,
+            );
             losses.extend(
                 unread.iter().filter_map(|(family, records)| {
                     unread_records_loss(family, records, &entry.name)
@@ -543,33 +591,81 @@ fn read_streams(
             );
         }
     }
-    Ok(DecodedParameterScopes {
-        given_up,
-        scopes: out,
-        losses,
-        work_plane_inferred_axes,
+    Ok(StreamScopes {
+        decoded: DecodedParameterScopes {
+            given_up,
+            scopes: out,
+            losses,
+            work_plane_inferred_axes,
+        },
+        open_paths,
     })
+}
+
+fn join_position_paths(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    sources: &ParameterScopeSources<'_>,
+    entry: &cadmpeg_core::ContainerEntry,
+    scopes: &mut [DesignParameterScope],
+    mut open_paths: HashMap<String, super::position::OpenPaths>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    if open_paths.is_empty() {
+        return;
+    }
+    let Some(view) = scan.entry_view(&entry.name) else {
+        return;
+    };
+    let bytes = view.window();
+    let types = crate::design::decode::meta::stream_types_by_entity(sources.types, &entry.name);
+    for scope in scopes {
+        let Some(open) = open_paths.remove(&scope.id) else {
+            continue;
+        };
+        let Some(mut positions) = scope.captured_positions.take() else {
+            continue;
+        };
+        let set_aside =
+            super::position::join_paths(ctx, bytes, scope, &types, &mut positions, open);
+        losses.extend(super::position::assumptions(
+            bytes, scope, &types, &positions, set_aside,
+        ));
+        scope.captured_positions = Some(positions);
+    }
 }
 
 /// The records of each feature type that have no admitted scope. The type table
 /// of the stream gives the type, because tables inside other records store
 /// class tags in the form of a record header. A rigid-group frame that is kept
 /// as undecoded is reported there. A paste object whose owned scope is read is
-/// read with that scope.
+/// read with that scope. So is each scope of `removals`, which gives the
+/// body-to-component object that names it.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
+    removals: &HashMap<u64, u64>,
 ) -> BTreeMap<String, BTreeSet<u32>> {
+    let objects = scopes
+        .iter()
+        .filter_map(|scope| {
+            scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner)
+        })
+        .collect::<HashSet<_>>();
+    let is_read = |object: u64| u32::try_from(object).is_ok_and(|object| objects.contains(&object));
+    let removed = removals
+        .iter()
+        .filter(|(_, object)| is_read(**object))
+        .filter_map(|(removal, _)| u32::try_from(*removal).ok());
     let admitted = scopes
         .iter()
-        .flat_map(|scope| {
-            let owner = scope
-                .base_feature_construction()
-                .and_then(DesignBaseFeatureConstruction::timeline_owner);
-            std::iter::once(scope.record_index).chain(owner)
-        })
+        .map(|scope| scope.record_index)
+        .chain(objects.iter().copied())
+        .chain(removed)
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for (entity, (guid, _)) in types {
@@ -647,6 +743,7 @@ fn decode_header_chunk(
     let losses = &mut out.losses;
     let work_plane_inferred_axes = &mut out.work_plane_inferred_axes;
     let direct_joint_origin_offsets = &mut out.direct_joint_origin_offsets;
+    let open_paths = &mut out.open_paths;
     for header in headers {
         let type_guid = header
             .class_tag
@@ -819,22 +916,28 @@ fn decode_header_chunk(
         }
         if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
         {
-            scope.captured_positions = super::position::decode(
+            let captured = super::position::decode(
                 ctx,
                 bytes,
                 records,
                 &scope,
                 stream_types,
                 stream_ctx.operation_base,
-            )?
-            .map(Box::new);
-            losses.extend(match &scope.captured_positions {
-                Some(positions) => {
-                    super::position::assumptions(bytes, &scope, stream_types, positions)
+            )?;
+            losses.extend(match &captured {
+                Some((_, open)) if !open.is_empty() => None,
+                Some((positions, _)) => {
+                    super::position::assumptions(bytes, &scope, stream_types, positions, false)
                 },
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
                     "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
+            });
+            scope.captured_positions = captured.map(|(positions, open)| {
+                if !open.is_empty() {
+                    open_paths.insert(scope.id.clone(), open);
+                }
+                Box::new(positions)
             });
         }
         let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
@@ -1188,11 +1291,24 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
-            let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
+            let sets = fillet_set_list(
+                bytes,
+                records,
+                &scope,
+                parameters,
+                parameter_owners,
+                stream_types,
+            )
                 .map(|(sets, notes)| {
                     if notes.run_flag_clear {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
-                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            "Fillet {} stores zero in the flag of its flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.earlier_form_assumed {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
+                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type or type version than 10, a compact flag run, the current flag run in a scope of another type or type version than 3, a reference with an inline type, sets that state no order, or a set that names no tangency weight. In a list with a constant set, other than a short one, that names no tangency weight, the sizes and weights are read as without a set list, and no tangent chain or curvature continuity is stated (DR-390).",
                             scope.id
                         )));
                     }
@@ -1204,7 +1320,7 @@ fn decode_header_chunk(
                     }
                     sets
                 });
-            let full_rounds = full_round_list(bytes, records, &scope);
+            let full_rounds = full_round_list(bytes, records, &scope, stream_types);
             if full_rounds.is_some() {
                 losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
                     "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",
@@ -1521,29 +1637,45 @@ fn decode_header_chunk(
         }
         {
             let construction = component_insert_construction(bytes, records, &scope, losses)?;
-            let unresolved_placement = construction
+            let mut unresolved_placement = construction
                 .is_none()
                 .then(|| {
                     super::component_constructions::unresolved_component_insert_placement(
                         bytes, &scope,
                     )
                 })
-                .flatten()
-                .map(|mut placement| {
-                    placement.carrier_record_index =
-                        super::component_constructions::unresolved_component_insert_carrier(
-                            bytes, records, &scope,
-                        );
-                    placement
-                });
+                .flatten();
+            if let Some(placement) = &mut unresolved_placement {
+                if let Some((carrier, key)) =
+                    super::component_constructions::unresolved_component_insert_carrier(
+                        bytes, records, &scope,
+                    )?
+                {
+                    placement.carrier_record_index = Some(carrier);
+                    placement.occurrence_key = key;
+                }
+            }
             if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
                 slot.construction = construction;
                 slot.unresolved_placement = unresolved_placement;
             }
+            losses.extend(super::component_constructions::assumed_occurrence_key(
+                bytes, records, &scope,
+            )?);
         }
         {
-            let construction =
+            let mut construction =
                 derived_instance::construction(ctx, bytes, records, &scope, component_occurrences)?;
+            if let Some(construction) = &mut construction {
+                construction.component_mirror = super::component_mirror::step(
+                    ctx,
+                    bytes,
+                    records,
+                    &scope,
+                    stream_types,
+                    construction,
+                )?;
+            }
             if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
                 *slot = construction;
             }
@@ -1908,9 +2040,24 @@ pub(crate) fn admit_history_bound_scope_variants(
                 continue;
             }
             _ => {
-                return Err(CodecError::Malformed(
-                    "Design scope record identity has unresolved duplicate envelopes".into(),
-                ));
+                let resolving = bound.iter().map(|(index, _)| *index);
+                let resolved = resolving.clone().collect::<HashSet<_>>();
+                let keep = resolving
+                    .max_by_key(|index| scopes[*index].byte_offset())
+                    .unwrap_or(later);
+                let envelope = |index: usize| ScopeEnvelopeFacts {
+                    byte_offset: scopes[index].byte_offset(),
+                    resolves: resolved.contains(&index),
+                    tail: stored_tail(&scopes[index]),
+                };
+                let others = indices.iter().copied().filter(|index| *index != keep);
+                superseded.assumed.push(AssumedScopeEnvelope {
+                    scope: scopes[keep].id.clone(),
+                    record_index: scopes[keep].record_index,
+                    kept: envelope(keep),
+                    others: others.map(envelope).collect(),
+                });
+                keep
             }
         };
         for index in indices {
@@ -1931,6 +2078,24 @@ pub(crate) fn admit_history_bound_scope_variants(
     }
     *scopes = retained;
     Ok(superseded)
+}
+
+fn spell_tail_flags(flags: scope::DesignScopeTailFlags) -> String {
+    let [first, second, third] = flags.stored_state();
+    format!(
+        "state={first}{second}{third}, no-result={}, rolled-back={}",
+        flags.no_result, flags.rolled_back
+    )
+}
+
+fn stored_tail(scope: &DesignParameterScope) -> String {
+    match (scope.tail_flags, scope.companion_suppressed) {
+        (Some(flags), _) => spell_tail_flags(flags),
+        (None, Some(suppressed)) => {
+            format!("companion suppression flag={}", u8::from(suppressed.value))
+        }
+        (None, None) => "none".to_owned(),
+    }
 }
 
 fn flags_only_group(
@@ -1961,20 +2126,8 @@ fn flags_only_group(
             companion,
         )
     };
-    let spell = |flags: scope::DesignScopeTailFlags| {
-        let [first, second, third] = flags.stored_state();
-        format!(
-            "state={first}{second}{third}, no-result={}, rolled-back={}",
-            flags.no_result, flags.rolled_back
-        )
-    };
     let companion =
         |scope: &DesignParameterScope| scope.companion_suppressed.map(|flag| flag.value);
-    let spell_scope = |scope: &DesignParameterScope| match (scope.tail_flags, companion(scope)) {
-        (Some(flags), _) => spell(flags),
-        (None, Some(suppressed)) => format!("companion suppression flag={}", u8::from(suppressed)),
-        (None, None) => "none".to_owned(),
-    };
     let kept_flags = values(
         kept.tail_flags.or(carried.map(|(_, flags)| flags)),
         companion(kept),
@@ -1982,15 +2135,15 @@ fn flags_only_group(
     let kept_clause = match (kept.tail_flags, carried) {
         (Some(_), _) => format!(
             "the decoder kept {} from its later envelope at byte {kept_at}",
-            spell_scope(kept)
+            stored_tail(kept)
         ),
         (None, Some((at, flags))) => format!(
             "its later envelope at byte {kept_at} stores no tail state, so the decoder kept {} from the earlier envelope at byte {at}",
-            spell(flags)
+            spell_tail_flags(flags)
         ),
         (None, None) if kept.companion_suppressed.is_some() => format!(
             "the decoder kept {} from its later envelope at byte {kept_at}",
-            spell_scope(kept)
+            stored_tail(kept)
         ),
         (None, None) => format!(
             "its later envelope at byte {kept_at} stores no tail state, and no earlier envelope stores it before that byte"
@@ -2001,7 +2154,7 @@ fn flags_only_group(
         .filter(|index| **index != keep)
         .map(|index| &scopes[*index])
         .filter(|scope| values(scope.tail_flags, companion(scope)) != kept_flags)
-        .map(|scope| format!("at byte {}, {}", scope.byte_offset(), spell_scope(scope)))
+        .map(|scope| format!("at byte {}, {}", scope.byte_offset(), stored_tail(scope)))
         .collect::<Vec<_>>();
     let others = if differing.is_empty() {
         String::new()
@@ -2019,10 +2172,29 @@ fn flags_only_group(
     (carried.map(|(_, flags)| flags), note)
 }
 
+/// A record with several envelopes of which the file selects none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssumedScopeEnvelope {
+    pub(crate) scope: String,
+    pub(crate) record_index: u32,
+    pub(crate) kept: ScopeEnvelopeFacts,
+    pub(crate) others: Vec<ScopeEnvelopeFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScopeEnvelopeFacts {
+    pub(crate) byte_offset: u64,
+    /// Whether the envelope resolves to one ASM transition.
+    pub(crate) resolves: bool,
+    /// The tail flags that the envelope stores, as text.
+    pub(crate) tail: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SupersededScopeEnvelopes {
     pub(crate) primary_indexed: usize,
     pub(crate) tail_flags: Vec<String>,
+    pub(crate) assumed: Vec<AssumedScopeEnvelope>,
 }
 
 impl SupersededScopeEnvelopes {
@@ -2032,11 +2204,30 @@ impl SupersededScopeEnvelopes {
             "{} duplicate feature scope envelope(s) differ from the primary-indexed envelope of their record and were not decoded.",
             self.primary_indexed
         )));
-        primary_indexed.into_iter().chain(
-            self.tail_flags
-                .iter()
-                .map(move |note| code.note(note.clone())),
-        )
+        let assumed = self.assumed.iter().map(move |group| {
+            let spell = |envelope: &ScopeEnvelopeFacts| {
+                let transition = if envelope.resolves {
+                    "resolves to one ASM transition"
+                } else {
+                    "does not resolve to one ASM transition"
+                };
+                format!(
+                    "at byte {} ({transition}; tail flags: {})",
+                    envelope.byte_offset, envelope.tail
+                )
+            };
+            let others = group.others.iter().map(spell).collect::<Vec<_>>();
+            code.note(format!(
+                "{} (record {}) has several envelopes, and neither one ASM transition nor one primary record frame selects one. The envelope {} is assumed, with the tail flags that it stores; not decoded: {} (DR-1005).",
+                group.scope,
+                group.record_index,
+                spell(&group.kept),
+                others.join("; ")
+            ))
+        });
+        let tail_flags = self.tail_flags.iter();
+        let tail_flags = tail_flags.map(move |note| code.note(note.clone()));
+        primary_indexed.into_iter().chain(tail_flags).chain(assumed)
     }
 }
 
@@ -3520,7 +3711,7 @@ fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
         && typed_canvas_reference(
             tail,
             typed_canvas_tail::FIRST_COMPANION,
-            "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
+            crate::design::registrations::TRACKED_RESULTS_TABLE.guid,
         )
         .is_some_and(|index| index != 0)
         && View::u32_le_at(tail, typed_canvas_tail::HISTORY_STATE) == Some(u32::MAX)

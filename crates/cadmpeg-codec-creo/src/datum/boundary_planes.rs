@@ -86,6 +86,7 @@ pub(crate) fn scan(
         payload,
         &rows,
         &[],
+        None,
         losses,
     )?;
     let systems = crate::surface::plane_local_systems_for_rows_with_parameters_cached(

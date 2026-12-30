@@ -374,6 +374,14 @@ impl SphereChart {
         })
     }
 
+    pub(crate) fn surface(&self) -> cadmpeg_ir::geometry::analytic::SphereSurface {
+        cadmpeg_ir::geometry::analytic::SphereSurface::new(
+            self.center,
+            self.frame.into(),
+            cadmpeg_ir::scalar::NonZeroLength::from(self.radius),
+        )
+    }
+
     pub(crate) fn chart(&self) -> ChartMap {
         ChartMap::arc_lengths(1.0, [self.construction_radius.get(); 2])
     }
@@ -442,6 +450,15 @@ impl TorusChart {
     /// Whether the major angle runs clockwise about the axis.
     pub(crate) fn is_left_handed(&self) -> bool {
         self.azimuth_sense() < 0.0
+    }
+
+    pub(crate) fn surface(&self) -> cadmpeg_ir::geometry::analytic::TorusSurface {
+        cadmpeg_ir::geometry::analytic::TorusSurface::new(
+            self.center,
+            self.frame.into(),
+            self.major_radius,
+            cadmpeg_ir::scalar::NonZeroLength::from(self.minor_radius),
+        )
     }
 
     pub(crate) fn chart(&self) -> ChartMap {

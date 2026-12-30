@@ -17,9 +17,14 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
-use cadmpeg_ir::design::ids::{ParameterId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue, TopoName};
-use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue,
+    TopoName,
+};
+use cadmpeg_ir::design::ops::body::{
+    DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds,
+};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceSide, Fillet,
@@ -55,8 +60,9 @@ use cadmpeg_ir::units::Tolerances;
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
     Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    ExtrudeForm, FaceOperand, Operation, PickedEdge, PrimitiveMode, Revolve as RevolveRecord,
-    Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
+    ExtrudeForm, FaceOperand, Operation, PatternRecord, PickedEdge, PrimitiveMode,
+    Revolve as RevolveRecord, Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide,
+    WaveSource,
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
@@ -231,7 +237,7 @@ pub(super) fn state(
             kind,
             target,
             tools,
-        } => body::combine(*kind, target, tools),
+        } => body::combine(*kind, target, tools, &operation.combined),
         Definition::TrimBody { target, tools } => {
             Stated::partly_read(body::split(body::selection(target), body::selection(tools)))
         }
@@ -276,7 +282,12 @@ pub(super) fn state(
             stored(operation, StoredOrigin::Base {})
         }
         Definition::Sketch(sketch) => {
-            Stated::partly_read(FeatureOperation::Sketch(sketch.id.clone()))
+            let operands = match (sketch.is_solved(), &sketch.frame) {
+                (true, Some(_)) => Operands::Read,
+                (true, None) => Operands::InputUnread,
+                (false, _) => Operands::PartlyRead,
+            };
+            Stated::new(FeatureOperation::Sketch(sketch.id.clone()), operands)
         }
         Definition::EdgeBlend(value) => {
             let mut bound = BTreeSet::new();
@@ -378,15 +389,16 @@ pub(super) fn state(
             ))))
         }
         Definition::MirrorFeature(value) => {
+            let repeats = value.repeats.as_ref();
             Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern::new(
                 PatternSeeds::Features {
-                    features: unread(),
+                    features: feature_results(repeats.map(|repeats| repeats.seeds.as_slice())),
                     method: None,
                 },
                 PatternLayout::Mirror(MirrorLayout::new(resolved_construction(
                     value.plane.clone(),
                 ))),
-                PatternInstances::Implicit(Vec::new()),
+                pattern_instances(repeats),
             ))))
         }
         Definition::Subdivision => unresolved(OperationFamily::Form),
@@ -415,9 +427,17 @@ pub(super) fn state(
             Stated::partly_read(FeatureOperation::Extend(Box::new(Extend::new(unread()))))
         }
         Definition::Chamfer(value) => chamfer(value, operation, parameters),
-        Definition::Pattern { geometry, resolved } => {
-            pattern(*geometry, resolved.as_ref(), operation, parameters)
-        }
+        Definition::Pattern {
+            geometry,
+            resolved,
+            repeats,
+        } => pattern(
+            *geometry,
+            resolved.as_ref(),
+            repeats.as_ref(),
+            operation,
+            parameters,
+        ),
         Definition::Revolve(value) => {
             revolve(value, operation, parameters, emitted_sketches, tolerances)
         }
@@ -446,6 +466,18 @@ fn unread<O: MemberOrder>() -> Selection<O> {
     Selection::new(Anchor::Input, Picks::Unread)
 }
 
+/// A selection of the results of `features`.
+fn feature_results<O: MemberOrder>(features: Option<&[FeatureId]>) -> Selection<O> {
+    let Some(features) = features else {
+        return unread();
+    };
+    let picks = features
+        .iter()
+        .map(|feature| Picked::new(PickTarget::FeatureResult(feature.clone())))
+        .collect();
+    Selection::named(Anchor::Input, picks).unwrap_or_else(|_| unread())
+}
+
 /// A selection of `edges` by the names of the faces beside them.
 fn picked_edges<O: MemberOrder>(edges: Option<&[PickedEdge]>) -> Selection<O> {
     let Some(edges) = edges else {
@@ -458,12 +490,12 @@ fn picked_edges<O: MemberOrder>(edges: Option<&[PickedEdge]>) -> Selection<O> {
                 faces: edge
                     .faces
                     .iter()
-                    .map(|(feature, label)| TopoName::Generated {
+                    .map(|face| TopoName::Generated {
                         kind: NameKind::Face,
-                        feature: feature.clone(),
-                        role: None,
-                        generator: None,
-                        index: Some(*label),
+                        feature: face.feature.clone(),
+                        role: face.curve.as_ref().map(|_| GenerationRole::Side),
+                        generator: face.curve.clone().map(Generator::SketchEntity),
+                        index: Some(face.label),
                     })
                     .collect(),
                 ends: BTreeSet::new(),
@@ -486,6 +518,26 @@ pub(super) fn resolved_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
     Construction::new(vec![input(None, InputReference::Picks(unread()))], resolved)
+}
+
+/// The frame of the coordinate system `datum`.
+pub(super) fn taken_frame(
+    datum: &FeatureId,
+    resolved: Option<FrameValue>,
+) -> Construction<kinds::Frame> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Coincident,
+    };
+    let datum = PickTarget::Datum {
+        feature: datum.clone(),
+        part: None,
+    };
+    let pick = Selection::one(Anchor::Input, Picked::new(datum));
+    Construction::new(
+        vec![input(Some(role), InputReference::Picks(pick))],
+        resolved,
+    )
 }
 
 fn unread_construction<K: ConstructionKind>() -> Construction<K> {
@@ -716,9 +768,27 @@ fn thicken(
     stated
 }
 
+fn pattern_instances(repeats: Option<&PatternRecord>) -> PatternInstances {
+    repeats.and_then(|repeats| repeats.members.as_ref()).map_or(
+        PatternInstances::Implicit(Vec::new()),
+        |members| {
+            PatternInstances::Members(
+                members
+                    .iter()
+                    .map(|(index, features)| PatternMember {
+                        features: features.clone(),
+                        ..PatternMember::new(InstanceIndex(index.clone()))
+                    })
+                    .collect(),
+            )
+        },
+    )
+}
+
 fn pattern(
     geometry: bool,
     resolved: Option<&ResolvedPattern>,
+    repeats: Option<&PatternRecord>,
     operation: &Operation,
     parameters: &ParameterIndex<'_>,
 ) -> Stated {
@@ -797,6 +867,7 @@ fn pattern(
             })
         }
     };
+    let instances = pattern_instances(repeats);
     let seeds = if geometry {
         PatternSeeds::Bodies {
             bodies: unread(),
@@ -804,14 +875,12 @@ fn pattern(
         }
     } else {
         PatternSeeds::Features {
-            features: unread(),
+            features: feature_results(repeats.map(|repeats| repeats.seeds.as_slice())),
             method: None,
         }
     };
     let mut stated = Stated::partly_read(FeatureOperation::Pattern(Box::new(Pattern::new(
-        seeds,
-        layout,
-        PatternInstances::Implicit(Vec::new()),
+        seeds, layout, instances,
     ))));
     stated.bound = bound;
     stated
@@ -844,20 +913,23 @@ fn sphere(value: Sphere) -> FeatureOperation {
     }))
 }
 
-fn feature_boolean(mode: FeatureBooleanMode) -> Boolean {
+fn feature_boolean(mode: FeatureBooleanMode, operation: &Operation) -> Boolean {
+    let targets = Some(Targets::Selected(feature_results(
+        operation.combined.targets.as_deref(),
+    )));
     match mode {
         FeatureBooleanMode::Create => Boolean::NewBody,
         FeatureBooleanMode::Unite => Boolean::Apply {
             op: BooleanOp::Join,
-            targets: Some(Targets::Selected(unread())),
+            targets,
         },
         FeatureBooleanMode::Subtract => Boolean::Apply {
             op: BooleanOp::Cut,
-            targets: Some(Targets::Selected(unread())),
+            targets,
         },
         FeatureBooleanMode::Intersect => Boolean::Apply {
             op: BooleanOp::Intersect,
-            targets: Some(Targets::Selected(unread())),
+            targets,
         },
     }
 }
@@ -949,15 +1021,21 @@ fn extrude(
         .profile
         .clone()
         .and_then(|profile| vec![profile].try_into().ok());
-    let picks = value
-        .sketch
-        .as_ref()
-        .filter(|sketch| emitted_sketches.contains(*sketch))
-        .map_or(Picks::Unread, |sketch| {
-            Picks::Named(Members::one(Picked::new(PickTarget::Sketch(
-                sketch.clone(),
-            ))))
-        });
+    let curves = value
+        .curves
+        .iter()
+        .map(|curve| Picked::new(PickTarget::SketchEntity(curve.clone())))
+        .collect::<Vec<_>>();
+    let picks = Some(curves)
+        .filter(|curves| !curves.is_empty())
+        .and_then(|curves| Members::new(curves).ok())
+        .or_else(|| {
+            let sketch = value.sketch.as_ref()?;
+            emitted_sketches
+                .contains(sketch)
+                .then(|| Members::one(Picked::new(PickTarget::Sketch(sketch.clone()))))
+        })
+        .map_or(Picks::Unread, Picks::Named);
     let direction = value.direction.map(|dir| ExtrudeDirection::Along {
         direction: Box::new(resolved_construction(Some(dir))),
         lengths_along_normal: None,
@@ -989,7 +1067,7 @@ fn extrude(
     });
     let boolean = value
         .boolean
-        .map(feature_boolean)
+        .map(|mode| feature_boolean(mode, operation))
         .or_else(|| value.new_body.then_some(Boolean::NewBody));
     let mut stated = Stated::partly_read(FeatureOperation::Extrude(Box::new(Extrude {
         direction,
@@ -1067,7 +1145,7 @@ fn revolve(
         ..Revolve::new(
             Selection::new(Anchor::Input, picks),
             SolidOutput {
-                boolean: value.boolean.map(feature_boolean),
+                boolean: value.boolean.map(|mode| feature_boolean(mode, operation)),
                 ..SolidOutput::new()
             },
         )
@@ -1110,7 +1188,7 @@ fn sweep(value: &SweepRecord, operation: &Operation, parameters: &ParameterIndex
         SweepControls::new(),
         SpineLimits::new(),
         SolidOutput {
-            boolean: value.boolean.map(feature_boolean),
+            boolean: value.boolean.map(|mode| feature_boolean(mode, operation)),
             ..SolidOutput::new()
         },
     ))));

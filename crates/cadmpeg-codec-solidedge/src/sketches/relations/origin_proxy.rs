@@ -2,16 +2,16 @@
 //! Sketch frame-origin proxy resolution (`docs/formats/solidedge.md` §5.5).
 //!
 //! Resolves `CLSID_JMTopologyProxy` operands that reference either:
-//! - a `CLSID_JMCoordinateSystem` (`0x06 93 C0 02` header, selector `0x40`)
+//! - a `CLSID_JMCoordinateSystem` (`0x06 vv C0 02` header, selector `0x40`)
 //!   whose world origin projects onto the sketch frame origin `(0, 0)`,
-//! - a `CLSID_JMCoordinateSystem` (`0x02 93 43 02` header, selector `0x1`,
-//!   standard or extended header with duplicated source slots at `len - 176`
-//!   and `len - 148` matching `hdr + 5`) whose world origin projects onto
+//! - a `CLSID_JMCoordinateSystem` (`0x02 vv 43 02` header, selector `0x1`,
+//!   standard or extended header with duplicated source slots near its end
+//!   matching `hdr + 5`) whose world origin projects onto
 //!   `(0, 0)` of the sketch frame or, for an unlisted coordinate system at the
 //!   world origin, onto the projected principal origin, or
-//! - a `ReferencePlaneObject` (`0x04 93 48 00` header, selector `0x20`,
+//! - a `ReferencePlaneObject` (`0x04 vv 48 00` header, selector `0x20`,
 //!   legacy offsets `368`/`396` or standard/extended header with duplicated
-//!   source slots at `len - 176` and `len - 148`) perpendicular to the sketch
+//!   source slots near its end) perpendicular to the sketch
 //!   plane whose stored origin projects onto the sketch frame origin `(0, 0)`.
 
 use cadmpeg_core::decode::View;
@@ -26,7 +26,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 
 use crate::feature_list::{ListedIndex, CSYS_CLASS};
+use crate::layout::topology_proxy::MARKER_VALUE;
 use crate::placement::placement;
+use crate::proxy::monikers::is_read_variant;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, TypeTable};
 use crate::reference_planes;
@@ -39,13 +41,17 @@ const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
 const HEADER_OFFSET: usize = 16;
 const EXTENDED_HEADER_OFFSET: usize = 20;
 const EXTENDED_HEADER_FLAG: u32 = 0x8000_0000;
-const CSYS_PROXY_HEADER: [u8; 5] = [0xC8, 0x06, 0x93, 0xC0, 0x02];
-const CSYS_AXIS_PROXY_HEADER: [u8; 5] = [0xC8, 0x02, 0x93, 0x43, 0x02];
-const EDGE_PROXY_HEADER: [u8; 5] = [0xC8, 0x02, 0x93, 0x42, 0x02];
-const EDGE_PROXY_ALT_HEADER: [u8; 5] = [0xC8, 0x02, 0x93, 0x47, 0x02];
-const PROFILE_PROXY_HEADER: [u8; 5] = [0xC8, 0x04, 0x93, 0x49, 0x02];
-const PIERCE_PROXY_HEADER: [u8; 5] = [0xC8, 0x0E, 0x93, 0x20, 0x00];
-const REF_PLANE_PROXY_HEADER: [u8; 5] = [0xC8, 0x04, 0x93, 0x48, 0x00];
+/// Bytes of a proxy header: the root marker and the first node's prefix.
+const HEADER_BYTES: usize = 5;
+/// Kind and tag bytes of a proxy header, without its variant byte.
+type ProxyHeader = [u8; 3];
+const CSYS_PROXY_HEADER: ProxyHeader = [0x06, 0xC0, 0x02];
+const CSYS_AXIS_PROXY_HEADER: ProxyHeader = [0x02, 0x43, 0x02];
+const EDGE_PROXY_HEADER: ProxyHeader = [0x02, 0x42, 0x02];
+const EDGE_PROXY_ALT_HEADER: ProxyHeader = [0x02, 0x47, 0x02];
+const PROFILE_PROXY_HEADER: ProxyHeader = [0x04, 0x49, 0x02];
+const PIERCE_PROXY_HEADER: ProxyHeader = [0x0E, 0x20, 0x00];
+const REF_PLANE_PROXY_HEADER: ProxyHeader = [0x04, 0x48, 0x00];
 
 /// Embedded 2D projected curve class markers inside `CLSID_JMTopologyProxy` (§5.5).
 const G2D_LINE_MARKER: [u8; 19] = [
@@ -77,11 +83,11 @@ const CSYS_SOURCE_FIRST: usize = 384;
 const CSYS_SOURCE_SECOND: usize = 412;
 const REF_PLANE_SOURCE_FIRST: usize = 368;
 const REF_PLANE_SOURCE_SECOND: usize = 396;
-/// Distances from the end of a slotted `ReferencePlaneObject` or
-/// `CLSID_JMCoordinateSystem` proxy to its duplicated `0x10 0x8000_0000`
-/// source-object slot headers.
-const REF_PLANE_SLOT_FIRST_FROM_END: usize = 176;
-const REF_PLANE_SLOT_SECOND_FROM_END: usize = 148;
+/// Distances from the first of the duplicated source slots of a
+/// `ReferencePlaneObject` or `CLSID_JMCoordinateSystem` proxy to its end
+/// (§5.5).
+const SOURCE_SLOT_FROM_END: [usize; 4] = [176, 172, 164, 160];
+const SOURCE_SLOT_STRIDE: usize = 28;
 
 /// Distance from the end of a `CLSID_JMCoordinateSystem` object (base or user)
 /// to its 13-`f64` world transform (`9 R + 3 t + 1.0`) (§8.2).
@@ -129,23 +135,25 @@ fn header_offset(bytes: &[u8]) -> Option<usize> {
     })
 }
 
-fn slotted_source_id(bytes: &[u8], expected_header: [u8; 5]) -> Option<(usize, u32)> {
+/// The kind and tag bytes of the proxy header at `at`, for any read variant.
+fn proxy_header(bytes: &[u8], at: usize) -> Option<ProxyHeader> {
+    let &[MARKER_VALUE, kind, variant, tag, layout] = bytes.get(at..at + HEADER_BYTES)? else {
+        return None;
+    };
+    is_read_variant(variant).then_some([kind, tag, layout])
+}
+
+fn slotted_source_id(bytes: &[u8], expected_header: ProxyHeader) -> Option<(usize, u32)> {
     let hdr_off = header_offset(bytes)?;
-    if bytes.get(hdr_off..hdr_off + expected_header.len())? != expected_header {
+    if proxy_header(bytes, hdr_off)? != expected_header {
         return None;
     }
-    if bytes.len() >= REF_PLANE_SLOT_FIRST_FROM_END {
-        let slot1 = bytes.len() - REF_PLANE_SLOT_FIRST_FROM_END;
-        let slot2 = bytes.len() - REF_PLANE_SLOT_SECOND_FROM_END;
-        if let (Some(first), Some(second)) =
-            (typed_one_slot(bytes, slot1), typed_one_slot(bytes, slot2))
-        {
-            if first != 0 && first == second {
-                return Some((hdr_off, first));
-            }
-        }
-    }
-    None
+    SOURCE_SLOT_FROM_END.iter().find_map(|&from_end| {
+        let slot = bytes.len().checked_sub(from_end)?;
+        let first = typed_one_slot(bytes, slot)?;
+        let second = typed_one_slot(bytes, slot + SOURCE_SLOT_STRIDE)?;
+        (first != 0 && first == second).then_some((hdr_off, first))
+    })
 }
 
 fn ref_plane_source_id(bytes: &[u8]) -> Option<u32> {
@@ -235,7 +243,7 @@ pub(super) fn resolve_origin_point(
     let proxy = cluster.object_of_class(types, member_id, PROXY_CLASS)?;
     let bytes = proxy.bytes;
     let hdr_off = header_offset(bytes)?;
-    let header = bytes.get(hdr_off..hdr_off + 5)?;
+    let header = proxy_header(bytes, hdr_off)?;
     if selector == SEL_CSYS_ORIGIN && hdr_off == HEADER_OFFSET && header == CSYS_PROXY_HEADER {
         let first = View::u32_le_at(bytes, CSYS_SOURCE_FIRST)?;
         let second = View::u32_le_at(bytes, CSYS_SOURCE_SECOND)?;
@@ -248,7 +256,7 @@ pub(super) fn resolve_origin_point(
     }
     if selector == SEL_CSYS_AXIS_START && header == CSYS_AXIS_PROXY_HEADER {
         let (off, csys_id) = slotted_source_id(bytes, CSYS_AXIS_PROXY_HEADER)?;
-        if View::u32_le_at(bytes, off + CSYS_AXIS_PROXY_HEADER.len()) != Some(csys_id) {
+        if View::u32_le_at(bytes, off + HEADER_BYTES) != Some(csys_id) {
             return None;
         }
         let csys = cluster.object_of_class(types, csys_id, CSYS_CLASS)?;
@@ -340,7 +348,7 @@ enum ProjectedCurve2d {
     },
 }
 
-fn is_projected_curve_header(header: &[u8], allow_offset_headers: bool) -> bool {
+fn is_projected_curve_header(header: ProxyHeader, allow_offset_headers: bool) -> bool {
     header == EDGE_PROXY_HEADER
         || (allow_offset_headers
             && (header == CSYS_AXIS_PROXY_HEADER
@@ -350,7 +358,7 @@ fn is_projected_curve_header(header: &[u8], allow_offset_headers: bool) -> bool 
 
 fn projected_curve_2d(bytes: &[u8], allow_offset_headers: bool) -> Option<ProjectedCurve2d> {
     let hdr_off = header_offset(bytes)?;
-    let header = bytes.get(hdr_off..hdr_off + EDGE_PROXY_HEADER.len())?;
+    let header = proxy_header(bytes, hdr_off)?;
     let line = find_marker_after(bytes, &G2D_LINE_MARKER);
     let circle = find_marker_after(bytes, &G2D_CIRCLE_MARKER);
     let arc = find_marker_after(bytes, &G2D_ARC_MARKER);

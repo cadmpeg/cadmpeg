@@ -197,11 +197,7 @@ impl<'a> DesignIndex<'a> {
     /// The definition a feature's selections resolve in: its `component`
     /// where stated, else its scope's definition (§5.8).
     pub(super) fn owner_definition(&self, feature: &str) -> Option<&'a ProductDefinitionId> {
-        let (&feature, record) = self.records.features.get_key_value(feature)?;
-        record
-            .component
-            .as_ref()
-            .or_else(|| self.scope_of(MemberKey::Feature(feature)))
+        self.records.owner_definition(feature)
     }
 
     pub(super) fn target_feature(&self, target: &'a PickTarget) -> Option<&'a str> {

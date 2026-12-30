@@ -56,16 +56,27 @@ pub fn distance<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
 }
 
 /// The distance from `point` to the segment between `start` and `end`.
+///
+/// For 3D points this delegates to [`Point3::segment_distance`](super::Point3::segment_distance),
+/// preserving [`Vector3::dot`](super::Vector3::dot), [`Point3::translated`](super::Point3::translated),
+/// and [`Point3::distance`](super::Point3::distance) (`portable_hypot`).
 #[must_use]
 pub fn segment_distance<const N: usize>(point: [f64; N], start: [f64; N], end: [f64; N]) -> f64 {
+    if N == 3 {
+        let to_point = |coords: [f64; N]| super::Point3::new(coords[0], coords[1], coords[2]);
+        return to_point(point).segment_distance(to_point(start), to_point(end));
+    }
     let along = sub(end, start);
     let length = dot(along, along);
-    let part = if length > 0.0 {
-        (dot(sub(point, start), along) / length).clamp(0.0, 1.0)
+    let foot = if length > 0.0 && length.is_finite() {
+        let part = (dot(sub(point, start), along) / length).clamp(0.0, 1.0);
+        std::array::from_fn(|index| part.mul_add(along[index], start[index]))
     } else {
-        0.0
+        start
     };
-    distance(point, add(start, scale(along, part)))
+    sub(point, foot)
+        .into_iter()
+        .fold(0.0_f64, super::portable::Portable::portable_hypot)
 }
 
 #[cfg(test)]
@@ -83,5 +94,23 @@ mod tests {
             assert!((segment_distance(point, start, end) - expected).abs() < 1.0e-12);
         }
         assert!((segment_distance([0.0, 3.0, 4.0], start, start) - 5.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn segment_distance_preserves_tiny_coordinates_and_matches_point3() {
+        let tiny = segment_distance([1.0e-200, 1.0e-200, 0.0], [0.0; 3], [1.0e-200, 0.0, 0.0]);
+        let expected = (2.0_f64).sqrt() * 1.0e-200;
+        assert!(
+            (tiny - expected).abs() <= 1.0e-215,
+            "tiny={tiny:e} expected={expected:e}"
+        );
+        let p = super::super::Point3::new(1.3, 2.7, 3.1);
+        let a = super::super::Point3::new(0.1, 0.2, 0.3);
+        let b = super::super::Point3::new(4.9, 5.3, 6.1);
+        assert_eq!(
+            segment_distance([p.x, p.y, p.z], [a.x, a.y, a.z], [b.x, b.y, b.z]),
+            p.segment_distance(a, b)
+        );
+        assert_eq!(p.segment_distance(a, b), 0.962_554_448_031_425_8);
     }
 }

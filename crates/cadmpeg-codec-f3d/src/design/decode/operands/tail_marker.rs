@@ -18,6 +18,95 @@ use cadmpeg_f3d_native::bytes::take_reference;
 
 const REFERENCE_LEN: usize = 11;
 
+/// Closing reference sequence of a selection record before its paired header:
+/// status reference, two- or three-byte flag separator, reference to
+/// `record_index + 1`, zero byte, and owner-scope reference.
+pub(in crate::design::decode) struct SelectionClose<'a> {
+    pub(in crate::design::decode) status_at: usize,
+    pub(in crate::design::decode) status: u32,
+    pub(in crate::design::decode) separator: &'a [u8],
+    pub(in crate::design::decode) owner: u32,
+    pub(in crate::design::decode) paired_at: usize,
+}
+
+fn take_local_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+    let start = *cursor;
+    let reference = take_reference(bytes, cursor)?;
+    let target = u32::try_from(reference.local()?.0).ok()?;
+    let width = cursor.checked_sub(start)?;
+    matches!(
+        width,
+        REFERENCE_LEN | cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
+    )
+    .then_some(target)
+}
+
+/// Read the closing reference sequence starting at `at`.
+///
+/// Matches a two-byte or three-byte separator between the status reference and
+/// the reference to `record_index + 1`. When `expected_paired_at` is `Some`,
+/// the closing must end exactly there.
+pub(in crate::design::decode) fn selection_close(
+    bytes: &[u8],
+    at: usize,
+    record_index: u32,
+    expected_paired_at: Option<usize>,
+) -> Option<SelectionClose<'_>> {
+    let next_index = record_index.checked_add(1)?;
+    let mut after_status = at;
+    let status = take_local_u32(bytes, &mut after_status)?;
+    let width = after_status.checked_sub(at)?;
+    for sep_len in [2usize, 3] {
+        let sep_end = after_status.checked_add(sep_len)?;
+        let Some(separator) = bytes.get(after_status..sep_end) else {
+            continue;
+        };
+        let mut cursor = sep_end;
+        let next_start = cursor;
+        if take_local_u32(bytes, &mut cursor) != Some(next_index)
+            || cursor.checked_sub(next_start) != Some(width)
+        {
+            continue;
+        }
+        if bytes.get(cursor) != Some(&0) {
+            continue;
+        }
+        cursor += 1;
+        let owner_start = cursor;
+        let Some(owner) = take_local_u32(bytes, &mut cursor) else {
+            continue;
+        };
+        if cursor.checked_sub(owner_start) != Some(width) {
+            continue;
+        }
+        if expected_paired_at.is_some_and(|expected| cursor != expected) {
+            continue;
+        }
+        return Some(SelectionClose {
+            status_at: at,
+            status,
+            separator,
+            owner,
+            paired_at: cursor,
+        });
+    }
+    None
+}
+
+/// Check the closing sequence for a fixed expected status (`record_index + 2`)
+/// and owner scope.
+pub(in crate::design::decode) fn exact_selection_close(
+    bytes: &[u8],
+    at: usize,
+    record_index: u32,
+    scope_record_index: u32,
+    expected_paired_at: Option<usize>,
+) -> Option<SelectionClose<'_>> {
+    let close = selection_close(bytes, at, record_index, expected_paired_at)?;
+    (Some(close.status) == record_index.checked_add(2) && close.owner == scope_record_index)
+        .then_some(close)
+}
+
 pub(super) const NESTED_AFTER_MARKER: u32 = 3;
 
 pub(super) const NESTED_WITHOUT_MARKER: u32 = 2;
@@ -169,26 +258,23 @@ fn names_separate_marker(
 ) -> Option<bool> {
     let body = start.checked_add(indexed_header::LEN)?;
     let paired_at = records.first_at_or_after(body, record_index)?;
-    let owner_at = paired_at.checked_sub(REFERENCE_LEN)?;
-    let separator_at = owner_at.checked_sub(1)?;
-    let first_nested_at = separator_at.checked_sub(REFERENCE_LEN)?;
-    marked_record_reference(bytes, owner_at)?;
-    if bytes.get(separator_at) != Some(&0)
-        || marked_record_reference(bytes, first_nested_at) != record_index.checked_add(1)
-    {
-        return None;
-    }
     let ordinary = record_index.checked_add(2)?;
     let after = paired_at.checked_add(indexed_header::LEN)?;
-    Some([2usize, 3].into_iter().any(|flag_bytes| {
-        first_nested_at
-            .checked_sub(REFERENCE_LEN + flag_bytes)
+    for flag_bytes in [2usize, 3] {
+        let Some(status_at) = paired_at
+            .checked_sub(3 * REFERENCE_LEN + 1 + flag_bytes)
             .filter(|&at| at >= body)
-            .and_then(|at| marked_record_reference(bytes, at))
-            .is_some_and(|marker| {
-                marker > ordinary && is_following_tail_marker(bytes, records, marker, after)
-            })
-    }))
+        else {
+            continue;
+        };
+        if let Some(close) = selection_close(bytes, status_at, record_index, Some(paired_at)) {
+            return Some(
+                close.status > ordinary
+                    && is_following_tail_marker(bytes, records, close.status, after),
+            );
+        }
+    }
+    None
 }
 
 pub(super) fn sketch_profile_selection_delta(

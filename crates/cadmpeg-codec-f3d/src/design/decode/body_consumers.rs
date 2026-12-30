@@ -404,6 +404,49 @@ pub(super) fn removals_of_listed_items(
         .collect())
 }
 
+/// The `RemoveBody` scopes that one body-to-component object alone names and
+/// whose selection names a hidden body node, each with that object.
+pub(super) fn removals_of_moved_bodies(
+    root: View<'_>,
+    meta: &MetaStream,
+) -> Result<HashMap<u64, u64>, CodecError> {
+    let bytes = root.window();
+    let frames = primary_record_frames(meta, bytes.len())?
+        .into_iter()
+        .map(|frame| (frame.entity_id, frame))
+        .collect();
+    let timeline = timeline_records(bytes, meta, &frames);
+    let objects = entities_of(meta, |guid| {
+        BODY_TO_COMPONENT_TYPE_GUID.eq_ignore_ascii_case(guid)
+    });
+    let mut removals = removal_items(bytes, meta, &frames, &timeline)
+        .into_iter()
+        .filter_map(|(removal, owners)| {
+            let object = owners.into_iter().find(|owner| objects.contains(owner))?;
+            Some((removal, object))
+        })
+        .collect::<HashMap<_, _>>();
+    let scopes = removals.keys().copied().collect();
+    let nodes = entities_of(meta, |guid| {
+        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    });
+    let mut selecting = HashSet::new();
+    for_each_selection(root, meta, &frames, is_selection_type, |frame, _, names| {
+        let names_body = names.iter().any(|node| {
+            nodes.contains(node)
+                && frames
+                    .get(node)
+                    .and_then(|node| node_references(bytes, *node))
+                    .is_some_and(|node| node.hidden)
+        });
+        if names_body {
+            selecting.extend(owner(bytes, frame, &scopes));
+        }
+    });
+    removals.retain(|removal, _| selecting.contains(removal));
+    Ok(removals)
+}
+
 fn linking_items(
     bytes: &[u8],
     meta: &MetaStream,

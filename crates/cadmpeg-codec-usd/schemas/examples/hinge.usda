@@ -1,0 +1,104 @@
+#usda 1.0
+(
+    defaultPrim = "Hinge"
+    metersPerUnit = 0.001
+    kilogramsPerUnit = 1
+    upAxis = "Z"
+    doc = """Two plates that turn about one edge. The joint is a UsdPhysics
+    joint. A limit of the joint follows a design parameter, and applied API
+    schemas add the mate that the user made."""
+)
+
+def Xform "Hinge" (
+    kind = "assembly"
+)
+{
+    def Xform "Fixed" (
+        prepend apiSchemas = ["CadmpegComponentAPI"]
+        prepend references = @plate.usda@
+        variants = {
+            string size = "Short"
+        }
+    )
+    {
+        uniform bool cadmpeg:component:grounded = true
+    }
+
+    def Xform "Moving" (
+        prepend apiSchemas = ["CadmpegComponentAPI", "PhysicsRigidBodyAPI"]
+        prepend references = @plate.usda@
+        variants = {
+            string size = "Long"
+        }
+    )
+    {
+        uniform bool cadmpeg:component:grounded = false
+    }
+
+    def PhysicsRevoluteJoint "Pin" (
+        prepend apiSchemas = [
+            "CadmpegMateAPI",
+            "CadmpegConnectorAPI:a",
+            "CadmpegConnectorAPI:b",
+            "CadmpegSelectionAPI:a",
+            "CadmpegSelectionAPI:b"
+        ]
+    )
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </Hinge/Fixed>
+        rel physics:body1 = </Hinge/Moving>
+        point3f physics:localPos0 = (0, 0, 5)
+        point3f physics:localPos1 = (0, 0, 5)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 110
+        float physics:upperLimit.connect = </Hinge/Design/OpenAngle.cadmpeg:parameter:value>
+
+        uniform token cadmpeg:mate:type = "motion"
+        uniform token cadmpeg:mate:alignment = "aligned"
+
+        rel cadmpeg:connector:a:component = </Hinge/Fixed>
+        uniform token cadmpeg:connector:a:type = "axis"
+        uniform point3d cadmpeg:connector:a:origin = (0, 0, 5)
+        uniform vector3d cadmpeg:connector:a:zAxis = (1, 0, 0)
+        uniform token cadmpeg:selection:a:anchor = "current"
+        uniform token cadmpeg:selection:a:form = "named"
+        rel cadmpeg:selection:a:targets = </Hinge/Fixed/Body>
+        uniform int[] cadmpeg:selection:a:pickTargets = [0]
+        uniform token[] cadmpeg:selection:a:pickTypes = ["edge"]
+        uniform int[] cadmpeg:selection:a:pickElements = [4]
+
+        rel cadmpeg:connector:b:component = </Hinge/Moving>
+        uniform token cadmpeg:connector:b:type = "axis"
+        uniform point3d cadmpeg:connector:b:origin = (0, 0, 5)
+        uniform vector3d cadmpeg:connector:b:zAxis = (1, 0, 0)
+        uniform token cadmpeg:selection:b:anchor = "current"
+        uniform token cadmpeg:selection:b:form = "named"
+        rel cadmpeg:selection:b:targets = </Hinge/Moving/Body>
+        uniform int[] cadmpeg:selection:b:pickTargets = [0]
+        uniform token[] cadmpeg:selection:b:pickTypes = ["edge"]
+        uniform int[] cadmpeg:selection:b:pickElements = [4]
+    }
+
+    def CadmpegDesign "Design"
+    {
+        rel cadmpeg:design:histories = </Hinge/Design/Mates>
+
+        def CadmpegParameter "OpenAngle"
+        {
+            uniform token cadmpeg:parameter:kind = "quantity"
+            uniform int4 cadmpeg:parameter:dimension = (0, 0, 1, 0)
+            uniform string cadmpeg:parameter:displayUnit = "deg"
+            double cadmpeg:parameter:value = 110
+        }
+
+        def CadmpegHistory "Mates"
+        {
+            uniform token cadmpeg:history:order = "unordered"
+            uniform token cadmpeg:history:role = "group"
+            rel cadmpeg:history:members = </Hinge/Pin>
+        }
+    }
+}

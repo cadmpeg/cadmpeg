@@ -187,6 +187,7 @@ mod tests {
         let op = || FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("fcstd:test"),
             marker: None,
+            geometry: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         };

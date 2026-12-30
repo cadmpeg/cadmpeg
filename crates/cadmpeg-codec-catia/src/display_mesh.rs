@@ -79,7 +79,17 @@ pub(crate) fn attach(
     if matches!(admitted, CoordinateTables::Absent) {
         return false;
     }
-    let runs = parse_runs(main);
+    let (runs, omitted) = parse_runs(main);
+    if omitted > 0 {
+        report.losses.push(
+            CatiaLossCode::GeometryDisplayMeshFacesUnmapped.note_count(
+                omitted,
+                format!(
+                    "{omitted} trim faces belong to a face run whose trim chain or vertex table does not close"
+                ),
+            ),
+        );
+    }
     let mut unselected = false;
     let mut paired: Vec<PairedRun<'_>> = Vec::new();
     match &admitted {
@@ -91,13 +101,18 @@ pub(crate) fn attach(
             } else {
                 let stored = row_bits(rows);
                 let all_tables = tables.is_from_main().then(|| tables.tables());
+                let all_sets = all_tables.map(table_sets);
                 paired.extend(runs.iter().map(|run| {
                     let chosen = if holds_most_vertices(&stored, run) {
                         Some(rows)
                     } else {
                         all_tables
                             .filter(|all| all.len() > 1)
-                            .and_then(|all| select_table(run, all).map(|i| all[i].rows.as_slice()))
+                            .zip(all_sets.as_deref())
+                            .and_then(|(all, sets)| {
+                                select_prepared(run, all, sets)
+                                    .map(|index| all[index].rows.as_slice())
+                            })
                     };
                     (&run.run, chosen)
                 }));
@@ -121,23 +136,20 @@ pub(crate) fn attach(
             if runs.is_empty() || !tables.is_from_main() {
                 return true;
             }
+            let sets = table_sets(several);
             paired.extend(runs.iter().map(|run| {
-                let table = select_table(run, several).map(|index| several[index].rows.as_slice());
+                let table = select_prepared(run, several, &sets)
+                    .map(|index| several[index].rows.as_slice());
                 (&run.run, table)
             }));
             unselected = paired.iter().any(|(_, table)| table.is_none());
         }
     }
-    if let Some(spine) = point_run::display_spine(main) {
-        if !has_point_run(ir, families) {
-            for (run, table) in &mut paired {
-                if run.packets.len() == spine.face_count {
-                    *table = None;
-                }
-            }
-        }
-    }
-    if emit_runs(ir, report, families, &paired) {
+    let unbound = (!has_point_run(ir, families))
+        .then(|| point_run::display_spine(main))
+        .flatten()
+        .map(|spine| spine.face_start);
+    if emit_runs(ir, report, families, &paired, unbound) {
         charge_delimiter(report);
     }
     unselected
@@ -185,7 +197,7 @@ pub(crate) fn attach_declared(
         runs.push((run, table.rows.as_slice()));
     }
     let paired: Vec<PairedRun<'_>> = runs.iter().map(|(run, rows)| (run, Some(*rows))).collect();
-    emit_runs(ir, report, families, &paired);
+    emit_runs(ir, report, families, &paired, None);
     complete
 }
 
@@ -227,6 +239,7 @@ fn emit_runs(
     report: &mut DecodeBody,
     families: &FaceFamilies,
     runs: &[PairedRun<'_>],
+    unbound: Option<usize>,
 ) -> bool {
     if runs.is_empty() {
         return false;
@@ -251,9 +264,12 @@ fn emit_runs(
         let mesh_bound = owners
             .get(&FaceGroup::MeshBound(run.face_start))
             .filter(|group| group.len() == face_count);
-        if let Some(group) =
+        let group = if unbound == Some(run.face_start) {
+            None
+        } else {
             mesh_bound.or_else(|| matching_group(&owners, face_count, runs_of_count))
-        {
+        };
+        if let Some(group) = group {
             if group.values().any(|owner| owner.surface.is_some()) {
                 assign_point_run_owners(&mut faces, group, &coordinates);
             } else {
@@ -289,48 +305,56 @@ fn emit_runs(
     delimiter_emitted
 }
 
-fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
+fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
     let mut runs = Vec::new();
+    let mut omitted = 0usize;
     for range in crate::container::fbb_run_ranges(bytes) {
         let face_count = range.len() / fbb_face_row::LEN;
         if face_count == 0 {
             continue;
         }
         if let Some((edges, header, width, fallback)) = edge_walk(bytes, range.end) {
-            let Some(vertices) = vertex_coordinates(bytes, header) else {
-                continue;
-            };
-            let Some(trims) = parse_trim_chain(bytes, range.start, face_count, width) else {
-                continue;
-            };
-            if trims.len() != face_count {
-                continue;
+            let vertices = vertex_coordinates(bytes, header);
+            let trims = parse_trim_chain(bytes, range.start, face_count, width)
+                .filter(|found| found.len() == face_count);
+            match (vertices, trims) {
+                (Some(vertices), Some(trims)) => {
+                    runs.push(ParsedRun {
+                        run: FaceRun {
+                            face_start: range.start,
+                            packets: trim_triangles(&trims),
+                            edges,
+                            delimiter: fallback,
+                            sag: None,
+                        },
+                        vertices,
+                        vertex_at: header,
+                    });
+                }
+                (vertices, trims) => {
+                    // Edge rows of a width the trim does not use are not a loss.
+                    let other_width = trims.is_none()
+                        && (1usize..=3).any(|other| {
+                            other != width
+                                && parse_trim_chain(bytes, range.start, face_count, other)
+                                    .is_some_and(|found| found.len() == face_count)
+                        });
+                    if vertices.is_none() || !other_width {
+                        omitted = omitted.checked_add(face_count).unwrap_or(omitted);
+                    }
+                }
             }
-            runs.push(ParsedRun {
-                run: FaceRun {
-                    face_start: range.start,
-                    packets: trim_triangles(&trims),
-                    edges,
-                    delimiter: fallback,
-                    sag: None,
-                },
-                vertices,
-                vertex_at: header,
-            });
             continue;
         }
-        let Some(spine) = point_run::display_spine(bytes) else {
+        let Some(spine) = point_run::display_run(bytes, range.start, face_count) else {
             continue;
         };
-        if range.start != spine.face_start || face_count != spine.face_count {
-            continue;
-        }
-        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1) else {
+        let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1)
+            .filter(|trims| trims.len() == face_count)
+        else {
+            omitted = omitted.checked_add(face_count).unwrap_or(omitted);
             continue;
         };
-        if trims.len() != face_count {
-            continue;
-        }
         let vertex_at = vertex_table_at(bytes, range.end, &spine.vertices)
             .or_else(|| vertex_table_at(bytes, 0, &spine.vertices))
             .unwrap_or(range.end);
@@ -346,7 +370,7 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
             vertex_at,
         });
     }
-    runs
+    (runs, omitted)
 }
 
 fn vertex_coordinates(bytes: &[u8], position: usize) -> Option<Vec<[f64; 3]>> {
@@ -978,9 +1002,17 @@ fn feature_edges(edges: &[EdgeRow], index_of: &BTreeMap<u32, u32>) -> Vec<[u32; 
     feature.into_iter().collect()
 }
 
+/// `-0.0` and `0.0` are one coordinate. A mode-0 table repeats the origin as `+0.0`.
+fn coordinate_key(point: [f64; 3]) -> [u64; 3] {
+    point.map(|coordinate| {
+        let canonical = if coordinate == 0.0 { 0.0 } else { coordinate };
+        canonical.to_bits()
+    })
+}
+
 fn row_bits(rows: &[[f32; 3]]) -> BTreeSet<[u64; 3]> {
     rows.iter()
-        .map(|point| point.map(|coordinate| f64::from(coordinate).to_bits()))
+        .map(|point| coordinate_key(point.map(f64::from)))
         .collect()
 }
 
@@ -988,24 +1020,33 @@ fn holds_most_vertices(rows: &BTreeSet<[u64; 3]>, run: &ParsedRun) -> bool {
     let held = run
         .vertices
         .iter()
-        .filter(|point| rows.contains(&point.map(f64::to_bits)))
+        .filter(|point| rows.contains(&coordinate_key(**point)))
         .count();
     2 * held > run.vertices.len()
 }
 
+fn table_sets(tables: &[VisualizationTable]) -> Vec<BTreeSet<[u64; 3]>> {
+    tables.iter().map(|table| row_bits(&table.rows)).collect()
+}
+
+#[cfg(test)]
 fn select_table(run: &ParsedRun, tables: &[VisualizationTable]) -> Option<usize> {
-    let want: BTreeSet<[u64; 3]> = run
-        .vertices
-        .iter()
-        .map(|point| point.map(f64::to_bits))
-        .collect();
+    select_prepared(run, tables, &table_sets(tables))
+}
+
+fn select_prepared(
+    run: &ParsedRun,
+    tables: &[VisualizationTable],
+    sets: &[BTreeSet<[u64; 3]>],
+) -> Option<usize> {
+    let want: BTreeSet<[u64; 3]> = run.vertices.iter().copied().map(coordinate_key).collect();
     if want.is_empty() {
         return None;
     }
-    let containing: Vec<usize> = tables
+    let containing: Vec<usize> = sets
         .iter()
         .enumerate()
-        .filter(|(_, table)| want.is_subset(&row_bits(&table.rows)))
+        .filter(|(_, rows)| want.is_subset(rows))
         .map(|(index, _)| index)
         .collect();
     if containing.len() == 1 {
@@ -1041,7 +1082,7 @@ fn vertex_table_at(bytes: &[u8], from: usize, vertices: &[[f64; 3]]) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::{attach, FAMILY_ONE_DELIMITER};
-    use crate::visualization_table::{CoordinateTables, VisualizationTables};
+    use crate::visualization_table::{CoordinateTables, VisualizationTable, VisualizationTables};
     use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -2185,5 +2226,143 @@ mod tests {
             .losses
             .iter()
             .any(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()));
+    }
+
+    #[test]
+    fn a_face_run_whose_trim_does_not_close_counts_its_faces() {
+        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let mut packet = triangle([0, 1, 2]);
+        packet[4] = 0x09;
+        let mut bytes = spine(&[packet], None, &points);
+        bytes.extend_from_slice(&mode1(&points));
+        let (ir, report, _) = attached(&bytes);
+        assert!(ir.model.tessellations.is_empty());
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind())
+            .expect("omitted faces");
+        assert_eq!(loss.count, Some(1));
+    }
+
+    #[test]
+    fn a_negative_zero_vertex_selects_the_zero_row() {
+        let table = VisualizationTable::of_row_bits(&[[
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+        ]]);
+        let run = super::ParsedRun {
+            run: super::FaceRun {
+                face_start: 0,
+                packets: vec![vec![[0, 0, 0]]],
+                edges: Vec::new(),
+                delimiter: false,
+                sag: None,
+            },
+            vertices: vec![[-0.0, 0.0, 0.0]],
+            vertex_at: 1,
+        };
+        assert_eq!(
+            super::select_table(&run, std::slice::from_ref(&table)),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_point_run_spine_without_a_transferred_solid_stays_an_unbound_mesh() {
+        let (mut main, _) = cube_point_run_streams(&[0, 1, 2, 3, 4, 5, 6, 7]);
+        main.extend_from_slice(&counted_mode1(&CUBE));
+        let (mut ir, families) = standard_faces(6);
+        let mut report = report();
+        attach(
+            &VisualizationTables::read(&main),
+            &main,
+            &mut ir,
+            &mut report,
+            &families,
+        );
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert!(ir.model.tessellations[0].of.body().is_none());
+    }
+
+    fn point_run_body(faces: usize, origin_x: f32) -> Vec<u8> {
+        let point = |index: u8| [origin_x + f32::from(index), 0.0, 0.0];
+        let mut bytes = Vec::new();
+        for _ in 0..faces {
+            bytes.extend(cube_frame_handle_trim([0.0, 0.0, 1.0], [0, 1, 2, 0]));
+        }
+        for _ in 0..faces {
+            bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
+        }
+        bytes.extend_from_slice(&[0x01, 0x01, 0x01]);
+        bytes.extend_from_slice(&[0x03, 0x02, 0x01]);
+        bytes.extend_from_slice(&f32s(&point(0)));
+        bytes.extend_from_slice(&f32s(&point(1)));
+        bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0x01, 0x06, 0x02]);
+        for index in 0..2 {
+            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
+            bytes.extend_from_slice(&f32s(&point(index)));
+        }
+        bytes
+    }
+
+    #[test]
+    fn each_point_run_emits_a_mesh_when_the_runs_differ_in_length() {
+        let large = point_run_body(2, 0.0);
+        let small = point_run_body(1, 100.0);
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+            [101.0, 0.0, 0.0],
+        ];
+        let mut bytes = mode1(&points);
+        bytes.extend_from_slice(&large);
+        bytes.extend_from_slice(&small);
+        let (ir, report, _) = attached(&bytes);
+        assert!(
+            report.losses.iter().all(|loss| {
+                loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
+            }),
+            "{:?}",
+            report.losses
+        );
+        assert_eq!(ir.model.tessellations.len(), 2);
+    }
+
+    #[test]
+    fn a_point_run_whose_trim_does_not_close_counts_its_faces() {
+        let mut body = point_run_body(1, 0.0);
+        // Break the trim packet header before the face row (not the face row itself)
+        // so edge_walk is None, point_run::display_run is Some, and parse_trim_chain is None.
+        let trim_offset = body
+            .windows(5)
+            .position(|window| window == [0x01, 0x4a, 0x01, 0xff, 0x04])
+            .expect("point run trim packet");
+        body[trim_offset + 4] = 0x09;
+        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut bytes = mode1(&points);
+        bytes.extend_from_slice(&body);
+        let [range] = crate::container::fbb_run_ranges(&bytes)
+            .try_into()
+            .expect("one face run");
+        assert!(super::edge_walk(&bytes, range.end).is_none());
+        assert!(super::point_run::display_run(&bytes, range.start, 1).is_some());
+        assert!(super::parse_trim_chain(&bytes, range.start, 1, 1).is_none());
+        let (ir, report, _) = attached(&bytes);
+        assert!(ir.model.tessellations.is_empty());
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind())
+            .expect("omitted point-run face");
+        assert_eq!(loss.count, Some(1));
+        assert!(
+            !loss.message.contains("outside"),
+            "expected parse_runs omission, got {:?}",
+            loss.message
+        );
     }
 }

@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferScope, DesignChamferSet, DesignChamferSetSpec,
 };
 use cadmpeg_f3d_native::records::feature::fillet_set::{
-    DesignFilletScope, DesignFilletSet, DesignFilletSetLaw,
+    DesignFilletScope, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
 };
 use cadmpeg_f3d_native::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters, DesignFixedFilletGroup,
@@ -79,7 +79,7 @@ pub(crate) fn rounds<'a>(
     let mut rounds = stored
         .sets
         .iter()
-        .flat_map(|list| &list.sets)
+        .flat_map(DesignFilletSetList::treating_sets)
         .map(|set| Round {
             group: groups
                 .iter()

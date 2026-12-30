@@ -15,7 +15,7 @@ use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
 use super::selections::component_vector_markers;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
@@ -140,7 +140,7 @@ fn agreed(
         .cloned()
         .collect::<Vec<_>>();
     let children_disagree = unanimous(readings.iter().map(|reading| &reading.bends)).is_none();
-    let bend = (!children_disagree && bends.len() == 1).then(|| bends[0].clone());
+    let bend = sole(&bends).filter(|_| !children_disagree).cloned();
     Reading {
         bend,
         bends,
@@ -177,22 +177,18 @@ fn lane_reading(
         }
     }
     let window = lane.native_payload.get(begin..end)?;
-    let bend = match bends.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
-    };
+    let bend = sole(&bends).cloned();
     Some(Reading {
         bend,
         bends,
         children_disagree: false,
-        outline: match outlines.as_slice() {
-            [only] => Some(only.clone()),
-            [] => before(lane, begin)
+        outline: match outlines.split_first() {
+            Some((only, rest)) => sole(std::iter::once(only).chain(rest)).cloned(),
+            None => before(lane, begin)
                 .first()
                 .and_then(|source| *by_source.get(source)?)
                 .filter(|feature| is_profile_feature_object(feature))
                 .map(|feature| feature.id.clone()),
-            _ => None,
         },
         form: form(window),
         picks: picks(lane, begin, window),

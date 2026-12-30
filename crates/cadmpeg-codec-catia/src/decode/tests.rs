@@ -385,6 +385,10 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
     ] {
         assert!(!on_rows(&[miss]));
     }
+    assert_eq!(
+        super::points_lie_on_rows_bounded(rows.iter().copied(), &rows, 1.0e-5, 1),
+        super::RowCheck::Bounded
+    );
 }
 
 #[test]
@@ -547,4 +551,20 @@ fn dropped_legacy_run_count_tracks_runs_omitted_from_inventory() {
         0
     );
     assert!(super::dropped_legacy_run_count(1, 2).is_err());
+}
+
+#[test]
+fn three_untransferred_pmi_tolerances_carry_their_count() {
+    let transfer = crate::pmi::geometric_tolerance::Transfer {
+        unresolved_candidates: 3,
+        ..Default::default()
+    };
+    let notes = super::tolerance_losses(&transfer);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].count, Some(3));
+    assert_eq!(
+        notes[0].code.local_code(),
+        "attributes.pmi-tolerance-untransferred"
+    );
+    assert!(notes[0].message.contains('3'));
 }

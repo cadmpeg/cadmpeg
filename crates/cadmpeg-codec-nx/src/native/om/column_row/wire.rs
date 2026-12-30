@@ -3,12 +3,10 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{
-    DataBlockIndexRow, DataBlockLinkedIndexRow, DataBlockTargetIndexRow, Deserialize, IndexRow,
-    LinkedRow, Serialize, TargetRow,
-};
+use super::{DataBlockColumnRow, IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::{atom, row_indices, CompactIndexTarget, RawCompactIndex};
 use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::native::om) struct LinkedRowEncodingWire<R> {
@@ -396,7 +394,31 @@ pub(super) struct DataBlockIndexRowWire {
     index_source_offsets: [u64; 4],
 }
 
-impl TryFrom<DataBlockIndexRowWire> for DataBlockIndexRow {
+impl<'de> Deserialize<'de> for DataBlockColumnRow<IndexRow<String, u64>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DataBlockIndexRowWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for DataBlockColumnRow<LinkedRow<String, u64>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DataBlockLinkedIndexRowWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for DataBlockColumnRow<TargetRow<String, u64>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DataBlockTargetIndexRowWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<DataBlockIndexRowWire> for DataBlockColumnRow<IndexRow<String, u64>> {
     type Error = String;
     fn try_from(wire: DataBlockIndexRowWire) -> Result<Self, Self::Error> {
         let frame = build_index_row(
@@ -427,8 +449,8 @@ impl TryFrom<DataBlockIndexRowWire> for DataBlockIndexRow {
 }
 
 #[cfg(test)]
-impl From<DataBlockIndexRow> for DataBlockIndexRowWire {
-    fn from(value: DataBlockIndexRow) -> Self {
+impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
+    fn from(value: DataBlockColumnRow<IndexRow<String, u64>>) -> Self {
         let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
         Self {
             meta: ColumnRowMetaWire::from_parts(
@@ -468,7 +490,7 @@ pub(super) struct DataBlockLinkedIndexRowWire {
     first_index_source_offset: u64,
 }
 
-impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockLinkedIndexRow {
+impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<String, u64>> {
     type Error = String;
     fn try_from(wire: DataBlockLinkedIndexRowWire) -> Result<Self, Self::Error> {
         let frame = build_linked_row(
@@ -498,8 +520,8 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockLinkedIndexRow {
 }
 
 #[cfg(test)]
-impl From<DataBlockLinkedIndexRow> for DataBlockLinkedIndexRowWire {
-    fn from(value: DataBlockLinkedIndexRow) -> Self {
+impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRowWire {
+    fn from(value: DataBlockColumnRow<LinkedRow<String, u64>>) -> Self {
         let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
         Self {
             meta: ColumnRowMetaWire::from_parts(
@@ -533,7 +555,7 @@ pub(super) struct DataBlockTargetIndexRowWire {
     tail: TargetAndIndicesWire,
 }
 
-impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockTargetIndexRow {
+impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockColumnRow<TargetRow<String, u64>> {
     type Error = String;
     fn try_from(wire: DataBlockTargetIndexRowWire) -> Result<Self, Self::Error> {
         let frame = build_target_row(
@@ -555,8 +577,8 @@ impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockTargetIndexRow {
 }
 
 #[cfg(test)]
-impl From<DataBlockTargetIndexRow> for DataBlockTargetIndexRowWire {
-    fn from(value: DataBlockTargetIndexRow) -> Self {
+impl From<DataBlockColumnRow<TargetRow<String, u64>>> for DataBlockTargetIndexRowWire {
+    fn from(value: DataBlockColumnRow<TargetRow<String, u64>>) -> Self {
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,

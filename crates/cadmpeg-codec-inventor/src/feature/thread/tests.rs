@@ -230,6 +230,45 @@ fn tapped_hole_thread_note_states_validated_minor_diameter_and_pitch() -> TestRe
 }
 
 #[test]
+fn blank_class_marks_the_tapped_hole_thread_partial() -> TestResult {
+    use crate::feature::tests::{test_feature_at, test_label};
+    use crate::record_identity::RecordTypeId;
+    let source = test_feature_at(25, 0, 9, &[]);
+    let mut label = test_label(0, 1, crate::feature::HOLE_CLASS_ID, &[]);
+    label.edit(|value| value.save_version_major = 25);
+    let mut definition = Located::new(
+        parsed("4", "M4x0.7", "ISO Metric profile", 0xee, "0.7")?,
+        RecordTypeId::from_bytes(TYPE),
+        source.identity.segment_token.clone(),
+        2,
+    );
+    definition.edit(|value| {
+        value.save_version_major = 25;
+        value.values[5] = "3.242".to_string();
+        value.class.clear();
+    });
+    let bore = PositiveLength::new(3.242).ok_or("bore diameter")?;
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert!(fields.class.is_none());
+    assert!(fields.standard.is_some());
+    assert!(fields.designation.is_some());
+    assert_eq!(fields.minor_diameter.map(PositiveLength::get), Some(3.242));
+    assert_eq!(fields.pitch.map(PositiveLength::get), Some(0.7));
+    assert!(fields.is_partial());
+    Ok(())
+}
+
+#[test]
+fn hole_partial_loss_reports_a_blank_class_as_staying_native() {
+    let note = hole_partial_loss(1).expect("partial tapped hole");
+    assert_eq!(
+        note.message,
+        "Transferred 1 Inventor tapped-hole thread note(s); a blank standard, designation, or class, or a minor-diameter or pitch reading that failed its check, stays native."
+    );
+}
+
+#[test]
 fn thread_definition_with_control_text_parses_and_transfers_tapped_hole_fields() -> TestResult {
     use crate::feature::tests::{test_feature_at, test_label};
     use crate::record_identity::RecordTypeId;

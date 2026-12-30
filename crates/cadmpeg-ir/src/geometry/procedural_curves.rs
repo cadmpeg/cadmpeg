@@ -850,6 +850,28 @@ impl ProceduralCurveDefinition {
     pub fn owns_revision_cache(&self) -> bool {
         self.revision_cache().is_some()
     }
+
+    /// The support context (and optional third support side for a
+    /// three-surface intersection) carried by this definition, if any.
+    #[must_use]
+    pub fn support_context(
+        &self,
+    ) -> Option<(&IntcurveSupportContext, Option<&IntcurveSupportSide>)> {
+        match self {
+            Self::Law { context, .. } | Self::Intersection { context, .. } => Some((context, None)),
+            Self::Silhouette(payload) => Some((payload.context(), None)),
+            Self::Projection(payload) => Some((payload.context(), None)),
+            Self::TwoSidedOffset(payload) => Some((payload.context(), None)),
+            Self::SurfaceCurve { family, .. } => Some((family.context(), None)),
+            Self::Spring(payload) => Some((payload.support_context(), None)),
+            Self::SurfaceOffset(payload) => Some((payload.context(), None)),
+            Self::Deformable(payload) => Some((payload.context(), None)),
+            Self::ThreeSurfaceIntersection(payload) => {
+                Some((payload.context(), Some(payload.third())))
+            }
+            _ => None,
+        }
+    }
 }
 
 super::legacy_cache::owns_legacy_cache!(optional: CompoundCurveConstruction);

@@ -81,15 +81,18 @@ fn push_assignment(
 }
 
 fn finalize_assignments(
-    mut assignments: Vec<RmDisplayColorAssignment>,
+    assignments: Vec<RmDisplayColorAssignment>,
 ) -> Result<Vec<RmDisplayColorAssignment>, CodecError> {
-    assignments.sort_by_key(|first| first.frame.offset());
-    for (ordinal, assignment) in assignments.iter_mut().enumerate() {
-        assignment.ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("NX display color ordinal overflows u32"))?;
-        assignment.id = format!("nx:rm-display-color-assignments:assignment#{ordinal}");
-    }
-    Ok(assignments)
+    super::finalize_rm_records(
+        assignments,
+        |assignment| assignment.frame.offset(),
+        "nx:rm-display-color-assignments:assignment#",
+        "NX display color ordinal overflows u32",
+        |assignment, ordinal, id| {
+            assignment.ordinal = ordinal;
+            assignment.id = id;
+        },
+    )
 }
 
 pub(in crate::native) fn rm_display_color_assignments(
@@ -124,10 +127,11 @@ pub(in crate::native) fn rm_display_color_assignments(
             let Some(color) = scan::preceding_color(record_area, row_offset) else {
                 continue;
             };
-            let mut matches = color_definitions
-                .iter()
-                .filter(|definition| definition.color_index == color);
-            let (Some(definition), None) = (matches.next(), matches.next()) else {
+            let Some(definition) = crate::om::unique_candidate(
+                color_definitions
+                    .iter()
+                    .filter(|definition| definition.color_index == color),
+            ) else {
                 continue;
             };
             let Some(frame) = encoding.and_then(|encoding| DisplayColorFrame::new(encoding, color))

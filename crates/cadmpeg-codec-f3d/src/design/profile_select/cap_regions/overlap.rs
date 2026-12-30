@@ -5,7 +5,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
 use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES};
-use crate::design::geometry::{sketch_geometry_point, ProfileGeometryWork};
+use crate::design::geometry::{
+    sketch_geometry_parameter_range, sketch_geometry_point, ProfileGeometryWork,
+};
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::math::Point2;
@@ -73,14 +75,13 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let [from, to] = match &curve.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { .. }) => [0.0, 1.0],
         SketchGeometry::Curve(PlanarCurve::Circle { .. }) => [0.0, TAU],
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            start: start_angle,
-            end: end_angle,
-            ..
-        }) => [start_angle.get(), end_angle.get()],
-        _ => return Ok(false),
+        geometry => {
+            let Some(range) = sketch_geometry_parameter_range(geometry) else {
+                return Ok(false);
+            };
+            range
+        }
     };
     let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
@@ -93,20 +94,11 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
         };
         points.push(point);
     }
-    Ok(sampled.iter().any(|rings| {
+    Ok(regions.iter().zip(&sampled).any(|(region, rings)| {
         let Some((outer, holes)) = rings.split_first() else {
             return false;
         };
-        let margin = rings
-            .iter()
-            .flat_map(|ring| {
-                (0..ring.len()).map(|index| {
-                    let next = ring[(index + 1) % ring.len()];
-                    let point = ring[index];
-                    (next.u - point.u).hypot(next.v - point.v)
-                })
-            })
-            .fold(tolerance, f64::max);
+        let margin = interior_margin(region, rings, entities, work, tolerance);
         points.iter().any(|point| {
             encloses(outer.iter().copied(), *point)
                 && holes
@@ -115,6 +107,44 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
                 && rings.iter().all(|ring| clearance(*point, ring) > margin)
         })
     }))
+}
+
+fn interior_margin(
+    region: &SketchProfileRegion,
+    rings: &[Vec<Point2>],
+    entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
+    tolerance: f64,
+) -> f64 {
+    let mut error = 0.0f64;
+    for use_ in region.trimmed_uses() {
+        let [from, to] = use_.parameter_range.endpoints();
+        let step = (to - from).abs() / f64::from(CURVE_SAMPLES);
+        let piece =
+            work.find_entity(entities, &use_.entity)
+                .and_then(|entity| match &entity.geometry {
+                    SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(0.0),
+                    SketchGeometry::Curve(
+                        PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+                    ) => Some(radius.get() * (1.0 - (step / 2.0).cos())),
+                    _ => None,
+                });
+        let Some(piece) = piece else {
+            return rings
+                .iter()
+                .flat_map(|ring| {
+                    (0..ring.len()).map(|index| {
+                        let next = ring[(index + 1) % ring.len()];
+                        let point = ring[index];
+                        (next.u - point.u).hypot(next.v - point.v)
+                    })
+                })
+                .fold(0.0, f64::max)
+                .max(tolerance);
+        };
+        error = error.max(piece);
+    }
+    tolerance + error
 }
 
 pub(super) fn interiors_are_disjoint(
@@ -135,6 +165,59 @@ pub(super) fn interiors_are_disjoint(
         .iter()
         .map(|rings| rings.iter().map(|ring| ScanRing::new(ring)).collect())
         .collect();
+    let mut scratch = PairScratch::default();
+    if regions.iter().all(|rings| rings[0].bounds.is_finite()) {
+        let mut order: Vec<usize> = (0..regions.len()).collect();
+        order.sort_by(|&a, &b| {
+            regions[a][0]
+                .bounds
+                .min_u
+                .total_cmp(&regions[b][0].bounds.min_u)
+                .then_with(|| a.cmp(&b))
+        });
+        for (pos, &first_index) in order.iter().enumerate() {
+            let first = &regions[first_index];
+            let first_max_u = first[0].bounds.max_u;
+            for &second_index in &order[pos + 1..] {
+                let second = &regions[second_index];
+                if second[0].bounds.min_u >= first_max_u {
+                    break;
+                }
+                if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
+                    return false;
+                }
+            }
+        }
+    } else {
+        for (first_index, first) in regions.iter().enumerate() {
+            for second in &regions[first_index + 1..] {
+                if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[derive(Default)]
+struct PairScratch<'a> {
+    heights: Vec<f64>,
+    crossings: Vec<f64>,
+    ring_refs: Vec<&'a [Point2]>,
+    ring_boxes: Vec<super::Aabb2>,
+}
+
+fn pair_is_disjoint<'a>(
+    first: &[ScanRing<'a>],
+    second: &[ScanRing<'a>],
+    points: &[Point2],
+    tolerance: f64,
+    scratch: &mut PairScratch<'a>,
+) -> bool {
+    let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
+        return true;
+    };
     let contains = |rings: &[ScanRing<'_>], point: Point2| {
         rings[0].bounds.contains(point)
             && rings[0].contains(point)
@@ -151,63 +234,40 @@ pub(super) fn interiors_are_disjoint(
                 || clearance(point, hole.vertices) > tolerance
         })
     };
-    let mut heights = Vec::new();
-    let mut crossings = Vec::new();
-    for (first_index, first) in regions.iter().enumerate() {
-        for second in &regions[first_index + 1..] {
-            let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
-                continue;
-            };
-            let shared_interior = |point| {
-                contains(first, point)
-                    && contains(second, point)
-                    && clear(first, point)
-                    && clear(second, point)
-            };
-            if points
-                .iter()
-                .copied()
-                .any(|point| overlap.contains(point) && shared_interior(point))
-            {
+    let shared_interior = |point| {
+        contains(first, point)
+            && contains(second, point)
+            && clear(first, point)
+            && clear(second, point)
+    };
+    if points
+        .iter()
+        .copied()
+        .any(|point| overlap.contains(point) && shared_interior(point))
+    {
+        return false;
+    }
+    scratch.ring_refs.clear();
+    scratch.ring_boxes.clear();
+    for ring in first.iter().chain(second) {
+        scratch.ring_refs.push(ring.vertices);
+        scratch.ring_boxes.push(ring.bounds);
+    }
+    let mut disjoint = true;
+    super::visit_scanline_midpoints(
+        &scratch.ring_refs,
+        Some(&scratch.ring_boxes),
+        Some(overlap),
+        None,
+        &mut scratch.heights,
+        &mut scratch.crossings,
+        |point| {
+            if shared_interior(point) {
+                disjoint = false;
                 return false;
             }
-            heights.clear();
-            for ring in first.iter().chain(second) {
-                heights.extend(ring.vertices.iter().map(|point| point.v));
-            }
-            heights.sort_by(f64::total_cmp);
-            heights.dedup();
-            let rows = heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1]));
-            for row in rows {
-                if row < overlap.min_v || row > overlap.max_v {
-                    continue;
-                }
-                crossings.clear();
-                for ring in first.iter().chain(second) {
-                    if row < ring.bounds.min_v || row > ring.bounds.max_v {
-                        continue;
-                    }
-                    ring.visit_row(row, |start, end| {
-                        if (start.v - row) * (end.v - row) < 0.0 {
-                            crossings.push(
-                                start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v),
-                            );
-                        }
-                    });
-                }
-                crossings.sort_by(f64::total_cmp);
-                for pair in crossings.windows(2) {
-                    let mid_u = 0.5 * (pair[0] + pair[1]);
-                    if mid_u < overlap.min_u || mid_u > overlap.max_u {
-                        continue;
-                    }
-                    let point = Point2::new(mid_u, row);
-                    if shared_interior(point) {
-                        return false;
-                    }
-                }
-            }
-        }
-    }
-    true
+            true
+        },
+    );
+    disjoint
 }

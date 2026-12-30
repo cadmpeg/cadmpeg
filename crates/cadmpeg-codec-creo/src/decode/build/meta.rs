@@ -39,12 +39,18 @@ fn insert_source_text(
     }
 }
 
+type SourceMetaOutput = (
+    SourceMeta,
+    cadmpeg_ir::report::decode::Coverage,
+    super::super::source_carriers::ResolvedSectionMap,
+);
+
 pub(super) fn source_meta(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(SourceMeta, cadmpeg_ir::report::decode::Coverage), cadmpeg_core::CodecError> {
+) -> Result<SourceMetaOutput, cadmpeg_core::CodecError> {
     losses.extend(super::super::feature_history::dimensions::diameter_projection_losses(scan));
     let mut attributes = BTreeMap::new();
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
@@ -696,8 +702,19 @@ pub(super) fn source_meta(
         crate::coverage::OPAQUE_SECTION_VARIABLE_LANE_COUNT,
         opaque_lanes,
     );
+    let mut resolved_sections = BTreeMap::new();
     for definition in &scan.features.definitions {
-        resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        let coordinates = resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        let points = super::super::sketch::coordinates::resolved_section_points_from_coordinates(
+            &coordinates,
+        );
+        resolved_sections.insert(
+            (definition.offset, definition.identity.id()),
+            super::super::source_carriers::ResolvedSection {
+                coordinates,
+                points,
+            },
+        );
     }
     coverage.record(
         crate::coverage::DECODED_FEATURE_CIRCLE_SEGMENT_COUNT,
@@ -880,6 +897,7 @@ pub(super) fn source_meta(
             cadmpeg_core::text::named_entries("the creo container", attributes)?,
         ),
         coverage,
+        resolved_sections,
     ))
 }
 

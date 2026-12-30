@@ -125,28 +125,32 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
         Binding, Chain, Closed, FeatureHistoryState, StateIndex, StateRef,
     };
 
-    let state = |id: i64, previous: Option<i64>, next: Option<i64>| -> DeltaStateView<'static> {
+    let state = |id: i64,
+                 previous: Option<i64>,
+                 next: Option<i64>,
+                 changes: Vec<EntityChange>|
+     -> DeltaStateView<'static> {
         DeltaStateView {
             state_id: id,
             node_index: id,
             previous_ref: previous,
             next_ref: next,
-            changes: Vec::new(),
+            changes,
             records: Vec::new(),
         }
     };
     let chain = Chain {
         views: vec![
-            state(30, None, Some(20)),
-            state(20, Some(30), Some(10)),
-            state(10, Some(20), None),
+            state(30, None, Some(20), vec![EntityChange::Insert { new: 1 }]),
+            state(20, Some(30), Some(10), Vec::new()),
+            state(10, Some(20), None, Vec::new()),
         ],
         frames: RecordArchiveFrames {
-            active: vec![body(7, -1)],
+            active: vec![body(7, -1), face(-1, -1)],
             archived: HashMap::new(),
         },
         archived_ids: Vec::new(),
-        active_count: 1,
+        active_count: 2,
     };
     let index = StateIndex {
         states: Vec::new(),
@@ -174,11 +178,97 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
 
-    let effect = super::classify(&ctx, &closed, &records, &part_keys, 3).expect("classify");
+    let effect = super::classify(&ctx, &closed, &records, &part_keys, 2).expect("classify");
     assert_eq!(effect.get(feature), None);
     assert_eq!(closed.take_cut(), [(StateReader::StepEffects, 1)]);
 
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 64).expect("classify");
     assert_eq!(effect.get(feature), Some(&StepEffect::NoPartSolidTouched));
+    assert_eq!(closed.take_cut(), []);
+}
+
+#[test]
+fn incremental_part_body_tracking_detects_deletes_and_reaches_without_rescan() {
+    use cadmpeg_asm::history::{DeltaStateView, RecordArchiveFrames};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::collections::{BTreeSet, HashMap};
+
+    use crate::feature::history_states::{
+        Binding, Chain, Closed, FeatureHistoryState, StateIndex, StateRef,
+    };
+
+    let mut archived = HashMap::new();
+    archived.insert(2, face(-1, -1));
+
+    let state = |id: i64,
+                 previous: Option<i64>,
+                 next: Option<i64>,
+                 changes: Vec<EntityChange>|
+     -> DeltaStateView<'static> {
+        DeltaStateView {
+            state_id: id,
+            node_index: id,
+            previous_ref: previous,
+            next_ref: next,
+            changes,
+            records: Vec::new(),
+        }
+    };
+    let chain = Chain {
+        views: vec![
+            // ordinal 2: deletes slot 2 (archived revision 2, referenced by body 7)
+            state(30, None, Some(20), vec![EntityChange::Delete { old: 2 }]),
+            state(20, Some(30), Some(10), Vec::new()),
+            state(10, Some(20), None, Vec::new()),
+        ],
+        frames: RecordArchiveFrames {
+            active: vec![
+                // slot 0: body 7 referencing slot 2
+                record(
+                    0,
+                    "body",
+                    vec![
+                        Token::Ref(-1),
+                        Token::Long(7),
+                        Token::Long(0),
+                        Token::Ref(2),
+                    ],
+                ),
+                // slot 1: unrelated face
+                face(-1, -1),
+            ],
+            archived,
+        },
+        archived_ids: vec![2],
+        active_count: 2,
+    };
+    let index = StateIndex {
+        states: Vec::new(),
+        first: HashMap::new(),
+        schema_mismatch: BTreeSet::new(),
+    };
+    let closed = Closed::new(chain, index, None);
+    let feature = "inventor:pmdc:feature#segment-delete";
+    let records = vec![FeatureHistoryState {
+        id: "inventor:pmdc:feature-history-state#segment-delete".to_owned(),
+        feature: feature.to_owned(),
+        source_index: 1,
+        kind: "inventor:Loft".to_owned(),
+        state_after: Some(StateRef {
+            ordinal: 2,
+            state_id: 30,
+        }),
+        state_before: Some(1),
+        body_key: None,
+        result_key: None,
+        binding: Binding::Bound,
+    }];
+    let part_keys = keys(&[7]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+
+    let effect = super::classify(&ctx, &closed, &records, &part_keys, 64).expect("classify");
+    assert_eq!(effect.get(feature), Some(&StepEffect::ChangesSolid));
     assert_eq!(closed.take_cut(), []);
 }

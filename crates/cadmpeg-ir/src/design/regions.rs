@@ -794,6 +794,7 @@ pub struct Arrangement {
     boxes: Vec<[Point2; 2]>,
     unread: Vec<Option<[Point2; 2]>>,
     short: Vec<[Point2; 2]>,
+    extra_cuts: Vec<Point2>,
     entities: Vec<SketchEntityId>,
     slots: BTreeMap<SketchEntityId, Slot>,
     cuts: Vec<OnceLock<Cuts>>,
@@ -913,6 +914,24 @@ impl Arrangement {
     where
         &'a E: Into<ArrangedEntity<'a>>,
     {
+        Self::with_cuts(entities, sketch, tolerance, &[])
+    }
+
+    /// As [`Self::within`], cutting curves at `points` in addition to curve
+    /// ends and crossings.
+    ///
+    /// # Errors
+    ///
+    /// The sketch holds more curves than a region is cut against.
+    pub fn with_cuts<'a, E>(
+        entities: &'a [E],
+        sketch: &SketchId,
+        tolerance: f64,
+        points: &[Point2],
+    ) -> Projected<Self>
+    where
+        &'a E: Into<ArrangedEntity<'a>>,
+    {
         let near = Nearness::new(tolerance);
         let mut curves = Vec::new();
         let mut boxes = Vec::new();
@@ -965,6 +984,7 @@ impl Arrangement {
             boxes,
             unread,
             short,
+            extra_cuts: points.to_vec(),
             entities: named,
             slots,
             intervals,
@@ -1012,7 +1032,13 @@ impl Arrangement {
             points: mut nodes,
             touches,
         } = nodes;
-        nodes.extend(self.short.iter().flatten());
+        nodes.extend(
+            self.short
+                .iter()
+                .flatten()
+                .chain(self.extra_cuts.iter())
+                .copied(),
+        );
         if let Some(ends) = curve.ends() {
             nodes.retain(|node| ends.iter().all(|own| distance(*own, *node) > end));
         }

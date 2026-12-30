@@ -74,6 +74,20 @@ fn standard_analytic_scalar_refusals_preserve_source_bounds() {
     )
     .is_none());
     assert!(decode(AnalyticSurfaceKind::Cone, &[0.0, 0.0, 0.0, 0.0, 0.0, -0.5]).is_some());
+    for kind in [
+        AnalyticSurfaceKind::Cylinder,
+        AnalyticSurfaceKind::Torus,
+        AnalyticSurfaceKind::Cone,
+    ] {
+        let mut values = vec![0.0, 0.0, 0.0, 5.0, 5.0, 0.5];
+        if kind == AnalyticSurfaceKind::Torus {
+            values.push(1.0);
+        }
+        assert!(
+            decode(kind, &values).is_none(),
+            "{kind:?} keeps an axis whose planar norm is far above one"
+        );
+    }
     for angle in [0.0, std::f32::consts::FRAC_PI_2, f32::NAN] {
         assert!(decode(AnalyticSurfaceKind::Cone, &[0.0, 0.0, 0.0, 0.0, 0.0, angle]).is_none());
     }

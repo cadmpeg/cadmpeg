@@ -89,8 +89,9 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
 }
 
 /// A scope holds a root container that has a member, a parameter, program,
-/// sheet-metal rule, configuration, arrangement, or publication that names
-/// it, an `occurrences` entry, or a setup that names it (§5.1).
+/// sheet-metal rule, configuration, arrangement, publication, weld, cable
+/// route, motion study, motion trace, contact set, or list of configuration
+/// rules that names it, an `occurrences` entry, or a setup that names it (§5.1).
 fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
     let design = &ir.design;
@@ -118,6 +119,37 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
     named.extend(
         design
             .publications
+            .iter()
+            .map(|record| record.scope.as_str()),
+    );
+    named.extend(design.welds.iter().map(|record| record.scope.as_str()));
+    named.extend(
+        design
+            .cable_routes
+            .iter()
+            .map(|record| record.scope.as_str()),
+    );
+    named.extend(
+        design
+            .motion_studies
+            .iter()
+            .map(|record| record.scope.as_str()),
+    );
+    named.extend(
+        design
+            .motion_traces
+            .iter()
+            .map(|record| record.scope.as_str()),
+    );
+    named.extend(
+        design
+            .contact_sets
+            .iter()
+            .map(|record| record.scope.as_str()),
+    );
+    named.extend(
+        design
+            .configuration_rules
             .iter()
             .map(|record| record.scope.as_str()),
     );

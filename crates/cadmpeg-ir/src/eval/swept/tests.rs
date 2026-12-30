@@ -95,6 +95,23 @@ fn an_offset_loses_its_sides_past_a_center_of_curvature() {
 }
 
 #[test]
+fn offset_keeps_sides_scales_near_max_parallel_partials() {
+    let u = 0.299_999_999_999_999_66_f64;
+    let radius = 5.0e306_f64;
+    let base = [
+        Vector3::new(-radius * u.sin(), radius * u.cos(), 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let offset = [
+        Vector3::new(base[0].x * 2.0, (base[0].y * 2.0).next_down(), 0.0),
+        base[1],
+    ];
+    assert!(!base[0].cross(offset[0]).z.is_finite());
+    assert!(offset_keeps_sides(base, offset));
+    assert!(!offset_keeps_sides(base, [offset[0].scale(-1.0), base[1]]));
+}
+
+#[test]
 fn an_offset_chain_adds_its_distances_and_ends_at_a_cycle() {
     let mut ir = CadIr::empty();
     let along = line(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));

@@ -20,10 +20,16 @@ use cadmpeg_ir::scalar::Length;
 use super::super::{selections, swept, Projected};
 
 fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
-    let record = selections::named(&plane.record, None)?;
+    let pick = match &plane.supplier {
+        Some(feature) => Picked::new(cadmpeg_ir::design::selection::PickTarget::Datum {
+            feature: feature.clone(),
+            part: None,
+        }),
+        None => selections::named(&plane.record, None)?,
+    };
     Ok(PatternLayout::Mirror(MirrorLayout::new(Construction::new(
         vec![ConstructionInput::coincident(selections::selection(vec![
-            record,
+            pick,
         ])?)],
         Some(PlaneValue {
             origin: plane.origin,

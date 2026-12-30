@@ -17,7 +17,7 @@ pub(crate) mod sweep;
 
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,
-    refused_surface_lofts: &std::collections::HashSet<String>,
+    refused: &std::collections::HashSet<String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use slots::Family;
 
@@ -25,13 +25,14 @@ pub(crate) fn retained_control_losses(
     let mut lofts = 0_usize;
     let mut surface_lofts = 0_usize;
     for (node, kind) in nodes.native() {
+        if refused.contains(&node.record) {
+            continue;
+        }
         if kind == Family::Sweep.native_name() {
             sweeps += 1;
         } else if kind == Family::SolidLoft.native_name() {
             lofts += 1;
-        } else if kind == Family::SurfaceLoft.native_name()
-            && !refused_surface_lofts.contains(&node.record)
-        {
+        } else if kind == Family::SurfaceLoft.native_name() {
             surface_lofts += 1;
         }
     }
@@ -197,12 +198,20 @@ pub(super) fn parse_face_loop_group(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = crate::reader::Cursor::new(source);
-    let header = crate::pmdc::state_content_header(&mut cursor, version)?;
-    let state = cursor.i32("loft face-loop group state")?;
-    let items = reference_list(&mut cursor, 2, "loft face-loop group items")?;
-    let owner = cursor.reference("loft face-loop group owner")?;
-    cursor.finish("loft face-loop group")?;
+    let (header, state, items, owner) = crate::pmdc::parse_state_record(
+        source,
+        version,
+        "loft face-loop group state",
+        "loft face-loop group",
+        |cursor, header, state| {
+            Ok((
+                header,
+                state,
+                reference_list(cursor, 2, "loft face-loop group items")?,
+                cursor.reference("loft face-loop group owner")?,
+            ))
+        },
+    )?;
     if state != -1 || items.references().is_empty() || owner.index() == 0 {
         return Err(CodecError::malformed(
             "Inventor loft face-loop group has an invalid state or empty link",

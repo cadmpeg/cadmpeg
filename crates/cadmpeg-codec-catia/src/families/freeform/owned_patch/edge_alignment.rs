@@ -115,13 +115,7 @@ fn align_with_tolerance(
         }
         let mut ranked = Vec::new();
         for (i, pair) in samples.windows(2).enumerate() {
-            let direction = pair[1].vector_from(pair[0]);
-            let norm = direction.dot(direction);
-            if norm <= 0.0 || !norm.is_finite() {
-                return None;
-            }
-            let fraction = (point.vector_from(pair[0]).dot(direction) / norm).clamp(0.0, 1.0);
-            let distance = point.distance(pair[0].translated(direction, fraction));
+            let distance = point.segment_distance_if_nondegenerate(pair[0], pair[1])?;
             ranked.push((i, distance));
         }
         let &(index, _) = ranked.iter().min_by(|(_, a), (_, b)| a.total_cmp(b))?;

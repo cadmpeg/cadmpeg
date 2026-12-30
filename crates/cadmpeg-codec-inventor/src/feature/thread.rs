@@ -133,7 +133,11 @@ pub(crate) struct HoleThreadFields {
 
 impl HoleThreadFields {
     pub(crate) fn is_partial(&self) -> bool {
-        self.standard.is_none() || self.minor_diameter.is_none() || self.pitch.is_none()
+        self.standard.is_none()
+            || self.designation.is_none()
+            || self.class.is_none()
+            || self.minor_diameter.is_none()
+            || self.pitch.is_none()
     }
 }
 
@@ -338,13 +342,13 @@ impl DefinitionPayload {
 
 pub(crate) fn partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(count, |count| format!(
-        "Transferred {count} Inventor thread annotation(s) with face selections that are native or historical; class, unresolved sizing, handedness, and termination operands remain native."
+        "Transferred {count} Inventor thread annotation(s); class, unresolved sizing, handedness, and termination operands remain native."
     ))
 }
 
 pub(crate) fn hole_partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::InventorLossCode::FeatureHoleThreadPartial.counted(count, |count| format!(
-        "Transferred {count} Inventor tapped-hole thread note(s) with standard, designation, and class; a minor-diameter or pitch reading that fails its check remains native."
+        "Transferred {count} Inventor tapped-hole thread note(s); a blank standard, designation, or class, or a minor-diameter or pitch reading that failed its check, stays native."
     ))
 }
 

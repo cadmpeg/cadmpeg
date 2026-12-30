@@ -207,9 +207,11 @@ fn decode_stream(
                 results,
                 resolved_source: None,
                 resolved_sketch_source: None,
+                datum_source: None,
                 sibling_candidates: Vec::new(),
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
+                source_places: None,
             })
         })();
         match decoded {

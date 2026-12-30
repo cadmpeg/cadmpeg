@@ -205,6 +205,9 @@ pub(super) fn attach(
     model: &NativeModel,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    if let Some((cause, why)) = model.structure.roster_loss {
+        losses.push(cause.note(why));
+    }
     let placements = &model.om.assembly_placements;
     let refused = &model.om.refused_assembly_placements;
     if !refused.is_empty() {

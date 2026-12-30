@@ -14,7 +14,8 @@
 
 use std::cell::RefCell;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_asm::history::{
     ArchiveKey, ArchiveLease, ArchiveOutcome, ExecutionAuthority, MaterializeError, MemoryLedger,
@@ -34,7 +35,7 @@ use cadmpeg_f3d_native::history_records::framing::{
 pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 768 << 20;
 
 // resource-cap: MAX_UNPINNED_TIER1_BYTES = N
-pub(crate) const MAX_UNPINNED_TIER1_BYTES: u64 = 128 << 20;
+pub(crate) const MAX_UNPINNED_TIER1_BYTES: u64 = 64 << 20;
 
 /// Logical identifier for one uncompressed history byte buffer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -76,12 +77,109 @@ pub(crate) struct PoolStats {
     pub(crate) ledger_live_bytes: u64,
 }
 
+#[derive(Default)]
+struct DroppedEntries {
+    raw: Vec<Arc<[u8]>>,
+    archives: Vec<Arc<RawSabArchive>>,
+}
+
+struct PoolCounters {
+    clock: AtomicU64,
+    tier1_evictions: AtomicU64,
+    tier2_evictions: AtomicU64,
+    tier2_rebuilds: AtomicU64,
+    archive_hits: AtomicU64,
+    raw_hits: AtomicU64,
+    resident_tier1_bytes: AtomicU64,
+    pinned_tier1_bytes: AtomicU64,
+    resident_tier2_bytes: AtomicU64,
+    pinned_tier2_bytes: AtomicU64,
+}
+
+impl PoolCounters {
+    fn new() -> Self {
+        Self {
+            clock: AtomicU64::new(0),
+            tier1_evictions: AtomicU64::new(0),
+            tier2_evictions: AtomicU64::new(0),
+            tier2_rebuilds: AtomicU64::new(0),
+            archive_hits: AtomicU64::new(0),
+            raw_hits: AtomicU64::new(0),
+            resident_tier1_bytes: AtomicU64::new(0),
+            pinned_tier1_bytes: AtomicU64::new(0),
+            resident_tier2_bytes: AtomicU64::new(0),
+            pinned_tier2_bytes: AtomicU64::new(0),
+        }
+    }
+
+    fn tick(&self) -> u64 {
+        match self
+            .clock
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_add(1))
+        {
+            Ok(prev) => prev.checked_add(1).unwrap_or(prev),
+            Err(current) => current,
+        }
+    }
+
+    fn inc(counter: &AtomicU64) {
+        match counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)) {
+            Ok(_) | Err(_) => {}
+        }
+    }
+
+    fn add_resident_tier1(&self, bytes: u64) {
+        self.resident_tier1_bytes.fetch_add(bytes, Ordering::AcqRel);
+    }
+
+    fn sub_resident_tier1(&self, bytes: u64) {
+        self.resident_tier1_bytes.fetch_sub(bytes, Ordering::AcqRel);
+    }
+
+    fn add_pinned_tier1(&self, bytes: u64) {
+        self.pinned_tier1_bytes.fetch_add(bytes, Ordering::AcqRel);
+    }
+
+    fn sub_pinned_tier1(&self, bytes: u64) {
+        self.pinned_tier1_bytes.fetch_sub(bytes, Ordering::AcqRel);
+    }
+
+    fn add_resident_tier2(&self, bytes: u64) {
+        self.resident_tier2_bytes.fetch_add(bytes, Ordering::AcqRel);
+    }
+
+    fn sub_resident_tier2(&self, bytes: u64) {
+        self.resident_tier2_bytes.fetch_sub(bytes, Ordering::AcqRel);
+    }
+
+    fn add_pinned_tier2(&self, bytes: u64) {
+        self.pinned_tier2_bytes.fetch_add(bytes, Ordering::AcqRel);
+    }
+
+    fn sub_pinned_tier2(&self, bytes: u64) {
+        self.pinned_tier2_bytes.fetch_sub(bytes, Ordering::AcqRel);
+    }
+
+    fn unpinned_tier1_bytes(&self) -> u64 {
+        let resident = self.resident_tier1_bytes.load(Ordering::Acquire);
+        let pinned = self.pinned_tier1_bytes.load(Ordering::Acquire);
+        resident - pinned.min(resident)
+    }
+
+    fn unpinned_tier2_bytes(&self) -> u64 {
+        let resident = self.resident_tier2_bytes.load(Ordering::Acquire);
+        let pinned = self.pinned_tier2_bytes.load(Ordering::Acquire);
+        resident - pinned.min(resident)
+    }
+}
+
 struct RawBufferSlot {
     bytes: Option<Arc<[u8]>>,
     reservation: MemoryReservation,
-    pins: usize,
-    last_used: u64,
-    demoted: bool,
+    resident_bytes: u64,
+    pins: AtomicUsize,
+    last_used: AtomicU64,
+    demoted: AtomicBool,
 }
 
 enum ArchiveState {
@@ -90,8 +188,9 @@ enum ArchiveState {
     Resident {
         archive: Arc<RawSabArchive>,
         _reservation: MemoryReservation,
-        pins: usize,
-        last_used: u64,
+        resident_bytes: u64,
+        pins: AtomicUsize,
+        last_used: AtomicU64,
     },
     Evicted {
         receipt: EvictedArchiveReceipt,
@@ -106,42 +205,23 @@ struct ArchiveSlot {
 
 struct PoolInner {
     next_key: u64,
-    clock: u64,
     identities: FastMap<ArchiveIdentity, ArchiveKey>,
     raw_buffers: FastMap<RawBufferKey, RawBufferSlot>,
     archives: FastMap<ArchiveKey, ArchiveSlot>,
     headers: FastMap<HistoryHeaderKey, Option<HistoryHeaderIndex>>,
     full_framings: FastMap<RawBufferKey, HistoryFraming>,
-    tier1_evictions: u64,
-    tier2_evictions: u64,
-    tier2_rebuilds: u64,
-    archive_hits: u64,
-    raw_hits: u64,
 }
 
 impl PoolInner {
     fn new() -> Self {
         Self {
             next_key: 1,
-            clock: 0,
             identities: FastMap::default(),
             raw_buffers: FastMap::default(),
             archives: FastMap::default(),
             headers: FastMap::default(),
             full_framings: FastMap::default(),
-            tier1_evictions: 0,
-            tier2_evictions: 0,
-            tier2_rebuilds: 0,
-            archive_hits: 0,
-            raw_hits: 0,
         }
-    }
-
-    fn tick(&mut self) -> u64 {
-        if let Some(next) = self.clock.checked_add(1) {
-            self.clock = next;
-        }
-        self.clock
     }
 
     fn key_for(&mut self, identity: &ArchiveIdentity) -> ArchiveKey {
@@ -166,106 +246,240 @@ impl PoolInner {
     /// Evict inactive Tier-1 raw byte buffers, then inactive Tier-2
     /// [`RawSabArchive`] entries (converting them to [`EvictedArchiveReceipt`])
     /// until `needed` bytes fit in `ledger` or nothing unpinned remains.
+    ///
+    /// Evicted `Arc` payloads are returned in [`DroppedEntries`] so the caller
+    /// releases them after dropping the pool lock.
     fn evict_for(
         &mut self,
         ledger: &MemoryLedger,
+        counters: &PoolCounters,
         needed: u64,
         exclude_raw: Option<&RawBufferKey>,
         exclude_archive: Option<ArchiveKey>,
-    ) {
+    ) -> (DroppedEntries, u64) {
+        let mut dropped = DroppedEntries::default();
+        let mut freed = 0_u64;
         let budget = ledger.budget_bytes();
-        // Tier 1: evict inactive raw byte buffers (LRU).
-        while ledger
+        if ledger
             .live_bytes()
             .checked_add(needed)
-            .is_none_or(|total| total > budget)
+            .is_some_and(|total| total <= budget)
         {
-            let victim = self
-                .raw_buffers
-                .iter()
-                .filter(|(k, slot)| {
-                    slot.bytes.is_some() && slot.pins == 0 && exclude_raw.is_none_or(|ex| ex != *k)
-                })
-                .min_by_key(|(_, slot)| (!slot.demoted, slot.last_used))
-                .map(|(k, _)| k.clone());
-            let Some(victim) = victim else {
+            return (dropped, freed);
+        }
+
+        // Tier 1: evict inactive raw byte buffers (demoted first, then LRU).
+        let mut tier1_victims: Vec<(bool, u64, RawBufferKey)> = self
+            .raw_buffers
+            .iter()
+            .filter(|(k, slot)| {
+                slot.bytes.is_some()
+                    && slot.pins.load(Ordering::Acquire) == 0
+                    && exclude_raw.is_none_or(|ex| ex != *k)
+            })
+            .map(|(k, slot)| {
+                (
+                    !slot.demoted.load(Ordering::Acquire),
+                    slot.last_used.load(Ordering::Acquire),
+                    k.clone(),
+                )
+            })
+            .collect();
+        tier1_victims
+            .sort_unstable_by_key(|(not_demoted, last_used, _)| (*not_demoted, *last_used));
+        for (_, _, victim) in tier1_victims {
+            if ledger
+                .live_bytes()
+                .checked_add(needed)
+                .is_some_and(|total| total <= budget)
+            {
                 break;
-            };
+            }
             if let Some(slot) = self.raw_buffers.get_mut(&victim) {
-                slot.bytes = None;
-                slot.reservation.shrink(0);
-                if let Some(next) = self.tier1_evictions.checked_add(1) {
-                    self.tier1_evictions = next;
+                if slot.pins.load(Ordering::Acquire) == 0 {
+                    if let Some(bytes) = slot.bytes.take() {
+                        let size = slot.resident_bytes;
+                        slot.resident_bytes = 0;
+                        slot.reservation.shrink(0);
+                        counters.sub_resident_tier1(size);
+                        PoolCounters::inc(&counters.tier1_evictions);
+                        dropped.raw.push(bytes);
+                        if let Some(next) = freed.checked_add(size) {
+                            freed = next;
+                        }
+                    }
                 }
             }
         }
-        // Tier 2: evict inactive RawSabArchive metadata to EvictedArchiveReceipt (LRU).
-        while ledger
+
+        if ledger
             .live_bytes()
             .checked_add(needed)
-            .is_none_or(|total| total > budget)
+            .is_some_and(|total| total <= budget)
         {
-            let victim = self
-                .archives
-                .iter()
-                .filter_map(|(&k, slot)| {
-                    if exclude_archive == Some(k) {
-                        return None;
+            return (dropped, freed);
+        }
+
+        // Tier 2: evict inactive RawSabArchive metadata to EvictedArchiveReceipt (LRU).
+        let mut tier2_victims: Vec<(u64, ArchiveKey)> = self
+            .archives
+            .iter()
+            .filter_map(|(&k, slot)| {
+                if exclude_archive == Some(k) {
+                    return None;
+                }
+                match &slot.state {
+                    ArchiveState::Resident {
+                        pins, last_used, ..
+                    } if pins.load(Ordering::Acquire) == 0 => {
+                        Some((last_used.load(Ordering::Acquire), k))
                     }
-                    match slot.state {
-                        ArchiveState::Resident {
-                            pins: 0, last_used, ..
-                        } => Some((k, last_used)),
-                        _ => None,
-                    }
-                })
-                .min_by_key(|&(_, last_used)| last_used)
-                .map(|(k, _)| k);
-            let Some(victim) = victim else {
+                    _ => None,
+                }
+            })
+            .collect();
+        tier2_victims.sort_unstable_by_key(|&(last_used, _)| last_used);
+        for (_, victim) in tier2_victims {
+            if ledger
+                .live_bytes()
+                .checked_add(needed)
+                .is_some_and(|total| total <= budget)
+            {
                 break;
-            };
+            }
             if let Some(slot) = self.archives.get_mut(&victim) {
-                if let ArchiveState::Resident { archive, .. } = &slot.state {
-                    let receipt = EvictedArchiveReceipt::from_archive(archive);
-                    slot.state = ArchiveState::Evicted { receipt };
-                    if let Some(next) = self.tier2_evictions.checked_add(1) {
-                        self.tier2_evictions = next;
+                let receipt = match &slot.state {
+                    ArchiveState::Resident { archive, pins, .. }
+                        if pins.load(Ordering::Acquire) == 0 =>
+                    {
+                        Some(EvictedArchiveReceipt::from_archive(archive))
+                    }
+                    _ => None,
+                };
+                if let Some(receipt) = receipt {
+                    let prev =
+                        std::mem::replace(&mut slot.state, ArchiveState::Evicted { receipt });
+                    if let ArchiveState::Resident {
+                        archive,
+                        _reservation: reservation,
+                        resident_bytes,
+                        ..
+                    } = prev
+                    {
+                        drop(reservation);
+                        counters.sub_resident_tier2(resident_bytes);
+                        PoolCounters::inc(&counters.tier2_evictions);
+                        dropped.archives.push(archive);
+                        if let Some(next) = freed.checked_add(resident_bytes) {
+                            freed = next;
+                        }
                     }
                 }
             }
         }
+        (dropped, freed)
     }
 
     /// LRU-evict unpinned Tier-1 raw byte buffers until total unpinned Tier-1
     /// bytes fit within `cap`, preserving all pinned buffers and Tier-2 metadata.
-    fn evict_unpinned_tier1(&mut self, cap: u64) {
-        loop {
-            let unpinned_bytes = self
-                .raw_buffers
-                .values()
-                .filter(|slot| slot.pins == 0)
-                .filter_map(|slot| slot.bytes.as_ref().map(|b| u64_from_index(b.len())))
-                .try_fold(0_u64, u64::checked_add);
-            if unpinned_bytes.is_some_and(|total| total <= cap) {
+    fn evict_unpinned_tier1(&mut self, counters: &PoolCounters, cap: u64) -> DroppedEntries {
+        let mut dropped = DroppedEntries::default();
+        if counters.unpinned_tier1_bytes() <= cap {
+            return dropped;
+        }
+        let mut victims: Vec<(bool, u64, RawBufferKey)> = self
+            .raw_buffers
+            .iter()
+            .filter(|(_, slot)| slot.bytes.is_some() && slot.pins.load(Ordering::Acquire) == 0)
+            .map(|(k, slot)| {
+                (
+                    !slot.demoted.load(Ordering::Acquire),
+                    slot.last_used.load(Ordering::Acquire),
+                    k.clone(),
+                )
+            })
+            .collect();
+        victims.sort_unstable_by_key(|(not_demoted, last_used, _)| (*not_demoted, *last_used));
+        for (_, _, victim) in victims {
+            if counters.unpinned_tier1_bytes() <= cap {
                 break;
             }
-            let victim = self
-                .raw_buffers
-                .iter()
-                .filter(|(_, slot)| slot.bytes.is_some() && slot.pins == 0)
-                .min_by_key(|(_, slot)| (!slot.demoted, slot.last_used))
-                .map(|(k, _)| k.clone());
-            let Some(victim) = victim else {
-                break;
-            };
             if let Some(slot) = self.raw_buffers.get_mut(&victim) {
-                slot.bytes = None;
-                slot.reservation.shrink(0);
-                if let Some(next) = self.tier1_evictions.checked_add(1) {
-                    self.tier1_evictions = next;
+                if slot.pins.load(Ordering::Acquire) == 0 {
+                    if let Some(bytes) = slot.bytes.take() {
+                        let size = slot.resident_bytes;
+                        slot.resident_bytes = 0;
+                        slot.reservation.shrink(0);
+                        counters.sub_resident_tier1(size);
+                        PoolCounters::inc(&counters.tier1_evictions);
+                        dropped.raw.push(bytes);
+                    }
                 }
             }
         }
+        dropped
+    }
+
+    /// LRU-evict unpinned Tier-2 [`RawSabArchive`] entries to receipts until
+    /// total unpinned Tier-2 bytes fit within `max_unpinned_tier2_bytes`.
+    fn trim_unpinned_tier2(
+        &mut self,
+        counters: &PoolCounters,
+        max_unpinned_tier2_bytes: u64,
+    ) -> (DroppedEntries, u64) {
+        let mut dropped = DroppedEntries::default();
+        let mut freed = 0_u64;
+        if counters.unpinned_tier2_bytes() <= max_unpinned_tier2_bytes {
+            return (dropped, freed);
+        }
+        let mut victims: Vec<(u64, ArchiveKey)> = self
+            .archives
+            .iter()
+            .filter_map(|(&k, slot)| match &slot.state {
+                ArchiveState::Resident {
+                    pins, last_used, ..
+                } if pins.load(Ordering::Acquire) == 0 => {
+                    Some((last_used.load(Ordering::Acquire), k))
+                }
+                _ => None,
+            })
+            .collect();
+        victims.sort_unstable_by_key(|&(last_used, _)| last_used);
+        for (_, victim) in victims {
+            if counters.unpinned_tier2_bytes() <= max_unpinned_tier2_bytes {
+                break;
+            }
+            if let Some(slot) = self.archives.get_mut(&victim) {
+                let receipt = match &slot.state {
+                    ArchiveState::Resident { archive, pins, .. }
+                        if pins.load(Ordering::Acquire) == 0 =>
+                    {
+                        Some(EvictedArchiveReceipt::from_archive(archive))
+                    }
+                    _ => None,
+                };
+                if let Some(receipt) = receipt {
+                    let prev =
+                        std::mem::replace(&mut slot.state, ArchiveState::Evicted { receipt });
+                    if let ArchiveState::Resident {
+                        archive,
+                        _reservation: reservation,
+                        resident_bytes,
+                        ..
+                    } = prev
+                    {
+                        drop(reservation);
+                        counters.sub_resident_tier2(resident_bytes);
+                        PoolCounters::inc(&counters.tier2_evictions);
+                        dropped.archives.push(archive);
+                        if let Some(next) = freed.checked_add(resident_bytes) {
+                            freed = next;
+                        }
+                    }
+                }
+            }
+        }
+        (dropped, freed)
     }
 }
 
@@ -274,7 +488,8 @@ impl PoolInner {
 pub(crate) struct HistoryArchivePool {
     ledger: MemoryLedger,
     unpinned_tier1_cap: u64,
-    inner: Mutex<PoolInner>,
+    counters: PoolCounters,
+    inner: RwLock<PoolInner>,
 }
 
 impl std::fmt::Debug for HistoryArchivePool {
@@ -308,7 +523,8 @@ impl HistoryArchivePool {
         Self {
             ledger: MemoryLedger::with_budget(bytes),
             unpinned_tier1_cap,
-            inner: Mutex::new(PoolInner::new()),
+            counters: PoolCounters::new(),
+            inner: RwLock::new(PoolInner::new()),
         }
     }
 
@@ -317,7 +533,8 @@ impl HistoryArchivePool {
         Self {
             ledger,
             unpinned_tier1_cap: MAX_UNPINNED_TIER1_BYTES,
-            inner: Mutex::new(PoolInner::new()),
+            counters: PoolCounters::new(),
+            inner: RwLock::new(PoolInner::new()),
         }
     }
 
@@ -326,13 +543,84 @@ impl HistoryArchivePool {
         &self.ledger
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, PoolInner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    fn read(&self) -> RwLockReadGuard<'_, PoolInner> {
+        self.inner.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, PoolInner> {
+        self.inner.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Evict unpinned Tier-1 buffers first, then unpinned Tier-2 archives
+    /// (outside the pool lock), until `needed` bytes fit in the pool ledger.
+    /// Returns the number of bytes evicted.
+    pub(crate) fn evict_unpinned_to_fit(&self, needed: u64) -> u64 {
+        let budget = self.ledger.budget_bytes();
+        if self
+            .ledger
+            .live_bytes()
+            .checked_add(needed)
+            .is_some_and(|total| total <= budget)
+        {
+            return 0;
+        }
+        if self.counters.resident_tier1_bytes.load(Ordering::Acquire) == 0
+            && self.counters.resident_tier2_bytes.load(Ordering::Acquire) == 0
+        {
+            return 0;
+        }
+        let mut inner = self.write();
+        let (dropped, freed) = inner.evict_for(&self.ledger, &self.counters, needed, None, None);
+        drop(inner);
+        drop(dropped);
+        freed
+    }
+
+    /// Evict unpinned Tier-2 [`RawSabArchive`] entries (outside the pool lock)
+    /// until total unpinned Tier-2 bytes fit within `max_unpinned_tier2_bytes`.
+    /// Returns the number of bytes evicted.
+    pub(crate) fn trim_unpinned_tier2(&self, max_unpinned_tier2_bytes: u64) -> u64 {
+        if self.counters.resident_tier2_bytes.load(Ordering::Acquire) <= max_unpinned_tier2_bytes {
+            return 0;
+        }
+        let mut inner = self.write();
+        let (dropped, freed) = inner.trim_unpinned_tier2(&self.counters, max_unpinned_tier2_bytes);
+        drop(inner);
+        drop(dropped);
+        freed
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn unpinned_tier1_bytes(&self) -> u64 {
+        self.counters.unpinned_tier1_bytes()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn unpinned_tier2_bytes(&self) -> u64 {
+        self.counters.unpinned_tier2_bytes()
+    }
+
+    /// Total unpinned Tier-1 + Tier-2 bytes that can be evicted without touching active leases.
+    #[must_use]
+    pub(crate) fn evictable_bytes(&self) -> u64 {
+        let t1 = self.counters.unpinned_tier1_bytes();
+        let t2 = self.counters.unpinned_tier2_bytes();
+        t1.checked_add(t2).unwrap_or_else(|| t1.max(t2))
+    }
+
+    /// Total currently pinned Tier-1 + Tier-2 bytes held by active leases.
+    #[must_use]
+    pub(crate) fn pinned_bytes(&self) -> u64 {
+        let t1 = self.counters.pinned_tier1_bytes.load(Ordering::Acquire);
+        let t2 = self.counters.pinned_tier2_bytes.load(Ordering::Acquire);
+        t1.checked_add(t2).unwrap_or_else(|| t1.max(t2))
     }
 
     #[must_use]
     pub(crate) fn stats(&self) -> PoolStats {
-        let inner = self.lock();
+        let inner = self.read();
         let resident_raw_buffers = inner
             .raw_buffers
             .values()
@@ -351,11 +639,11 @@ impl HistoryArchivePool {
             resident_raw_buffers,
             resident_archives,
             evicted_archives,
-            tier1_evictions: inner.tier1_evictions,
-            tier2_evictions: inner.tier2_evictions,
-            tier2_rebuilds: inner.tier2_rebuilds,
-            archive_hits: inner.archive_hits,
-            raw_hits: inner.raw_hits,
+            tier1_evictions: self.counters.tier1_evictions.load(Ordering::Relaxed),
+            tier2_evictions: self.counters.tier2_evictions.load(Ordering::Relaxed),
+            tier2_rebuilds: self.counters.tier2_rebuilds.load(Ordering::Relaxed),
+            archive_hits: self.counters.archive_hits.load(Ordering::Relaxed),
+            raw_hits: self.counters.raw_hits.load(Ordering::Relaxed),
             ledger_live_bytes: self.ledger.live_bytes(),
         }
     }
@@ -364,34 +652,47 @@ impl HistoryArchivePool {
     /// Evicts older inactive buffers if needed; returns `false` without
     /// caching when the buffer alone exceeds the remaining soft budget.
     pub(crate) fn cache_raw_bytes(&self, key: RawBufferKey, bytes: Arc<[u8]>) -> bool {
-        let size = u64_from_index(bytes.len());
-        let mut inner = self.lock();
-        if inner
-            .raw_buffers
-            .get(&key)
-            .is_some_and(|slot| slot.bytes.is_some())
         {
-            let stamp = inner.tick();
-            if let Some(slot) = inner.raw_buffers.get_mut(&key) {
-                slot.last_used = stamp;
+            let inner = self.read();
+            if let Some(slot) = inner.raw_buffers.get(&key) {
+                if slot.bytes.is_some() {
+                    let stamp = self.counters.tick();
+                    slot.last_used.store(stamp, Ordering::Release);
+                    return true;
+                }
             }
-            return true;
         }
-        inner.evict_for(&self.ledger, size, Some(&key), None);
+        let size = u64_from_index(bytes.len());
+        let mut inner = self.write();
+        if let Some(slot) = inner.raw_buffers.get(&key) {
+            if slot.bytes.is_some() {
+                let stamp = self.counters.tick();
+                slot.last_used.store(stamp, Ordering::Release);
+                return true;
+            }
+        }
+        let (dropped, _) = inner.evict_for(&self.ledger, &self.counters, size, Some(&key), None);
         let Some(reservation) = self.ledger.try_reserve(size) else {
+            drop(inner);
+            drop(dropped);
             return false;
         };
-        let stamp = inner.tick();
-        inner.raw_buffers.insert(
+        let stamp = self.counters.tick();
+        self.counters.add_resident_tier1(size);
+        let prev = inner.raw_buffers.insert(
             key,
             RawBufferSlot {
                 bytes: Some(bytes),
                 reservation,
-                pins: 0,
-                last_used: stamp,
-                demoted: false,
+                resident_bytes: size,
+                pins: AtomicUsize::new(0),
+                last_used: AtomicU64::new(stamp),
+                demoted: AtomicBool::new(false),
             },
         );
+        drop(inner);
+        drop(dropped);
+        drop(prev);
         true
     }
 
@@ -406,16 +707,17 @@ impl HistoryArchivePool {
         load: impl FnOnce() -> Result<Arc<[u8]>, CodecError>,
     ) -> Result<RawBufferLease, CodecError> {
         {
-            let mut inner = self.lock();
-            let stamp = inner.tick();
-            if let Some(slot) = inner.raw_buffers.get_mut(&key) {
+            let inner = self.read();
+            if let Some(slot) = inner.raw_buffers.get(&key) {
                 if let Some(bytes) = slot.bytes.as_ref() {
-                    slot.pins += 1;
-                    slot.last_used = stamp;
-                    let bytes = Arc::clone(bytes);
-                    if let Some(next) = inner.raw_hits.checked_add(1) {
-                        inner.raw_hits = next;
+                    let prev = slot.pins.fetch_add(1, Ordering::AcqRel);
+                    if prev == 0 {
+                        self.counters.add_pinned_tier1(slot.resident_bytes);
                     }
+                    let stamp = self.counters.tick();
+                    slot.last_used.store(stamp, Ordering::Release);
+                    let bytes = Arc::clone(bytes);
+                    PoolCounters::inc(&self.counters.raw_hits);
                     return Ok(RawBufferLease {
                         pool: Arc::clone(self),
                         key,
@@ -427,16 +729,17 @@ impl HistoryArchivePool {
         }
         let loaded = load()?;
         let size = u64_from_index(loaded.len());
-        let mut inner = self.lock();
-        let stamp = inner.tick();
-        if let Some(slot) = inner.raw_buffers.get_mut(&key) {
+        let mut inner = self.write();
+        if let Some(slot) = inner.raw_buffers.get(&key) {
             if let Some(bytes) = slot.bytes.as_ref() {
-                slot.pins += 1;
-                slot.last_used = stamp;
-                let bytes = Arc::clone(bytes);
-                if let Some(next) = inner.raw_hits.checked_add(1) {
-                    inner.raw_hits = next;
+                let prev = slot.pins.fetch_add(1, Ordering::AcqRel);
+                if prev == 0 {
+                    self.counters.add_pinned_tier1(slot.resident_bytes);
                 }
+                let stamp = self.counters.tick();
+                slot.last_used.store(stamp, Ordering::Release);
+                let bytes = Arc::clone(bytes);
+                PoolCounters::inc(&self.counters.raw_hits);
                 return Ok(RawBufferLease {
                     pool: Arc::clone(self),
                     key,
@@ -445,7 +748,7 @@ impl HistoryArchivePool {
                 });
             }
         }
-        inner.evict_for(&self.ledger, size, Some(&key), None);
+        let (dropped, _) = inner.evict_for(&self.ledger, &self.counters, size, Some(&key), None);
         let reservation = match authority {
             ExecutionAuthority::GlobalCoordinator => self
                 .ledger
@@ -454,6 +757,8 @@ impl HistoryArchivePool {
             ExecutionAuthority::SpeculativeWorker => match self.ledger.try_reserve(size) {
                 Some(res) => res,
                 None => {
+                    drop(inner);
+                    drop(dropped);
                     return Ok(RawBufferLease {
                         pool: Arc::clone(self),
                         key,
@@ -463,16 +768,23 @@ impl HistoryArchivePool {
                 }
             },
         };
-        inner.raw_buffers.insert(
+        let stamp = self.counters.tick();
+        self.counters.add_resident_tier1(size);
+        self.counters.add_pinned_tier1(size);
+        let prev = inner.raw_buffers.insert(
             key.clone(),
             RawBufferSlot {
                 bytes: Some(Arc::clone(&loaded)),
                 reservation,
-                pins: 1,
-                last_used: stamp,
-                demoted: false,
+                resident_bytes: size,
+                pins: AtomicUsize::new(1),
+                last_used: AtomicU64::new(stamp),
+                demoted: AtomicBool::new(false),
             },
         );
+        drop(inner);
+        drop(dropped);
+        drop(prev);
         Ok(RawBufferLease {
             pool: Arc::clone(self),
             key,
@@ -484,15 +796,13 @@ impl HistoryArchivePool {
     /// Return a cloned handle to a Tier-1 resident raw buffer if present,
     /// updating LRU and hit stats without re-inflating or pinning.
     pub(crate) fn get_raw_bytes(&self, key: &RawBufferKey) -> Option<Arc<[u8]>> {
-        let mut inner = self.lock();
-        let stamp = inner.tick();
-        if let Some(slot) = inner.raw_buffers.get_mut(key) {
+        let inner = self.read();
+        if let Some(slot) = inner.raw_buffers.get(key) {
             if let Some(bytes) = slot.bytes.as_ref() {
-                slot.last_used = stamp;
+                let stamp = self.counters.tick();
+                slot.last_used.store(stamp, Ordering::Release);
                 let bytes = Arc::clone(bytes);
-                if let Some(next) = inner.raw_hits.checked_add(1) {
-                    inner.raw_hits = next;
-                }
+                PoolCounters::inc(&self.counters.raw_hits);
                 return Some(bytes);
             }
         }
@@ -502,57 +812,89 @@ impl HistoryArchivePool {
     /// Immediately evict an unpinned Tier-1 raw buffer for `key`, preserving
     /// any pinned buffer and Tier-2 [`RawSabArchive`] metadata.
     pub(crate) fn release_raw_if_unpinned(&self, key: &RawBufferKey) -> bool {
-        let mut inner = self.lock();
+        let mut inner = self.write();
         let Some(slot) = inner.raw_buffers.get_mut(key) else {
             return false;
         };
-        if slot.pins != 0 || slot.bytes.is_none() {
+        if slot.pins.load(Ordering::Acquire) != 0 {
             return false;
         }
-        slot.bytes = None;
+        let Some(bytes) = slot.bytes.take() else {
+            return false;
+        };
+        let size = slot.resident_bytes;
+        slot.resident_bytes = 0;
         slot.reservation.shrink(0);
-        if let Some(next) = inner.tier1_evictions.checked_add(1) {
-            inner.tier1_evictions = next;
-        }
+        self.counters.sub_resident_tier1(size);
+        PoolCounters::inc(&self.counters.tier1_evictions);
+        drop(inner);
+        drop(bytes);
         true
     }
 
     /// Demote a Tier-1 buffer after binding so eviction drops consumed buffers
     /// before unconsumed scan buffers.
     pub(crate) fn demote_raw_after_bind(&self, key: &RawBufferKey) {
-        let mut inner = self.lock();
-        let mut evict = false;
-        if let Some(slot) = inner.raw_buffers.get_mut(key) {
-            if slot.bytes.is_some() {
-                slot.demoted = true;
-                evict = slot.pins == 0;
+        let evict = {
+            let inner = self.read();
+            if let Some(slot) = inner.raw_buffers.get(key) {
+                if slot.bytes.is_some() {
+                    slot.demoted.store(true, Ordering::Release);
+                    slot.pins.load(Ordering::Acquire) == 0
+                        && self.counters.unpinned_tier1_bytes() > self.unpinned_tier1_cap
+                } else {
+                    false
+                }
+            } else {
+                false
             }
-        }
+        };
         if evict {
-            inner.evict_unpinned_tier1(self.unpinned_tier1_cap);
+            let mut inner = self.write();
+            let dropped = inner.evict_unpinned_tier1(&self.counters, self.unpinned_tier1_cap);
+            drop(inner);
+            drop(dropped);
         }
     }
 
     fn unpin_raw(&self, key: &RawBufferKey) {
-        let mut inner = self.lock();
-        let mut reached_zero = false;
-        if let Some(slot) = inner.raw_buffers.get_mut(key) {
-            if let Some(next) = slot.pins.checked_sub(1) {
-                slot.pins = next;
-                reached_zero = next == 0;
+        let needs_evict = {
+            let inner = self.read();
+            let mut needs = false;
+            if let Some(slot) = inner.raw_buffers.get(key) {
+                let prev = slot.pins.fetch_sub(1, Ordering::AcqRel);
+                debug_assert!(prev > 0);
+                if prev == 1 {
+                    self.counters.sub_pinned_tier1(slot.resident_bytes);
+                    needs = self.counters.unpinned_tier1_bytes() > self.unpinned_tier1_cap;
+                }
             }
-        }
-        if reached_zero {
-            inner.evict_unpinned_tier1(self.unpinned_tier1_cap);
+            needs
+        };
+        if needs_evict {
+            let mut inner = self.write();
+            let dropped = inner.evict_unpinned_tier1(&self.counters, self.unpinned_tier1_cap);
+            drop(inner);
+            drop(dropped);
         }
     }
 
-    fn unpin_archive(&self, key: ArchiveKey) {
-        let mut inner = self.lock();
-        if let Some(slot) = inner.archives.get_mut(&key) {
-            if let ArchiveState::Resident { pins, .. } = &mut slot.state {
-                if let Some(next) = pins.checked_sub(1) {
-                    *pins = next;
+    fn unpin_archive(&self, key: ArchiveKey, expected: &Arc<RawSabArchive>) {
+        let inner = self.read();
+        if let Some(slot) = inner.archives.get(&key) {
+            if let ArchiveState::Resident {
+                archive,
+                resident_bytes,
+                pins,
+                ..
+            } = &slot.state
+            {
+                if Arc::ptr_eq(archive, expected) {
+                    let prev = pins.fetch_sub(1, Ordering::AcqRel);
+                    debug_assert!(prev > 0);
+                    if prev == 1 {
+                        self.counters.sub_pinned_tier2(*resident_bytes);
+                    }
                 }
             }
         }
@@ -570,43 +912,91 @@ impl HistoryArchivePool {
         bytes: &'b [u8],
         authority: ExecutionAuthority,
     ) -> Result<PooledArchiveOutcome<'b>, CodecError> {
-        let (key, was_evicted) = {
-            let mut inner = self.lock();
-            let key = inner.key_for(identity);
-            let stamp = inner.tick();
-            match inner.archives.get_mut(&key).map(|slot| &mut slot.state) {
-                Some(ArchiveState::Resident {
-                    archive,
-                    pins,
-                    last_used,
-                    ..
-                }) => {
-                    if archive.lease(bytes).is_some() {
-                        *pins += 1;
-                        *last_used = stamp;
-                        let archive = Arc::clone(archive);
-                        if let Some(next) = inner.archive_hits.checked_add(1) {
-                            inner.archive_hits = next;
+        let lookup = {
+            let inner = self.read();
+            if let Some(&key) = inner.identities.get(identity) {
+                match inner.archives.get(&key).map(|slot| &slot.state) {
+                    Some(ArchiveState::Resident {
+                        archive,
+                        resident_bytes,
+                        pins,
+                        last_used,
+                        ..
+                    }) => {
+                        if archive.lease(bytes).is_some() {
+                            let prev = pins.fetch_add(1, Ordering::AcqRel);
+                            if prev == 0 {
+                                self.counters.add_pinned_tier2(*resident_bytes);
+                            }
+                            let stamp = self.counters.tick();
+                            last_used.store(stamp, Ordering::Release);
+                            let archive = Arc::clone(archive);
+                            PoolCounters::inc(&self.counters.archive_hits);
+                            return Ok(PooledArchiveOutcome::Built(PooledArchiveLease {
+                                pool: Arc::clone(self),
+                                key,
+                                archive,
+                                bytes: LeasedBytes::Borrowed(bytes),
+                                pinned_in_pool: true,
+                            }));
                         }
-                        return Ok(PooledArchiveOutcome::Built(PooledArchiveLease {
-                            pool: Arc::clone(self),
-                            key,
-                            archive,
-                            bytes: LeasedBytes::Borrowed(bytes),
-                            pinned_in_pool: true,
-                        }));
+                        Some((key, false))
                     }
-                    // Byte stream changed under the same identity; rebuild outside lock.
-                    (key, false)
+                    Some(ArchiveState::Rejected) => {
+                        return Ok(PooledArchiveOutcome::Rejected);
+                    }
+                    Some(ArchiveState::Evicted { receipt }) => {
+                        debug_assert_eq!(receipt.key, key);
+                        Some((key, true))
+                    }
+                    Some(ArchiveState::Empty) | None => Some((key, false)),
                 }
-                Some(ArchiveState::Rejected) => {
-                    return Ok(PooledArchiveOutcome::Rejected);
+            } else {
+                None
+            }
+        };
+
+        let (key, was_evicted) = match lookup {
+            Some(found) => found,
+            None => {
+                let mut inner = self.write();
+                let key = inner.key_for(identity);
+                match inner.archives.get(&key).map(|slot| &slot.state) {
+                    Some(ArchiveState::Resident {
+                        archive,
+                        resident_bytes,
+                        pins,
+                        last_used,
+                        ..
+                    }) => {
+                        if archive.lease(bytes).is_some() {
+                            let prev = pins.fetch_add(1, Ordering::AcqRel);
+                            if prev == 0 {
+                                self.counters.add_pinned_tier2(*resident_bytes);
+                            }
+                            let stamp = self.counters.tick();
+                            last_used.store(stamp, Ordering::Release);
+                            let archive = Arc::clone(archive);
+                            PoolCounters::inc(&self.counters.archive_hits);
+                            return Ok(PooledArchiveOutcome::Built(PooledArchiveLease {
+                                pool: Arc::clone(self),
+                                key,
+                                archive,
+                                bytes: LeasedBytes::Borrowed(bytes),
+                                pinned_in_pool: true,
+                            }));
+                        }
+                        (key, false)
+                    }
+                    Some(ArchiveState::Rejected) => {
+                        return Ok(PooledArchiveOutcome::Rejected);
+                    }
+                    Some(ArchiveState::Evicted { receipt }) => {
+                        debug_assert_eq!(receipt.key, key);
+                        (key, true)
+                    }
+                    Some(ArchiveState::Empty) | None => (key, false),
                 }
-                Some(ArchiveState::Evicted { receipt }) => {
-                    debug_assert_eq!(receipt.key, key);
-                    (key, true)
-                }
-                Some(ArchiveState::Empty) | None => (key, false),
             }
         };
 
@@ -637,7 +1027,7 @@ impl HistoryArchivePool {
         load_bytes: impl FnOnce() -> Result<Arc<[u8]>, CodecError>,
     ) -> Result<Option<PooledArchiveLease<'static>>, CodecError> {
         let identity = {
-            let inner = self.lock();
+            let inner = self.read();
             match inner.archives.get(&key) {
                 Some(slot) => slot.identity.clone(),
                 None => return Ok(None),
@@ -645,22 +1035,24 @@ impl HistoryArchivePool {
         };
         let raw_lease = self.lease_raw_bytes(identity.raw.clone(), authority, load_bytes)?;
         let was_evicted = {
-            let mut inner = self.lock();
-            let stamp = inner.tick();
-            match inner.archives.get_mut(&key).map(|slot| &mut slot.state) {
+            let inner = self.read();
+            match inner.archives.get(&key).map(|slot| &slot.state) {
                 Some(ArchiveState::Resident {
                     archive,
+                    resident_bytes,
                     pins,
                     last_used,
                     ..
                 }) => {
                     if archive.lease(&raw_lease).is_some() {
-                        *pins += 1;
-                        *last_used = stamp;
-                        let archive = Arc::clone(archive);
-                        if let Some(next) = inner.archive_hits.checked_add(1) {
-                            inner.archive_hits = next;
+                        let prev = pins.fetch_add(1, Ordering::AcqRel);
+                        if prev == 0 {
+                            self.counters.add_pinned_tier2(*resident_bytes);
                         }
+                        let stamp = self.counters.tick();
+                        last_used.store(stamp, Ordering::Release);
+                        let archive = Arc::clone(archive);
+                        PoolCounters::inc(&self.counters.archive_hits);
                         return Ok(Some(PooledArchiveLease {
                             pool: Arc::clone(self),
                             key,
@@ -709,7 +1101,7 @@ impl HistoryArchivePool {
         match outcome {
             ArchiveOutcome::Refused => PooledArchiveOutcome::Refused,
             ArchiveOutcome::Rejected { .. } => {
-                let mut inner = self.lock();
+                let mut inner = self.write();
                 if let Some(slot) = inner.archives.get_mut(&key) {
                     if !matches!(slot.state, ArchiveState::Resident { .. }) {
                         slot.state = ArchiveState::Rejected;
@@ -720,23 +1112,27 @@ impl HistoryArchivePool {
             ArchiveOutcome::Built(boxed) => {
                 let built: Arc<RawSabArchive> = Arc::from(boxed);
                 let resident = built.resident_bytes();
-                let mut inner = self.lock();
-                let stamp = inner.tick();
-                if let Some(slot) = inner.archives.get_mut(&key) {
+                let mut inner = self.write();
+                let stamp = self.counters.tick();
+                if let Some(slot) = inner.archives.get(&key) {
                     if let ArchiveState::Resident {
                         archive,
+                        resident_bytes,
                         pins,
                         last_used,
                         ..
-                    } = &mut slot.state
+                    } = &slot.state
                     {
                         if archive.lease(bytes.as_slice()).is_some() {
-                            *pins += 1;
-                            *last_used = stamp;
-                            let archive = Arc::clone(archive);
-                            if let Some(next) = inner.archive_hits.checked_add(1) {
-                                inner.archive_hits = next;
+                            let prev = pins.fetch_add(1, Ordering::AcqRel);
+                            if prev == 0 {
+                                self.counters.add_pinned_tier2(*resident_bytes);
                             }
+                            last_used.store(stamp, Ordering::Release);
+                            let archive = Arc::clone(archive);
+                            PoolCounters::inc(&self.counters.archive_hits);
+                            drop(inner);
+                            drop(built);
                             return PooledArchiveOutcome::Built(PooledArchiveLease {
                                 pool: Arc::clone(self),
                                 key,
@@ -751,7 +1147,13 @@ impl HistoryArchivePool {
                     .archives
                     .get(&key)
                     .map(|slot| slot.identity.raw.clone());
-                inner.evict_for(&self.ledger, resident, exclude_raw.as_ref(), Some(key));
+                let (mut dropped, _) = inner.evict_for(
+                    &self.ledger,
+                    &self.counters,
+                    resident,
+                    exclude_raw.as_ref(),
+                    Some(key),
+                );
                 let reservation = match authority {
                     ExecutionAuthority::GlobalCoordinator => self
                         .ledger
@@ -761,6 +1163,8 @@ impl HistoryArchivePool {
                         match self.ledger.try_reserve(resident) {
                             Some(res) => res,
                             None => {
+                                drop(inner);
+                                drop(dropped);
                                 return PooledArchiveOutcome::Built(PooledArchiveLease {
                                     pool: Arc::clone(self),
                                     key,
@@ -773,18 +1177,39 @@ impl HistoryArchivePool {
                     }
                 };
                 if was_evicted {
-                    if let Some(next) = inner.tier2_rebuilds.checked_add(1) {
-                        inner.tier2_rebuilds = next;
-                    }
+                    PoolCounters::inc(&self.counters.tier2_rebuilds);
                 }
                 if let Some(slot) = inner.archives.get_mut(&key) {
-                    slot.state = ArchiveState::Resident {
-                        archive: Arc::clone(&built),
-                        _reservation: reservation,
-                        pins: 1,
-                        last_used: stamp,
-                    };
+                    self.counters.add_resident_tier2(resident);
+                    self.counters.add_pinned_tier2(resident);
+                    let prev = std::mem::replace(
+                        &mut slot.state,
+                        ArchiveState::Resident {
+                            archive: Arc::clone(&built),
+                            _reservation: reservation,
+                            resident_bytes: resident,
+                            pins: AtomicUsize::new(1),
+                            last_used: AtomicU64::new(stamp),
+                        },
+                    );
+                    if let ArchiveState::Resident {
+                        archive: old_archive,
+                        _reservation: old_res,
+                        resident_bytes: old_bytes,
+                        pins: old_pins,
+                        ..
+                    } = prev
+                    {
+                        self.counters.sub_resident_tier2(old_bytes);
+                        if old_pins.into_inner() > 0 {
+                            self.counters.sub_pinned_tier2(old_bytes);
+                        }
+                        drop(old_res);
+                        dropped.archives.push(old_archive);
+                    }
                 }
+                drop(inner);
+                drop(dropped);
                 PooledArchiveOutcome::Built(PooledArchiveLease {
                     pool: Arc::clone(self),
                     key,
@@ -818,7 +1243,7 @@ impl HistoryArchivePool {
             boundary,
         };
         let cached_framing = {
-            let inner = self.lock();
+            let inner = self.read();
             if let Some(cached) = inner.headers.get(&cache_key) {
                 return cached.clone();
             }
@@ -831,13 +1256,13 @@ impl HistoryArchivePool {
                 (None, parsed)
             }
             None => {
-                let scan = HistoryFraming::scan(bytes, 0);
+                let scan = HistoryFraming::scan(bytes, width, 0);
                 let sliced = scan.slice_for_boundary(bytes, boundary);
                 let parsed = HistoryHeaderIndex::read_from_framing(bytes, width, &sliced);
                 (Some(scan), parsed)
             }
         };
-        let mut inner = self.lock();
+        let mut inner = self.write();
         if let Some(scan) = computed_framing {
             inner.full_framings.entry(raw_key).or_insert(scan);
         }
@@ -847,27 +1272,43 @@ impl HistoryArchivePool {
     /// Explicitly evict an unpinned Tier-2 archive to its [`EvictedArchiveReceipt`].
     #[cfg(test)]
     pub(crate) fn evict_tier2_key(&self, key: ArchiveKey) -> bool {
-        let mut inner = self.lock();
+        let mut inner = self.write();
         let Some(slot) = inner.archives.get_mut(&key) else {
             return false;
         };
-        if let ArchiveState::Resident {
-            archive, pins: 0, ..
-        } = &slot.state
-        {
-            let receipt = EvictedArchiveReceipt::from_archive(archive);
-            slot.state = ArchiveState::Evicted { receipt };
-            inner.tier2_evictions = inner.tier2_evictions.saturating_add(1);
-            true
-        } else {
-            false
-        }
+        let receipt = match &slot.state {
+            ArchiveState::Resident { archive, pins, .. } if pins.load(Ordering::Acquire) == 0 => {
+                Some(EvictedArchiveReceipt::from_archive(archive))
+            }
+            _ => None,
+        };
+        let Some(receipt) = receipt else {
+            return false;
+        };
+        let prev = std::mem::replace(&mut slot.state, ArchiveState::Evicted { receipt });
+        let dropped = match prev {
+            ArchiveState::Resident {
+                archive,
+                _reservation: reservation,
+                resident_bytes,
+                ..
+            } => {
+                drop(reservation);
+                self.counters.sub_resident_tier2(resident_bytes);
+                PoolCounters::inc(&self.counters.tier2_evictions);
+                Some(archive)
+            }
+            _ => None,
+        };
+        drop(inner);
+        drop(dropped);
+        true
     }
 
     /// Inspect whether `key` currently sits in Tier-2 evicted receipt form.
     #[cfg(test)]
     pub(crate) fn evicted_receipt(&self, key: ArchiveKey) -> Option<EvictedArchiveReceipt> {
-        let inner = self.lock();
+        let inner = self.read();
         match inner.archives.get(&key).map(|slot| &slot.state) {
             Some(ArchiveState::Evicted { receipt, .. }) => Some(*receipt),
             _ => None,
@@ -877,7 +1318,7 @@ impl HistoryArchivePool {
     /// Inspect whether a raw entry buffer is currently resident in Tier 1.
     #[cfg(test)]
     pub(crate) fn is_raw_resident(&self, key: &RawBufferKey) -> bool {
-        let inner = self.lock();
+        let inner = self.read();
         inner
             .raw_buffers
             .get(key)
@@ -980,7 +1421,7 @@ impl PooledArchiveLease<'_> {
 impl Drop for PooledArchiveLease<'_> {
     fn drop(&mut self) {
         if self.pinned_in_pool {
-            self.pool.unpin_archive(self.key);
+            self.pool.unpin_archive(self.key, &self.archive);
         }
     }
 }
@@ -1280,13 +1721,14 @@ mod tests {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&stream_a, &arena, &DecodePolicy::service()).unwrap();
 
-        // Stream A: boundary 0 header fails; boundary `boundary` header AND archive succeed!
-        assert!(pool
+        // Stream A: both boundaries skip the marker inside the string token and find the one state.
+        let found_zero = pool
             .header_index("", "a.smbh", width, 0, &stream_a)
-            .is_none());
+            .expect("boundary 0 header scan skips string payload");
         let found_a = pool
             .header_index("", "a.smbh", width, boundary, &stream_a)
             .expect("boundary header scan succeeds");
+        assert_eq!(found_zero.state_count(), 1);
         assert_eq!(found_a.state_count(), 1);
         let built_a = pool
             .get_or_build(
@@ -1569,5 +2011,213 @@ mod tests {
             assert_eq!(zero.as_ref(), Some(&expected_zero));
             assert!(missing.is_none());
         }
+    }
+
+    #[test]
+    fn trim_unpinned_tier2_evicts_lru_and_preserves_pinned_and_recent() {
+        let bytes = DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let pool = Arc::new(HistoryArchivePool::new());
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let build = |name: &str| {
+            let identity = ArchiveIdentity {
+                raw: RawBufferKey::new("", name),
+                width: RefWidth::Eight,
+                history_boundary: 0,
+            };
+            let PooledArchiveOutcome::Built(lease) = pool
+                .get_or_build(
+                    &ctx,
+                    &identity,
+                    &bytes,
+                    ExecutionAuthority::GlobalCoordinator,
+                )
+                .unwrap()
+            else {
+                panic!("expected built archive for {name}");
+            };
+            lease
+        };
+
+        let lease0 = build("BREP.0.smbh");
+        let lease1 = build("BREP.1.smbh");
+        let lease2 = build("BREP.2.smbh");
+        let k0 = lease0.key();
+        let k1 = lease1.key();
+        let k2 = lease2.key();
+        let one_bytes = lease0.archive().resident_bytes();
+        assert_eq!(pool.unpinned_tier2_bytes(), 0);
+        // Keep lease0 pinned while unpinning lease1 (older) and lease2 (newer).
+        drop(lease1);
+        drop(lease2);
+        assert_eq!(pool.unpinned_tier2_bytes(), one_bytes * 2);
+
+        // Trim down to one unpinned archive: k1 (oldest unpinned) evicts, k2 and pinned k0 survive.
+        let freed = pool.trim_unpinned_tier2(one_bytes);
+        assert_eq!(freed, one_bytes);
+        assert_eq!(pool.unpinned_tier2_bytes(), one_bytes);
+        assert!(pool.evicted_receipt(k0).is_none());
+        assert!(pool.evicted_receipt(k1).is_some());
+        assert!(pool.evicted_receipt(k2).is_none());
+        assert_eq!(pool.stats().tier2_evictions, 1);
+
+        // Re-trimming when already under cap is an O(1) no-op.
+        assert_eq!(pool.trim_unpinned_tier2(one_bytes), 0);
+        drop(lease0);
+        assert_eq!(pool.unpinned_tier2_bytes(), one_bytes * 2);
+        assert_eq!(pool.trim_unpinned_tier2(0), one_bytes * 2);
+        assert_eq!(pool.unpinned_tier2_bytes(), 0);
+        assert!(pool.evicted_receipt(k0).is_some());
+        assert!(pool.evicted_receipt(k2).is_some());
+    }
+
+    #[test]
+    fn evict_unpinned_to_fit_evicts_tier1_before_tier2_and_skips_when_under_budget() {
+        let bytes = DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let raw_len = u64_from_index(bytes.len());
+        let pool = Arc::new(HistoryArchivePool::new());
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let k_raw = RawBufferKey::new("", "BREP.raw.smbh");
+        let k_arch = RawBufferKey::new("", "BREP.arch.smbh");
+        assert!(pool.cache_raw_bytes(k_raw.clone(), Arc::from(bytes.as_slice())));
+        let arch_key = {
+            let PooledArchiveOutcome::Built(lease) = pool
+                .get_or_build(
+                    &ctx,
+                    &ArchiveIdentity {
+                        raw: k_arch,
+                        width: RefWidth::Eight,
+                        history_boundary: 0,
+                    },
+                    &bytes,
+                    ExecutionAuthority::GlobalCoordinator,
+                )
+                .unwrap()
+            else {
+                panic!("expected built archive");
+            };
+            lease.key()
+        };
+        let arch_bytes = pool.unpinned_tier2_bytes();
+        let total_live = pool.stats().ledger_live_bytes;
+        assert_eq!(total_live, raw_len + arch_bytes);
+
+        // Requesting bytes that already fit is a no-op.
+        let room = DEFAULT_POOL_BUDGET_BYTES - total_live;
+        assert_eq!(pool.evict_unpinned_to_fit(room), 0);
+        assert!(pool.is_raw_resident(&k_raw));
+        assert!(pool.evicted_receipt(arch_key).is_none());
+
+        // Requesting enough bytes to require evicting Tier 1 only leaves Tier 2 resident.
+        let freed_t1 = pool.evict_unpinned_to_fit(room + 1);
+        assert_eq!(freed_t1, raw_len);
+        assert!(!pool.is_raw_resident(&k_raw));
+        assert!(pool.evicted_receipt(arch_key).is_none());
+
+        // Requesting more than fits even without Tier 1 also evicts Tier 2.
+        let freed_t2 = pool.evict_unpinned_to_fit(DEFAULT_POOL_BUDGET_BYTES);
+        assert_eq!(freed_t2, arch_bytes);
+        assert!(pool.evicted_receipt(arch_key).is_some());
+        assert_eq!(pool.unpinned_tier1_bytes(), 0);
+        assert_eq!(pool.unpinned_tier2_bytes(), 0);
+        assert_eq!(pool.evictable_bytes(), 0);
+        assert_eq!(pool.pinned_bytes(), 0);
+        assert_eq!(pool.stats().ledger_live_bytes, 0);
+    }
+
+    #[test]
+    fn concurrent_read_lock_hits_keep_unpinned_accounting_exact() {
+        let bytes = DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let raw_len = u64_from_index(bytes.len());
+        let pool = Arc::new(HistoryArchivePool::new());
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let raw_key = RawBufferKey::new("", "BREP.concurrent.smbh");
+        let identity = ArchiveIdentity {
+            raw: raw_key.clone(),
+            width: RefWidth::Eight,
+            history_boundary: 0,
+        };
+        assert!(pool.cache_raw_bytes(raw_key.clone(), Arc::from(bytes.as_slice())));
+        let arch_bytes = {
+            let PooledArchiveOutcome::Built(lease) = pool
+                .get_or_build(
+                    &ctx,
+                    &identity,
+                    &bytes,
+                    ExecutionAuthority::GlobalCoordinator,
+                )
+                .unwrap()
+            else {
+                panic!("expected built archive");
+            };
+            lease.archive().resident_bytes()
+        };
+        assert_eq!(pool.unpinned_tier1_bytes(), raw_len);
+        assert_eq!(pool.unpinned_tier2_bytes(), arch_bytes);
+        assert_eq!(pool.evictable_bytes(), raw_len + arch_bytes);
+        assert_eq!(pool.pinned_bytes(), 0);
+
+        let before = pool.stats();
+        let outcomes: Vec<bool> = cadmpeg_core::parallelism::Schedule::at_once(8).map(32, |_| {
+            let local_arena = DecodeArena::new();
+            let (local_ctx, _) =
+                DecodeContext::from_root_bytes(&bytes, &local_arena, &DecodePolicy::service())
+                    .unwrap();
+            let raw_lease = pool
+                .lease_raw_bytes(
+                    raw_key.clone(),
+                    ExecutionAuthority::GlobalCoordinator,
+                    || panic!("expected Tier-1 cache hit"),
+                )
+                .unwrap();
+            let got = pool.get_raw_bytes(&raw_key).expect("resident raw");
+            let PooledArchiveOutcome::Built(arch_lease) = pool
+                .get_or_build(
+                    &local_ctx,
+                    &identity,
+                    &raw_lease,
+                    ExecutionAuthority::GlobalCoordinator,
+                )
+                .unwrap()
+            else {
+                panic!("expected Tier-2 cache hit");
+            };
+            let ok = got.len() == raw_lease.len() && arch_lease.archive().resident_bytes() > 0;
+            drop(arch_lease);
+            drop(raw_lease);
+            ok
+        });
+        assert!(outcomes.into_iter().all(|ok| ok));
+        let after = pool.stats();
+        assert_eq!(after.raw_hits, before.raw_hits + 64);
+        assert_eq!(after.archive_hits, before.archive_hits + 32);
+        assert_eq!(after.tier2_rebuilds, 0);
+        assert_eq!(pool.unpinned_tier1_bytes(), raw_len);
+        assert_eq!(pool.unpinned_tier2_bytes(), arch_bytes);
+        assert_eq!(pool.evictable_bytes(), raw_len + arch_bytes);
+        assert_eq!(pool.pinned_bytes(), 0);
     }
 }

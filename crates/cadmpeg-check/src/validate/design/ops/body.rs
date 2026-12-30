@@ -29,7 +29,10 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::report::check::Finding;
 
-use super::super::names::{layout_coordinates, literal_count, stated_count, LayoutCoordinates};
+use super::super::names::{
+    check_pattern_index, layout_coordinates, literal_count, stated_count, IndexFault,
+    LayoutCoordinates,
+};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
 #[derive(Clone, Copy)]
@@ -410,8 +413,8 @@ pub(super) fn check_indices<'i>(
                 ),
             );
         }
-        if index.0.iter().all(|&coordinate| coordinate == 0) {
-            error(
+        check_pattern_index(expected, index, |fault| match fault {
+            IndexFault::AllZeros => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -419,13 +422,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} is all zeros, the seed's",
                     index.0
                 ),
-            );
-        }
-        let Some(expected) = expected else {
-            continue;
-        };
-        if !expected.counts(index) {
-            error(
+            ),
+            IndexFault::Count => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -433,11 +431,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} has other than one coordinate per run",
                     index.0
                 ),
-            );
-            continue;
-        }
-        if !expected.in_range(index) {
-            error(
+            ),
+            IndexFault::Range => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -445,10 +440,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} lies outside a run's coordinate range",
                     index.0
                 ),
-            );
-        }
-        if !expected.seed_only(index) {
-            error(
+            ),
+            IndexFault::SeedOnly => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -456,8 +449,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} has no zero coordinate under seed_only",
                     index.0
                 ),
-            );
-        }
+            ),
+        });
     }
 }
 

@@ -677,8 +677,10 @@ pub(crate) fn typed_path_wrapper_gap(
     wrapper: u32,
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
+    use super::decode::occurrence_path::{
+        PATH_WRAPPER_TYPE_GUID, PATH_WRAPPER_VERSION, TYPED_OCCURRENCE_PATH_VERSION,
+    };
     use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
-    const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 
     let registered = |index: u32| types.get(u64::from(index));
     let locator_versions = if rigid_as_built_scope(scope) || compact_placement_as_built_scope(scope)
@@ -697,8 +699,16 @@ pub(crate) fn typed_path_wrapper_gap(
     path_wrapper_skips_index(locator, path, wrapper)
         && [
             (locator, OPERAND_PATH_LOCATOR_TYPE_GUID, locator_versions),
-            (path, TYPED_OCCURRENCE_PATH_TYPE_GUID, 4..=4),
-            (wrapper, PATH_WRAPPER_TYPE_GUID, 1..=1),
+            (
+                path,
+                TYPED_OCCURRENCE_PATH_TYPE_GUID,
+                TYPED_OCCURRENCE_PATH_VERSION..=TYPED_OCCURRENCE_PATH_VERSION,
+            ),
+            (
+                wrapper,
+                PATH_WRAPPER_TYPE_GUID,
+                PATH_WRAPPER_VERSION..=PATH_WRAPPER_VERSION,
+            ),
         ]
         .into_iter()
         .all(|(index, guid, versions)| {
@@ -1052,6 +1062,7 @@ pub(crate) fn project_assembly_joints_with_paths(
             continue;
         };
         let motion = scope_joint_motion(scope, stream, motions);
+        let paths = paths.of_scope(scope);
         match project_assembly_joint(scope, stream, &occurrences, scopes, inserts, motion, paths) {
             Ok(Some(mut joint)) => {
                 if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble

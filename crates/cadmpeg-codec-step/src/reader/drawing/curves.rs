@@ -15,14 +15,13 @@ use cadmpeg_ir::scalar::{FiniteVector, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 
-use super::super::geometry::nurbs_curve_definition;
+use super::super::csg::angles::{near_turn, FULL_TURN_RELATIVE_TOLERANCE};
+use super::super::geometry::{nurbs_curve_definition, prefers_cartesian_trim, trim_selectors};
 use super::super::placement2::{direction2, placement2, point2, Placement2};
 use super::super::{named_parameter, RecordExt, ValueExt};
 use super::area;
 
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
-
-const FULL_TURN_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
     y.portable_atan2(x)
@@ -117,7 +116,7 @@ fn curve_geometry(
         let trims = Trims {
             exchange,
             unit,
-            by_parameter: master.enumeration() != Some("CARTESIAN"),
+            by_parameter: !prefers_cartesian_trim(master.enumeration()),
         };
         let forward = sense.logical()?;
         let basis = exchange.records().get(basis_id)?;
@@ -140,7 +139,7 @@ fn curve_geometry(
             let knots = nurbs.knots().as_slice();
             let degree = usize::try_from(nurbs.degree()).ok()?;
             let (low, high) = (knots.get(degree)?, knots.iter().rev().nth(degree)?);
-            let at = |trim: &Value| Trims::parameter(trim.list()?);
+            let at = |trim: &Value| Trims::parameter(trim);
             let whole = forward && at(first)? == *low && at(second)? == *high;
             DrawingCurveGeometry::Nurbs {
                 nurbs: whole.then_some(nurbs)?,
@@ -179,9 +178,8 @@ fn nurbs(
 
 fn directed_sweep(ahead: f64) -> f64 {
     let turn = std::f64::consts::TAU;
-    let tolerance = turn * FULL_TURN_RELATIVE_TOLERANCE;
     let sweep = ahead.rem_euclid(turn);
-    if sweep <= tolerance || turn - sweep <= tolerance {
+    if sweep <= turn * FULL_TURN_RELATIVE_TOLERANCE || near_turn(sweep, turn) {
         turn
     } else {
         sweep
@@ -241,21 +239,18 @@ struct Trims<'a> {
 }
 
 impl Trims<'_> {
-    fn parameter(trim: &[Value]) -> Option<f64> {
-        trim.iter().find_map(|value| match value {
-            Value::Typed(name, value) if name == "PARAMETER_VALUE" => value.typed_number(),
-            _ => None,
-        })
+    fn parameter(trim: &Value) -> Option<f64> {
+        trim_selectors(trim).0.and_then(ValueExt::typed_number)
     }
 
-    fn point(&self, trim: &[Value]) -> Option<[f64; 2]> {
-        trim.iter()
-            .find_map(ValueExt::reference)
+    fn point(&self, trim: &Value) -> Option<[f64; 2]> {
+        trim_selectors(trim)
+            .1
+            .and_then(ValueExt::reference)
             .and_then(|id| point2(self.exchange, id, self.unit))
     }
 
     fn on_line(&self, line: &[Value], trim: &Value) -> Option<[f64; 2]> {
-        let trim = trim.list()?;
         let by_parameter = || {
             let at = Self::parameter(trim)?;
             let start = point2(self.exchange, line.get(1)?.reference()?, self.unit)?;
@@ -279,7 +274,6 @@ impl Trims<'_> {
     }
 
     fn on_conic(&self, conic: &Conic, trim: &Value, angle: f64) -> Option<f64> {
-        let trim = trim.list()?;
         let by_parameter = || Self::parameter(trim).map(|at| at * angle);
         let by_point = || self.point(trim).and_then(|point| conic.angle_of(point));
         if self.by_parameter {

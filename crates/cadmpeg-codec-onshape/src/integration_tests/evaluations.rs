@@ -347,3 +347,47 @@ fn rollback_evaluation_resolves_fillet_edge_picks_with_tangent_propagation() {
     );
     crate::test_support::review::validate(result);
 }
+
+#[test]
+fn rollback_evaluation_resolves_combine_and_extrude_body_picks() {
+    let combine_result = decode(&fixture("derived"));
+    let combine = crate::test_support::review::design_operation(combine_result.ir(), "Cut");
+    assert_eq!(
+        combine["value"]["target"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "body", "value": "onshape:model:body#base"}]),
+        "{combine}"
+    );
+    assert_eq!(
+        combine["value"]["tools"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "body", "value": "onshape:model:body#inserted"}]),
+        "{combine}"
+    );
+    let pocket_bytes = crate::test_support::review::edit(
+        &fixture("plate-fillet"),
+        |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][2] = json!({
+                    "featureId": "Pocket",
+                    "featureType": "extrude",
+                    "name": "Pocket",
+                    "parameters": [
+                        {"parameterId": "bodyType", "value": "SOLID"},
+                        {"parameterId": "operationType", "value": "REMOVE"},
+                        {"parameterId": "entities", "queries": [{"btType": "BTMIndividualSketchRegionQuery-140", "featureId": "Base sketch"}]},
+                        {"parameterId": "endBound", "value": "BLIND"},
+                        {"parameterId": "depth", "expression": "1 mm"},
+                        {"parameterId": "defaultScope", "value": false},
+                        {"parameterId": "booleanScope", "queries": [{"deterministicIds": ["body"]}]}
+                    ]
+                });
+            }
+        },
+    );
+    let pocket_result = decode(&pocket_bytes);
+    let pocket = crate::test_support::review::design_operation(pocket_result.ir(), "Pocket");
+    assert_eq!(
+        pocket["value"]["output"]["boolean"]["targets"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "body", "value": "onshape:model:body#body"}]),
+        "{pocket}"
+    );
+}

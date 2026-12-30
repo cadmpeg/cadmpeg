@@ -4,15 +4,15 @@
 use super::composite::CompositeIndex;
 use super::curve_conversion::{angularly_equal, arc_range};
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, declared_unit_vector, source_object, WireProjectionOutcome};
+use super::geometry::{
+    declared_unit_vector, source_object, WireProjectionInput, WireProjectionOutcome,
+};
 use crate::directory::DirectoryEntry;
-use crate::global::ProjectedGlobal;
 use crate::parameter::{ParameterRecord, TokenValue};
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::curve_offsets::{CurveOffsetDistanceLaw, CurveOffsetLawBasis};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::geometry::nurbs::{pole_abscissa, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -21,7 +21,6 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -100,11 +99,6 @@ fn coordinate(point: Point3, index: u8) -> Option<f64> {
         3 => Some(point.z),
         _ => None,
     }
-}
-
-fn greville(knots: &[f64], degree: usize, control: usize) -> Option<f64> {
-    let values = knots.get(control + 1..=control + degree)?;
-    Some(values.iter().sum::<f64>() / cadmpeg_core::convert::f64_from_index(degree)?)
 }
 
 fn omitted_or_integer_zero(record: &ParameterRecord, index: usize) -> bool {
@@ -226,17 +220,21 @@ fn source_parameter_map(
 }
 
 pub(super) fn project(
-    ir: &mut CadIr,
-    directory: &[DirectoryEntry],
-    parameters: &[ParameterRecord],
-    global: &ProjectedGlobal,
-    ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
+    input: &mut WireProjectionInput<'_, '_>,
 ) -> Result<WireProjectionOutcome, CodecError> {
+    let WireProjectionInput {
+        ir,
+        directory,
+        entries,
+        records,
+        global,
+        ctx,
+        sequences,
+    } = input;
+    let (directory, global, ctx) = (*directory, *global, *ctx);
+    let (ir, sequences) = (&mut **ir, &mut **sequences);
     let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
-    let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
@@ -252,7 +250,7 @@ pub(super) fn project(
     };
     for entry in offsets {
         let factor = global.length_factor_mm();
-        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
+        let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
             continue;
         };
         let Some(source_sequence) = super::pointer(record, 1) else {
@@ -273,14 +271,14 @@ pub(super) fn project(
             );
             continue;
         };
-        let components = [record.number(10), record.number(11), record.number(12)];
-        let [Some(x_component), Some(y_component), Some(z_component)] = components else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("offset plane normal is not numeric"),
-            );
+        let Some([x_component, y_component, z_component]) = super::record_numbers(
+            record,
+            10,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "offset plane normal is not numeric",
+        ) else {
             continue;
         };
         let Some(mut normal) = UnitVector3::normalized_by_reciprocal(Vector3::new(
@@ -312,14 +310,14 @@ pub(super) fn project(
             );
             continue;
         }
-        let native_bounds = [record.number(13), record.number(14)];
-        let [Some(native_start), Some(native_end)] = native_bounds else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("offset parameter interval is not numeric"),
-            );
+        let Some([native_start, native_end]) = super::record_numbers(
+            record,
+            13,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "offset parameter interval is not numeric",
+        ) else {
             continue;
         };
         let Some(native_interval) = IncreasingParameterInterval::new([native_start, native_end])
@@ -361,7 +359,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(source_entry) = entries.get(&source_sequence).copied() else {
+        let Some(source_entry) = entries.get(source_sequence).copied() else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -420,8 +418,8 @@ pub(super) fn project(
         if entry.transform != 0 {
             let Some(transform) = super::require_geometry_transform(
                 entry,
-                &entries,
-                &records,
+                entries,
+                records,
                 global,
                 ctx,
                 &mut losses,
@@ -497,7 +495,7 @@ pub(super) fn project(
                     {
                         let origin = line_curve.origin().get();
                         let direction = *line_curve.direction().as_raw();
-                        let Some(payload) = admit(
+                        let Some(payload) = super::admit_value(
                             FinitePoint3::new(
                                 origin.translated(normal_direction.cross(direction), distance),
                             )
@@ -509,6 +507,7 @@ pub(super) fn project(
                                 )
                             }),
                             entry,
+                            super::LossDomain::Geometry,
                             &mut losses,
                         ) else {
                             continue;
@@ -534,7 +533,7 @@ pub(super) fn project(
                             );
                             continue;
                         }
-                        let Some(payload) = admit(
+                        let Some(payload) = super::admit_value(
                             PositiveLength::new(offset_radius)
                                 .ok_or("CircleCurve.radius must be positive and finite")
                                 .map(|radius| {
@@ -545,6 +544,7 @@ pub(super) fn project(
                                     )
                                 }),
                             entry,
+                            super::LossDomain::Geometry,
                             &mut losses,
                         ) else {
                             continue;
@@ -595,19 +595,14 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let values = [
-                    record.number(6),
-                    record.number(7),
-                    record.number(8),
-                    record.number(9),
-                ];
-                let [Some(d1), Some(td1), Some(d2), Some(td2)] = values else {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("linear offset controls are not numeric"),
-                    );
+                let Some([d1, td1, d2, td2]) = super::record_numbers(
+                    record,
+                    6,
+                    entry,
+                    super::LossDomain::Geometry,
+                    &mut losses,
+                    "linear offset controls are not numeric",
+                ) else {
                     continue;
                 };
                 let [Some(d1), Some(td1), Some(d2), Some(td2)] =
@@ -926,7 +921,8 @@ pub(super) fn project(
                         controls.clear();
                         break;
                     };
-                    let Some(function_parameter) = greville(function_nurbs.knots(), degree, index)
+                    let Some(function_parameter) =
+                        pole_abscissa(function_nurbs.knots(), function_nurbs.degree(), index)
                     else {
                         super::push_geometry_loss(
                             &mut losses,
@@ -1193,6 +1189,7 @@ pub(super) fn project(
         decoded,
         losses,
         wire_edges,
+        ..Default::default()
     })
 }
 

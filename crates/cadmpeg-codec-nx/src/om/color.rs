@@ -131,16 +131,11 @@ impl ColorComponent {
 }
 
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {
-    (0..3)
-        .map(|_| {
-            let offset = *at;
-            let component = ColorComponent::read(bytes.get(offset..)?)?;
-            *at += component.raw().len();
-            Some((component, offset))
-        })
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()
+    super::read_fixed_array(bytes, at, |bytes, offset| {
+        let component = ColorComponent::read(bytes.get(offset..)?)?;
+        let width = component.raw().len();
+        Some(((component, offset), width))
+    })
 }
 
 fn color_name_frame(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
@@ -299,12 +294,11 @@ pub(crate) fn model_section_span<'a>(
     payload: &'a [u8],
     segments: &BTreeMap<u32, Segment>,
 ) -> Option<(usize, &'a [u8])> {
-    let mut models = segments
-        .values()
-        .filter(|segment| segment.kind == MODEL_SEGMENT);
-    let (Some(model), None) = (models.next(), models.next()) else {
-        return None;
-    };
+    let model = super::unique_candidate(
+        segments
+            .values()
+            .filter(|segment| segment.kind == MODEL_SEGMENT),
+    )?;
     let end = segments
         .values()
         .map(|segment| segment.offset)

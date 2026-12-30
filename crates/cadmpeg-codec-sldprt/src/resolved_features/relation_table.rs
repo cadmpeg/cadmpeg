@@ -45,7 +45,7 @@ use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::assembly::is_supplemental_config_lane;
-use super::markers::sketch_marker_prefix_at;
+use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
 use super::measure;
 use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
@@ -102,6 +102,12 @@ impl RelationRow {
                 })
             });
             operands = named.collect::<Option<_>>()?;
+        }
+        // The class map of the lane holds no wide tag; the walk reads its class.
+        for (operand, (class, _)) in operands.iter_mut().zip(&row.operands) {
+            if matches!(operand.tag, HandleTag::Wide(_)) && class_kind(class).is_some() {
+                operand.tag = HandleTag::Declared(class.clone());
+            }
         }
         let code = View::u32_le_at(payload, row.at)?;
         let sizes = |offset: &&WalkedOffset| {
@@ -246,17 +252,9 @@ pub(crate) fn row_id(lane_key: &str, offset: usize) -> String {
 }
 
 fn marker_offsets(payload: &[u8]) -> Vec<usize> {
-    let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
-    let mut out = Vec::new();
-    let mut offset = 0;
-    while let Some(found) = payload.get(offset..).and_then(|rest| finder.find(rest)) {
-        let at = offset + found;
-        if marker_at(payload, at) {
-            out.push(at);
-        }
-        offset = at + 1;
-    }
-    out
+    sketch_marker_offsets(payload, 0..payload.len())
+        .filter(|&at| marker_at(payload, at))
+        .collect()
 }
 
 /// A marker record: one of the three prefixes, `ff ff ff ff ?? ?? ff ff` at
@@ -312,22 +310,12 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
         };
         let (tag, slot_at) = match tag {
             0xffff => {
-                let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
+                let Some(declared) = crate::declaration::declaration_at(payload, offset) else {
                     break;
                 };
-                let Some(name) = payload.get(offset + 6..offset + 6 + length) else {
-                    break;
-                };
-                if name.is_empty()
-                    || !name
-                        .iter()
-                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-                {
-                    break;
-                }
                 (
-                    HandleTag::Declared(String::from_utf8_lossy(name).into_owned()),
-                    offset + 6 + length,
+                    HandleTag::Declared(declared.name.to_owned()),
+                    declared.body(),
                 )
             }
             LONG_TAG_WORD => {
@@ -770,7 +758,7 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 20] = [
+const ROW_CODES: [u32; 21] = [
     4,
     5,
     6,
@@ -791,12 +779,35 @@ const ROW_CODES: [u32; 20] = [
     32,
     40,
     SKETCH_OFFSET,
+    EQUAL_TANGENT,
 ];
 /// The codes of rows whose second curve is the offset of the first.
 pub(crate) const OFFSET_EDGE: u32 = 16;
 pub(crate) const SKETCH_OFFSET: u32 = 47;
 
-const TYPED_CODES: [u32; 14] = [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 25, 26, 27, 28];
+/// The code of a tangency at the end that two curves share.
+pub(crate) const EQUAL_TANGENT: u32 = 62;
+/// The code between a curve that an intersection makes and a piece of it.
+const INTERSECTION: u32 = 56;
+
+const TYPED_CODES: [u32; 16] = [
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    25,
+    26,
+    27,
+    28,
+    INTERSECTION,
+    EQUAL_TANGENT,
+];
 
 struct Resolved<'a> {
     kind: Option<ArrayKind>,
@@ -887,7 +898,7 @@ fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
 ) -> Option<SketchConstraintDefinitionInput> {
-    use ArrayKind::{Arc, Line, Point};
+    use ArrayKind::{Arc, Ellipse, Line, Point};
     use SketchConstraintDefinitionInput as Def;
     if !TYPED_CODES.contains(&code) {
         return None;
@@ -925,7 +936,7 @@ fn typed_definition(
         (5, [Line]) => Some(Def::Vertical { entity: entity(0)? }),
         (4 | 25, [Point, Point]) => same_coordinate(SketchCoordinateAxis::V),
         (5 | 26, [Point, Point]) => same_coordinate(SketchCoordinateAxis::U),
-        (6, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
+        (6 | EQUAL_TANGENT, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -937,7 +948,7 @@ fn typed_definition(
             first: entity(0)?,
             second: entity(1)?,
         }),
-        (27, [Line, Line]) => Some(Def::Collinear {
+        (27 | INTERSECTION, [Line, Line]) => Some(Def::Collinear {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -945,7 +956,7 @@ fn typed_definition(
             first: entity(0)?,
             second: entity(1)?,
         }),
-        (28, [Arc, Arc]) => Some(Def::Coradial {
+        (28 | INTERSECTION, [Arc, Arc]) => Some(Def::Coradial {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -960,9 +971,9 @@ fn typed_definition(
                 entity: entity(curve)?,
             })
         }
-        (12, [Point, Line] | [Line, Point]) => Some(Def::Midpoint {
+        (12, [Point, Line | Arc] | [Line | Arc, Point]) => Some(Def::Midpoint {
             point: locus(pick(Point)?)?,
-            entity: entity(pick(Line)?)?,
+            entity: entity(others(Point).first().copied()?)?,
         }),
         (13, _) if kinds.len() == 3 && kinds.iter().filter(|&&kind| kind == Point).count() == 1 => {
             let curves = others(Point);
@@ -977,7 +988,7 @@ fn typed_definition(
             second: locus(1)?,
             axis: entity(2)?,
         }),
-        (11, [Arc, Arc, Line]) => Some(Def::Symmetric {
+        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line]) => Some(Def::Symmetric {
             first: SketchLocus::Entity(entity(0)?),
             second: SketchLocus::Entity(entity(1)?),
             axis: entity(2)?,
@@ -1295,6 +1306,7 @@ pub(super) fn project_relation_tables_with_cache(
                 let block_owner = UnownedRow {
                     id: row_identity.clone(),
                     feature: block_feature.map(str::to_owned),
+                    applied: row.flag == 0,
                 };
                 let owner = match owners.into_iter().collect::<Vec<_>>()[..] {
                     [feature] => Some(feature),

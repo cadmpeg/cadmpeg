@@ -101,6 +101,7 @@ pub fn bound(key: u32, parameter: u32) -> Feature {
         FeatureOperation::Native {
             kind: crate::codec_name!("test:op"),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::from([(
                 crate::codec_name!("test:depth"),
                 NativeOption::Length(Dimension::Parameter(parameter_id(parameter))),

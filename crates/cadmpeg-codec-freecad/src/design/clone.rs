@@ -40,12 +40,13 @@ const NO_SHAPE: &str = "its shape or that of its source is not decoded";
 const NO_MATCH: &str = "its stored shape is not that of its source at its placement";
 
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    matches!(
-        object.type_name.as_str(),
-        "Part::FeaturePython" | "Part::Part2DObjectPython"
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython", "Part::Part2DObjectPython"],
+        "draftobjects.clone",
+        "Clone",
     ) && property(properties, "PathResource").is_none()
-        && property(properties, "Proxy")
-            .is_some_and(|proxy| proxy.is_python_class("draftobjects.clone", "Clone"))
 }
 
 pub(super) fn read(

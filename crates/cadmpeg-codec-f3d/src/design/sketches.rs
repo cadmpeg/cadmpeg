@@ -49,11 +49,29 @@ impl SketchFrame {
             normal: FiniteVector3::new(normal)?,
             u_axis: FiniteVector3::new(u_axis)?,
         };
-        let [normal, u_axis] = [frame.normal.unit_nonzero()?, frame.u_axis.unit_nonzero()?];
-        (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
+        let unit = frame.unit()?;
+        (unit.normal.get().dot(unit.u_axis.get()).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
-    fn v_axis(&self) -> Vector3 {
+    /// This frame after the rigid motion `by`.
+    pub(crate) fn moved(&self, by: Transform) -> Option<Self> {
+        Self::new(
+            by.apply_point(self.origin.get())?.get(),
+            by.apply_vector(self.normal.get())?.get(),
+            by.apply_vector(self.u_axis.get())?.get(),
+        )
+    }
+
+    pub(crate) fn unit(&self) -> Option<Self> {
+        let [normal, u_axis] = [self.normal.unit_nonzero()?, self.u_axis.unit_nonzero()?];
+        Some(Self {
+            origin: self.origin,
+            normal: FiniteVector3::new(normal)?,
+            u_axis: FiniteVector3::new(u_axis)?,
+        })
+    }
+
+    pub(crate) fn v_axis(&self) -> Vector3 {
         self.normal.cross(self.u_axis.get())
     }
 
@@ -629,6 +647,27 @@ pub(crate) enum SketchConstraintDefinition {
     },
 }
 
+/// The sides of the control polygon of a spline group with the two poles that
+/// each joins: the NURBS, which has `count` poles, is the last member, and
+/// member `i` joins the poles `i` and `i + 1`. `None` where the members do not
+/// count the poles.
+pub(crate) fn polygon_sides<'m, M, P: Copy + 'm>(
+    members: &'m [M],
+    count: usize,
+    mut poles: impl Iterator<Item = P> + 'm,
+) -> Option<impl Iterator<Item = (&'m M, [P; 2])> + 'm> {
+    if members.len() != count {
+        return None;
+    }
+    let (_, sides) = members.split_last()?;
+    let mut first = poles.next()?;
+    Some(sides.iter().zip(poles).map(move |(side, second)| {
+        let joined = [first, second];
+        first = second;
+        (side, joined)
+    }))
+}
+
 fn distinct<'a, T: Eq + std::hash::Hash + 'a>(
     entities: impl IntoIterator<Item = &'a T>,
     least: usize,
@@ -810,6 +849,41 @@ fn ascending(across: Vector3, [start, end]: [Angle; 2]) -> Option<(Vector3, [Ang
 }
 
 impl SpatialSketchGeometry {
+    pub(in crate::design) fn conic_point(&self, at: f64) -> Option<Point3> {
+        match self {
+            Self::Arc {
+                center,
+                normal,
+                reference_direction,
+                radius,
+                ..
+            } => {
+                let reference_direction = reference_direction.as_raw();
+                let transverse = normal.as_raw().cross(*reference_direction);
+                Some(center.translated(
+                    reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
+                    radius.get(),
+                ))
+            }
+            Self::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                radii,
+                ..
+            } => {
+                let major = *reference_direction.as_raw();
+                let minor = normal.as_raw().cross(major);
+                Some(center.translated(
+                    major.scale(radii.major().get() * at.cos())
+                        + minor.scale(radii.minor().get() * at.sin()),
+                    1.0,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
             Shape::Line(line) => Some(line),

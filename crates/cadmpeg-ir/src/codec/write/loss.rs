@@ -216,7 +216,7 @@ impl ExportLossCode {
             EntityKind::ProductDefinition | EntityKind::Occurrence => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            EntityKind::Drawing | EntityKind::DeclaredMeasure => {
+            EntityKind::Drawing | EntityKind::DeclaredMeasure | EntityKind::SavedView => {
                 LossTaxonomy::MetadataNotTransferred
             }
             EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
@@ -238,7 +238,13 @@ impl ExportLossCode {
             | EntityKind::DesignConfiguration
             | EntityKind::DesignArrangement
             | EntityKind::DesignPublication
-            | EntityKind::DesignEvaluation => LossTaxonomy::ParametricRecordOmitted,
+            | EntityKind::DesignEvaluation
+            | EntityKind::DesignWeld
+            | EntityKind::DesignCableRoute
+            | EntityKind::DesignMotionStudy
+            | EntityKind::DesignMotionTrace
+            | EntityKind::DesignContactSet
+            | EntityKind::DesignConfigurationRules => LossTaxonomy::ParametricRecordOmitted,
             EntityKind::Appearance | EntityKind::AppearanceBinding => {
                 LossTaxonomy::MaterialNotTransferred
             }
@@ -275,7 +281,8 @@ impl ExportLossCode {
     }
 }
 
-fn sorted_unique_ids<I, S>(ids: I) -> Option<Vec<String>>
+/// Sorted, deduplicated list of ids, or `None` when `ids` is empty.
+pub fn sorted_unique_ids<I, S>(ids: I) -> Option<Vec<String>>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,

@@ -111,7 +111,6 @@ pub(super) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     let tables = parse_tables(main, &fbb::largest_fbb_run(main)?)?;
     Some(DisplaySpine {
         face_start: tables.face_start,
-        face_count: tables.face_count,
         vertices: tables.vertices,
     })
 }

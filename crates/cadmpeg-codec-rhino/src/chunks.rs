@@ -200,6 +200,12 @@ impl fmt::Display for FramingError {
 
 impl std::error::Error for FramingError {}
 
+impl crate::loss::PartError for FramingError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+}
+
 impl FramingError {
     /// The error of a record that is given up. A decode limit ends the decode
     /// instead.
@@ -223,12 +229,6 @@ pub(crate) fn kept<T>(
             give_up(error.unless_limit()?)?;
             Ok(None)
         }
-    }
-}
-
-impl crate::loss::PartError for FramingError {
-    fn is_limit(&self) -> bool {
-        matches!(self, Self::Resource(_))
     }
 }
 
@@ -320,6 +320,27 @@ impl<'a> BoundedReader<'a> {
         self.take(count).map(|_| ())
     }
 
+    pub(crate) fn advance_past(&mut self, chunk: &Chunk) -> Result<(), FramingError> {
+        let end = chunk.next_offset();
+        self.skip(end - self.position())
+    }
+
+    /// Reads an `i32` count and returns it as a `usize`.
+    ///
+    /// The recorded offset is the position before the `i32`. A negative count
+    /// is [`FramingError::InvalidLength`] from [`checked_count_bytes`]. A
+    /// count that does not fit in `usize` is [`FramingError::Overflow`].
+    pub(crate) fn checked_count(
+        &mut self,
+        element_size: usize,
+        cap: usize,
+    ) -> Result<usize, FramingError> {
+        let offset = self.position();
+        let value = self.i32()?;
+        checked_count_bytes(value, element_size, self.remaining(), cap, offset)?;
+        usize::try_from(value.cast_unsigned()).map_err(|_| FramingError::Overflow { offset })
+    }
+
     pub(crate) fn skip_remaining(&mut self) -> Result<usize, FramingError> {
         let count = self.remaining();
         self.skip(count)?;
@@ -349,20 +370,24 @@ impl<'a> BoundedReader<'a> {
         Ok(value != 0)
     }
 
-    pub(crate) fn take(&mut self, count: usize) -> Result<&'a [u8], FramingError> {
+    fn read_checked<T>(
+        &mut self,
+        count: usize,
+        read: impl FnOnce(&mut View<'a>) -> Option<T>,
+    ) -> Result<T, FramingError> {
         let offset = self.view.position();
-        match self.view.take(count) {
-            Some(bytes) => Ok(bytes),
+        match read(&mut self.view) {
+            Some(value) => Ok(value),
             None => Err(self.short_read(offset, count)),
         }
     }
 
+    pub(crate) fn take(&mut self, count: usize) -> Result<&'a [u8], FramingError> {
+        self.read_checked(count, |view| view.take(count))
+    }
+
     pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], FramingError> {
-        let offset = self.view.position();
-        match self.view.array() {
-            Some(bytes) => Ok(bytes),
-            None => Err(self.short_read(offset, N)),
-        }
+        self.read_checked(N, View::array)
     }
 
     fn short_read(&self, offset: usize, count: usize) -> FramingError {
@@ -389,11 +414,7 @@ macro_rules! bounded_readers {
                     "` from the bounded payload."
                 )]
                 pub(crate) fn $name(&mut self) -> Result<$ty, FramingError> {
-                    let offset = self.view.position();
-                    match self.view.$probe() {
-                        Some(value) => Ok(value),
-                        None => Err(self.short_read(offset, $size)),
-                    }
+                    self.read_checked($size, |view| view.$probe())
                 }
             )*
         }
@@ -627,6 +648,89 @@ pub(crate) fn chunk_at(
     })
 }
 
+pub(crate) fn long_chunk_at(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    typecode: u32,
+    message: impl Into<String>,
+) -> Result<Chunk, FramingError> {
+    let chunk = chunk_at(bytes, offset, end, archive, false)?;
+    let wrong = chunk.typecode != typecode || chunk.short();
+    if wrong {
+        return Err(FramingError::structural(chunk.header_start, message));
+    }
+    Ok(chunk)
+}
+
+pub(crate) fn anonymous_chunk(
+    reader: &BoundedReader<'_>,
+    archive: ArchiveVersion,
+    message: impl Into<String>,
+) -> Result<Chunk, FramingError> {
+    long_chunk_at(
+        reader.backing_bytes(),
+        reader.position(),
+        reader.end(),
+        archive,
+        0x4000_8000,
+        message,
+    )
+}
+
+pub(crate) fn skip_next_chunk(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    expected_typecode: Option<u32>,
+    message: impl Into<String>,
+) -> Result<std::ops::Range<usize>, FramingError> {
+    let chunk = match expected_typecode {
+        Some(typecode) => long_chunk_at(
+            reader.backing_bytes(),
+            reader.position(),
+            reader.end(),
+            archive,
+            typecode,
+            message,
+        )?,
+        None => chunk_at(
+            reader.backing_bytes(),
+            reader.position(),
+            reader.end(),
+            archive,
+            false,
+        )?,
+    };
+    reader.advance_past(&chunk)?;
+    Ok(chunk.range())
+}
+
+pub(crate) fn open_long_chunk(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    typecode: u32,
+    message: impl Into<String>,
+) -> Result<(Chunk, BoundedReader<'_>), FramingError> {
+    let chunk = long_chunk_at(bytes, offset, end, archive, typecode, message)?;
+    let reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
+    Ok((chunk, reader))
+}
+
+pub(crate) fn open_versioned_anonymous(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    message: impl Into<String>,
+) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
+    let (chunk, mut reader) = open_long_chunk(bytes, offset, end, archive, 0x4000_8000, message)?;
+    let version = (reader.i32()?, reader.i32()?);
+    Ok((chunk, reader, version))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChecksumStatus {
     NotPresent,
@@ -650,17 +754,11 @@ pub(crate) fn crc16(seed: u16, bytes: &[u8]) -> u16 {
     crc
 }
 
+/// Warns when `chunk`'s checksum mismatches.
+///
+/// `children` are the nested ranges the checksum skips. An empty slice covers
+/// the whole body.
 pub(crate) fn warn_checksum(
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-    label: &str,
-    warnings: &mut crate::loss::Diagnostics,
-) -> Result<(), FramingError> {
-    warn_checksum_ranges(data, chunk, std::iter::once(chunk.body()), label, warnings)
-}
-
-/// [`warn_checksum`] for a container chunk whose checksum excludes `children`.
-pub(crate) fn warn_direct_checksum(
     data: &[u8],
     chunk: &Chunk,
     children: &[std::ops::Range<usize>],
@@ -694,12 +792,11 @@ where
     Ok(())
 }
 
-pub(crate) fn checksum_note(data: &[u8], chunk: &Chunk) -> Result<Option<String>, FramingError> {
-    checksum_note_ranges(data, chunk, std::iter::once(chunk.body()))
-}
-
-/// [`checksum_note`] for a container chunk whose checksum excludes `children`.
-pub(crate) fn direct_checksum_note(
+/// The mismatch text for `chunk`, or nothing when the checksum matches.
+///
+/// `children` are the nested ranges the checksum skips. An empty slice covers
+/// the whole body.
+pub(crate) fn checksum_note(
     data: &[u8],
     chunk: &Chunk,
     children: &[std::ops::Range<usize>],
@@ -759,7 +856,19 @@ where
         format_args!("{family} anonymous"),
         warnings,
     )?;
-    parent.skip(chunk.next_offset() - parent.position())
+    parent.advance_past(chunk)
+}
+
+pub(crate) fn finish_anonymous_direct_chunk(
+    parent: &mut BoundedReader<'_>,
+    chunk: &Chunk,
+    child: &BoundedReader<'_>,
+    children: &[std::ops::Range<usize>],
+    family: &str,
+    warnings: &mut crate::loss::Diagnostics,
+) -> Result<(), FramingError> {
+    let direct = direct_checksum_ranges(&chunk.body(), children)?;
+    finish_anonymous_chunk(parent, chunk, child, &direct, family, warnings)
 }
 
 pub(crate) fn verify_checksum(bytes: &[u8], chunk: &Chunk) -> Result<ChecksumStatus, FramingError> {
@@ -920,12 +1029,13 @@ pub(crate) fn direct_checksum_ranges<'a>(
     })
 }
 
-pub(crate) fn checksum_children_through_class_end(
+pub(crate) fn visit_children_through_class_end(
     data: &[u8],
     body: std::ops::Range<usize>,
     archive: ArchiveVersion,
     child_cap: usize,
     context: &str,
+    mut visit: impl FnMut(&Chunk) -> Result<(), FramingError>,
 ) -> Result<Vec<std::ops::Range<usize>>, FramingError> {
     let mut reader = BoundedReader::new(data, body.start, body.end)?;
     let mut children = Vec::new();
@@ -946,7 +1056,7 @@ pub(crate) fn checksum_children_through_class_end(
         }
 
         children.push(child.range());
-        reader.skip(child.next_offset() - start)?;
+        reader.advance_past(&child)?;
         if child.typecode == TCODE_CLASS_END {
             if !child.short() || child.value()? != 0 {
                 return Err(FramingError::structural(
@@ -956,6 +1066,7 @@ pub(crate) fn checksum_children_through_class_end(
             }
             return Ok(children);
         }
+        visit(&child)?;
     }
 }
 

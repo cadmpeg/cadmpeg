@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn assembly_sketch_history_keeps_curves_constraints_and_grounding() {
         use crate::feature::node::{NodeKind, Nodes};
-        use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads};
+        use crate::sketch::read::{PlaneFrame, ReadCurve, ReadEntity, ReadSketch, SketchReads};
         use cadmpeg_ir::design::construction::FrameValue;
         use cadmpeg_ir::design::feature::FeatureOperation;
         use cadmpeg_ir::design::ids::FeatureId;
@@ -300,7 +300,7 @@ mod tests {
         let owner = mint::<FeatureId>("inventor:design:feature#sketch");
         let sketch = mint::<SketchId>("inventor:design:sketch#sketch");
         let entity = mint::<SketchEntityId>("inventor:design:sketch-entity#line");
-        let axes = SketchAxes::new(
+        let axes = PlaneFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -342,7 +342,11 @@ mod tests {
                 id: sketch.clone(),
                 owner: owner.clone(),
                 name: Some("profile".into()),
-                frame: FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis),
+                frame: FrameValue::from_normal_and_u_axis(
+                    axes.origin,
+                    axes.normal.into(),
+                    axes.u_axis.into(),
+                ),
                 axes,
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),

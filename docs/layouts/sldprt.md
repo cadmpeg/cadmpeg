@@ -7443,6 +7443,43 @@ Unstated regions:
 
 - `0..5` (5 B): The spec gives no field here.
 
+## `face_move_lead`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+The words of a face move before its first face.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `motion` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+| 4 | 2 | `zero` | `u16` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces · value `0` |
+| 6 | 4 | `reversed` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+| 10 | 4 | `one` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces · value `1` |
+| 14 | 2 | `face_count` | `u16` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+
+## `face_move_frame_tail`
+
+Spec §2.3 · layout: byte offsets · size: 200 B
+
+The frame of a face move from its rotation to the bytes that close it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `rotation` | `f64[9]` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres |
+| 72 | 4 | `zero` | `u32` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres · value `0` |
+| 76 | 24 | `translation` | `f64[3]` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres |
+| 186 | 14 | `end` | `bytes[14]` | little | spec | `03 02` and twelve zero bytes stand 186 bytes after the start of the rotation · value `[3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `100..186` (86 B): Undecoded bytes between the translation and the closing bytes.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

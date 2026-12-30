@@ -107,6 +107,23 @@ fn a_paste_object_with_a_read_scope_is_not_reported_and_each_unread_scope_is() {
     }
 }
 
+/// Each family of unread records has a loss of its own.
+#[test]
+fn a_removal_scope_of_a_moved_body_is_read_with_the_object_that_names_it() {
+    let moves = include_bytes!("../../../../corpus/f3d/joint_record_freedom_lanes.f3d");
+    let linked = include_bytes!("../../../../corpus/f3d/hidden_part_in_linked_design.f3z");
+    let code = F3dLossCode::FeatureScopeEnvelopeUnparsed.kind();
+    let count = |losses: &[LossNote]| losses.iter().filter(|loss| loss.code == code).count();
+    let (native, losses) = read(moves);
+    assert_eq!(count(&losses), 0, "{losses:#?}");
+    let (_, losses) = read(linked);
+    assert_eq!(count(&losses), 0, "{losses:#?}");
+    let owned = scope(&native, "Base Feature").expect("the scope of an object");
+    let at = owned.reference_count_offset();
+    let (_, losses) = damaged(moves, at, &u32::MAX.to_le_bytes());
+    assert_eq!(count(&losses), 2, "{losses:#?}");
+}
+
 #[test]
 fn a_feature_record_without_a_paired_header_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
@@ -204,12 +221,12 @@ fn a_pattern_direction_takes_no_identity_from_a_repeated_selector() {
             .expect("a pattern direction")
     };
     let stored = direction(&read(archive).0);
-    assert!(stored.selection_identity.is_some());
+    assert!(stored.selection_entity.is_some());
     let kept = direction(&with_repeated_record(
         archive,
         stored.selection_record_index,
     ));
-    assert_eq!(kept.selection_identity, None);
+    assert_eq!(kept.selection_entity, None);
 }
 
 #[test]
@@ -261,4 +278,56 @@ fn a_class_tag_inside_another_record_is_no_unread_feature() {
     ));
     assert!(scope(&kept, "Position").is_some());
     assert!(!reports(&losses, code), "{losses:#?}");
+}
+
+/// A copy of a stitch record after it has another ordinal, and the index names
+/// neither.
+#[test]
+fn a_record_with_two_envelopes_that_nothing_selects_keeps_the_later() {
+    use crate::test_support::zip_fixture::{with_member, with_scan};
+    use cadmpeg_core::decode::u64_from_index;
+    const INDEX: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat";
+    let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
+    let (native, losses) = read(archive);
+    let code = F3dLossCode::FeatureScopeEnvelopeSuperseded;
+    assert!(!reports(&losses, code), "{losses:#?}");
+    let stored = scope(&native, "SurfaceStitch").expect("a stitch").clone();
+    let entity = u64::from(stored.record_index);
+    let start = usize::try_from(stored.byte_offset()).unwrap();
+    let ordinal = usize::try_from(stored.feature_ordinal_offset()).unwrap() - start;
+    let (end, length) = with_scan(archive, |scan| {
+        let index = scan.parsed_metastream(INDEX).unwrap();
+        let mut rows = index.records.iter();
+        assert!(rows.any(|row| row.entity_id == entity && row.bulk_offset == stored.byte_offset()));
+        let end = usize::try_from(rows.next().unwrap().bulk_offset).unwrap();
+        (end, scan.entry_bytes(DESIGN).unwrap().len())
+    });
+    let repeated = with_member(archive, DESIGN, |payload| {
+        let mut copy = payload[start..end].to_vec();
+        copy[ordinal..ordinal + 4].copy_from_slice(&7_u32.to_le_bytes());
+        [&payload[..end], &copy, &payload[end..]].concat()
+    });
+    let row = |offset| [entity.to_le_bytes(), u64_from_index(offset).to_le_bytes()].concat();
+    let unnamed = with_member(&repeated, INDEX, |payload| {
+        let mut edited = crate::metastream::relocate_records(payload, INDEX, length, |offset| {
+            let shift = if offset < u64_from_index(end) {
+                0
+            } else {
+                end - start
+            };
+            Some(offset + u64_from_index(shift))
+        })
+        .unwrap();
+        let at = edited.windows(16).position(|bytes| bytes == row(start));
+        let at = at.expect("the index row of the stitch");
+        edited[at..at + 16].copy_from_slice(&row(start + 1));
+        edited
+    });
+    let (native, losses) = read(&unnamed);
+    let kept = native.design_parameter_scopes.iter();
+    let kept = kept.filter(|scope| scope.record_index == stored.record_index);
+    let kept = kept.map(|scope| (scope.byte_offset(), scope.feature_ordinal.get()));
+    assert_eq!(kept.collect::<Vec<_>>(), [(u64_from_index(end), 7)]);
+    let named = losses.iter().filter(|loss| loss.code == code.kind());
+    assert_eq!(named.count(), 1, "{losses:#?}");
 }

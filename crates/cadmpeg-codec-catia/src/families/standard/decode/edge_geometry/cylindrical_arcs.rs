@@ -781,10 +781,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                     .param_range()
                     .map(cadmpeg_ir::scalar::FiniteVector::get),
                 ends,
-                walk: match coedge.sense {
-                    Sense::Forward => [start, end],
-                    Sense::Reversed => [end, start],
-                },
+                walk: coedge.sense.along([start, end]),
                 fixed: sampled.contains(&ir.geometry.edges[edge].id),
             };
             let Some(edge) = loop_edge(ctx, &chart, &arc, &edge_bounds[edge])? else {

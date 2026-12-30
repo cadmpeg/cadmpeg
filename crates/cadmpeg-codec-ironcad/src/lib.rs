@@ -28,11 +28,13 @@ mod frame;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
+mod hsf;
 mod image_data;
 mod kernel;
 mod layout;
 mod legacy;
 mod loss;
+mod meta_info;
 mod parameter_table;
 mod parasolid;
 mod placement;
@@ -44,6 +46,7 @@ mod sweep;
 mod tree;
 mod units;
 mod vba;
+mod view;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

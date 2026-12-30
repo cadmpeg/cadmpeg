@@ -21,38 +21,56 @@ enum FieldRule {
     Under(&'static str, &'static str),
 }
 
-fn identity_fields(arena: &str) -> &'static [FieldRule] {
+fn identity_fields(arena: &str) -> Option<&'static [FieldRule]> {
     use FieldRule::{Any, Root, Under};
     match arena {
         "asm_bulletin_boards"
         | "asm_delta_states"
         | "asm_entity_changes"
         | "asm_face_boundaries"
-        | "asm_history_records" => &[Root("parent")],
+        | "asm_history_records" => Some(&[Root("parent")]),
         "body_native_keys" | "body_visibilities" | "design_body_bindings" | "transform_hints" => {
-            &[Root("body")]
+            Some(&[Root("body")])
         }
+        "cam_operations" => Some(&[Root("setup"), Root("tool")]),
+        "cam_operation_definitions" => Some(&[
+            Root("native_ref"),
+            Under("tooling", "value"),
+            Under("technology", "value"),
+        ]),
+        "cam_parameters" => Some(&[Root("native_ref"), Under("owner", "value")]),
+        "cam_setup_definitions" => Some(&[
+            Root("native_ref"),
+            Under("steps", "value"),
+            Under("stock", "parameters"),
+            Under("low", "value"),
+            Under("high", "value"),
+            Under("wcs", "parameters"),
+        ]),
+        "cam_tool_definitions" => Some(&[Root("native_ref")]),
         "creation_timestamps"
         | "persistent_design_links"
         | "persistent_subentity_tags"
-        | "sketch_curve_links" => &[Under("target", "value"), Under("target", "id")],
-        "design_body_bounds" => &[Root("body_binding_ids")],
-        "design_body_recipe_operands" => &[
+        | "sketch_curve_links" => Some(&[Under("target", "value"), Under("target", "id")]),
+        "design_body_bounds" => Some(&[Root("body_binding_ids")]),
+        "design_body_recipe_operands" => Some(&[
             Any("recipe_id"),
             Any("candidate_faces"),
             Any("preceding_candidate_faces"),
-        ],
-        "design_construction_operand_groups" => &[Any("lost_edge_references")],
-        "design_dimension_recipe_records" => &[
+        ]),
+        "design_construction_operand_groups" => Some(&[Any("lost_edge_references")]),
+        "design_dimension_recipe_records" => Some(&[
             Any("recipe_id"),
             Any("matching_edge_operand_ids"),
             Any("candidate_faces"),
             Any("candidate_edges"),
             Any("alternate_selector_faces"),
             Any("alternate_selector_edges"),
-        ],
-        "design_edge_identity_operands" => &[Any("resolution_identity_id"), Any("history_id")],
-        "design_edge_operands" => &[
+        ]),
+        "design_edge_identity_operands" => {
+            Some(&[Any("resolution_identity_id"), Any("history_id")])
+        }
+        "design_edge_operands" => Some(&[
             Any("recipe_id"),
             Any("candidate_faces"),
             Any("candidate_edges"),
@@ -67,17 +85,19 @@ fn identity_fields(arena: &str) -> &'static [FieldRule] {
             Any("result_face_boundary_ids"),
             Any("preceding_face_boundary_ids"),
             Any("preceding_support_face_boundary_ids"),
-        ],
-        "design_edge_treatment_vertex_operands" => &[
+        ]),
+        "design_edge_treatment_vertex_operands" => Some(&[
             Any("recipe_id"),
             Any("candidate_faces"),
             Any("candidate_edges"),
             Any("alternate_selector_faces"),
             Any("alternate_selector_edges"),
-        ],
-        "design_entity_selection_operands" => &[Any("history_id")],
-        "design_extrude_selection_members" => &[Any("operand_identity_ids"), Any("history_id")],
-        "design_face_operands" => &[
+        ]),
+        "design_entity_selection_operands" => Some(&[Any("history_id")]),
+        "design_extrude_selection_members" => {
+            Some(&[Any("operand_identity_ids"), Any("history_id")])
+        }
+        "design_face_operands" => Some(&[
             Any("recipe_id"),
             Any("candidate_faces"),
             Any("candidate_edges"),
@@ -89,12 +109,12 @@ fn identity_fields(arena: &str) -> &'static [FieldRule] {
             Any("preceding_candidate_faces"),
             Any("changed_candidate_faces"),
             Any("resolved_active_face"),
-        ],
-        "design_hidden_occurrences" => &[Root("stream")],
-        "design_inline_meshes" => &[Any("tessellation_id")],
-        "design_mesh_features" => &[Any("tessellation_id"), Any("asset")],
-        "design_parameter_companions" => &[Any("owned_recipe_ids")],
-        "design_parameter_scopes" => &[
+        ]),
+        "design_hidden_occurrences" => Some(&[Root("stream")]),
+        "design_inline_meshes" => Some(&[Any("tessellation_id")]),
+        "design_mesh_features" => Some(&[Any("tessellation_id"), Any("asset")]),
+        "design_parameter_companions" => Some(&[Any("owned_recipe_ids")]),
+        "design_parameter_scopes" => Some(&[
             Any("history_id"),
             Any("operand_id"),
             Any("point_native_id"),
@@ -107,6 +127,7 @@ fn identity_fields(arena: &str) -> &'static [FieldRule] {
             Root("output_bodies"),
             Root("unbound_outputs"),
             Under("placed_occurrences", "occurrences"),
+            Under("placed_occurrences", "mirror_seed"),
             Under("captured_positions", "occurrence"),
             Under("product_owner", "value"),
             Under("profile", "value"),
@@ -122,20 +143,75 @@ fn identity_fields(arena: &str) -> &'static [FieldRule] {
             Under("form_evidence", "value"),
             Under("form_evidence", "paths"),
             Under("form_evidence", "cage"),
-        ],
-        "display_poses" => &[Under("binding", "occurrence")],
-        "edge_continuities" | "tolerant_edge_tails" => &[Root("edge")],
-        "edge_ownerships" => &[Root("edge"), Root("owner_coedge")],
-        "face_native_keys" | "face_sidedness" => &[Root("face")],
-        "mesh_surface_sentinels" => &[Root("surface")],
-        "sketch_derivations" => &[Any("record_id")],
-        "tolerant_coedge_parameters" => &[Root("coedge")],
-        "tolerant_vertex_tails" => &[Root("vertex")],
-        "unknowns" => &[Root("links")],
-        "vertex_ownerships" => &[Root("owning_edge"), Root("vertex")],
-        "wire_topologies" => &[Root("edges"), Root("free_vertex"), Root("shell")],
-        "xref_references" => &[Under("placement_source", "stream")],
-        _ => &[],
+        ]),
+        "display_poses" => Some(&[Under("binding", "occurrence")]),
+        "edge_continuities" | "tolerant_edge_tails" => Some(&[Root("edge")]),
+        "edge_ownerships" => Some(&[Root("edge"), Root("owner_coedge")]),
+        "face_native_keys" | "face_sidedness" => Some(&[Root("face")]),
+        "mesh_surface_sentinels" => Some(&[Root("surface")]),
+        "sketch_derivations" => Some(&[Any("record_id")]),
+        "tolerant_coedge_parameters" => Some(&[Root("coedge")]),
+        "tolerant_vertex_tails" => Some(&[Root("vertex")]),
+        "unknowns" => Some(&[Root("links")]),
+        "vertex_ownerships" => Some(&[Root("owning_edge"), Root("vertex")]),
+        "wire_topologies" => Some(&[Root("edges"), Root("free_vertex"), Root("shell")]),
+        "xref_references" => Some(&[Under("placement_source", "stream")]),
+        "act_component_links"
+        | "act_entities"
+        | "act_guids"
+        | "act_registry_channels"
+        | "act_table_references"
+        | "asm_histories"
+        | "cam_setups"
+        | "cam_tool_documents"
+        | "cam_tools"
+        | "construction_recipes"
+        | "derived_references"
+        | "design_body_members"
+        | "design_body_reference_tails"
+        | "design_canvas_images"
+        | "design_component_naming_spaces"
+        | "design_component_occurrences"
+        | "design_component_paths"
+        | "design_configurations"
+        | "design_construction_operand_identities"
+        | "design_decal_images"
+        | "design_derived_contexts"
+        | "design_dimension_annotation_frames"
+        | "design_dimension_locus_groups"
+        | "design_dimension_locus_pairs"
+        | "design_dimension_null_locus_pairs"
+        | "design_dimension_presentation_frames"
+        | "design_entity_headers"
+        | "design_extrude_selection_groups"
+        | "design_face_source_groups"
+        | "design_feature_timelines"
+        | "design_fillet_radius_groups"
+        | "design_intent_failures"
+        | "design_joint_motions"
+        | "design_loft_legacy_body_carriers"
+        | "design_material_assignments"
+        | "design_new_components"
+        | "design_parameter_owners"
+        | "design_parameters"
+        | "design_placement_constructions"
+        | "design_profile_curve_selections"
+        | "design_record_headers"
+        | "design_sheet_metal_settings"
+        | "design_sketch_placements"
+        | "design_surface_trim_operations"
+        | "design_timeline_groups"
+        | "design_types"
+        | "lost_edge_references"
+        | "persistent_references"
+        | "sketch_curve_identities"
+        | "sketch_geometry_groups"
+        | "sketch_points"
+        | "sketch_relations"
+        | "sketch_surfaces"
+        | "sketch_texts"
+        | "xref_designs" => Some(&[]),
+        _ => None,
     }
 }
 
@@ -159,7 +235,7 @@ pub(crate) fn rescope_record_with_id(
     id: Identity,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<NativeRecord, CodecError> {
-    let rules = identity_fields(arena);
+    let rules = identity_fields(arena).unwrap_or(&[]);
     if rules.is_empty() {
         return record.with_rescoped_id(ctx, id).map_err(CodecError::from);
     }

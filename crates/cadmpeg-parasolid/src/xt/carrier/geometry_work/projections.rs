@@ -12,7 +12,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint2;
 
-use crate::xt::flight::{lock, Claim, Flight, Flights, Landing};
+use crate::xt::flight::{evict_oldest_until, lock, run_recorded_flight, Claim, Flight, Flights};
 
 // resource-cap: MAX_SHARED_PROJECTION_BYTES = N
 const MAX_SHARED_PROJECTION_BYTES: u64 = 32 * 1024 * 1024;
@@ -46,6 +46,9 @@ struct Store {
     surfaces: HashMap<Arc<[u64]>, Surface, FastBuildHasher>,
     bytes: u64,
     generation: u64,
+    /// Oldest state still decoding. Zero means no state is pinned, so eviction
+    /// uses `generation` alone.
+    min_active: u64,
     exhausted: Option<u64>,
 }
 
@@ -60,26 +63,39 @@ impl Store {
         if self.exhausted == Some(self.generation) {
             return false;
         }
+        let evict_before = if self.min_active != 0 {
+            self.min_active.min(self.generation)
+        } else {
+            self.generation
+        };
         let mut evictable = self
             .surfaces
             .iter()
-            .filter(|(_, surface)| surface.running.is_empty() && surface.used < self.generation)
+            .filter(|(_, surface)| surface.running.is_empty() && surface.used < evict_before)
             .map(|(key, surface)| (surface.used, Arc::clone(key)))
             .collect::<Vec<_>>();
-        evictable.sort_unstable_by_key(|(used, _)| *used);
-        let mut evictable = evictable.into_iter().peekable();
-        while self.bytes > limit {
-            let Some(&(oldest, _)) = evictable.peek() else {
-                self.exhausted = Some(self.generation);
-                return false;
-            };
-            while let Some((_, key)) = evictable.next_if(|(used, _)| *used == oldest) {
-                if let Some(surface) = self.surfaces.remove(&key) {
-                    self.bytes -= surface.bytes;
+        evictable.sort_unstable_by_key(|(used, _)| std::cmp::Reverse(*used));
+        let mut state = (&mut self.surfaces, &mut self.bytes, &mut evictable);
+        evict_oldest_until(
+            &mut state,
+            self.generation,
+            &mut self.exhausted,
+            &[evict_before],
+            |(_, bytes, _)| **bytes > limit,
+            |(_, _, evictable), bound| {
+                evictable
+                    .last()
+                    .map(|(used, _)| *used)
+                    .filter(|&used| used < bound)
+            },
+            |(surfaces, bytes, evictable), oldest| {
+                while let Some((_, key)) = evictable.pop_if(|(used, _)| *used == oldest) {
+                    if let Some(surface) = surfaces.remove(&key) {
+                        **bytes -= surface.bytes;
+                    }
                 }
-            }
-        }
-        true
+            },
+        )
     }
 
     fn start(&mut self, words: &[u64], query: Query) -> Lookup {
@@ -163,6 +179,14 @@ impl Projections {
         }
     }
 
+    pub(crate) fn set_min_active(&self, min_active: u64) {
+        let mut store = lock(&self.store);
+        if store.min_active != min_active {
+            store.min_active = min_active;
+            store.exhausted = None;
+        }
+    }
+
     /// Use these projections for carrier evaluations made by `run` on this thread.
     pub fn scope<T>(self: &Arc<Self>, run: impl FnOnce() -> T) -> T {
         let previous = CURRENT.with(|current| current.replace(Some(Arc::clone(self))));
@@ -235,52 +259,47 @@ pub(in crate::xt::carrier) fn solve(
         Lookup::Run(flight, surface) => (flight, surface),
         Lookup::Direct => return run(budget),
     };
-    let mut landing = Landing::new(flight, || {
-        if let Some(surface) = lock(&shared.store).surfaces.get_mut(&surface) {
-            surface.running.release(&completed);
-        }
-    });
     let before = budget.consumed();
     let tracking = budget.charging_slice(budget.remaining());
-    let (value, trace) = ctx.record_trace(|| run(&tracking));
-    let work = budget.consumed().checked_sub(before);
-    let exhausted = tracking.exhausted();
-    if exhausted {
+    let result = run_recorded_flight(
+        ctx,
+        flight,
+        || {
+            if let Some(surface) = lock(&shared.store).surfaces.get_mut(&surface) {
+                surface.running.release(&completed);
+            }
+        },
+        || run(&tracking),
+        |value, trace| {
+            let work = budget.consumed().checked_sub(before)?;
+            let exhausted = tracking.exhausted();
+            let entry_bytes = trace.retained_bytes_estimate().checked_add(256)?;
+            let entry = Entry {
+                value: *value,
+                work,
+                exhausted,
+                trace,
+            };
+            let mut store = lock(&shared.store);
+            if store.make_room(entry_bytes) {
+                if let Some(surface) = store.surfaces.get_mut(key.words()) {
+                    let query = if exhausted { query } else { completed };
+                    if !surface.entries.contains_key(&query)
+                        && surface.entries.try_reserve(1).is_ok()
+                    {
+                        surface.entries.insert(query, entry.clone());
+                        surface.bytes += entry_bytes;
+                        store.bytes += entry_bytes;
+                    }
+                }
+            }
+            Some(entry)
+        },
+    );
+    if tracking.exhausted() {
         budget.exhaust();
     }
-    let value = value?;
-    if ctx.resource_refusal().is_some() {
-        return Ok(value);
-    }
-    let Some(work) = work else {
-        return Ok(value);
-    };
-    let Some(entry_bytes) = trace.retained_bytes_estimate().checked_add(256) else {
-        return Ok(value);
-    };
-    let entry = Entry {
-        value,
-        work,
-        exhausted,
-        trace: Arc::new(trace),
-    };
-    landing.share(entry.clone());
-    let mut store = lock(&shared.store);
-    if !store.make_room(entry_bytes) {
-        return Ok(value);
-    }
-    let Some(surface) = store.surfaces.get_mut(key.words()) else {
-        drop(store);
-        return Ok(value);
-    };
-    let query = if exhausted { query } else { completed };
-    if !surface.entries.contains_key(&query) && surface.entries.try_reserve(1).is_ok() {
-        surface.entries.insert(query, entry);
-        surface.bytes += entry_bytes;
-        store.bytes += entry_bytes;
-    }
-    drop(store);
-    Ok(value)
+    result
 }
 
 fn replay(ctx: &DecodeContext<'_>, budget: &WorkBudget, entry: &Entry) -> bool {
@@ -346,6 +365,34 @@ mod tests {
         store.generation += 1;
         assert!(store.make_room(MAX_SHARED_PROJECTION_BYTES));
         assert!(store.surfaces.is_empty());
+    }
+
+    #[test]
+    fn an_older_active_generation_survives_a_full_newer_generation() {
+        let mut store = Store::default();
+        let older: Arc<[u64]> = Arc::from([1_u64]);
+        store.generation = 1;
+        store.min_active = 1;
+        store.surfaces.insert(
+            Arc::clone(&older),
+            Surface {
+                bytes: MAX_SHARED_PROJECTION_BYTES / 2,
+                used: 1,
+                ..Surface::default()
+            },
+        );
+        store.generation = 2;
+        store.surfaces.insert(
+            Arc::from([2_u64]),
+            Surface {
+                bytes: MAX_SHARED_PROJECTION_BYTES / 2,
+                used: 2,
+                ..Surface::default()
+            },
+        );
+        store.bytes = MAX_SHARED_PROJECTION_BYTES;
+        assert!(!store.make_room(1));
+        assert!(store.surfaces.contains_key(older.as_ref()));
     }
 
     #[test]
