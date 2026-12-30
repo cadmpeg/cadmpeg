@@ -8,7 +8,7 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 
 use super::helpers::canonical_identifier;
-use crate::psb::{array_header, expect};
+use crate::psb::{array_header, expect, skip_class_ref};
 
 #[derive(Clone, Copy)]
 struct Classes {
@@ -146,9 +146,7 @@ fn boundaries(view: &mut View<'_>, class: u32, count: &mut Option<usize>) -> Opt
     let header = array_header(view, canonical_identifier).ok()?;
     (header.class == class && header.count.get() > 0).then_some(())?;
     expect(view, b"\xe2")?;
-    if view.unread().first() == Some(&0xf7) {
-        reference(view)?;
-    }
+    skip_class_ref(view, canonical_identifier)?;
     let mut ids = BTreeSet::new();
     for index in 0..header.count.get() {
         if index != 0 {
@@ -184,9 +182,7 @@ fn array(view: &mut View<'_>, classes: Classes, count: &mut Option<usize>) -> Op
     let header = array_header(view, canonical_identifier).ok()?;
     (header.class == classes.contours && header.count.get() > 0).then_some(())?;
     expect(view, b"\xe2")?;
-    if view.unread().first() == Some(&0xf7) {
-        reference(view)?;
-    }
+    skip_class_ref(view, canonical_identifier)?;
     let mut faces = Vec::new();
     let mut distinct = BTreeSet::new();
     for index in 0..header.count.get() {

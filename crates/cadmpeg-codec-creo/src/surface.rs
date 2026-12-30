@@ -6859,15 +6859,11 @@ fn cone_frame_from_local_slots(
     signed_half_angle: f64,
 ) -> Option<PositionalConeFrame> {
     let half_angle = ApexConeHalfAngle::new(signed_half_angle.abs())?;
-    let [reference, transverse, axis] = [
-        [slots[0], slots[3], slots[6]],
-        [slots[1], slots[4], slots[7]],
-        [slots[2], slots[5], slots[8]],
-    ]
-    .map(crate::vecmath::normalize);
+    let [reference, transverse, axis, origin] = local_system_columns(slots);
+    let [reference, transverse, axis] =
+        [reference, transverse, axis].map(crate::vecmath::normalize);
     let (reference, transverse, axis) = (reference?, transverse?, axis?);
     let frame = Transform::from_columns([reference, transverse, axis].map(Vector3::from))?;
-    let [.., origin] = local_system_lanes(slots);
     (frame.rigid_mirrored(EPS_SURFACE_AGREEMENT) == Some(false)).then_some(())?;
     let reference = if signed_half_angle < 0.0 {
         reference.map(|value| -value)
