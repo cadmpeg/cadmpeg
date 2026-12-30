@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frame-boundary tests for the shared Parasolid fixed-record layout.
 
+use crate::test_support::encoded_xmt;
+use crate::test_support::transmit::counted_node;
 use crate::xt::framing::{fixed_record_boundary, fixed_record_frames};
 
 use super::ParasolidFixedLayout;
@@ -83,4 +85,24 @@ fn find_schema_declaration_matches_byte_scan_on_partition_and_deltas() {
         .collect();
     assert_eq!(fast, expected);
     assert_eq!(fast.len(), 2);
+}
+
+#[test]
+fn a_tag_values_record_is_a_boundary_at_every_length() {
+    let record = |count: usize, identity: u32, values: &[u32]| {
+        let lane: Vec<u8> = values.iter().copied().flat_map(encoded_xmt).collect();
+        counted_node(88, u32::try_from(count).unwrap(), identity, &lane)
+    };
+    for values in [vec![], vec![7, 40_000, 1], vec![5; 9_000]] {
+        let bytes = record(values.len(), 30, &values);
+        assert!(fixed_record_boundary(&ParasolidFixedLayout, &bytes, 0));
+    }
+    for bytes in [
+        record(3, 30, &[7, 9]),
+        record(2, 30, &[7, 0]),
+        record(1, 1, &[7]),
+        record(9_001, 30, &[5; 9_000]),
+    ] {
+        assert!(!fixed_record_boundary(&ParasolidFixedLayout, &bytes, 0));
+    }
 }

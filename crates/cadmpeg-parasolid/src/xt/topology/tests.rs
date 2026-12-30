@@ -1281,6 +1281,25 @@ fn a_scanned_body_after_tag_values_keeps_its_topology() {
 }
 
 #[test]
+fn a_scanned_point_before_a_long_tag_list_keeps_its_place() {
+    let topology = topology_partition_stream();
+    let plain = parse_profile(&topology);
+    let lane: Vec<u8> = std::iter::repeat_n(5, 9_000)
+        .flat_map(encoded_xmt)
+        .collect();
+    let mut stream = topology;
+    stream.extend(declared_node(88, &[], 9_000, 300, &lane));
+
+    let graph = parse_profile(&stream);
+    assert_eq!(graph.body_shape_shells().count(), 1);
+    assert_eq!(graph.node_count(), plain.node_count());
+    assert_eq!(
+        graph.get(NodeKind::Point, 11).map(Node::pos),
+        plain.get(NodeKind::Point, 11).map(Node::pos)
+    );
+}
+
+#[test]
 fn a_framed_body_after_tag_values_keeps_its_topology() {
     let (plain, body) = crate::test_support::sequence::topology_sequence();
     let mut stream = plain[..body].to_vec();

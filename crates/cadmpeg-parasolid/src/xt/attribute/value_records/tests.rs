@@ -273,3 +273,11 @@ fn char_values_accept_non_ascii_printable_bytes_and_reject_control_bytes() {
         assert!(super::value_record_frame_at(&bad, 0).is_none());
     }
 }
+
+#[test]
+fn a_wire_zero_tag_reads_as_the_null_index() {
+    let Some(super::ValuePayload::Tags(lane)) = super::value_payload(0x58, &[0, 0, 0, 7]) else {
+        panic!("the lane holds whole references");
+    };
+    assert_eq!(lane.materialize().unwrap().as_slice(), [1, 7]);
+}
