@@ -88,10 +88,13 @@ impl CountedPatternReferences<()> {
         file_base: u64,
         target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<CountedPatternReferences<B>> {
-        CountedPatternReferences::new(
-            self.offset.checked_add(file_base)?,
-            self.entries.resolve_tokens(target),
-        )
-        .ok()
+        let fixed_bytes = 2_u64.checked_add(u64_from_index(TRAILER.len()))?;
+        let offset = super::reference_index::relocate_token_field(
+            self.offset,
+            file_base,
+            fixed_bytes,
+            self.entries.as_slice().iter().map(|(token, _)| Some(token)),
+        )?;
+        CountedPatternReferences::new(offset, self.entries.resolve_tokens(target)).ok()
     }
 }

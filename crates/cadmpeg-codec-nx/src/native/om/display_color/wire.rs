@@ -71,7 +71,8 @@ impl TryFrom<EncodingWire> for RmDisplayColorAssignmentEncoding {
                     ),
                     fields.discriminator,
                     fields.flag,
-                    fields.target_fields(),
+                    &fields.target,
+                    fields.mode,
                     ((), [(), (), ()]),
                     offset,
                     "object_index_source_offset",
@@ -80,11 +81,13 @@ impl TryFrom<EncodingWire> for RmDisplayColorAssignmentEncoding {
             }
             EncodingWire::Target { fields } => {
                 let offset = fields
+                    .target
                     .target_index_source_offset
                     .checked_sub(5)
                     .ok_or("target_index_source_offset precedes row prefix")?;
                 let row = build_target_row(
-                    fields.target_fields(),
+                    &fields.target,
+                    fields.mode,
                     ((), [(), (), ()]),
                     offset,
                     "target_index_source_offset",

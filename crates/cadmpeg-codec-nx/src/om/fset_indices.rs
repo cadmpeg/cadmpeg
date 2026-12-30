@@ -96,9 +96,8 @@ impl FsetIndexLane {
         {
             return Ok(None);
         }
-        let Some(source_offset) = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
-            record.payload_offset(),
-        )) else {
+        let Some(source_offset) = super::checked_relocate(entry_offset, record.payload_offset())
+        else {
             return Ok(None);
         };
         if bytes.get(prefix::LEN..EMPTY_LANE_LEN) == Some(&[0, 0, 3, 0]) {
@@ -125,8 +124,7 @@ impl FsetIndexLane {
             let Some(atom) = r.compact() else {
                 return Ok(None);
             };
-            let Some(offset) = source_offset.checked_add(cadmpeg_core::decode::u64_from_index(at))
-            else {
+            let Some(offset) = super::checked_relocate(source_offset, at) else {
                 return Ok(None);
             };
             members.push(LocatedCompactIndex { atom, offset });

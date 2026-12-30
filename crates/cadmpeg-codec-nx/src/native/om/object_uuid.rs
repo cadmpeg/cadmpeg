@@ -61,9 +61,14 @@ pub(in crate::native) fn object_uuid_values(
         let Some(last) = records.last() else {
             continue;
         };
-        if records.windows(2).any(|window| {
-            window[0].offset.checked_add(window[0].bytes.len()) != Some(window[1].offset)
-        }) {
+        if !crate::native::features::surface_allocation::check_byte_adjacent(records.iter().map(
+            |record| {
+                Ok::<_, ()>((
+                    cadmpeg_core::decode::u64_from_index(record.offset),
+                    cadmpeg_core::decode::u64_from_index(record.bytes.len()),
+                ))
+            },
+        )) {
             continue;
         }
         let Some(end) = last.offset.checked_add(last.bytes.len()) else {

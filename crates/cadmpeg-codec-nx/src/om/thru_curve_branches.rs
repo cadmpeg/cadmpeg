@@ -26,17 +26,18 @@ impl<B> ThruCurveBranch<B> {
     }
 
     pub(crate) fn terminal_position(&self) -> u64 {
-        [
-            3_u64,
-            super::branch_items::byte_len_sum(self.members.as_slice(), |(token, _)| {
-                token.raw().len()
-            }),
-            2_u64,
-            u64_from_index(self.members.state_lane_len()),
-            3_u64,
-        ]
-        .into_iter()
-        .sum()
+        8_u64
+            .checked_add(u64_from_index(self.members.state_lane_len()))
+            .and_then(|fixed| {
+                super::reference_index::checked_token_frame_end(
+                    0,
+                    fixed,
+                    self.members.as_slice().iter().map(|(token, _)| Some(token)),
+                    "source_offset: THRU_CURVE branch frame overflows",
+                )
+                .ok()
+            })
+            .unwrap_or(u64::MAX)
     }
 
     fn byte_len(&self) -> u64 {

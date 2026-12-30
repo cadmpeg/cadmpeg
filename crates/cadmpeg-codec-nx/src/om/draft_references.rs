@@ -26,7 +26,8 @@ impl DraftFeaturePayloadReferenceField {
             .checked_mul(cadmpeg_core::decode::u64_from_index(GRAPH_PREFIX.len()))?
             .checked_add(cadmpeg_core::decode::u64_from_index(self.middle_len))?
             .checked_add(5_u64)?;
-        self.origin = relocate_token_field(self.origin, base, fixed_bytes, &self.tokens)?;
+        self.origin =
+            relocate_token_field(self.origin, base, fixed_bytes, self.tokens.iter().map(Some))?;
         self.offsets = [
             base.checked_add(self.offsets[0])?,
             base.checked_add(self.offsets[1])?,

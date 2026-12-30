@@ -112,7 +112,9 @@ pub(super) fn group_by_operation<'a, T>(
 
 use super::has_dense_ordinals;
 
-fn check_byte_adjacent<E>(spans: impl IntoIterator<Item = Result<(u64, u64), E>>) -> bool {
+pub(in crate::native) fn check_byte_adjacent<E>(
+    spans: impl IntoIterator<Item = Result<(u64, u64), E>>,
+) -> bool {
     let mut prev: Option<(u64, u64)> = None;
     for span in spans {
         let Ok(span) = span else {

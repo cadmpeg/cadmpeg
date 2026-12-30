@@ -14,7 +14,7 @@ use super::unique_offset_data_block_id;
 use super::FeatureOperationLabel;
 use super::FeaturePayloadString;
 use super::OperationStores;
-use super::{try_visit_feature_history_operation_records, visit_feature_history_operation_records};
+use super::{collect_operation_records, try_visit_feature_history_operation_records};
 use crate::container::Container;
 
 use crate::native::om::DataBlock;
@@ -883,22 +883,20 @@ pub(in crate::native) fn feature_threaded_hole_templates(
 pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLane>, cadmpeg_core::CodecError> {
-    let mut pairs = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "simple-hole-repeated-scalar-lane",
+        |_section, record, entry_offset, id, operation_label| {
             let Some(pair) = crate::om::simple_hole_repeated_scalar_lane(record.payload_view())
             else {
-                return Ok(());
+                return Ok(None);
             };
             let values = pair
                 .try_map(|token| {
-                    let first = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
-                        token.witness_offsets[0],
-                    ))?;
-                    let second = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
-                        token.witness_offsets[1],
-                    ))?;
+                    let first =
+                        crate::om::checked_relocate(entry_offset, token.witness_offsets[0])?;
+                    let second =
+                        crate::om::checked_relocate(entry_offset, token.witness_offsets[1])?;
                     Some(RepeatedScalar {
                         scalar: token.scalar,
                         witness_offsets: [first, second],
@@ -909,23 +907,13 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
                         "NX simple hole repeated scalar witness offset overflows",
                     )
                 })?;
-            let id = format_feature_history_id(
-                "simple-hole-repeated-scalar-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            pairs.push(FeatureSimpleHoleRepeatedScalarLane {
+            Ok(Some(FeatureSimpleHoleRepeatedScalarLane {
                 id,
                 operation_label,
                 values,
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(pairs)
+    )
 }
 
 fn simple_hole_block_reference(
@@ -966,41 +954,32 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_referenc
     stores: &OperationStores<'_>,
     blocks: &[DataBlock],
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>, cadmpeg_core::CodecError> {
-    let mut references = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
+        "simple-hole-repeated-scalar-lane-block-references",
+        |_section, record, entry_offset, id, operation_label| {
             let Some(prefix) = stores.unique(&operation_label) else {
-                return;
+                return Ok(None);
             };
             let Some(decoded) = crate::om::simple_hole_references::simple_hole_repeated_scalar_lane_block_references(record.payload_view()) else {
-                return;
+                return Ok(None);
             };
             let Some(first) = simple_hole_reference_pair(blocks, prefix, entry_offset, decoded[0])
             else {
-                return;
+                return Ok(None);
             };
             let Some(second) = simple_hole_reference_pair(blocks, prefix, entry_offset, decoded[1])
             else {
-                return;
+                return Ok(None);
             };
-            let id = format_feature_history_id(
-                "simple-hole-repeated-scalar-lane-block-references",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            references.push(FeatureSimpleHoleRepeatedScalarLaneBlockReferences {
+            Ok(Some(FeatureSimpleHoleRepeatedScalarLaneBlockReferences {
                 id,
                 operation_label,
                 first,
                 second,
-            });
+            }))
         },
-    )?;
-    Ok(references)
+    )
 }
 
 pub(in crate::native) fn feature_simple_hole_construction_groups(

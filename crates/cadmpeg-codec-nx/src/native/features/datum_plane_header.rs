@@ -4,8 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    format_feature_history_id, try_visit_feature_history_operation_records,
-    unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
+    collect_operation_records, unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -66,19 +65,19 @@ pub(in crate::native) fn feature_datum_plane_headers(
     stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumPlaneHeader>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut headers = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "datum-plane-header",
+        |_section, record, entry_offset, id, operation_label| {
             let Some(header) =
                 datum_plane_header::datum_plane_payload_header(record.payload_view())
             else {
-                return Ok(());
+                return Ok(None);
             };
-            let Some(source_offset) = entry_offset.checked_add(
-                cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-            ) else {
-                return Ok(());
+            let Some(source_offset) =
+                crate::om::checked_relocate(entry_offset, record.payload_offset())
+            else {
+                return Ok(None);
             };
             let parsed =
                 datum_plane_header::datum_plane_descriptor_reference_branch(record.payload_view())
@@ -90,14 +89,12 @@ pub(in crate::native) fn feature_datum_plane_headers(
             let branch = match parsed {
                 Some(frame) => {
                     let Some(frame) = frame.relocate(entry_offset) else {
-                        return Ok(());
+                        return Ok(None);
                     };
                     Some(frame)
                 }
                 None => None,
             };
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
             let branch = branch.map(|branch| {
                 let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
                     branch.resolve(|index| {
@@ -108,15 +105,8 @@ pub(in crate::native) fn feature_datum_plane_headers(
                 });
                 resolved.map_or_else(|| Construction::Unresolved(branch), Construction::Resolved)
             });
-            let id = format_feature_history_id(
-                "datum-plane-header",
-                section_key,
-                operation_ordinal,
-                None,
-            );
             ctx.charge_entities(1, "NX datum-plane header")?;
-
-            headers.push(FeatureDatumPlaneHeader {
+            Ok(Some(FeatureDatumPlaneHeader {
                 id,
                 operation_label,
                 control: header.control,
@@ -125,11 +115,9 @@ pub(in crate::native) fn feature_datum_plane_headers(
                     branch_tag: header.branch_tag,
                     source_offset,
                 }),
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(headers)
+    )
 }
 
 #[derive(Deserialize)]

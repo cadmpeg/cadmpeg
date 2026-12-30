@@ -17,13 +17,6 @@ impl<T: Serialize> Serialize for BranchItems<T> {
     }
 }
 
-pub(crate) fn byte_len_sum<T>(items: &[T], width: fn(&T) -> usize) -> u64 {
-    items
-        .iter()
-        .map(|item| cadmpeg_core::decode::u64_from_index(width(item)))
-        .sum()
-}
-
 impl<T> BranchItems<T> {
     pub(crate) fn new(items: Vec<T>) -> Result<Self, &'static str> {
         CountedIndexMembers::new(items)

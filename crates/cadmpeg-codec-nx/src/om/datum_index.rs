@@ -21,17 +21,11 @@ impl<O> DatumIndexLane<O> {
     pub(crate) fn trailer(&self) -> u32 {
         self.trailer
     }
-    fn byte_len(&self) -> u16 {
-        [
-            7_u16,
-            self.indices
-                .as_slice()
-                .iter()
-                .map(|atom| u16::from(atom.byte_len()))
-                .sum::<u16>(),
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        let atoms = super::compact::byte_len_sum(self.indices.as_slice(), |atom| {
+            usize::from(atom.byte_len())
+        });
+        7_u64.checked_add(atoms).and_then(|n| u16::try_from(n).ok())
     }
 }
 
@@ -43,7 +37,7 @@ impl<O: CheckedOffset> DatumIndexLane<O> {
         super::compact::positioned_compact_stream(
             self.indices.as_slice(),
             self.indices_offset,
-            |atom| atom.byte_len(),
+            |atom| usize::from(atom.byte_len()),
             |atom, offset| LocatedCompactIndex {
                 atom: *atom,
                 offset,
@@ -67,7 +61,7 @@ macro_rules! checked_origin {
                     indices,
                     trailer,
                 };
-                offset.checked_add(<$offset>::from(lane.byte_len()))?;
+                offset.checked_add(<$offset>::from(lane.byte_len()?))?;
                 Some(lane)
             }
         }

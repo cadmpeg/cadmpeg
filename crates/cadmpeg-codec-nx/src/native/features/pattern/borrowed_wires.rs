@@ -6,7 +6,8 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::borrowed_wires::{
-    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
+    serialize_column, serialize_feature_header, serialize_located_tokens,
+    serialize_payload_scalar_lane,
 };
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
@@ -105,9 +106,11 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
             }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
+        serialize_column(
+            &mut wire,
             "selector_source_offsets",
-            &IterWire(self.selectors.as_slice().iter().map(|token| token.offset)),
+            self.selectors.as_slice(),
+            |token| token.offset,
         )?;
         wire.end()
     }
@@ -243,17 +246,17 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             .checked_add(1)
             .ok_or_else(|| serde::ser::Error::custom("multi-instance declared_count overflow"))?;
         wire.serialize_entry("declared_count", &declared_count)?;
-        wire.serialize_entry(
-            "selectors",
-            &IterWire(selectors.iter().map(|token| token.atom.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_selectors",
-            &IterWire(
-                selectors
-                    .iter()
-                    .map(|token| cadmpeg_ir::native::bytes::NativeBytes::from(token.atom.raw())),
-            ),
+        serialize_located_tokens(
+            &mut wire,
+            ("selectors", "raw_selectors", None, None),
+            selectors.iter().map(|token| {
+                (
+                    token.atom.value(),
+                    NativeBytes::from(token.atom.raw()),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         let mut ordinals = Vec::new();
         ordinals
@@ -279,26 +282,32 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             .checked_add(1)
             .ok_or_else(|| serde::ser::Error::custom("multi-instance instance_count overflow"))?;
         wire.serialize_entry("instance_count", &instance_count)?;
-        wire.serialize_entry(
-            "trailing_object_indices",
-            &IterWire(references.iter().map(|token| token.token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_trailing_object_indices",
-            &IterWire(
-                references
-                    .iter()
-                    .map(|token| cadmpeg_ir::native::bytes::NativeBytes::from(token.token.raw())),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "trailing_object_indices",
+                "raw_trailing_object_indices",
+                None,
+                None,
             ),
+            references.iter().map(|token| {
+                (
+                    token.token.value(),
+                    NativeBytes::from(token.token.raw()),
+                    None,
+                    token.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "selector_source_offsets",
-            &IterWire(selectors.iter().map(|token| token.offset)),
-        )?;
-        wire.serialize_entry(
+        serialize_column(&mut wire, "selector_source_offsets", selectors, |token| {
+            token.offset
+        })?;
+        serialize_column(
+            &mut wire,
             "trailing_object_index_source_offsets",
-            &IterWire(references.iter().map(|token| token.offset)),
+            references,
+            |token| token.offset,
         )?;
         wire.end()
     }

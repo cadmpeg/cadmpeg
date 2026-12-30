@@ -75,8 +75,7 @@ impl<B> SurfaceBranch<B> {
         let member_start = offset
             .checked_add(3)
             .ok_or("source_offset: surface branch frame overflows")?;
-        let token_bytes =
-            super::branch_items::byte_len_sum(members.as_slice(), |(t, _)| t.raw().len());
+        let token_bytes = super::compact::byte_len_sum(members.as_slice(), |(t, _)| t.raw().len());
         let state_bytes = if witnessed {
             u64::from(members.declared_count())
                 .checked_add(5)

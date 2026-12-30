@@ -52,7 +52,7 @@ impl<T, O: CheckedOffset> CountedLane<T, O> {
         super::compact::positioned_compact_stream(
             self.members.as_slice(),
             self.members_offset,
-            |index| index.atom.byte_len(),
+            |index| usize::from(index.atom.byte_len()),
             |index, offset| index.positioned(offset),
         )
     }

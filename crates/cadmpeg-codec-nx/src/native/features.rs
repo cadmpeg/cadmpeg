@@ -5887,7 +5887,7 @@ pub(super) fn collect_operation_lanes<Raw, Out>(
     )
 }
 
-fn collect_resolved_feature_references<E, R>(
+pub(super) fn collect_resolved_feature_references<E, R>(
     container: &Container,
     id_kind: &'static str,
     ordinal_err: &'static str,
@@ -6034,22 +6034,18 @@ fn construction_payload_children<P, S, R>(
 where
     P: PayloadBlocks,
 {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut output = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, row) in scan(joined.bytes()).into_iter().enumerate() {
+    construction_payload_frames(
+        container,
+        payloads,
+        PayloadBlocks::block_ids,
+        scan,
+        |payload, ordinal, row, joined| {
             let id = format_feature_child_id(payload.id(), id_suffix, ordinal);
             let ordinal_u32 =
                 u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_err))?;
-            if let Some(record) = build(payload, id, ordinal_u32, row, &joined)? {
-                output.push(record);
-            }
-        }
-    }
-    Ok(output)
+            build(payload, id, ordinal_u32, row, joined)
+        },
+    )
 }
 
 pub(super) fn construction_payload_scalar_pairs<P, F>(
@@ -7308,13 +7304,10 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
     references: &[FeatureSketchReference],
     points: &[OffsetStoreNamedPoint],
 ) -> Result<Vec<FeatureSketchPrecedingNamedPointUse>, CodecError> {
-    let mut references_by_operation = BTreeMap::<&str, Vec<&FeatureSketchReference>>::new();
-    for reference in references {
-        references_by_operation
-            .entry(reference.operation_label.as_str())
-            .or_default()
-            .push(reference);
-    }
+    let mut references_by_operation =
+        surface_allocation::group_by_operation(references, |reference| {
+            reference.operation_label.as_str()
+        });
     let mut uses = Vec::new();
     for (operation_label, operation_references) in &mut references_by_operation {
         operation_references.sort_by_key(|left| left.position.ordinal());
@@ -7324,22 +7317,14 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
         else {
             continue;
         };
-        let mut complete_lane = true;
-        for (ordinal, reference) in operation_references.iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX preceding named-point reference ordinal exceeds u32")
-            })?;
-            if reference.position.ordinal() != ordinal
-                || !matches!(reference.position.declared_count(),
-                    crate::om::sketch_references::SketchReferenceCount::Declared(count)
-                        if usize::from(count.get()) == operation_references.len())
+        if !has_dense_ordinals(operation_references, |reference| {
+            reference.position.ordinal()
+        }) || operation_references.iter().any(|reference| {
+            !matches!(reference.position.declared_count(),
+                crate::om::sketch_references::SketchReferenceCount::Declared(count)
+                    if usize::from(count.get()) == operation_references.len())
                 || reference.data_block.is_none()
-            {
-                complete_lane = false;
-                break;
-            }
-        }
-        if !complete_lane {
+        }) {
             continue;
         }
         let Some((first_store, first_ordinal)) = block_key(first_block) else {

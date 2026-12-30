@@ -98,9 +98,18 @@ impl DeleteReferences<()> {
         file_base: u64,
         mut target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<DeleteReferences<B>> {
+        let offset = super::reference_index::relocate_token_field(
+            self.offset,
+            file_base,
+            8,
+            self.slots
+                .as_slice()
+                .iter()
+                .map(|slot| slot.as_ref().map(|(token, _)| token)),
+        )?;
         let slots = self
             .slots
             .map_indexed(|_, slot| slot.map(|(token, ())| (token, target(token))));
-        DeleteReferences::new(self.offset.checked_add(file_base)?, self.control, slots).ok()
+        DeleteReferences::new(offset, self.control, slots).ok()
     }
 }

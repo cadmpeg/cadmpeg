@@ -171,9 +171,12 @@ impl DraftIdentityFrame {
         identity: String,
         offset: u64,
     ) -> Result<Self, &'static str> {
-        let parsed = Prefix::read(prefix)
-            .filter(|parsed| parsed.byte_len() == prefix.len())
-            .ok_or("prefix is not a complete draft identity prefix")?;
+        let parsed = super::check_wire(
+            Prefix::read(prefix),
+            |parsed| parsed.byte_len() == prefix.len(),
+            "prefix is not a complete draft identity prefix",
+            "prefix is not a complete draft identity prefix",
+        )?;
         if parsed.form() != form {
             return Err("form disagrees with prefix");
         }
@@ -184,8 +187,7 @@ impl DraftIdentityFrame {
         {
             return Err("identity must contain nonempty lowercase hexadecimal digits");
         }
-        let identity_offset = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(parsed.byte_len()))
+        let identity_offset = super::checked_relocate(offset, parsed.byte_len())
             .ok_or("payload_offset overflows identity_payload_offset")?;
         Ok(Self {
             prefix: parsed,

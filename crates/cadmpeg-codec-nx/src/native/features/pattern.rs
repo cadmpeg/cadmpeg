@@ -11,7 +11,6 @@ use crate::om::branch_items::BranchItems;
 use crate::om::counted_pattern_references::CountedPatternReferences;
 use crate::om::pattern_references::{PatternPayloadReferenceLayout, PatternReferences};
 use crate::om::reference_index::PayloadIndexToken;
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use crate::container::Container;
@@ -467,16 +466,19 @@ struct PatternScalarWire {
 impl PatternScalarWire {
     fn decode<A: PatternScalarAtom>(
         &self,
-        read_err: &str,
-        mismatch_err: &str,
+        read_err: &'static str,
+        mismatch_err: &'static str,
     ) -> Result<PatternValue<A, u64>, String> {
-        let scalar = A::read(&self.raw).ok_or(read_err)?;
-        if self.encoding != scalar.encoding()
-            || self.raw.len() != scalar.raw().len()
-            || self.value != scalar.value()
-        {
-            return Err(mismatch_err.to_owned());
-        }
+        let scalar = crate::om::check_wire(
+            A::read(&self.raw),
+            |scalar| {
+                self.encoding == scalar.encoding()
+                    && self.raw.len() == scalar.raw().len()
+                    && self.value == scalar.value()
+            },
+            read_err,
+            mismatch_err,
+        )?;
         Ok(PatternValue {
             scalar,
             offset: self.source_offset,
@@ -762,24 +764,14 @@ impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputL
         {
             return Err("FeatureMultiInstanceOutputLane trailing_references columns must have equal lengths".into());
         }
-        let rows = wire
-            .selectors
-            .into_iter()
-            .zip(wire.raw_selectors)
-            .zip(wire.ordinals)
-            .zip(wire.selector_source_offsets)
-            .map(|(((value, raw), ordinal), offset)| {
-                Ok((
-                    crate::om::compact::LocatedCompactIndex::from_wire(
-                        value,
-                        &raw,
-                        offset,
-                        "selectors/raw_selectors",
-                    )?,
-                    ordinal,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let rows = selectors_from_wire(
+            wire.selectors,
+            wire.raw_selectors,
+            wire.selector_source_offsets,
+        )?
+        .into_iter()
+        .zip(wire.ordinals)
+        .collect::<Vec<_>>();
         let references = wire
             .trailing_object_indices
             .into_iter()
@@ -980,10 +972,7 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
     references: &[FeaturePatternReference],
 ) -> Result<Vec<FeatureConstructionPayload>, cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
-    let kinds = labels
-        .iter()
-        .map(|label| (label.id.as_str(), label.value.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    let kinds = crate::native::attach::index_last_by_id(labels, |label| label.id.as_str());
     let grouped = super::surface_allocation::group_by_operation(references, |reference| {
         reference.operation_label.as_str()
     });
@@ -992,7 +981,7 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
-        let operation_kind = match *kind {
+        let operation_kind = match kind.value.as_str() {
             "Pattern Feature" => FeaturePatternKind::Feature,
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
@@ -1077,9 +1066,7 @@ pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
 }
 
 fn relocate_offset(entry_offset: u64, offset: usize, err: &'static str) -> Result<u64, CodecError> {
-    entry_offset
-        .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-        .ok_or_else(|| CodecError::malformed(err))
+    crate::om::checked_relocate(entry_offset, offset).ok_or_else(|| CodecError::malformed(err))
 }
 
 fn relocate_compact_index(

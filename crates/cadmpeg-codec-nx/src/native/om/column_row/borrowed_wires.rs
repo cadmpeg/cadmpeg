@@ -38,7 +38,7 @@ fn serialize_indices<M: SerializeMap, const N: usize>(
         indices.iter().map(|index| {
             (
                 index.atom.value(),
-                cadmpeg_ir::native::bytes::NativeBytes::from(index.atom.raw()),
+                crate::om::compact::RawCompactIndex(index.atom),
                 None,
                 index.offset,
             )
@@ -55,12 +55,7 @@ fn serialize_target_and_indices<M: SerializeMap>(
     serialize_indices(wire, indices)?;
     wire.serialize_entry(
         "data_blocks",
-        &[
-            target.target.as_str(),
-            indices[0].target.as_str(),
-            indices[1].target.as_str(),
-            indices[2].target.as_str(),
-        ],
+        &super::wire::target_and_index_blocks(target, indices, String::as_str),
     )
 }
 
