@@ -2246,6 +2246,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         resolution.scoped(histories),
                         state,
                         &offsets,
+                        Some(travel.operation),
                         &required,
                         true,
                     )

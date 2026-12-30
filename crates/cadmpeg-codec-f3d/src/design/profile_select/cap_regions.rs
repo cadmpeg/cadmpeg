@@ -74,6 +74,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     AsmHistoricalTransition, AsmHistory,
 };
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 const ARC_SEGMENTS: u32 = 64;
 const SAMPLE_GRID: u32 = 24;
@@ -719,6 +720,47 @@ pub(super) fn after_state_cap_offsets(
     }
 }
 
+/// Whether `face` lies on an end plane of the travel and looks to the side
+/// that no cap of `operation` looks to. A Cut leaves caps that look into the
+/// swept volume. Every other operation leaves caps that look out of it.
+/// `false` when the travel does not have two end planes, or when the state
+/// does not store the outward normal of the face.
+fn bounds_other_material(
+    frame: &PlaneFrame,
+    (topology, index): (&AsmHistoricalTopology, &HistoricalTopologyIndex<'_>),
+    face: i64,
+    offsets: &[f64],
+    operation: DesignExtrudeOperation,
+    tolerance: f64,
+) -> bool {
+    let &[first, second] = offsets else {
+        return false;
+    };
+    let (low, high) = (first.min(second), first.max(second));
+    if high - low <= tolerance {
+        return false;
+    }
+    let ParallelPlane::At(origin) = parallel_plane(index, face, frame.normal) else {
+        return false;
+    };
+    let height = frame.height(origin);
+    let out_of_volume = if (height - low).abs() <= tolerance {
+        -1.0
+    } else if (height - high).abs() <= tolerance {
+        1.0
+    } else {
+        return false;
+    };
+    let cap_side = if operation == DesignExtrudeOperation::Cut {
+        -out_of_volume
+    } else {
+        out_of_volume
+    };
+    topology
+        .outward_normal(face)
+        .is_some_and(|outward| outward.dot(frame.normal) * cap_side < 0.0)
+}
+
 /// The boundary that the union of some regions leaves.
 struct NetOutline<'a> {
     uses: Vec<&'a SketchProfileBoundaryUse>,
@@ -819,7 +861,9 @@ pub(super) fn after_state_selection(
     offsets: &[f64],
     required: &HashSet<SketchEntityId>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
+    after_state_selection_with_fallback(
+        sketch, resolution, state_id, offsets, None, required, false,
+    )
 }
 
 fn refined_samples<'a>(
@@ -871,11 +915,15 @@ struct CapEval {
     ambiguous: bool,
 }
 
+/// The regions whose outline the planar faces at `offsets` repeat, or else the
+/// other faces parallel to the Sketch when `fallback_other_parallel` is set.
+/// With an `operation`, a face that [`bounds_other_material`] is no cap.
 pub(super) fn after_state_selection_with_fallback(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     offsets: &[f64],
+    operation: Option<DesignExtrudeOperation>,
     required: &HashSet<SketchEntityId>,
     fallback_other_parallel: bool,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
@@ -969,6 +1017,12 @@ pub(super) fn after_state_selection_with_fallback(
             let exact =
                 outlines_agree(&cap, &net, entities, work, tolerance, ctx)? == Agreement::Exact;
             if !exact && !sampled_cap_outline_agrees(&cap, &net, entities, work, tolerance, ctx)? {
+                continue;
+            }
+            let state = (&*topology, &index);
+            if operation.is_some_and(|operation| {
+                bounds_other_material(&frame, state, face_entity, offsets, operation, tolerance)
+            }) {
                 continue;
             }
             if chosen
