@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ops::dressup::{
     TransitionKind,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, SpatialCurve};
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane, SpatialCurve};
 use cadmpeg_ir::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };

@@ -32,7 +32,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::queries::configured::ConfiguredFeature;
 use cadmpeg_ir::queries::state_view::CurrentResult;
@@ -47,7 +47,6 @@ use cadmpeg_lower::lowering::lowering_report;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
-use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
 use crate::stored::IR_TO_NATIVE;
 use crate::writer::write_prepare::GENERATED_NAME;

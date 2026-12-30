@@ -7,8 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign,
-    TextContent, TextLayout,
+    EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign, TextContent, TextLayout,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};

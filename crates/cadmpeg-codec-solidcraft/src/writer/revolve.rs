@@ -6,7 +6,7 @@ use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};

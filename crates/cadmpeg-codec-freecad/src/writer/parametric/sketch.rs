@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId};
+use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint, SketchEntity,
     SketchPlane, SolveState,

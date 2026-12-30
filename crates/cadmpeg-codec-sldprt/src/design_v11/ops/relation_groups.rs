@@ -11,9 +11,8 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::shared::{RunSides, Spacing};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis,
-    SketchPatternDirection, SketchPatternInstance, SketchPatternLayout, SketchPolygon,
-    SketchRelation,
+    Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+    SketchPatternInstance, SketchPatternLayout, SketchPolygon, SketchRelation,
 };
 use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity, Selection};
 use cadmpeg_ir::design::stated_relation::Statement;
