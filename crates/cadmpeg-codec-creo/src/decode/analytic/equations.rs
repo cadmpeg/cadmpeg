@@ -1563,7 +1563,11 @@ pub(in crate::decode) fn intersect_plane_with_circle(
     );
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
     let distance = dot(plane_normal, relative) / sine;
-    let contact = EPS_PLANE_CIRCLE_PARALLEL * radius;
+    // Match `line_circle_intersections`/`half_chord`'s tangency band so
+    // `a_plane_inside_the_tangency_band_states_one_point` keeps its
+    // `1 * EPSILON` (touch) vs `16 * EPSILON` (secant/miss) boundary rather
+    // than widening to the parallel-normal sine tolerance `EPS_PLANE_CIRCLE_PARALLEL`.
+    let contact = 4.5 * f64::EPSILON * radius;
     let parameters = match cadmpeg_ir::numeric::planar::line_circle_contacts(
         Point2::new(distance, 0.0),
         Point2::new(distance, radius),
@@ -2002,16 +2006,21 @@ mod tests {
     }
 
     #[test]
-    fn intersect_plane_with_circle_treats_both_sides_of_tangent_as_touch() {
-        let radius = cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius");
-        for x in [1.0 + 1.0e-12, 1.0 - 1.0e-12] {
+    fn intersect_plane_with_circle_treats_both_sides_of_tangent_band_as_touch() {
+        let radius = 4.0;
+        let last_bit = f64::EPSILON * radius;
+        for offset in [radius + last_bit, radius - last_bit] {
             let plane = PlaneEquation {
-                origin: [x, 0.0, 0.0],
+                origin: [offset, 0.0, 0.0],
                 normal: [1.0, 0.0, 0.0],
             };
-            let points =
-                super::intersect_plane_with_circle(plane, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius);
-            assert_eq!(points.len(), 1, "x={x}: {points:?}");
+            let points = super::intersect_plane_with_circle(
+                plane,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                PositiveLength::new(radius).expect("radius"),
+            );
+            assert_eq!(points.len(), 1, "offset={offset}: {points:?}");
         }
     }
 }

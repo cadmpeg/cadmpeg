@@ -270,7 +270,8 @@ fn owned_bodies(scan: &ContainerScan, ir: &CadIr, feature: u32) -> Vec<BodyId> {
             .and_modify(|owner| *owner = None)
             .or_insert(Some(row.feature_id));
     }
-    let body_owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
+    let body_owners =
+        cadmpeg_ir::topology::owners::BodyOwners::new(&ir.geometry.regions, &ir.geometry.shells);
     let (mut own, mut foreign) = (BTreeSet::new(), BTreeSet::new());
     for face in &ir.geometry.faces {
         let Some(body) = body_owners.of_face(face) else {
