@@ -238,12 +238,15 @@ fn ruled(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWor
     let axis = |back: usize| reader.pf64(end.checked_sub(back)?).ok();
     let options = [word(49)?, word(32)?, word(4)?];
     let kind = word(44)?;
-    let length = axis(28)?.hypot(axis(20)?).hypot(axis(12)?);
     let [flags, others @ ..] = options;
     let fits = kind < RULED_KINDS
         && flags.to_le_bytes().iter().all(|flag| *flag <= 1)
         && others.iter().all(|word| *word <= 1)
-        && (length - 1.0).abs() <= EPS_RULED_DIRECTION;
+        && crate::axis_tail::unit_direction_within(
+            [axis(28)?, axis(20)?, axis(12)?],
+            2.0 * EPS_RULED_DIRECTION,
+        )
+        .is_some();
     fits.then_some(SurfaceWords::Ruled {
         kind,
         options,
