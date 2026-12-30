@@ -157,8 +157,10 @@ pub(crate) fn visibgeom_payload(srf: u8, crv: u8) -> Vec<u8> {
     p.extend_from_slice(b"srf_array\0");
     p.extend_from_slice(&[0xf8, srf]);
     p.extend_from_slice(&[0xe0, 0x22, b'p', 0]);
-    p.extend_from_slice(b"crv_array\0");
-    p.extend_from_slice(&[0xf3, 0xf8, crv]);
+    if crv != 0 {
+        p.extend_from_slice(b"crv_array\0");
+        p.extend_from_slice(&[0xf3, 0xf8, crv]);
+    }
     p
 }
 
