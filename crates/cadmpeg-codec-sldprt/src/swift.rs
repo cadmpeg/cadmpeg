@@ -2717,8 +2717,8 @@ fn history_spherical_diameter_displays(
 }
 
 fn spherical_diameter_display_literals(text: &str) -> Vec<SphericalDiameterDisplay> {
-    use crate::history::literals::Mark;
-    Mark::marked_decimals(text, &[Mark::SphericalDiameter], false)
+    use crate::equation::Mark;
+    crate::history::literals::marked_decimals(text, &[Mark::SphericalDiameter], false)
         .map(|(_, token_start, parsed)| {
             let (value, decimal_places) =
                 parsed.map_or((None, None), |(value, places)| (Some(value), Some(places)));
@@ -2760,8 +2760,8 @@ fn display_value_normalizes_to(
 }
 
 fn rendered_dimension_literals(text: &str) -> Vec<RenderedDimension> {
-    use crate::history::literals::Mark;
-    Mark::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
+    use crate::equation::Mark;
+    crate::history::literals::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
         .filter_map(|(mark, _, parsed)| {
             let (value, decimal_places) = parsed?;
             let kind = match mark {

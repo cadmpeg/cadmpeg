@@ -4050,15 +4050,16 @@ fn selector_with_zero_words(r: &mut Reader<'_>, what: &str) -> Res<(Vec<V>, V)> 
 
 /// The bytes of the body selector at `at`, where it holds an identifier.
 pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let count = r
-        .pu32(at)
-        .ok()
-        .filter(|count| (1..=BODY_SELECTOR_IDS).contains(count))?;
-    usize::try_from(count)
-        .ok()?
-        .checked_mul(4)?
-        .checked_add(4)?
-        .checked_add(BODY_SELECTOR_TAIL)
+    let count = r.pu32(at).ok().filter(|count| *count != 0)?;
+    body_id_list_len(count)?.checked_add(BODY_SELECTOR_TAIL)
+}
+
+/// The bytes of a body identifier list: its `u32` count and its identifiers.
+pub(crate) fn body_id_list_len(count: u32) -> Option<usize> {
+    if count > BODY_SELECTOR_IDS {
+        return None;
+    }
+    usize::try_from(count).ok()?.checked_mul(4)?.checked_add(4)
 }
 
 /// A u16 count and that many bodies, with a body selector before a body after

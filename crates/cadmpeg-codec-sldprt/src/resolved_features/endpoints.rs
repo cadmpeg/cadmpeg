@@ -1498,10 +1498,7 @@ fn compact_legacy_embedded_coordinate_roster<'a>(
         let mut has_code_two_point = false;
         let mut has_embedded_geometry = false;
         let last = owner_offset.checked_sub(LEGACY_SKETCH_MARKER.len())?;
-        for candidate in first..=last {
-            if !sketch_marker_prefix_at(payload, candidate) {
-                continue;
-            }
+        for candidate in sketch_marker_offsets(payload, first..last.checked_add(1)?) {
             let Some(coordinates) =
                 compact_legacy_coordinate_roster_coordinates(payload, candidate)
             else {

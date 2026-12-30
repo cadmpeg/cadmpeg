@@ -198,7 +198,7 @@ fn literal_text(value: f64, unit: &Unit, stored: &str) -> Option<String> {
         [factor] if factor.power.get() == 1 => {
             LITERAL_UNITS
                 .iter()
-                .find(|(_, symbol)| *symbol == factor.symbol)?
+                .find(|(_, symbol, count)| *symbol == factor.symbol && *count == 1.0)?
                 .0
         }
         _ => return None,

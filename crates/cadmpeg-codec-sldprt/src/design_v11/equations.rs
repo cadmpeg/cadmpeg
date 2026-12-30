@@ -26,7 +26,6 @@ mod stored;
 mod translate;
 
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use crate::framed_string::text_at;
@@ -55,7 +54,7 @@ use cadmpeg_ir::SourceMeta;
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
-use crate::equation;
+use crate::equation::{self, NameMap};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
@@ -986,10 +985,7 @@ fn cached(parameter: &DesignParameter) -> Option<Value> {
     cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
-pub(super) struct Names {
-    exact: HashMap<String, Option<usize>>,
-    folded: HashMap<String, Option<usize>>,
-}
+pub(super) struct Names(NameMap<usize>);
 
 impl Names {
     fn new(parameters: &[DesignParameter], features: &[Feature]) -> Self {
@@ -997,10 +993,7 @@ impl Names {
             .iter()
             .filter_map(|feature| Some((feature.id.as_str(), feature.name.as_deref()?)))
             .collect::<HashMap<_, _>>();
-        let mut names = Self {
-            exact: HashMap::new(),
-            folded: HashMap::new(),
-        };
+        let mut names = NameMap::default();
         for (position, parameter) in parameters.iter().enumerate() {
             let Some(name) = parameter.name.as_ref() else {
                 continue;
@@ -1015,21 +1008,17 @@ impl Names {
                 }
                 Some(ParameterOwner::Container(_) | ParameterOwner::Attribute(_)) => continue,
             };
-            insert_consistent(&mut names.folded, key.to_lowercase(), position);
-            insert_consistent(&mut names.exact, key, position);
+            names.insert(&key, position);
         }
-        names
+        Self(names)
     }
 
     fn knows(&self, name: &str) -> bool {
-        self.folded.contains_key(&name.to_lowercase())
+        self.0.folded(name).is_some()
     }
 
     pub(super) fn resolve(&self, name: &str) -> Option<usize> {
-        match self.exact.get(name) {
-            Some(found) => *found,
-            None => self.folded.get(&name.to_lowercase()).copied().flatten(),
-        }
+        *self.0.exact(name).or_else(|| self.0.folded(name))?
     }
 }
 

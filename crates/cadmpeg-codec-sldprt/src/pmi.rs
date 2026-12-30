@@ -65,8 +65,6 @@ fn parameter_is_count(
         || (matches!(name, "D1" | "D2") && node.role == Role::LinearPattern)
 }
 
-const BARE_DISPLAY_MATCH_TOLERANCE: f64 = 1.0e-12;
-
 fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter) -> bool {
     let Some(crate::design_read::parameters::ParameterValue::Length(length)) = parameter.value
     else {
@@ -74,7 +72,7 @@ fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter
     };
     crate::history::literals::DisplayNumber::of(&parameter.expression).is_some_and(|shown| {
         (length.get() - shown.number).abs()
-            <= BARE_DISPLAY_MATCH_TOLERANCE * shown.number.abs().max(1.0)
+            <= crate::history::literals::EPS_STORED_DISPLAY * shown.number.abs().max(1.0)
     })
 }
 
@@ -167,7 +165,6 @@ pub(crate) fn enrich_history_parameters_with_nodes(
         let Some(Some((history_index, feature_index))) = owners.get(owner_name) else {
             continue;
         };
-        let millimetres = record.value.get() * NATIVE_TO_IR;
         let feature = &histories[*history_index].features[*feature_index];
         let empty_subtype_is_count = feature.parameters.get(name).is_some_and(|expression| {
             matches!(
@@ -179,27 +176,9 @@ pub(crate) fn enrich_history_parameters_with_nodes(
         }) || nodes
             .iter()
             .any(|node| node.native_ref == feature.id && parameter_is_count(node, name, None));
-        let expression = match dimension_subtype(record, empty_subtype_is_count) {
-            crate::design_read::parameters::PmiDimensionSubtype::Linear
-            | crate::design_read::parameters::PmiDimensionSubtype::Ordinate => {
-                format!("{millimetres}mm")
-            }
-            crate::design_read::parameters::PmiDimensionSubtype::Angle => {
-                record.value.get().to_string()
-            }
-            crate::design_read::parameters::PmiDimensionSubtype::Diameter => {
-                format!("<MOD-DIAM>{millimetres}mm")
-            }
-            crate::design_read::parameters::PmiDimensionSubtype::Radial => {
-                format!("R{millimetres}mm")
-            }
-            crate::design_read::parameters::PmiDimensionSubtype::Count => {
-                match exact_count(record.value.get()) {
-                    Some(count) => count.to_string(),
-                    None => continue,
-                }
-            }
-            crate::design_read::parameters::PmiDimensionSubtype::Native(_) => continue,
+        let subtype = dimension_subtype(record, empty_subtype_is_count);
+        let Some(expression) = dimension_expression(&subtype, record) else {
+            continue;
         };
         let parameters = &mut histories[*history_index].features[*feature_index].parameters;
         if parameters.contains_key(name) {
@@ -210,6 +189,24 @@ pub(crate) fn enrich_history_parameters_with_nodes(
         };
         parameters.insert(name, expression);
     }
+}
+
+/// The expression that a record of a known subtype states.
+fn dimension_expression(
+    subtype: &crate::design_read::parameters::PmiDimensionSubtype,
+    record: &PmiDimension,
+) -> Option<String> {
+    use crate::design_read::parameters::PmiDimensionSubtype;
+
+    let millimetres = record.value.get() * NATIVE_TO_IR;
+    Some(match subtype {
+        PmiDimensionSubtype::Linear | PmiDimensionSubtype::Ordinate => format!("{millimetres}mm"),
+        PmiDimensionSubtype::Angle => record.value.get().to_string(),
+        PmiDimensionSubtype::Diameter => format!("<MOD-DIAM>{millimetres}mm"),
+        PmiDimensionSubtype::Radial => format!("R{millimetres}mm"),
+        PmiDimensionSubtype::Count => exact_count(record.value.get())?.to_string(),
+        PmiDimensionSubtype::Native(_) => return None,
+    })
 }
 
 pub(crate) fn patch_payload(
@@ -417,69 +414,39 @@ pub(crate) fn apply_to_parameters(
         );
         let subtype = dimension_subtype(record, empty_subtype_is_count);
         let millimetres = record.value.get() * NATIVE_TO_IR;
-        let (expression, display, value) = match subtype {
-            PmiDimensionSubtype::Linear => (
-                format!("{millimetres}mm"),
-                None,
-                Some(ParameterValue::Length(
-                    Length::new(millimetres).ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(
-                            "SolidWorks projected length must be finite".into(),
-                        )
-                    })?,
-                )),
-            ),
+        let length = || {
+            Length::new(millimetres)
+                .map(ParameterValue::Length)
+                .map(Some)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::Malformed(
+                        "SolidWorks projected length must be finite".into(),
+                    )
+                })
+        };
+        let (display, value) = match subtype {
+            PmiDimensionSubtype::Linear | PmiDimensionSubtype::Ordinate => (None, length()?),
             PmiDimensionSubtype::Angle => (
-                record.value.get().to_string(),
                 None,
                 Some(ParameterValue::Angle(
                     cadmpeg_ir::scalar::Angle::from_assigned_real(record.value),
                 )),
             ),
-            PmiDimensionSubtype::Diameter => (
-                format!("<MOD-DIAM>{millimetres}mm"),
-                Some(DimensionDisplay::Diameter),
-                Some(ParameterValue::Length(
-                    Length::new(millimetres).ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(
-                            "SolidWorks projected length must be finite".into(),
-                        )
-                    })?,
-                )),
-            ),
-            PmiDimensionSubtype::Radial => (
-                format!("R{millimetres}mm"),
-                Some(DimensionDisplay::Radius),
-                Some(ParameterValue::Length(
-                    Length::new(millimetres).ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(
-                            "SolidWorks projected length must be finite".into(),
-                        )
-                    })?,
-                )),
-            ),
-            PmiDimensionSubtype::Ordinate => (
-                format!("{millimetres}mm"),
+            PmiDimensionSubtype::Diameter => (Some(DimensionDisplay::Diameter), length()?),
+            PmiDimensionSubtype::Radial => (Some(DimensionDisplay::Radius), length()?),
+            PmiDimensionSubtype::Count => (
                 None,
-                Some(ParameterValue::Length(
-                    Length::new(millimetres).ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(
-                            "SolidWorks projected length must be finite".into(),
-                        )
-                    })?,
-                )),
+                exact_count(record.value.get()).map(ParameterValue::Integer),
             ),
-            PmiDimensionSubtype::Count => {
-                let Some(count) = exact_count(record.value.get()) else {
-                    continue;
-                };
-                (
-                    count.to_string(),
-                    None,
-                    Some(ParameterValue::Integer(count)),
-                )
-            }
-            PmiDimensionSubtype::Native(_) => (record.value.get().to_string(), None, None),
+            PmiDimensionSubtype::Native(_) => (None, None),
+        };
+        // A count that is no integer has no expression.
+        let expression = match subtype {
+            PmiDimensionSubtype::Native(_) => Some(record.value.get().to_string()),
+            _ => dimension_expression(&subtype, record),
+        };
+        let Some(expression) = expression else {
+            continue;
         };
         let semantic = Pmi {
             subtype,
@@ -1202,6 +1169,13 @@ fn opaque(start: usize) -> SpannedValue<'static> {
     }
 }
 
+/// A container's stated count, when the bytes from `cursor` can hold it at
+/// `min_bytes` for each entry.
+fn bounded_items(bytes: &[u8], cursor: usize, len: usize, min_bytes: usize) -> Option<usize> {
+    let remaining = bytes.len().checked_sub(cursor)?;
+    cadmpeg_core::decode::bounded_len(u64_from_index(len), min_bytes, remaining)
+}
+
 fn parse_map<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -1211,11 +1185,8 @@ fn parse_map<'a>(
     start: usize,
     parse: Parse<'_>,
 ) -> Result<Option<SpannedValue<'a>>, CodecError> {
-    let Some(remaining) = bytes.len().checked_sub(*cursor) else {
-        return Ok(None);
-    };
     // Each entry is at least a one-byte key marker and a one-byte value marker.
-    let Some(len) = cadmpeg_core::decode::bounded_len(u64_from_index(len), 2, remaining) else {
+    let Some(len) = bounded_items(bytes, *cursor, len, 2) else {
         return Ok(None);
     };
     let mut values = BTreeMap::new();
@@ -1260,10 +1231,7 @@ fn parse_array<'a>(
     start: usize,
     parse: Parse<'_>,
 ) -> Result<Option<SpannedValue<'a>>, CodecError> {
-    let Some(remaining) = bytes.len().checked_sub(*cursor) else {
-        return Ok(None);
-    };
-    let Some(len) = cadmpeg_core::decode::bounded_len(u64_from_index(len), 1, remaining) else {
+    let Some(len) = bounded_items(bytes, *cursor, len, 1) else {
         return Ok(None);
     };
     let items = parse.shape == Shape::Items;

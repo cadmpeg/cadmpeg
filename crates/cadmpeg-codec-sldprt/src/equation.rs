@@ -35,11 +35,40 @@ pub(crate) enum Symbol {
     Comma,
 }
 
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Diameter,
+    Radius,
+    SphericalDiameter,
+    Depth,
+}
+
+impl Mark {
+    pub(crate) const fn tokens(self) -> [&'static str; 2] {
+        match self {
+            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
+            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
+            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
+            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
+        }
+    }
+
+    pub(crate) fn strip(self, text: &str) -> Option<&str> {
+        let [raw, escaped] = self.tokens();
+        text.strip_prefix(raw)
+            .or_else(|| text.strip_prefix(escaped))
+    }
+}
+
+const DIAMETER: [&str; 2] = Mark::Diameter.tokens();
+const RADIUS: [&str; 2] = Mark::Radius.tokens();
+
 const SYMBOLS: [(&str, Symbol); 20] = [
-    ("<MOD-DIAM>", Symbol::Display),
-    ("&lt;MOD-DIAM&gt;", Symbol::Display),
-    ("<MOD-RHO>", Symbol::Display),
-    ("&lt;MOD-RHO&gt;", Symbol::Display),
+    (DIAMETER[0], Symbol::Display),
+    (DIAMETER[1], Symbol::Display),
+    (RADIUS[0], Symbol::Display),
+    (RADIUS[1], Symbol::Display),
     ("\u{2300}", Symbol::Display),
     ("\u{00d8}", Symbol::Display),
     ("<=", Symbol::Comparison("<=")),
@@ -235,30 +264,37 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
     }
 
     fn sum(&mut self, depth: usize) -> Option<Tree<'a, N>> {
-        let first = self.product(depth)?;
-        let mut rest = Vec::new();
-        while let Some(Symbol::Sum(operator)) = self.symbol() {
-            self.0.next();
-            rest.push((operator, self.product(depth)?));
-        }
-        Some(if rest.is_empty() {
-            first
-        } else {
-            Tree::Sum(Box::new(first), rest)
+        self.chain(depth, Self::product, Tree::Sum, |symbol| match symbol {
+            Symbol::Sum(operator) => Some(operator),
+            _ => None,
         })
     }
 
     fn product(&mut self, depth: usize) -> Option<Tree<'a, N>> {
-        let first = self.unary(depth)?;
+        self.chain(depth, Self::unary, Tree::Product, |symbol| match symbol {
+            Symbol::Product(operator) => Some(operator),
+            _ => None,
+        })
+    }
+
+    /// A run of operands joined by operators of one rank.
+    fn chain<Op>(
+        &mut self,
+        depth: usize,
+        operand: fn(&mut Self, usize) -> Option<Tree<'a, N>>,
+        build: fn(Box<Tree<'a, N>>, Vec<(Op, Tree<'a, N>)>) -> Tree<'a, N>,
+        operator: fn(Symbol) -> Option<Op>,
+    ) -> Option<Tree<'a, N>> {
+        let first = operand(self, depth)?;
         let mut rest = Vec::new();
-        while let Some(Symbol::Product(operator)) = self.symbol() {
+        while let Some(operator) = self.symbol().and_then(operator) {
             self.0.next();
-            rest.push((operator, self.unary(depth)?));
+            rest.push((operator, operand(self, depth)?));
         }
         Some(if rest.is_empty() {
             first
         } else {
-            Tree::Product(Box::new(first), rest)
+            build(Box::new(first), rest)
         })
     }
 
@@ -359,11 +395,44 @@ impl Function {
     }
 }
 
+/// The values of `SolidWorks` names. A name reaches its value by its own
+/// letters, else without regard to letter case. A name that two values claim
+/// reaches none.
+#[derive(Debug)]
+pub(crate) struct NameMap<T> {
+    exact: HashMap<String, Option<T>>,
+    folded: HashMap<String, Option<T>>,
+}
+
+impl<T> Default for NameMap<T> {
+    fn default() -> Self {
+        Self {
+            exact: HashMap::new(),
+            folded: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> NameMap<T> {
+    pub(crate) fn insert(&mut self, name: &str, value: T) {
+        insert_consistent(&mut self.folded, name.to_lowercase(), value.clone());
+        insert_consistent(&mut self.exact, name.to_owned(), value);
+    }
+
+    pub(crate) fn exact(&self, name: &str) -> Option<&Option<T>> {
+        self.exact.get(name)
+    }
+
+    pub(crate) fn folded(&self, name: &str) -> Option<&Option<T>> {
+        self.folded.get(&name.to_lowercase())
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ParameterNames {
-    qualified: HashMap<String, Option<ParameterId>>,
-    local: HashMap<FeatureId, HashMap<String, Option<ParameterId>>>,
-    global: HashMap<String, Option<ParameterId>>,
+    qualified: NameMap<ParameterId>,
+    local: HashMap<FeatureId, NameMap<ParameterId>>,
+    global: NameMap<ParameterId>,
 }
 
 pub(crate) struct Naming<'a> {
@@ -376,47 +445,41 @@ pub(crate) struct Naming<'a> {
 
 impl ParameterNames {
     pub(crate) fn insert(&mut self, id: &ParameterId, naming: &Naming<'_>) {
-        fn insert_ref(map: &mut HashMap<String, Option<ParameterId>>, key: &str, id: &ParameterId) {
-            if map
-                .get(key)
-                .is_some_and(|existing| existing.is_none() || existing.as_ref() == Some(id))
-            {
-                return;
-            }
-            insert_consistent(map, key.to_owned(), id.clone());
-        }
         let (stated, equation_id) = match naming.equation_id {
             Some(stated) if stated.contains('@') => (Some(stated), None),
             bare => (None, bare),
         };
         if let Some(stated) = stated {
-            insert_ref(&mut self.qualified, stated, id);
+            self.qualified.insert(stated, id.clone());
         }
         for name in std::iter::once(naming.name).chain(equation_id) {
             if let Some(feature) = naming.feature_name {
                 let qualified = format!("{name}@{feature}");
-                insert_ref(&mut self.qualified, &qualified, id);
+                self.qualified.insert(&qualified, id.clone());
             }
             if let Some(feature) = naming.feature {
                 if !self.local.contains_key(feature) {
-                    self.local.insert(feature.clone(), HashMap::new());
+                    self.local.insert(feature.clone(), NameMap::default());
                 }
                 if let Some(local) = self.local.get_mut(feature) {
-                    insert_ref(local, name, id);
+                    local.insert(name, id.clone());
                 }
             }
             if naming.global {
-                insert_ref(&mut self.global, name, id);
+                self.global.insert(name, id.clone());
             }
         }
     }
 
     pub(crate) fn resolve(&self, name: &str, feature: Option<&FeatureId>) -> Option<&ParameterId> {
         let local = feature.and_then(|feature| self.local.get(feature));
-        [Some(&self.qualified), local, Some(&self.global)]
+        let scopes = [Some(&self.qualified), local, Some(&self.global)]
             .into_iter()
-            .flatten()
-            .find_map(|names| names.get(name))?
+            .flatten();
+        scopes
+            .clone()
+            .find_map(|names| names.exact(name))
+            .or_else(|| scopes.into_iter().find_map(|names| names.folded(name)))?
             .as_ref()
     }
 }

@@ -80,8 +80,25 @@ impl PmiDimension {
     }
 }
 
+/// Writes the stated ones of two optional fields as a map.
+fn serialize_optional_fields<S: serde::Serializer, A: serde::Serialize, B: serde::Serialize>(
+    serializer: S,
+    first: Option<(&'static str, A)>,
+    second: Option<(&'static str, B)>,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    if let Some((key, value)) = first {
+        map.serialize_entry(key, &value)?;
+    }
+    if let Some((key, value)) = second {
+        map.serialize_entry(key, &value)?;
+    }
+    map.end()
+}
+
 mod pmi_display_text_wire {
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -97,12 +114,13 @@ mod pmi_display_text_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let display: &Option<(String, u64)> = display.borrow();
-        let mut map = serializer.serialize_map(None)?;
-        if let Some((text, offset)) = display {
-            map.serialize_entry("display_text", text)?;
-            map.serialize_entry("display_text_offset", offset)?;
-        }
-        map.end()
+        super::serialize_optional_fields(
+            serializer,
+            display.as_ref().map(|(text, _)| ("display_text", text)),
+            display
+                .as_ref()
+                .map(|(_, offset)| ("display_text_offset", offset)),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -278,7 +296,7 @@ impl TreeParent {
 
 mod tree_parent_wire {
     use super::TreeParent;
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -294,16 +312,16 @@ mod tree_parent_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let parent: &Option<TreeParent> = parent.borrow();
-        let mut map = serializer.serialize_map(None)?;
-        if let Some(parent) = parent {
-            if let Some(record) = parent.record_id() {
-                map.serialize_entry("tree_parent", record)?;
-            }
-            if let Some(source) = parent.source_id() {
-                map.serialize_entry("parent_source_id", &source)?;
-            }
-        }
-        map.end()
+        let parent = parent.as_ref();
+        super::serialize_optional_fields(
+            serializer,
+            parent
+                .and_then(TreeParent::record_id)
+                .map(|record| ("tree_parent", record)),
+            parent
+                .and_then(TreeParent::source_id)
+                .map(|source| ("parent_source_id", source)),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -1537,7 +1555,7 @@ impl SketchInputLinks {
 
 mod sketch_input_links_wire {
     use super::{SketchInputLink, SketchInputLinks};
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -1553,12 +1571,12 @@ mod sketch_input_links_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let links: &Option<SketchInputLinks> = links.borrow();
-        let mut map = serializer.serialize_map(Some(if links.is_some() { 2 } else { 0 }))?;
-        if let Some(links) = links {
-            map.serialize_entry("links", links.entries())?;
-            map.serialize_entry("link_selector", &links.selector())?;
-        }
-        map.end()
+        let links = links.as_ref();
+        super::serialize_optional_fields(
+            serializer,
+            links.map(|links| ("links", links.entries())),
+            links.map(|links| ("link_selector", links.selector())),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -2053,7 +2071,7 @@ pub(crate) fn principal_plane_with_siblings(
             })
         })
     };
-    if !complete_triplet(2) {
+    if !complete_triplet(PrincipalPlane::ORDINALS[0]) {
         return (!complete_triplet(3))
             .then(|| principal_plane(feature))
             .flatten();

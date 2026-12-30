@@ -2,7 +2,7 @@
 //! Length, angle, vector, and parameter-literal parse/format helpers.
 
 use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
-use crate::equation;
+use crate::equation::{self, Mark};
 use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
@@ -11,8 +11,6 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
 
 const EPS_LITERALS_VALID_PLANE_FRAME_E9: f64 = 1.0e-9;
-const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
-const EPS_LITERALS_PARSE_LENGTH_MM_E7: f64 = 1.0e-7;
 const EPS_LITERALS_FORMAT_F64_LITERAL_E6: f64 = 1.0e-6;
 
 pub(crate) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
@@ -57,28 +55,14 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
     let (value, display_length) =
         strip_dimension_sign(value).map_or((value, false), |(_, value)| (value.trim(), true));
-    for (suffix, scale) in [
-        ("uin", 25.4e-6),
-        ("mil", 0.0254),
-        ("mm", 1.0),
-        ("cm", 10.0),
-        ("in", MM_PER_INCH),
-        ("ft", 304.8),
-        ("nm", EPS_LITERALS_PARSE_LENGTH_MM_E6),
-        ("um", 1.0e-3),
-        ("µm", 1.0e-3),
-        ("μm", 1.0e-3),
-        ("Å", EPS_LITERALS_PARSE_LENGTH_MM_E7),
-        ("A", EPS_LITERALS_PARSE_LENGTH_MM_E7),
-        ("km", 1.0e6),
-        ("m", 1000.0),
-    ] {
-        if let Some(number) = value.strip_suffix(suffix) {
+    if let Some((number, unit, factor)) = strip_unit(value) {
+        let (scale, quantity) = unit.canonical();
+        if quantity == Quantity::LENGTH {
             return number
                 .trim()
                 .parse::<f64>()
                 .ok()
-                .and_then(|value| Length::new(value * scale));
+                .and_then(|value| Length::new(value * factor * scale));
         }
     }
     if let Some(number) = value.strip_suffix('"') {
@@ -355,76 +339,49 @@ fn strip_dimension_fit(text: &str) -> Option<&str> {
         .then(|| nominal.trim_end())
 }
 
-/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Mark {
-    Diameter,
-    Radius,
-    SphericalDiameter,
-    Depth,
-}
-
-impl Mark {
-    const fn tokens(self) -> [&'static str; 2] {
-        match self {
-            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
-            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
-            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
-            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
-        }
-    }
-
-    pub(crate) fn strip(self, text: &str) -> Option<&str> {
-        let [raw, escaped] = self.tokens();
-        text.strip_prefix(raw)
-            .or_else(|| text.strip_prefix(escaped))
-    }
-
-    /// Yield `(mark, token_start, parsed_decimal_and_places)` for every
-    /// occurrence of each requested mark in `text`.
-    pub(crate) fn marked_decimals<'a>(
-        text: &'a str,
-        marks: &'a [Self],
-        allow_sign: bool,
-    ) -> impl Iterator<Item = (Self, usize, Option<(cadmpeg_ir::scalar::PositiveReal, u32)>)> + 'a
-    {
-        marks.iter().copied().flat_map(move |mark| {
-            mark.tokens().into_iter().flat_map(move |token| {
-                let mut start = 0;
-                std::iter::from_fn(move || {
-                    let relative = text.get(start..)?.find(token)?;
-                    let token_start = start.checked_add(relative)?;
-                    let token_end = token_start.checked_add(token.len())?;
-                    start = token_end;
-                    let literal = text.get(token_end..)?.trim_start();
-                    let end = literal
-                        .bytes()
-                        .position(|byte| {
-                            !byte.is_ascii_digit()
-                                && byte != b'.'
-                                && (!allow_sign || !matches!(byte, b'+' | b'-'))
-                        })
-                        .unwrap_or(literal.len());
-                    let value_text = literal.get(..end).unwrap_or_default();
-                    let parsed = value_text.split_once('.').and_then(|(whole, fractional)| {
-                        if fractional.is_empty()
-                            || !fractional.bytes().all(|byte| byte.is_ascii_digit())
-                            || (!allow_sign
-                                && (whole.is_empty()
-                                    || !whole.bytes().all(|byte| byte.is_ascii_digit())))
-                        {
-                            return None;
-                        }
-                        let value =
-                            cadmpeg_ir::scalar::PositiveReal::new(value_text.parse::<f64>().ok()?)?;
-                        let places = u32::try_from(fractional.len()).ok()?;
-                        Some((value, places))
-                    });
-                    Some((mark, token_start, parsed))
-                })
+/// Yield `(mark, token_start, parsed_decimal_and_places)` for every
+/// occurrence of each requested mark in `text`.
+pub(crate) fn marked_decimals<'a>(
+    text: &'a str,
+    marks: &'a [Mark],
+    allow_sign: bool,
+) -> impl Iterator<Item = (Mark, usize, Option<(cadmpeg_ir::scalar::PositiveReal, u32)>)> + 'a {
+    marks.iter().copied().flat_map(move |mark| {
+        mark.tokens().into_iter().flat_map(move |token| {
+            let mut start = 0;
+            std::iter::from_fn(move || {
+                let relative = text.get(start..)?.find(token)?;
+                let token_start = start.checked_add(relative)?;
+                let token_end = token_start.checked_add(token.len())?;
+                start = token_end;
+                let literal = text.get(token_end..)?.trim_start();
+                let end = literal
+                    .bytes()
+                    .position(|byte| {
+                        !byte.is_ascii_digit()
+                            && byte != b'.'
+                            && (!allow_sign || !matches!(byte, b'+' | b'-'))
+                    })
+                    .unwrap_or(literal.len());
+                let value_text = literal.get(..end).unwrap_or_default();
+                let parsed = value_text.split_once('.').and_then(|(whole, fractional)| {
+                    if fractional.is_empty()
+                        || !fractional.bytes().all(|byte| byte.is_ascii_digit())
+                        || (!allow_sign
+                            && (whole.is_empty()
+                                || !whole.bytes().all(|byte| byte.is_ascii_digit())))
+                    {
+                        return None;
+                    }
+                    let value =
+                        cadmpeg_ir::scalar::PositiveReal::new(value_text.parse::<f64>().ok()?)?;
+                    let places = u32::try_from(fractional.len()).ok()?;
+                    Some((value, places))
+                });
+                Some((mark, token_start, parsed))
             })
         })
-    }
+    })
 }
 
 pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
@@ -458,7 +415,7 @@ pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a
         let quoted = equation::quoted(name);
         let unit = LITERAL_UNITS
             .iter()
-            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
+            .any(|(unit, ..)| name.eq_ignore_ascii_case(unit));
         for suffix in [quoted.as_str(), name] {
             if unit && suffix == *name {
                 continue;
@@ -483,19 +440,37 @@ pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a
     text
 }
 
-pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol); 11] = [
-    ("deg", UnitSymbol::Deg),
-    ("rad", UnitSymbol::Rad),
-    ("mm", UnitSymbol::Mm),
-    ("cm", UnitSymbol::Cm),
-    ("km", UnitSymbol::Km),
-    ("um", UnitSymbol::Um),
-    ("nm", UnitSymbol::Nm),
-    ("in", UnitSymbol::In),
-    ("ft", UnitSymbol::Ft),
-    ("\u{00b0}", UnitSymbol::Deg),
-    ("m", UnitSymbol::M),
+/// The unit words of a number in SOLIDWORKS text: the suffix, the unit it
+/// names, and the count of that unit in one of the suffix. A suffix stands
+/// before every suffix that ends it, and the first row of a unit has count 1.
+pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol, f64); 19] = [
+    ("deg", UnitSymbol::Deg, 1.0),
+    ("rad", UnitSymbol::Rad, 1.0),
+    ("mm", UnitSymbol::Mm, 1.0),
+    ("cm", UnitSymbol::Cm, 1.0),
+    ("km", UnitSymbol::Km, 1.0),
+    ("um", UnitSymbol::Um, 1.0),
+    ("\u{b5}m", UnitSymbol::Um, 1.0),
+    ("\u{3bc}m", UnitSymbol::Um, 1.0),
+    ("nm", UnitSymbol::Nm, 1.0),
+    ("uin", UnitSymbol::In, 1.0e-6),
+    ("in", UnitSymbol::In, 1.0),
+    ("ft", UnitSymbol::Ft, 1.0),
+    ("yd", UnitSymbol::Yd, 1.0),
+    ("mil", UnitSymbol::In, 1.0e-3),
+    ("mi", UnitSymbol::Mi, 1.0),
+    ("\u{c5}", UnitSymbol::Nm, 0.1),
+    ("A", UnitSymbol::Nm, 0.1),
+    ("\u{00b0}", UnitSymbol::Deg, 1.0),
+    ("m", UnitSymbol::M, 1.0),
 ];
+
+/// `text` before its unit word, the unit, and the count of the unit in one.
+pub(crate) fn strip_unit(text: &str) -> Option<(&str, UnitSymbol, f64)> {
+    LITERAL_UNITS
+        .iter()
+        .find_map(|&(suffix, unit, factor)| Some((text.strip_suffix(suffix)?, unit, factor)))
+}
 
 /// A literal of one number with a unit the vocabulary names, a Boolean, or a
 /// global variable's bare number, which is dimensionless: its tree, kind, and
@@ -520,10 +495,10 @@ pub(crate) fn literal(
             cadmpeg_ir::design::parameter::ParameterValue::Boolean(flag),
         ));
     }
-    let (number, unit) = LITERAL_UNITS
-        .iter()
-        .find_map(|(suffix, symbol)| Some((text.strip_suffix(suffix)?, Some(*symbol))))
-        .unwrap_or((text, None));
+    let (number, unit, factor) = match strip_unit(text) {
+        Some((number, unit, factor)) => (number, Some(unit), factor),
+        None => (text, None, 1.0),
+    };
     let number = number.trim();
     if number.is_empty()
         || !number
@@ -535,7 +510,8 @@ pub(crate) fn literal(
     let signed = number
         .parse::<f64>()
         .ok()
-        .filter(|value| value.is_finite())?;
+        .filter(|value| value.is_finite())?
+        * factor;
     let (kind, value) = match unit {
         Some(symbol) => {
             let (scale, quantity) = symbol.canonical();
