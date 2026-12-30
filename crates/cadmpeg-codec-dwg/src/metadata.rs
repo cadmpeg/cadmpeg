@@ -605,20 +605,29 @@ fn extract_preview_payload(
     }
     match code {
         6 if slice.get(..4) == Some(PNG_SIGNATURE.as_slice()) => {
-            let out = ctx.retained_copy(slice, "dwg preview png")?;
-            Ok(Some(("preview.png", "image/png", out)))
+            if ctx.admit_optional(len_u64, 1, "dwg preview png").is_err() {
+                return Ok(None);
+            }
+            Ok(Some(("preview.png", "image/png", slice.to_vec())))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
             let Ok(out) = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES)
             else {
                 return Ok(None);
             };
-            ctx.retain_bytes(u64_from_index(out.len()), "dwg preview bmp")?;
+            if ctx
+                .admit_optional(u64_from_index(out.len()), 1, "dwg preview bmp")
+                .is_err()
+            {
+                return Ok(None);
+            }
             Ok(Some(("preview.bmp", "image/bmp", out)))
         }
         3 => {
-            let out = ctx.retained_copy(slice, "dwg preview wmf")?;
-            Ok(Some(("preview.wmf", "image/wmf", out)))
+            if ctx.admit_optional(len_u64, 1, "dwg preview wmf").is_err() {
+                return Ok(None);
+            }
+            Ok(Some(("preview.wmf", "image/wmf", slice.to_vec())))
         }
         _ => Ok(None),
     }

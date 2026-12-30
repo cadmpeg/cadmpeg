@@ -1691,10 +1691,11 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
     if parts.next().is_some() || !number.is_finite() || number <= 0.0 {
         return None;
     }
+    const MM_PER_IN: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
     Some(match units {
         "mm" => number,
-        "tpi" => 25.4 / number,
-        _ => number * 25.4,
+        "tpi" => MM_PER_IN / number,
+        _ => number * MM_PER_IN,
     })
 }
 

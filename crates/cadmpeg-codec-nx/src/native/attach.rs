@@ -1308,7 +1308,9 @@ fn attach_feature_operations(
     let length_scale = match assembly_occurrences::part_length_unit(
         model.om.expressions.iter().map(|exp| &exp.unit),
     ) {
-        assembly_occurrences::PartLengthUnit::Inch => 25.4,
+        assembly_occurrences::PartLengthUnit::Inch => {
+            cadmpeg_ir::design::units::UnitSymbol::In.canonical().0
+        }
         _ => 1.0,
     };
     let model_projection =

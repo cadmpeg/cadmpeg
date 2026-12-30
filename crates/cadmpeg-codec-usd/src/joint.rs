@@ -101,7 +101,7 @@ pub(crate) struct DriveFactors {
 
 impl DriveFactors {
     pub(crate) fn for_axis(axis: DriveAxis, millimetres: f64, kilograms: f64) -> Self {
-        let radians = std::f64::consts::PI / 180.0;
+        let radians = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
         let [position, response, limit] = match axis {
             DriveAxis::Rotation { .. } => [
                 Quantity::of(0, 0, 1, 0),
@@ -130,7 +130,12 @@ pub(crate) fn real_option_factor(name: &str, millimetres: f64, kilograms: f64) -
         "physics:coneAngle0Limit" | "physics:coneAngle1Limit" => Quantity::of(0, 0, 1, 0),
         _ => return None,
     };
-    Some(quantity.factor(millimetres, kilograms, std::f64::consts::PI / 180.0, 1.0))
+    Some(quantity.factor(
+        millimetres,
+        kilograms,
+        cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
+        1.0,
+    ))
 }
 
 pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
@@ -141,12 +146,15 @@ pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
 fn axis_limits(freedom: DriveAxis, limits: [Option<f64>; 2], scale: f64) -> Option<AxisLimits> {
     let scaled = |factor: f64| limits.map(|bound| bound.map(|v| v * factor));
     match freedom {
-        DriveAxis::Rotation { axis } => bounds(scaled(std::f64::consts::PI / 180.0), Angle::new)
-            .map(|limits| AxisLimits::Rotation {
-                axis,
-                limits: Some(limits),
-                rest: None,
-            }),
+        DriveAxis::Rotation { axis } => bounds(
+            scaled(cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0),
+            Angle::new,
+        )
+        .map(|limits| AxisLimits::Rotation {
+            axis,
+            limits: Some(limits),
+            rest: None,
+        }),
         DriveAxis::Translation { axis } => {
             bounds(scaled(scale), Length::new).map(|limits| AxisLimits::Translation {
                 axis,
