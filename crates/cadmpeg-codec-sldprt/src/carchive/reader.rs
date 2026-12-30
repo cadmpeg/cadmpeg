@@ -1171,6 +1171,11 @@ impl WalkedEntity {
         }
     }
 
+    /// Whether it names an edge with a reference that has no list.
+    pub(crate) fn is_unlisted_edge(&self) -> bool {
+        self.is_edge() && !matches!(self, Self::Edge(_))
+    }
+
     /// Whether it names an edge.
     pub(crate) fn names_edge(&self) -> bool {
         match self {
@@ -1489,6 +1494,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
     edge_sides: Vec<(usize, Vec<WalkedFaceHop>)>,
+    /// The edges with a reference that has no list, such as an identity of the edge itself, each
+    /// with the lists of the two faces that bound it.
+    pub(crate) unlisted_edges: Vec<(WalkedEntity, [Vec<u32>; 2])>,
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
@@ -1812,6 +1820,7 @@ snapshot_fields! {
         edge_refs,
         edge_identities,
         edge_sides,
+        unlisted_edges,
         threads,
         flat_faces,
         flange_edges,
@@ -1915,6 +1924,7 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             edge_identities: Vec::new(),
             edge_sides: Vec::new(),
+            unlisted_edges: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
             flange_edges: Vec::new(),
@@ -2940,6 +2950,10 @@ impl<'b> Reader<'b> {
                     .contains(&&*class)
                     .then(|| self.numbered_body())
             });
+            let unlisted = entity.as_ref().filter(|entity| entity.is_unlisted_edge());
+            if let Some((edge, faces)) = unlisted.zip(self.edge_faces_in(at..self.p)) {
+                self.unlisted_edges.push((edge.clone(), faces));
+            }
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
@@ -3925,6 +3939,17 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn edge_ref_in(&self, span: std::ops::Range<usize>) -> Option<Vec<Vec<u32>>> {
         only_in(&self.edge_refs, &span).cloned()
+    }
+
+    /// The lists of the two faces that bound the one edge that the bytes `span` refer to.
+    pub(crate) fn edge_faces_in(&self, span: std::ops::Range<usize>) -> Option<[Vec<u32>; 2]> {
+        if let Some([first, second, ..]) = only_in(&self.edge_refs, &span).map(Vec::as_slice) {
+            return Some([first.clone(), second.clone()]);
+        }
+        let [first, second, ..] = only_in(&self.edge_sides, &span)?.as_slice() else {
+            return None;
+        };
+        Some([first.list()?, second.list()?])
     }
 
     pub(crate) fn note_edge_identity(&mut self, marker: usize, before: usize) {

@@ -1255,7 +1255,7 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
 
 #[test]
 fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
-    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};
+    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedFaceHop, WalkedList};
     use crate::resolved_features::profiles::ExactProfiles;
 
     let ir = part_with_history(
@@ -1270,20 +1270,39 @@ fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
     let lane = &native.feature_input_lanes[0];
     let name = lane.names.iter().find(|name| name.value == "Chamfer1");
     let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
-    for (lists, stated) in [
-        (vec![vec![walked.clone()], vec![], vec![]], true),
-        (vec![vec![walked], vec![face], vec![]], false),
-        (vec![], false),
+    let own = |id: u8| WalkedFaceHop {
+        class: "moSimpleEdgeIdRep_c".to_owned(),
+        fid: 42,
+        ts: 7,
+        own: vec![id, 0, 0, 0],
+        wraps: None,
+    };
+    let identity = |id| Some(WalkedEntity::Identity(Box::new(own(id))));
+    let beside = || Some(WalkedEntity::Beside(vec![own(3), own(4)]));
+    let bounding = Some(WalkedEntity::Face(list(1)));
+    let whole = || vec![vec![], vec![bounding.clone()], vec![]];
+    for (lists, selected, side, stated) in [
+        (vec![vec![walked.clone()], vec![], vec![]], None, 1, true),
+        (vec![vec![walked], vec![face], vec![]], None, 1, false),
+        (vec![], None, 1, false),
+        (vec![vec![identity(1)], vec![], vec![]], None, 1, true),
+        (vec![vec![identity(2)], vec![], vec![]], None, 1, false),
+        (vec![vec![beside()], vec![], vec![]], None, 1, true),
+        (whole(), Some(bounding.clone()), 0, true),
+        (whole(), Some(bounding.clone()), 1, false),
     ] {
         let mut exact = ExactProfiles::default();
         let lists = lists.into_iter().map(|members| WalkedList { at, members });
         walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
         let chamfer = WalkedChamfer {
             name: "Chamfer1".to_owned(),
-            selected: Vec::new(),
+            selected: selected.into_iter().collect(),
             edge: edge.clone(),
-            reference: Some(1),
+            reference: Some(side),
         };
+        let unlisted = [identity(1), beside()].into_iter().flatten();
+        walk_of(&mut exact, &lane.id).unlisted_edges =
+            unlisted.map(|edge| (edge, [list(1), list(2)])).collect();
         walk_of(&mut exact, &lane.id).chamfers = vec![chamfer];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
