@@ -403,7 +403,10 @@ fn a_block_that_is_no_straight_edge_gives_none() {
     }
     // Another word than zero ends the block, or the record ends in it.
     let rail = rail([0.125, 0.5]);
-    assert_eq!(only_ends("Edge", &[&rail[..], &[0, 1, 0, 0]].concat()), None);
+    assert_eq!(
+        only_ends("Edge", &[&rail[..], &[0, 1, 0, 0]].concat()),
+        None
+    );
     assert_eq!(only_ends("Edge", &[&rail[..], &[0]].concat()), None);
 }
 

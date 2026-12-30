@@ -94,4 +94,10 @@ pub(crate) struct WalkedStartTags {
     pub(crate) ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
     pub(crate) starts: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
     pub(crate) types: std::collections::HashMap<String, Vec<(usize, u32)>>,
+    /// The plane of each flat face of another document that an end names, by
+    /// the lane and the offset of the marker of its reference.
+    pub(crate) planes: std::collections::HashMap<
+        String,
+        std::collections::HashMap<usize, cadmpeg_ir::geometry::analytic::PlaneSurface>,
+    >,
 }

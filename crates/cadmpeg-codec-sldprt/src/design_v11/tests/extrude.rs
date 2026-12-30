@@ -600,7 +600,9 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
 #[test]
 fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly() {
     use crate::carchive::reader::{ComponentPath, ForeignEntity};
-    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    use cadmpeg_ir::design::selection::{PickContext, StepRef, Witness};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::InlineSurface;
 
     let place = |instance: &str| {
         Some(std::sync::Arc::new(ComponentPath {
@@ -609,7 +611,7 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
             configuration: Some("Default".into()),
         }))
     };
-    let to_face = |target| {
+    let to_face = |target, plane: Option<PlaneSurface>| {
         ended(
             &[],
             Some(Termination::Face {
@@ -622,12 +624,19 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
                         target,
                         own: place("Belt-1"),
                     }),
+                    plane: plane.map(Box::new),
                 }),
                 identity: "face".into(),
             }),
         )
     };
-    let boss = to_face(place("Plate-2"));
+    let plane = PlaneSurface::try_new(
+        Point3::new(4.0, 5.0, 6.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let boss = to_face(place("Plate-2"), Some(plane));
     let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
         panic!("a face limit: {:?}", boss.extrude.span);
     };
@@ -638,6 +647,13 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
         panic!("one face")
     };
     assert!(matches!(pick.target, PickTarget::Native { within: None }));
+    // The stored plane is a witness beside the native name.
+    assert!(pick.native.is_some());
+    let witness = Witness {
+        surface: Some(InlineSurface::Plane(plane)),
+        ..Witness::default()
+    };
+    assert_eq!(pick.witness, Some(witness));
     let Some(PickContext::InContext {
         assembly,
         own: Some(own),
@@ -666,7 +682,16 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
     assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
 
-    let boss = to_face(None);
+    let boss = to_face(place("Plate-2"), None);
+    let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
+        panic!("a face limit: {:?}", boss.extrude.span);
+    };
+    let Picks::Named(picks) = &target.picks else {
+        panic!("a named face")
+    };
+    assert_eq!(picks[0].witness, None);
+
+    let boss = to_face(None, Some(plane));
     assert!(boss.unread("the face an extrude ends at"));
 }
 

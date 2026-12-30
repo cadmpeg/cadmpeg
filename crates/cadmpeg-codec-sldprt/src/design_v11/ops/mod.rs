@@ -627,7 +627,8 @@ impl Out {
         foreign(
             SldprtLossCode::DesignInContextCopyUnread,
             &self.foreign.picked,
-            "the geometry that the part backs up with the reference stays in the native stream",
+            "of the geometry that the part backs up with the reference, only the plane of a flat \
+             face that an extrude ends at is read; the rest stays in the native stream",
         );
         foreign(
             SldprtLossCode::DesignInContextConfigurationAssumed,
