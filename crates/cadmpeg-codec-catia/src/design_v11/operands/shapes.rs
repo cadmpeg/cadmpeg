@@ -565,9 +565,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(None);
         };
         let mut guides = self.targets(inputs, "Guide")?;
+        let first_missing = matches!(self.record_slots(inputs, "Guide").first(), Some(None));
         let path = match self.only(inputs, "Spine")? {
             Some(spine) => spine,
-            None if guides.is_empty() => return Ok(None),
+            None if guides.is_empty() || first_missing => return Ok(None),
             None => guides.remove(0),
         };
         guides.retain(|guide| *guide != path);
@@ -582,6 +583,9 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn line_section(&self, variant: &NamedRecord<'a>) -> Result<Option<SweptSection>, CodecError> {
         let mut guides = self.targets(variant, "GuideCrv")?.into_iter();
+        if matches!(self.record_slots(variant, "GuideCrv").first(), Some(None)) {
+            return Ok(None);
+        }
         let (Some(guide), second) = (guides.next(), guides.next()) else {
             return Ok(None);
         };
@@ -1310,15 +1314,18 @@ impl<'r, 'a> Reader<'r, 'a> {
         let mut elements = Vec::<Target>::new();
         let mut seen = BTreeSet::new();
         let mut listed = 0_usize;
-        for trimmed in self.records(record, "Trimmed") {
+        for trimmed in self.record_slots(record, "Trimmed") {
+            listed = listed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA trim element count overflows usize"))?;
+            let Some(trimmed) = trimmed else {
+                continue;
+            };
             let mut stated = if trimmed.class() == "GSMTrimElement" {
                 self.targets(trimmed, "Elements")?
             } else {
                 Vec::new()
             };
-            listed = listed
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("CATIA trim element count overflows usize"))?;
             if stated.is_empty() {
                 stated.extend(self.itself(trimmed)?);
             }

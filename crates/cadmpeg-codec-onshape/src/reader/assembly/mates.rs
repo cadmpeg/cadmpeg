@@ -539,28 +539,28 @@ fn quantities(
         ids.insert(name);
     }
     for ((turns, axis), pair) in limits {
-        if let [Some(min), Some(max)] = &pair {
-            if min.value.zip(max.value).is_some_and(|(min, max)| min > max) {
-                ids.extend([min.name.clone(), max.name.clone()]);
-                continue;
-            }
-        }
-        let named = pair
-            .each_ref()
-            .map(|bound| Some(bound.as_ref()?.id.clone()));
-        mate.limits.push(if turns {
-            AxisLimits::Rotation {
-                axis,
-                limits: Some(bounds(named)),
-                rest: None,
-            }
-        } else {
-            AxisLimits::Translation {
-                axis,
-                limits: Some(bounds(named)),
-                rest: None,
-            }
+        let [min, max] = pair.each_ref().map(|bound| {
+            let bound = bound.as_ref()?;
+            Some((Dimension::Parameter(bound.id.clone()), bound.value))
         });
+        let limit = if turns {
+            Bounds::dimensioned(min, max).map(|limits| AxisLimits::Rotation {
+                axis,
+                limits,
+                rest: None,
+            })
+        } else {
+            Bounds::dimensioned(min, max).map(|limits| AxisLimits::Translation {
+                axis,
+                limits,
+                rest: None,
+            })
+        };
+        let Ok(limit) = limit else {
+            ids.extend(pair.into_iter().flatten().map(|bound| bound.name));
+            continue;
+        };
+        mate.limits.push(limit);
         mate.parameters.extend(pair.into_iter().flatten());
     }
     if !mate.limits.is_empty() {
@@ -575,14 +575,6 @@ fn quantities(
         ids: ids.into_iter().collect(),
         partial,
     })
-}
-
-fn bounds<Q>([min, max]: [Option<ParameterId>; 2]) -> Bounds<Q> {
-    Bounds {
-        min: min.map(Dimension::Parameter),
-        max: max.map(Dimension::Parameter),
-        ..Bounds::new()
-    }
 }
 
 fn name_tokens(name: &str) -> Vec<String> {

@@ -17,7 +17,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::design::construction::{kinds, Construction};
+use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
 use crate::design::ids::{FeatureId, ParameterId};
@@ -27,7 +27,9 @@ use crate::design::ops::shared::{
 };
 use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
-use crate::design::selection::{OrderedSelection, SetSelection};
+use crate::design::selection::{
+    Members, OrderedSelection, PickTarget, Picks, Selection, SetSelection,
+};
 use crate::ids::OccurrenceId;
 use crate::provenance::ExternalDocument;
 use crate::scalar::{Angle, FiniteReal, Length, NonNegativeLength, NonZeroReal, PositiveLength};
@@ -443,6 +445,37 @@ pub enum SplitTool {
     /// Each target's outline seen along the direction: on each target face,
     /// the curves where the face's normal is perpendicular to the direction.
     Silhouette(Box<Construction<kinds::Direction>>),
+}
+
+impl SplitTool {
+    /// The tools that `tools` name: the plane tool where they are one datum
+    /// or origin plane alone, else tool geometry. A plane tool has no
+    /// `extend`.
+    #[must_use]
+    pub fn of(tools: SetSelection, extend: Option<ToolExtension>) -> Self {
+        let plane = match &tools.picks {
+            Picks::Named(picks) => match picks.as_slice() {
+                [pick] => matches!(
+                    pick.target,
+                    PickTarget::Datum { .. } | PickTarget::Principal { .. }
+                )
+                .then(|| pick.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        match plane {
+            Some(pick) => Self::Plane(Box::new(Construction::new(
+                vec![ConstructionInput::coincident(Selection {
+                    at: tools.at,
+                    picks: Picks::Named(Members::one(pick)),
+                    native: tools.native,
+                })],
+                None,
+            ))),
+            None => Self::Geometry { tools, extend },
+        }
+    }
 }
 
 /// Whether a split's cut continues past where its tool reaches.

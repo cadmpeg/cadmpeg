@@ -302,10 +302,10 @@ pub(super) fn threads<'a>(
 }
 
 fn standard(profile: Option<&str>, designation: &str) -> Option<StandardSize> {
-    Some(StandardSize {
-        size: Some(Dimension::Literal(NonBlankString::new(designation)?)),
-        ..StandardSize::new(NonBlankString::new(profile?)?)
-    })
+    Some(StandardSize::sized(
+        NonBlankString::new(profile?)?,
+        Some(NonBlankString::new(designation)?),
+    ))
 }
 
 fn cylinder_face(

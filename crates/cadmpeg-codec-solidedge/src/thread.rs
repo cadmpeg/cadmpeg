@@ -208,22 +208,22 @@ fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
     Some(ParsedProp { thread, depth_mode })
 }
 
-pub(crate) fn standard_size(designation: String, standard: Option<String>) -> Option<StandardSize> {
-    let designation = NonBlankString::new(designation)?;
-    Some(match standard.and_then(NonBlankString::new) {
-        Some(std_name) => StandardSize {
-            standard: std_name,
-            kind: None,
-            size: Some(Dimension::Literal(designation)),
-            class: None,
-        },
-        None => StandardSize {
-            standard: designation,
-            kind: None,
-            size: None,
-            class: None,
-        },
-    })
+/// The size of the designation in the stored standard. `None` where no
+/// standard name is stored: a size names its standard.
+pub(crate) fn standard_size(
+    designation: &NonBlankString,
+    standard: Option<String>,
+) -> Option<StandardSize> {
+    let standard = standard.and_then(NonBlankString::new)?;
+    Some(StandardSize::sized(standard, Some(designation.clone())))
+}
+
+/// The native option that keeps a designation of no stored standard.
+pub(crate) fn designation_option(designation: NonBlankString) -> (CodecName, NativeOption) {
+    (
+        cadmpeg_ir::codec_name!("solidedge:thread-designation"),
+        NativeOption::Text(Dimension::Literal(designation)),
+    )
 }
 
 struct ThreadRead {
@@ -335,11 +335,15 @@ fn read_thread(
         unread_fields.push("depth");
     }
 
-    let standard_absent = parsed.thread.standard.is_none();
-    let standard = standard_size(parsed.thread.designation, parsed.thread.standard)
-        .ok_or("thread designation is blank")?;
+    let designation =
+        NonBlankString::new(parsed.thread.designation).ok_or("thread designation is blank")?;
+    let standard = standard_size(&designation, parsed.thread.standard);
+    let standard_absent = standard.is_none();
+    if standard_absent {
+        native_options.extend([designation_option(designation)]);
+    }
     let spec = ThreadSpec {
-        standard: Some(standard),
+        standard,
         major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),
         minor_diameter: PositiveLength::new(parsed.thread.minor_mm).map(Dimension::Literal),
         length,
@@ -388,8 +392,8 @@ pub(crate) fn project(
                 )));
             }
             let standard_note = if read.standard_absent {
-                "; no thread standard name is stored, so the designation is placed in \
-                 standard with size omitted and metric scale is assumed"
+                "; no thread standard name is stored, so the designation is kept as a \
+                 native option and metric scale is assumed"
             } else {
                 ""
             };

@@ -18,7 +18,7 @@ use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity}
 use super::placements::principal;
 use super::selections::{self, Reach};
 use crate::operation::Placed;
-use crate::operation::{Definition, Input, Pick, PrincipalPlane, Reference, Target};
+use crate::operation::{Definition, Input, PrincipalPlane, Reference, Target};
 
 pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
@@ -140,21 +140,5 @@ fn reference(stated: &Reference, reach: Reach<'_>) -> Result<InputReference, Cod
         Reference::Frame(stated) => InputReference::Built(Box::new(AnyConstruction::Frame(
             construction(inputs(stated, reach)?, None),
         ))),
-    })
-}
-
-pub(super) fn on_support(
-    support: &Target,
-    reach: Reach<'_>,
-) -> Result<ConstructionInput, CodecError> {
-    Ok(ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(
-            reach.picks(&[Pick::Record(support.clone())])?,
-        )),
-        ..ConstructionInput::new()
     })
 }
