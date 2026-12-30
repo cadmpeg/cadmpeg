@@ -798,7 +798,7 @@ pub(in crate::validate) fn check_child_list_reciprocity(
             |l| l.id.as_str(),
             |c| c.id.as_str(),
             |c| c.owner_loop.as_str(),
-            |l| l.coedges().map(cadmpeg_ir::ids::CoedgeId::as_str),
+            |l| l.coedges().iter().map(cadmpeg_ir::ids::CoedgeId::as_str),
             ("loop", "coedge"),
             |_, _, _| {},
             |_, _| {},

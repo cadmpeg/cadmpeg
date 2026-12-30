@@ -218,7 +218,14 @@ struct ReferenceTargets<'a> {
 fn check_entity<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     entity: &T,
-    targets: &ReferenceTargets<'_>,
+    (design, resolved): (
+        &std::collections::HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,
+        &std::collections::HashMap<
+            String,
+            std::collections::HashSet<String, cadmpeg_ir::identity_hash::FastBuildHasher>,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
+        >,
+    ),
     index: &dyn IdentitySet,
     owned: &mut OwnerFindings,
     findings: &mut Vec<Finding>,
@@ -226,11 +233,8 @@ fn check_entity<T: EntitySchema>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let owner = entity.identity();
     let walk = entity.visit_references(ctx, &mut |target| {
-        if targets.design.contains(target)
-            || targets
-                .resolved
-                .get(owner)
-                .is_some_and(|ids| ids.contains(target))
+        if design.contains(target)
+            || resolved.get(owner).is_some_and(|ids| ids.contains(target))
             || index.contains(target)
             || owned.names(findings, owner, target)
         {
@@ -284,7 +288,7 @@ fn check_entity_slice<T: EntitySchema>(
         check_entity(
             ctx,
             entity,
-            targets,
+            (targets.design, targets.resolved),
             targets.index,
             owned,
             findings,
@@ -333,6 +337,8 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     if chunks.len() < 2 {
         return check_entity_slice(ctx, entities, targets, owned, findings);
     }
+    let design = targets.design;
+    let resolved = targets.resolved;
     let checked = ctx.fork_prefix(workers, &chunks, |fork_ctx, &chunk| {
         let mut local_owned = OwnerFindings::default();
         let mut local_findings = Vec::new();
@@ -341,7 +347,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
             if check_entity(
                 fork_ctx,
                 entity,
-                targets,
+                (design, resolved),
                 par_index,
                 &mut local_owned,
                 &mut local_findings,

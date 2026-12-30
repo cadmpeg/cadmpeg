@@ -853,7 +853,7 @@ pub(super) fn check_references_with<'ir>(
             ProceduralSurfaceDefinition::Net(definition_payload) => {
                 let owner = procedural.id.as_str();
                 let construction = definition_payload.construction();
-                check_loft_sections(&construction.sections, ids, owner, findings);
+                check_loft_sections(construction.sections.as_slice(), ids, owner, findings);
                 for formula in construction.formulas.iter() {
                     for variable in formula.variables() {
                         check_law_curves(ctx, variable, ids, owner, findings)?;

@@ -12,9 +12,8 @@ use cadmpeg_core::text::NonBlankString;
 use crate::validate::design::ops::picks::{self, Class};
 use cadmpeg_ir::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use cadmpeg_ir::design::ids::ToolId;
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
+use cadmpeg_ir::design::selection::{Ordered, Picks, Selection};
 use cadmpeg_ir::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use cadmpeg_ir::process::limits::{HeightFrom, HeightRole, RadialLimit, RadiusFrom, RadiusRole};
 use cadmpeg_ir::process::operation::{

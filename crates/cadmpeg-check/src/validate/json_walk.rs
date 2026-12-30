@@ -189,29 +189,13 @@ impl<'h, H: WalkHook> Reader<'h, H> {
         }
     }
 
-    fn path(&self) -> Vec<String> {
-        let mut path = Vec::new();
-        for container in &self.containers {
-            match container {
-                Container::Array { index } => path.push(index.to_string()),
-                Container::Object {
-                    tags, key, has_key, ..
-                } => {
-                    if self.track_tags {
-                        path.extend(tags.iter().cloned());
-                    }
-                    if *has_key {
-                        path.push(key_text(key));
-                    }
-                }
-            }
-        }
-        path
-    }
-
     fn begin(&mut self, name: &'static str) {
         let start = self.text.len();
-        let captured = self.hook.begin(name, || self.path(), start);
+        let track_tags = self.track_tags;
+        let containers = &self.containers;
+        let captured = self
+            .hook
+            .begin(name, || build_path(track_tags, containers), start);
         if captured {
             if let Some(next) = self.captures.checked_add(1_usize) {
                 self.captures = next;
@@ -230,6 +214,26 @@ impl<'h, H: WalkHook> Reader<'h, H> {
             }
         }
     }
+}
+
+fn build_path(track_tags: bool, containers: &[Container]) -> Vec<String> {
+    let mut path = Vec::new();
+    for container in containers {
+        match container {
+            Container::Array { index } => path.push(index.to_string()),
+            Container::Object {
+                tags, key, has_key, ..
+            } => {
+                if track_tags {
+                    path.extend(tags.iter().cloned());
+                }
+                if *has_key {
+                    path.push(key_text(key));
+                }
+            }
+        }
+    }
+    path
 }
 
 fn key_text(raw: &[u8]) -> String {
