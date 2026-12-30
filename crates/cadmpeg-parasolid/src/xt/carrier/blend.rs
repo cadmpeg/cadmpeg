@@ -5867,7 +5867,7 @@ pub fn state_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
-) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::CodecError> {
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
@@ -5914,7 +5914,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
     ir: &mut cadmpeg_ir::document::CadIr,
     surface_start: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     state_solved_blend_supports_in_rail_order_with_solves(
         ctx,
         ir,
@@ -5930,7 +5930,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order_with_solves(
     surface_start: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
     solves: Option<&ReplaySolves>,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     if !ir
         .geometry
         .surfaces
@@ -6137,7 +6137,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
     solves: Option<&ReplaySolves>,
-) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::CodecError> {
     let reordered = 'reordered: {
         type Lookup<K, V> =
             std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;

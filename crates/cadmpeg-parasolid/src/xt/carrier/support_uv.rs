@@ -2459,7 +2459,7 @@ fn complete_lane_tasks(
 }
 
 #[cfg(test)]
-pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send, E>(
+pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
     (ctx, workers): (&DecodeContext<'_>, usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
@@ -2470,7 +2470,7 @@ pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send, E>(
         &'t T,
         Option<Forked<R>>,
     ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
-) -> Result<(), E> {
+) -> Result<(), cadmpeg_core::CodecError> {
     let projections = super::geometry_work::projections::Projections::current();
     for batch in tasks.chunks(SPECULATIVE_LANES_PER_WORKER * workers.max(1)) {
         let batch_workers = workers.min(batch.len() / 2);
@@ -2552,7 +2552,7 @@ fn invalidate_conflicting_prefetched<'t, T, R>(
     }
 }
 
-fn commit_conflict_aware_step<'t, T, R, E>(
+fn commit_conflict_aware_step<'t, T, R>(
     grids: &mut BlendGrids,
     (task, remaining): (&'t T, &'t [T]),
     prefetched: &mut VecDeque<PrefetchedSlot<R>>,
@@ -2561,8 +2561,12 @@ fn commit_conflict_aware_step<'t, T, R, E>(
         &impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
         &impl Fn(&BlendGrids, &SurfaceId) -> bool,
     ),
-    take: &mut impl FnMut(&mut BlendGrids, &'t T, Option<Forked<R>>) -> Result<TakeOutcome, E>,
-) -> Result<bool, E> {
+    take: &mut impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
+) -> Result<bool, cadmpeg_core::CodecError> {
     let surfaces = conflict_surfaces(task);
     let was_warm = [
         surfaces[0].is_some_and(|surface| is_warm(grids, surface)),
@@ -2584,7 +2588,7 @@ fn commit_conflict_aware_step<'t, T, R, E>(
     }
 }
 
-pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send, E>(
+pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
     (ctx, workers): (&DecodeContext<'_>, usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
@@ -2594,8 +2598,12 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send, E>(
         impl Fn(&BlendGrids, &SurfaceId) -> bool,
     ),
     speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
-    take: impl FnMut(&mut BlendGrids, &'t T, Option<Forked<R>>) -> Result<TakeOutcome, E>,
-) -> Result<(), E> {
+    take: impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
     attempt_in_order_conflict_aware_with_speculation(
         ((ctx, workers), (8 * workers).max(32)),
         tasks,
@@ -2607,12 +2615,12 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send, E>(
     )
 }
 
-pub(super) fn evaluate_in_order<'t, T: Sync, R: Send, E>(
+pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
     (tasks, workers): (&'t [T], usize),
     budget: &GeometryWorkBudget<'_>,
     blend_supports: impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
-    evaluate: impl Fn(&'t T, &GeometryWorkBudget<'_>) -> Result<R, E> + Sync,
-) -> Result<Vec<R>, E> {
+    evaluate: impl Fn(&'t T, &GeometryWorkBudget<'_>) -> Result<R, cadmpeg_core::CodecError> + Sync,
+) -> Result<Vec<R>, cadmpeg_core::CodecError> {
     let mut values = Vec::new();
     attempt_in_order_conflict_aware(
         (budget.ctx, workers.max(1)),
@@ -2651,7 +2659,7 @@ pub(super) fn evaluate_in_order<'t, T: Sync, R: Send, E>(
     Ok(values)
 }
 
-pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: Sync, R: Send, E>(
+pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: Sync, R: Send>(
     ((ctx, workers), launch_cap): ((&DecodeContext<'_>, usize), usize),
     tasks: &'t [T],
     grids: &mut BlendGrids,
@@ -2664,8 +2672,12 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
         (usize, &impl Fn(&'t T) -> bool),
     ),
     speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
-    mut take: impl FnMut(&mut BlendGrids, &'t T, Option<Forked<R>>) -> Result<TakeOutcome, E>,
-) -> Result<(), E> {
+    mut take: impl FnMut(
+        &mut BlendGrids,
+        &'t T,
+        Option<Forked<R>>,
+    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
     if workers <= 1 || tasks.len() <= 1 {
         for task in tasks {
             if matches!(take(grids, task, None)?, TakeOutcome::Break) {
@@ -4986,7 +4998,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         let started = (!schedule.runs_serially()).then(std::time::Instant::now);
         let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>,
                          owners: &mut Vec<(&cadmpeg_ir::ids::CoedgeId, usize)>|
-         -> Result<(), ResourceLimit> {
+         -> Result<(), cadmpeg_core::CodecError> {
             measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
             for (statement, (coedge, source_index)) in pending.drain(..).zip(owners.drain(..)) {
                 if let Some(metadata) = statement.metadata() {
@@ -5237,7 +5249,7 @@ pub(super) fn restate_departures(
     statements: &[(PcurveId, DepartureStatement)],
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
-) -> Result<usize, ResourceLimit> {
+) -> Result<usize, cadmpeg_core::CodecError> {
     restate_departures_within(
         ctx,
         ir,
@@ -5255,7 +5267,7 @@ pub(super) fn restate_departures_within(
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
     statement_work: usize,
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
-) -> Result<usize, ResourceLimit> {
+) -> Result<usize, cadmpeg_core::CodecError> {
     struct Restated<'a> {
         position: usize,
         statement: &'a DepartureStatement,
@@ -5320,7 +5332,7 @@ pub(super) fn restate_departures_within(
                 Some(std::time::Instant::now()),
                 statement_work,
             )?;
-            Ok::<_, ResourceLimit>(
+            Ok::<_, cadmpeg_core::CodecError>(
                 matched
                     .iter()
                     .map(MatchedPcurve::distance)
@@ -5566,7 +5578,7 @@ fn measure_departures(
     statements: &mut [MatchedPcurve<'_>],
     schedule: Schedule,
     started: Option<std::time::Instant>,
-) -> Result<(), ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     measure_departures_within(
         index,
         budget,
@@ -5584,7 +5596,7 @@ fn measure_departures_within(
     schedule: Schedule,
     started: Option<std::time::Instant>,
     statement_work: usize,
-) -> Result<(), ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     let mut done = 0;
     while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
         statements[done].finish(index, budget, statement_work)?;
