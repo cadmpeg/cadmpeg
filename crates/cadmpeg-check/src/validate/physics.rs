@@ -15,15 +15,15 @@ use cadmpeg_ir::report::Severity;
 use super::record_finding;
 
 struct Arenas<'ir> {
-    joints: BorrowedIdentities<'ir, ()>,
+    non_joints: BorrowedIdentities<'ir, ()>,
 }
 
 impl<'ir> Arenas<'ir> {
     fn new(ids: &ModelIndex<'ir>) -> Self {
         Self {
-            joints: BorrowedIdentities::build(|add| {
+            non_joints: BorrowedIdentities::build(|add| {
                 for feature in &ids.ir().design.features {
-                    if matches!(
+                    if !matches!(
                         feature.definition.operation,
                         FeatureOperation::Joint(_)
                             | FeatureOperation::Unresolved {
@@ -39,7 +39,9 @@ impl<'ir> Arenas<'ir> {
     }
 
     fn missing_joint(&self, joint: &str) -> Option<(&'static str, String)> {
-        (!self.joints.contains(joint)).then(|| ("joint feature", joint.to_owned()))
+        self.non_joints
+            .contains(joint)
+            .then(|| ("joint feature", joint.to_owned()))
     }
 }
 

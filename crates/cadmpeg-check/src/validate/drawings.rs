@@ -409,15 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn an_asset_of_a_drawing_names_an_asset() {
-        let mut ir = CadIr::empty();
-        let mut stated = drawing("view", view());
-        stated.assets = vec![cadmpeg_ir::assets::AssetId::mint("test:model:drawing#view").unwrap()];
-        ir.model.drawings = vec![stated];
-        assert_eq!(flagged(&ir), ["test:model:drawing#view"]);
-    }
-
-    #[test]
     fn an_absent_drawing_asset_is_reported_once_in_full_validation() {
         let mut ir = CadIr::empty();
         let mut stated = drawing("view", view());

@@ -31,7 +31,7 @@ impl ReferenceKind {
     #[must_use]
     pub const fn matches_arena(self, kind: crate::schema::EntityKind) -> bool {
         match self {
-            Self::Arena(expected) => expected as usize == kind as usize,
+            Self::Arena(expected) => expected.index() == kind.index(),
             Self::Any => true,
             Self::Native | Self::Local => false,
         }

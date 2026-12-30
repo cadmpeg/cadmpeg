@@ -67,19 +67,21 @@ fn a_solver_setting_names_a_joint_feature() {
         )
     };
     ir.model.solver_settings = vec![settings("hinge"), settings("missing"), settings("sketch")];
-    let findings: Vec<String> = referential_findings(&ir)
+    let findings: Vec<(String, String)> = referential_findings(&ir)
         .into_iter()
-        .filter(|finding| {
-            finding.rule.as_str() == "physics.references-missing"
-                && finding.message.contains("joint feature")
-        })
-        .map(|finding| finding.message)
+        .map(|finding| (finding.rule.as_str().to_owned(), finding.message))
         .collect();
     assert_eq!(
         findings,
         [
-            "references missing joint feature `test:design:feature#missing`",
-            "references missing joint feature `test:design:feature#sketch`",
+            (
+                "referential_integrity.unresolved-typed-reference".to_owned(),
+                "references missing feature `test:design:feature#missing`".to_owned(),
+            ),
+            (
+                "physics.references-missing".to_owned(),
+                "references missing joint feature `test:design:feature#sketch`".to_owned(),
+            ),
         ],
     );
 }
@@ -226,5 +228,12 @@ fn an_articulation_names_an_existing_joint() {
         });
     let findings = referential_findings(&ir);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].rule.as_str(), "physics.references-missing");
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "referential_integrity.unresolved-typed-reference"
+    );
+    assert_eq!(
+        findings[0].message,
+        "references missing feature `test:design:feature#missing`"
+    );
 }

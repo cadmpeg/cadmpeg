@@ -249,6 +249,16 @@ fn check_listed(
         .bodies
         .iter()
         .map(|body| body.id.as_str())
+        .chain(
+            records
+                .ir
+                .design
+                .evaluations
+                .iter()
+                .filter_map(|evaluation| evaluation.content.as_ref())
+                .flat_map(|content| content.delta.records.bodies.iter())
+                .map(|body| body.id.as_str()),
+        )
         .collect();
     for body in &listed.bodies {
         if body_exists.contains(body.as_str())

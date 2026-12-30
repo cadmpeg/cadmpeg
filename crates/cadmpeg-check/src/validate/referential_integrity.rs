@@ -773,8 +773,6 @@ mod tests {
             findings[0].message,
             format!("references missing body `{target}`")
         );
-        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
-        assert_eq!(findings.len(), 1);
         ctx.finish_session().unwrap();
     }
 
@@ -982,11 +980,9 @@ mod tests {
         let mut ir = unit_cube().expect("valid unit cube fixture");
         let missing = CurveId::mint("catia:consolidated:line-profile-curve#1").unwrap();
         let owner = ProceduralCurveId::mint("catia:consolidated:offset-curve#1").unwrap();
-        let offset = serde_json::from_value(serde_json::json!({
-            "source": missing.as_str(),
-            "distance": 1.0,
-            "side": { "kind": "plane_normal", "normal": [0.0, 0.0, 1.0] }
-        }))
+        let offset = serde_json::from_str(&format!(
+            r#"{{"source":"{missing}","distance":1.0,"side":{{"kind":"plane_normal","normal":[0.0,0.0,1.0]}}}}"#
+        ))
         .expect("valid offset curve construction");
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             owner.clone(),

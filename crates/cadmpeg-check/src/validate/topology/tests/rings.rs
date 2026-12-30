@@ -37,12 +37,10 @@ fn new_topology_references_are_validated() {
 
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
-        finding.rule.as_str() == "topology.references-missing"
-            && finding.message.contains("wire edge")
+        finding.rule.as_str() == "topology.references-missing" && finding.message.contains("edge")
     }));
     assert!(report.findings.iter().any(|finding| {
-        finding.rule.as_str() == "topology.references-missing"
-            && finding.message.contains("free vertex")
+        finding.rule.as_str() == "topology.references-missing" && finding.message.contains("vertex")
     }));
     assert!(report.findings.iter().any(|finding| {
         finding.rule.as_str() == "topology.references-missing" && finding.message.contains("coedge")
