@@ -37,6 +37,7 @@ use crate::geometry::analytic::LineCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
+use crate::math::Vector3;
 use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};

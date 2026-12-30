@@ -14,7 +14,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use crate::design::ids::{SketchEntityId, SketchId};
-use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use crate::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;

@@ -2,6 +2,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use super::*;
+use crate::design::ops::sketch::EntityDefinition;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::scalar::{Angle, PositiveLength};
 use crate::scalar::{FinitePoint2, UnitVector2};
