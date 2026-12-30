@@ -1922,7 +1922,7 @@ impl CadIr {
         let mut state = match base {
             StateBase::Current(at) => {
                 let mut holders = self.design.scopes.iter().filter_map(|scope| {
-                    let current = scope.current.iter().find(|current| &current.at == at)?;
+                    let current = &scope.current[scope.current_place(at).ok()??];
                     Some((scope, current))
                 });
                 let (scope, current) = holders.next()?;
