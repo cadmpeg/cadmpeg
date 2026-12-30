@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design tables that bind parameters, and their rows (`catia.md` §7.3.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -17,7 +19,7 @@ use super::expression::{self, Reading};
 use super::knowledge::{count_external, relation_name, Drivers, Knowledge, OPTION_TEXT_OPERATION};
 use super::record::{Row, Table};
 use super::FormulaTransfer;
-use super::{agree, native_integer, native_text, Candidates};
+use super::{add_count, agree, native_integer, native_text, Candidates};
 use crate::native::named_records::NamedRecord;
 
 const TABLE: &str = "DesignTable";
@@ -47,11 +49,15 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
                 continue;
             };
             if !self.is_active(record) {
-                transfer.unstated_table_count += 1;
+                add_count(
+                    &mut transfer.unstated_table_count,
+                    1,
+                    "CATIA unstated design table count overflow",
+                )?;
                 continue;
             }
-            bound += 1;
-            count_external(record, transfer);
+            add_count(&mut bound, 1, "CATIA bound design table count overflow")?;
+            count_external(record, transfer)?;
             let row = record.properties().integer("configrow");
             let columns = self.columns(record, &names, row, candidates, drivers)?;
             let (Some(columns), Some(sheet)) = (columns, self.sheet(record)) else {
@@ -68,7 +74,11 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
         }
         transfer.table = read.pop().filter(|_| bound == 1);
         if transfer.table.is_none() {
-            transfer.unstated_table_count += bound;
+            add_count(
+                &mut transfer.unstated_table_count,
+                bound,
+                "CATIA unstated design table count overflow",
+            )?;
         }
         Ok(())
     }
@@ -93,7 +103,12 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
                 continue;
             };
             let parameter = &mut candidate.parameter;
-            let text = name.len() + table.as_ref().map_or(0, |table| table.as_str().len());
+            let text = name
+                .len()
+                .checked_add(table.as_ref().map_or(0, |table| table.as_str().len()))
+                .ok_or_else(|| {
+                    CodecError::malformed("CATIA design table option text length overflow")
+                })?;
             self.ctx
                 .retain_bytes(u64_from_index(text), OPTION_TEXT_OPERATION)?;
             parameter

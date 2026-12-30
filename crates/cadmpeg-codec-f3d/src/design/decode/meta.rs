@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -386,7 +388,10 @@ fn linked_component_binding(
         let reserved = at.checked_add(9)?..at.checked_add(reference_len)?;
         (bytes.get(at) == Some(&1) && target(entity) && zeros_in(bytes, reserved)).then_some(entity)
     };
-    if marker > 0 && bytes.get(marker - 1) == Some(&1) {
+    if marker
+        .checked_sub(1)
+        .is_some_and(|prev| bytes.get(prev) == Some(&1))
+    {
         return None;
     }
     let component_record_index = reference(marker, &|entity| component_entities.contains(&entity))?;
@@ -498,18 +503,27 @@ pub(crate) fn decode_component_naming_spaces(
         let mut by_component = ComponentBindings::new();
         let len36_offsets: Vec<usize> = LEN36_FINDER.find_iter(bytes).collect();
         for reserved_len in COMPONENT_UUID_RESERVED_LENGTHS {
-            let prefix_len = 1 + 8 + reserved_len;
+            let Some(prefix_len) = reserved_len.checked_add(9) else {
+                continue;
+            };
             for &uuid_offset in &len36_offsets {
                 let Some(marker) = uuid_offset.checked_sub(prefix_len) else {
                     continue;
                 };
-                if bytes[marker] != 1
-                    || (marker > 0 && bytes[marker - 1] == 1)
-                    || !zeros_in(bytes, marker + 9..uuid_offset)
+                if bytes.get(marker) != Some(&1)
+                    || marker
+                        .checked_sub(1)
+                        .is_some_and(|prev| bytes.get(prev) == Some(&1))
+                    || marker
+                        .checked_add(9)
+                        .is_none_or(|start| !zeros_in(bytes, start..uuid_offset))
                 {
                     continue;
                 }
-                let Some(component_record_index) = View::u64_le_at(bytes, marker + 1) else {
+                let Some(component_record_index) = marker
+                    .checked_add(1)
+                    .and_then(|at| View::u64_le_at(bytes, at))
+                else {
                     continue;
                 };
                 if !component_entities.contains(&component_record_index) {
@@ -1449,7 +1463,10 @@ fn classify_in_summary(summary: &OriginSummary, identity: u64) -> OriginClassifi
         return OriginClassification::Origin(if ordinal < 3 {
             OriginEntity::Axis(ordinal)
         } else {
-            OriginEntity::Plane(ordinal - 3)
+            let Some(plane) = ordinal.checked_sub(3_usize) else {
+                return OriginClassification::Unknown;
+            };
+            OriginEntity::Plane(plane)
         });
     }
     let every_origin_listed = components > 0 && summary.complete_runs == components;
@@ -1517,8 +1534,9 @@ fn component_origins_in_summary(
         let Some(last) = first.checked_add(5) else {
             return HashMap::new();
         };
-        if stream_spaces
-            .get(index + 1)
+        if index
+            .checked_add(1_usize)
+            .and_then(|next| stream_spaces.get(next))
             .is_some_and(|next| last >= next.component_record_index)
         {
             return HashMap::new();
@@ -1776,16 +1794,16 @@ pub(crate) fn parse_feature_timeline_record(
     })()?;
 
     let mut items = Vec::new();
-    let mut null_items = 0_usize;
+    let mut seen_null = false;
     let mut interior_null = false;
     for _ in 0..count {
         let target_offset = at.checked_add(1)?;
         let reference = take_reference(bytes, &mut at)?;
         if matches!(reference, Reference::Null) {
-            null_items += 1;
+            seen_null = true;
             continue;
         }
-        if null_items > 0 {
+        if seen_null {
             interior_null = true;
         }
         let target = local_reference(&reference, types)?;

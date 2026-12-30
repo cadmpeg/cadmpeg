@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value in the suffix of an entity record (`catia.md` §7.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::entity_record::CatiaEntityRecord;
 use super::feature_tree::{compact_entries, field_at};
@@ -36,7 +37,7 @@ impl<'c> ValueSuffix<'c> {
         let (kind, at) = entity_identity(suffix, at)?;
         let (_, at) = entity_identity(suffix, at)?;
         let (class, at) = if suffix.get(at) == Some(&0xfe) {
-            (None, at + 1)
+            (None, at.checked_add(1)?)
         } else {
             let (entry, at) = field_at(suffix, at, catalog)?;
             (Some(entry), at)

@@ -10,6 +10,7 @@
 //! other feature whose lane states it otherwise is named in a loss, and so is
 //! one that is stated otherwise than by the active configuration's lane, or
 //! whose lane holds an alternative that is not read.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -258,12 +259,15 @@ fn inherited_table_definition<'a>(
     base_definition: &'a FeatureDefinition,
 ) -> &'a FeatureDefinition {
     let mut cursor = parents.get(configuration).and_then(Option::as_ref);
-    let mut steps = 0;
+    let mut steps = 0_usize;
     while let Some(parent) = cursor {
         if steps >= parents.len() {
             break;
         }
-        steps += 1;
+        let Some(next) = steps.checked_add(1_usize) else {
+            break;
+        };
+        steps = next;
         if let Some(definition) = target_defs.get(&(parent.clone(), feature.clone())) {
             return definition;
         }

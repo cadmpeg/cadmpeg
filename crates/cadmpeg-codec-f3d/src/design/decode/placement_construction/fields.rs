@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read bounded versioned placement members before their base level.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{take_matrix_rows, take_reference};

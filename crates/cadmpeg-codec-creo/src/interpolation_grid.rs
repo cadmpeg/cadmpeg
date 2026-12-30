@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InterpolationGrid {
     points: Vec<[f64; 3]>,
@@ -80,28 +82,56 @@ impl InterpolationGrid {
             return Ok(None);
         }
 
-        let Some(upper_u) = (u_count - 1).checked_mul(v_count) else {
+        let Some(upper_u) = u_count
+            .checked_sub(1)
+            .and_then(|last| last.checked_mul(v_count))
+        else {
             return Ok(None);
         };
-        let upper_v = v_count - 1;
+        let Some(upper_v) = v_count.checked_sub(1) else {
+            return Ok(None);
+        };
         let mut u_derivatives = Vec::new();
-        u_derivatives.extend(
-            (0..v_count)
-                .map(|v| u_tangents[v])
-                .chain((0..v_count).map(|v| u_tangents[upper_u + v])),
-        );
+        for v in 0..v_count {
+            let Some(&value) = u_tangents.get(v) else {
+                return Ok(None);
+            };
+            u_derivatives.push(value);
+        }
+        for v in 0..v_count {
+            let Some(&value) = upper_u.checked_add(v).and_then(|idx| u_tangents.get(idx)) else {
+                return Ok(None);
+            };
+            u_derivatives.push(value);
+        }
         let mut v_derivatives = Vec::new();
-        v_derivatives.extend(
-            (0..u_count)
-                .map(|u| v_tangents[u * v_count])
-                .chain((0..u_count).map(|u| v_tangents[u * v_count + upper_v])),
-        );
-        let mixed_derivatives = [
-            mixed_derivatives[0],
-            mixed_derivatives[upper_v],
-            mixed_derivatives[upper_u],
-            mixed_derivatives[upper_u + upper_v],
-        ];
+        for u in 0..u_count {
+            let Some(&value) = u.checked_mul(v_count).and_then(|idx| v_tangents.get(idx)) else {
+                return Ok(None);
+            };
+            v_derivatives.push(value);
+        }
+        for u in 0..u_count {
+            let Some(&value) = u
+                .checked_mul(v_count)
+                .and_then(|row| row.checked_add(upper_v))
+                .and_then(|idx| v_tangents.get(idx))
+            else {
+                return Ok(None);
+            };
+            v_derivatives.push(value);
+        }
+        let (Some(&m00), Some(&m01), Some(&m10), Some(&m11)) = (
+            mixed_derivatives.first(),
+            mixed_derivatives.get(upper_v),
+            mixed_derivatives.get(upper_u),
+            upper_u
+                .checked_add(upper_v)
+                .and_then(|idx| mixed_derivatives.get(idx)),
+        ) else {
+            return Ok(None);
+        };
+        let mixed_derivatives = [m00, m01, m10, m11];
         Self::try_new(
             points,
             u_parameters,

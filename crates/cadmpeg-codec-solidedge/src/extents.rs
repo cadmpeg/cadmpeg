@@ -54,7 +54,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
-    is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at, ScalarSlot, MARK_REF,
+    has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
+    ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
 use crate::units::MM_PER_M;
 
@@ -644,6 +645,53 @@ fn between_planes(
     Ok((Span::between(start, stop), note))
 }
 
+fn second_limit(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    against: bool,
+) -> Result<Option<Limit<Length>>, String> {
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let stored = slots.scalar(extent_slots::SECOND_KIND, "second extent kind", Double);
+    let Some(kind) = stored.as_ref().ok().copied().filter(|kind| {
+        [
+            KIND_FINITE,
+            KIND_THROUGH_NEXT,
+            KIND_FROM_TO,
+            KIND_THROUGH_ALL,
+            KIND_KEY_POINT,
+        ]
+        .iter()
+        .any(|code| is(*kind, *code))
+    }) else {
+        let holds_kind = end
+            .checked_add(extent_slots::SECOND_KIND - SLOT_HEADER_LEN)
+            .is_some_and(|at| has_slot_header(object.bytes, at))
+            && slot(object, end, extent_slots::SECOND_KIND)? != 0;
+        return if holds_kind {
+            let kind = stored?;
+            Err(format!("the second extent kind {kind} is not known"))
+        } else {
+            Ok(None)
+        };
+    };
+    let side = slots.scalar(extent_slots::SECOND_SIDE, "second side", Double)?;
+    let opposite = if against { SIDE_ALONG } else { SIDE_AGAINST };
+    if !is(side, opposite) {
+        return Err(format!(
+            "the second side value {side} is not opposite to the first side"
+        ));
+    }
+    let limit = simple_limit(
+        kind,
+        || slots.scalar(extent_slots::SECOND_DEPTH, "second depth", Measure),
+        "second depth",
+    )?
+    .ok_or_else(|| format!("the second extent kind {kind} is not 13, 14 or 16"))?;
+    Ok(Some(limit))
+}
+
 #[derive(Clone, Copy)]
 struct ProfileRun<'a> {
     geometry: &'a [Profile],
@@ -657,6 +705,7 @@ struct ProfileRun<'a> {
 struct ReadExtrude {
     operation: FeatureOperation,
     profile_side_unread: bool,
+    second_unread: Option<String>,
     limit_note: Option<LossNote>,
     draft_note: Option<LossNote>,
 }
@@ -706,6 +755,7 @@ fn extrude(
     end: usize,
     selection: OrderedSelection,
     run: &ProfileRun<'_>,
+    read_second: bool,
 ) -> Result<ReadExtrude, String> {
     let ProfileRun {
         geometry: profile_geometry,
@@ -744,6 +794,7 @@ fn extrude(
         return Ok(ReadExtrude {
             operation: extrusion(selection, span, false, output(cut)),
             profile_side_unread,
+            second_unread: None,
             limit_note,
             draft_note,
         });
@@ -755,7 +806,7 @@ fn extrude(
     } else {
         profile_side(side)?
     };
-    let span = if is(kind, KIND_KEY_POINT) {
+    let mut span = if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end, DEPTH_AFTER_NAME)?;
         if both {
             Span::symmetric_limit(limit)
@@ -775,10 +826,27 @@ fn extrude(
             (limit, false) => Span::one_side(limit),
         }
     };
+    let (second, second_unread) = if read_second && !both {
+        match second_limit(cluster, types, object, end, against) {
+            Ok(second) => (second, None),
+            Err(reason) => (None, Some(reason)),
+        }
+    } else {
+        (None, None)
+    };
+    let limit_note = (second.is_some() && !cut).then(|| {
+        SolidEdgeLossCode::FeatureSecondExtentAssumed.note(format!(
+            "feature object {:#x}: the second extent slots of a protrusion are assumed to use the cutout layout", object.id
+        ))
+    });
+    if let (Some(second), Span::Between { start, .. }) = (second, &mut span) {
+        **start = second;
+    }
     Ok(ReadExtrude {
         operation: extrusion(selection, span, against, output(cut)),
         profile_side_unread,
-        limit_note: None,
+        second_unread,
+        limit_note,
         draft_note,
     })
 }
@@ -1207,10 +1275,25 @@ pub(crate) fn project(
                 let ReadExtrude {
                     mut operation,
                     profile_side_unread,
+                    second_unread,
                     limit_note,
                     draft_note,
-                } = extrude(cluster, types, object, end, selection, &run)?;
+                } = extrude(
+                    cluster,
+                    types,
+                    object,
+                    end,
+                    selection,
+                    &run,
+                    function != crate::feature_list::SHEET_CUTOUT_FUNCTION,
+                )?;
                 let has_draft = draft_note.is_some();
+                let has_unread_second = second_unread.is_some();
+                losses.extend(second_unread.map(|reason| {
+                    SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "feature object {object_id:#x}: {reason}; the feature states its first extent only and leaves its members unstated"
+                    ))
+                }));
                 losses.extend(limit_note);
                 losses.extend(draft_note);
                 if function == crate::feature_list::SHEET_CUTOUT_FUNCTION {
@@ -1297,7 +1380,10 @@ pub(crate) fn project(
                         )),
                     );
                 }
-                Ok((operation, unread > 0 || profile_side_unread || has_draft))
+                Ok((
+                    operation,
+                    unread > 0 || profile_side_unread || has_draft || has_unread_second,
+                ))
             };
             let revolved = |losses: &mut Vec<LossNote>| {
                 let stored = end

@@ -3,6 +3,7 @@
 //!
 //! A `BagRep` node names the `CATPrtCont` entity that it displays. A
 //! representation span holds the display data of the node that lists it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -148,24 +149,28 @@ impl SceneTree {
         if marker_pos < 2 || marker_pos.checked_add(bagrep_hdr::LEN)? > mds.len() {
             return None;
         }
-        View::u32_be_at(mds, marker_pos + bagrep_hdr::HAS_SPHERE)?;
-        let ident = View::u32_le_at(mds, marker_pos + bagrep_hdr::ENTITY_ID)?;
-        let kind = mds.get(marker_pos + bagrep_hdr::KIND..marker_pos + bagrep_hdr::KIND + 2)?;
+        View::u32_be_at(mds, marker_pos.checked_add(bagrep_hdr::HAS_SPHERE)?)?;
+        let ident = View::u32_le_at(mds, marker_pos.checked_add(bagrep_hdr::ENTITY_ID)?)?;
+        let kind_start = marker_pos.checked_add(bagrep_hdr::KIND)?;
+        let kind_end = kind_start.checked_add(2)?;
+        let kind = mds.get(kind_start..kind_end)?;
         if !matches!(kind, [0xff, 0x03 | 0xff] | [0x09, 0x00]) {
             return None;
         }
-        let vis_byte = *mds.get(marker_pos + bagrep_hdr::VIS_BYTE)?;
+        let vis_byte = *mds.get(marker_pos.checked_add(bagrep_hdr::VIS_BYTE)?)?;
         let reserved_b0 = *mds.get(marker_pos.checked_add(BAGREP_RESERVED_B)?)?;
         let (child_count, mut cur) = if reserved_b0 == 0x01 {
             let from = marker_pos.checked_add(bagrep_hdr::CHILD_COUNT)?;
             extended_bagrep_children(mds, bagrep_terminators(mds, from))?
         } else {
-            let child_count =
-                index_from_u32(View::u32_le_at(mds, marker_pos + bagrep_hdr::CHILD_COUNT)?);
+            let child_count = index_from_u32(View::u32_le_at(
+                mds,
+                marker_pos.checked_add(bagrep_hdr::CHILD_COUNT)?,
+            )?);
             if child_count > MAX_BAGREP_CHILDREN {
                 return None;
             }
-            (child_count, marker_pos + bagrep_hdr::LEN)
+            (child_count, marker_pos.checked_add(bagrep_hdr::LEN)?)
         };
         let node = self.nodes.len();
         self.nodes.push(SceneNode {
@@ -178,7 +183,7 @@ impl SceneTree {
             cur = child_at;
             match op {
                 0x62 => {
-                    cur = self.node(mds, cur.checked_add(2)?, depth + 1, Some(node))?;
+                    cur = self.node(mds, cur.checked_add(2)?, depth.checked_add(1)?, Some(node))?;
                 }
                 0x73 | 0x95 => {
                     let (rstart, rend) = parse_rep95_span(mds, cur)?;
@@ -261,7 +266,7 @@ fn bagrep_terminators(mds: &[u8], from: usize) -> impl Iterator<Item = usize> + 
         .and_then(|tail| mds.get(tail..))
         .unwrap_or_default();
     memchr::memmem::find_iter(tails, &[0x00, 0xff])
-        .map(move |at| from + at)
+        .filter_map(move |at| from.checked_add(at))
         .filter(|&terminator| matches!(mds[terminator], 0x01 | 0x02))
 }
 
@@ -315,9 +320,18 @@ fn rep_allocation_marker(mds: &[u8], rstart: usize, rend: usize) -> Option<usize
 
 fn symbol(span: &[u8]) -> Option<Symbol> {
     let symbol = span.get(rep_allocation_marker(span, 0, span.len())?..)?;
-    let stores = |at: usize, value: &[u8]| symbol.get(at..at + value.len()) == Some(value);
+    let stores = |at: usize, value: &[u8]| {
+        at.checked_add(value.len())
+            .and_then(|end| symbol.get(at..end))
+            == Some(value)
+    };
     let vector = |at: usize| {
-        let component = |index: usize| View::f32_le_at(symbol, at + 4 * index).map(f64::from);
+        let component = |index: usize| {
+            let offset = index
+                .checked_mul(4)
+                .and_then(|delta| at.checked_add(delta))?;
+            View::f32_le_at(symbol, offset).map(f64::from)
+        };
         let vector = Vector3::new(component(0)?, component(1)?, component(2)?);
         vector.is_finite().then_some(vector)
     };
@@ -330,7 +344,11 @@ fn symbol(span: &[u8]) -> Option<Symbol> {
         return Some(Symbol::Plane {
             center: vector(plane_symbol::CENTER)?,
             normal: UnitVector3::normalized(second.cross(first))?,
-            x_axis: UnitVector3::normalized(first + second)?,
+            x_axis: UnitVector3::normalized(Vector3::new(
+                first.x + second.x,
+                first.y + second.y,
+                first.z + second.z,
+            ))?,
         });
     }
     if stores(line_symbol::MARK, &line_symbol::MARK_VALUE)
@@ -349,11 +367,14 @@ fn rep_allocation_end(mds: &[u8], rstart: usize, rend: usize) -> Option<u32> {
     if marker_pos.checked_add(rep_alloc_hdr::LEN)? > rend {
         return None;
     }
-    let has_sphere = View::u32_be_at(mds, marker_pos + rep_alloc_hdr::HAS_SPHERE)?;
+    let has_sphere = View::u32_be_at(mds, marker_pos.checked_add(rep_alloc_hdr::HAS_SPHERE)?)?;
     if has_sphere > 1 {
         return None;
     }
-    View::u32_le_at(mds, marker_pos + rep_alloc_hdr::CGM_ALLOCATION_END)
+    View::u32_le_at(
+        mds,
+        marker_pos.checked_add(rep_alloc_hdr::CGM_ALLOCATION_END)?,
+    )
 }
 
 #[cfg(test)]

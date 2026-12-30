@@ -4,6 +4,8 @@
 //! design", and the records of "Records of a sketch-and-extrude design" that
 //! it names). Every reference is a same-segment reference in the plain form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -199,10 +201,15 @@ impl BaseFeaturePlan<'_> {
             .map_err(CodecError::Malformed)?;
         let reference = i64::try_from(self.persistent_id)
             .map_err(|_| CodecError::Malformed("Base Feature identity".into()))?;
-        let mut first = 0u64;
+        let negated_reference = reference
+            .checked_neg()
+            .ok_or_else(|| CodecError::Malformed("Base Feature identity".into()))?;
+        let mut first = 0_u64;
         for (ordinal, body) in self.bodies.iter().enumerate() {
-            let body_number = i64::try_from(ordinal + 1)
-                .map_err(|_| CodecError::NotImplemented("Base Feature body count".into()))?;
+            let body_number = ordinal
+                .checked_add(1)
+                .and_then(|number| i64::try_from(number).ok())
+                .ok_or_else(|| CodecError::NotImplemented("Base Feature body count".into()))?;
             native.persistent_design_links.push(PersistentDesignLink {
                 id: format!("f3d:generated:base-feature-body#{ordinal}"),
                 target: AttributeTarget::Body(body.id.clone()),
@@ -224,14 +231,21 @@ impl BaseFeaturePlan<'_> {
                             .ok_or_else(|| CodecError::Malformed("face token".into()))?,
                         token_integer: 0,
                         discriminator: 0,
-                        design_references: vec![-reference],
+                        design_references: vec![negated_reference],
                         ordinal: 0,
                     });
             }
             // The next body's first token follows the faces and edges of
             // this body and one more (DR-887, the one multi-body import).
-            let used = u64::try_from(body.faces.len() + body.edges + 1)
-                .map_err(|_| CodecError::NotImplemented("face token".into()))?;
+            let used = u64::try_from(body.faces.len())
+                .ok()
+                .and_then(|faces| {
+                    u64::try_from(body.edges)
+                        .ok()
+                        .and_then(|edges| faces.checked_add(edges))
+                })
+                .and_then(|count| count.checked_add(1))
+                .ok_or_else(|| CodecError::NotImplemented("face token".into()))?;
             first = first.checked_add(used).ok_or_else(|| {
                 CodecError::NotImplemented("Base Feature face tokens overflow".into())
             })?;
@@ -272,11 +286,11 @@ impl BaseFeaturePlan<'_> {
         writer.timeline(&mut out)?;
         writer.context(&mut out)?;
         writer.components(&mut out)?;
-        writer.origin(&mut out);
+        writer.origin(&mut out)?;
         writer.parameter_collection(&mut out, &parameter_indices)?;
         out.record(&classes.aggregate, indices.aggregate);
         writer.body_references(&mut out)?;
-        Ok((parameter_records, out, residual_losses(&indices, &bodies)))
+        Ok((parameter_records, out, residual_losses(&indices, &bodies)?))
     }
 
     pub(super) fn roster_bodies<'a>(&self, target: &'a CadIr) -> Vec<RosterBody<'a>> {
@@ -290,7 +304,8 @@ impl BaseFeaturePlan<'_> {
                     .find(|body| &body.id == planned.id)?;
                 Some(RosterBody {
                     id: &body.id,
-                    entities: planned.faces.len() + planned.edges,
+                    faces: planned.faces.len(),
+                    edges: planned.edges,
                     sheet: body.kind == cadmpeg_ir::topology::BodyKind::Sheet,
                     node_guid: deterministic_guid("browser-node", body.id.as_str())
                         .to_ascii_lowercase(),
@@ -345,6 +360,13 @@ impl BaseFeaturePlan<'_> {
                 parameter_guid: body.parameter_guid.clone(),
             })
             .collect::<Vec<_>>();
+        let preceding = ctx
+            .roster
+            .sketches
+            .items
+            .len()
+            .checked_add(ctx.roster.planes.len())
+            .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))?;
         let writer = Writer {
             indices: &indices,
             classes: &classes,
@@ -353,9 +375,7 @@ impl BaseFeaturePlan<'_> {
             act_component: Some(roster::ACT_COMPONENT),
             sketches: &ctx.roster.sketches.items,
             planes: &ctx.roster.planes,
-            persistent_id: persistent_id(
-                ctx.roster.sketches.items.len() + ctx.roster.planes.len(),
-            )?,
+            persistent_id: persistent_id(preceding)?,
             geometry,
             context_value: ctx.timeline_value.value(),
         };
@@ -365,7 +385,7 @@ impl BaseFeaturePlan<'_> {
             writer.item(out, item)?;
         }
         writer.components(out)?;
-        writer.origin_container(out);
+        writer.origin_container(out)?;
         writer.parameter_collection(out, &ctx.collected_parameters())?;
         if ctx.roster.parameters.is_empty() {
             return Ok(());
@@ -548,12 +568,8 @@ impl Classes {
             .flat_map(|body| [body.design_reference, body.parameter_reference])
             .collect::<Vec<_>>();
         let tracking = bodies.iter().map(|body| body.tracking).collect::<Vec<_>>();
-        let origin_axes = (0..3)
-            .map(|axis| indices.origin_axes + axis)
-            .collect::<Vec<_>>();
-        let origin_planes = (0..3)
-            .map(|plane| indices.origin_planes + plane)
-            .collect::<Vec<_>>();
+        let origin_axes = run_of_three(indices.origin_axes)?;
+        let origin_planes = run_of_three(indices.origin_planes)?;
         for ancestor in types::ANCESTORS {
             register(ancestor, &[])?;
         }
@@ -638,7 +654,7 @@ enum TimelineItem<'a> {
 
 impl Writer<'_> {
     fn items(&self) -> Vec<TimelineItem<'_>> {
-        let mut items = Vec::with_capacity(self.sketches.len() + self.planes.len() + 1);
+        let mut items = Vec::new();
         let geometry = |position: usize| {
             self.geometry
                 .iter()
@@ -771,7 +787,11 @@ impl Writer<'_> {
                 .iter_mut()
                 .find(|(name, _)| *name == item.records.counter())
             {
-                Some((_, value)) => *value += 1,
+                Some((_, value)) => {
+                    *value = value.checked_add(1).ok_or_else(|| {
+                        CodecError::NotImplemented("Design counter overflow".into())
+                    })?;
+                }
                 None => counters.push((item.records.counter(), 1)),
             }
         }
@@ -898,7 +918,10 @@ impl Writer<'_> {
         for (key, body) in (1u64..).zip(self.bodies) {
             out.reference(body.tracking).u64(key);
         }
-        out.u64(u64::from(bodies) + 1)
+        let next_key = u64::from(bodies)
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("Base Feature body key overflow".into()))?;
+        out.u64(next_key)
             .header(&classes.object, item.tracked_results)
             .zeros(9);
         for body in self.bodies {
@@ -996,7 +1019,7 @@ impl Writer<'_> {
         out.reference(indices.context).u32(count(dependents.len())?);
         dependency_entries(out, &dependents)?;
 
-        let identities = self.identities();
+        let identities = self.identities()?;
         let mut forward = identities.clone();
         forward.sort_unstable_by_key(|(scope, _)| *scope);
         out.record(&classes.persistent_ids, indices.persistent_ids)
@@ -1020,22 +1043,25 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn identities(&self) -> Vec<(u32, Vec<u64>)> {
+    fn identities(&self) -> Result<Vec<(u32, Vec<u64>)>, CodecError> {
         let mut identities = Vec::new();
         let mut next = FIRST_IDENTITY;
         for item in self.items() {
             let (scope, owned) = match item {
-                TimelineItem::Sketch(sketch) => (sketch.scope, 1),
-                TimelineItem::Plane(plane) => (plane.scope, 1),
-                TimelineItem::Geometry(item) => (item.records.scope(), 2),
+                TimelineItem::Sketch(sketch) => (sketch.scope, 1_u64),
+                TimelineItem::Plane(plane) => (plane.scope, 1_u64),
+                TimelineItem::Geometry(item) => (item.records.scope(), 2_u64),
             };
-            identities.push((scope, (next..next + owned).collect()));
-            next += owned;
+            let end = next
+                .checked_add(owned)
+                .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))?;
+            identities.push((scope, (next..end).collect()));
+            next = end;
         }
         if let Some(item) = &self.indices.item {
             identities.push((item.scope, vec![self.persistent_id]));
         }
-        identities
+        Ok(identities)
     }
 
     /// The input and dependent maps of the dependency table. A scope depends
@@ -1128,31 +1154,33 @@ impl Writer<'_> {
         (inputs, merged)
     }
 
-    fn origin(&self, out: &mut DesignRecords) {
+    fn origin(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (indices, classes) = (self.indices, self.classes);
-        self.origin_container(out);
+        self.origin_container(out)?;
         out.record(&classes.origin_point, indices.origin_point);
-        for axis in 0..3 {
-            out.record(&classes.origin_axis, indices.origin_axes + axis);
+        for axis in run_of_three(indices.origin_axes)? {
+            out.record(&classes.origin_axis, axis);
         }
-        for plane in 0..3 {
-            out.record(&classes.origin_plane, indices.origin_planes + plane);
+        for plane in run_of_three(indices.origin_planes)? {
+            out.record(&classes.origin_plane, plane);
         }
+        Ok(())
     }
 
-    fn origin_container(&self, out: &mut DesignRecords) {
+    fn origin_container(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (indices, classes) = (self.indices, self.classes);
         out.record(&classes.origin, indices.origin)
             .zeros(12)
             .u32(7)
             .reference(indices.origin_point);
-        for axis in 0..3 {
-            out.reference(indices.origin_axes + axis);
+        for axis in run_of_three(indices.origin_axes)? {
+            out.reference(axis);
         }
-        for plane in 0..3 {
-            out.reference(indices.origin_planes + plane);
+        for plane in run_of_three(indices.origin_planes)? {
+            out.reference(plane);
         }
         out.reference(indices.aggregate);
+        Ok(())
     }
 
     fn parameter_collection(
@@ -1248,7 +1276,17 @@ fn count(length: usize) -> Result<u32, CodecError> {
     u32::try_from(length).map_err(|_| CodecError::NotImplemented("Design run exceeds u32".into()))
 }
 
-fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Vec<LossNote> {
+fn run_of_three(start: u32) -> Result<[u32; 3], CodecError> {
+    let second = start
+        .checked_add(1)
+        .ok_or_else(|| CodecError::NotImplemented("origin record index overflow".into()))?;
+    let third = start
+        .checked_add(2)
+        .ok_or_else(|| CodecError::NotImplemented("origin record index overflow".into()))?;
+    Ok([start, second, third])
+}
+
+fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Result<Vec<LossNote>, CodecError> {
     let mut records = vec![
         format!(
             "record {} (component aggregate E03784ED: its references and runs)",
@@ -1263,18 +1301,16 @@ fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Vec<LossNote> {
             indices.origin_point
         ),
     ];
-    records.extend((0..3).map(|axis| {
-        format!(
-            "record {} (origin axis 19031004: its payload)",
-            indices.origin_axes + axis
-        )
-    }));
-    records.extend((0..3).map(|plane| {
-        format!(
-            "record {} (origin plane 8D424E29: its payload and name)",
-            indices.origin_planes + plane
-        )
-    }));
+    records.extend(
+        run_of_three(indices.origin_axes)?
+            .into_iter()
+            .map(|axis| format!("record {axis} (origin axis 19031004: its payload)")),
+    );
+    records.extend(
+        run_of_three(indices.origin_planes)?
+            .into_iter()
+            .map(|plane| format!("record {plane} (origin plane 8D424E29: its payload and name)")),
+    );
     records.extend(
         [indices.owner_collection, indices.context_members].map(|record| {
             format!("record {record} (member list of a design with no Base Feature)")
@@ -1289,7 +1325,7 @@ fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Vec<LossNote> {
         "record {} (component record-timestamp table)",
         indices.component_timestamps
     )];
-    ListedExportLoss::RecordResidualUnavailable
+    Ok(ListedExportLoss::RecordResidualUnavailable
         .note(
             "F3D",
             "writes these Design records with zero bytes where the specification states no value",
@@ -1301,5 +1337,5 @@ fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Vec<LossNote> {
             roster::FIXED_CLOCK,
             stamp_records,
         ))
-        .collect()
+        .collect())
 }

@@ -7,6 +7,8 @@
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1347,6 +1349,9 @@ impl<'a> Site<'_, 'a> {
         let source = self.inputs.source(joint);
         insert_state(&source, &mut native_options);
         let additional = source.additional_members;
+        let member_end = 2_usize
+            .checked_add(additional.len())
+            .ok_or("too many rigid-group members")?;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {
@@ -1354,7 +1359,7 @@ impl<'a> Site<'_, 'a> {
             } else {
                 let Some(ordinal) =
                     cadmpeg_f3d_native::ids::assembly_group_member(&joint.id, &member_joint.id)
-                        .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                        .filter(|ordinal| (2..member_end).contains(ordinal))
                 else {
                     continue;
                 };
@@ -1396,7 +1401,9 @@ impl<'a> Site<'_, 'a> {
             return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
-            let ordinal = index + 2;
+            let ordinal = index
+                .checked_add(2)
+                .ok_or("rigid-group member ordinal overflows usize")?;
             if seen.contains(&ordinal) {
                 continue;
             }

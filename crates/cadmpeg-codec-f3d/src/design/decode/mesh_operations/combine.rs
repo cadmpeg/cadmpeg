@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     read_reference_slot, Cursor, MeshOperationFraming, MeshOperationRecords, MeshReference,
 };

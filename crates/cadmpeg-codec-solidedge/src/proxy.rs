@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -131,16 +131,30 @@ pub(crate) fn listed_faces(bytes: &[u8]) -> Option<usize> {
     (count == stated).then_some(count)
 }
 
+const EXTENDED_HEADER_FLAG: u32 = 0x8000_0000;
+const EXTENDED_HEADER_SHIFT: usize = 4;
+
 /// The body identifier (§12.1) of the whole body that a proxy picks. `None`
-/// where the proxy picks another entity or names a face (§7.6).
+/// where the proxy picks another entity or names a face (§7.6). Handles the
+/// four-byte extended header shift when bit `0x80000000` is set in the
+/// offset-8 flags word.
 pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
-    if bytes.get(topology_proxy::MARKER) != Some(&topology_proxy::MARKER_VALUE)
-        || bytes.get(topology_proxy::ENTITY_KIND) != Some(&ENTITY_BODY)
-        || View::u32_le_at(bytes, topology_proxy::FACE_NAME_COUNT)? != 0
+    let shift = if View::u32_le_at(bytes, 8)? & EXTENDED_HEADER_FLAG != 0 {
+        EXTENDED_HEADER_SHIFT
+    } else {
+        0
+    };
+    let marker = topology_proxy::MARKER.checked_add(shift)?;
+    let kind = topology_proxy::ENTITY_KIND.checked_add(shift)?;
+    let face_count = topology_proxy::FACE_NAME_COUNT.checked_add(shift)?;
+    let body_key = topology_proxy::BODY_KEY.checked_add(shift)?;
+    if bytes.get(marker) != Some(&topology_proxy::MARKER_VALUE)
+        || bytes.get(kind) != Some(&ENTITY_BODY)
+        || View::u32_le_at(bytes, face_count)? != 0
     {
         return None;
     }
-    View::u32_le_at(bytes, topology_proxy::BODY_KEY)
+    View::u32_le_at(bytes, body_key)
 }
 
 /// The offset of the geometry record of an object that holds only one.
@@ -280,7 +294,12 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
             ARC_CLASS
         },
     )?;
-    if View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)? != 1.0 {
+    let ratio = View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)?;
+    if !ratio.is_finite()
+        || ratio <= 0.0
+        || ratio > 1.0
+        || (kind == GEOMETRY_CIRCLE && ratio != 1.0)
+    {
         return None;
     }
     let angles = if kind == GEOMETRY_CIRCLE {
@@ -301,24 +320,47 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
     let radius = radial.norm();
     let origin = Point3::new(center.x, center.y, center.z);
-    let curve = CircleCurve::try_new(origin, axis, radial.scale(1.0 / radius), radius).ok()?;
-    let endpoints = match angles {
-        Some((start, end)) => {
-            let axis = *curve.frame().axis();
-            let at = |angle| {
-                let offset = Turn::new(axis, angle).vector(radial);
-                FinitePoint3::new(Point3::new(
-                    origin.x + offset.x,
-                    origin.y + offset.y,
-                    origin.z + offset.z,
-                ))
-            };
-            Some([at(start)?, at(end)?])
-        }
-        None => None,
+    let major_direction = radial.scale(1.0 / radius);
+    let (curve, endpoints) = if ratio == 1.0 {
+        let curve = CircleCurve::try_new(origin, axis, major_direction, radius).ok()?;
+        let endpoints = match angles {
+            Some((start, end)) => {
+                let axis = *curve.frame().axis();
+                let at = |angle| {
+                    let offset = Turn::new(axis, angle).vector(radial);
+                    FinitePoint3::new(Point3::new(
+                        origin.x + offset.x,
+                        origin.y + offset.y,
+                        origin.z + offset.z,
+                    ))
+                };
+                Some([at(start)?, at(end)?])
+            }
+            None => None,
+        };
+        (InlineCurve::Circle(curve), endpoints)
+    } else {
+        let curve =
+            EllipseCurve::try_new(origin, axis, major_direction, radius, radius * ratio).ok()?;
+        let endpoints = match angles {
+            Some((start, end)) => {
+                let minor = curve.frame().binormal().as_raw().scale(radius * ratio);
+                let at = |angle: f64| {
+                    let (sin, cos) = angle.sin_cos();
+                    FinitePoint3::new(Point3::new(
+                        origin.x + cos * radial.x + sin * minor.x,
+                        origin.y + cos * radial.y + sin * minor.y,
+                        origin.z + cos * radial.z + sin * minor.z,
+                    ))
+                };
+                Some([at(start)?, at(end)?])
+            }
+            None => None,
+        };
+        (InlineCurve::Ellipse(curve), endpoints)
     };
     Some(Witness {
-        curves: vec![InlineCurve::Circle(curve)],
+        curves: vec![curve],
         endpoints,
         ..empty_witness()
     })

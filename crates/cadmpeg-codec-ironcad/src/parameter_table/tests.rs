@@ -120,3 +120,46 @@ fn a_table_that_breaks_its_grammar_does_not_read() {
     let infinite = table(Dialect::Modern, 6, &[(1, Slot::Lengths(&[f64::INFINITY]))]);
     assert_eq!(ParameterTable::read(&infinite), None);
 }
+
+#[test]
+fn array_slots_accept_fewer_stored_values_than_elements() {
+    let mut bytes = table(
+        Dialect::Legacy,
+        17,
+        &[
+            (1, Slot::Integer(3)),
+            (3, Slot::Lengths(&[0.01])),
+            (6, Slot::Lengths(&[0.01, 0.005])),
+        ],
+    );
+    // Find the array slot (index 6, elements 2) and raise its capacity to 4.
+    let slot_header = [6_u32.to_le_bytes(), 2_u32.to_le_bytes()].concat();
+    let at = bytes
+        .windows(slot_header.len())
+        .position(|window| window == slot_header)
+        .expect("array slot header");
+    bytes[at + 4..at + 8].copy_from_slice(&4_u32.to_le_bytes());
+
+    let (read, after) = ParameterTable::read(&bytes).expect("short array table reads");
+    assert_eq!((read.kind, after), (17, bytes.len()));
+    assert_eq!(read.integer(1), Some(3));
+    assert_eq!(read.real(3), Some(0.01));
+    assert_eq!(read.reals(6), Some(vec![0.01, 0.005]));
+
+    // Raising the stored count above the declared element capacity fails closed.
+    let mut over = bytes.clone();
+    over[at + 4..at + 8].copy_from_slice(&1_u32.to_le_bytes());
+    assert_eq!(ParameterTable::read(&over), None);
+}
+
+#[test]
+fn scalar_slots_reject_count_mismatch() {
+    let mut bytes = table(Dialect::Legacy, 17, &[(3, Slot::Lengths(&[0.01]))]);
+    let slot_header = [3_u32.to_le_bytes(), 1_u32.to_le_bytes()].concat();
+    let at = bytes
+        .windows(slot_header.len())
+        .position(|window| window == slot_header)
+        .expect("scalar slot header");
+    bytes[at + 4..at + 8].copy_from_slice(&2_u32.to_le_bytes());
+    assert_eq!(ParameterTable::read(&bytes), None);
+}

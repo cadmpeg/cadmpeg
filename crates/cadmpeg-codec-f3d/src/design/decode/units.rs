@@ -5,6 +5,7 @@
 //! The collection names five presets and a `Custom` system. `AssetSettings`
 //! references the active system. Its `ModelingLength` entry states the display
 //! length unit; the `Custom` entry uses the property name `modelingLengthName`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use cadmpeg_core::decode::index_from_u32;
@@ -41,7 +42,11 @@ fn ascii_at(bytes: &[u8], at: usize) -> Option<(&str, usize)> {
 }
 
 fn expect_u32(bytes: &[u8], at: usize, expected: u32) -> Option<usize> {
-    (View::u32_le_at(bytes, at)? == expected).then(|| at + 4)
+    if View::u32_le_at(bytes, at)? == expected {
+        at.checked_add(4)
+    } else {
+        None
+    }
 }
 
 fn references<const N: usize>(bytes: &[u8], at: usize) -> Option<[u32; N]> {
@@ -58,7 +63,7 @@ fn unit_system(bytes: &[u8], at: usize) -> Option<(&str, [u32; index_from_u32(UN
     let (key, position) = ascii_at(bytes, at)?;
     let (_label, position) = ascii_at(bytes, position)?;
     (bytes.get(position) == Some(&1)).then_some(())?;
-    let (name, position) = ascii_at(bytes, position + 1)?;
+    let (name, position) = ascii_at(bytes, position.checked_add(1)?)?;
     (name.strip_prefix(key) == Some("UnitSystemName")).then_some(())?;
     let (namespace, position) = ascii_at(bytes, position)?;
     (namespace == SYSTEM_NAMESPACE).then_some(())?;
@@ -73,7 +78,7 @@ fn unit_entry(bytes: &[u8], at: usize) -> Option<(&str, &'static str)> {
     let (_key, position) = ascii_at(bytes, at)?;
     let (_label, position) = ascii_at(bytes, position)?;
     (bytes.get(position) == Some(&1)).then_some(())?;
-    let (property, position) = ascii_at(bytes, position + 1)?;
+    let (property, position) = ascii_at(bytes, position.checked_add(1)?)?;
     let (namespace, position) = ascii_at(bytes, position)?;
     (namespace == ENTRY_NAMESPACE).then_some(())?;
     let position = zero_run_end(bytes, position, 4)?;
@@ -102,7 +107,7 @@ fn collection_counts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         std::sync::LazyLock::new(|| memchr::memmem::Finder::new(PREFIX));
     PREFIX_FINDER
         .find_iter(bytes)
-        .map(|start| start + PREFIX.len())
+        .filter_map(|start| start.checked_add(PREFIX.len()))
 }
 
 pub(crate) fn state_document_units(
@@ -253,7 +258,8 @@ fn custom_length_unit(
 /// ten-byte prefix.
 fn unit_record_key(at: usize) -> Option<usize> {
     use crate::layout::unit_record_prefix as prefix;
-    at.checked_add(prefix::ZERO + prefix::ZERO_VALUE.len())
+    at.checked_add(prefix::ZERO)?
+        .checked_add(prefix::ZERO_VALUE.len())
 }
 
 fn zero_prefixed_key(bytes: &[u8], at: usize) -> Option<usize> {
@@ -273,9 +279,10 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
         else {
             continue;
         };
-        if record.get(settings::KEY..settings::KEY + settings::KEY_VALUE.len())
-            != Some(settings::KEY_VALUE.as_slice())
-        {
+        let Some(key_end) = settings::KEY.checked_add(settings::KEY_VALUE.len()) else {
+            continue;
+        };
+        if record.get(settings::KEY..key_end) != Some(settings::KEY_VALUE.as_slice()) {
             continue;
         }
         let unit_at = unit_system_at(record);
@@ -306,7 +313,10 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
             if bytes.get(position) != Some(&1) {
                 continue;
             }
-            let Some((name, position)) = ascii_at(bytes, position + 1) else {
+            let Some(next) = position.checked_add(1) else {
+                continue;
+            };
+            let Some((name, position)) = ascii_at(bytes, next) else {
                 continue;
             };
             let Some((namespace, _)) = ascii_at(bytes, position) else {

@@ -2,6 +2,8 @@
 //! Compare the regions that a cut shows on read planes with the edges of its
 //! changed faces on the planes that are not read.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact::split_piece;
 use super::{
     boundary_use_carrier, carrier_pieces_contain, distance, edge_is_closed, edge_piece,
@@ -303,9 +305,12 @@ fn encloses_undecided(
             open.push(piece.region);
         }
     }
-    let mut next = 0;
+    let mut next = 0_usize;
     while let Some(&region) = open.get(next) {
-        next += 1;
+        let Some(step) = next.checked_add(1_usize) else {
+            return true;
+        };
+        next = step;
         for &(from, to) in &neighbors {
             if from == region && !open.contains(&to) {
                 open.push(to);

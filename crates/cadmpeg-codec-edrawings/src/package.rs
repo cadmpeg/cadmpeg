@@ -190,6 +190,18 @@ impl<'a> Package<'a> {
         }
     }
 
+    pub(crate) fn ole(&self, ctx: &DecodeContext<'a>) -> Result<Option<View<'a>>, CodecError> {
+        match self {
+            Self::Zip { archive, .. } => {
+                if archive.entry(OLE_MEMBER).is_none() {
+                    return Ok(None);
+                }
+                archive.open(ctx, OLE_MEMBER).map(Some)
+            }
+            Self::RawModel { .. } => Ok(None),
+        }
+    }
+
     pub(crate) fn stored_model(&self) -> Result<View<'a>, CodecError> {
         match self {
             Self::Zip { root, archive, .. } => archive.stored_member(*root, MODEL_MEMBER),

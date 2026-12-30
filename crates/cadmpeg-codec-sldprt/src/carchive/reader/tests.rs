@@ -449,3 +449,73 @@ fn a_profile_takes_the_parts_of_its_chooser_or_else_those_of_its_sketch() {
     // A chooser that names nothing gives no parts of another object.
     assert_eq!(selected(true, true, 30), None);
 }
+
+/// The references of a weldment object follow it.
+#[test]
+fn the_references_after_a_weldment_object_are_its_parts() {
+    let run = |old: bool, version: u32| {
+        let mut bytes = (-12345_i32).to_le_bytes().repeat(if old { 2 } else { 3 });
+        bytes.extend([0; 4]);
+        bytes.extend(version.to_le_bytes());
+        bytes
+    };
+    let doubles = |values: &[f64]| {
+        let values = values.iter().flat_map(|value| value.to_le_bytes());
+        values.collect::<Vec<_>>()
+    };
+    for old in [true, false] {
+        let block = run(old, 11000);
+        // A line and the words of a segment after it.
+        let mut bytes = block.clone();
+        bytes.extend(vec![0; if old { 16 } else { 20 }]);
+        bytes.extend(doubles(&[0.5, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8]));
+        bytes.push(0);
+        bytes.extend([1_u32, 5, 6].iter().flat_map(|word| word.to_le_bytes()));
+        // The point of a trim, the f64 after it and a zero u32.
+        let trim = bytes.len();
+        bytes.extend(&block);
+        if old {
+            bytes.extend([0; 8]);
+        } else {
+            bytes.extend([0; 12]);
+            bytes.extend([0xff; 4]);
+        }
+        bytes.extend(doubles(&[0.7, 0.8, 0.9, 0.25]));
+        bytes.extend([0; 4]);
+        let by = bytes.len();
+        bytes.extend(&block);
+        bytes.extend(vec![0; if old { 16 } else { 20 }]);
+        bytes.extend(doubles(&[0.5, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8]));
+
+        let ctx = service_decode_context();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let line_at = |reader: &mut Reader<'_>, reference: usize, p: usize| {
+            reader.p = p;
+            reader.open.push(("moLineRef_w".into(), reference));
+            reader.open.push(("moCompSketchEntHandle_c".into(), 900));
+            reader.note_sketch_line(8, 2);
+            reader.open.clear();
+        };
+        reader.note_member_part("moWeldSegment_c", 300);
+        // A reference that does not stand right after the object is not its line.
+        line_at(&mut reader, 17, 0);
+        assert_eq!(reader.member_parts, [(300, MemberPart::Segment(None))]);
+        line_at(&mut reader, 0, 0);
+        reader.p = trim;
+        reader.note_member_part("moXPointRef_w", 400);
+        reader.open.push(("moCompSketchEntHandle_c".into(), trim));
+        reader.note_sketch_line(8, 2);
+        reader.open.clear();
+        line_at(&mut reader, by, by);
+
+        let [first, last] = reader.lines[1..] else {
+            panic!("the lines of the segment and of the trim")
+        };
+        let trim = ([0.7, 0.8, 0.9], 0.25, Some(last));
+        let parts = [
+            (300, MemberPart::Segment(Some((first, [1, 5, 6])))),
+            (400, MemberPart::Trim(Some(trim))),
+        ];
+        assert_eq!(reader.member_parts, parts);
+    }
+}

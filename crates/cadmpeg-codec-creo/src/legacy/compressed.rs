@@ -3,6 +3,8 @@
 //! streams
 //! ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
@@ -71,9 +73,17 @@ pub(crate) fn expand(
         if offset < copied {
             continue;
         }
-        file.bytes.extend_from_slice(&data[copied..offset]);
-        copied = offset + length;
-        let region = &data[offset..copied];
+        let Some(gap) = data.get(copied..offset) else {
+            return Ok(None);
+        };
+        file.bytes.extend_from_slice(gap);
+        let Some(end) = offset.checked_add(length) else {
+            return Ok(None);
+        };
+        let Some(region) = data.get(offset..end) else {
+            return Ok(None);
+        };
+        copied = end;
         let start = file.bytes.len();
         let mut stored = None;
         if is_compressed(region, 0) {
@@ -103,11 +113,18 @@ pub(crate) fn expand(
         file.rows.push(DirectoryRow {
             raw_name,
             offset: start,
-            length: file.bytes.len() - start,
+            length: file
+                .bytes
+                .len()
+                .checked_sub(start)
+                .ok_or_else(|| CodecError::malformed("legacy expanded section length underflow"))?,
             stored,
         });
     }
-    file.bytes.extend_from_slice(&data[copied..]);
+    let Some(tail) = data.get(copied..) else {
+        return Ok(None);
+    };
+    file.bytes.extend_from_slice(tail);
     Ok(Some(file))
 }
 

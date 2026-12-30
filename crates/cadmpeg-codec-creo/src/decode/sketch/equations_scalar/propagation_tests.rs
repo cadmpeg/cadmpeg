@@ -581,6 +581,7 @@ fn a_solver_distance_binds_only_between_points_at_that_distance() {
     distance.dimensions = Some(five_dimension_table(1, 100));
     distance.segments = Some(crate::test_support::segment_table(vec![
         crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line([10, 11]),
             directions: [None; 3],
             center_id: None,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hidden-occurrence records: the display visibility of a component
 //! occurrence.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -121,7 +122,10 @@ fn decode_stream_with_records(
     for &entity in entities {
         let id = format!("{stream}:design-hidden-occurrence#{entity}");
         let read = records.offsets(entity).first().and_then(|&start| {
-            let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+            let end = start
+                .checked_add(1)
+                .and_then(|next| records.next_offset(next))
+                .unwrap_or(bytes.len());
             hidden_path(&bytes[start..end], occurrences, definitions)
         });
         let Some((target, ancestors, part)) = read else {

@@ -522,6 +522,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternLayoutNative,
     /// A deform or a freeform states its faces, and its new shape stays native.
     DesignDeformationNative,
+    /// A structural member keeps its profile placement, segment words and trims as native options.
+    DesignMemberLayoutNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
@@ -1087,6 +1089,7 @@ impl SldprtLossCode {
             Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
             Self::DesignPatternLayoutNative => "design.pattern-layout-native",
             Self::DesignDeformationNative => "design.deformation-native",
+            Self::DesignMemberLayoutNative => "design.member-layout-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
@@ -1517,6 +1520,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
+            | Self::DesignMemberLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1805,6 +1809,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
             | Self::DesignDeformationNative
+            | Self::DesignMemberLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -2539,6 +2544,7 @@ mod tests {
                 "design.pattern-spacing-native",
                 "design.pattern-layout-native",
                 "design.deformation-native",
+                "design.member-layout-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",

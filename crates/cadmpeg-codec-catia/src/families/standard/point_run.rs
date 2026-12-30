@@ -8,6 +8,8 @@
 //! two-face bind, and the face loops close. When the display triangles name
 //! the two faces of every edge, they give the loops of each run instead.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -103,7 +105,7 @@ pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
     crate::container::fbb_run_ranges(main)
         .into_iter()
         .filter_map(|range| {
-            let run = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN)?;
+            let run = FbbFaceRun::try_new(range.start, range.len().checked_div(fbb_row::LEN)?)?;
             analytic::parse_tables(main, &run)
         })
         .flat_map(|tables| tables.vertices)
@@ -316,7 +318,10 @@ fn planes_from_frames(
     let mut planes = Vec::with_capacity(trims.len());
     for (trim, &start) in trims.iter().zip(chain) {
         let frame = trim.frame_vector?.get();
-        let origin = read_point(surfaces, start.checked_add(analytic_plane::BOUNDS + 24)?)?;
+        let origin = read_point(
+            surfaces,
+            start.checked_add(analytic_plane::BOUNDS)?.checked_add(24)?,
+        )?;
         planes.push(Plane {
             origin,
             normal: unit(frame)?,
@@ -539,10 +544,11 @@ pub(super) fn polygon_normal(ring: &[[f64; 3]]) -> Option<[f64; 3]> {
     }
     let mut normal = [0.0; 3];
     for (index, current) in ring.iter().enumerate() {
-        let next = if index + 1 == ring.len() {
+        let next_index = index.checked_add(1)?;
+        let next = if next_index == ring.len() {
             ring.first()?
         } else {
-            ring.get(index.checked_add(1)?)?
+            ring.get(next_index)?
         };
         normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
         normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
@@ -779,7 +785,10 @@ mod tests {
         ];
         let mut bytes = Vec::new();
         for (index, center) in centers.into_iter().take(count).enumerate() {
-            let tag = u32::try_from(index).unwrap_or(0).saturating_add(1);
+            let tag = u32::try_from(index)
+                .expect("plane index fits u32")
+                .checked_add(1)
+                .expect("plane tag does not overflow u32");
             bytes.extend(plane_record(tag, center));
         }
         bytes
@@ -948,7 +957,7 @@ mod tests {
                 last
             } else {
                 let t = f32::from(u8::try_from(index).expect("sample index"))
-                    / f32::from(n.saturating_sub(1));
+                    / f32::from(n.checked_sub(1).expect("sample count at least two"));
                 let angle = start + (end - start) * t;
                 [10.0 * angle.cos(), 10.0 * angle.sin(), z]
             };

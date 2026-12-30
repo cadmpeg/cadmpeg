@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a profile selection skipped, and what it assumes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// A set of notes. Each constant is a set of one note, and
 /// [`Self::ordinals`] gives its place in a table of [`Self::COUNT`] entries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,7 +67,12 @@ impl ProfileNotes {
     }
 
     pub(super) fn ordinals(self) -> impl Iterator<Item = usize> {
-        (0..Self::COUNT).filter(move |ordinal| self.0 & (1 << ordinal) != 0)
+        (0..Self::COUNT).filter(move |&ordinal| {
+            u32::try_from(ordinal)
+                .ok()
+                .and_then(|shift| 1_u32.checked_shl(shift))
+                .is_some_and(|flag| self.0 & flag != 0)
+        })
     }
 }
 

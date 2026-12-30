@@ -1,6 +1,8 @@
 //! The persistent-identity family: `moFR_c`, the `*IdRep_c` classes,
 //! `moExtObject_c`, `moCStringHandle_c`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::three_int_identity_own as three_int;
@@ -36,10 +38,15 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
         }
     }
     let at = reader.p;
-    let Some(stop) = reader.find(&STRING_MARKER, at, at + 64) else {
+    let reach = at
+        .checked_add(64)
+        .ok_or_else(|| bad("ExtObject: offset overflow"))?;
+    let Some(stop) = reader.find(&STRING_MARKER, at, reach) else {
         return Err(bad("ExtObject: no configuration string"));
     };
-    let x_value = stop - at;
+    let x_value = stop
+        .checked_sub(at)
+        .ok_or_else(|| bad("ExtObject: offset"))?;
     reader.p = stop;
     let value = super::feature::ver_or(reader, 0);
     let cfg = reader.cstring()?;
@@ -175,41 +182,66 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             let compact = i == 1
                 && matches!(&*c, "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c")
                 && r.eq(r.p, &[0, 0])
-                && super::feature::objat(r, r.p + std::mem::size_of::<u16>());
+                && r.p
+                    .checked_add(std::mem::size_of::<u16>())
+                    .is_some_and(|p| super::feature::objat(r, p));
             if compact {
                 // A circular pattern's second tail word is a u16 in front of what follows it.
                 tail.push(V::from(u32::from(r.u16()?)));
                 continue;
             }
-            if !super::feature::objat(r, r.p) && super::feature::objat(r, r.p + 2) {
+            if !super::feature::objat(r, r.p)
+                && r.p
+                    .checked_add(2)
+                    .is_some_and(|p| super::feature::objat(r, p))
+            {
                 // A u16 and an object start what follows the hop.
                 break;
             }
             if i == 0
                 && (super::refs::hop_at(r, r.p)
-                    || (r.zeros(r.p, 2) && super::refs::hop_at(r, r.p + 2)))
+                    || (r.zeros(r.p, 2)
+                        && r.p
+                            .checked_add(2)
+                            .is_some_and(|p| super::refs::hop_at(r, p))))
             {
                 break;
             }
             if i == 0
                 && r.zeros(r.p, 8)
                 && !r.zeros(r.p, 12)
-                && super::refs::VERSION_GAPS
-                    .into_iter()
-                    .any(|gap| r.zeros(r.p + 8, gap) && super::feature::isver(r, r.p + 8 + gap))
+                && r.p.checked_add(8).is_some_and(|tail| {
+                    super::refs::VERSION_GAPS.into_iter().any(|gap| {
+                        tail.checked_add(gap)
+                            .is_some_and(|v| r.zeros(tail, gap) && super::feature::isver(r, v))
+                    })
+                })
             {
                 // The reference's trailer, a version gap and the version: no tail words.
                 break;
             }
             if i != 0
-                && ((r.zeros(r.p, 8) && super::feature::isver(r, r.p + 8))
+                && ((r.zeros(r.p, 8)
+                    && r.p
+                        .checked_add(8)
+                        .is_some_and(|v| super::feature::isver(r, v)))
                     || (r.zeros(r.p, 8)
-                        && !(r.zeros(r.p, 12) && super::feature::isver(r, r.p + 12))
-                        && super::refs::VERSION_GAPS.into_iter().any(|gap| {
-                            r.zeros(r.p + 8, gap) && super::feature::isver(r, r.p + 8 + gap)
+                        && !(r.zeros(r.p, 12)
+                            && r.p
+                                .checked_add(12)
+                                .is_some_and(|v| super::feature::isver(r, v)))
+                        && r.p.checked_add(8).is_some_and(|tail| {
+                            super::refs::VERSION_GAPS.into_iter().any(|gap| {
+                                tail.checked_add(gap).is_some_and(|v| {
+                                    r.zeros(tail, gap) && super::feature::isver(r, v)
+                                })
+                            })
                         }))
                     || super::refs::hop_at(r, r.p)
-                    || (r.zeros(r.p, 2) && super::refs::hop_at(r, r.p + 2)))
+                    || (r.zeros(r.p, 2)
+                        && r.p
+                            .checked_add(2)
+                            .is_some_and(|p| super::refs::hop_at(r, p))))
             {
                 break;
             }
@@ -229,8 +261,14 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad("macro feature id rep count"));
         }
         let counted = usize::try_from(n).map_err(|_| bad("macro feature id rep count"))?;
-        let words = if super::refs::hop_at(r, r.p + 4 * MACRO_FEATURE_REP_FIXED)
-            || !super::refs::hop_at(r, r.p + 4 * counted)
+        let words = if r
+            .p
+            .checked_add(4 * MACRO_FEATURE_REP_FIXED)
+            .is_some_and(|p| super::refs::hop_at(r, p))
+            || 4_usize
+                .checked_mul(counted)
+                .and_then(|n| r.p.checked_add(n))
+                .is_none_or(|p| !super::refs::hop_at(r, p))
         {
             MACRO_FEATURE_REP_FIXED
         } else {
@@ -241,20 +279,33 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..words {
             values.push(V::from(r.u32()?));
         }
-        let own = r.slice(from, r.p - from).to_vec();
+        let own_len =
+            r.p.checked_sub(from)
+                .ok_or_else(|| bad("macro feature id rep length"))?;
+        let own = r.slice(from, own_len).to_vec();
         if let Some((fid, ts)) = r.fr_ids_of(&f) {
             r.note_id_rep(&c, fid, ts, own);
         }
         return Ok(V::map([("fr", V::from(f)), ("words", V::List(values))]));
     }
     let mut n = own(&c).unwrap_or(0);
-    let short_end = r.p + EXTENSION_SHORT_OWN;
     if &*c == "moExtensionSurfIdRep_c"
-        && (super::refs::hop_at(r, short_end)
-            || (r.zeros(short_end, 8) && super::feature::isver(r, short_end + 8))
-            || super::refs::VERSION_GAPS.into_iter().any(|gap| {
-                r.zeros(short_end, 8 + gap) && super::feature::isver(r, short_end + 8 + gap)
-            }))
+        && r.p
+            .checked_add(EXTENSION_SHORT_OWN)
+            .is_some_and(|short_end| {
+                super::refs::hop_at(r, short_end)
+                    || (r.zeros(short_end, 8)
+                        && short_end
+                            .checked_add(8)
+                            .is_some_and(|v| super::feature::isver(r, v)))
+                    || super::refs::VERSION_GAPS.into_iter().any(|gap| {
+                        gap.checked_add(8)
+                            .and_then(|off| short_end.checked_add(off).map(|v| (off, v)))
+                            .is_some_and(|(off, v)| {
+                                r.zeros(short_end, off) && super::feature::isver(r, v)
+                            })
+                    })
+            })
     {
         // Eight own bytes when the next hop, or the reference's trailer (and a version gap) and
         // version, follows them.
@@ -285,22 +336,26 @@ pub(crate) fn keeper_groups_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         if !(1..=KEEPER_GROUP_ITEMS).contains(&g) {
             return None;
         }
-        q += 4;
+        q = q.checked_add(4)?;
         for _ in 0..g {
             let n = r.pu16(q).ok()?;
             if !(1..=KEEPER_GROUP_ITEMS).contains(&u32::from(n)) {
                 return None;
             }
-            q += 2 + 2 * usize::from(n);
+            q = q
+                .checked_add(2)?
+                .checked_add(2_usize.checked_mul(usize::from(n))?)?;
         }
     }
     if !r.zeros(q, 2) {
         return None;
     }
-    let m = r.pu32(q + 2).ok()?;
+    let m = r.pu32(q.checked_add(2)?).ok()?;
     if !(1..=KEEPER_GROUP_ITEMS).contains(&m) {
         return None;
     }
-    let end = q + 6 + 4 * usize::try_from(m).ok()?;
+    let end = q
+        .checked_add(6)?
+        .checked_add(4_usize.checked_mul(usize::try_from(m).ok()?)?)?;
     (end <= r.len()).then_some(end)
 }

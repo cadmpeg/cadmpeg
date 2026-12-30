@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge operand history candidates, transitions, and active edge operands.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::binding_histories::visit_histories_with_topology;
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
@@ -206,7 +208,10 @@ where
                 .into_iter()
                 .map(|(position, scope, operand)| (position, scope, std::sync::Mutex::new(operand)))
                 .collect();
-            let chunk_size = (active_locked.len() / workers).clamp(4, 32);
+            let chunk_size = active_locked
+                .len()
+                .checked_div(workers)
+                .map_or(4, |size| size.clamp(4, 32));
             let chunks: Vec<_> = active_locked.chunks(chunk_size).collect();
             let bound = Schedule::at_once(workers).map(chunks.len(), |ci| {
                 let mut topology_queries = TopologyQueryCache::default();
@@ -883,9 +888,12 @@ fn bind_edge_operand_transition<'a>(
             let mut transition_deleted = deleted_edges.clone();
             transition_deleted.sort_unstable();
             let mut changed_edges = FastSet::with_capacity_and_hasher(
-                deleted_edges.len() + updated_edges.len(),
+                0,
                 cadmpeg_ir::identity_hash::FastBuildHasher::default(),
             );
+            if let Some(capacity) = deleted_edges.len().checked_add(updated_edges.len()) {
+                changed_edges.reserve(capacity);
+            }
             for edge in deleted_edges.iter().chain(&updated_edges) {
                 changed_edges.insert(*edge);
             }
@@ -1029,7 +1037,9 @@ fn bind_edge_operand_transition<'a>(
     if matches!(
         crate::design::design_feature_family(&scope.kind()),
         Some(crate::design::DesignFeatureFamily::Sweep | crate::design::DesignFeatureFamily::Loft)
-    ) {
+    ) || scope.kind()
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
+    {
         return resolve_swept_edge_in_topology(operand, topology, topology_queries);
     }
     if crate::design::design_feature_family(&scope.kind())

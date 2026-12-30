@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct standard-face carrier decoding through the consolidated allocation journal.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -267,7 +268,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
     let mut support_surfaces = HashMap::<usize, Vec<(SolvedSurfaceGeometry, SurfaceId)>>::new();
     let mut new_surfaces = Vec::<Surface>::new();
     let mut admitted_offsets = HashSet::<usize>::new();
-    let mut bound = 0usize;
+    let mut bound: usize = 0;
 
     for surface in &mut ir.geometry.surfaces {
         if !matches!(
@@ -500,7 +501,9 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
             }
         }
         admitted_offsets.extend(resolver.bound_offsets.borrow().iter().copied());
-        bound += 1;
+        bound = bound
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("bound standard surface count overflow"))?;
     }
     refusal.remove_offset_supports_unbound(&admitted_offsets);
     ir.geometry.surfaces.extend(new_surfaces);
@@ -834,7 +837,7 @@ pub(in crate::families::freeform) fn bridge_radius(
     if bytes.get(at)? != &0x11 {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let (radius, controls, terminal) =
         crate::families::b2::records::read_count5_owner_chart_tail(bytes, &mut at)?;
     let valid_controls = if sheet {
@@ -1356,7 +1359,7 @@ pub(super) fn unwrap_surface_alias_record<'a>(
         let next_index = journal.index(inner.source_index(), inner.source_range().start)?;
         carrier = inner;
         carrier_index = next_index;
-        depth += 1;
+        depth = depth.checked_add(1)?;
     }
 }
 
@@ -1568,7 +1571,7 @@ impl<'a> CarrierResolver<'a> {
                 (ConsolidatedFamily::B, 0x2d) => return Some(record),
                 (ConsolidatedFamily::B, 0x30 | 0x31) => {
                     record = self.resolved_offset(index, record)?.result?;
-                    depth += 1;
+                    depth = depth.checked_add(1)?;
                 }
                 _ => return None,
             }
@@ -1602,12 +1605,15 @@ impl<'a> CarrierResolver<'a> {
         ) else {
             return Ok(None);
         };
+        let Some(next_depth) = depth.checked_add(1) else {
+            return Ok(None);
+        };
         match (carrier.family(), carrier.class()) {
             (ConsolidatedFamily::B, 0x2c) => {
-                self.decode_extrusion(carrier_index, carrier, chart, refusal, depth + 1)
+                self.decode_extrusion(carrier_index, carrier, chart, refusal, next_depth)
             }
             (ConsolidatedFamily::B, 0x2d) => Ok(self
-                .decode_revolution(carrier_index, carrier, chart, refusal, depth + 1)?
+                .decode_revolution(carrier_index, carrier, chart, refusal, next_depth)?
                 .map(|(surface, _)| {
                     ResolvedJournalSurface::Solved(SolvedSurfaceGeometry::Nurbs(surface))
                 })),
@@ -1625,7 +1631,7 @@ impl<'a> CarrierResolver<'a> {
                 let mark = self.bound_offsets.borrow().len();
                 if let Some(result) = offset.result {
                     let resolved =
-                        self.resolve_journal_surface(result, chart, refusal, depth + 1)?;
+                        self.resolve_journal_surface(result, chart, refusal, next_depth)?;
                     if resolved.is_some() {
                         self.record_bound_offset(carrier, Some(result));
                         return Ok(resolved);
@@ -1633,7 +1639,7 @@ impl<'a> CarrierResolver<'a> {
                     self.bound_offsets.borrow_mut().truncate(mark);
                 }
                 let decoded = self
-                    .decode_offset(carrier, &offset, chart, refusal, depth + 1)?
+                    .decode_offset(carrier, &offset, chart, refusal, next_depth)?
                     .map(|(surface, _)| ResolvedJournalSurface::Offset(surface));
                 if decoded.is_some() {
                     self.record_bound_offset(carrier, offset.result);
@@ -1673,6 +1679,9 @@ impl<'a> CarrierResolver<'a> {
         ) else {
             return Ok(None);
         };
+        let Some(next_depth) = depth.checked_add(1) else {
+            return Ok(None);
+        };
         match (carrier.family(), carrier.class()) {
             (ConsolidatedFamily::A, 0x32) => {
                 Ok(
@@ -1700,7 +1709,7 @@ impl<'a> CarrierResolver<'a> {
             }
             (ConsolidatedFamily::B, 0x2c) => {
                 let Some(ResolvedJournalSurface::Extrusion { solved, .. }) =
-                    self.decode_extrusion(carrier_index, carrier, chart, refusal, depth + 1)?
+                    self.decode_extrusion(carrier_index, carrier, chart, refusal, next_depth)?
                 else {
                     return Ok(None);
                 };
@@ -1710,7 +1719,7 @@ impl<'a> CarrierResolver<'a> {
                 )))
             }
             (ConsolidatedFamily::B, 0x2d) => Ok(self
-                .decode_revolution(carrier_index, carrier, chart, refusal, depth + 1)?
+                .decode_revolution(carrier_index, carrier, chart, refusal, next_depth)?
                 .map(|(surf, chart)| {
                     (
                         SolvedSurfaceGeometry::Nurbs(surf),
@@ -1724,7 +1733,7 @@ impl<'a> CarrierResolver<'a> {
                 let mark = self.bound_offsets.borrow().len();
                 if let Some(result) = offset.result {
                     let resolved =
-                        self.resolve_surface_and_chart(result, chart, refusal, depth + 1)?;
+                        self.resolve_surface_and_chart(result, chart, refusal, next_depth)?;
                     if resolved.is_some() {
                         self.record_bound_offset(carrier, Some(result));
                         return Ok(resolved);
@@ -1732,7 +1741,7 @@ impl<'a> CarrierResolver<'a> {
                     self.bound_offsets.borrow_mut().truncate(mark);
                 }
                 let decoded = self
-                    .decode_offset(carrier, &offset, chart, refusal, depth + 1)?
+                    .decode_offset(carrier, &offset, chart, refusal, next_depth)?
                     .map(|(surface, chart)| (surface.solved, chart));
                 if decoded.is_some() {
                     self.record_bound_offset(carrier, offset.result);
@@ -1782,7 +1791,7 @@ impl<'a> CarrierResolver<'a> {
         let Some(map) = payload.get(at..).and_then(|bytes| {
             crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(bytes, |b, pos| {
                 let value = View::u32_le_at(b, *pos)?;
-                *pos += std::mem::size_of::<u32>();
+                *pos = pos.checked_add(std::mem::size_of::<u32>())?;
                 Some(value)
             })
         }) else {
@@ -1794,8 +1803,11 @@ impl<'a> CarrierResolver<'a> {
         if base_record.byte_offset() == carrier.byte_offset() {
             return Ok(None);
         }
+        let Some(next_depth) = depth.checked_add(1) else {
+            return Ok(None);
+        };
         let Some((base_geom, base_chart)) =
-            self.resolve_surface_and_chart(base_record, chart, refusal, depth + 1)?
+            self.resolve_surface_and_chart(base_record, chart, refusal, next_depth)?
         else {
             return Ok(None);
         };
@@ -2358,6 +2370,9 @@ impl<'a> CarrierResolver<'a> {
         if depth > MAX_ALIAS_DEPTH {
             return Ok(None);
         }
+        let Some(next_depth) = depth.checked_add(1) else {
+            return Ok(None);
+        };
         match (record.family(), record.class()) {
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x24 | 0x25) => {
                 let Some(dpl) = record.payload_bytes_charged(
@@ -2397,7 +2412,7 @@ impl<'a> CarrierResolver<'a> {
                             target,
                             explicit_range.or(range),
                             refusal,
-                            depth + 1,
+                            next_depth,
                         )
                     }
                     Some(0x82) => Ok(None),
@@ -2459,7 +2474,7 @@ impl<'a> CarrierResolver<'a> {
                     return Ok(None);
                 };
                 let Some((support_geom, support_chart)) =
-                    self.resolve_surface_and_chart(support_record, None, refusal, depth + 1)?
+                    self.resolve_surface_and_chart(support_record, None, refusal, next_depth)?
                 else {
                     return Ok(None);
                 };
@@ -2498,7 +2513,7 @@ impl<'a> CarrierResolver<'a> {
                         return Ok(None);
                     };
                     let Some((support_geom, support_chart)) =
-                        self.resolve_surface_and_chart(support_record, None, refusal, depth + 1)?
+                        self.resolve_surface_and_chart(support_record, None, refusal, next_depth)?
                     else {
                         return Ok(None);
                     };
@@ -2540,7 +2555,7 @@ impl<'a> CarrierResolver<'a> {
                         return Ok(None);
                     };
                     let Some((support_geom, support_chart)) =
-                        self.resolve_surface_and_chart(support_record, None, refusal, depth + 1)?
+                        self.resolve_surface_and_chart(support_record, None, refusal, next_depth)?
                     else {
                         return Ok(None);
                     };
@@ -2576,7 +2591,7 @@ impl<'a> CarrierResolver<'a> {
                     return Ok(None);
                 };
                 let Some((support_geom, support_chart)) =
-                    self.resolve_surface_and_chart(support_record, None, refusal, depth + 1)?
+                    self.resolve_surface_and_chart(support_record, None, refusal, next_depth)?
                 else {
                     return Ok(None);
                 };
@@ -2608,7 +2623,7 @@ impl<'a> CarrierResolver<'a> {
                     return Ok(None);
                 };
                 let Some((support_geom, support_chart)) =
-                    self.resolve_surface_and_chart(support_record, None, refusal, depth + 1)?
+                    self.resolve_surface_and_chart(support_record, None, refusal, next_depth)?
                 else {
                     return Ok(None);
                 };
@@ -2675,7 +2690,7 @@ pub(in crate::families) fn guide_surface(
 /// The two curves of a class-`39` guide jet, on one knot vector.
 pub(super) fn guide_curves(guide: &A5GuideCurve) -> Option<[NurbsCurve; 2]> {
     let (knots, poles) = guide.bspline()?;
-    let order = usize::try_from(guide.degree).ok()? + 1;
+    let order = usize::try_from(guide.degree).ok()?.checked_add(1)?;
     let joint = |index: usize| index != 0 && index.is_multiple_of(order);
     let last = knots.len().checked_sub(order)?;
     let knots: Vec<_> = knots
@@ -2690,9 +2705,13 @@ pub(super) fn guide_curves(guide: &A5GuideCurve) -> Option<[NurbsCurve; 2]> {
             .filter(|(index, _)| !joint(*index))
             .map(|(_, pole)| {
                 let pole = pole.get();
-                Point3::new(pole[lane], pole[lane + 1], pole[lane + 2])
+                Some(Point3::new(
+                    *pole.get(lane)?,
+                    *pole.get(lane.checked_add(1)?)?,
+                    *pole.get(lane.checked_add(2)?)?,
+                ))
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()?;
         NurbsCurve::from_lanes(guide.degree, knots.clone(), poles, None, false).ok()
     };
     Some([curve(0)?, curve(3)?])
@@ -2738,7 +2757,7 @@ fn ruled_rulings_are_valid(bytes: &[u8]) -> Option<()> {
     let mut at = if compact { 1 } else { 2 };
     let finite = |at: &mut usize| {
         let value = f64_le(bytes, *at)?.get();
-        *at += 8;
+        *at = at.checked_add(8)?;
         Some(value)
     };
     for _ in 0..4 {
@@ -2749,7 +2768,7 @@ fn ruled_rulings_are_valid(bytes: &[u8]) -> Option<()> {
             compact_int(bytes, &mut at)?
         } else {
             let count = u32::from(View::u16_le_at(bytes, at)?);
-            at += 2;
+            at = at.checked_add(2)?;
             count
         };
         for _ in 0..count {
@@ -2830,7 +2849,7 @@ fn decode_b2_spatial_circle_arc(
     payload: &[u8],
     explicit_range: Option<[f64; 2]>,
 ) -> Option<NurbsCurve> {
-    if payload.len() != 14 * std::mem::size_of::<f64>() {
+    if payload.len() != 14_usize * 8_usize {
         return None;
     }
     let values = crate::wire::bytes::read_f64_array::<14>(payload, 0)?;
@@ -3210,7 +3229,16 @@ fn resolve_b2_plane<'a>(
     let index = journal.index(carrier.source_index(), carrier.source_range().start)?;
     let (index, carrier, depth) =
         unwrap_surface_alias_record(data, sources, journal, index, carrier, depth, Some(refusal))?;
-    let mut plane = |record| resolve_b2_plane(data, sources, journal, record, depth + 1, refusal);
+    let mut plane = |record| {
+        resolve_b2_plane(
+            data,
+            sources,
+            journal,
+            record,
+            depth.checked_add(1)?,
+            refusal,
+        )
+    };
     match (carrier.family(), carrier.class()) {
         (ConsolidatedFamily::B, 0x27 | 0x39) => {
             plane_record(&carrier.payload_bytes(data, sources)?).map(|(plane, _)| plane)
@@ -3361,11 +3389,13 @@ fn u32_rolling_ball_sites(
             for _ in 0..count {
                 multiplicities.push(view.u32_le()?);
             }
+            let last_index = count.checked_sub(1)?;
             if multiplicities[0] != 6
-                || multiplicities[count - 1] != 6
-                || multiplicities[1..count - 1]
-                    .iter()
-                    .any(|&multiplicity| multiplicity != 1 && multiplicity != 3)
+                || multiplicities[last_index] != 6
+                || multiplicities.get(1..last_index).is_none_or(|mid| {
+                    mid.iter()
+                        .any(|&multiplicity| multiplicity != 1 && multiplicity != 3)
+                })
             {
                 return None;
             }
@@ -3518,10 +3548,15 @@ pub(super) fn u32_nurbs_surface(
         return Ok(None);
     };
     let closure = |bytes: &[u8]| matches!(bytes, [0xfe, 0xff] | [0x00, 0x00]);
-    if tail.len() < 152 || !tail[tail.len() - 4..].chunks(2).all(closure) {
+    let Some(tail_end_start) = tail.len().checked_sub(4).filter(|_| tail.len() >= 152) else {
+        return Ok(None);
+    };
+    let Some(tail_end) = tail.get(tail_end_start..) else {
+        return Ok(None);
+    };
+    if !tail_end.chunks(2).all(closure) {
         return Ok(None);
     }
-    let tail_end = &tail[tail.len() - 4..];
     let u_periodic = tail_end[..2] == [0x00, 0x00];
     let v_periodic = tail_end[2..] == [0x00, 0x00];
     let mut tail_view = View::over_retained(tail);

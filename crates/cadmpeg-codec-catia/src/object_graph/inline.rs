@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete childless field-incidence production.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::wire::tokens::entity_identity;
 use cadmpeg_core::decode::View;
@@ -33,13 +34,13 @@ fn reference(body: &[u8], at: &mut usize) -> Option<FieldReference> {
 
 pub(crate) fn parse(body: &[u8]) -> Option<InlineField> {
     body.strip_prefix(&[0x10, 0xfe])?;
-    let mut at = 2;
+    let mut at = 2_usize;
     let owner_field = reference(body, &mut at)?;
     let schema = if matches!(
         body.get(at..at.checked_add(4)?),
         Some([0x82, 0xf2, 0xf0, 0x82] | [0x82, 0x69, 0x6a, 0x82])
     ) {
-        at += 4;
+        at = at.checked_add(4)?;
         SchemaTuple::Compact
     } else {
         use crate::layout::inline_schema_words as words;
@@ -53,17 +54,17 @@ pub(crate) fn parse(body: &[u8]) -> Option<InlineField> {
         }
         let outer = View::u32_le_at(tuple, words::OUTER_SELECTOR)?;
         let field = View::u32_le_at(tuple, words::FIELD_SELECTOR)?;
-        at += words::LEN;
+        at = at.checked_add(words::LEN)?;
         SchemaTuple::Words { outer, field }
     };
     let anchor_field = reference(body, &mut at)?;
     let value_field = match *body.get(at)? {
         0x81 => {
-            at += 1;
+            at = at.checked_add(1)?;
             None
         }
         0x82 => {
-            at += 1;
+            at = at.checked_add(1)?;
             Some(reference(body, &mut at)?)
         }
         _ => return None,

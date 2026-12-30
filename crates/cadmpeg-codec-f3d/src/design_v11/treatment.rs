@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillets and chamfers in the v11 design layer (§6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
@@ -204,7 +206,10 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
                 let prefix = if count == 1 {
                     String::new()
                 } else {
-                    format!("set{}:", index + 1)
+                    match index.checked_add(1_usize) {
+                        Some(one_based) => format!("set{one_based}:"),
+                        None => format!("set{index}:"),
+                    }
                 };
                 sets.push(edge_set(&round, &prefix, &mut native_options, source));
             }

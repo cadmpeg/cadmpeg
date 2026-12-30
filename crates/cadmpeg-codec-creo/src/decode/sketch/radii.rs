@@ -670,10 +670,10 @@ mod tests {
         let mut definition = arc_radius_definition([0.0, 0.0]);
         definition.segments = Some(FeatureSegmentTable {
             declared_count: 1,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: vec![crate::feature::segment_rows::SegmentRow::Circle(
                 FeatureCircleSegment {
+                    construction: false,
                     center_id: 1,
                     radius_ref: 0,
                     external_id: 10,
@@ -847,9 +847,9 @@ mod tests {
             )),
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Arc([2, 3]),
                     directions: [None; 3],
                     center_id: Some(1),

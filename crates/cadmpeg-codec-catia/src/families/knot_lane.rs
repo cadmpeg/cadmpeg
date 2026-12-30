@@ -2,6 +2,8 @@
 //! Knot lanes, the spline axes that store them, and the chart limits that
 //! carriers state against them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
@@ -198,8 +200,9 @@ impl SplineAxis {
     ) -> Option<Self> {
         let interior = degree.checked_sub(2).map_or(1, |smooth| smooth.max(1));
         let mut multiplicities = lane.knots.iter().map(|_| interior).collect::<Vec<_>>();
-        *multiplicities.first_mut()? = degree.checked_add(1)?;
-        *multiplicities.last_mut()? = degree + 1;
+        let end_multiplicity = degree.checked_add(1)?;
+        *multiplicities.first_mut()? = end_multiplicity;
+        *multiplicities.last_mut()? = end_multiplicity;
         let inferred = lane.knots.len() > 2 && (degree == 4 || degree > 5);
         Some(Self {
             inferred_degree: inferred.then_some(degree),
@@ -211,7 +214,7 @@ impl SplineAxis {
         if !(1..=LARGEST_DEGREE).contains(&degree) {
             return None;
         }
-        let order = degree + 1;
+        let order = degree.checked_add(1)?;
         if multiplicities.iter().any(|m| !(1..=order).contains(m)) {
             return None;
         }
@@ -237,8 +240,21 @@ impl SplineAxis {
 
     pub(in crate::families) fn is_clamped(&self) -> bool {
         let degree = index_from_u32(self.degree);
-        let last = self.knots.len() - 1;
-        self.knots[0] == self.knots[degree] && self.knots[last - degree] == self.knots[last]
+        let (Some(first), Some(knot_at_degree), Some(last_index), Some(last_knot)) = (
+            self.knots.first(),
+            self.knots.get(degree),
+            self.knots.len().checked_sub(1_usize),
+            self.knots.last(),
+        ) else {
+            return false;
+        };
+        let Some(left) = last_index
+            .checked_sub(degree)
+            .and_then(|index| self.knots.get(index))
+        else {
+            return false;
+        };
+        first == knot_at_degree && left == last_knot
     }
 }
 

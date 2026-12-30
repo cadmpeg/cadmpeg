@@ -9,6 +9,8 @@
 //! of the sketch's arrangement that the two take, and what the curves outside
 //! the stored loops bound. It only reports: the pick stays the `Sketch` pick.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -160,7 +162,7 @@ fn arrange_all(
     let mut drawn = Vec::with_capacity(curves.len());
     for (&id, &curve) in curves {
         if let PlanarCurve::Arc { start, end, .. } = curve {
-            if (end.get() - start.get()).rem_euclid(TAU) == 0.0 {
+            if f64::rem_euclid(end.get() - start.get(), TAU) == 0.0 {
                 return Err(Unchecked::Unplaced);
             }
         }
@@ -356,10 +358,9 @@ pub(super) fn stored_regions(
         regions.push((outer, holes));
     }
     regions.sort_unstable();
-    let held = regions
-        .iter()
-        .map(|(_, holes)| 1 + holes.len())
-        .sum::<usize>();
+    let held = regions.iter().try_fold(0_usize, |acc, (_, holes)| {
+        holes.len().checked_add(1).and_then(|n| acc.checked_add(n))
+    })?;
     if regions.is_empty() || held != loops.len() {
         return None;
     }

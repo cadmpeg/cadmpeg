@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-arrangement and profile-containment computational geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
@@ -399,9 +401,12 @@ impl ProfileGeometryWork {
             .filter(|(build, charged)| paid_builds.insert(*build, *charged).is_some())
             .map(|(_, charged)| charged)
             .sum();
-        let arrangement = work.arrangement - repeated;
-        if arrangement > 0 {
-            self.arrangement.charge_by(arrangement);
+        match work.arrangement.checked_sub(repeated) {
+            Some(0) => {}
+            Some(arrangement) => {
+                self.arrangement.charge_by(arrangement);
+            }
+            None => self.arrangement.exhaust(),
         }
         if work.crossing > 0 {
             self.crossing_run_matches.charge_by(work.crossing);
@@ -418,9 +423,13 @@ impl ProfileGeometryWork {
     }
 
     fn add_counts(&self, add: [usize; ProfileNotes::COUNT]) {
-        let counts = self.counts.get();
-        self.counts
-            .set(std::array::from_fn(|note| counts[note] + add[note]));
+        let mut counts = self.counts.get();
+        for (count, extra) in counts.iter_mut().zip(add) {
+            if let Some(next) = count.checked_add(extra) {
+                *count = next;
+            }
+        }
+        self.counts.set(counts);
     }
 
     /// The closed selections that hold `note`.
@@ -436,7 +445,11 @@ impl ProfileGeometryWork {
     /// Count `note` once more, also when the open selection holds it.
     pub(crate) fn record(&self, note: ProfileNotes) {
         let mut counts = self.counts.get();
-        note.ordinals().for_each(|note| counts[note] += 1);
+        note.ordinals().for_each(|note| {
+            if let Some(next) = counts[note].checked_add(1_usize) {
+                counts[note] = next;
+            }
+        });
         self.counts.set(counts);
     }
 
@@ -851,7 +864,11 @@ impl ProfileGeometryWork {
         let set = self.notes.get();
         let reusable = self.inferred_counts() == inferred
             && (exhausted || !(self.arrangement.exhausted() || set != ProfileNotes::NONE));
-        let charged = self.arrangement.consumed() - consumed;
+        let charged = self
+            .arrangement
+            .consumed()
+            .checked_sub(consumed)
+            .ok_or_else(|| CodecError::malformed("arrangement work budget underflow"))?;
         self.note(outer);
         let faces = faces?.map(Arc::new);
         if reusable {
@@ -975,10 +992,12 @@ impl ProfileGeometryWork {
     pub(crate) fn assume(&self, assumptions: ReadingAssumptions) {
         self.note(assumptions.notes);
         let (hole, region) = self.inferred_counts();
-        self.set_inferred_counts((
-            hole + assumptions.inferred.0,
-            region + assumptions.inferred.1,
-        ));
+        if let (Some(holes), Some(regions)) = (
+            hole.checked_add(assumptions.inferred.0),
+            region.checked_add(assumptions.inferred.1),
+        ) {
+            self.set_inferred_counts((holes, regions));
+        }
     }
 
     pub(crate) fn coincident_selections(&self) -> [usize; 2] {
@@ -1007,8 +1026,19 @@ impl ProfileGeometryWork {
     }
 
     pub(crate) fn assumptions(&self) -> usize {
-        let counts = self.counts.get();
-        counts.iter().sum::<usize>() - self.count(ProfileNotes::SKIPS)
+        let mut counts = self.counts.get();
+        for ordinal in ProfileNotes::SKIPS.ordinals() {
+            if let Some(slot) = counts.get_mut(ordinal) {
+                *slot = 0_usize;
+            }
+        }
+        let mut total = 0_usize;
+        for count in counts {
+            if let Some(next) = total.checked_add(count) {
+                total = next;
+            }
+        }
+        total
     }
 
     pub(crate) fn assuming<T>(&self, run: impl FnOnce() -> T) -> (T, bool) {
@@ -1517,7 +1547,7 @@ pub(super) fn arrangement_region_containing_points(
     };
     let faces: &[SketchArrangementFace] = &faces;
     let mut boundary = None;
-    let mut boundary_count = 0;
+    let mut boundary_count = 0_usize;
     for face in faces {
         if !points
             .iter()
@@ -1540,7 +1570,9 @@ pub(super) fn arrangement_region_containing_points(
             }
         }
         if matches {
-            boundary_count += 1;
+            boundary_count = boundary_count
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("boundary match count overflow"))?;
             boundary = Some(face);
             if boundary_count == 2 {
                 break;
@@ -1551,7 +1583,7 @@ pub(super) fn arrangement_region_containing_points(
         return Ok(arrangement_face_region(geometric!(boundary)));
     }
     let mut interior = None;
-    let mut interior_count = 0;
+    let mut interior_count = 0_usize;
     let mut assumed = false;
     for face in faces {
         if !points
@@ -1593,7 +1625,9 @@ pub(super) fn arrangement_region_containing_points(
             continue;
         }
         assumed |= assumed_in;
-        interior_count += 1;
+        interior_count = interior_count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("interior match count overflow"))?;
         interior = Some(face);
         if interior_count == 2 {
             break;
@@ -1928,9 +1962,18 @@ pub(super) fn arrangement_region_matching_curve_program(
             return Ok(None);
         }
         let matches = (0..count).any(|start| {
-            (0..count).all(|index| *boundary[(start + index) % count] == program[index])
-                || (0..count)
-                    .all(|index| *boundary[(start + count - index) % count] == program[index])
+            (0..count).all(|index| {
+                start
+                    .checked_add(index)
+                    .and_then(|sum| sum.checked_rem(count))
+                    .is_some_and(|at| *boundary[at] == program[index])
+            }) || (0..count).all(|index| {
+                start
+                    .checked_add(count)
+                    .and_then(|sum| sum.checked_sub(index))
+                    .and_then(|diff| diff.checked_rem(count))
+                    .is_some_and(|at| *boundary[at] == program[index])
+            })
         });
         if !matches {
             continue;
@@ -2323,7 +2366,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
                 else {
                     return Ok(None);
                 };
-                let mut inside = 0;
+                let mut inside = 0_usize;
                 for atomic in full_faces.iter() {
                     let Some(contained) =
                         member_loop_union::interior_side(atomic, face, tolerance, work)
@@ -2331,7 +2374,9 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
                         return Ok(None);
                     };
                     if contained {
-                        inside += 1;
+                        inside = inside.checked_add(1_usize).ok_or_else(|| {
+                            CodecError::malformed("contained face count overflow")
+                        })?;
                     }
                 }
                 if inside <= 1 {
@@ -2553,7 +2598,7 @@ fn match_member_rings(
                     .checked_add(ring.boundary.len())?
                     .checked_add(ring.fragments.len())
             });
-        if !count.is_some_and(|count| work.crossing_run_matches.charge_by(count)) {
+        if count.is_none_or(|count| !work.crossing_run_matches.charge_by(count)) {
             work.note(ProfileNotes::CROSSING_RUNS_SKIPPED);
             return Ok(None);
         }
@@ -2627,7 +2672,9 @@ fn match_member_rings(
                 } else {
                     ring.has_curves(members)
                 };
-                identity_matches += usize::from(has_curves);
+                identity_matches = identity_matches
+                    .checked_add(usize::from(has_curves))
+                    .ok_or_else(|| CodecError::malformed("identity match count overflow"))?;
                 ring_coincident |= ring.shared_fragments() != 0 && has_curves;
                 let ring_matched = if counted_coincident {
                     has_curves
@@ -2781,10 +2828,16 @@ fn excluded_side(
         high,
         Point2::new(low.u, high.v),
     ];
-    let sides: [_; 4] = std::array::from_fn(|index| {
+    let sides = [
+        (0_usize, 1_usize),
+        (1_usize, 2_usize),
+        (2_usize, 3_usize),
+        (3_usize, 0_usize),
+    ]
+    .map(|(start_index, end_index)| {
         CertifiedPiece::Exact(PlanarSegment::Line {
-            start: corners[index],
-            end: corners[(index + 1) % 4],
+            start: corners[start_index],
+            end: corners[end_index],
         })
     });
     let held =
@@ -3105,7 +3158,12 @@ fn near_pairs(
     if pairs.is_none() {
         work.arrangement.exhaust();
     }
-    let paid = pairs.filter(|pairs| work.arrangement.charge_by(bounds.len() + pairs.len()));
+    let paid = pairs.filter(|pairs| {
+        bounds
+            .len()
+            .checked_add(pairs.len())
+            .is_some_and(|cost| work.arrangement.charge_by(cost))
+    });
     if paid.is_none() {
         work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
     }
@@ -3181,7 +3239,11 @@ fn sweep_candidate_pairs(
         }
         active.push(i);
     }
-    if !unbounded.is_empty() && bounds.len() > limit / unbounded.len() {
+    if !unbounded.is_empty()
+        && limit
+            .checked_div(unbounded.len())
+            .is_some_and(|cap| bounds.len() > cap)
+    {
         return None;
     }
     for &i in &unbounded {
@@ -3406,10 +3468,12 @@ pub(super) fn arrangement_regions_holding_named_curves(
         }
         island_absence_assumed |= face.island_absence_assumed;
         let mut group = vec![index];
-        let mut at = 0;
+        let mut at = 0_usize;
         while at < group.len() {
             let member = group[at];
-            at += 1;
+            at = at
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("component cursor overflow"))?;
             for use_ in &faces[member].boundary {
                 for &other in across.get(&use_.entity).into_iter().flatten() {
                     if group.contains(&other) {
@@ -3475,6 +3539,12 @@ pub(super) struct CrossingLoopRegions {
     pub(super) island_absence_assumed: bool,
 }
 
+fn crossing_loop_mask_limit(candidate_count: usize) -> Option<usize> {
+    u32::try_from(candidate_count)
+        .ok()
+        .and_then(|shift| 1_usize.checked_shl(shift))
+}
+
 pub(super) fn arrangement_regions_of_crossing_loop(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3493,15 +3563,18 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         let carrier = entities.iter().find(|entity| {
             entity.sketch == sketch.id && entity.id() == curve && !entity.construction
         });
-        if !carrier.is_some_and(|entity| {
-            matches!(
+        if carrier.is_none_or(|entity| {
+            !(matches!(
                 &entity.geometry,
                 SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
-            ) && sketch_geometry_parameter_range(&entity.geometry).is_some()
+            ) && sketch_geometry_parameter_range(&entity.geometry).is_some())
         }) {
             return Ok(None);
         }
-        *wanted.entry(curve).or_insert(0) += 1;
+        let count = wanted.entry(curve).or_insert(0_usize);
+        *count = count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("crossing loop curve count overflow"))?;
     }
     let regions = geometric!(atomic_sketch_regions(
         sketch, entities, tolerance, work, ctx
@@ -3534,20 +3607,34 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         .iter()
         .map(Vec::len)
         .try_fold(wanted.len(), usize::checked_add);
+    let Some(mask_limit) = crossing_loop_mask_limit(candidates.len()) else {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return Ok(None);
+    };
     let charged = runs
-        .and_then(|runs| (1usize << candidates.len()).checked_mul(runs))
+        .and_then(|runs| mask_limit.checked_mul(runs))
         .is_some_and(|count| work.arrangement.charge_by(count));
     if !charged {
         work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(None);
     }
     let mut chosen = None;
-    for mask in 1usize..(1usize << candidates.len()) {
+    for mask in 1_usize..mask_limit {
         let mut counts = FastMap::<&cadmpeg_ir::design::ids::SketchEntityId, usize>::default();
         for (index, curves) in candidates.iter().enumerate() {
-            if mask >> index & 1 == 1 {
+            let Some(flag) = u32::try_from(index)
+                .ok()
+                .and_then(|shift| 1_usize.checked_shl(shift))
+            else {
+                work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+                return Ok(None);
+            };
+            if mask & flag != 0 {
                 for curve in curves {
-                    *counts.entry(*curve).or_insert(0) += 1;
+                    let count = counts.entry(*curve).or_insert(0_usize);
+                    *count = count.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("crossing loop candidate count overflow")
+                    })?;
                 }
             }
         }
@@ -3562,7 +3649,14 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     let mut selected = Vec::new();
     let mut island_absence_assumed = false;
     for (index, region) in candidate_regions.iter().enumerate() {
-        if mask >> index & 1 == 1 {
+        let Some(flag) = u32::try_from(index)
+            .ok()
+            .and_then(|shift| 1_usize.checked_shl(shift))
+        else {
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+            return Ok(None);
+        };
+        if mask & flag != 0 {
             island_absence_assumed |= region.island_absence_assumed;
             selected.push(geometric!(SketchProfileRegion::trimmed(
                 region.boundary.clone(),
@@ -3697,8 +3791,14 @@ fn sketch_arrangement_faces_with_nodes(
         }
         for index in 0..angles.len() {
             let start = angles[index];
-            let mut end = angles[(index + 1) % angles.len()];
-            if index + 1 == angles.len() {
+            let next = index
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("circle split angle index overflow"))?;
+            let next_wrapped = next
+                .checked_rem(angles.len())
+                .ok_or_else(|| CodecError::malformed("circle split angle wrap failed"))?;
+            let mut end = angles[next_wrapped];
+            if next == angles.len() {
                 end += std::f64::consts::TAU;
             }
             let range = [start, end];
@@ -3803,7 +3903,11 @@ fn sketch_arrangement_faces_with_nodes(
         let [start, end] = nodes;
         if start == end {
             let first = polyline[0];
-            let across = point_distance(first, polyline[polyline.len() - 1]);
+            let last_index = polyline
+                .len()
+                .checked_sub(1_usize)
+                .ok_or_else(|| CodecError::malformed("empty arrangement edge polyline"))?;
+            let across = point_distance(first, polyline[last_index]);
             let reach = across.max(2.0 * tolerance);
             if polyline
                 .iter()
@@ -3901,7 +4005,13 @@ fn sketch_arrangement_faces_with_nodes(
     }
     for members in incident_by_node.values() {
         for (i, &left) in members.iter().enumerate() {
-            for &right in &members[i + 1..] {
+            let Some(rest) = i
+                .checked_add(1_usize)
+                .and_then(|start| members.get(start..))
+            else {
+                continue;
+            };
+            for &right in rest {
                 let pair = if left < right {
                     (left, right)
                 } else {
@@ -3916,12 +4026,14 @@ fn sketch_arrangement_faces_with_nodes(
     for (left_index, right_index) in edge_pairs {
         let left = &edges[left_index];
         let right = &edges[right_index];
-        let mut shared_nodes = [0; 2];
-        let mut shared_count = 0;
+        let mut shared_nodes = [0_usize; 2];
+        let mut shared_count = 0_usize;
         for node in left.nodes {
             if right.nodes.contains(&node) {
                 shared_nodes[shared_count] = node;
-                shared_count += 1;
+                shared_count = shared_count
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("shared node count overflow"))?;
             }
         }
         if shared_count != 0 {
@@ -4076,7 +4188,11 @@ fn sketch_arrangement_faces_with_nodes(
                 boundary.push(use_);
                 boundary_entities.push(edge.entity);
                 if reverse {
-                    for point in edge.polyline.iter().rev().take(edge.polyline.len() - 1) {
+                    let take_count =
+                        edge.polyline.len().checked_sub(1_usize).ok_or_else(|| {
+                            CodecError::malformed("empty arrangement edge polyline")
+                        })?;
+                    for point in edge.polyline.iter().rev().take(take_count) {
                         polyline.push(*point);
                     }
                     pieces.extend(
@@ -4086,7 +4202,11 @@ fn sketch_arrangement_faces_with_nodes(
                             .map(CertifiedPiece::reversed),
                     );
                 } else {
-                    for point in edge.polyline.iter().take(edge.polyline.len() - 1) {
+                    let take_count =
+                        edge.polyline.len().checked_sub(1_usize).ok_or_else(|| {
+                            CodecError::malformed("empty arrangement edge polyline")
+                        })?;
+                    for point in edge.polyline.iter().take(take_count) {
                         polyline.push(*point);
                     }
                     pieces.extend(edge_pieces[index].iter().copied());
@@ -4096,7 +4216,12 @@ fn sketch_arrangement_faces_with_nodes(
                 let twin = geometric!(uses.iter().position(|(candidate, candidate_reverse, _)| {
                     *candidate == index && *candidate_reverse != reverse
                 }));
-                let next = uses[(twin + uses.len() - 1) % uses.len()];
+                let next_index = twin
+                    .checked_add(uses.len())
+                    .and_then(|sum| sum.checked_sub(1_usize))
+                    .and_then(|diff| diff.checked_rem(uses.len()))
+                    .ok_or_else(|| CodecError::malformed("arrangement half-edge wrap overflow"))?;
+                let next = uses[next_index];
                 current = (next.0, next.1);
             }
             if runs.len() > 1
@@ -4382,18 +4507,34 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
         return true;
     }
     let mut certain = !order.iter().any(|index| departures[*index].bend.is_none());
-    let gap = |position: usize| {
-        let next = (position + 1) % count;
+    let gap = |position: usize| -> Option<f64> {
+        let next = position.checked_add(1_usize)?.checked_rem(count)?;
         let mut gap = key(order[next]) - key(order[position]);
         if next == 0 {
             gap += std::f64::consts::TAU;
         }
-        gap
+        Some(gap)
     };
-    let Some(widest) = (0..count).max_by(|left, right| gap(*left).total_cmp(&gap(*right))) else {
+    let mut widest = 0_usize;
+    let Some(mut widest_gap) = gap(0_usize) else {
         return false;
     };
-    order.rotate_left((widest + 1) % count);
+    for position in 1..count {
+        let Some(candidate) = gap(position) else {
+            return false;
+        };
+        if candidate.total_cmp(&widest_gap).is_gt() {
+            widest_gap = candidate;
+            widest = position;
+        }
+    }
+    let Some(rotate) = widest
+        .checked_add(1_usize)
+        .and_then(|next| next.checked_rem(count))
+    else {
+        return false;
+    };
+    order.rotate_left(rotate);
     let mut keys = Vec::<(f64, f64)>::with_capacity(count);
     let mut turns = 0.0;
     for index in order.iter() {
@@ -4419,20 +4560,37 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
         tied(left.1, right.1)
             || bends_back(departures[left.0], departures[right.0], turn, tolerance)
     };
-    let mut start = 0;
+    let mut start = 0_usize;
     while start < count {
-        let mut end = start + 1;
-        while end < count && one_group(members[end - 1], members[end]) {
-            end += 1;
+        let Some(mut end) = start.checked_add(1_usize) else {
+            return false;
+        };
+        while end < count {
+            let Some(prev) = end.checked_sub(1_usize) else {
+                return false;
+            };
+            if !one_group(members[prev], members[end]) {
+                break;
+            }
+            let Some(next_end) = end.checked_add(1_usize) else {
+                return false;
+            };
+            end = next_end;
         }
-        if end - start > 1 {
+        if end.checked_sub(start).is_some_and(|len| len > 1) {
             let group = &members[start..end];
             certain &= order_by_curvature(&mut order[start..end], departures);
             certain &= group.iter().enumerate().all(|(position, left)| {
-                group[position + 1..].iter().all(|right| {
-                    let place = |member: usize| order.iter().position(|index| *index == member);
-                    place(left.0) < place(right.0) || one_group(*left, *right)
-                })
+                position
+                    .checked_add(1_usize)
+                    .and_then(|from| group.get(from..))
+                    .is_some_and(|rest| {
+                        rest.iter().all(|right| {
+                            let place =
+                                |member: usize| order.iter().position(|index| *index == member);
+                            place(left.0) < place(right.0) || one_group(*left, *right)
+                        })
+                    })
             });
         }
         start = end;
@@ -4727,9 +4885,12 @@ fn arrangement_arc_nurbs_meet_only_at_endpoint(
         return false;
     }
     let endpoint = if first_shared {
-        0
+        0_usize
     } else {
-        curve.pole_rows().count() - 1
+        let Some(last) = curve.pole_rows().count().checked_sub(1_usize) else {
+            return false;
+        };
+        last
     };
     let normal = Point2::new(shared.u - center.u, shared.v - center.v);
     let support = |point: Point2| normal.u * (point.u - shared.u) + normal.v * (point.v - shared.v);
@@ -4811,9 +4972,12 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
     let side =
         |point: Point2| direction.u * (point.v - start.v) - direction.v * (point.u - start.u);
     let endpoint = if first_shared {
-        0
+        0_usize
     } else {
-        control_points.len() - 1
+        let Some(last) = control_points.len().checked_sub(1_usize) else {
+            return false;
+        };
+        last
     };
     let threshold = tolerance * line_length;
     if side(control_points[endpoint]).abs() > threshold {
@@ -5118,19 +5282,31 @@ fn bridge_marks(
 ) -> Result<Vec<bool>, CodecError> {
     const UNVISITED: usize = 0;
 
-    let mut degree = ctx.alloc_filled(node_count, 0usize, "f3d arrangement node degrees")?;
+    let mut degree = ctx.alloc_filled(node_count, 0_usize, "f3d arrangement node degrees")?;
     for [a, b] in edges.clone() {
         if a != b {
-            degree[a] += 1;
-            degree[b] += 1;
+            degree[a] = degree[a]
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("arrangement node degree overflow"))?;
+            degree[b] = degree[b]
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("arrangement node degree overflow"))?;
         }
     }
-    let mut offsets = ctx.alloc_filled(node_count + 1, 0usize, "f3d arrangement csr offsets")?;
+    let offset_count = node_count
+        .checked_add(1_usize)
+        .ok_or_else(|| CodecError::malformed("arrangement csr offset count overflow"))?;
+    let mut offsets = ctx.alloc_filled(offset_count, 0_usize, "f3d arrangement csr offsets")?;
     for node in 0..node_count {
-        offsets[node + 1] = offsets[node] + degree[node];
+        let next_node = node
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("arrangement node index overflow"))?;
+        offsets[next_node] = offsets[node]
+            .checked_add(degree[node])
+            .ok_or_else(|| CodecError::malformed("arrangement csr offset overflow"))?;
     }
     let adj_len = offsets[node_count];
-    let mut adj = ctx.alloc_filled(adj_len, (0usize, 0usize), "f3d arrangement adjacency")?;
+    let mut adj = ctx.alloc_filled(adj_len, (0_usize, 0_usize), "f3d arrangement adjacency")?;
     let mut fill = offsets[..node_count].to_vec();
     let edge_count = edges.len();
     for (edge_index, [a, b]) in edges.enumerate() {
@@ -5138,40 +5314,53 @@ fn bridge_marks(
             continue;
         }
         adj[fill[a]] = (edge_index, b);
-        fill[a] += 1;
+        fill[a] = fill[a]
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("arrangement csr fill cursor overflow"))?;
         adj[fill[b]] = (edge_index, a);
-        fill[b] += 1;
+        fill[b] = fill[b]
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("arrangement csr fill cursor overflow"))?;
     }
     drop(degree);
     drop(fill);
 
     let mut tin = ctx.alloc_filled(node_count, UNVISITED, "f3d arrangement entry times")?;
-    let mut low = ctx.alloc_filled(node_count, 0usize, "f3d arrangement low links")?;
+    let mut low = ctx.alloc_filled(node_count, 0_usize, "f3d arrangement low links")?;
     let mut bridges = ctx.alloc_filled(edge_count, false, "f3d arrangement bridge marks")?;
-    let mut timer = 0usize;
+    let mut timer = 0_usize;
     let mut stack: Vec<(usize, Option<usize>, usize)> = Vec::new();
 
     for root in 0..node_count {
         if tin[root] != UNVISITED {
             continue;
         }
-        timer += 1;
+        timer = timer
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("arrangement dfs timer overflow"))?;
         tin[root] = timer;
         low[root] = timer;
         stack.push((root, None, offsets[root]));
         while let Some((node, parent_edge, cursor)) = stack.last_mut() {
             let u = *node;
             let pe = *parent_edge;
-            let end = offsets[u + 1];
+            let end_index = u
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("arrangement node index overflow"))?;
+            let end = offsets[end_index];
             let mut descended = false;
             while *cursor < end {
                 let (edge_index, next) = adj[*cursor];
-                *cursor += 1;
+                *cursor = cursor
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("arrangement dfs cursor overflow"))?;
                 if Some(edge_index) == pe {
                     continue;
                 }
                 if tin[next] == UNVISITED {
-                    timer += 1;
+                    timer = timer
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("arrangement dfs timer overflow"))?;
                     tin[next] = timer;
                     low[next] = timer;
                     stack.push((next, Some(edge_index), offsets[next]));
@@ -5604,7 +5793,7 @@ pub(super) fn region_containing_points(
                 continue;
             }
             for &(entity, bounds) in &profile.members {
-                if !bounds.is_some_and(excludes)
+                if bounds.is_none_or(|b| !excludes(b))
                     && point_on_sketch_curve(*point, &entities[entity].geometry, tolerance)
                 {
                     incident[index] = true;
@@ -5664,10 +5853,10 @@ pub(super) fn region_containing_points(
             }
         }
         if containing.iter().enumerate().any(|(left_index, left)| {
-            containing
-                .iter()
-                .skip(left_index + 1)
-                .any(|right| !nesting.related(*left, *right))
+            left_index
+                .checked_add(1_usize)
+                .and_then(|start| containing.get(start..))
+                .is_some_and(|rest| rest.iter().any(|right| !nesting.related(*left, *right)))
         }) {
             return None;
         }
@@ -5728,9 +5917,10 @@ pub(super) fn profile_loops_are_independent(
 
 fn provably_disjoint(boundaries: &[ProfileBoundary]) -> bool {
     boundaries.iter().enumerate().all(|(index, left)| {
-        boundaries[index + 1..]
-            .iter()
-            .all(|right| left.is_provably_disjoint(right))
+        index
+            .checked_add(1_usize)
+            .and_then(|start| boundaries.get(start..))
+            .is_some_and(|rest| rest.iter().all(|right| left.is_provably_disjoint(right)))
     })
 }
 
@@ -5753,8 +5943,10 @@ pub(crate) fn profile_nesting(
     let nesting = strict_nesting(&boundaries);
     (0..boundaries.len())
         .all(|left| {
-            (left + 1..boundaries.len())
-                .all(|right| nested_or_apart(&nesting, &boundaries, left, right))
+            left.checked_add(1_usize).is_some_and(|start| {
+                (start..boundaries.len())
+                    .all(|right| nested_or_apart(&nesting, &boundaries, left, right))
+            })
         })
         .then_some(nesting)
 }
@@ -5823,7 +6015,7 @@ impl ProfileBoundary {
             .sum::<f64>();
         let neighbours = |left: usize, right: usize| {
             let apart = left.abs_diff(right);
-            apart <= 1 || apart + 1 == pieces.len()
+            apart <= 1 || apart.checked_add(1_usize) == Some(pieces.len())
         };
         !area.is_finite()
             || area == 0.0
@@ -5844,7 +6036,12 @@ impl ProfileBoundary {
                 return false;
             }
             let piece = &pieces[index];
-            let next = (index + 1) % pieces.len();
+            let Some(next) = index
+                .checked_add(1_usize)
+                .and_then(|n| n.checked_rem(pieces.len()))
+            else {
+                return false;
+            };
             let holds =
                 |point: Point2, margin: f64| pieces_hold(&self.pieces, point, margin) == Some(true);
             piece
@@ -6079,7 +6276,10 @@ fn certified_pieces_related(
         left[left_index].separated_from(&right[right_index], tolerance)
             || related(left_index, right_index)
     };
-    let mut events = Vec::with_capacity(left.len() + right.len());
+    let Some(event_capacity) = left.len().checked_add(right.len()) else {
+        return false;
+    };
+    let mut events = Vec::with_capacity(event_capacity);
     for (side, pieces) in [(0_usize, left), (1, right)] {
         for (index, piece) in pieces.iter().enumerate() {
             let Some(bounds) = sweep_bounds(piece) else {
@@ -6093,7 +6293,10 @@ fn certified_pieces_related(
     let mut active: [Vec<([Point2; 2], usize)>; 2] = [Vec::new(), Vec::new()];
     for (side, bounds, index) in events {
         let [low, high] = bounds;
-        let others = &mut active[1 - side];
+        let Some(other_side) = 1_usize.checked_sub(side) else {
+            return false;
+        };
+        let others = &mut active[other_side];
         others.retain(|([_, other_high], _)| other_high.u >= low.u);
         let unrelated = others.iter().any(|([other_low, other_high], other)| {
             other_low.v <= high.v
@@ -6471,7 +6674,9 @@ pub(super) fn closed_sketch_profiles<'a>(
                     .collect();
                 if sharing.len() >= 2 {
                     for (dup_idx, (dup_id, flip_dir)) in dups.iter().enumerate() {
-                        if let Some(&target_idx) = sharing.get(1 + dup_idx) {
+                        if let Some(&target_idx) =
+                            sharing.get(1..).and_then(|tail| tail.get(dup_idx))
+                        {
                             for u in &mut b_profiles[target_idx] {
                                 if &u.entity == canon_id {
                                     u.entity = dup_id.clone();
@@ -6620,14 +6825,14 @@ fn branched_line_profiles(
     let mut outgoing =
         HashMap::<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     for edge in &component_set {
-        outgoing
-            .entry(edge_nodes[*edge][0])
-            .or_default()
-            .push(edge * 2);
-        outgoing
-            .entry(edge_nodes[*edge][1])
-            .or_default()
-            .push(edge * 2 + 1);
+        let Some(even) = edge.checked_mul(2_usize) else {
+            return Vec::new();
+        };
+        let Some(odd) = even.checked_add(1_usize) else {
+            return Vec::new();
+        };
+        outgoing.entry(edge_nodes[*edge][0]).or_default().push(even);
+        outgoing.entry(edge_nodes[*edge][1]).or_default().push(odd);
     }
     outgoing.retain(|_, half_edges| order_outgoing_half_edges(half_edges, edges, linear_tolerance));
 
@@ -6642,8 +6847,14 @@ fn branched_line_profiles(
     let mut visited = HashSet::<_, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     let mut starts = Vec::new();
     for edge in &component_set {
-        starts.push(edge * 2);
-        starts.push(edge * 2 + 1);
+        let Some(even) = edge.checked_mul(2_usize) else {
+            return Vec::new();
+        };
+        let Some(odd) = even.checked_add(1_usize) else {
+            return Vec::new();
+        };
+        starts.push(even);
+        starts.push(odd);
     }
     starts.sort_by(|a, b| (edges[*a / 2].0.id(), *a % 2).cmp(&(edges[*b / 2].0.id(), *b % 2)));
     for start in starts {
@@ -6873,14 +7084,17 @@ fn tangent_nested_line_profile(
     } else {
         return None;
     };
-    let inner = 1 - outer;
+    let inner = 1_usize.checked_sub(outer)?;
 
     let mut profile = Vec::new();
     for (index, positive) in [(outer, true), (inner, false)] {
         let reverse = (areas[index] > 0.0) != positive;
         for position in 0..cycles[index].len() {
             let offset = if reverse {
-                cycles[index].len() - 1 - position
+                cycles[index]
+                    .len()
+                    .checked_sub(1_usize)?
+                    .checked_sub(position)?
             } else {
                 position
             };

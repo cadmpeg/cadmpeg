@@ -8,6 +8,8 @@
 //! `Contents/Definition` containing `moDrawing_c`, `moDrSheet`,
 //! `moDrTemplate`, view records, and referenced model paths.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
@@ -173,7 +175,9 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
         }
         let (Some(height_m), Some(width_m)) = (
             View::f64_le_at(bytes, size_start),
-            View::f64_le_at(bytes, size_start + 8),
+            size_start
+                .checked_add(8)
+                .and_then(|at| View::f64_le_at(bytes, at)),
         ) else {
             continue;
         };
@@ -202,12 +206,14 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
 }
 
 fn count_view_declarations(bytes: &[u8]) -> usize {
-    let mut count = 0usize;
+    let mut count = 0_usize;
     for pos in memchr::memmem::find_iter(bytes, &[0xff, 0xff]) {
-        let Some(len) = View::u16_le_at(bytes, pos + 4) else {
+        let Some(len) = pos.checked_add(4).and_then(|at| View::u16_le_at(bytes, at)) else {
             continue;
         };
-        let start = pos + 6;
+        let Some(start) = pos.checked_add(6) else {
+            continue;
+        };
         let Some(end) = start.checked_add(usize::from(len)) else {
             continue;
         };
@@ -216,7 +222,9 @@ fn count_view_declarations(bytes: &[u8]) -> usize {
         };
         if let Ok(name) = std::str::from_utf8(raw) {
             if VIEW_CLASS_NAMES.contains(&name) {
-                count += 1;
+                if let Some(next) = count.checked_add(1) {
+                    count = next;
+                }
             }
         }
     }
@@ -406,7 +414,12 @@ pub(crate) fn decode(
     root_id: ProductDefinitionId,
     mut losses: Vec<LossNote>,
 ) -> Result<DrawingOutput, CodecError> {
-    let container_entities = u64_from_index(scan.blocks.len() + scan.compound_streams.len());
+    let container_entities = scan
+        .blocks
+        .len()
+        .checked_add(scan.compound_streams.len())
+        .map(u64_from_index)
+        .ok_or_else(|| CodecError::malformed("SLDDRW container entity count overflows"))?;
     ctx.charge_entities(container_entities, "admit SLDDRW container entities")?;
 
     let mut ir = CadIr::empty();
@@ -535,11 +548,14 @@ pub(crate) fn decode(
     let mut unsized_sheets = Vec::new();
     for idx in 0..sheet_count {
         ctx.charge_entities(1, "admit SLDDRW sheet")?;
+        let one_based = idx
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SLDDRW sheet index overflows"))?;
         let name = sheet_names
             .names
             .get(idx)
             .cloned()
-            .unwrap_or_else(|| format!("Sheet{}", idx + 1));
+            .unwrap_or_else(|| format!("Sheet{one_based}"));
         let measured_size = definition
             .sheet_sizes
             .get(idx)
@@ -591,7 +607,7 @@ pub(crate) fn decode(
         drawing.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         ir.model.drawings.push(drawing);
         sheet_refs.push(SetSheet {
-            number: NonBlankString::new((idx + 1).to_string()),
+            number: NonBlankString::new(one_based.to_string()),
             ..SetSheet::new(id)
         });
     }

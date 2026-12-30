@@ -2,6 +2,8 @@
 //! The feature item tail that ends the record of a timeline item
 //! (f3d.md §3.1, "Feature item tail"), read from the end of the record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 use std::collections::HashMap;
 
@@ -70,12 +72,13 @@ impl<'a> ItemTails<'a> {
     }
 
     fn context_links_nothing(&self, item: u64, state: u64) -> bool {
+        const ASSOCIATED_COUNT_BACK: usize = tail::STATE_BYTES - tail::ASSOCIATED_COUNT;
         let Some(&(start, _)) = self.frames.get(&item) else {
             return false;
         };
         let Some(count) = usize::try_from(state)
             .ok()
-            .and_then(|state| state.checked_sub(tail::STATE_BYTES - tail::ASSOCIATED_COUNT))
+            .and_then(|state| state.checked_sub(ASSOCIATED_COUNT_BACK))
         else {
             return false;
         };
@@ -122,11 +125,10 @@ impl<'a> ItemTails<'a> {
             .flat_map(|form| {
                 [LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
                     .into_iter()
-                    .flat_map(move |rlen| {
-                        [1, rlen].map(move |own| (form, rlen, form.length(rlen) + own + 1))
-                    })
+                    .flat_map(move |rlen| [1_usize, rlen].map(move |own| (form, rlen, own)))
             })
-            .filter_map(|(form, rlen, length)| {
+            .filter_map(|(form, rlen, own)| {
+                let length = form.length(rlen)?.checked_add(own)?.checked_add(1)?;
                 let slot = end.checked_sub(length)?;
                 let closing = form.read(bytes, slot)?;
                 let own = closing.own(bytes).ok()?;

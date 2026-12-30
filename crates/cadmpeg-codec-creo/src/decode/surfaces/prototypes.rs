@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface prototype parameters and first-instance prototype surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
@@ -25,6 +27,13 @@ use super::super::sweep::nurbs::interpolation_spline_surface;
 use crate::vecmath::{cross, dot, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
+
+fn add_transferred(total: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+    *total = total.checked_add(delta).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo prototype surface transfer count overflows")
+    })?;
+    Ok(())
+}
 
 pub(in super::super) fn prototype_scalar(
     record: &crate::surface::SurfacePrototypeRecord,
@@ -461,8 +470,9 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
             continue;
         };
         let mut owners = complete.iter().enumerate().filter(|(index, (row, end))| {
-            let next = complete
-                .get(index + 1)
+            let next = index
+                .checked_add(1)
+                .and_then(|next_index| complete.get(next_index))
                 .filter(|(_, next_end)| next_end == end)
                 .map_or(*end, |(next, _)| next.offset);
             row.offset < relative && relative < next
@@ -750,7 +760,7 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
         if admitted && is_plane {
             source_carriers.mark_prototype_plane(id);
         }
-        transferred += usize::from(admitted);
+        add_transferred(&mut transferred, usize::from(admitted))?;
     }
     Ok(transferred)
 }
@@ -955,7 +965,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
                 "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
             )));
         }
-        transferred += 1;
+        add_transferred(&mut transferred, 1)?;
     }
     Ok(transferred)
 }
@@ -1144,23 +1154,26 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
             _ => continue,
         };
         let id = crate::identity::compose_checked::<SurfaceId>(namespace, carrier.surface_id)?;
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            geometry,
-            CarrierRecord {
-                section: "legacy_ascii",
-                offset: carrier.offset,
-                tag: "legacy_surface_prototype_carrier",
-                object: format_args!(
-                    "{}{}",
-                    carrier.namespace.source_prefix(),
-                    carrier.surface_id
-                ),
-            },
-        )?);
+        add_transferred(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "legacy_ascii",
+                    offset: carrier.offset,
+                    tag: "legacy_surface_prototype_carrier",
+                    object: format_args!(
+                        "{}{}",
+                        carrier.namespace.source_prefix(),
+                        carrier.surface_id
+                    ),
+                },
+            )?),
+        )?;
     }
     Ok(transferred)
 }
