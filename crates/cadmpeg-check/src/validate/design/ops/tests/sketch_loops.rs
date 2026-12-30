@@ -247,7 +247,7 @@ fn a_left_handed_sketch_resolved_frame_is_rejected() {
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
         panic!("expected a placed sketch");
     };
-    plane.resolved = Some(FrameValue {
+    plane.resolved = Some(cadmpeg_ir::design::construction::FrameValue {
         origin: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .unwrap(),
         x_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
