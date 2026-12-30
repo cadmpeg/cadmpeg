@@ -2524,8 +2524,7 @@ fn validate_assembly(
     );
     let mut projected = crate::assembly::project_assembly(
         ctx,
-        data.ufrx.occurrences(),
-        data.ufrx.external_references(),
+        &data.ufrx,
         &data.component_instances,
         &data.database_references,
         &data.assembly_occurrences,

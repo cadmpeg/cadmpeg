@@ -388,15 +388,14 @@ impl OccurrenceBuilder {
 
 pub(crate) fn project_assembly(
     ctx: &DecodeContext<'_>,
-    ufrx_occurrences: &[UfrxOccurrenceRecord],
-    external_references: &[ExternalReferenceRecord],
+    ufrx: &crate::native::ufrx::UfrxRecord,
     component_instances: &[ComponentInstanceRecord],
     database_references: &[DatabaseReferenceRecord],
     assembly_occurrences: &[AssemblyOccurrenceRecord],
     assembly_placements: &[AssemblyPlacementRecord],
     states: OccurrenceStates<'_>,
 ) -> Result<AssemblyProjection, CodecError> {
-    if ufrx_occurrences.is_empty() && !component_instances.is_empty() {
+    if ufrx.occurrences().is_empty() && !component_instances.is_empty() {
         project_component_instances(
             ctx,
             component_instances,
@@ -407,8 +406,8 @@ pub(crate) fn project_assembly(
     } else {
         project_occurrences(
             ctx,
-            ufrx_occurrences,
-            external_references,
+            ufrx.occurrences(),
+            ufrx.external_references(),
             assembly_occurrences,
             assembly_placements,
             states,

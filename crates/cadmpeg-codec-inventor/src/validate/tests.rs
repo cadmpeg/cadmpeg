@@ -955,17 +955,23 @@ fn empty_native_ir(
             "protein" => namespace.set_arena(
                 &ctx,
                 arena,
-                &[crate::native::protein::ProteinRecord::Absent { id: String::new() }],
+                &[crate::native::protein::ProteinRecord::Absent {
+                    id: "inventor:protein:state#absent".into(),
+                }],
             )?,
             "ufrx" => namespace.set_arena(
                 &ctx,
                 arena,
-                &[crate::native::ufrx::UfrxRecord::Absent { id: String::new() }],
+                &[crate::native::ufrx::UfrxRecord::Absent {
+                    id: "inventor:ufrx:state#absent".into(),
+                }],
             )?,
             "active_carrier" => namespace.set_arena(
                 &ctx,
                 arena,
-                &[crate::native::ActiveCarrierRecord::NotApplicable { id: String::new() }],
+                &[crate::native::ActiveCarrierRecord::NotApplicable {
+                    id: "inventor:kernel:active-carrier#none".into(),
+                }],
             )?,
             _ => namespace.set_arena::<serde_json::Value>(&ctx, arena, &[])?,
         }

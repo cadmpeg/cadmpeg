@@ -257,6 +257,7 @@ fn unsupported_midpoint_on_open_or_face_placed_sketch_emits_no_loss() {
         .identity
         .record_ordinal;
     let mut wire = json::to_value(&constraint).expect("wire");
+    wire["segment_token"] = cadmpeg_core::json!("segment");
     wire["kind"]["entity"] = cadmpeg_core::json!(PmDcReference::from_packed(line_ord + 1));
     wire["kind"]["point"] = cadmpeg_core::json!(PmDcReference::from_packed(point_ord + 1));
     wire["record_ordinal"] = cadmpeg_core::json!(30);

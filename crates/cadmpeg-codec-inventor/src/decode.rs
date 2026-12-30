@@ -571,8 +571,7 @@ fn decode_container<'a>(
     );
     let assembly_projection = crate::assembly::project_assembly(
         ctx,
-        ufrx_occurrences,
-        external_references,
+        &ufrx,
         &component_instances,
         &database_references,
         &assembly_occurrences,
