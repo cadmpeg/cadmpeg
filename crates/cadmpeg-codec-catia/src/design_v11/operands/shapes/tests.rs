@@ -853,7 +853,7 @@ fn a_line_sweep_with_a_missing_first_guide_does_not_move_the_second_to_its_place
                 .property("Mode", Property::Integer(4))
                 .one("GuideSurf", SURFACE)],
         );
-        operation(result.ir(), USER)["section"]["value"]["line"].clone()
+        operation(result.ir(), USER)["section"]["value"]["mode"].clone()
     };
     assert!(!line(&[OTHER]).is_null());
     assert!(line(&[40, OTHER]).is_null());
