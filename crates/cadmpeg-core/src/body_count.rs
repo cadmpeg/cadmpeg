@@ -148,7 +148,12 @@ mod tests {
         let state = EmptyBefore::Empty;
         assert_eq!(state.after(BodyEffect::None), EmptyBefore::Empty);
         assert_eq!(state.after(First), EmptyBefore::NonEmpty);
-        assert_eq!(state.after(Unknown).after(First), EmptyBefore::Unknown);
+        assert_eq!(state.after(Unknown), EmptyBefore::Unknown);
+        assert_eq!(
+            state.after(Unknown).after(BodyEffect::None),
+            EmptyBefore::Unknown
+        );
+        assert_eq!(state.after(Unknown).after(First), EmptyBefore::NonEmpty);
         assert_eq!(EmptyBefore::NonEmpty.after(Unknown), EmptyBefore::NonEmpty);
     }
 }

@@ -642,10 +642,7 @@ fn revolve_validation_matches_design_for_near_full_turn_and_blind_bound() {
     );
     let op = crate::test_support::review::design_operation(&model.ir, "Ring");
     assert_eq!(op["kind"], "revolve", "{:?}", report.losses());
-    assert_eq!(
-        op["value"]["span"]["value"]["end"]["kind"], "amount",
-        "{op:?}"
-    );
+    assert_eq!(op["value"]["span"]["end"]["kind"], "amount", "{op:?}");
 
     let near_full = build(|params| {
         for p in params.iter_mut() {
