@@ -646,6 +646,17 @@ impl<'a> Cursor<'a> {
         pmdc_reference(&mut self.view, field)
     }
 
+    pub(crate) fn references<const N: usize>(
+        &mut self,
+        field: &'static str,
+    ) -> Result<[PmDcReference; N], CodecError> {
+        let mut items = [PmDcReference::from_packed(0); N];
+        for item in &mut items {
+            *item = self.reference(field)?;
+        }
+        Ok(items)
+    }
+
     pub(crate) fn paired_reference_list<M>(
         &mut self,
         kind: u16,

@@ -4586,3 +4586,38 @@ representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
 
 The draughting model and the camera stay opaque where no other rule reads them,
 as the camera of a view on a sheet does.
+
+### Locally refined splines (AP242 E2–E4)
+
+The STEP codec decodes `LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_CURVE`,
+`LOCALLY_REFINED_SPLINE_SURFACE`, `LOCALLY_REFINED_SPLINE_VOLUME`, and their
+`RATIONAL_LOCALLY_REFINED_SPLINE_*` subtypes (both long names and Part 21 short
+names `LCBSP`, `LRSC`, `LRSS`, `LRSV`, `RLRSC`, `RLRSS`, `RLRSV`, in simple or
+complex instances) into the `step` native `locally_refined_splines` arena.
+
+- Basis scaling factors (`constraints_scaling`: finite, `0 < s <= 1`) and
+  rational weights (`weights_positive`: finite, `w > 0`) are stored, validated,
+  and exported independently alongside 1-based local knot indices,
+  multiplicities (`sum == degree + 2`), parameter domains, spline type,
+  linearity/closed flags, and face/PMI associations.
+- Valid curves and surfaces register neutral carrier identities in
+  `geometry.curves` and `geometry.surfaces` (using an exact tensor-product
+  `NurbsCurve` or `NurbsSurface` when equivalent with uniform basis scaling, or
+  `Unknown` otherwise so non-tensor-product patches keep their true basis
+  structure). Volumes retain all three parameter axes `(u, v, w)` in the native
+  record.
+- Invalid entities or entries (such as a missing scaling factor, a scaling
+  factor outside `(0, 1]`, a non-positive rational weight, or a broken knot
+  reference) are isolated with their entity identifier and field/item position
+  via `geometry.locally-refined-spline-invalid`, leaving valid siblings intact.
+- AP242 Edition 2 and Edition 3 exports regenerate local spline entities from
+  `native.step.locally_refined_splines` with fresh entity numbers. AP242
+  Edition 1, AP203, and AP214 lack these entities: exports emit
+  `geometry.locally-refined-spline-editability-lost` separately from
+  `geometry.locally-refined-spline-shape-deviation`, report
+  `geometry.locally-refined-spline-volume-omitted` for volumes, and refuse
+  export when `StepWriteOptions::refuse_lossy_local_splines` is set.
+- Standalone AP242 validation (`locally_refined_spline_constraints`) checks
+  received Part 21 bytes directly against the declared edition (rejecting local
+  spline entities on Edition 1 and validating constraints independently on
+  Editions 2, 3, and 4 without requiring a source sidecar).

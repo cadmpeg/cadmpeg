@@ -3704,7 +3704,7 @@ A record of the class `Solid` or `SurfaceSolid` in the list stands for the featu
 | another body feature, a sheet-metal feature, a Boolean, or a pattern | none | two or more faces | one face that the children merge into |
 | `CATSmd_Wall`, `CATSmCutOut` | none | one sketch element | a face generated from the element |
 | `CATSmCutOut` | none | one unassumed face and one sketch element | a partial face generated from the element (the cut face is omitted) |
-| `Rib`, `Slot` | `0` | one profile sketch element and one path curve or element | a side face with role `catia:key:0`, partial (the path is omitted; two sketch elements require `Profile` or `ExtendedProfile` to select the profile, and a path entity must not be assumed) |
+| `Rib`, `Slot` | `0` | one profile sketch element and one or more path curves or elements | a side face with role `catia:key:0`, partial (the paths are omitted; two sketch elements or multiple path sources require `Profile` or `ExtendedProfile` to select the unique profile element, and no path entity may be assumed) |
 | `Pad`, `Pocket` | `0` | one sketch element | the side face of the element |
 | `Pad`, `Pocket` | `1` | none | the cap at the start limit |
 | `Pad`, `Pocket` | `2` | none | the cap at the end limit |

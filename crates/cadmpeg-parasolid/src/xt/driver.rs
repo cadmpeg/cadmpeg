@@ -3387,11 +3387,12 @@ fn complete_stream_lanes(
         &BTreeSet<(usize, usize)>,
     ),
 ) -> Result<(), CodecError> {
-    crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order(
+    crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order_with_solves(
         ctx,
         &mut state.ir,
         first_surface,
         &budgets.completion_geometry_budget,
+        pass.host.hooks.replay_solves(),
     )?;
     let DecodeState {
         ir,

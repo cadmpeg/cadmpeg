@@ -89,34 +89,18 @@ impl Transform2 {
 
     /// Applies this affine transform to a two-dimensional point.
     pub fn apply_point(self, point: Point2) -> Point2 {
-        let components = [point.u, point.v, 1.0];
-        let apply =
-            |row: [f64; 3]| finite_dot(row, components).map_or_else(|plain| plain, FiniteReal::get);
-        Point2::new(apply(self.rows[0]), apply(self.rows[1]))
+        apply_2d(self.rows, [point.u, point.v, 1.0])
     }
 
     /// Applies this transform's linear component to a two-dimensional vector.
     pub fn apply_vector(self, vector: Point2) -> Point2 {
-        let components = [vector.u, vector.v];
-        let apply = |row: [f64; 3]| {
-            finite_dot([row[0], row[1]], components).map_or_else(|plain| plain, FiniteReal::get)
-        };
-        Point2::new(apply(self.rows[0]), apply(self.rows[1]))
+        apply_2d(self.rows.map(|[a, b, _]| [a, b]), [vector.u, vector.v])
     }
 
     /// Composes two-dimensional transforms as `self * right` for column-vector
     /// application.
     pub fn compose(self, right: Self) -> Result<Self, TransformError> {
-        let left = self.rows();
-        let right = right.rows();
-        let mut rows = [[FiniteReal::ZERO; 3]; 2];
-        for (row, values) in rows.iter_mut().enumerate() {
-            for (column, value) in values.iter_mut().enumerate() {
-                *value = finite_dot(left[row], std::array::from_fn(|inner| right[inner][column]))
-                    .map_err(|_| TransformError::NonFinite)?;
-            }
-        }
-        Ok(Self::from_finite_rows(rows))
+        compose_affine(self.rows, right.rows()).map(Self::from_finite_rows)
     }
 
     /// Sign of the linear determinant; absent for a singular map.
@@ -129,6 +113,26 @@ impl Transform2 {
         let value = determinant.finish()?;
         Some(value.rescale(value.exponent())?.get().signum())
     }
+}
+
+fn apply_2d<const N: usize>(rows: [[f64; N]; 2], components: [f64; N]) -> Point2 {
+    let [u, v] =
+        rows.map(|row| finite_dot(row, components).map_or_else(|plain| plain, FiniteReal::get));
+    Point2::new(u, v)
+}
+
+fn compose_affine<const R: usize, const C: usize>(
+    left: [[f64; C]; R],
+    right: [[f64; C]; C],
+) -> Result<[[FiniteReal; C]; R], TransformError> {
+    let mut rows = [[FiniteReal::ZERO; C]; R];
+    for (row, values) in rows.iter_mut().enumerate() {
+        for (column, value) in values.iter_mut().enumerate() {
+            *value = finite_dot(left[row], std::array::from_fn(|inner| right[inner][column]))
+                .map_err(|_| TransformError::NonFinite)?;
+        }
+    }
+    Ok(rows)
 }
 
 fn add_cofactor_product(
@@ -296,32 +300,20 @@ impl Transform {
     /// longer column.
     #[must_use]
     pub fn agrees_with(self, other: Self, translation: f64, axes: f64) -> bool {
-        let length = |vector: Vector3| {
-            (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt()
-        };
-        let apart = |left: FiniteVector3, right: FiniteVector3| length(left.get() - right.get());
+        let apart = |left: FiniteVector3, right: FiniteVector3| (left.get() - right.get()).norm();
         apart(self.translation(), other.translation()) <= translation
             && self
                 .linear_columns()
                 .into_iter()
                 .zip(other.linear_columns())
                 .all(|(left, right)| {
-                    apart(left, right) <= axes * length(left.get()).max(length(right.get()))
+                    apart(left, right) <= axes * left.get().norm().max(right.get().norm())
                 })
     }
 
     /// Composes transforms as `self * right` for column-vector application.
     pub fn compose(self, right: Self) -> Result<Self, TransformError> {
-        let left = self.rows();
-        let right = right.rows();
-        let mut rows = [[FiniteReal::ZERO; 4]; 3];
-        for (row, values) in rows.iter_mut().enumerate() {
-            for (column, value) in values.iter_mut().enumerate() {
-                *value = finite_dot(left[row], std::array::from_fn(|inner| right[inner][column]))
-                    .map_err(|_| TransformError::NonFinite)?;
-            }
-        }
-        Ok(Self::from_finite_rows(rows))
+        compose_affine(self.affine_rows(), right.rows()).map(Self::from_finite_rows)
     }
 
     /// Applies this affine transform to a point.

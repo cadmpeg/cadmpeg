@@ -373,6 +373,14 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 geometry,
                 "topology_bound_cylinder",
             )?;
+            annotate(
+                annotations,
+                &id,
+                "VisibGeom",
+                0,
+                "cylinder_topology_boundary",
+                Exactness::Derived,
+            )?;
             row.reversed
         } else {
             let Some(reversed) = topology_bound_cylinder_reversed(
@@ -386,27 +394,24 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             ) else {
                 continue;
             };
-            source_carriers.admit_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    source_object: Some(crate::identity::source_object(format_args!(
-                        "VisibGeom:{face_id}"
-                    ))?),
-                    ..Surface::new(id.clone(), geometry)
+                annotations,
+                id.clone(),
+                geometry,
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: 0,
+                    tag: "cylinder_topology_boundary",
+                    object: format_args!("VisibGeom:{face_id}"),
                 },
-            )?;
+            )? {
+                continue;
+            }
             reversed
         };
-        source_carriers.mark_topology_bound_cylinder(id.clone(), reversed);
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            0,
-            "cylinder_topology_boundary",
-            Exactness::Derived,
-        )?;
+        source_carriers.mark_topology_bound_cylinder(id, reversed);
         transferred += 1;
     }
     Ok(transferred)

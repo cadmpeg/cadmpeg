@@ -3667,7 +3667,7 @@ fn vector_property(
     name: &str,
 ) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
     let property = required!(property(properties, name));
-    if !is_vector_property_type(&property.type_name) {
+    if !crate::property_type::is_vector_type(&property.type_name) {
         return Ok(None);
     }
     Ok(required!(direct_root(
@@ -3675,17 +3675,8 @@ fn vector_property(
         property,
         "PropertyVector",
         |root| {
-            let component = |name: &str| {
-                root.attribute(name)?
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(FiniteReal::new)
-            };
-            Some(cadmpeg_ir::scalar::FiniteVector3::from_components(
-                component("valueX")?,
-                component("valueY")?,
-                component("valueZ")?,
-            ))
+            let [x, y, z] = crate::facts::vector_components(|name| root.attribute(name))?.get();
+            cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         }
     )?))
 }
@@ -3724,16 +3715,6 @@ fn singular_operand<'a>(
         return None;
     };
     link.object().map(|_| property)
-}
-
-fn is_vector_property_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyVector"
-            | "App::PropertyVectorDistance"
-            | "App::PropertyPosition"
-            | "App::PropertyDirection"
-    )
 }
 
 fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {

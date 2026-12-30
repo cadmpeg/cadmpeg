@@ -791,6 +791,9 @@ dependencies = [
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

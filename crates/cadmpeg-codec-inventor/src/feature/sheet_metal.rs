@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     parse_property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, PropertyParser,
+    PmDcFeatureReferenceFamily, PropertyDispatch,
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 use crate::reader::Cursor;
@@ -137,26 +137,35 @@ pub(crate) enum SheetMetalProperty {
     },
 }
 
-pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
-    match type_id {
-        ATTACHMENT_TYPE => Some(parse_attachment),
-        ATTACHMENT_STATE_TYPE => Some(parse_attachment_state),
-        CONTOUR_ATTACHMENT_TYPE => Some(parse_contour_attachment),
-        CORNER_TYPE => Some(parse_corner),
-        RELIEF_TYPE => Some(parse_relief),
-        TRANSITION_TYPE => Some(parse_transition),
-        EDGE_SELECTION_TYPE => Some(parse_edge_selection),
-        ATTACHMENT_SELECTIONS_TYPE => Some(parse_attachment_selections),
-        PLATE_CONTROL_TYPE => Some(parse_plate_control),
-        BEND_CONTROL_TYPE => Some(parse_bend_control),
-        SIDE_TYPE => Some(parse_mode),
-        RELIEF_FORM_TYPE => Some(parse_relief_form),
-        CORNER_FORM_TYPE => Some(parse_corner_form),
-        TRANSITION_FORM_TYPE => Some(parse_transition_form),
-        UNFOLD_MODE_TYPE | REFOLD_MODE_TYPE => Some(parse_fold_mode),
-        FOLD_LIST_TYPE => Some(parse_fold_list),
-        _ => None,
-    }
+pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
+    let parser = match type_id {
+        ATTACHMENT_TYPE => parse_attachment,
+        ATTACHMENT_STATE_TYPE => parse_attachment_state,
+        CONTOUR_ATTACHMENT_TYPE => parse_contour_attachment,
+        CORNER_TYPE => parse_corner,
+        RELIEF_TYPE => parse_relief,
+        TRANSITION_TYPE => parse_transition,
+        EDGE_SELECTION_TYPE => parse_edge_selection,
+        ATTACHMENT_SELECTIONS_TYPE => {
+            return Some(PropertyDispatch::References(
+                PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
+            ));
+        }
+        PLATE_CONTROL_TYPE => parse_plate_control,
+        BEND_CONTROL_TYPE => parse_bend_control,
+        SIDE_TYPE => parse_mode,
+        RELIEF_FORM_TYPE => parse_relief_form,
+        CORNER_FORM_TYPE => parse_corner_form,
+        TRANSITION_FORM_TYPE => parse_transition_form,
+        UNFOLD_MODE_TYPE | REFOLD_MODE_TYPE => parse_fold_mode,
+        FOLD_LIST_TYPE => {
+            return Some(PropertyDispatch::References(
+                PmDcFeatureReferenceFamily::SheetMetalFoldList,
+            ));
+        }
+        _ => return None,
+    };
+    Some(PropertyDispatch::Full(parser))
 }
 
 fn parse_attachment_state(
@@ -421,36 +430,12 @@ enumeration_parser!(parse_corner_form, 8);
 enumeration_parser!(parse_transition_form, 4);
 enumeration_parser!(parse_fold_mode, 5);
 
-fn parse_fold_list(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(
-        source,
-        version,
-        PmDcFeatureReferenceFamily::SheetMetalFoldList,
-    )
-}
-
 fn parse_relief_form(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_enumeration(source, version, &[304, 501])
-}
-
-fn parse_attachment_selections(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(
-        source,
-        version,
-        PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-    )
 }
 
 impl SheetMetalProperty {

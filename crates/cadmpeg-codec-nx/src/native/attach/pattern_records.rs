@@ -83,16 +83,20 @@ fn copied_features(
             .collect::<Vec<_>>()
     };
     let originals = group(&copies.originals);
+    let mut original_labels = originals
+        .iter()
+        .map(|(label, _)| *label)
+        .collect::<Vec<_>>();
+    original_labels.sort_unstable();
     let members = copies
         .members
         .iter()
         .map(|member| {
             let copy = group(&member.copies);
-            let same = copy
-                .iter()
-                .map(|(label, _)| label)
-                .eq(originals.iter().map(|(label, _)| label));
-            same.then_some((instance_index(member, layout)?, ids(&copy)))
+            let mut copy_labels = copy.iter().map(|(label, _)| *label).collect::<Vec<_>>();
+            copy_labels.sort_unstable();
+            (copy_labels == original_labels)
+                .then_some((instance_index(member, layout)?, ids(&copy)))
         })
         .collect::<Option<Vec<_>>>()?;
     let instances = copies
@@ -139,5 +143,91 @@ fn instance_index(
         Some(ResolvedPattern::Circular {
             radial: Some(_), ..
         }) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    use super::copied_features;
+    use crate::native::features::{
+        FeatureOperationLabel, FeaturePatternCopies, FeaturePatternMember,
+    };
+
+    fn label(id: &str, value: &str) -> FeatureOperationLabel {
+        FeatureOperationLabel {
+            id: id.to_owned(),
+            ordinal: 0,
+            chain_place: None,
+            value: value.to_owned(),
+            section_link: String::new(),
+            stable_identity: None,
+            source_offset: 0,
+            objects: crate::om::header_references::HeaderReferences::from_wire(
+                [None; 4],
+                [&[0xff]; 4],
+            )
+            .expect("null header refs"),
+        }
+    }
+
+    #[test]
+    fn mirror_copies_accept_reordered_helper_labels_with_matching_multiset() {
+        let l_seed_s = label("s0", "EXTRACT_STRING");
+        let l_seed_f = label("s1", "EXTRACT_FACE");
+        let l_seed_o = label("s2", "SHELL");
+        let l_mirror = label("m", "Mirror Feature");
+        let l_inst = label("i", "Instance Feature");
+        let l_copy_f = label("c0", "EXTRACT_FACE");
+        let l_copy_s = label("c1", "EXTRACT_STRING");
+        let l_copy_o = label("c2", "SHELL");
+        let history = [
+            &l_seed_s, &l_seed_f, &l_seed_o, &l_mirror, &l_inst, &l_copy_f, &l_copy_s, &l_copy_o,
+        ];
+        let mut features = BTreeMap::new();
+        for l in &history {
+            features.insert(
+                l.id.as_str(),
+                FeatureId::mint(format!("nx:test:feature#{}", l.id)).expect("id"),
+            );
+        }
+        let copies = FeaturePatternCopies {
+            originals: vec!["s0".to_owned(), "s1".to_owned(), "s2".to_owned()],
+            members: vec![FeaturePatternMember {
+                place: [1, 0],
+                instances: vec!["i".to_owned()],
+                copies: vec!["c0".to_owned(), "c1".to_owned(), "c2".to_owned()],
+            }],
+        };
+        let record = copied_features(&copies, &l_mirror, &history, None, &features)
+            .expect("reordered helper labels with matching multiset");
+        assert_eq!(record.seeds.len(), 3);
+        let members = record.members.expect("members");
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].0, vec![1]);
+        assert_eq!(members[0].1.len(), 3);
+
+        // Mismatched multiset must still be refused.
+        let l_wrong = label("c2", "EXTRUDE");
+        let bad_history = [
+            &l_seed_s, &l_seed_f, &l_seed_o, &l_mirror, &l_inst, &l_copy_f, &l_copy_s, &l_wrong,
+        ];
+        assert!(copied_features(&copies, &l_mirror, &bad_history, None, &features).is_none());
+
+        // Non-following copy must still be refused.
+        let l_gap = label("g", "DATUM_PLANE");
+        let mut gap_features = features.clone();
+        gap_features.insert(
+            "g",
+            FeatureId::mint("nx:test:feature#g".to_owned()).expect("id"),
+        );
+        let gap_history = [
+            &l_seed_s, &l_seed_f, &l_seed_o, &l_mirror, &l_inst, &l_gap, &l_copy_f, &l_copy_s,
+            &l_copy_o,
+        ];
+        assert!(copied_features(&copies, &l_mirror, &gap_history, None, &gap_features).is_none());
     }
 }

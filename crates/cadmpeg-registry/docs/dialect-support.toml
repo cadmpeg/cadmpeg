@@ -2715,8 +2715,8 @@ scored = [
 [[support]]
 dialect = "qif:3.0"
 read = "detected"
-write = "none"
-reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy and transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, PMI/GD&T and metrology inventories, and explicit pending losses for QIF 3.0. No committed fixtures exist, so the dialect row remains detected."
+write = "emitted"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy/assembly paths/transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, typed QIF 3.0 inspection exchange arenas (datums, DRFs, features, characteristics, resources, rules, plans, results, statistics, external refs, signature metadata), offline validation diagnostics, and QIF 3.0 XML emission. No committed fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "qif:2.1"

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sections, the value ranges and the dictionary of a property-set stream.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -20,6 +21,7 @@ pub struct PropertySetStream<'a> {
     /// The stated class identifier, in stored byte order.
     pub clsid: [u8; 16],
     list: View<'a>,
+    list_end: usize,
 }
 
 /// One entry of the section list.
@@ -56,13 +58,15 @@ impl<'a> PropertySetStream<'a> {
             return Err(Fault::ByteOrder);
         }
         let outside = Fault::SectionList(stream.location());
-        let sections = stream
-            .counted(
+        let (_sections, list) = stream
+            .req_take_counted_child(
                 u64::from(word(stream_header::SECTION_COUNT)?),
                 section_entry::LEN,
             )
-            .ok_or(outside)?
-            .get();
+            .map_err(|_| outside)?;
+        let list_end = stream_header::LEN
+            .checked_add(list.window().len())
+            .ok_or(outside)?;
         Ok(Self {
             version: half(stream_header::VERSION)?,
             system_identifier: word(stream_header::SYSTEM_IDENTIFIER)?,
@@ -70,9 +74,8 @@ impl<'a> PropertySetStream<'a> {
                 .skip(stream_header::CLSID)
                 .and_then(|()| header.array())
                 .ok_or(short)?,
-            list: stream
-                .req_take_child(sections * section_entry::LEN)
-                .map_err(|_| outside)?,
+            list,
+            list_end,
         })
     }
 
@@ -86,7 +89,7 @@ impl<'a> PropertySetStream<'a> {
     /// the stream.
     #[must_use]
     pub fn list_end(&self) -> usize {
-        stream_header::LEN + self.list.window().len()
+        self.list_end
     }
 
     /// The section entries, in stored order.
@@ -110,6 +113,7 @@ pub struct Section<'a> {
     /// The section, as long as it states.
     pub view: View<'a>,
     list: View<'a>,
+    list_end: usize,
 }
 
 /// One entry of the property list.
@@ -157,15 +161,16 @@ impl<'a> Section<'a> {
         let count = View::u32_le_at(header, section_header::PROPERTY_COUNT)
             .ok_or_else(|| truncated(view, "property count"))?;
         let outside = Fault::PropertyList(list.location());
-        let count = list
-            .counted(u64::from(count), property_entry::LEN)
-            .ok_or(outside)?
-            .get();
+        let (_count, list) = list
+            .req_take_counted_child(u64::from(count), property_entry::LEN)
+            .map_err(|_| outside)?;
+        let list_end = section_header::LEN
+            .checked_add(list.window().len())
+            .ok_or(outside)?;
         Ok(Self {
             view,
-            list: list
-                .req_take_child(count * property_entry::LEN)
-                .map_err(|_| outside)?,
+            list,
+            list_end,
         })
     }
 
@@ -179,7 +184,7 @@ impl<'a> Section<'a> {
     /// of the section.
     #[must_use]
     pub fn list_end(&self) -> usize {
-        section_header::LEN + self.list.window().len()
+        self.list_end
     }
 
     /// The property entries, in stored order.
@@ -212,39 +217,60 @@ impl<'a> Section<'a> {
     /// its own on a multiple of four after the property list, and a resource
     /// error when the ranges do not fit the retained-byte budget.
     pub fn slots(&self, ctx: &DecodeContext<'_>) -> Result<Slots<'a>, CodecError> {
-        let mut order = ctx.alloc_filled(
+        let mut slots = ctx.alloc_filled(
             self.property_count(),
-            (0_u32, 0_u32),
+            Slot {
+                id: 0,
+                view: self.view,
+            },
             "allocate property value ranges",
         )?;
+        let section_start = self.view.start();
+        let section_end = self.view.end();
         let first = self.list_end();
-        for (slot, entry) in order.iter_mut().zip(self.properties()) {
+        for (slot, entry) in slots.iter_mut().zip(self.properties()) {
             let offset = index_from_u32(entry.offset);
             if offset < first || !offset.is_multiple_of(4) || offset >= self.view.window().len() {
                 return Err(Fault::ValueOffset { id: entry.id }.into());
             }
-            *slot = (entry.offset, entry.id);
+            let start = section_start
+                .checked_add(offset)
+                .ok_or(Fault::ValueOffset { id: entry.id })?;
+            let view = self
+                .view
+                .child(start, section_end)
+                .ok_or(Fault::ValueOffset { id: entry.id })?;
+            *slot = Slot { id: entry.id, view };
         }
-        let in_order = order.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        let in_order = slots
+            .windows(2)
+            .all(|pair| pair[0].view.start() < pair[1].view.start());
         if !in_order {
-            order.sort_unstable();
-            if let Some(pair) = order.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-                return Err(Fault::ValueOffset { id: pair[1].1 }.into());
+            slots.sort_unstable_by_key(|slot| (slot.view.start(), slot.id));
+            if let Some(pair) = slots
+                .windows(2)
+                .find(|pair| pair[0].view.start() == pair[1].view.start())
+            {
+                return Err(Fault::ValueOffset { id: pair[1].id }.into());
             }
         }
-        Ok(Slots {
-            section: self.view,
-            order,
-            in_order,
-        })
+        let mut rest = slots.as_mut_slice();
+        while let Some((slot, tail)) = rest.split_first_mut() {
+            let next_start = tail.first().map_or(section_end, |next| next.view.start());
+            slot.view = self
+                .view
+                .child(slot.view.start(), next_start)
+                .ok_or(Fault::ValueOffset { id: slot.id })?;
+            rest = tail;
+        }
+        Ok(Slots { slots, in_order })
     }
 }
 
 /// The values of a section, in the order of their bytes.
 #[derive(Debug)]
 pub struct Slots<'a> {
-    section: View<'a>,
-    order: Vec<(u32, u32)>,
+    slots: Vec<Slot<'a>>,
     /// Whether the property list has the same order.
     pub in_order: bool,
 }
@@ -261,18 +287,7 @@ pub struct Slot<'a> {
 impl<'a> Slots<'a> {
     /// The values, in the order of their bytes.
     pub fn iter(&self) -> impl Iterator<Item = Slot<'a>> + '_ {
-        self.order
-            .iter()
-            .enumerate()
-            .filter_map(move |(index, &(offset, id))| {
-                let end = self
-                    .order
-                    .get(index + 1)
-                    .map_or(self.section.window().len(), |next| index_from_u32(next.0));
-                let mut slot = tail(self.section, index_from_u32(offset), "property value").ok()?;
-                let view = slot.req_take_child(end - index_from_u32(offset)).ok()?;
-                Some(Slot { id, view })
-            })
+        self.slots.iter().copied()
     }
 
     /// The bytes of the first value of property `id`.
@@ -383,12 +398,16 @@ impl<'a> Iterator for Dictionary<'a> {
 
 pub(super) fn take_padding<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], Fault> {
     let location = cursor.location();
-    cursor
-        .req_take((4 - cursor.read_len() % 4) % 4)
-        .map_err(|_| Fault::Truncated {
-            field: "padding",
-            location,
-        })
+    let pad = match cursor.read_len() % 4 {
+        0 => 0,
+        1 => 3,
+        2 => 2,
+        _ => 1,
+    };
+    cursor.req_take(pad).map_err(|_| Fault::Truncated {
+        field: "padding",
+        location,
+    })
 }
 
 fn tail<'a>(view: View<'a>, offset: usize, field: &'static str) -> Result<View<'a>, Fault> {

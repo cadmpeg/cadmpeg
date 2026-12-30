@@ -243,6 +243,7 @@ impl<'a> Steps<'a> {
             let class = parameters.graph.path_class(object);
             if object.type_name.starts_with("App::DocumentObjectGroup") {
                 if folders.contains(&object.id().as_str()) {
+                    job.refuse(parameters, object, "the group lists itself");
                     continue;
                 }
                 if depth >= DEPTH {
@@ -252,6 +253,7 @@ impl<'a> Steps<'a> {
                 folders.push(object.id());
                 let members = parameters.graph.links(object, "Group");
                 let members = self.list(parameters, job, members, folders, depth + 1)?;
+                folders.pop();
                 steps.push(StepRef::Folder(
                     parameters.graph.label(object).to_owned(),
                     members,
@@ -348,7 +350,8 @@ impl<'a> Job<'a> {
         }
         if let Some(group) = parameters.graph.link(object, "Operations") {
             let listed = parameters.graph.links(group, "Group");
-            job.steps = steps.list(parameters, &mut job, listed, &mut Vec::new(), 0)?;
+            let mut folders = vec![group.id().as_str()];
+            job.steps = steps.list(parameters, &mut job, listed, &mut folders, 0)?;
         }
         Ok(job)
     }

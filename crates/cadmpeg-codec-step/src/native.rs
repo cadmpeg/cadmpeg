@@ -5,6 +5,7 @@ use cadmpeg_ir::ids::Identity;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const LENGTH_UNITS_ARENA: &str = "length_units";
+pub(crate) const LOCALLY_REFINED_SPLINES_ARENA: &str = "locally_refined_splines";
 
 /// Resolution status of a STEP length-unit declaration or document fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
