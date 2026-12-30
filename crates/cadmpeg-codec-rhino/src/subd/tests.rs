@@ -645,13 +645,15 @@ fn subd_with_nonfinite_mapping_tag_keeps_cage_and_warns() {
         ..Fixture::default()
     };
     let mut bytes = payload(fixture);
-    let mut marker = [0_u8; 20].to_vec();
+    let mut marker = 1_i32.to_le_bytes().to_vec();
+    marker.extend(0_i32.to_le_bytes());
+    marker.extend([0_u8; 20]);
     marker.extend(1.0_f64.to_le_bytes());
     let pos = bytes
         .windows(marker.len())
         .position(|window| window == marker)
         .expect("mapping tag transform")
-        + 20;
+        + 28;
     bytes[pos..pos + 8].copy_from_slice(&f64::NAN.to_le_bytes());
     let decoded = decode(
         &bytes,

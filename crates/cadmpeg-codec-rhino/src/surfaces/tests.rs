@@ -861,14 +861,14 @@ fn scaled_sum_basepoint_reports_error_at_first_byte() {
         &mut reader,
         crate::test_support::millimeter_scale(10.0),
         0,
-        &|_, _| unreachable!(),
+        &|_, _| panic!("unexpected curve callback"),
     )
     .expect_err("overflowing sum basepoint");
     assert!(
         matches!(
             err,
             crate::geometry_error::GeometryError::Malformed(
-                crate::chunks::FramingError::Structural { offset: reported, .. }
+                crate::chunks::FramingError::Unsupported { offset: reported, .. }
             ) if reported == offset
         ),
         "expected offset {offset}, got {err:?}"

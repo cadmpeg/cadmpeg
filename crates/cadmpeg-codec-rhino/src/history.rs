@@ -488,21 +488,7 @@ fn poly_edge(
         skip_to(&mut reader, segment_next)?;
         segments.push(segment);
     }
-    let parameters_offset = reader.position();
     let parameters = array(&mut reader, 8, BoundedReader::f64)?;
-    let expected_parameters = if segment_count == 0 {
-        0
-    } else {
-        segment_count.checked_add(1).ok_or(FramingError::Overflow {
-            offset: parameters_offset,
-        })?
-    };
-    if parameters.len() != expected_parameters {
-        return Err(FramingError::structural(
-            parameters_offset,
-            "polyedge parameter count mismatch",
-        ));
-    }
     let evaluation_mode = reader.i32()?;
     reader.skip_remaining()?;
     Ok((

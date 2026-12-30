@@ -467,8 +467,8 @@ fn a_view_states_each_child() {
 fn a_view_without_an_end_marker_is_given_up_and_bad_snap_size_is_dropped() {
     assert_given_up(chunk(VIEWPORT, &short(SHOW_GRID, 1)));
     let result = decoded(&[parent(VIEWPORT, &[chunk(SNAP_SIZE, &f64s(&[f64::NAN]))])]);
-    let [fields] = payloads(&result).try_into().expect("one view record");
-    assert!(fields["snap_size"].is_null());
+    let [rec] = payloads(&result).try_into().expect("one view record");
+    assert!(rec["fields"]["snap_size"].is_null());
     assert!(result
         .report()
         .losses
@@ -507,8 +507,8 @@ fn v1_view_reports_repeated_name_and_keeps_last() {
         ],
     );
     let result = decoded(&[view_record]);
-    let [fields] = payloads(&result).try_into().expect("one view record");
-    assert_eq!(fields["name"]["text"], "second");
+    let [rec] = payloads(&result).try_into().expect("one view record");
+    assert_eq!(rec["fields"]["name"]["text"], "second");
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
@@ -536,9 +536,9 @@ fn v1_view_drops_only_bad_target_child_and_keeps_name_and_plane() {
     let result = decoded(&[view_record]);
     let recs = payloads(&result);
     assert_eq!(recs.len(), 1, "view must survive bad VIEW child: {recs:?}");
-    assert_eq!(recs[0]["name"]["text"], "kept");
-    assert!(recs[0]["construction_plane"].is_object());
-    assert!(recs[0]["view"].is_null());
+    assert_eq!(recs[0]["fields"]["name"]["text"], "kept");
+    assert!(recs[0]["fields"]["construction_plane"].is_object());
+    assert!(recs[0]["fields"]["view"].is_null());
     assert!(
         !result.report().losses.is_empty(),
         "bad VIEW child must be reported"
