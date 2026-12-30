@@ -147,6 +147,34 @@ fn empty_and_mixed_edge_items_pin_the_native_loss_for_each_edge_treatment() {
 }
 
 #[test]
+fn native_fillet_with_empty_item_and_unreadable_sibling_emits_loss() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let (mut inventory, feature) = fixture(&ctx, FILLET_CLASS_ID, &[&[], &[7]]);
+    // Drop the sibling item so count_items cannot classify the full collection.
+    let sibling_ordinal = inventory
+        .properties
+        .iter()
+        .find_map(|p| match &p.kind {
+            PmDcFeaturePropertyKind::EdgeItem {
+                index_references, ..
+            } if !index_references.values().is_empty() => Some(p.identity.record_ordinal),
+            _ => None,
+        })
+        .expect("sibling item");
+    inventory
+        .properties
+        .retain(|p| p.identity.record_ordinal != sibling_ordinal);
+    let losses = native_losses(&inventory, &[feature]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.edge-selection-empty-items-native"
+    );
+}
+
+#[test]
 fn a_corner_round_or_corner_chamfer_keeps_only_its_own_operand_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =

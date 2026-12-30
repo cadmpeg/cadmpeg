@@ -72,6 +72,7 @@ pub(crate) mod operation;
 pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
+use profile::ProfileMode;
 pub(crate) mod revolve;
 mod sheet_cut;
 pub(crate) mod sheet_metal;
@@ -3128,7 +3129,7 @@ pub(crate) fn project(
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
         .count();
-    extrusion_losses.extend(index.profiles.split_limit_loss());
+    extrusion_losses.extend(index.profiles.split_losses());
     Ok(FeatureProjection {
         feature_options,
         unresolved_features: total
@@ -3149,10 +3150,9 @@ pub(crate) fn project(
             .into_iter()
             .chain(bend_part::retained_loss(bends_with_options))
             .collect(),
-        plate_losses: plate_refusals
-            .losses(read)
+        plate_losses: sheet_metal::projection::losses(&plate_refusals, read)
             .into_iter()
-            .chain(contour_refusals.losses(read))
+            .chain(sheet_metal::contour::losses(&contour_refusals, read))
             .chain(fold_refusals.losses(read))
             .chain(sheet_metal::face_losses(&face_refusals, read))
             .chain(sheet_metal::unexplained_losses(inventory, read, |id| {
@@ -3521,13 +3521,16 @@ fn resolve_material_profile(
     let token = sketch.identity.segment_token.as_str();
     let ordinal = sketch.identity.record_ordinal;
     let marked = if inner.first() == Some(&false) {
-        index
-            .profiles
-            .material_marked(token, ordinal, neutral, links, inner)
+        let mode = ProfileMode::MaterialMarked(inner);
+        index.profiles.select(token, ordinal, neutral, links, mode)
     } else {
         None
     };
-    marked.or_else(|| index.profiles.material(token, ordinal, neutral, links))
+    marked.or_else(|| {
+        index
+            .profiles
+            .select(token, ordinal, neutral, links, ProfileMode::Material)
+    })
 }
 
 impl<'a> BoundaryProfile<'a> {
@@ -4107,9 +4110,10 @@ fn plate_profile(
         .and_then(Option::as_ref)?;
     let sketch_id = index.sketch_ids.get(sketch.id().as_str())?.clone();
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
+    let mode = ProfileMode::Material;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
+        .select(token, sketch_ordinal, neutral_sketch, &[link], mode)?;
     Some((profile, neutral_sketch.axes.normal.into()))
 }
 

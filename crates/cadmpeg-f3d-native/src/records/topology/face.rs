@@ -724,14 +724,20 @@ pub struct DesignFaceRecipeStructure {
     pub postlude_value: Option<i32>,
 }
 
+/// The prefix operand of each name, counted from zero. A name with a packed
+/// token and no operand offset belongs to the operand of the name before it.
 pub fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> Option<Vec<usize>> {
-    field_ordinals(references.iter().map(|reference| {
-        let field = reference.operand_offset.map_or(
-            (reference.selector_offset, reference.token_offset),
-            |offset| (offset, offset),
-        );
-        (field, reference.has_packed_token())
-    }))
+    field_ordinals(
+        references
+            .iter()
+            .map(|reference| match reference.operand_offset {
+                Some(offset) => ((offset, offset), false),
+                None => (
+                    (reference.selector_offset, reference.token_offset),
+                    reference.has_packed_token(),
+                ),
+            }),
+    )
 }
 
 fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Option<Vec<usize>> {

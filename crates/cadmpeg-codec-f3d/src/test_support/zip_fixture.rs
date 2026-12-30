@@ -528,7 +528,8 @@ pub(crate) fn f3d_with_form_body_resource(tsm: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn f3d_with_partial_form_body_resource_aliases(tsm: &[u8], literal: &str) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_marked_reference};
+    use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
+    use cadmpeg_test_support::bytes::push_lp;
     let (mut bulk, mut records) = generated_design_form_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Form);
     let rows = [
@@ -619,7 +620,7 @@ pub(crate) fn f3d_with_partial_form_body_resource_aliases(tsm: &[u8], literal: &
                     bulk.extend_from_slice(&7u32.to_le_bytes());
                     lp_utf16(&mut bulk, literal);
                     bulk.push(0);
-                    lp_ascii(&mut bulk, "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA");
+                    push_lp(&mut bulk, "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA");
                     lp_utf16(&mut bulk, literal);
                     bulk.push(1);
                     lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
@@ -1173,7 +1174,8 @@ pub(crate) fn f3d_with_work_axis(
     properties: &[(&str, u64)],
     foreign: bool,
 ) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_marked_reference};
+    use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
+    use cadmpeg_test_support::bytes::push_lp;
     let (mut bulk, mut records) = generated_design_bulkstream();
     if smbh.is_empty() {
         let end = records.iter().find(|(id, _)| *id == 985).unwrap().1;
@@ -1222,13 +1224,13 @@ pub(crate) fn f3d_with_work_axis(
     records.push((1500, u64::try_from(bulk.len()).unwrap()));
     indexed_header(&mut bulk, carrier_tag, 1500);
     bulk.extend_from_slice(&[0; 4]);
-    lp_ascii(&mut bulk, literal);
+    push_lp(&mut bulk, literal);
     bulk.extend_from_slice(&[0, u8::from(!properties.is_empty())]);
     if !properties.is_empty() {
         bulk.extend_from_slice(&u32::try_from(properties.len()).unwrap().to_le_bytes());
         for (key, value) in properties {
-            lp_ascii(&mut bulk, key);
-            lp_ascii(&mut bulk, "IntrinsicMetaTypeuint64");
+            push_lp(&mut bulk, key);
+            push_lp(&mut bulk, "IntrinsicMetaTypeuint64");
             bulk.extend_from_slice(&value.to_le_bytes());
         }
     }
@@ -1246,12 +1248,12 @@ pub(crate) fn f3d_with_work_axis(
         let guid = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
         bulk.push(1);
         bulk.extend_from_slice(&1600u64.to_le_bytes());
-        lp_ascii(&mut bulk, guid);
+        push_lp(&mut bulk, guid);
         bulk.push(1);
         bulk.extend_from_slice(&7u32.to_le_bytes());
         lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
         bulk.push(0);
-        lp_ascii(&mut bulk, guid);
+        push_lp(&mut bulk, guid);
         lp_utf16(&mut bulk, literal);
         bulk.push(1);
         lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");

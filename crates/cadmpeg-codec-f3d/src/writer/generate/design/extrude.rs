@@ -45,6 +45,7 @@ pub(super) struct ExtrudePlan<'a> {
     pub(super) reversed: bool,
     pub(super) along: OwnedParameter,
     pub(super) taper: OwnedParameter,
+    pub(super) assumed_solid: bool,
     pub(super) result: Option<ExtrudeResult<'a>>,
 }
 
@@ -102,17 +103,19 @@ pub(super) fn plan<'a>(
         linear,
     } = rows.profiled(&extrude.profile, extrude.loops)?;
     let (amount, against) = amount(extrude)?;
-    let reversed = direction(extrude, planned)? ^ against;
-    let sign = if reversed { -1.0 } else { 1.0 };
-    let distance = match amount {
+    let base_reversed = direction(extrude, planned)? ^ against;
+    let raw_distance = match amount {
         Amount::Literal(distance) => distance,
         Amount::Parameter(parameter) => parameters
             .length(parameter)
             .ok_or("its depth parameter is not written as a length")?,
     };
-    if distance.is_nan() || distance <= 0.0 {
+    if !raw_distance.is_finite() || raw_distance == 0.0 {
         return Err("its extent is not one-sided blind");
     }
+    let reversed = base_reversed ^ (raw_distance < 0.0);
+    let distance = raw_distance.abs();
+    let sign = if reversed { -1.0 } else { 1.0 };
     new_solid(&extrude.output)?;
     let result = body
         .map(|body| {
@@ -139,7 +142,7 @@ pub(super) fn plan<'a>(
     let taper_literal = expression::quantity_literal(0.0, Some(UnitSymbol::Deg))
         .ok_or("its taper has no Fusion literal")?;
     let along = match amount {
-        Amount::Literal(distance) => parameters.owned(
+        Amount::Literal(_) => parameters.owned(
             ordinal,
             expression::quantity_literal(sign * distance, Some(UnitSymbol::Mm))
                 .ok_or("its depth has no Fusion literal")?,
@@ -147,7 +150,7 @@ pub(super) fn plan<'a>(
             sign * distance / MM_PER_CM,
             false,
         ),
-        Amount::Parameter(parameter) if reversed => {
+        Amount::Parameter(parameter) if base_reversed => {
             let named = parameters
                 .name(parameter)
                 .ok_or("its depth parameter is not written as a length")?;
@@ -157,7 +160,7 @@ pub(super) fn plan<'a>(
                 ordinal,
                 negated,
                 UnitSymbol::Mm,
-                -distance / MM_PER_CM,
+                -raw_distance / MM_PER_CM,
                 true,
             )
         }
@@ -169,7 +172,13 @@ pub(super) fn plan<'a>(
                         .name(parameter)
                         .ok_or("its depth parameter is not written as a length")?
                         .to_owned();
-                    parameters.owned(ordinal, named, UnitSymbol::Mm, distance / MM_PER_CM, true)
+                    parameters.owned(
+                        ordinal,
+                        named,
+                        UnitSymbol::Mm,
+                        raw_distance / MM_PER_CM,
+                        true,
+                    )
                 }
             }
         }
@@ -185,6 +194,7 @@ pub(super) fn plan<'a>(
         reversed,
         along,
         taper,
+        assumed_solid: extrude.output.body.is_none() && result.is_none(),
         result,
     })
 }
@@ -197,8 +207,14 @@ fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'st
         Some(Dimension::Literal(reversed)) => Some(reversed),
         _ => None,
     };
+    // Refuse any native option rather than inspecting foreign codec keys
+    // (foreign_codec_semantics) or letting geometry-altering options such as
+    // `fcstd:FaceMakerClass` or `f3d:Side1WallThickness` pass as a note.
+    if !extrude.native_options.is_empty() {
+        return Err("its native option is not established");
+    }
     reversed
-        .filter(|_| extrude.options().next().is_none() && extrude.native_options.is_empty())
+        .filter(|_| extrude.options().next().is_none())
         .ok_or("its direction, start or draft is not established")
 }
 

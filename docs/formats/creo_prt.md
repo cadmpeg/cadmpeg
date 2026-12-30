@@ -2112,8 +2112,20 @@ surface envelope and its `e3` close:
    optional `f7` entity reference and `e3`.
 2. **Positional `ruled_srf` replay:** A twelve-slot `local_sys` transform
    followed by a finite scalar `height` (with optional `e3` separator) and two
-   `arc_z` curve records (`curve_1` and `curve_2`), with optional `e3`
-   separators after the first curve and at the record boundary.
+   curve records (`curve_1` and `curve_2`), with optional `e3` separators after
+   the first curve and at the record boundary. Each rail is an `arc_z` or a
+   `line`, and at least one rail is an `arc_z`.
+
+The first labelled `ruled_srf` row stores the same fields in the same order:
+`srf_prim_ptr(ruled_srf)` followed by `e3`, `local_sys` with array prefix
+`f9 04 03`, `height`, `curve_1(<family>)`, and `curve_2(<family>)`. Each curve
+label names `line` or `arc_z` and precedes `e3`, optionally prefixed by `f1`.
+The fields within each rail keep their names in the labelled row.
+
+Each `line` record stores compact or referenced `id`, `gen_info`, signed
+`flip`, and distinct finite `end1` and `end2` points. In a positional replay,
+`gen_info` (`e2`) directly follows `id`. Positive `flip` starts at `end1`;
+negative `flip` (`f6`) starts at `end2`. Both points use `local_sys`.
 
 Each `arc_z` record stores compact or referenced `id`, compact `type = 15` (`0f`),
 `gen_info` (`e2` with optional `f7` entity reference and subindex), signed `flip`
@@ -2124,8 +2136,34 @@ scalars), with optional `f8 03` vector prefixes. In local curve space, both
 endpoints lie on the circle of the stored radius about `center`, perpendicular
 to `z_vec`, and rotate from `end1` to `end2` around `+z_vec` by angle `t1 - t0`.
 When `flip` is negative (`f6`), curve traversal starts at `end2` around
-`-z_vec`. Placing both rails into `local_sys` defines a ruled surface between
-the two circular rails.
+`-z_vec`. A bound can store `00 <constant> <byte>`, which replaces the last
+IEEE byte of the named constant. Placing both rails into `local_sys` defines
+the model-space ruled surface.
+
+When a nonzero `t0`, opposite endpoints, and upper-bound token `11` contradict
+the absolute upper bound, the reader assumes `t1 = t0 + pi` if that sweep
+agrees with the endpoints. It reports
+`creo/geometry.ruled-arc-end-bound-assumed` for each such rail. A bound read
+directly from its stored scalar does not charge this assumption.
+
+The native ruled chart uses `u` from zero to one along each rail in traversal
+order and `v` from zero on `curve_1` to one on `curve_2`. On an arc, `u` is
+the fraction of the angle from `t0` to `t1`; on a line it is the fraction of
+the segment length. Equal `u` points on the rails join by straight rulings.
+The neutral ruled carrier keeps each arc's stored interval. A line rail is a
+degree-one curve over the interval of its arc rail. A native chart path maps
+to the neutral chart through `u_neutral = t0 + u_native * (t1 - t0)`. Two arc
+rails require equal stored intervals for this boundary mapping.
+
+A constant-`u` chart path states a straight ruling. A constant-`v` path at
+`v = 0` or `v = 1` states the corresponding rail. Its chart coordinates must
+stay within `[0, 1]`, proceed without retracing, and place both solved edge
+vertices in one unambiguous traversal order. Coordinates within `1e-9` of a
+chart bound snap to that bound. An edge with a contradictory path and vertices
+states no ruled boundary. An endpoint row and a sampled row for the same
+curve and face must state the same oriented curve, interval, and chart ends.
+These boundaries transfer as lines or circles with chart pcurves. They use
+the common face admission and material-shell closure rules.
 
 A repeated `tab_cyl` cubic-curve replay has this structure:
 
@@ -8380,6 +8418,35 @@ decoder counts the label in `pmi.datum-label-unresolved`.
 `PTC_GTOL_2_TOL_STRING` carries the displayed second-segment magnitude and its
 tolerance-zone symbols.
 
+`PTC_GTOL_1_TOL_STRING` stores the first segment's displayed value. One leading
+`e8` is a font marker. A leading `⌀` states a cylindrical or circular zone;
+`S⌀` states a spherical zone. The decimal magnitude follows. The suffix symbols
+`Ⓜ`, `Ⓛ`, `Ⓕ`, `Ⓣ`, and U+E002 state maximum material, least material, free
+state, tangent plane, and statistical tolerance. `Ⓟ<length>` states a projected
+zone. `Ⓤ<length>` states profile displacement. After a material symbol,
+`⌀<length> MAX` states a maximum greater than the magnitude. `/ <length>`,
+`/ ⌀<diameter>`, and `/ <length> X <width>` state a unit length, circular unit
+area, and rectangular unit area. These lengths use the model length unit by
+assumption when the first displayed magnitude agrees with the primary numeric
+attribute. A missing first displayed magnitude or a disagreement leaves suffix
+lengths unread. The second segment links to the first through `composite_of`
+and uses its own symbols and datums.
+Transferred suffix lengths charge `pmi.text-length-unit-assumed` on that path.
+
+The logical fields `PTC_GTOL_DIAMETER_SYMBOL`, `PTC_GTOL_FREE_STATE`,
+`PTC_GTOL_STATICAL_TOL`, and `PTC_GTOL_TANGENT_PLANE` state the corresponding
+zone or modifier. `PTC_GTOL_MATERIAL_CONDITION` stores `None`, `MMC`, or `LMC`.
+`PTC_GTOL_SET_BOUNDARY` and `PTC_GTOL_ALLOVER_SYMBOL` retain native modifier
+names. Unknown, repeated, or conflicting suffix symbols retain the text and
+charge `pmi.modifiers-unresolved` for the named segment. Unknown attribute
+values retain their native value and charge the same loss. Conflicting
+attributes use the first value by assumption and charge
+`pmi.first-attribute-assumed`. A displayed `Ⓣ` takes precedence over a clear
+tangent-plane attribute by assumption and charges
+`pmi.tangent-plane-display-assumed` on that path. A tolerance with no modifier
+fields has no unread modifier. A unit area transfers only after all required
+lengths read.
+
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
 `PTC_GTOL_TEXT_BELOW` is the formatted text below that frame. Its owner is
@@ -8464,6 +8531,14 @@ positionally: `e3 [f0] [f7 <class>] <type> <id> [f7 <class>] f8 <count> ...`.
 A type-2 placement and its type-`25` attachment store the same surface
 identifier.
 
+A type-4 placement selects the `geom_tol_array` slot of the frame above it.
+A type-5 placement and its type-5 attachment repeat a `dim_array` slot; an
+`index` field precedes the attachment offsets. The decoder uses the selected
+frame's or dimension's targets by assumption and charges
+`pmi.tolerance-target-inferred`. A cyclic stack or an ambiguous slot establishes
+no target. Text height, width, thickness, and vertical extents are scalar
+fields, including constant tokens with replaced low bytes.
+
 An annotation dimension's `dim_array` element stores `p_sld_info` as
 `e3 [f7 <class>] <ref_type> <ref_id> ...`; the named form labels the two
 fields `ref_type` and `ref_id`. `ref_id` and `ref_type` equal the `AE_Id` and
@@ -8488,6 +8563,24 @@ A later tag row starts `e3 <attributes> <dtm_def_id> e3 [f7 <class>]
 <ref_type> <ref_id>`; `<attributes>` and `<dtm_def_id>` are compact integers,
 and the second compound is the positional `p_sld_info`.
 
+The tag and definition arrays count null slots. Runs of `e1` and complete
+`f7 <class>` references can separate populated rows. A populated tag's
+`dtm_def_id` selects the definition slot after those null slots. This
+selection applies to the first tag and to later tags independently of tag
+array order. The class
+reference after the prototype bounds its row by assumption. Later tag and
+definition prefixes select rows only when the rows and null slots fill the
+declared array. The decoder charges `pmi.datum-tag-boundary-assumed` and
+`pmi.datum-definition-slot-assumed` on those joins. An unread tag row leaves
+the label roster incomplete; later readable labels remain separate identities.
+
+`p_addl_text` stores text beside a tag. Its first value is
+`[f1] e3 [f7 <class>] 3e 12 <text> 00`. Later rows store two
+`e3 3e 12 <text> 00` text elements: the label and the additional text. The
+additional text has a separate presentation that names its datum semantic.
+Unread text charges `pmi.record-unresolved` for the tag. A prototype's `p_ldr`
+can replay a stored class before its leader attributes and `note_att`.
+
 The `gtol_datum_def_xar` prototype labels `datum_type`, `datum_id`, `feat_id`,
 `gtol_id`, and `p_ldr`; `p_ldr` labels `ldr_attrib` and `note_att`. A later
 definition row starts `e3 <datum_type> <datum_id> <feat_id> <gtol_id>
@@ -8495,6 +8588,58 @@ e3 <ldr_attrib> <note_att>`, where the three identifiers are `f6` or compact
 integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
+
+The `Notes` section owns the counted `notes` array. Its first populated row
+labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
+`note_text.wrap_width`, `origin_line`, and `line_array`. Later rows replay
+these fields positionally. Each line has a counted `text_array`. Text type
+`12` stores literal characters, `10` a displayed dimension value, `2e` a
+displayed parameter value, `823` a tolerance frame, and `86` the line end.
+Type `823` separates frame cells with U+0001, `|`, and U+0002. One leading
+`e8` is a font marker. Line boundaries supply line feeds. Text type `10`
+stores its `dim_array` slot after the text attributes. The trailing text
+format stores the vertical extents.
+
+An annotation element of type `44` selects its zero-based `notes` slot.
+A slot selected by more than one note element has unresolved ownership.
+Note rows without a selecting element, including type-2 tolerance
+presentations, charge one `pmi.note-owner-unresolved` that lists their
+slots. The neutral
+`PTC_NOTE_TEXT` attribute can stop after 79 bytes. Text at or beyond that
+length uses prefix agreement by assumption; a displayed dimension reference
+also uses prefix and slot agreement by assumption. These joins charge
+`pmi.note-text-assumed`. A matching `Notes` row supplies the full text and
+leader. Complete literal text requires equal words after whitespace folding. The attribute flattens line
+breaks to spaces and encloses formatting in `{<number>:<content>}`, `@[`,
+and `@]` marks. A conflicting row leaves the attribute text in place and
+charges `pmi.note-text-unresolved` for the owner. A missing or unread row
+retains the readable attribute text. Incomplete or unexpanded text charges
+`pmi.note-text-unresolved`. Unread dimension owners do not establish text
+agreement with an attribute that names dimensions.
+
+`note_ldr` stores `e3 <ldr_attrib> <note_att>`. A free note has `note_att`
+type `0b`, followed by `attach_id`, `view_id`, a point, and four private
+attributes. One `ldr_paths` row has an `end_att` attachment. Its type `1`
+names an edge; type `25` names a surface. A stored edge remains an edge target.
+The unique face of a surface is a target by assumption and charges
+`pmi.note-target-inferred` only when transferred. Unread, multiple, or
+unresolved leaders charge `pmi.note-target-unresolved` for the note.
+
+`&ad<n>` in annotation text names zero-based `dim_array` slot `<n>`.
+The slot joins only annotation elements of type `8` in the owning section.
+Other annotation types can use the same slot number. Duplicate type-8
+elements select no dimension. A note's presentation names the dimensions
+that its text displays. A dimension text that displays other dimensions has
+a callout presentation that names itself and those dimensions; its formatted
+text remains in `creo:dim_text`. A final numeric reference in complete text is readable; an
+incomplete formatting group or a reference cut at the attribute limit has no
+complete final token. Unresolved references charge
+`pmi.associations-unresolved` for the owner.
+
+An annotation element of type `4c` selects a symbol. `PTC_SYMBOL_NAME` retains
+its definition name in `creo:symbol_name`. Its presentation states the symbol
+form. Unread definition geometry and leaders charge `pmi.symbol-unresolved`
+and `pmi.note-target-unresolved` for the owner.
 
 ### 8.10 Feature records in version 11
 

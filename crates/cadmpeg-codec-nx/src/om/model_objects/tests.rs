@@ -999,3 +999,62 @@ fn expression_table_reads_direct_literal_and_evaluated_tail_scalars() {
     assert_eq!(table.index_by_oid(999), None);
     assert_eq!(table.named_expression_scalar(99), None);
 }
+
+#[test]
+fn expression_object_bytes_do_not_overlap_next_object() {
+    let e0 = vec![
+        0x04, 0x04, b'p', b'1', 0x00, 0x04, 0x04, b'1', b'2', 0x00, 0xff,
+    ];
+    let e1 = vec![
+        0x04, 0x04, b'p', b'2', 0x00, 0x04, 0x04, b'3', b'4', 0x00, 0xff,
+    ];
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&OM_SECTION_PREFIX);
+    sec.extend_from_slice(&[0, 0, 0, 0]);
+    sec.extend_from_slice(b"OM\x01\x01");
+    sec.extend_from_slice(b"UGS::EXP_expression\x00");
+    let objs = [(100u32, e0.clone()), (101u32, e1.clone())];
+    let mut offs = Vec::new();
+    for (_, o) in &objs {
+        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        sec.extend_from_slice(o);
+    }
+    sec.extend_from_slice(&0u32.to_le_bytes());
+    for off in offs {
+        sec.extend_from_slice(&off.to_le_bytes());
+    }
+    sec.extend_from_slice(&u32::try_from(objs.len()).unwrap().to_le_bytes());
+    for (oid, _) in &objs {
+        sec.extend_from_slice(&oid.to_le_bytes());
+    }
+    let plen = u32::try_from(sec.len() - 16).unwrap();
+    sec[8..12].copy_from_slice(&plen.to_be_bytes());
+
+    let table = ExpressionObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &sec,
+    })
+    .expect("expression table");
+    let b0 = table.object_bytes(0).expect("object 0");
+    let b1 = table.object_bytes(1).expect("object 1");
+    assert_eq!(b0, e0.as_slice());
+    assert!(b1.starts_with(e1.as_slice()));
+}
+
+#[test]
+fn fixed_object_table_handles_boundary_crossing_monotone_run() {
+    let mut sec = vec![0u8; 32];
+    sec.extend_from_slice(&0u32.to_le_bytes());
+    for v in [1u32, 1, 0x100, 0x100] {
+        sec.extend_from_slice(&v.to_le_bytes());
+    }
+    for _ in 0..20_000 {
+        sec.extend_from_slice(&0x10000u32.to_le_bytes());
+    }
+    sec.extend_from_slice(&999_999u32.to_le_bytes());
+    assert!(ModelObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &sec,
+    })
+    .is_none());
+}

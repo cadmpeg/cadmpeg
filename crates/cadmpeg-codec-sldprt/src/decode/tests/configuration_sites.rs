@@ -634,7 +634,7 @@ fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
     let at = face + 11;
     assert_eq!(
         body[at..at + 8],
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_be_bytes()
+        cadmpeg_parasolid::records::fields::NULL_REAL_BYTES
     );
     body[at..at + 8].copy_from_slice(&tolerance.to_be_bytes());
     body
