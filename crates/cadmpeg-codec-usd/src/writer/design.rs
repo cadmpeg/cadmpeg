@@ -232,6 +232,68 @@ pub(super) fn holds_records(ir: &CadIr) -> bool {
         || ir.process != cadmpeg_ir::document::Process::default()
 }
 
+fn clone_design_without_evaluations(
+    design: &cadmpeg_ir::document::Design,
+    scene: &Scene,
+) -> cadmpeg_ir::document::Design {
+    let cadmpeg_ir::document::Design {
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        parameters,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations: _,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
+        names,
+    } = design;
+    cadmpeg_ir::document::Design {
+        scopes: scopes.clone(),
+        containers: containers.clone(),
+        features: features
+            .iter()
+            .filter(|feature| !scene.prims.contains_key(feature.id.as_str()))
+            .cloned()
+            .collect(),
+        sketches: sketches.clone(),
+        sketch_entities: sketch_entities.clone(),
+        sketch_constraints: sketch_constraints.clone(),
+        spatial_sketches: spatial_sketches.clone(),
+        spatial_sketch_entities: spatial_sketch_entities.clone(),
+        spatial_sketch_constraints: spatial_sketch_constraints.clone(),
+        parameters: parameters.clone(),
+        spreadsheets: spreadsheets.clone(),
+        sheet_metal_rules: sheet_metal_rules.clone(),
+        programs: programs.clone(),
+        configurations: configurations.clone(),
+        arrangements: arrangements.clone(),
+        publications: publications.clone(),
+        evaluations: Vec::new(),
+        welds: welds.clone(),
+        cable_routes: cable_routes.clone(),
+        motion_studies: motion_studies.clone(),
+        motion_traces: motion_traces.clone(),
+        contact_sets: contact_sets.clone(),
+        configuration_rules: configuration_rules.clone(),
+        names: names.clone(),
+    }
+}
+
 /// The records that the design prims hold: those of `ir` whose references
 /// each have a prim.
 fn kept_records(
@@ -241,7 +303,7 @@ fn kept_records(
     left_out: &mut LeftOut,
 ) -> Result<CadIr, CodecError> {
     let mut kept = CadIr::empty();
-    kept.design = ir.design.clone();
+    kept.design = clone_design_without_evaluations(&ir.design, scene);
     kept.process = ir.process.clone();
     kept.model.attributes.clone_from(&ir.model.attributes);
     kept.model.pmi.clone_from(&ir.model.pmi);
@@ -252,30 +314,43 @@ fn kept_records(
     kept.model
         .declared_measures
         .clone_from(&ir.model.declared_measures);
-    kept.design
-        .features
-        .retain(|feature| !scene.prims.contains_key(feature.id.as_str()));
-    let states = state_record_ids(&kept);
+    let states = state_record_ids(ir);
     left_out.states = !states.is_empty();
     let held = record_ids(&kept);
-    let gone = states
+    let gone_states: BTreeSet<String> = states
         .into_iter()
         .filter(|id| !(held.contains(id) || scene.prims.contains_key(id)))
         .chain(
-            kept.design
+            ir.design
                 .evaluations
                 .iter()
                 .map(|state| state.id.to_string()),
         )
         .collect();
-    release_records(ctx, &mut kept, gone)?;
-    let gone: BTreeSet<String> = record_ids(ir)
+    let gone_missing: BTreeSet<String> = record_ids(ir)
         .into_iter()
         .filter(|id| !(held.contains(id) || scene.prims.contains_key(id)))
         .collect();
-    let released = release_records(ctx, &mut kept, gone.clone())?;
-    left_out.dropped = released.dropped.difference(&gone).cloned().collect();
-    left_out.marked = released.marked;
+    if gone_states.is_empty() {
+        if !gone_missing.is_empty() {
+            let released = release_records(ctx, &mut kept, gone_missing.clone())?;
+            left_out.dropped = released
+                .dropped
+                .difference(&gone_missing)
+                .cloned()
+                .collect();
+            left_out.marked = released.marked;
+        }
+    } else {
+        let mut gone_all = gone_states.clone();
+        gone_all.extend(gone_missing.iter().cloned());
+        let released = release_records(ctx, &mut kept, gone_all)?;
+        let mut shares = released.shares(&[gone_states, gone_missing]).into_iter();
+        if let Some(share) = shares.nth(1) {
+            left_out.dropped = share.dropped;
+            left_out.marked = share.marked;
+        }
+    }
     Ok(kept)
 }
 
@@ -592,6 +667,13 @@ impl Writer<'_, '_> {
         self.design = Some(builder.finish());
     }
 
+    /// Whether any built design prim has parent path `parent`.
+    pub(super) fn has_design_prims(&self, parent: &str) -> bool {
+        self.design
+            .as_ref()
+            .is_some_and(|layer| layer.prims.iter().any(|prim| prim.parent == parent))
+    }
+
     /// Writes the design prims whose parent has path `parent`.
     pub(super) fn design_prims(&mut self, parent: &str) {
         let Some(layer) = self.design.take() else {
@@ -633,6 +715,7 @@ impl Writer<'_, '_> {
             let path = format!("{parent}/{}", prim.name);
             self.design_children(&path, children);
             self.out.close();
+            self.drain_stream();
         }
     }
 

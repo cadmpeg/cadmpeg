@@ -256,7 +256,7 @@ fn the_usd_demand_keeps_the_output_without_native_records() {
     assert_eq!(demand.depth(), DecodeDepth::Design);
     assert_eq!(demand.native(), NativeDemand::None);
     assert!(demand.wants(Product::ModelingHistory));
-    assert!(demand.wants(Product::StoredStates));
+    assert!(!demand.wants(Product::StoredStates));
 
     let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
     let (full, _) = encode(source.ir());
@@ -1144,6 +1144,59 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     };
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);
+
+    let mut tracked_shared = decode(&format!(
+        "#usda 1.0\n\
+         class \"Proto\"\n{{\n\
+             def Mesh \"Part\"\n{{\n        {MESH}\n    }}\n\
+         }}\n\
+         def Xform \"Root\"\n{{\n\
+             def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+             def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+         }}\n"
+    ))
+    .ir()
+    .clone();
+    let root_occ = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("Root"))
+        .expect("Root occurrence");
+    let root_def = root_occ.prototype.clone();
+    let i1_id = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("I1"))
+        .expect("I1 occurrence")
+        .id
+        .clone();
+    let mut scope = cadmpeg_ir::design::scope::DesignScope::new(root_def);
+    scope.occurrences.insert(
+        i1_id,
+        cadmpeg_ir::design::scope::OccurrenceDesign {
+            grounded: Some(true),
+            ..Default::default()
+        },
+    );
+    tracked_shared.design.scopes.push(scope);
+    check(&tracked_shared, false);
+    let (tracked_text, _) = encode(&tracked_shared);
+    assert!(
+        tracked_text.contains("over \"Root\""),
+        "expected deferred design over Root:\n{tracked_text}"
+    );
+    let round = decode(&tracked_text);
+    assert!(
+        round
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after round-trip:\n{tracked_text}"
+    );
 }
 
 #[test]

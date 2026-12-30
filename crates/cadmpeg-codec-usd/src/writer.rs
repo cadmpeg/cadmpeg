@@ -572,6 +572,18 @@ fn spool_text(
     LayerText::Spooled(sink.finish())
 }
 
+struct DeferredRootDesign {
+    root: String,
+    prototype: ProductDefinitionId,
+    child_names: Names,
+}
+
+enum RootDesign {
+    None,
+    InlineDone,
+    Deferred(Box<DeferredRootDesign>),
+}
+
 enum LayerOutcome {
     Done {
         text: LayerText,
@@ -1025,7 +1037,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let initial = self.header(first.as_deref(), kilograms);
         self.out.begin_layer(&initial.text);
         if allow_live_stream
-            && !self.tracks
             && first.is_some()
             && !self.out.holds_arrays()
             && !self.physics.has_placeholders()
@@ -1039,12 +1050,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.scene.hold_stage(definition.id.as_str());
             }
         }
-        let mut late = None;
+        let mut root_design = RootDesign::None;
         let default_prim = match roots.as_slice() {
             [root] if single_root => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
                 self.physics.set_parent(&format!("/{name}"));
-                late = self.root_occurrence(root, &mut names, &name, workers);
+                root_design = self.root_occurrence(root, &mut names, &name, workers);
                 Some(name)
             }
             _ => {
@@ -1081,12 +1092,33 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 names.first().map(str::to_owned)
             }
         };
-        match late {
-            Some(prototypes) => {
-                self.out.append(prototypes);
+        match root_design {
+            RootDesign::InlineDone => {
                 self.design_prims("");
             }
-            None => {
+            RootDesign::Deferred(deferred) => {
+                let DeferredRootDesign {
+                    root,
+                    prototype,
+                    child_names,
+                } = *deferred;
+                if !self.shared.is_empty() {
+                    self.prototypes_with_workers(workers);
+                }
+                self.design_layer(Some((&root, &prototype)), &child_names);
+                let root_parent = format!("/{root}");
+                if self.has_design_prims(&root_parent) {
+                    self.out.blank();
+                    self.out.name_next(&root);
+                    self.out.line(&format!("over {}", quoted(&root)));
+                    self.out.open();
+                    self.design_prims(&root_parent);
+                    self.out.close();
+                    self.drain_stream();
+                }
+                self.design_prims("");
+            }
+            RootDesign::None => {
                 if !self.shared.is_empty() {
                     self.prototypes_with_workers(workers);
                 }
@@ -1451,7 +1483,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         names: &mut Names,
         name: &str,
         workers: usize,
-    ) -> Option<text::Finished> {
+    ) -> RootDesign {
         self.occurrence_prim(root, names, Some((name, workers)), &[])
     }
 
@@ -1465,16 +1497,15 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     }
 
     /// Writes the prim of `occurrence`. `root` is the name of the one root
-    /// prim and the number of workers. Returns the text of the prototypes,
-    /// where the root prim has the design prims, which name them.
+    /// prim and the number of workers. Returns whether root design prims were
+    /// emitted inline or deferred until after shared prototypes stream.
     fn occurrence_prim(
         &mut self,
         occurrence: &Occurrence,
         names: &mut Names,
         root: Option<(&str, usize)>,
         ancestors: &[&Occurrence],
-    ) -> Option<text::Finished> {
-        let workers = root.map_or(1, |(_, workers)| workers);
+    ) -> RootDesign {
         let root = root.map(|(name, _)| name);
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
         let definition = self.definitions.get(&occurrence.prototype).copied();
@@ -1646,7 +1677,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                         );
                         self.stack.pop();
                         self.occurrence_active.pop();
-                        return None;
+                        return RootDesign::None;
                     }
                     SingleChild::Mesh => {
                         let mesh = meshes[0];
@@ -1658,7 +1689,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                         self.mesh(mesh, &name, None, &placement, None, Some(instance));
                         self.stack.pop();
                         self.occurrence_active.pop();
-                        return None;
+                        return RootDesign::None;
                     }
                 }
             }
@@ -1712,34 +1743,28 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         for child in children {
             self.occurrence(child, &mut child_names, &path);
         }
-        let mut prototypes = None;
+        let mut root_design = RootDesign::None;
         if let Some(root) = root {
             self.joints(&mut child_names);
             if self.tracks {
-                prototypes = Some(self.prototypes_apart(workers));
-                self.design_layer(Some((root, &occurrence.prototype)), &child_names);
-                self.design_prims(&format!("/{root}"));
+                if self.shared.is_empty() {
+                    self.design_layer(Some((root, &occurrence.prototype)), &child_names);
+                    self.design_prims(&format!("/{root}"));
+                    root_design = RootDesign::InlineDone;
+                } else {
+                    root_design = RootDesign::Deferred(Box::new(DeferredRootDesign {
+                        root: root.to_owned(),
+                        prototype: occurrence.prototype.clone(),
+                        child_names,
+                    }));
+                }
             }
         }
         self.out.close();
         self.drain_stream();
         self.stack.pop();
         self.occurrence_active.pop();
-        prototypes
-    }
-
-    /// The text of the prototypes, for the end of the layer.
-    fn prototypes_apart(&mut self, workers: usize) -> text::Finished {
-        let apart = if self.out.holds_arrays() {
-            Emitter::holding()
-        } else {
-            Emitter::default()
-        };
-        let out = std::mem::replace(&mut self.out, apart);
-        if !self.shared.is_empty() {
-            self.prototypes_with_workers(workers);
-        }
-        std::mem::replace(&mut self.out, out).finish()
+        root_design
     }
 
     fn collapsed_child(
