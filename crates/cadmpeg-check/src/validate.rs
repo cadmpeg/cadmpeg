@@ -721,6 +721,7 @@ fn validate_model_findings_with_index<'ir>(
                 findings,
             )
         })
+        .reading(|finding| finding.check == Check::ReferentialIntegrity)
         .first(),
         Pass::new(&["products"], |ctx, findings| {
             let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
