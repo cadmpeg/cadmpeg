@@ -89,39 +89,39 @@ impl LocallyRefinedKind {
 }
 
 /// STEP `locally_refined_spline_type_enum`.
-#[expect(
-    clippy::enum_variant_names,
-    reason = "matches STEP EXPRESS locally_refined_spline_type_enum identifiers"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub(crate) enum LocallyRefinedSplineType {
-    AnalysisSuitableTSpline,
-    HierarchicalBSpline,
-    LrBSpline,
-    SemiStandardTSpline,
-    StandardTSpline,
+    #[serde(rename = "analysis_suitable_t_spline")]
+    AnalysisSuitableT,
+    #[serde(rename = "hierarchical_b_spline")]
+    HierarchicalB,
+    #[serde(rename = "lr_b_spline")]
+    LrB,
+    #[serde(rename = "semi_standard_t_spline")]
+    SemiStandardT,
+    #[serde(rename = "standard_t_spline")]
+    StandardT,
 }
 
 impl LocallyRefinedSplineType {
     pub(crate) fn from_token(token: &str) -> Option<Self> {
         match token.to_ascii_uppercase().as_str() {
-            "ANALYSIS_SUITABLE_T_SPLINE" => Some(Self::AnalysisSuitableTSpline),
-            "HIERARCHICAL_B_SPLINE" => Some(Self::HierarchicalBSpline),
-            "LR_B_SPLINE" => Some(Self::LrBSpline),
-            "SEMI_STANDARD_T_SPLINE" => Some(Self::SemiStandardTSpline),
-            "STANDARD_T_SPLINE" => Some(Self::StandardTSpline),
+            "ANALYSIS_SUITABLE_T_SPLINE" => Some(Self::AnalysisSuitableT),
+            "HIERARCHICAL_B_SPLINE" => Some(Self::HierarchicalB),
+            "LR_B_SPLINE" => Some(Self::LrB),
+            "SEMI_STANDARD_T_SPLINE" => Some(Self::SemiStandardT),
+            "STANDARD_T_SPLINE" => Some(Self::StandardT),
             _ => None,
         }
     }
 
     pub(crate) const fn token(self) -> &'static str {
         match self {
-            Self::AnalysisSuitableTSpline => "ANALYSIS_SUITABLE_T_SPLINE",
-            Self::HierarchicalBSpline => "HIERARCHICAL_B_SPLINE",
-            Self::LrBSpline => "LR_B_SPLINE",
-            Self::SemiStandardTSpline => "SEMI_STANDARD_T_SPLINE",
-            Self::StandardTSpline => "STANDARD_T_SPLINE",
+            Self::AnalysisSuitableT => "ANALYSIS_SUITABLE_T_SPLINE",
+            Self::HierarchicalB => "HIERARCHICAL_B_SPLINE",
+            Self::LrB => "LR_B_SPLINE",
+            Self::SemiStandardT => "SEMI_STANDARD_T_SPLINE",
+            Self::StandardT => "STANDARD_T_SPLINE",
         }
     }
 }
