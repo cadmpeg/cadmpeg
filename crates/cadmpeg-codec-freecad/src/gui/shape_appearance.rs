@@ -14,8 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::color::decode_color;
 use super::lists::GuiMaterial;
 use super::plan::{
-    binding_id, object_appearance_id, provider_identity_key, push_body_update,
-    shape_material_appearance_id, AppearancePlan, Assignment, Retired,
+    binding_id, object_appearance_id, provider_identity_key, shape_material_appearance_id,
+    AppearancePlan, Retired,
 };
 use super::shape_index::{bodies_under, displayed_shape_payload, GuiLookups};
 use super::subelements::{Spread, Subelement, Subelements};
@@ -133,13 +133,6 @@ pub(super) fn transfer_shape_appearances(
                     }
                 } else {
                     for (body_index, body) in body_ids.iter().enumerate() {
-                        push_body_update(
-                            plan,
-                            body,
-                            Assignment::Keep,
-                            decode_color(material.diffuse, Some(material.transparency.get()))
-                                .map(Some),
-                        )?;
                         let id = binding_id(format_args!(
                             "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
                         ))?;
