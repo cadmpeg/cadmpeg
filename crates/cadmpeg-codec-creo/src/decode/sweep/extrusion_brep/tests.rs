@@ -433,6 +433,19 @@ fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities
         0,
     )
     .expect("section frame");
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 204, None),
+            table_entry(33, 200, Some(11)),
+            table_entry(34, 200, Some(12)),
+            table_entry(35, 200, Some(13)),
+            table_entry(36, 200, Some(14)),
+        ],
+    )
+    .with_surface_ids([31, 32, 33, 34, 35, 36]);
     ir.geometry.surfaces = vec![
         model_surface(
             31,

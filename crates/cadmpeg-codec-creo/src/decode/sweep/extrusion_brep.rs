@@ -207,10 +207,17 @@ fn prepare_extrusion_edge_curve(
             })) else {
                 return Ok(None);
             };
+            let shifted_start = shifted(placed_start);
+            if ![shifted_start.x, shifted_start.y, shifted_start.z]
+                .into_iter()
+                .all(f64::is_finite)
+            {
+                return Ok(None);
+            }
             (
                 CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        shifted(placed_start),
+                        shifted_start,
                         Vector3::from(direction),
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
