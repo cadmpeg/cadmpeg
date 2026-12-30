@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Full W3C SVG 1.1 / 2.0 `<path d="...">` and `<polyline>`/`<polygon>` `points` parsers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::WorkBudget;

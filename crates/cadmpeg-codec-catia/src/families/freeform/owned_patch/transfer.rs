@@ -363,7 +363,13 @@ pub(super) fn append_with_wires(
         }
     }
     if reconciled.iter().any(|&count| count != 0) {
-        refusal.push_shared_boundary_reconciled(reconciled, max_discrepancy_mm);
+        let [vertex, seed, retry, replaced] = reconciled;
+        refusal.push_note(
+            CatiaLossCode::TopologySharedBoundaryReconciled,
+            format!(
+                "Chose reconciled native shared-boundary readings for emitted faces with vertex repair on {vertex} faces, seed alignment on {seed} faces, and shared-edge retry on {retry} faces. Replaced shared curves on {replaced} previously admitted faces. Largest discrepancy was {max_discrepancy_mm:.9} mm. Faces can occur in more than one path count."
+            ),
+        );
     }
     for (code, (faces, gap)) in [
         CatiaLossCode::GeometryRollingSheetExtended,

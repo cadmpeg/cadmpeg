@@ -19,10 +19,7 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::units::Tolerances;
 
-use super::build::units::{
-    scale_finite_point3_checked, scale_length_checked, scale_nonzero_length_checked,
-    scale_positive_length_checked,
-};
+use super::build::units::scale_checked;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {
@@ -46,6 +43,10 @@ pub(super) enum Operand<I> {
     Generated {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
+    },
+    /// Stored or inferred input entities, each with the feature that made it.
+    Input {
+        entities: Vec<(FeatureId, u32)>,
     },
     Partial {
         ids: Vec<u32>,
@@ -76,7 +77,11 @@ impl<I> Operand<I> {
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
-            Self::Current { .. } | Self::Partial { .. } | Self::Native(_) | Self::Unread => &[],
+            Self::Current { .. }
+            | Self::Input { .. }
+            | Self::Partial { .. }
+            | Self::Native(_)
+            | Self::Unread => &[],
         }
         .iter()
         .map(|(feature, _)| feature)
@@ -188,6 +193,31 @@ pub(super) struct Hole {
     pub(super) diameter: Option<PositiveLength>,
     pub(super) depth: Option<NonZeroLength>,
     pub(super) flat_bottom: bool,
+    pub(super) extent: HoleExtent,
+}
+
+/// What a hole states about its depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoleExtent {
+    /// A stored dimension gives the depth, or no depth is known.
+    Stored,
+    /// The depth is measured on the generated geometry.
+    Measured,
+    /// The depth is the assumed length row of the section of the hole.
+    SectionLength,
+    /// The hole goes through all; a measured depth is context only.
+    ThroughAll,
+}
+
+impl Hole {
+    pub(super) fn depth_loss(&self) -> Option<crate::loss::CreoLossCode> {
+        self.depth?;
+        match self.extent {
+            HoleExtent::Stored | HoleExtent::ThroughAll => None,
+            HoleExtent::Measured => Some(crate::loss::CreoLossCode::FeatureHoleDepthComputed),
+            HoleExtent::SectionLength => Some(crate::loss::CreoLossCode::FeatureHoleLengthInferred),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,7 +230,6 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
-    pub(super) distance_from_dimension: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,7 +401,7 @@ impl Operation {
         match &mut stored {
             Self::DatumPlane(frame) => {
                 if let Some(placed) = frame {
-                    if scale_finite_point3_checked(&mut placed.origin, scale).is_err() {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
                         *frame = None;
                         dropped.push("datum plane origin");
                     }
@@ -380,7 +409,7 @@ impl Operation {
             }
             Self::CoordinateSystem(frame) | Self::CurveEquation { frame } => {
                 if let Some(placed) = frame {
-                    if scale_finite_point3_checked(&mut placed.origin, scale).is_err() {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
                         *frame = None;
                         dropped.push("frame origin");
                     }
@@ -389,11 +418,11 @@ impl Operation {
             Self::Extrude(extrude) => {
                 let overflowed = match &mut extrude.extent {
                     Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
-                        scale_nonzero_length_checked(length, scale).is_err()
+                        scale_checked(length, scale).is_err()
                     }
                     Some(ExtrudeExtent::TwoSided { first, second }) => {
-                        scale_nonzero_length_checked(first, scale).is_err()
-                            || scale_nonzero_length_checked(second, scale).is_err()
+                        scale_checked(first, scale).is_err()
+                            || scale_checked(second, scale).is_err()
                     }
                     Some(ExtrudeExtent::ThroughAll) | None => false,
                 };
@@ -404,7 +433,7 @@ impl Operation {
             }
             Self::Wall { thickness, .. } => {
                 if let Some(length) = thickness {
-                    if scale_nonzero_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *thickness = None;
                         dropped.push("wall thickness");
                     }
@@ -412,7 +441,7 @@ impl Operation {
             }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
-                    if scale_finite_point3_checked(&mut axis.origin, scale).is_err() {
+                    if scale_checked(&mut axis.origin, scale).is_err() {
                         revolve.axis = None;
                         dropped.push("revolve axis origin");
                     }
@@ -422,11 +451,9 @@ impl Operation {
                 hole.placements.retain_mut(|placement| {
                     let ok = match placement {
                         HolePlacement::Directed { position, .. } => {
-                            scale_finite_point3_checked(position, scale).is_ok()
+                            scale_checked(position, scale).is_ok()
                         }
-                        HolePlacement::Axis { origin, .. } => {
-                            scale_finite_point3_checked(origin, scale).is_ok()
-                        }
+                        HolePlacement::Axis { origin, .. } => scale_checked(origin, scale).is_ok(),
                     };
                     if !ok {
                         dropped.push("hole placement");
@@ -435,26 +462,26 @@ impl Operation {
                 });
                 if let HoleForm::Counterbore { diameter, depth } = &mut hole.form {
                     if let Some(length) = diameter {
-                        if scale_positive_length_checked(length, scale).is_err() {
+                        if scale_checked(length, scale).is_err() {
                             *diameter = None;
                             dropped.push("counterbore diameter");
                         }
                     }
                     if let Some(length) = depth {
-                        if scale_positive_length_checked(length, scale).is_err() {
+                        if scale_checked(length, scale).is_err() {
                             *depth = None;
                             dropped.push("counterbore depth");
                         }
                     }
                 }
                 if let Some(diameter) = &mut hole.diameter {
-                    if scale_positive_length_checked(diameter, scale).is_err() {
+                    if scale_checked(diameter, scale).is_err() {
                         hole.diameter = None;
                         dropped.push("hole diameter");
                     }
                 }
                 if let Some(depth) = &mut hole.depth {
-                    if scale_nonzero_length_checked(depth, scale).is_err() {
+                    if scale_checked(depth, scale).is_err() {
                         hole.depth = None;
                         dropped.push("hole depth");
                     }
@@ -462,7 +489,7 @@ impl Operation {
             }
             Self::Round(Round { radius, .. }) => {
                 if let Some(length) = radius {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *radius = None;
                         dropped.push("round radius");
                     }
@@ -470,7 +497,7 @@ impl Operation {
             }
             Self::Chamfer(Chamfer { distance, .. }) => {
                 if let Some(length) = distance {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *distance = None;
                         dropped.push("chamfer distance");
                     }
@@ -478,7 +505,7 @@ impl Operation {
             }
             Self::Shell { thickness, .. } => {
                 if let Some(length) = thickness {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *thickness = None;
                         dropped.push("shell thickness");
                     }
@@ -486,7 +513,7 @@ impl Operation {
             }
             Self::Thicken(Thicken { offset, .. }) => {
                 if let Some((length, _)) = offset {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *offset = None;
                         dropped.push("thicken offset");
                     }
@@ -500,13 +527,12 @@ impl Operation {
                         pitch,
                         ..
                     } => {
-                        scale_finite_point3_checked(origin, scale).is_err()
-                            || scale_positive_length_checked(radius, scale).is_err()
-                            || scale_nonzero_length_checked(pitch, scale).is_err()
+                        scale_checked(origin, scale).is_err()
+                            || scale_checked(radius, scale).is_err()
+                            || scale_checked(pitch, scale).is_err()
                     }
                     HelixAxis::Native { radius, rise } => {
-                        scale_positive_length_checked(radius, scale).is_err()
-                            || scale_length_checked(rise, scale).is_err()
+                        scale_checked(radius, scale).is_err() || scale_checked(rise, scale).is_err()
                     }
                 };
                 if overflowed {

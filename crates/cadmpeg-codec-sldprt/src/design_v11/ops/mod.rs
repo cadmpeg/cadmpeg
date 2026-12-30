@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
-mod agreement;
+pub(super) mod agreement;
 mod body;
 mod body_move;
 mod chamfer_witness;
@@ -21,6 +21,7 @@ pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
 pub(super) mod source;
+pub(super) mod spatial_rows;
 mod surface;
 mod sweep_witness;
 mod swept;
@@ -40,6 +41,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
+use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
 pub(super) use swept::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
@@ -55,6 +57,8 @@ pub(super) struct Foreign {
 pub(super) struct Out {
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
+    /// The sketches of the circular patterns whose center handle names no point at the center.
+    pattern_centers: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -152,6 +156,18 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    pub(super) fn passed_over_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.passed_over.iter();
+        let revolves = self.revolves.profiles.passed_over.iter();
+        extrudes.chain(revolves).cloned().collect()
+    }
+
+    pub(super) fn unmatched_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.unmatched.iter();
+        let revolves = self.revolves.profiles.unmatched.iter();
+        extrudes.chain(revolves).cloned().collect()
     }
 
     pub(super) fn extrude_profiles_differ(
@@ -472,8 +488,9 @@ impl Out {
         if !self.surface_words.is_empty() {
             let features = self.surface_words.iter();
             notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
-                "the closing words of a surface feature are read as its solid, its merge or its \
-                 closed gap, the flag of a cut by a surface as the side that it keeps, and the boxes of a trim as the pieces that it \
+                "the closing words of a surface feature are read as its solid, its merge, its \
+                 closed gap or the kind of its ruled lines, the flag of a cut by a surface as \
+                 the side that it keeps, and the boxes of a trim as the pieces that it \
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
@@ -634,7 +651,7 @@ impl Out {
                 NamedCount::of(profiles)
             )));
         }
-        for (operand, features) in &by_operand(&self.unread) {
+        for (operand, features) in &by_group(self.unread.iter().map(|(f, o)| (*o, f))) {
             let code = match *operand {
                 PATTERN_SEEDS => SldprtLossCode::DesignPatternSeedsUnread,
                 PATTERN_AXIS => SldprtLossCode::DesignPatternAxisUnread,
@@ -653,6 +670,18 @@ impl Out {
                 self.fill_patterns.len(),
                 NamedCount::of(features),
             )));
+        }
+        if !self.pattern_centers.is_empty() {
+            let features = self.pattern_centers.iter();
+            notes.push(
+                SldprtLossCode::DesignSketchPatternCenterAssumed.note(format!(
+                "{} circular patterns of sketches name no center point that stands where their \
+                 copies turn about; each is assumed to turn about the point of its sketch, or its \
+                 origin, that stands there: {}",
+                self.pattern_centers.len(),
+                NamedCount::of(features),
+            )),
+            );
         }
         if !self.deformations.is_empty() {
             let features = self.deformations.iter();
@@ -709,21 +738,34 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
         )
 }
 
-fn by_operand<'u>(
-    unread: &'u [(FeatureId, &'static str)],
-) -> Vec<(&'static str, Vec<&'u FeatureId>)> {
-    let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
-    for (feature, operand) in unread {
-        match operands.iter_mut().find(|(known, _)| known == operand) {
-            Some((_, features)) => features.push(feature),
-            None => operands.push((operand, vec![feature])),
+fn is_sheet_record(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref().unwrap_or_default();
+    matches!(
+        crate::classification::native_object_class(class),
+        crate::classification::NativeClassKind::SurfaceExtrusion
+            | crate::classification::NativeClassKind::SurfaceRevolution
+            | crate::classification::NativeClassKind::SweepReferenceSurface
+            | crate::classification::NativeClassKind::SurfaceLoft
+    ) || boundary_surface(record)
+        || matches_alnum_ascii(&record.kind, b"surfacesweep")
+        || matches_alnum_ascii(&record.kind, b"surfaceloft")
+}
+
+pub(super) fn by_group<K: PartialEq, V>(
+    items: impl IntoIterator<Item = (K, V)>,
+) -> Vec<(K, Vec<V>)> {
+    let mut groups = Vec::<(K, Vec<V>)>::new();
+    for (key, value) in items {
+        match groups.iter_mut().find(|(known, _)| known == &key) {
+            Some((_, values)) => values.push(value),
+            None => groups.push((key, vec![value])),
         }
     }
-    operands
+    groups
 }
 
 pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    let operands = by_operand(unread)
+    let operands = by_group(unread.iter().map(|(feature, operand)| (*operand, feature)))
         .iter()
         .map(|(operand, features)| {
             let features = features.iter().map(|feature| feature.as_str().to_owned());
@@ -812,62 +854,67 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut body = false;
     for feature in features.iter_mut() {
         let before = body;
-        body |= changes_body(feature, context.read);
+        let record = context.read.record(feature);
         if matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }
         ) {
-            if let Some(record) = context.read.record(feature) {
+            if let Some(record) = record {
                 native_parents(context, feature, record);
             }
         }
-        let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
-            continue;
-        };
-        let Some(record) = context.read.record(feature) else {
-            continue;
-        };
-        let unread = out.unread.len();
-        let bound = out.bound.len();
-        let operation = read(
-            family,
-            Reader {
-                feature,
-                record,
-                context,
-                geometry_hole_profiles: &geometry_hole_profiles,
-                body: before,
-                out: &mut out,
-            },
-        );
-        if let Some(operation) = operation {
-            feature.definition.operation = operation;
-            let offset = context.read.datums.offsets.contains_key(&record.id);
-            let shown = !record.parameters.is_empty()
-                && context.read.children(record).iter().any(|sketch| {
-                    let mut own = record.parameters.iter();
-                    own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
-                });
-            let mut names = record.parameters.keys().map(NonBlankString::as_str);
-            let free = !shown
-                && names.any(|name| {
-                    let parameter = context.entries.owned(&feature.id, name);
-                    let parameter = parameter.filter(|own| !context.entries.repeats(own));
-                    parameter.is_some_and(|parameter| {
-                        let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                        !((offset && name == "D1") || held.any(|held| held == parameter))
-                    })
-                });
-            if free {
-                let operand = "a dimension that no operand holds";
-                out.unread.push((feature.id.clone(), operand));
+        if let FeatureOperation::Unresolved { family, .. } = feature.definition.operation {
+            if let Some(record) = record {
+                let unread = out.unread.len();
+                let bound = out.bound.len();
+                let operation = read(
+                    family,
+                    Reader {
+                        feature,
+                        record,
+                        context,
+                        geometry_hole_profiles: &geometry_hole_profiles,
+                        body: before,
+                        out: &mut out,
+                    },
+                );
+                if let Some(operation) = operation {
+                    feature.definition.operation = operation;
+                    let offset = context.read.datums.offsets.contains_key(&record.id);
+                    let shown = !record.parameters.is_empty()
+                        && context.read.children(record).iter().any(|sketch| {
+                            let mut own = record.parameters.iter();
+                            own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
+                        });
+                    let mut names = record.parameters.keys().map(NonBlankString::as_str);
+                    let free = !shown
+                        && names.any(|name| {
+                            let parameter = context.entries.owned(&feature.id, name);
+                            let parameter = parameter.filter(|own| !context.entries.repeats(own));
+                            parameter.is_some_and(|parameter| {
+                                let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                                !((offset && name == "D1") || held.any(|held| held == parameter))
+                            })
+                        });
+                    if free {
+                        let operand = "a dimension that no operand holds";
+                        out.unread.push((feature.id.clone(), operand));
+                    }
+                    if out.unread.len() > unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
+                } else {
+                    native_parents(context, feature, record);
+                }
             }
-            if out.unread.len() > unread {
-                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-            }
-        } else {
-            native_parents(context, feature, record);
         }
+        let modeled_thread = record
+            .and_then(|record| record.input_class.as_deref())
+            .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
+        body |= changes_body(feature, context.read)
+            && (modeled_thread
+                || (!record.is_some_and(is_sheet_record)
+                    && makes_solid(&feature.definition.operation)));
     }
     join_no_solid(features, context, &mut out);
     out
@@ -998,7 +1045,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread
-            if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
+            if reader.record.input_class.as_deref() == Some(super::swept::MODELED_THREAD_CLASS) =>
         {
             Some(thread::modeled_thread(reader))
         }

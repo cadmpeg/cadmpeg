@@ -2,6 +2,8 @@
 //! What a scope reads of the history states before its feature.
 
 use cadmpeg_ir::design::selection::Witness;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::InlineSurface;
 use serde::{Deserialize, Serialize};
 
 use crate::records::topology::construction::DesignGroupEntity;
@@ -34,4 +36,17 @@ pub struct DesignInputEntity {
     /// its plane.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plain_edge: bool,
+}
+
+impl DesignInputEntity {
+    /// The witness of a face, whose plane has the outward normal of the face.
+    pub fn outward_witness(&self) -> Witness {
+        let mut witness = self.witness.clone();
+        if let Some(InlineSurface::Plane(plane)) = &mut witness.surface {
+            if self.reversed {
+                *plane = PlaneSurface::new(plane.origin(), plane.frame().with_axis_reversed());
+            }
+        }
+        witness
+    }
 }

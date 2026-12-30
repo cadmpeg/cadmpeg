@@ -7,20 +7,19 @@
 //! convert from metres to millimetres; knots and parameter-space poles keep
 //! their stored values. The `sense` of the wrapping `B_SURFACE` stays with
 //! the host.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
+use crate::precision::MM_PER_METRE as MILLIMETRES_PER_METRE;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::Magnification;
 
 use crate::records::node_type::B_CURVE;
 use crate::records::primary::Node;
-
-const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// The knot vector of one parameter direction: its declared distinct-knot
 /// count and the multiplicity and distinct-knot values of the nodes it names.
@@ -199,7 +198,11 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
     let mut expanded = Vec::new();
     for (value, multiplicity) in values.iter().zip(multiplicities) {
         let multiplicity = usize::from(*multiplicity);
-        if expanded.len() + multiplicity > expected {
+        if expanded
+            .len()
+            .checked_add(multiplicity)
+            .is_none_or(|total| total > expected)
+        {
             return Err(Refusal::Fields);
         }
         expanded.extend(std::iter::repeat_n(*value, multiplicity));
@@ -244,7 +247,9 @@ fn poles<P, const DIMENSION: usize>(
     rational: bool,
     point: impl Fn(&[f64], f64) -> P,
 ) -> Result<Lanes<P>, Refusal> {
-    let dim = DIMENSION + usize::from(rational);
+    let dim = DIMENSION
+        .checked_add(usize::from(rational))
+        .ok_or(Refusal::Fields)?;
     let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
     let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
     vertices[lane..]

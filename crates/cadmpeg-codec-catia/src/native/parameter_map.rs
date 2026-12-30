@@ -60,7 +60,7 @@ impl TryFrom<ParameterMapWire> for CatiaSampledParameterMap {
 }
 
 pub(super) fn derive(
-    _ctx: &DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     sources: &[Vec<SourceExtent>],
     consolidated: &[ConsolidatedRecord],
@@ -75,18 +75,24 @@ pub(super) fn derive(
                 .checked_add(range.len())
                 .ok_or_else(|| CodecError::malformed("A8 parameter-map source length overflows"))?;
             let data = &bytes[range.clone()];
-            let _work = u64_from_index(data.len()).checked_mul(4).ok_or_else(|| {
+            let work = data.len().checked_mul(4).ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "{} exceeds its local bound",
                     "catia_a8_map_frame_scan"
                 ))
             })?;
+            let budget = cadmpeg_core::decode::WorkBudget::new(work);
             let mut position = if spanning_end > logical_start {
                 (spanning_end - logical_start).min(data.len())
             } else {
                 0
             };
             while position < data.len() {
+                if !budget.charge() {
+                    return Err(CodecError::malformed(
+                        "catia_a8_map_frame_scan exceeds its local bound",
+                    ));
+                }
                 let lead = data[position];
                 if !object_frame_lead(lead) && !consolidated_frame_lead(lead, false) {
                     position += 1;
@@ -97,6 +103,10 @@ pub(super) fn derive(
                     if frame.family == 0xa8 && frame.class == 0x25 && data[position + 1] == 0x03 {
                         let payload = &data[frame.payload_start()..frame.end];
                         if let Some(map) = parameter_map::parse(payload) {
+                            ctx.retain_bytes(
+                                u64_from_index(payload.len()),
+                                "catia_a8_map_payload",
+                            )?;
                             let record = CatiaSampledParameterMap {
                                 id: format!("catia:a8:sampled-parameter-map#{:00}", output.len()),
                                 source_index: u64_from_index(source_index),

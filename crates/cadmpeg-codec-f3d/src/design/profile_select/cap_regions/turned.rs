@@ -27,8 +27,8 @@ use cadmpeg_ir::topology::BodyKind;
 use super::new_body::states_whole_pieces;
 use super::{
     atomic_sketch_regions, boundary_use_carrier, boundary_use_samples, chosen_regions, distance,
-    refined_samples, HistoricalTopologyIndex, PlaneFrame, Sampled, Step, CURVE_SAMPLES,
-    PARALLEL_CAP,
+    parallel_vectors, refined_samples, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
+    CURVE_SAMPLES, PARALLEL_CAP,
 };
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
@@ -56,7 +56,7 @@ impl Axis {
     }
 
     fn is_parallel(&self, direction: Vector3) -> bool {
-        (direction.dot(self.direction).abs() / direction.norm() - 1.0).abs() <= PARALLEL_CAP
+        parallel_vectors(direction, self.direction)
     }
 
     fn is_line(&self, origin: Point3, direction: Vector3, tolerance: f64) -> bool {

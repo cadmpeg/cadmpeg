@@ -42,6 +42,21 @@ pub struct PlacedInstance<'ir> {
     pub placement: Transform,
 }
 
+/// One instance of a definition: a root definition, or a component.
+#[derive(Clone, Copy)]
+pub struct PlacedDefinition<'path, 'ir> {
+    /// The occurrences from the root definition to the instance; empty for
+    /// the root definition.
+    pub chain: &'path [&'ir Occurrence],
+    /// The placed definition.
+    pub definition: &'ir ProductDefinitionId,
+    /// The place of the instance in the document.
+    pub placement: Transform,
+    /// Whether the document holds the content of the definition. The content
+    /// of a definition of another file is not in it.
+    pub held: bool,
+}
+
 /// Why the instances of a document do not resolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlacementRefusal {
@@ -90,8 +105,10 @@ pub struct Placements {
 /// Refuses a placement that does not resolve.
 pub fn placements(ir: &CadIr) -> Result<Placements, PlacementRefusal> {
     let mut definitions = Vec::new();
-    let bodies = placed_instances(ir, &mut |definition, placement| {
-        definitions.push((definition.clone(), placement));
+    let bodies = placed_instances(ir, &mut |placed| {
+        if placed.held {
+            definitions.push((placed.definition.clone(), placed.placement));
+        }
     })
     .map_err(|failure| failure.refusal)?
     .into_iter()
@@ -104,14 +121,14 @@ pub fn placements(ir: &CadIr) -> Result<Placements, PlacementRefusal> {
 }
 
 /// Every placed instance of a body. `visit_definition` sees each shown
-/// definition with its place.
+/// instance of a definition, an outer one before those inside it.
 ///
 /// # Errors
 ///
 /// Refuses a placement that does not resolve.
 pub fn placed_instances<'ir>(
     ir: &'ir CadIr,
-    visit_definition: &mut dyn FnMut(&'ir ProductDefinitionId, Transform),
+    visit_definition: &mut dyn FnMut(PlacedDefinition<'_, 'ir>),
 ) -> Result<Vec<PlacedInstance<'ir>>, EnumerationFailure> {
     let model = &ir.model;
     let mut definitions: BTreeMap<&'ir str, &'ir ProductDefinition> = BTreeMap::new();
@@ -174,7 +191,12 @@ pub fn placed_instances<'ir>(
         .iter()
         .filter(|definition| definition.is_root())
     {
-        visit_definition(&root.id, Transform::identity());
+        visit_definition(PlacedDefinition {
+            chain: &[],
+            definition: &root.id,
+            placement: Transform::identity(),
+            held: true,
+        });
         for body in &root.bodies {
             place(body.as_str(), Vec::new(), Transform::identity(), None)?;
         }
@@ -210,10 +232,16 @@ pub fn placed_instances<'ir>(
                     refusal: PlacementRefusal::NonFinite,
                     entity: Some(last.id.as_str().to_owned()),
                 })?;
-            let Some(prototype) = definitions.get(last.prototype.as_str()) else {
+            let prototype = definitions.get(last.prototype.as_str());
+            visit_definition(PlacedDefinition {
+                chain: &path,
+                definition: &last.prototype,
+                placement,
+                held: prototype.is_some(),
+            });
+            let Some(prototype) = prototype else {
                 continue;
             };
-            visit_definition(&prototype.id, placement);
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
             let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
                 .unwrap_or(&prototype.bodies);

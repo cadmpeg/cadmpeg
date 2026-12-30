@@ -16,6 +16,8 @@
 //! is selected when a plane parallel to the Sketch that the transition
 //! changed held the region's interior point before the transition and does
 //! not after it. Such a selection reports `feature.profile-cut-regions-assumed`.
+//! It also reports `feature.profile-cut-face-unread` when a changed face on
+//! another plane is not read.
 //!
 //! Each cap edge is drawn from a proven carrier where one exists: a straight
 //! edge whose curve axis runs along its chord, or a circle where the cap meets
@@ -35,6 +37,7 @@ pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
 pub(super) mod turned;
+mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -77,6 +80,20 @@ const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
 const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
 pub(super) const PARALLEL_CAP: f64 = 1e-9;
+/// Sine bound matching cosine tolerance `PARALLEL_CAP`: `sqrt(eps * (2 - eps))`.
+pub(super) const PARALLEL_CAP_SINE: f64 = 4.472_135_953_881_545_5e-5;
+
+pub(super) fn parallel_sense(left: Vector3, right: Vector3) -> Option<cadmpeg_ir::topology::Sense> {
+    let (left, right) = (
+        cadmpeg_ir::scalar::UnitVector3::normalized(left)?,
+        cadmpeg_ir::scalar::UnitVector3::normalized(right)?,
+    );
+    cadmpeg_ir::topology::parallel::directions(left, right, PARALLEL_CAP_SINE)
+}
+
+pub(super) fn parallel_vectors(left: Vector3, right: Vector3) -> bool {
+    parallel_sense(left, right).is_some()
+}
 pub(super) const SIDE_OFFSET: f64 = 4.0;
 
 const CURVE_SAMPLES: u32 = 64;
@@ -141,7 +158,11 @@ impl PlaneFrame {
     }
 
     pub(super) fn height(&self, point: Point3) -> f64 {
-        point.vector_from(self.origin).dot(self.normal)
+        cadmpeg_ir::design::sketch_measure::Straight::new(
+            Vector3::new(self.origin.x, self.origin.y, self.origin.z),
+            self.normal,
+        )
+        .along(Vector3::new(point.x, point.y, point.z))
     }
 }
 
@@ -1170,7 +1191,7 @@ pub(super) fn removed_regions(
     let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
-    if planes.is_empty() || !gaps.is_empty() {
+    if planes.is_empty() {
         return Ok(None);
     }
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -1179,6 +1200,7 @@ pub(super) fn removed_regions(
     let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
     let mut unread = Vec::new();
+    let mut undecided = Vec::new();
     let mut used = HashSet::new();
     for (index, region) in sampled.iter().enumerate() {
         if !beyond_profile
@@ -1188,10 +1210,21 @@ pub(super) fn removed_regions(
                 .iter()
                 .all(|use_| curves.contains(&use_.entity))
         {
+            let change = region
+                .point
+                .map(|point| MaterialChange::over(&planes, point))
+                .unwrap_or_default();
+            if change.lost && !gaps.is_empty() {
+                return Ok(None);
+            }
+            if !change.kept {
+                undecided.push(index);
+            }
             continue;
         }
         let Some(point) = region.point else {
             unread.push(index);
+            undecided.push(index);
             continue;
         };
         let MaterialChange { lost, kept, gained } = MaterialChange::over(&planes, point);
@@ -1201,6 +1234,8 @@ pub(super) fn removed_regions(
         if lost {
             selected.push(index);
             used.extend(region.region.boundary.iter().map(|use_| &use_.entity));
+        } else if !kept {
+            undecided.push(index);
         }
     }
     if selected.is_empty()
@@ -1218,8 +1253,24 @@ pub(super) fn removed_regions(
     {
         return Ok(None);
     }
+    if !gaps.is_empty()
+        && !unread_cut::confirms(
+            (&step, &before),
+            (&planes, &gaps),
+            sketch,
+            entities,
+            (&sampled, &selected, &undecided),
+            tolerance,
+            work,
+        )
+    {
+        return Ok(None);
+    }
     let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
+        if !gaps.is_empty() {
+            work.note(ProfileNotes::CUT_FACE_UNREAD);
+        }
         if beyond_profile {
             work.note(ProfileNotes::CUT_REGIONS_BEYOND_PROFILE);
         } else {
@@ -1690,7 +1741,7 @@ fn parallel_plane(
     };
     match index.surface_plane(surface) {
         Err(Several) => ParallelPlane::Unreadable,
-        Ok(Some(plane)) if (plane.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP => {
+        Ok(Some(plane)) if parallel_vectors(plane.normal, normal) => {
             ParallelPlane::At(plane.origin)
         }
         Ok(_) => ParallelPlane::Elsewhere,
@@ -1958,9 +2009,7 @@ fn edge_piece_with_endpoints(
     let mut circles = surfaces
         .iter()
         .flat_map(|surface| index.surface_cylinders.each(*surface))
-        .filter(|cylinder| {
-            (cylinder.axis.dot(normal).abs() / cylinder.axis.norm() - 1.0).abs() <= PARALLEL_CAP
-        })
+        .filter(|cylinder| parallel_vectors(cylinder.axis, normal))
         .map(|cylinder| (frame.project(cylinder.origin), cylinder.radius))
         .chain(
             surfaces
@@ -1969,13 +2018,12 @@ fn edge_piece_with_endpoints(
                 .filter(|cone| cone.half_angle.is_finite())
                 .filter_map(|cone| {
                     let cone_axis = cone.axis.unit()?;
-                    if (cone_axis.dot(normal).abs() - 1.0).abs() > PARALLEL_CAP {
+                    if !parallel_vectors(cone_axis, normal) {
                         return None;
                     }
                     let center = frame.project(cone.apex);
                     if let Some(axis) = axis {
-                        let axis_dir = axis.direction.unit()?;
-                        if (axis_dir.dot(normal).abs() - 1.0).abs() > PARALLEL_CAP
+                        if !parallel_vectors(axis.direction, normal)
                             || distance(frame.project(axis.origin), center) > tolerance
                         {
                             return None;
@@ -2031,9 +2079,7 @@ fn sampled_piece(
     else {
         return axis.is_none().then_some(PlanarSegment::Line { start, end });
     };
-    if axis.is_some_and(|axis| {
-        (axis.direction.dot(normal).abs() / axis.direction.norm() - 1.0).abs() > PARALLEL_CAP
-    }) {
+    if axis.is_some_and(|axis| !parallel_vectors(axis.direction, normal)) {
         return None;
     }
     let (center, radius) = circle::through(start, middle, end)?;
@@ -2045,11 +2091,17 @@ fn sampled_piece(
 
 fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegment> {
     let start_angle = (start.v - center.v).atan2(start.u - center.u);
+    let turned = start_angle + TAU;
+    let end_angle = if turned - start_angle > TAU {
+        turned.next_down()
+    } else {
+        turned
+    };
     Some(PlanarSegment::Arc {
         center,
         radius: PositiveLength::try_from(radius).ok()?,
         start_angle,
-        end_angle: start_angle + TAU,
+        end_angle,
     })
 }
 

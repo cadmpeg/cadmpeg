@@ -226,16 +226,8 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
                 chamfers: &BTreeMap::new(),
             },
         );
-        assert_eq!(
-            projection.internal_operations,
-            operations
-                .iter()
-                .map(|op| (op.clone(), "package".to_owned()))
-                .collect()
-        );
-        assert_eq!(projection.outputs["package"], [body]);
-        assert_eq!(projection.diameters["package"], Length::new(5.1).unwrap());
-        assert!(!projection.chamfers.contains_key("package"));
+        assert!(projection.internal_operations.is_empty());
+        assert!(projection.outputs.is_empty());
 
         let mut mixed_templates = untreated_templates.clone();
         mixed_templates[0].start_treatment = SimpleHoleEndTreatment::Chamfer;

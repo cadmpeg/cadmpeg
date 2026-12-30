@@ -33,11 +33,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
 use crate::design_read::relations::{
-    ArrayKind, RowDimension, RowGroup, RowPlace, RowRelation, RowRelations, SketchConstraint,
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
-    SketchSameCoordinate, UnownedRow,
+    class_tag_property, native_operand, ArrayKind, RecordDimension, RecordOperand, RecordOrigin,
+    RecordRelation, RowDimension, RowGroup, RowPlace, RowRelation, RowRelations, SketchConstraint,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchSameCoordinate, UnownedRow,
 };
-use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+use crate::design_read::sketches::{ListRecord, SketchEntity, SketchGeometryDefinition};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
@@ -103,6 +103,12 @@ impl RelationRow {
             });
             operands = named.collect::<Option<_>>()?;
         }
+        // The class map of the lane holds no wide tag; the walk reads its class.
+        for (operand, (class, _)) in operands.iter_mut().zip(&row.operands) {
+            if matches!(operand.tag, HandleTag::Wide(_)) && class_kind(class).is_some() {
+                operand.tag = HandleTag::Declared(class.clone());
+            }
+        }
         let code = View::u32_le_at(payload, row.at)?;
         let sizes = |offset: &&WalkedOffset| {
             if !offset.applied {
@@ -140,6 +146,8 @@ pub(crate) struct SketchTable {
     pub(crate) ellipses: Vec<usize>,
     pub(crate) splines: Vec<usize>,
     pub(crate) parabolas: Vec<usize>,
+    /// Texts, and faces that hold points of a spatial sketch.
+    pub(crate) others: Vec<usize>,
     pub(crate) groups: Vec<WalkedGroup>,
     pub(crate) dimensions: Vec<WalkedDimension>,
     pub(crate) rows: Vec<RelationRow>,
@@ -154,6 +162,7 @@ impl SketchTable {
             ArrayKind::Ellipse => &self.ellipses,
             ArrayKind::Spline => &self.splines,
             ArrayKind::Parabola => &self.parabolas,
+            ArrayKind::Plane | ArrayKind::Surface => &self.others,
         };
         array.get(usize::from(slot)).copied()
     }
@@ -169,7 +178,7 @@ impl SketchTable {
                 WalkedRecordKind::Ellipse => table.ellipses.push(at),
                 WalkedRecordKind::Spline => table.splines.push(at),
                 WalkedRecordKind::Parabola => table.parabolas.push(at),
-                WalkedRecordKind::Other => {}
+                WalkedRecordKind::Other => table.others.push(at),
             }
         }
         let members = sketch.groups.iter().flat_map(|group| &group.members);
@@ -627,6 +636,8 @@ pub(crate) fn class_kind(class: &str) -> Option<ArrayKind> {
         "sgEllipseHandle" => Some(ArrayKind::Ellipse),
         "sgSplineHandle" => Some(ArrayKind::Spline),
         "sgParabolaHandle" => Some(ArrayKind::Parabola),
+        "sg3DPlaneHandle" => Some(ArrayKind::Plane),
+        "sg3DParametricSurfaceHandle" => Some(ArrayKind::Surface),
         _ => None,
     }
 }
@@ -752,7 +763,7 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 20] = [
+const ROW_CODES: [u32; 22] = [
     4,
     5,
     6,
@@ -773,12 +784,38 @@ const ROW_CODES: [u32; 20] = [
     32,
     40,
     SKETCH_OFFSET,
+    EQUAL_TANGENT,
+    EQUAL_CURVATURE,
 ];
 /// The codes of rows whose second curve is the offset of the first.
 pub(crate) const OFFSET_EDGE: u32 = 16;
 pub(crate) const SKETCH_OFFSET: u32 = 47;
 
-const TYPED_CODES: [u32; 14] = [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 25, 26, 27, 28];
+/// The code of a tangency at the end that two curves share.
+pub(crate) const EQUAL_TANGENT: u32 = 62;
+/// The code of two curves with one tangent and one curvature at the end that they share.
+pub(crate) const EQUAL_CURVATURE: u32 = 80;
+/// The code between a curve that an intersection makes and a piece of it.
+const INTERSECTION: u32 = 56;
+
+const TYPED_CODES: [u32; 16] = [
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    25,
+    26,
+    27,
+    28,
+    INTERSECTION,
+    EQUAL_TANGENT,
+];
 
 struct Resolved<'a> {
     kind: Option<ArrayKind>,
@@ -852,6 +889,34 @@ fn row_relation(
     })
 }
 
+/// The records of `lane` that the handles `operands` select. `projected` gives what a record from
+/// outside the sketch names.
+fn record_operands(
+    operands: &[Resolved<'_>],
+    lane: &str,
+    projected: impl Fn(usize) -> Option<RowPlace>,
+) -> Option<Vec<RecordOperand>> {
+    let operands = operands.iter().map(|operand| {
+        let offset = operand.record?;
+        let origin = match projected(offset) {
+            Some(RowPlace::Outside(projection)) => RecordOrigin::Outside(projection),
+            _ => RecordOrigin::Sketch,
+        };
+        Some(RecordOperand {
+            kind: operand.kind?,
+            tag: handle_tag_text(&operand.tag),
+            slot: operand.slot,
+            record: operand.marker.map(|marker| marker.id().to_owned()),
+            list_record: ListRecord {
+                lane: lane.to_owned(),
+                offset,
+            },
+            origin,
+        })
+    });
+    operands.collect()
+}
+
 fn geometry_kind(entity: &SketchEntity) -> Option<ArrayKind> {
     match entity.geometry.definition() {
         SketchGeometryDefinition::Point { .. } => Some(ArrayKind::Point),
@@ -869,7 +934,7 @@ fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
 ) -> Option<SketchConstraintDefinitionInput> {
-    use ArrayKind::{Arc, Line, Point};
+    use ArrayKind::{Arc, Ellipse, Line, Point};
     use SketchConstraintDefinitionInput as Def;
     if !TYPED_CODES.contains(&code) {
         return None;
@@ -907,7 +972,7 @@ fn typed_definition(
         (5, [Line]) => Some(Def::Vertical { entity: entity(0)? }),
         (4 | 25, [Point, Point]) => same_coordinate(SketchCoordinateAxis::V),
         (5 | 26, [Point, Point]) => same_coordinate(SketchCoordinateAxis::U),
-        (6, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
+        (6 | EQUAL_TANGENT, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -919,7 +984,7 @@ fn typed_definition(
             first: entity(0)?,
             second: entity(1)?,
         }),
-        (27, [Line, Line]) => Some(Def::Collinear {
+        (27 | INTERSECTION, [Line, Line]) => Some(Def::Collinear {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -927,7 +992,7 @@ fn typed_definition(
             first: entity(0)?,
             second: entity(1)?,
         }),
-        (28, [Arc, Arc]) => Some(Def::Coradial {
+        (28 | INTERSECTION, [Arc, Arc]) => Some(Def::Coradial {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -942,9 +1007,9 @@ fn typed_definition(
                 entity: entity(curve)?,
             })
         }
-        (12, [Point, Line] | [Line, Point]) => Some(Def::Midpoint {
+        (12, [Point, Line | Arc] | [Line | Arc, Point]) => Some(Def::Midpoint {
             point: locus(pick(Point)?)?,
-            entity: entity(pick(Line)?)?,
+            entity: entity(others(Point).first().copied()?)?,
         }),
         (13, _) if kinds.len() == 3 && kinds.iter().filter(|&&kind| kind == Point).count() == 1 => {
             let curves = others(Point);
@@ -959,7 +1024,7 @@ fn typed_definition(
             second: locus(1)?,
             axis: entity(2)?,
         }),
-        (11, [Arc, Arc, Line]) => Some(Def::Symmetric {
+        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line]) => Some(Def::Symmetric {
             first: SketchLocus::Entity(entity(0)?),
             second: SketchLocus::Entity(entity(1)?),
             axis: entity(2)?,
@@ -1200,8 +1265,17 @@ pub(super) fn project_relation_tables_with_cache(
                 continue;
             }
             let curves = CurveIndex::new(&lane.native_payload, sketch);
+            // The planes and the curved faces of a spatial sketch stand in one array, and no field
+            // of a record that is read tells one from the other.
+            let handles = sketch.rows.iter().flat_map(|row| &row.operands);
+            let faces = handles.filter_map(|operand| operand_kind(operand, &kinds, classes));
+            let faces = faces.filter(|kind| matches!(kind, ArrayKind::Plane | ArrayKind::Surface));
+            let mixed = faces.collect::<HashSet<_>>().len() > 1;
             let resolve = |operand: &RowOperand| {
                 let kind = operand_kind(operand, &kinds, classes);
+                let kind = kind.filter(|kind| {
+                    !mixed || !matches!(kind, ArrayKind::Plane | ArrayKind::Surface)
+                });
                 let record = kind.and_then(|kind| sketch.record(kind, operand.slot));
                 let marker = record.and_then(|record| records.marker(record));
                 let entity = record
@@ -1261,6 +1335,27 @@ pub(super) fn project_relation_tables_with_cache(
                 });
                 let dimensions = dimensions.collect::<Vec<_>>();
                 read.dimensions.extend(dimensions);
+            } else {
+                let applied = sketch.dimensions.iter();
+                let applied = applied.filter(|dimension| dimension.applied);
+                let dimensions = applied.filter_map(|dimension| {
+                    let handles = dimension.operands.iter();
+                    let handles = handles.filter(|(class, _)| class_kind(class).is_some());
+                    let operands = handles.map(|(class, slot)| {
+                        Some(resolve(&RowOperand {
+                            tag: HandleTag::Declared(class.clone()),
+                            slot: (*slot)?,
+                        }))
+                    });
+                    let operands = operands.collect::<Option<Vec<_>>>()?;
+                    Some(RecordDimension {
+                        lane: lane_key.to_owned(),
+                        span: dimension.at..dimension.end,
+                        class: dimension.class.clone(),
+                        operands: record_operands(&operands, lane_key, projected)?,
+                    })
+                });
+                read.unowned_dimensions.extend(dimensions);
             }
             for row in &sketch.rows {
                 let row_identity = row_id(lane_key, row.offset);
@@ -1277,6 +1372,15 @@ pub(super) fn project_relation_tables_with_cache(
                 let block_owner = UnownedRow {
                     id: row_identity.clone(),
                     feature: block_feature.map(str::to_owned),
+                    applied: row.flag == 0,
+                    stated: (row.flag == 0)
+                        .then(|| record_operands(&resolved, lane_key, projected))
+                        .flatten()
+                        .map(|operands| RecordRelation {
+                            code: row.code,
+                            flag: row.flag,
+                            operands,
+                        }),
                 };
                 let owner = match owners.into_iter().collect::<Vec<_>>()[..] {
                     [feature] => Some(feature),
@@ -1404,29 +1508,10 @@ fn native_definition(
         .iter()
         .enumerate()
         .map(|(position, operand)| {
-            properties.insert(
-                format!("operand.{position}.class-tag"),
-                handle_tag_text(&operand.tag),
-            );
-            let kind = match operand.kind {
-                Some(ArrayKind::Point) => "point",
-                Some(ArrayKind::Line) => "line",
-                Some(ArrayKind::Arc) => "arc",
-                Some(ArrayKind::Ellipse) => "ellipse",
-                Some(ArrayKind::Spline) => "spline",
-                Some(ArrayKind::Parabola) => "parabola",
-                None => "unknown",
-            };
+            properties.insert(class_tag_property(position), handle_tag_text(&operand.tag));
             let resolved = operand.record.is_some() && operand.complete(in_sketch);
-            SketchNativeOperand {
-                native_kind: if resolved {
-                    nonblank_literal!("sldprt:relation-operand:{kind}")
-                } else {
-                    nonblank_literal!("sldprt:relation-operand:{kind}:unresolved")
-                },
-                object_index: Some(u32::from(operand.slot)),
-                native_ref: operand.marker.map(|marker| marker.id().to_owned()),
-            }
+            let record = operand.marker.map(|marker| marker.id().to_owned());
+            native_operand(operand.kind, operand.slot, record, resolved)
         })
         .collect::<Vec<_>>();
     SketchConstraintDefinitionInput::Native {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relation that a relation record of a planar sketch states.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -10,14 +10,17 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::{
+    AngleOperands, Contact, DistanceAxis, Operand, Planar, PlanarCurve, SketchPatternDirection,
+    SketchPatternLayout, SketchRelation,
+};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::Angle;
 
 use super::{Context, Sketches};
@@ -31,7 +34,7 @@ pub(super) type Binding = (ParameterId, Quantity, Option<DesignParameter>);
 #[derive(Default)]
 pub(super) struct Minted {
     pub(super) parameters: Vec<DesignParameter>,
-    ids: HashSet<ParameterId>,
+    kinds: HashMap<ParameterId, ValueKind>,
     names: HashSet<NonBlankString>,
 }
 
@@ -55,7 +58,9 @@ impl Minted {
     }
 
     fn push(&mut self, parameter: DesignParameter) {
-        self.ids.insert(parameter.id.clone());
+        if let Some(kind) = &parameter.kind {
+            self.kinds.insert(parameter.id.clone(), kind.clone());
+        }
         self.names.extend(parameter.name.clone());
         self.parameters.push(parameter);
     }
@@ -184,8 +189,16 @@ pub(super) fn binding(
     driving: Option<bool>,
     minted: &Minted,
 ) -> Option<Binding> {
-    if context.entries.contains(parameter) || minted.ids.contains(parameter) {
-        return Some((parameter.clone(), quantity, None));
+    let expected = ValueKind::Quantity(quantity);
+    if context.entries.contains(parameter) {
+        let agrees = context
+            .entries
+            .held(parameter)
+            .is_none_or(|(kind, _)| *kind == expected || matches!(kind, ValueKind::Native(_)));
+        return agrees.then(|| (parameter.clone(), quantity, None));
+    }
+    if let Some(kind) = minted.kinds.get(parameter) {
+        return (*kind == expected).then(|| (parameter.clone(), quantity, None));
     }
     if driving != Some(false) {
         return None;
@@ -238,7 +251,6 @@ pub(super) fn native_name(name: &str) -> NonBlankString {
 }
 
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
-    let mut options = NativeOptions::new();
     let Kind::Native {
         native_flags,
         native_properties,
@@ -246,8 +258,18 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
         ..
     } = kind
     else {
-        return options;
+        return NativeOptions::new();
     };
+    stored_options(native_properties, *native_flags, operands)
+}
+
+/// What the row of a native relation stores beside its code and the records that it names.
+pub(in crate::design_v11) fn stored_options(
+    native_properties: &BTreeMap<String, String>,
+    native_flags: Option<u64>,
+    operands: &[SketchNativeOperand],
+) -> NativeOptions {
+    let mut options = NativeOptions::new();
     let mut state = |name: &str, value| {
         if let Some((name, value)) =
             CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).zip(value)
@@ -268,4 +290,176 @@ pub(super) fn operand_options(operands: &[SketchNativeOperand]) -> NativeOptions
         &cadmpeg_ir::codec_id!("sldprt"),
         operands.iter().map(StoredOperand::from),
     )
+}
+
+macro_rules! visit_relation_entities {
+    ($relation:expr, $visit:expr, [$($op:tt)*]) => {{
+        use SketchRelation as R;
+        let f = $visit;
+        let op = |o: $($op)* Operand<Planar>, f: &mut dyn FnMut($($op)* SketchEntityId)| {
+            if let Operand::Entity(id) = o { f(id); }
+        };
+        let contact = |c: $($op)* Option<Contact<Planar>>, f: &mut dyn FnMut($($op)* SketchEntityId)| match c {
+            Some(Contact::Via(id)) => f(id),
+            Some(Contact::Ends([a, b])) => { f(a); f(b); }
+            None => {}
+        };
+        match $relation {
+            R::Coincident { a, b } | R::Concentric { a, b } | R::Collinear { a, b }
+            | R::Parallel { a, b } | R::Perpendicular { a, b } => { op(a, f); op(b, f); }
+            R::Tangent { a, b, contact: c } | R::Curvature { a, b, contact: c } => {
+                op(a, f); op(b, f); contact(c, f);
+            }
+            R::Horizontal { a, b } | R::Vertical { a, b } => { op(a, f); if let Some(b) = b { op(b, f); } }
+            R::Midpoint { point, of } => { f(point); op(of, f); }
+            R::Symmetric { a, b, about } => { op(a, f); op(b, f); op(about, f); }
+            R::Equal { members: ops } | R::Native { operands: ops, .. } => for o in ops { op(o, f); },
+            R::EqualDistance { first: [a, b], second: [c, d] } => {
+                for o in [a, b, c, d] { op(o, f); }
+            }
+            R::Fixed { of } => op(of, f),
+            R::Distance { a, b, along, .. } => {
+                op(a, f); op(b, f);
+                if let Some(DistanceAxis::Along(axis)) = along { op(axis, f); }
+            }
+            R::Angle { between, .. } => match between {
+                AngleOperands::Between([a, b]) => { op(a, f); op(b, f); }
+                AngleOperands::Sweep(id) => f(id),
+                AngleOperands::Points([a, b, c]) => { f(a); f(b); f(c); }
+            },
+            R::Radial { of, .. } | R::Weight { pole: of, .. } => f(of),
+            R::Length { of, .. } | R::FixedLength { of } | R::FixedAngle { of } => for id in of { f(id); },
+            R::Offset(o) => for [s, r] in $($op)* o.pairs { f(s); f(r); },
+            R::Pattern(p) => {
+                for id in $($op)* p.seeds { f(id); }
+                match $($op)* p.layout {
+                    SketchPatternLayout::Linear { directions } => for d in directions {
+                        if let Some(SketchPatternDirection::Along { line, .. }) = $($op)* d.direction {
+                            op(line, f);
+                        }
+                    },
+                    SketchPatternLayout::Circular { center, .. } => op(center, f),
+                    SketchPatternLayout::Native(_) => {}
+                }
+                for inst in $($op)* p.instances { for id in $($op)* inst.entities { f(id); } }
+            }
+            R::Polygon(p) => {
+                f($($op)* p.center);
+                for id in $($op)* p.edges { f(id); }
+                if let Some(c) = $($op)* p.circle { f(c); }
+            }
+            R::Slot(s) => {
+                for id in $($op)* s.centers { f(id); }
+                for id in $($op)* s.edges { f(id); }
+            }
+            R::Pierce { point, curve } => { f(point); op(curve, f); }
+        }
+    }};
+}
+
+pub(super) fn for_each_entity(
+    relation: &SketchRelation<Planar>,
+    mut f: impl FnMut(&SketchEntityId),
+) {
+    visit_relation_entities!(relation, &mut f, [&]);
+}
+
+pub(super) fn for_each_entity_mut(
+    relation: &mut SketchRelation<Planar>,
+    mut f: impl FnMut(&mut SketchEntityId),
+) {
+    visit_relation_entities!(relation, &mut f, [&mut]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design_read::DesignRead;
+    use crate::design_v11::parameters::{Decoded, Entries, Readings};
+    use crate::design_v11::sketch::records::Records;
+    use crate::design_v11::tree::Timeline;
+    use crate::records::FeatureHistory;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_test_support::ids::mint;
+
+    #[test]
+    fn length_dimension_does_not_bind_existing_angle_parameter() {
+        let mut feature = crate::test_support::records::history_feature(
+            "feat-1",
+            "Sketch1",
+            "Sketch",
+            Some("moProfileFeature_c"),
+        );
+        feature
+            .parameters
+            .insert(cadmpeg_core::nonblank_literal!("D1"), "15deg".to_owned());
+        let histories = vec![FeatureHistory {
+            id: "hist-1".to_owned(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![feature],
+        }];
+        let mut timeline = Timeline::default();
+        let owner = mint::<FeatureId>("synthetic:test:feature#sk1");
+        timeline
+            .features
+            .push(cadmpeg_ir::design::feature::Feature::new(
+                owner.clone(),
+                cadmpeg_ir::design::feature::FeatureDefinition::new(
+                    cadmpeg_ir::design::feature::FeatureOperation::Sketch(mint(
+                        "synthetic:test:sketch#sk1",
+                    )),
+                ),
+            ));
+        timeline
+            .features_by_record
+            .insert("feat-1".to_owned(), owner.clone());
+        let mut entries = Entries::new(&histories, &histories, &timeline).unwrap();
+        let decoded = Decoded::new(
+            &[],
+            &[],
+            &crate::resolved_features::assembly::ConfigurationMaps::new(),
+        );
+        let readings = Readings::new(decoded, None, None, HashMap::new());
+        entries.hold(&readings);
+        let param_id = entries
+            .owned(&owner, "D1")
+            .expect("D1 entry exists")
+            .clone();
+        assert_eq!(
+            entries.held(&param_id).map(|(k, _)| k),
+            Some(&cadmpeg_ir::design::units::ValueKind::Quantity(
+                Quantity::ANGLE
+            ))
+        );
+        let read = DesignRead::default();
+        let records = Records::of(&read);
+        let scope = mint::<cadmpeg_ir::ids::ProductDefinitionId>("synthetic:test:pd#root");
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let context = Context {
+            ctx: &ctx,
+            records: &records,
+            entries: &entries,
+            scope: &scope,
+            supports: &HashMap::new(),
+            outside_profile: &HashSet::new(),
+            geometry: &cadmpeg_ir::brep::Topology::default(),
+            linear: 1e-6,
+        };
+        let bound = binding(
+            &context,
+            &owner,
+            (&param_id, Quantity::LENGTH),
+            Some(true),
+            &Minted::default(),
+        );
+        assert!(
+            bound.is_none(),
+            "expected None for mismatched Angle vs Length, got {bound:?}"
+        );
+    }
 }

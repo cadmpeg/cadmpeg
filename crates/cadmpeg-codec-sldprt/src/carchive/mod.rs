@@ -87,11 +87,15 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// The lofts read whose guide curves are contours of sketches.
     pub(crate) guides: Vec<reader::WalkedGuides>,
+    /// The parts of its sketch that each profile feature takes.
+    pub(crate) selections: Vec<reader::WalkedSelection>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// What each sketch record projected from outside its sketch names, in stream order.
     pub(crate) projections: Vec<reader::WalkedProjection>,
     pub(crate) sketches: Vec<reader::WalkedSketch>,
+    /// Where the record head of each `sgSlot_c` object stands.
+    pub(crate) slots: Vec<usize>,
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
@@ -483,12 +487,14 @@ fn finish(
         texts: r.texts,
         sweeps: r.sweeps,
         guides: r.guides,
+        selections: r.selections,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         projections: r.projections,
         sketches,
+        slots: r.slots,
         shared_sketches: r.shared_sketches,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,

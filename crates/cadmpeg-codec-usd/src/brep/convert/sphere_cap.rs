@@ -8,6 +8,8 @@
 //! agrees with the outward normal of the sphere, and to the right where it
 //! does not.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::FRAC_PI_2;
 
 use super::{span, whole_turns, LoopTrace};

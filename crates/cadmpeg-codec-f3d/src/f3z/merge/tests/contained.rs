@@ -563,10 +563,10 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
 }
 
 fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
-    use crate::test_support::lp_ascii;
+    use cadmpeg_test_support::bytes::push_lp;
     let mut bytes = vec![1];
     bytes.extend_from_slice(&target.to_le_bytes());
-    lp_ascii(&mut bytes, type_guid);
+    push_lp(&mut bytes, type_guid);
     bytes.extend_from_slice(&[0, 0]);
     bytes
 }

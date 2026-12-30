@@ -241,3 +241,103 @@ fn a_start_face_that_the_caps_allow_stays() {
         assert_eq!(started(&case), (vec![HELD], vec![], None), "{case:?}");
     }
 }
+
+#[test]
+fn is_across_rejects_a_plane_tilted_beyond_angular_tolerance() {
+    let angle = 1.0e-4_f64;
+    let travel = super::Travel {
+        sweep: Vector3::new(0.0, 0.0, 1.0),
+        length: 2.0,
+        offset: 0.0,
+        caps: Vec::new(),
+        new_caps: Vec::new(),
+        linear_tolerance: 1.0e-8,
+        angular_tolerance: 1.0e-6,
+    };
+    let tilted = AsmHistoricalPlane {
+        surface: 1,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        normal: Vector3::new(angle.sin(), 0.0, angle.cos()),
+    };
+    assert!(!travel.is_across(&tilted));
+}
+
+#[test]
+fn an_unread_start_recipe_does_not_claim_no_preceding_face_carries_the_names() {
+    let states = [
+        state(3, &[(HELD, 0.0), (CAP, 3.5)]),
+        state(2, &[(HELD, 0.0)]),
+        state(1, &[(FORMER, 5.0), (HELD, 0.0)]),
+    ]
+    .to_vec();
+    let history = crate::test_support::history::history("history".into(), 0, None, false, states);
+    let scope = history_scope(
+        "f3d:Design/BulkStream.dat:scope#42",
+        DesignFeatureKind::Extrude,
+        42,
+        Some(3),
+        Some(2),
+    );
+    let mut group: DesignConstructionOperandGroup =
+        json::from_value(operand_group_wire(GROUP, 42, &[110])).unwrap();
+    group.record_index = 100;
+    let recipe = changed_boundary_operand();
+    let mut operand = bounded_face_member(100, 110, 0);
+    // Non-standard prefix bytes so OwnOperand::read returns None.
+    operand.recipe_prefix_bytes = vec![0; 18].into();
+    operand.recipe_references = recipe.recipe_references;
+    operand.recipe_program = recipe.recipe_program;
+    operand.recipe_nodes = recipe.recipe_nodes;
+    operand.resolved_face_slots = vec![HELD];
+    operand.resolved_active_face = None;
+    let sketch = Sketch {
+        id: SketchId::mint("f3d:test:sketch#180").unwrap(),
+        name: None,
+        visible: None,
+        frame: SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let mut travel = travel(DesignExtrudeOperation::Cut, TravelSides::One(distance(2.0)));
+    travel.reversed = Some(true);
+    travel.start = TravelStart::Faces {
+        group: GROUP.into(),
+        offset: 0.0,
+    };
+    let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+    let mut operands = [operand];
+    let mut targets = Targets::new();
+    let losses = bind(
+        &[extrusion(&scope, profile, travel)],
+        &[sketch],
+        &mut Inputs {
+            groups: &[group],
+            places: &HashMap::new(),
+            operands: &mut operands,
+            histories: std::slice::from_ref(&history),
+            scope_histories: &HashMap::from([(scope.id.clone(), history.id.clone())]),
+            linear_tolerance: 1.0e-8,
+            angular_tolerance: 1.0e-9,
+        },
+        &mut targets,
+    )
+    .unwrap();
+    let [loss] = losses.as_slice() else {
+        panic!("expected one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureFaceOperandFallbackContradicted.kind()
+    );
+    assert!(
+        !loss.message.contains("no preceding face carries the names"),
+        "{}",
+        loss.message
+    );
+}

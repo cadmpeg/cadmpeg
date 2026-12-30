@@ -2,7 +2,7 @@
 
 `cadmpeg-measure` measures decoded models in model space (or occurrence space). This document specifies the output contract: value objects, body visibility, units, methods, exactness, categories, pinned reason/caveat/comparison vocabularies, region rules, work allowances, and reader obligations. Algorithm details are documented in the crate rustdoc.
 
-Measurement acts as an independent oracle on decoded output. Decoders and encoders never branch on measured geometry; outside `[dev-dependencies]`, only `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively `body_boxes` in `crates/cadmpeg-codec-f3d/src/writer/`) may depend on `cadmpeg-measure`.
+Measurement acts as an independent oracle on decoded output. Decoders and encoders never branch on measured geometry; outside `[dev-dependencies]`, only `cadmpeg`, `cadmpeg-mechanism`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively `body_boxes` in `crates/cadmpeg-codec-f3d/src/writer/`) may depend on `cadmpeg-measure`.
 
 ## Selected state
 
@@ -349,6 +349,7 @@ Failing bodies include applicable `face_sense`, `loop_winding`, and `complement`
   - `second_moments`: `S - m m^T / V` (`mm5`).
   - `principal_moments` (sorted ascending via cyclic Jacobi) and unit `principal_axes` (largest-magnitude component positive; gaps within `1e-6 * max_moment + 2 * error_sum` return `mass.principal-axes-degenerate`).
   - With `--density VALUE` (positive `kg/m^3`): `mass = rho * V` (`kg`) and `inertia = rho * (tr(M) I - M)` (`kg.mm2`).
+  - `cadmpeg_measure::mass_properties` normalizes units (`kg`/`g`/`lb`, `mm`/`m`/`cm`/`in`, `mm3`/`m3`/`cm3`/`in3`, `kg/mm3`/`kg/m3`/`g/cm3`/`kg/in3`/`lb/in3`, `kg.mm2`/`kg.m2`/`kg.cm2`/`g.cm2`, `K`/`°C`), separates inertia reference points (centroid vs parent origin via explicit parallel-axis shift), rotates symmetric 3x3 tensors (`R T R^T`), attributes supplied assertions to their source, basis, and owner, reports stale/inconsistent values after density edits, and evaluates directional thermal-expansion tensors under temperature applicability intervals without treating missing units, conditions, or components as zero.
 
 ## Comparison
 

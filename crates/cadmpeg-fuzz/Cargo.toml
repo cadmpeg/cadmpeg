@@ -95,7 +95,7 @@ onshape = ["dep:cadmpeg-codec-onshape", "step"]
 
 [dependencies]
 libfuzzer-sys = "0.4"
-cadmpeg-asm = { path = "../cadmpeg-asm" }
+cadmpeg-asm = { path = "../cadmpeg-asm", features = ["test-support"] }
 cadmpeg-check = { path = "../cadmpeg-check" }
 cadmpeg-core = { path = "../cadmpeg-core" }
 cadmpeg-parasolid = { path = "../cadmpeg-parasolid", features = ["test-support"] }

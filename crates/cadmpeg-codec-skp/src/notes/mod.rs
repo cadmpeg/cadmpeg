@@ -7,6 +7,8 @@
 //! definition and scaled occurrence transform); this module avoids duplicating
 //! them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod annotations;
 mod datums;
 mod views;
@@ -432,7 +434,12 @@ pub(super) fn frame_from_z_and_x(
     }
     let z = z_raw.unit()?;
     let x_given = x_raw.unit()?;
-    let across = x_given - z.scale(z.dot(x_given));
+    let projected = z.scale(z.dot(x_given));
+    let across = Vector3::new(
+        x_given.x - projected.x,
+        x_given.y - projected.y,
+        x_given.z - projected.z,
+    );
     if across.norm() <= MIN_ORTH_NORM {
         return None;
     }

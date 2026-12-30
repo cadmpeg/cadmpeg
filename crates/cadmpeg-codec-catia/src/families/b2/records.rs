@@ -729,7 +729,7 @@ pub(crate) fn b2_reference_lists_from_records(
     lists
 }
 
-fn counted_owner_payload_and_tail(
+pub(in crate::families) fn counted_owner_payload_and_tail(
     payload: &[u8],
 ) -> Option<(
     Vec<(u32, AllocationReferenceEncoding)>,
@@ -1033,6 +1033,24 @@ pub(crate) fn b2_owner_charts_from_records(
     charts
 }
 
+pub(in crate::families) fn read_count5_owner_chart_tail(
+    data: &[u8],
+    at: &mut usize,
+) -> Option<(PositiveLength, [u8; 2], [u8; 2])> {
+    let mut view = View::over_retained(data.get(*at..)?);
+    if view.u8()? != 0x05 {
+        return None;
+    }
+    let radius = PositiveLength::new(FiniteReal::new(view.f64_le()?)?.get())?;
+    let middle = [view.u8()?, view.u8()?];
+    if view.take(8)? != [0; 8] {
+        return None;
+    }
+    let terminal = [view.u8()?, view.u8()?];
+    *at = at.checked_add(21)?;
+    Some((radius, middle, terminal))
+}
+
 fn parse_owner_chart_bridge(
     data: &[u8],
     frame: ConsolidatedFrame,
@@ -1074,19 +1092,14 @@ fn parse_owner_chart_bridge(
     }
     at += 1;
     if count == 5 {
-        let unit_token = *data.get(at)?;
-        let construction_radius = PositiveLength::new(f64_le(data, at + 1)?.get())?;
+        let (construction_radius, middle_bytes, terminal_bytes) =
+            read_count5_owner_chart_tail(data, &mut at)?;
         let middle_controls = [
-            CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 9)?)?,
-            CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 10)?)?,
+            CatiaOwnerChartMiddleControl::from_byte(middle_bytes[0])?,
+            CatiaOwnerChartMiddleControl::from_byte(middle_bytes[1])?,
         ];
-        let zeros = data.get(at + 11..at + 19)?;
-        let terminal_control = CatiaOwnerChartTerminalControl::from_byte(*data.get(at + 19)?)?;
-        if unit_token != 0x05
-            || zeros != [0; 8]
-            || data.get(at + 20) != Some(&0x05)
-            || at + 21 != frame.end
-        {
+        let terminal_control = CatiaOwnerChartTerminalControl::from_byte(terminal_bytes[0])?;
+        if terminal_bytes[1] != 0x05 || at != frame.end {
             return None;
         }
         let [Some(carrier_surface), Some(support_surface_0), Some(support_surface_1), Some(support_pcurve_0), Some(support_pcurve_1), ..] =

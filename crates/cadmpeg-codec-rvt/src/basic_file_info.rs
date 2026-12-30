@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded parser for the Revit `BasicFileInfo` CFB stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{utf16le_lossy, ParseError, View};
 
 // resource-cap: MAX_BASIC_FILE_INFO_BYTES = 2
@@ -186,7 +188,9 @@ fn parse_text_section(view: View<'_>, info: &mut BasicFileInfo) {
     let mut start = 0_usize;
     while start < bytes.len() && lines_seen < MAX_BASIC_FILE_INFO_LINES {
         let end = find_utf16_crlf(bytes, start).unwrap_or(bytes.len());
-        let line_bytes = &bytes[start..end];
+        let Some(line_bytes) = bytes.get(start..end) else {
+            break;
+        };
         if let Some((key, value)) = decode_kv_line(line_bytes) {
             apply_kv(key.trim(), value.trim(), info);
         }
@@ -204,8 +208,11 @@ fn parse_text_section(view: View<'_>, info: &mut BasicFileInfo) {
 fn find_utf16_crlf(bytes: &[u8], from: usize) -> Option<usize> {
     let tail = bytes.get(from..)?;
     let mut offset = 0_usize;
-    while offset + 4 <= tail.len() {
-        if &tail[offset..offset + 4] == b"\r\x00\n\x00" {
+    while let Some(end) = offset.checked_add(4) {
+        if end > tail.len() {
+            break;
+        }
+        if tail.get(offset..end) == Some(b"\r\x00\n\x00".as_slice()) {
             return from.checked_add(offset);
         }
         offset = offset.checked_add(2)?;
@@ -216,8 +223,9 @@ fn find_utf16_crlf(bytes: &[u8], from: usize) -> Option<usize> {
 fn decode_kv_line(line_bytes: &[u8]) -> Option<(String, String)> {
     const SEP: &[u8] = b":\x00";
     let colon = find_subslice(line_bytes, SEP)?;
-    let key = decode_utf16_le_exact(&line_bytes[..colon])?;
-    let mut value_bytes = &line_bytes[colon + SEP.len()..];
+    let key = decode_utf16_le_exact(line_bytes.get(..colon)?)?;
+    let after_colon = colon.checked_add(SEP.len())?;
+    let mut value_bytes = line_bytes.get(after_colon..)?;
     if let Some(rest) = value_bytes.strip_prefix(b" \x00") {
         value_bytes = rest;
     }

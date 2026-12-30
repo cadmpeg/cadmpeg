@@ -232,7 +232,7 @@ When `MainDataStream` begins with `A3 FF`, it stores a recursive `BagRep` (`0x62
 - `has_sphere` (`u32be`) at `+3`: `0` or `1` when the marker is `04 FD FF`. The decoder admits any stored `u32be` at `+3`. A header whose marker is `04 FF FF` keeps the same field offsets.
 - `reserved_a` (`bytes[21]`) at `+7`
 - `entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity
-- `kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`
+- `kind` (`bytes[2]`) at `+32`: `FF 03`, `FF FF`, or `09 00`
 - `vis_byte` (`u8`) at `+34`: `0` hides the node and `1` shows the node
 - `reserved_b` (`bytes[3]`) at `+35`
 - `child_count` (`u32le`) at `+38`
@@ -264,6 +264,8 @@ An auxiliary span draws a line or a symbol of a reference element. Each offset i
 Byte `+36` of a symbol is the number of its parts, and byte `+37` is the kind of the first part. The center of a plane symbol is a point of the plane. The normal of the plane is the direction of `second_diagonal × first_diagonal`, and its horizontal direction is that of `first_diagonal + second_diagonal`. The symbol of an axis system has seven parts: its origin, its three axes, and its three planes.
 
 `cgm_allocation_end` states no visibility. A shown span can be absent from the visible-body list (§3.1).
+
+In an E5 body stream (§9), a class-`0x0d` reference bundle with payload `81 <body_ref> 01 00 00 00 03 00` immediately preceding its class-`0x01` body record (`bundle_id + 1 == body_id`) binds that body to the unique non-auxiliary `3DRep` span whose `cgm_allocation_end` equals `bundle_id - 1`.
 
 Each `BagRep` node displays the `CATPrtCont` entity that its `entity_id` names. The ancestor chain of a representation span is the run of nodes from the root node to the node that lists the span. The deepest node of the chain that names a `MechanicalTool`, a `HybridBody`, a `GSMTool`, or an `Open_body` names the body or the set that the span displays. The span is shown where each node of its chain has `vis_byte` 1. It is hidden where one node has `vis_byte` 0. A hidden body or set (§7.4) has no node with children, so the tree holds no span for its records. A hidden body transfers with its geometry and with the visibility `false`.
 
@@ -1581,7 +1583,9 @@ is orthonormal. For each layout, `P(U,V)=origin+U·u_axis+V·v_axis`.
 The [CATIA record layouts](../layouts/catia.md) give the fixed payload layouts.
 
 A sheet class-`38` ruled surface has two allocation references, one to a
-class-`39` guide jet and one to a profile pcurve. The reference lane starts
+class-`39` guide jet and one to a profile pcurve. The profile pcurve can be an
+A- or B-family class-`20` pcurve, a B-family class-`18` line pcurve, or a
+B-family class-`1a` ellipse pcurve. The reference lane starts
 with `82`. Its tail is `05 01 01`, a finite signed binary64 value, a unit
 vector, and the four increasing U and V limits. The guide jet supplies
 two XYZ positions and the first and second derivatives of both positions
@@ -1629,7 +1633,7 @@ An eight-reference B-family class-`37` construction payload is `88 <allocation_r
 | `+4` | `bytes[8]` | construction zero lane |
 | `+12` | `bytes[2]` | construction terminal `01 05` |
 
-Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
+Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. That carrier can be an extended sheet carrier whose explicit V end equals its chart V end, or a mapped rolling-ball carrier that carries an explicit scalar jet without the two-byte extended sheet trailer. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
 
 A reference-closed eight-reference form uses the same framing and tail offsets.
 Reference zero names an A-family class-`32` extended rolling carrier whose
@@ -3702,7 +3706,7 @@ A record of the class `Solid` or `SurfaceSolid` in the list stands for the featu
 | another body feature, a sheet-metal feature, a Boolean, or a pattern | none | two or more faces | one face that the children merge into |
 | `CATSmd_Wall`, `CATSmCutOut` | none | one sketch element | a face generated from the element |
 | `CATSmCutOut` | none | one unassumed face and one sketch element | a partial face generated from the element (the cut face is omitted) |
-| `Rib`, `Slot` | `0` | one profile sketch element and one path curve or element | a side face with role `catia:key:0`, partial (the path is omitted; two sketch elements require `Profile` or `ExtendedProfile` to select the profile, and a path entity must not be assumed) |
+| `Rib`, `Slot` | `0` | one profile sketch element and one or more path curves or elements | a side face with role `catia:key:0`, partial (the paths are omitted; two sketch elements or multiple path sources require `Profile` or `ExtendedProfile` to select the unique profile element, and no path entity may be assumed) |
 | `Pad`, `Pocket` | `0` | one sketch element | the side face of the element |
 | `Pad`, `Pocket` | `1` | none | the cap at the start limit |
 | `Pad`, `Pocket` | `2` | none | the cap at the end limit |
@@ -3712,7 +3716,9 @@ A record of the class `Solid` or `SurfaceSolid` in the list stands for the featu
 | another sheet-metal feature | `0` | none, one sketch element, or one face | a side face of the feature |
 | another sheet-metal feature | `1`, `2` | none or one face | a sheet face with role `catia:key:1` or `catia:key:2` |
 | `Shell`, `ThickSurface` | a number | one face | the offset of that face |
+| `Shell`, `ThickSurface` | a number | two or more faces | the offset of the merged face |
 | `RectPattern` | `i-j` | one face | the copy of the face at step `i` of `Line1` and step `j` of `Line2` |
+| `RectPattern` | `i-j-k-l` | one face | when the pattern's unique seed is another `RectPattern`, the outer copy at step `(i, j)` of the inner copy at step `(k, l)` (or of the seed face directly when `k` and `l` are both `0`) |
 | `CircPattern` | `i-j` | one face | the copy of the face at radial step `i` and angular step `j` |
 | `UserPattern` | `n-0` | one face | the copy of the face at the 1-based position of `n` in `InstanceNumberList` (matching `VertexList`, where `n >= 1` appears once and `InstanceNumberList.len() == VertexList.len()`) |
 
@@ -3726,6 +3732,7 @@ For a selection of a wire or a border, the outer nodes are edges or vertices:
 | any other than a point or a plane | a number | one sketch element | the one that the feature makes from the element |
 | `GSMTranslate`, `GSMRotate`, `GSMSymmetry`, `GSMScaling`, `GSMProject`, `GSMNear`, `GSMTrim`, `GSMSplit`, `GSMAssemble`, `GSMExtract`, `GSMBoundary`, `GSMExtrapol` | none | one edge, vertex, or sketch element | that one, which the feature changes |
 | `RectPattern`, `CircPattern` | `i-j` | one edge or vertex | its copy, as for a face |
+| `RectPattern` | `i-j-k-l` | one edge or vertex | its copy from a nested `RectPattern`, as for a face |
 | `UserPattern` | `n-0` | one edge or vertex | its copy at the 1-based position of `n` in `InstanceNumberList` (matching `VertexList`, where `n >= 1` appears once and `InstanceNumberList.len() == VertexList.len()`) |
 
 A number has no known role for the other features, and the face transfers with the role `catia:key:<number>`. The steps of a `RectPattern` or `CircPattern` count from its seed. They are read only when the seed is the first instance. The number `n` of a `UserPattern` is mapped to its 1-based position in `InstanceNumberList` to match the pattern's `VertexList` order.

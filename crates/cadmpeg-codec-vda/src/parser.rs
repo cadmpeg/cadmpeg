@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded DIN 66301 `VDA-FS` 1.0 and 2.0 ASCII lexer and statement parser.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::WorkBudget;
@@ -193,6 +195,16 @@ struct PendingStatement {
     body: String,
 }
 
+fn bump_entity_count(counts: &mut BTreeMap<String, u64>, keyword: String) -> bool {
+    let entry = counts.entry(keyword).or_insert(0_u64);
+    if let Some(next) = entry.checked_add(1) {
+        *entry = next;
+        true
+    } else {
+        false
+    }
+}
+
 pub(crate) fn parse(bytes: &[u8], container_only: bool) -> VdaDocument {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let text = String::from_utf8_lossy(bytes);
@@ -226,9 +238,9 @@ pub(crate) fn parse(bytes: &[u8], container_only: bool) -> VdaDocument {
         let raw_line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let data_col = strip_sequence_field(raw_line);
 
-        if header_remaining > 0 {
+        if let Some(next_header) = header_remaining.checked_sub(1) {
             header_lines_buf.push(data_col.trim_end().to_owned());
-            header_remaining -= 1;
+            header_remaining = next_header;
             if header_remaining == 0 {
                 extract_header_meta(&header_lines_buf, &mut doc.header, &mut doc.losses);
                 header_lines_buf.clear();
@@ -286,9 +298,10 @@ pub(crate) fn parse(bytes: &[u8], container_only: bool) -> VdaDocument {
                 }
                 LineStart::BeginSet { name } => {
                     doc.has_v2_construct = true;
-                    *doc.entity_type_counts
-                        .entry("BEGINSET".to_owned())
-                        .or_insert(0) += 1;
+                    if !bump_entity_count(&mut doc.entity_type_counts, "BEGINSET".to_owned()) {
+                        doc.scan_capped = true;
+                        break;
+                    }
                     if active_sets.len() >= MAX_SET_NESTING {
                         doc.losses.push(VdaLossCode::SyntaxNoncanonical.note(format!(
                             "BEGINSET '{name}' at line {line_no} exceeds nesting cap {MAX_SET_NESTING}"
@@ -306,9 +319,10 @@ pub(crate) fn parse(bytes: &[u8], container_only: bool) -> VdaDocument {
                 }
                 LineStart::EndSet => {
                     doc.has_v2_construct = true;
-                    *doc.entity_type_counts
-                        .entry("ENDSET".to_owned())
-                        .or_insert(0) += 1;
+                    if !bump_entity_count(&mut doc.entity_type_counts, "ENDSET".to_owned()) {
+                        doc.scan_capped = true;
+                        break;
+                    }
                     if active_sets.pop().is_none() {
                         doc.losses.push(
                             VdaLossCode::SyntaxNoncanonical
@@ -495,9 +509,10 @@ fn finish_statement(
     if is_v2_keyword(&stmt.keyword) {
         doc.has_v2_construct = true;
     }
-    *doc.entity_type_counts
-        .entry(stmt.keyword.clone())
-        .or_insert(0) += 1;
+    if !bump_entity_count(&mut doc.entity_type_counts, stmt.keyword.clone()) {
+        doc.scan_capped = true;
+        return;
+    }
 
     if let Some(&set_idx) = active_sets.last() {
         if let Some(scope) = doc.begin_sets.get_mut(set_idx) {
@@ -629,7 +644,10 @@ impl<'a> Cursor<'a> {
             .get(self.pos)
             .copied()
             .ok_or_else(|| format!("unexpected end of parameters reading {label}"))?;
-        self.pos += 1;
+        self.pos = self
+            .pos
+            .checked_add(1)
+            .ok_or_else(|| format!("parameter index overflow reading {label}"))?;
         Ok(tok)
     }
 
@@ -1126,8 +1144,9 @@ fn split_header_kv(line: &str) -> Option<(&str, &str)> {
         (None, Some(b)) => (b, 1),
         (None, None) => return None,
     };
-    let key = line[..sep_idx].trim();
-    let val = line[sep_idx + sep_len..].trim();
+    let key = line.get(..sep_idx)?.trim();
+    let val_start = sep_idx.checked_add(sep_len)?;
+    let val = line.get(val_start..)?.trim();
     if key.is_empty() || key.len() > 24 {
         return None;
     }

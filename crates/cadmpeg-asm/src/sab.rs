@@ -12,6 +12,8 @@
 //! preserves byte synchronization and record extents without requiring semantic
 //! decoding of each payload.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::kernel_header::{BinaryHeader, KernelFamily, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use crate::units::tolerance_length;
@@ -121,7 +123,7 @@ pub(crate) fn walk_record_headers(
                     if let Some(slot) = words.get_mut(word_count) {
                         *slot = part.as_bytes();
                     }
-                    word_count += 1;
+                    word_count = word_count.checked_add(1)?;
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
@@ -136,7 +138,7 @@ pub(crate) fn walk_record_headers(
                     }
                 }
                 Lexed::Terminator if depth == 0 => {
-                    prev_terminator = Some(next - 1);
+                    prev_terminator = next.checked_sub(1);
                     break;
                 }
                 Lexed::Terminator => return None,
@@ -832,15 +834,7 @@ impl Record {
     #[inline]
     #[must_use]
     pub fn head(&self) -> &str {
-        let bytes = self.name.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'-' {
-                return &self.name[..i];
-            }
-            i += 1;
-        }
-        &self.name
+        self.name.split('-').next().unwrap_or(&self.name)
     }
 
     /// Whether the record is an attribute.
@@ -1037,9 +1031,9 @@ pub fn payload_subtype_range(
     while pos < limit {
         let (nested, next) = lex(bytes, pos, ref_width).ok()?;
         match nested {
-            Lexed::Value(Token::SubtypeOpen) => depth += 1,
+            Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
             Lexed::Value(Token::SubtypeClose) => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return Some(start..pos);
                 }
@@ -1076,14 +1070,14 @@ pub fn payload_token(
                 if payload_index == token_index {
                     return Some((token_offset, token));
                 }
-                payload_index += 1;
+                payload_index = payload_index.checked_add(1)?;
             }
             Lexed::Str(value) => {
                 name_done = true;
                 if payload_index == token_index {
                     return Some((token_offset, Token::Str(value.into_owned())));
                 }
-                payload_index += 1;
+                payload_index = payload_index.checked_add(1)?;
             }
             Lexed::Terminator => return None,
             Lexed::Ident(_) | Lexed::SubIdent(_) => {}
@@ -1161,7 +1155,10 @@ impl<'a> RawIdent<'a> {
     fn utf8(&self, bytes: &'a [u8]) -> Result<&'a str, StreamError> {
         std::str::from_utf8(bytes).map_err(|error| StreamError {
             format: StreamFormat::Binary,
-            offset: self.offset + error.valid_up_to(),
+            offset: match self.offset.checked_add(error.valid_up_to()) {
+                Some(offset) => offset,
+                None => usize::MAX,
+            },
             reason: format!("payload for tag {:#04x} is not valid UTF-8", self.tag),
         })
     }
@@ -1177,7 +1174,10 @@ impl<'a> RawIdent<'a> {
         if self.bytes[split] != b'%' {
             return Ok(None);
         }
-        let Some(index) = View::u32_le_at(self.bytes, split + 1) else {
+        let Some(index) = split
+            .checked_add(1)
+            .and_then(|at| View::u32_le_at(self.bytes, at))
+        else {
             return Ok(None);
         };
         Ok(Some((self.utf8(&self.bytes[..split])?, index)))
@@ -1193,9 +1193,13 @@ fn windows_1252(byte: u8) -> char {
         '\u{2014}', '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}',
         '\u{178}',
     ];
-    match byte {
-        0x80..=0x9f => HIGH[usize::from(byte - 0x80)],
-        _ => char::from(byte),
+    if let Some(ch) = byte
+        .checked_sub(0x80)
+        .and_then(|index| HIGH.get(usize::from(index)))
+    {
+        *ch
+    } else {
+        char::from(byte)
     }
 }
 
@@ -1203,7 +1207,14 @@ pub(crate) const TERMINATOR_TAG: u8 = 0x11;
 
 /// The offset after the record terminator at `at`, or `at` where there is none.
 pub(crate) fn past_terminator(bytes: &[u8], at: usize) -> usize {
-    at + usize::from(bytes.get(at) == Some(&TERMINATOR_TAG))
+    if bytes.get(at) == Some(&TERMINATOR_TAG) {
+        match at.checked_add(1) {
+            Some(next) => next,
+            None => at,
+        }
+    } else {
+        at
+    }
 }
 
 /// The chunks that can hold the tolerance of a `tvertex` or `tedge` record.
@@ -1248,8 +1259,11 @@ fn untagged_naming_block_at(bytes: &[u8], pos: usize) -> bool {
 #[cold]
 #[inline(never)]
 fn skip_untagged_naming_block(bytes: &[u8], pos: usize) -> Option<usize> {
-    untagged_naming_block_at(bytes, pos)
-        .then_some(pos + crate::layout::acis_untagged_naming_block::LEN)
+    if untagged_naming_block_at(bytes, pos) {
+        pos.checked_add(crate::layout::acis_untagged_naming_block::LEN)
+    } else {
+        None
+    }
 }
 
 /// Read the token at `pos`. An untagged naming block (asm.md §2.5) at `pos`
@@ -1307,7 +1321,11 @@ pub(crate) fn lex_fast<const WIDE: bool>(
         offset: pos,
         reason: reason.to_string(),
     };
-    let p = pos + 1;
+    let add = |base: usize, delta: usize| {
+        base.checked_add(delta)
+            .ok_or_else(|| err("token offset overflow"))
+    };
+    let p = add(pos, 1)?;
     let truncated = || StreamError {
         format: StreamFormat::Binary,
         offset: pos,
@@ -1335,59 +1353,61 @@ pub(crate) fn lex_fast<const WIDE: bool>(
     let out = match tag {
         0x02 => (
             Lexed::Value(Token::Char(*bytes.get(p).ok_or_else(truncated)?)),
-            p + 1,
+            add(p, 1)?,
         ),
         0x03 => (
             Lexed::Value(Token::Short(
                 View::i16_le_at(bytes, p).ok_or_else(truncated)?,
             )),
-            p + 2,
+            add(p, 2)?,
         ),
         0x04 => {
             let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Long(v)), p + int_bytes)
+            (Lexed::Value(Token::Long(v)), add(p, int_bytes)?)
         }
         0x05 => (
             Lexed::Value(Token::Float(
                 View::f32_le_at(bytes, p).ok_or_else(truncated)?,
             )),
-            p + 4,
+            add(p, 4)?,
         ),
         0x06 => (
             Lexed::Value(Token::Double(
                 View::f64_le_at(bytes, p).ok_or_else(truncated)?,
             )),
-            p + 8,
+            add(p, 8)?,
         ),
         0x07 => {
             let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            (Lexed::Str(payload(p + 1, len)?), p + 1 + len)
+            let start = add(p, 1)?;
+            (Lexed::Str(payload(start, len)?), add(start, len)?)
         }
         0x08 => {
             let len = usize::from(View::u16_le_at(bytes, p).ok_or_else(truncated)?);
-            (Lexed::Str(payload(p + 2, len)?), p + 2 + len)
+            let start = add(p, 2)?;
+            (Lexed::Str(payload(start, len)?), add(start, len)?)
         }
         0x09 | 0x12 => {
             let len = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
             let len = usize::try_from(len).map_err(|_| err("negative string length"))?;
-            (
-                Lexed::Str(payload(p + int_bytes, len)?),
-                p + int_bytes + len,
-            )
+            let start = add(p, int_bytes)?;
+            (Lexed::Str(payload(start, len)?), add(start, len)?)
         }
         0x0a => (Lexed::Value(Token::True), p),
         0x0b => (Lexed::Value(Token::False), p),
         0x0c => {
             let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Ref(v)), p + int_bytes)
+            (Lexed::Value(Token::Ref(v)), add(p, int_bytes)?)
         }
         0x0d => {
             let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            (Lexed::Ident(identifier(p + 1, len)?), p + 1 + len)
+            let start = add(p, 1)?;
+            (Lexed::Ident(identifier(start, len)?), add(start, len)?)
         }
         0x0e => {
             let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            (Lexed::SubIdent(identifier(p + 1, len)?), p + 1 + len)
+            let start = add(p, 1)?;
+            (Lexed::SubIdent(identifier(start, len)?), add(start, len)?)
         }
         0x0f => (Lexed::Value(Token::SubtypeOpen), p),
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
@@ -1396,26 +1416,26 @@ pub(crate) fn lex_fast<const WIDE: bool>(
             Lexed::Value(Token::Position(
                 View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
             )),
-            p + 24,
+            add(p, 24)?,
         ),
         0x14 => (
             Lexed::Value(Token::Vector3(
                 View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
             )),
-            p + 24,
+            add(p, 24)?,
         ),
         0x15 => {
             let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Enum(v)), p + int_bytes)
+            (Lexed::Value(Token::Enum(v)), add(p, int_bytes)?)
         }
         0x16 => {
             let u = View::f64_le_at(bytes, p).ok_or_else(truncated)?;
-            let v = View::f64_le_at(bytes, p + 8).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Vector2([u, v])), p + 16)
+            let v = View::f64_le_at(bytes, add(p, 8)?).ok_or_else(truncated)?;
+            (Lexed::Value(Token::Vector2([u, v])), add(p, 16)?)
         }
         0x17 => {
             let v = int_le_at(bytes, p, RefWidth::Eight).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Int64(v)), p + 8)
+            (Lexed::Value(Token::Int64(v)), add(p, 8)?)
         }
         other => {
             return Err(StreamError {
@@ -1458,18 +1478,26 @@ impl ExtendedBaseRemoval {
     /// Record a stripped extended base integer and count any deviation from
     /// [`EXTENDED_BASE_INTEGER`].
     pub(crate) fn record_base(&mut self, value: i64) {
-        self.base_integers += 1;
+        if let Some(next) = self.base_integers.checked_add(1) {
+            self.base_integers = next;
+        }
         if value != EXTENDED_BASE_INTEGER {
-            self.base_deviations += 1;
+            if let Some(next) = self.base_deviations.checked_add(1) {
+                self.base_deviations = next;
+            }
         }
     }
 
     /// Record a stripped extended `body` integer and count any deviation from
     /// [`EXTENDED_BODY_INTEGER`].
     pub(crate) fn record_body(&mut self, value: i64) {
-        self.body_integers += 1;
+        if let Some(next) = self.body_integers.checked_add(1) {
+            self.body_integers = next;
+        }
         if value != EXTENDED_BODY_INTEGER {
-            self.body_deviations += 1;
+            if let Some(next) = self.body_deviations.checked_add(1) {
+                self.body_deviations = next;
+            }
         }
     }
 
@@ -1592,7 +1620,9 @@ fn draw_entity_quota(remaining: &AtomicUsize) -> usize {
             return 0;
         }
         let take = current.min(PARALLEL_ENTITY_BATCH);
-        let next = current - take;
+        let Some(next) = current.checked_sub(take) else {
+            return 0;
+        };
         match remaining.compare_exchange_weak(
             current,
             next,
@@ -1971,7 +2001,13 @@ impl<'b> RecordScanner<'b> {
         self.embedded.clear();
         self.name.clear();
         self.header_len = 0;
-        let mut pos = start + header;
+        let mut pos = start.checked_add(header).ok_or_else(|| {
+            S::Refusal::from(StreamError {
+                format: StreamFormat::Binary,
+                offset: start,
+                reason: "record header offset overflows".to_string(),
+            })
+        })?;
         let mut depth = 0usize;
         let mut name_done = header > 0;
         let mut payload_start = true;
@@ -2012,7 +2048,10 @@ impl<'b> RecordScanner<'b> {
                         };
                         return Ok(RecordScan::Boundary { boundary, next });
                     }
-                    if let Ok(len) = u16::try_from(pos - start) {
+                    if let Some(len) = pos
+                        .checked_sub(start)
+                        .and_then(|len| u16::try_from(len).ok())
+                    {
                         self.header_len = len;
                     }
                     continue;
@@ -2042,7 +2081,13 @@ impl<'b> RecordScanner<'b> {
                 }
                 Lexed::Value(Token::SubtypeOpen) => {
                     payload_start = false;
-                    depth += 1;
+                    depth = depth.checked_add(1).ok_or_else(|| {
+                        S::Refusal::from(StreamError {
+                            format: StreamFormat::Binary,
+                            offset: token_offset,
+                            reason: "subtype nesting depth overflow".to_string(),
+                        })
+                    })?;
                     sink.subtype_depth(depth)?;
                     name_done = true;
                     ScanToken::Value(Token::SubtypeOpen)
@@ -2166,7 +2211,10 @@ fn probe_three_records(bytes: &[u8], start: usize, limit: usize, ref_width: RefW
                     if !saw_name {
                         return false;
                     }
-                    depth += 1;
+                    let Some(next_depth) = depth.checked_add(1) else {
+                        return false;
+                    };
+                    depth = next_depth;
                     if depth > 64 {
                         return false;
                     }
@@ -2199,20 +2247,26 @@ fn find_candidate_record_start(
         .checked_add(PARALLEL_CANDIDATE_SCAN_BYTES)
         .map_or(limit, |end| end.min(limit));
     let mut pos = scan_start;
-    while pos + 2 < scan_end {
-        if bytes[pos - 1] == TERMINATOR_TAG && matches!(bytes[pos], 0x0d | 0x0e) {
-            let len = usize::from(bytes[pos + 1]);
-            if (1..=64).contains(&len) {
-                let word_end = pos + 2 + len;
-                if word_end <= limit
-                    && is_asm_record_head(&bytes[pos + 2..word_end])
-                    && probe_three_records(bytes, pos, limit, ref_width)
-                {
-                    return Some(pos);
+    while let Some(probe_end) = pos.checked_add(2) {
+        if probe_end >= scan_end {
+            break;
+        }
+        if let Some(prev) = pos.checked_sub(1) {
+            if bytes[prev] == TERMINATOR_TAG && matches!(bytes[pos], 0x0d | 0x0e) {
+                let len = usize::from(bytes[pos.checked_add(1)?]);
+                if (1..=64).contains(&len) {
+                    if let Some(word_end) = probe_end.checked_add(len) {
+                        if word_end <= limit
+                            && is_asm_record_head(&bytes[probe_end..word_end])
+                            && probe_three_records(bytes, pos, limit, ref_width)
+                        {
+                            return Some(pos);
+                        }
+                    }
                 }
             }
         }
-        pos += 1;
+        pos = pos.checked_add(1)?;
     }
     None
 }
@@ -2361,10 +2415,33 @@ impl<'b, G: FrameGate> RecordSink<'b> for SlabSink<'_, G> {
 impl<G: FrameGate> SlabSink<'_, G> {
     /// Close the record `name` whose tokens were read last.
     fn end_record(&mut self, name: &str, span: Range<usize>) -> Result<(), G::Refusal> {
-        let index = self.records.len() + self.pending.len();
-        self.gate.admit(index + 1)?;
+        let index = self
+            .records
+            .len()
+            .checked_add(self.pending.len())
+            .ok_or_else(|| {
+                G::Refusal::from(StreamError {
+                    format: StreamFormat::Binary,
+                    offset: span.start,
+                    reason: "record count overflow".to_string(),
+                })
+            })?;
+        let admitted = index.checked_add(1).ok_or_else(|| {
+            G::Refusal::from(StreamError {
+                format: StreamFormat::Binary,
+                offset: span.start,
+                reason: "record count overflow".to_string(),
+            })
+        })?;
+        self.gate.admit(admitted)?;
         let name = name.to_owned();
-        let count = self.tokens.len() - self.first;
+        let count = self.tokens.len().checked_sub(self.first).ok_or_else(|| {
+            G::Refusal::from(StreamError {
+                format: StreamFormat::Binary,
+                offset: span.start,
+                reason: "record token slab index overflow".to_string(),
+            })
+        })?;
         let shares_slab = (1..SLAB_CHUNK_TOKENS).contains(&count);
         if !shares_slab || self.first > 0 && self.tokens.len() > SLAB_CHUNK_TOKENS {
             let own: Vec<Token> = self.tokens.drain(self.first..).collect();
@@ -2516,15 +2593,19 @@ fn frame_chunks(
     // A record holds at least one byte, so the span bounds the record count.
     let entity_cap = usize::try_from(ctx.policy().limits.max_entities).unwrap_or(span.len());
     let k = workers.min(8);
-    if entity_cap < k * PARALLEL_ENTITY_BATCH {
+    if entity_cap < k.checked_mul(PARALLEL_ENTITY_BATCH)? {
         return None;
     }
     let mut starts = vec![span.start];
     for i in 1..k {
-        let target = span.start + span.len().checked_mul(i)? / k;
+        let offset = span.len().checked_mul(i)?.checked_div(k)?;
+        let target = span.start.checked_add(offset)?;
         starts.extend(
-            find_candidate_record_start(bytes, target, limit, ref_width)
-                .filter(|candidate| (span.start + 1..limit).contains(candidate)),
+            find_candidate_record_start(bytes, target, limit, ref_width).filter(|candidate| {
+                span.start
+                    .checked_add(1)
+                    .is_some_and(|after_start| (after_start..limit).contains(candidate))
+            }),
         );
     }
     starts.sort_unstable();
@@ -2552,7 +2633,11 @@ fn frame_chunks(
         } else {
             headroom
         };
-        let end = starts.get(index + 1).copied().unwrap_or(limit);
+        let end = index
+            .checked_add(1)
+            .and_then(|next| starts.get(next))
+            .copied()
+            .unwrap_or(limit);
         frame_chunk(starts[index]..end, depth_cap, &remaining)
     });
 
@@ -2563,9 +2648,9 @@ fn frame_chunks(
         .sum();
     let mut chunks = starts.iter().copied().zip(chunks).peekable();
     let (mut framed, mut max_depth) = chunks.next()?.1?;
-    framed
-        .records
-        .reserve(total.min(entity_cap) - framed.records.len());
+    if let Some(extra) = total.min(entity_cap).checked_sub(framed.records.len()) {
+        framed.records.reserve(extra);
+    }
     while framed.boundary.is_none() && framed.limit < limit {
         let at = framed.limit;
         while chunks.next_if(|(start, _)| *start < at).is_some() {}
@@ -2582,12 +2667,15 @@ fn frame_chunks(
         if offset.checked_add(chunk.records.len())? > entity_cap {
             return None;
         }
-        framed
+        let reindexed = chunk
             .records
-            .extend(chunk.records.into_iter().map(|mut record| {
-                record.index += offset;
-                record
-            }));
+            .into_iter()
+            .map(|mut record| {
+                record.index = record.index.checked_add(offset)?;
+                Some(record)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        framed.records.extend(reindexed);
         max_depth = max_depth.max(depth);
         framed.boundary = chunk.boundary;
         framed.limit = chunk.limit;

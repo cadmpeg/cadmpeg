@@ -84,7 +84,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
 | Autodesk Revit `.rvt` and `.rfa`                              | L0    |
 | Siemens JT `.jt`                                              | L1    |
-| AutoCAD `.dwg`                                                | L0    |
+| AutoCAD `.dwg`                                                | L3    |
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                            | L0    |
 | Bentley MicroStation `.dgn`                                   | L0    |
 | Plasticity `.plasticity`                                      | L0    |
@@ -621,7 +621,7 @@ Placed meshes, NURBS geometry, intrinsic primitives, and `PrelimBrep` bodies sca
 
 - **Container and composition (Partial):** Parses USDA `1.0`–`1.3`, `#sdf 1.4.32`, USDC `0.0.1`–`0.15.0`, and USDZ packages, composing sublayers, variants, references, payloads, inherits, specializes, `over`, `class`, `active`, and instancing. Unopened external arcs become external prototypes.
 - **Geometry, physics, and materials (Partial):** Transfers scene prims as product definitions/occurrences, `Mesh` prims (with normals, UVs, subsets), `BasisCurves`/`NurbsCurves`, `NurbsPatch` sheets, intrinsic primitives, `PrelimBrep` and `BrepArray` B-rep bodies (`UsdSolid`) with exact conic and quadric carriers, `UsdPhysics` and PhysX solver/joint/drive records (also projecting design `Joint` features at full decode depth), display colors, and `UsdPreviewSurface`, `MaterialX` (OpenPBR / Standard Surface), and MDL/OmniPBR materials with embedded or external textures.
-- **Design history (Partial):** Reads and writes parameters, sketches, histories, features, persistent names, configurations, annotations, and process records in the prototype `Cadmpeg` schemas ([`formats/usd.md`](formats/usd.md) §19). Stored states of a history have no prim and report `usd/export.design-not-written`.
+- **Design history (Partial):** Reads and writes parameters, sketches, histories, features, persistent names, configurations and their rules, welds, cable routes, motion studies, contact sets, saved views, annotations, and process records in the prototype `Cadmpeg` schemas ([`formats/usd.md`](formats/usd.md) §19). Stored states of a history have no prim and report `usd/export.design-not-written`.
 - **Known gaps:** USDC splines/array edits, unequal-radius `Capsule_1`, subdivision evaluation (control cage kept), `PrelimBrep` wire/point shells and two-solid faces, open NURBS trim loops and assumed loop winding (`USD-01`), custom primvars/procedural texture networks, and animations (default/first sample kept).
 
 ### Write and round trip
@@ -668,10 +668,9 @@ Connected neutral B-rep from the container model cache, body and face appearance
 - **Design (Partial):** Decodes features in timeline order with name, suppression, sketch dependencies, and final-state created bodies:
   - Sketches include plane frames, lines, circles, arcs, ellipses, control splines, points, geometric constraints, and parameter-driving dimensions.
   - Parameters include expressions, evaluated values, referenced parameters, and owning features.
-  - Typed operations include extrudes (profile, direction, start, extent, boolean), revolves (axis, turning sense, angles), primitives (box, cylinder, cone, sphere, torus), fillets, chamfers, shells, face offsets/moves/removes, combines, scales, rectangular/circular/path/mirror patterns, sweeps, lofts, coils, and construction planes, cell grids, living hinges, finger joints, and tab and slot joints, alongside components, occurrences, joints, and the couplings between joints.
-  - Welds with their sequence, cable routes, motion studies and traces, contact sets, and conditional configuration rules are records of the root scope.
+  - Typed operations include extrudes (profile, direction, start, extent, boolean), revolves (axis, turning sense, angles), primitives (box, cylinder, cone, sphere, torus), fillets, chamfers, shells, face offsets/moves/removes, combines, scales, rectangular/circular/path/mirror patterns, sweeps, lofts, coils, and construction planes, alongside components, occurrences, and joints.
 - **Geometry (Partial):** Decodes the final state of a container's model cache into connected neutral B-rep (bodies, regions, shells, faces, loops, coedges, edges, vertices) and mesh bodies into tessellations. Planes, cylinders, cones, spheres, tori, lines, circles, ellipses, splines, and rational splines are typed carriers; polylines become degree-one NURBS curves. Stale caches computed by another document report `solidcraft/cache.model-stale`; malformed caches report `solidcraft/cache.model-malformed`.
-- **Presentation and application data (Partial):** Body and face looks bind as appearances with physically based parameters, coloring their owning bodies and faces; body materials bind to `physical_material`, and user materials map to appearance plus physical material with density and the engineering data of their card. Named views and saved sections are saved views. Hidden bodies and hidden occurrences preserve hidden visibility. Unmapped application sections are retained individually by section identity.
+- **Presentation and application data (Partial):** Body and face looks bind as appearances with physically based parameters, coloring their owning bodies and faces; body materials bind to `physical_material`, and user materials map to appearance plus physical material with density. Hidden bodies and hidden occurrences preserve hidden visibility. Unmapped application sections (including named views) are retained individually by section identity.
 
 ### Known gaps
 
@@ -679,9 +678,9 @@ Connected neutral B-rep from the container model cache, body and face appearance
 - **Earlier format upgrades (`SC-08`):** History from earlier formats runs upgrade steps that affect decoded data, whereas stored-name marking steps (legacy face-name marks and split piece order) are omitted so earlier stored names remain verbatim.
 - **Sketches:** Sketch pattern, arc-length, slot, circle-distance, linear-diameter, offset, pierce, and point-along constraints stay native (`solidcraft/history.sketch-constraint-native`), and constraints on spline control points or ellipse axis ends stay in the retained document. Sketch profiles are not computed. Conics decode as rational quadratics and control splines with knots/weights as NURBS, while periodic splines and fit splines with tangent handles lack sketch entities (`solidcraft/history.sketch-curve-untyped`, `SC-05`). Sketches on a datum or midplane are unplaced (`solidcraft/history.sketch-plane-unresolved`).
 - **Caches and blobs:** Model states prior to the final state are retained undecoded (`solidcraft/cache.model-undecoded`), designs without a cache lack evaluated geometry (`solidcraft/cache.model-absent`), blob payloads remain undecoded (`solidcraft/blob.payload-undecoded`), and drawing containers remain undecoded (`solidcraft/document.drawing-undecoded`).
-- **Assemblies:** Joints snapping to geometry (face or circular-edge centers) and pin-slot, planar, point-on-plane, point-on-line, and line-on-plane joints remain in the retained document (`SC-07`, `solidcraft/assembly.joint-unresolved`), while parallel, perpendicular, and angle joints map to neutral families. Joint links, contacts, motion studies, and traces that do not resolve stay in the retained document (`solidcraft/assembly.motion-undecoded`), as do the other assembly members (`solidcraft/assembly.links-undecoded`), body transfers between components stay native, and edge names are not neutral names.
+- **Assemblies:** Joints snapping to geometry (face or circular-edge centers) and pin-slot, planar, point-on-plane, point-on-line, and line-on-plane joints remain in the retained document (`SC-07`, `solidcraft/assembly.joint-unresolved`), while parallel, perpendicular, and angle joints map to neutral families. Joint links, motion studies, and drive values stay undecoded (`solidcraft/assembly.links-undecoded`), body transfers between components stay native, and edge names are not neutral names.
 - **Surfaces:** Face NURBS-form pcurves are omitted where the face retains its analytic carrier (`solidcraft/geometry.pcurve-omitted`), blend, sweep, ball patch, and placed revolution faces retain their net without their definition (`solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, `solidcraft/geometry.revolution-reduced`), and placed revolution faces without a NURBS form lack a carrier (`solidcraft/geometry.surface-untyped`).
-- **Application data and evaluations:** Notes become anchored PMI notes, canvas images become embedded assets (placements stay in the section), and point clouds become placed neutral clouds (segments, triangles, file properties, filters, and display settings stay in the section). Component-wide looks, render setups, metadata, plugin data, browser groups, and other application sections retain per-section identity (`solidcraft/document.section-undecoded`). No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+- **Application data and evaluations:** Notes become anchored PMI notes, canvas images become embedded assets (placements stay in the section), and point clouds become placed neutral clouds (segments, triangles, file properties, filters, and display settings stay in the section). Component-wide looks, named views, render setups, metadata, plugin data, browser groups, and other application sections retain per-section identity (`solidcraft/document.section-undecoded`). No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Write and round trip
 
@@ -1098,14 +1097,20 @@ See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt
 
 ## AutoCAD `.dwg`
 
-**Container and kernel:** Binary drawing database opening with a 6-byte ASCII version signature (`AC1012` through `AC1032`) spanning three container generations: R13–R15 flat section-locator tables, R2004/R2010/R2013/R2018 `AcFssFcAJMB` paged containers with LZ77 system pages and XOR-masked data pages, and R2007 Reed-Solomon paged containers. Solid bodies reside in `3DSOLID` entities and, from R2013 (`AC1027`) onward, in `AcDb:AcDsPrototype_1b`.
+**Container and kernel:** Binary drawing database opening with a 6-byte ASCII version signature spanning four container generations: pre-R13 legacy fixed-table drawings (`AC1.40` through `AC1009`), R13–R15 flat section-locator tables (`AC1012` through `AC1015`), R2004/R2010/R2013/R2018 `AcFssFcAJMB` paged containers with LZ77 system pages and XOR-masked data pages (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 Reed-Solomon paged containers (`AC1021`). Solid bodies reside in `3DSOLID`, `REGION`, `BODY`, and ACIS-backed surface entities and, from R2013 (`AC1027`) onward, in `AcDb:AcDsPrototype_1b`.
 
 <!-- generated: dialects dwg -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
+| `dwg:ac1.40`  | detected | none  |
+| `dwg:ac2.10`  | detected | none  |
+| `dwg:ac1003`  | detected | none  |
+| `dwg:ac1004`  | detected | none  |
+| `dwg:ac1006`  | detected | none  |
+| `dwg:ac1009`  | detected | none  |
 | `dwg:ac1012`  | detected | none  |
 | `dwg:ac1014`  | detected | none  |
 | `dwg:ac1015`  | detected | none  |
@@ -1118,12 +1123,13 @@ See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt
 
 <!-- /generated: dialects dwg -->
 
-Content detection across R13 through R2018+ (`AC1012` through `AC1032`), header CRC-16 and CRC-32 validation, section-locator and paged section-directory decoding (both R2004 LZ77 and R2007 Reed-Solomon/LZ77), preview and summary/application metadata extraction, and explicit pending losses establish L0. Bit-level `AcDb:Header`, `AcDb:Handles`, `AcDb:AcDbObjects`, and embedded ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+Content detection, inspection, container and database decoding across pre-R13 legacy releases (`AC1.40` through `AC1009`) and R13 through R2018+ (`AC1012` through `AC1032`), placed wire curves, meshes, hatches, unit-scaled ACIS/ASM B-rep solids, regions, and surfaces across R13–R2018+ (pre-R13 releases carry no B-rep solid entity types), block and layout ownership, `INSERT`/`MINSERT` placements, layers, layouts, viewports, annotations, appearances with `INSERT`-chain color inheritance, and proxy records with explicit losses establish L3. No committed binary fixtures exist, so every dialect row remains `detected`. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Read profile
 
-- **Container and headers:** Detects structurally valid R13–R15 (`AC1012`, `AC1014`, `AC1015`), R2004/R2010/R2013/R2018 (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 (`AC1021`) headers, rejecting arbitrary text prefixes and pre-R13 files. Validates R13–R15 CRC-16 and 16-byte ending sentinel, decrypts the `0x6C`-byte R2004+ `AcFssFcAJMB\0` header and validates its IEEE CRC-32, and deinterleaves and decompresses the R2007 Reed-Solomon(255,239) file header, reporting header/checksum/length mismatches as `dwg/container.noncanonical`.
-- **Section directory and metadata:** Decodes R13–R15 section locators, R2004+ LZ77 system page and section maps with Adler checksum verification, and R2007 Reed-Solomon system page and UTF-16LE section maps under `DecodeContext` expansion ceilings and `WorkBudget`. Extracts `AcDb:Preview` (DIB/BMP, WMF, and PNG), `AcDb:SummaryInfo` (single-byte in R2004, UTF-16LE in R2007+), and `AcDb:AppInfo` into `SourceMeta` attributes, and reports encrypted sections (`dwg/section.encrypted`), unreadable directories (`dwg/section-directory.unreadable`), unreadable metadata (`dwg/metadata.unreadable`), work caps (`dwg/body.scan-capped`), pending database objects (`dwg/objects.decode-pending`), and pending `AcDb:AcDsPrototype_1b` ACIS storage (`dwg/acis-storage.decode-pending`).
+- **Container, headers, and database:** Detects and inspects pre-R13 legacy (`AC1.40`, `AC2.10`, `AC1003`, `AC1004`, `AC1006`, `AC1009`), R13–R15 flat (`AC1012`, `AC1014`, `AC1015`), R2004/R2010/R2013/R2018 paged (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 Reed-Solomon (`AC1021`) containers under `DecodeContext` expansion ceilings and `WorkBudget`. Validates checksums and sentinels, parses `AcDb:Header`, `AcDb:Template`, `AcDb:Classes`, `AcDb:Handles` (with second-header fallback on R13–R2000), `AcDb:AcDbObjects`, `AcDb:AcDsPrototype_1b`, `AcDb:Preview`, `AcDb:SummaryInfo`, and `AcDb:AppInfo`, and isolates malformed or unconsumed records per object.
+- **Geometry and solids:** Transfers analytic/NURBS/polyline curves, hatches, `MPOLYGON`, wipeouts, meshes, `SubDMesh`, `3DFACE`, `SOLID`, and `TRACE` in WCS millimetres via the arbitrary-axis algorithm, and decodes inline SAT/SAB and `AcDb:AcDsPrototype_1b` ASM/blob01 B-rep solids, regions, bodies, and surfaces through `cadmpeg-asm`. Unbounded `RAY`/`XLINE` entities, zero-length `LINE` records, hatch/mline fills, wipeout masks, polyline widths, nonzero spline fit tolerances, solid history, and associative surface actions emit explicit losses.
+- **Structure, annotations, appearances, and proxies:** Creates root `*Model_Space`, paper-space layout, and reusable block `ProductDefinition` records before mapping geometry and annotations so bodies, tessellations, media wires, proxy graphics, and PMI records receive their owning definition at birth. Transfers `INSERT`/`MINSERT` placements with cycle detection, layers, layouts, model viewports (skipping overall sheet viewport `id == 1`), saved views, texts, dimensions, leaders, tolerances, tables, resolved ACI/true-color/transparency appearances with `ByBlock`/layer-`"0"` `INSERT`-chain propagation (ignoring default `ByObject` materials such as `Global`), media references, and proxy records/graphics. Per-viewport frozen layer overrides emit `dwg/viewport.layer-freeze-not-applied`; per-entity linetype and lineweight remain in native records.
 - **Write:** None.
 
 See [`formats/dwg.md`](formats/dwg.md) and [`formats/dwg-open-items.md`](formats/dwg-open-items.md).
@@ -1609,12 +1615,12 @@ See [`formats/u3d.md`](formats/u3d.md) and [`formats/u3d-open-items.md`](formats
 
 **Ladder: L0.**
 
-| Dialect       | Read                   | Write |
-| ------------- | ---------------------- | ----- |
-| `qif:3.0`     | detected               | none  |
-| `qif:2.1`     | detected               | none  |
-| `qif:2.0`     | detected               | none  |
-| `qif:unknown` | unclassified-recovered | none  |
+| Dialect       | Read                   | Write   |
+| ------------- | ---------------------- | ------- |
+| `qif:3.0`     | detected               | emitted |
+| `qif:2.1`     | detected               | none    |
+| `qif:2.0`     | detected               | none    |
+| `qif:unknown` | unclassified-recovered | none    |
 
 <!-- /generated: dialects qif -->
 
@@ -1625,7 +1631,19 @@ Content detection for `<QIFDocument>` XML documents, QIF 2.0 / 2.1 / 3.0 dialect
 - **Container and detection:** Detects UTF-8 `<QIFDocument>` XML documents (with optional BOM, XML declarations, comments, and namespace prefixes) across QIF 2.0, 2.1, and 3.0 while rejecting non-QIF XML documents (`svg`, `3DXML`, `EDMDDataSet`, `uos`, `ifcXML`). Unrecognized or absent `versionQIF` values recover under `qif:unknown` using the `qif:3.0` grammar with `qif/source.dialect-unverified`.
 - **Metadata, units, and product structure:** Extracts `<QPId>`, `<Header>`, `<StandardsDefinitions>`, and `<FileUnits>/<PrimaryUnits>` linear/angular unit conversions into `SourceMeta` attributes and `UnitSystem`. Lowers `<PartSet>`, `<AssemblySet>`, `<ComponentSet>`, and `<TransformSet>` into `ProductDefinition` and `Occurrence` records with millimeter-scaled placements and explicit losses for unresolved references, placement cycles, invalid transforms, and unresolved external definitions.
 - **Meshes, point clouds, and pending domains:** Lowers ASCII `<SurfaceMesh>` / `<FaceMesh>` triangles and `<PointCloud>` records into CADIR `Tessellation` and `PointCloud` arenas bound to their owning product definitions. Emits explicit losses for exact B-rep (`qif/brep.decode-pending`), binary mesh arrays (`qif/mesh.binary-decode-pending`), PMI/GD&T (`qif/pmi.decode-pending`), and metrology plans/results (`qif/metrology.decode-pending`).
-- **Write:** None.
+- **Write:** Emits deterministic QIF 3.0 XML (`qif:3.0`) from retained `qif` native exchange arenas and neutral `ProductDefinition` / `Occurrence` structure.
+
+### QIF 3.0 exchange areas
+
+| Area | Read | Write | Notes |
+| --- | --- | --- | --- |
+| Document context & units | yes | yes | `versionQIF`, `idMax`, `QPId`, `Revision`, `ReportNumber`, `PrimaryUnits`, `OtherUnits`, external doc refs, signature metadata, SHA-256 digests |
+| Product & assembly paths | yes | yes | Part/assembly revisions, `QPId`s, `AssemblyPathSet` preserving occurrence identity under reordering and renumbering |
+| Datums, DRFs & features | yes | yes | `DatumDefinitions`, `DatumTargets`, ordered `DatumReferenceFrames`, split-face `EntityInternalIds`, AP242 `EntityExternalIds` |
+| Characteristics | yes | yes | `CharacteristicDefinitions`, `CharacteristicNominals`, `CharacteristicItems` with units, modifiers, revisions, and `ExternalItem` |
+| Resources, rules & plans | yes | yes | Devices with dated calibrations, fixtures, separate plan-creation vs refinement rules, ordered/unordered plans, preferred vs alternate methods, re-evaluation vs acquisition, `PlanId` vs `ExternalPlanRef` |
+| Results & statistics | yes | yes | Distinct report numbers, actual components, reported decisions preserved verbatim, `MeasuredValues` vs `MeasuredIds` exclusions, scoped subgroups, separate actual device evidence |
+| Offline validation & signatures | yes | n/a | Offline schema catalog with pinned W3C `xmldsig` mapping (network disabled), reference-closure diagnostics, cross-file binding checks, edit invalidation of caller verification |
 
 See [`formats/qif.md`](formats/qif.md) and [`formats/qif-open-items.md`](formats/qif-open-items.md).
 

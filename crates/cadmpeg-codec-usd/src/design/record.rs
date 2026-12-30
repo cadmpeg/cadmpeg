@@ -2,6 +2,8 @@
 //! The record encoding (spec §19.2): a JSON record as typed properties below
 //! one prefix, and its inverse.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -501,7 +503,7 @@ fn value(node: &Node, name: &str, sources: &mut dyn Sources) -> Result<Value, St
     if fields.contains_key("_count") {
         let count = integer(node, "_count")
             .and_then(|count| usize::try_from(count).ok())
-            .filter(|count| *count == fields.len() - 1)
+            .filter(|count| Some(*count) == fields.len().checked_sub(1))
             .ok_or_else(|| format!("{name}:_count is not the number of its elements"))?;
         return (0..count)
             .map(|index| {

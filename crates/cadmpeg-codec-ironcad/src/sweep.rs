@@ -2,6 +2,8 @@
 //! The boundary that a stored sweep definition implies, and its comparison
 //! with a kernel body (`ironcad.md` §6.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -324,7 +326,8 @@ impl Ring {
     fn holds(&self, point: Point3) -> bool {
         let from = point.vector_from(self.center);
         let height = from.dot(self.axis);
-        let across = (from - self.axis.scale(height)).norm();
+        let proj = self.axis.scale(height);
+        let across = Vector3::new(from.x - proj.x, from.y - proj.y, from.z - proj.z).norm();
         height.portable_hypot(across - self.radius) <= AGREEMENT_MM
     }
 }

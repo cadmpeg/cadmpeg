@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric validation-property decoding into declared measures, and the
 //! material properties of parts.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -72,7 +73,8 @@ pub(super) fn decode(
         });
     }
     if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
-        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        let (claims, losses) =
+            materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
         return Ok(StageOutcome {
             value: (),
             claims: claims.into(),
@@ -222,7 +224,7 @@ pub(super) fn decode(
                 }
             }
             if let Some(unit) = measure_unit(item) {
-                collect_unit_records(unit, exchange, &mut typed);
+                super::measures::claim_unit(exchange, unit, &mut typed, ctx)?;
             }
             let id = DeclaredMeasureId::from(ids::data(
                 kind!("declared_measure"),
@@ -287,7 +289,7 @@ pub(super) fn decode(
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
     let (material_claims, mut material_losses) =
-        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
     typed.extend(material_claims);
     losses.append(&mut material_losses);
     quality_reports::check_exchange(exchange, &mut losses);
@@ -435,14 +437,7 @@ fn stated(
 ) -> Option<Stated> {
     let name = item_name(record)
         .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "validation item name",
-                StepLossCode::MetadataStringInvalid,
-            )
+            super::decode_metadata_text(exchange, value, losses, id, "validation item name")
         })?
         .to_ascii_lowercase();
     if let Some(point) = record.partial("CARTESIAN_POINT") {
@@ -478,14 +473,7 @@ fn stated(
 }
 
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    [
-        "REPRESENTATION_ITEM",
-        "MEASURE_REPRESENTATION_ITEM",
-        "CARTESIAN_POINT",
-    ]
-    .into_iter()
-    .find_map(|name| record.partial(name))
-    .and_then(|partial| partial.parameters.first())
+    super::item_name_value(record, &["MEASURE_REPRESENTATION_ITEM", "CARTESIAN_POINT"])
 }
 
 /// Decimal place power (`exponent - fractional_digits`) of a Part 21 real
@@ -558,19 +546,22 @@ fn item_literal_precision(
                 matches!(&token.kind, TokenKind::Name(name) if name.eq_ignore_ascii_case("CARTESIAN_POINT"))
             })?;
             if !matches!(
-                tokens.get(start + 1).map(|token| &token.kind),
+                start
+                    .checked_add(1)
+                    .and_then(|idx| tokens.get(idx))
+                    .map(|token| &token.kind),
                 Some(TokenKind::LParen)
             ) {
                 return None;
             }
-            let mut depth = 1usize;
+            let mut depth = 1_usize;
             let mut common_power: Option<i32> = None;
-            let mut count = 0usize;
-            for token in &tokens[start + 2..] {
+            let mut count = 0_usize;
+            for token in tokens.get(start.checked_add(2)?..)? {
                 match token.kind {
-                    TokenKind::LParen => depth += 1,
+                    TokenKind::LParen => depth = depth.checked_add(1)?,
                     TokenKind::RParen => {
-                        depth -= 1;
+                        depth = depth.checked_sub(1)?;
                         if depth == 0 {
                             break;
                         }
@@ -582,7 +573,7 @@ fn item_literal_precision(
                             Some(expected) if expected == power => {}
                             Some(_) => return None,
                         }
-                        count += 1;
+                        count = count.checked_add(1)?;
                     }
                     _ => {}
                 }
@@ -719,37 +710,10 @@ fn measure_unit(record: &RawRecord) -> Option<u64> {
         })
 }
 
-fn derived_unit_elements(record: &RawRecord) -> Option<&Value> {
-    super::first_partial(record, &["DERIVED_UNIT", "AREA_UNIT", "VOLUME_UNIT"])
-        .and_then(|partial| partial.parameters.first())
-}
-
-fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) {
-    typed.insert(id);
-    let Some(record) = exchange.records().get(id) else {
-        return;
-    };
-    let Some(elements) = derived_unit_elements(record).and_then(ValueExt::list) else {
-        return;
-    };
-    for element in elements.iter().filter_map(ValueExt::reference) {
-        typed.insert(element);
-        if let Some(base) = exchange
-            .records()
-            .get(element)
-            .and_then(|record| record.partial("DERIVED_UNIT_ELEMENT"))
-            .and_then(|record| record.parameters.first())
-            .and_then(ValueExt::reference)
-        {
-            typed.insert(base);
-        }
-    }
-}
-
 mod materials;
 
 #[cfg(test)]
-mod ap242_rules;
+pub(crate) mod ap242_rules;
 #[cfg(test)]
 mod ap242_rules_tests;
 mod quality_reports;

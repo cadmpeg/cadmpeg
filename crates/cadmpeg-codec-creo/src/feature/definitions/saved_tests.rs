@@ -11,12 +11,9 @@ use crate::scalar;
 
 #[test]
 fn saved_arc_parameters_read_bounded_angular_literals_and_replaced_bytes() {
-    use super::saved_arc_parameter;
+    use super::section_scalar;
     let cache = scalar::ScalarCache::default();
-    assert_eq!(
-        saved_arc_parameter(&[0x18, 0x12], 0, 2, &cache),
-        (Some(0.0), 1)
-    );
+    assert_eq!(section_scalar(&[0x18, 0x12], 0, 2, &cache), (Some(0.0), 1));
     for (token, expected) in [
         (0x11, std::f64::consts::PI),
         (0x12, std::f64::consts::FRAC_PI_2),
@@ -24,26 +21,24 @@ fn saved_arc_parameters_read_bounded_angular_literals_and_replaced_bytes() {
         (0x14, 3.0 * std::f64::consts::FRAC_PI_2),
         (0x15, -std::f64::consts::PI),
         (0x16, -std::f64::consts::FRAC_PI_2),
+        (0x17, -std::f64::consts::TAU),
     ] {
-        assert_eq!(
-            saved_arc_parameter(&[token], 0, 1, &cache),
-            (Some(expected), 1)
-        );
+        assert_eq!(section_scalar(&[token], 0, 1, &cache), (Some(expected), 1));
         for count in 0_u8..=2 {
             let mut bytes = vec![count, token];
             bytes.extend(std::iter::repeat_n(0, usize::from(count) + 1));
             let mask = u64::MAX << (8 * (u32::from(count) + 1));
             let value = f64::from_bits(expected.to_bits() & mask);
             assert_eq!(
-                saved_arc_parameter(&bytes, 0, bytes.len(), &cache),
+                section_scalar(&bytes, 0, bytes.len(), &cache),
                 (Some(value), bytes.len())
             );
-            let (value, next) = saved_arc_parameter(&bytes, 0, bytes.len() - 1, &cache);
+            let (value, next) = section_scalar(&bytes, 0, bytes.len() - 1, &cache);
             assert_eq!(value, None);
             assert!(next < bytes.len());
         }
     }
-    assert_eq!(saved_arc_parameter(&[0xe1], 0, 1, &cache), (None, 1));
+    assert_eq!(section_scalar(&[0xe1], 0, 1, &cache), (None, 1));
 }
 
 #[test]

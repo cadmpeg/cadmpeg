@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `UsdGeom` intrinsic primitives (spec §11.5), in scene units.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::schema::{real, token, Issues};
 use crate::stage::Prim;
 

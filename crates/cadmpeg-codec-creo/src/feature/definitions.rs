@@ -22,8 +22,10 @@ use super::segment_rows::{SegmentRow, SegmentRows};
 
 mod section_frames;
 pub(crate) mod section_owners;
+mod section_scalar;
 mod table_header;
 
+use section_scalar::section_scalar;
 use table_header::TableHeader;
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
@@ -1171,34 +1173,6 @@ impl DefinitionIdentity {
     }
 }
 
-fn decode_parameter_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<(f64, usize)> {
-    const DICT_PREFIXES: &[u8] = &[
-        0x5e, 0x60, 0x68, 0x6f, 0x71, 0x74, 0x81, 0x85, 0x8b, 0x90, 0x91, 0x99, 0xa1, 0xa2, 0xb7,
-    ];
-    let prefix = *payload.get(offset)?;
-    if DICT_PREFIXES.contains(&prefix) && offset + 7 <= end {
-        let (first, second) = if prefix == 0xb7 {
-            (0x3f, 0xe4)
-        } else {
-            // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-            let second = prefix.wrapping_sub(0x8b);
-            (if second >= 0x80 { 0x3f } else { 0x40 }, second)
-        };
-        return scalar::ieee7_with_prefix(payload, offset, first, second);
-    }
-    if let Some((value, next)) =
-        scalar::decode_in_lane(payload, offset, cache).filter(|(_, next)| *next <= end)
-    {
-        return Some((value, next));
-    }
-    None
-}
-
 fn variable_row_trailing_fields(payload: &[u8], mut cursor: usize, end: usize) -> Option<[u32; 3]> {
     let mut fields = [0; 3];
     for field in &mut fields {
@@ -1229,127 +1203,14 @@ fn decode_variable_scalar(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> (ScalarLane, usize) {
-    let Some(&prefix) = payload.get(offset).filter(|_| offset < end) else {
+    if offset >= end {
         return (ScalarLane::Undefined, offset);
-    };
-    if matches!(prefix, 0x90 | 0xd7) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(if prefix == 0x90 {
-            &[0x40, 0x05]
-        } else {
-            &[0xc0, 0x05]
-        });
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
     }
-    if prefix == 0xd5 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0xbf;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x4f && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if matches!(prefix, 0x19 | 0x28 | 0x32 | 0x37 | 0x41) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if prefix == 0x31 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x40;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let variable_dict = match prefix {
-        0xad => Some([0x3f, 0xd9]),
-        0x51
-        | 0x53..=0xa3
-        | 0xa7..=0xae
-        | 0xb3
-        | 0xbd
-        | 0xc3
-        | 0xc6..=0xce
-        | 0xd0
-        | 0xd2
-        | 0xd4
-        | 0xd6
-        | 0xd8
-        | 0xda
-        | 0xdd => scalar::dict_head(prefix).map(u16::to_be_bytes),
-        _ => None,
-    };
-    if let (Some(head), Some(tail), true) = (
-        variable_dict,
-        payload.get(offset + 1..offset + 7),
-        offset + 7 <= end,
-    ) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x18
-        && payload
-            .get(offset + 1)
-            .is_some_and(|next| matches!(next, 0x18 | 0xe0 | 0xe2 | 0xe3 | 0x10 | 0xe4 | 0xe6))
-    {
-        return (ScalarLane::Value(0.0), offset + 1);
-    }
-    if prefix == 0x18 && unresolved_variable_guess_end(payload, offset + 1, end).is_some() {
-        return (ScalarLane::Value(0.0), offset + 1);
-    }
-    if prefix == 0xed && offset + 9 <= end {
+    if payload.get(offset) == Some(&0xed) && offset + 9 <= end {
         return (ScalarLane::OpaqueFullWidth, offset + 9);
     }
-    decode_parameter_scalar(payload, offset, end, cache)
-        .map_or((ScalarLane::Undefined, offset + 1), |(value, next)| {
-            (ScalarLane::Value(value), next)
-        })
-}
-
-fn decode_section_coordinate_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (ScalarLane, usize) {
-    match payload.get(offset) {
-        Some(0x00 | 0x34) if offset + 3 <= end => return (ScalarLane::Undefined, offset + 3),
-        Some(0x01) if offset + 4 <= end => return (ScalarLane::Undefined, offset + 4),
-        _ => {}
-    }
-    let world_lead = match payload.get(offset) {
-        Some(0x2d) => Some(0x40),
-        Some(0x46) => Some(0xc0),
-        _ => None,
-    };
-    if let Some(lead) = world_lead.filter(|_| offset + 8 <= end) {
-        let mut raw = [0; 8];
-        raw[0] = lead;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if payload.get(offset) == Some(&0xde) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x10]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    decode_variable_scalar(payload, offset, end, cache)
+    let (value, next) = section_scalar(payload, offset, end, cache);
+    (value.map_or(ScalarLane::Undefined, ScalarLane::Value), next)
 }
 
 fn decode_typed_variable_field(
@@ -1376,7 +1237,7 @@ fn decode_typed_variable_field(
                 )
             });
     }
-    decode_section_coordinate_scalar(payload, offset, end, cache)
+    decode_variable_scalar(payload, offset, end, cache)
 }
 
 fn decode_variable_guess(
@@ -1921,6 +1782,10 @@ fn placement_instruction_offset(
                     Some((offset, next))
                 }
                 ScalarLane::OpaqueFullWidth if next > cursor => {
+                    Some((PlacementInstructionOffset::Unread, next))
+                }
+                // A token of the lane without a known value keeps its width.
+                ScalarLane::Undefined if next > cursor + 1 => {
                     Some((PlacementInstructionOffset::Unread, next))
                 }
                 _ => None,
@@ -3982,23 +3847,24 @@ fn dimension_reference_table(
     })
 }
 
-fn dimension_value_scalar(
+/// Read the `value` or `aux_value` slot of a dimension row.
+///
+/// The constants `11` to `17` are angles, also with replaced low bytes. A row
+/// whose type is not an angle states no value there.
+fn dimension_scalar(
     payload: &[u8],
-    cursor: usize,
+    offset: usize,
     end: usize,
     dimension_type: u32,
     cache: &scalar::ScalarCache,
-) -> (ScalarLane, usize) {
-    match payload.get(cursor) {
-        Some(0x00) if cursor + 3 <= end => (ScalarLane::Undefined, cursor + 3),
-        Some(0x01) if cursor + 4 <= end => (ScalarLane::Undefined, cursor + 4),
-        Some(0x0e) => (ScalarLane::Value(-0.5), cursor + 1),
-        Some(0x12) if dimension_type == 0x0a => {
-            (ScalarLane::Value(std::f64::consts::FRAC_PI_2), cursor + 1)
-        }
-        Some(0x18) => (ScalarLane::Value(0.0), cursor + 1),
-        _ => decode_variable_scalar(payload, cursor, end, cache),
-    }
+) -> (Option<f64>, usize) {
+    let (value, next) = decode_variable_scalar(payload, offset, end, cache);
+    let angle_in_other_row = dimension_unit(dimension_type) != DimensionUnit::Radians
+        && matches!(
+            payload.get(offset..next),
+            Some([0x11..=0x17] | [0x00..=0x02, 0x11..=0x17, ..])
+        );
+    (value.value().filter(|_| !angle_in_other_row), next)
 }
 
 fn labeled_dimension(
@@ -4012,17 +3878,16 @@ fn labeled_dimension(
     let dimension_type = dimension_type?;
     let value_label = find_bytes(payload, b"value\0", after_type, end)?;
     let value_start = value_label + b"value\0".len();
-    let (value, after_value) =
-        dimension_value_scalar(payload, value_start, end, dimension_type, cache);
+    let (value, after_value) = dimension_scalar(payload, value_start, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..after_value)?;
     let value_body = value_bytes.to_vec();
-    let value = DimensionValue::decoded(value.value(), &value_body);
+    let value = DimensionValue::decoded(value, &value_body);
     let direction_label = find_bytes(payload, b"direct\0", after_value, end)?;
     let &direction_byte = payload.get(direction_label + b"direct\0".len())?;
     let auxiliary_label = find_bytes(payload, b"aux_value\0", direction_label, end)?;
     let auxiliary_start = auxiliary_label + b"aux_value\0".len();
     let (auxiliary_value, after_auxiliary) =
-        decode_variable_scalar(payload, auxiliary_start, end, cache);
+        dimension_scalar(payload, auxiliary_start, end, dimension_type, cache);
     let auxiliary_bytes = payload.get(auxiliary_start..after_auxiliary)?;
     let auxiliary_body = auxiliary_bytes.to_vec();
     let external_label = find_bytes(payload, b"ext_id\0", after_auxiliary, end)?;
@@ -4034,7 +3899,7 @@ fn labeled_dimension(
         value,
         value_body,
         direction_byte,
-        auxiliary_value: auxiliary_value.value(),
+        auxiliary_value,
         auxiliary_body,
         external_id,
         references,
@@ -4051,18 +3916,14 @@ fn positional_dimension(
     let (dimension_type, cursor) = segment_int(payload, start);
     let dimension_type = dimension_type?;
     let value_start = cursor;
-    let (value, cursor) = dimension_value_scalar(payload, cursor, end, dimension_type, cache);
+    let (value, cursor) = dimension_scalar(payload, cursor, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..cursor)?;
     let value_body = value_bytes.to_vec();
-    let value = DimensionValue::decoded(value.value(), &value_body);
+    let value = DimensionValue::decoded(value, &value_body);
     let &direction_byte = payload.get(cursor).filter(|_| cursor < end)?;
     let auxiliary_start = cursor + 1;
-    let (auxiliary_value, cursor) = if payload.get(auxiliary_start) == Some(&0x18) {
-        (Some(0.0), auxiliary_start + 1)
-    } else {
-        let (value, next) = decode_variable_scalar(payload, auxiliary_start, end, cache);
-        (value.value(), next)
-    };
+    let (auxiliary_value, cursor) =
+        dimension_scalar(payload, auxiliary_start, end, dimension_type, cache);
     let auxiliary_bytes = payload.get(auxiliary_start..cursor)?;
     let auxiliary_body = auxiliary_bytes.to_vec();
     let (external_id, _) = segment_int(payload, cursor);
@@ -5061,101 +4922,6 @@ fn positional_relation_table(
     })
 }
 
-fn saved_section_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    let Some(&prefix) = payload.get(offset).filter(|_| offset < end) else {
-        return (None, offset);
-    };
-    if prefix == 0x18
-        && payload
-            .get(offset + 1)
-            .is_some_and(|next| matches!(next, 0x18 | 0x81 | 0xe0 | 0xe3 | 0xf0 | 0xf1))
-    {
-        return (Some(0.0), offset + 1);
-    }
-    if matches!(prefix, 0x90 | 0xd7) && offset + 7 <= end {
-        return (None, offset + 7);
-    }
-    if prefix == 0x41 && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if matches!(prefix, 0x2d | 0x46) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = if prefix == 0x2d { 0x40 } else { 0xc0 };
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if matches!(prefix, 0x74 | 0x75) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-        raw[1] = prefix.wrapping_sub(0x8b);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x99 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x0e]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0xdd && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0x40, 0x0c]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let supplied_head = match prefix {
-        0xb3 => Some([0xbf, 0xe0]),
-        0xcb => Some([0xbf, 0xf8]),
-        0xd6 => Some([0xc0, 0x04]),
-        _ => None,
-    };
-    if let Some(head) = supplied_head.filter(|_| offset + 7 <= end) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0xd5 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0xbf;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    scalar::decode_in_lane(payload, offset, cache)
-        .filter(|(_, next)| *next <= end)
-        .map_or((None, offset + 1), |(value, next)| (Some(value), next))
-}
-
-fn saved_radius_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    if let Some((value, next)) =
-        scalar::decode_positive_dict(payload, offset).filter(|&(_, next)| next <= end)
-    {
-        return (Some(value), next);
-    }
-    saved_section_scalar(payload, offset, end, cache)
-}
-
 const SAVED_LINE_GEN_INFO: u8 = 0x08;
 
 fn saved_line_block(
@@ -5288,7 +5054,7 @@ fn saved_line_block(
                 cursor += 1;
                 continue;
             }
-            let (value, next) = saved_section_scalar(payload, cursor, segment_end, cache);
+            let (value, next) = section_scalar(payload, cursor, segment_end, cache);
             if next <= cursor {
                 break;
             }
@@ -5398,7 +5164,7 @@ fn named_saved_line(
         b"end2",
         (body_start, named_end),
         cache,
-        saved_section_scalar,
+        section_scalar,
     )?;
     let close = find_bytes(
         payload,
@@ -5432,7 +5198,7 @@ fn saved_named_scalars<const N: usize>(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<[Option<f64>; N]> {
-    saved_named_scalars_span(payload, field, (start, end), cache, saved_section_scalar)
+    saved_named_scalars_span(payload, field, (start, end), cache, section_scalar)
         .map(|(values, _)| values)
 }
 
@@ -5527,110 +5293,6 @@ fn saved_repeat(
 
 fn saved_entity_id(payload: &[u8], start: usize, end: usize) -> Option<u32> {
     named_compact_int(payload, b"\xe0\x01id\0", start, end)
-}
-
-fn saved_arc_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    if payload.get(offset) == Some(&0x18)
-        && payload.get(offset + 1).is_some_and(|next| {
-            matches!(
-                next,
-                0x28 | 0x5e | 0x60 | 0x64 | 0x9b
-                    ..=0xa0 | 0xad | 0xcc | 0xd0 | 0xd2 | 0xd5 | 0xde | 0xdf
-            )
-        })
-    {
-        return (Some(0.0), offset + 1);
-    }
-    if payload.get(offset) == Some(&0x28) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    let arc_dict = match payload.get(offset).copied() {
-        Some(0x9b) => Some([0x40, 0x10]),
-        Some(0x9c) => Some([0x40, 0x11]),
-        Some(0x9d) => Some([0x40, 0x12]),
-        Some(0x9e) => Some([0x40, 0x13]),
-        Some(0x9f) => Some([0x40, 0x14]),
-        Some(0xa0) => Some([0x40, 0x15]),
-        Some(0x5e) => Some([0x3f, 0xd3]),
-        Some(0x60) => Some([0x3f, 0xd5]),
-        Some(0x64) => Some([0x3f, 0xd9]),
-        Some(0xad) => Some([0x3f, 0xd9]),
-        Some(0xcc) => Some([0xbf, 0xf9]),
-        Some(0xd0) => Some([0xbf, 0xfe]),
-        Some(0xd2) => Some([0xc0, 0x00]),
-        Some(0xd5) => Some([0xc0, 0x03]),
-        Some(0xde) => Some([0xc0, 0x10]),
-        Some(0xdf) => Some([0xc0, 0x11]),
-        _ => None,
-    };
-    if let (Some(head), Some(tail)) = (arc_dict, payload.get(offset + 1..offset + 7)) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let decoded = saved_section_scalar(payload, offset, end, cache);
-    if decoded.1 > offset + 1 || decoded.0.is_some() {
-        return decoded;
-    }
-    if payload
-        .get(offset)
-        .is_some_and(|prefix| matches!(prefix, 0x80..=0xdf))
-        && offset + 7 <= end
-    {
-        return (None, offset + 7);
-    }
-    decoded
-}
-
-fn saved_arc_parameter(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    let angular = || {
-        let mut view = View::over_retained(payload).child(offset, end)?;
-        let head = view.u8()?;
-        if head == 0x18 {
-            return Some((0.0, offset.checked_add(view.read_len())?));
-        }
-        if let Some(angle) = scalar::sweep::angle(head) {
-            return Some((angle, offset.checked_add(view.read_len())?));
-        }
-        if head <= 2 {
-            let mut image = scalar::sweep::angle(view.u8()?)?.to_be_bytes();
-            let count = usize::from(head).checked_add(1)?;
-            image
-                .get_mut(8_usize.checked_sub(count)?..)?
-                .copy_from_slice(view.take(count)?);
-            return Some((
-                View::f64_be_at(&image, 0)?,
-                offset.checked_add(view.read_len())?,
-            ));
-        }
-        None
-    };
-    if let Some((value, next)) = angular()
-        .or_else(|| {
-            (payload.get(offset) == Some(&0x31)).then(|| scalar::ieee7(payload, offset, 0x40))?
-        })
-        .or_else(|| scalar::decode_positive_dict(payload, offset))
-        .filter(|(_, next)| *next <= end)
-    {
-        return (Some(value), next);
-    }
-    saved_section_scalar(payload, offset, end, cache)
 }
 
 fn saved_generated_scalar_start(payload: &[u8], start: usize, end: usize) -> Option<usize> {
@@ -5755,17 +5417,7 @@ fn saved_positional_generated_entities(
                 cursor += 1;
                 continue;
             }
-            let (value, next) =
-                if matches!(segment.kind, FeatureSegmentKind::Arc(_)) && filled >= 10 {
-                    saved_arc_parameter(payload, cursor, row_end, cache)
-                } else if matches!(segment.kind, FeatureSegmentKind::Arc(_))
-                    && matches!(filled, 2 | 6 | 9)
-                    && payload.get(cursor) == Some(&0x18)
-                {
-                    (Some(0.0), cursor.checked_add(1).unwrap_or(row_end))
-                } else {
-                    saved_arc_scalar(payload, cursor, row_end, cache)
-                };
+            let (value, next) = section_scalar(payload, cursor, row_end, cache);
             if next <= cursor {
                 break;
             }
@@ -5873,7 +5525,7 @@ fn saved_circular_entities(
                 b"radius",
                 (body_start, body_end),
                 cache,
-                saved_radius_scalar,
+                section_scalar,
             )
             .map_or([None], |(values, _)| values)[0];
             if kind == "arc" {
@@ -5900,7 +5552,7 @@ fn saved_circular_entities(
                         name,
                         (body_start, body_end),
                         cache,
-                        saved_arc_parameter,
+                        section_scalar,
                     )
                     .and_then(|(values, _)| values.into_iter().next().flatten())
                 };
@@ -6268,12 +5920,8 @@ fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let supports = scalar::decode_compact_plane_rotation(body, cache)?
-        .ok()?
-        .get();
-    let [ux, uy, uz, _, _, _, vx, vy, vz, x, y, z] = supports;
-    let [nx, ny, nz] = crate::vecmath::cross([ux, uy, uz], [vx, vy, vz]);
-    cadmpeg_ir::scalar::FiniteVector::new([ux, uy, uz, vx, vy, vz, nx, ny, nz, x, y, z])
+    let supports = scalar::decode_compact_plane_rotation(body, cache)?.ok()?;
+    scalar::support_slots_frame(supports, true)
 }
 
 fn section_location_values(

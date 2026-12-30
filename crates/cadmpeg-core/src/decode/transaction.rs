@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transactional resource accounting for independent decode tasks.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::{Cell, RefCell};
 
@@ -339,12 +340,28 @@ impl DecodeSpaceRebinding {
         self.count == 0 || self.old_start == self.new_start
     }
 
+    /// Rebinds a task-owned space, returning `None` if the rebound identifier
+    /// would overflow `usize`. Spaces from before the task retain their IDs.
+    #[must_use]
+    pub fn try_rebind(&self, space: SpaceId) -> Option<SpaceId> {
+        let Some(relative) = space.index().checked_sub(self.old_start) else {
+            return Some(space);
+        };
+        if relative >= self.count {
+            return Some(space);
+        }
+        self.new_start
+            .checked_add(relative)
+            .map(SpaceId::from_index)
+    }
+
     /// Rebinds a task-owned space. Spaces from before the task retain their IDs.
+    ///
+    /// Prefer [`Self::try_rebind`] when the caller can handle overflow of the
+    /// rebound identifier.
     pub fn rebind(&self, space: &mut SpaceId) {
-        if let Some(relative) = space.index().checked_sub(self.old_start) {
-            if relative < self.count {
-                *space = SpaceId::from_index(self.new_start + relative);
-            }
+        if let Some(rebound) = self.try_rebind(*space) {
+            *space = rebound;
         }
     }
 }
@@ -476,7 +493,14 @@ impl<'a> DecodeContext<'a> {
         };
         if let Some(fork) = fork {
             let after = local.budget.pooled();
-            fork.refund(std::array::from_fn(|slot| after[slot] - before[slot]));
+            fork.refund(std::array::from_fn(|slot| {
+                debug_assert!(after[slot] >= before[slot]);
+                if after[slot] >= before[slot] {
+                    after[slot].abs_diff(before[slot])
+                } else {
+                    0
+                }
+            }));
         }
         self.budget.record(Event::Begin);
         for event in events {
@@ -653,8 +677,13 @@ impl<'a> DecodeContext<'a> {
         for event in &trace.events {
             if skipped > 0 {
                 match event {
-                    Event::Begin => skipped += 1,
-                    Event::End { .. } if skipped > 1 => skipped -= 1,
+                    Event::Begin => {
+                        let Some(next) = skipped.checked_add(1) else {
+                            return false;
+                        };
+                        skipped = next;
+                    }
+                    Event::End { .. } if skipped > 1 => skipped = skipped.abs_diff(1),
                     Event::End { .. } => skipped = 0,
                     _ => {}
                 }
@@ -698,15 +727,21 @@ impl<'a> DecodeContext<'a> {
                     if exact_observation {
                         return false;
                     }
-                    allowance_delta =
-                        i128::from(candidate.budget.retained_available()) - i128::from(available);
+                    let Some(delta) = i128::from(candidate.budget.retained_available())
+                        .checked_sub(i128::from(available))
+                    else {
+                        return false;
+                    };
+                    allowance_delta = delta;
                     exact_observation =
                         matches!(event, Event::Available(_)) && allowance_delta != 0;
                     true
                 }
                 Event::AllowanceUse(remaining, requested) => {
                     exact_observation = false;
-                    let adjusted = i128::from(remaining) + allowance_delta;
+                    let Some(adjusted) = i128::from(remaining).checked_add(allowance_delta) else {
+                        return false;
+                    };
                     (adjusted >= i128::from(requested)) == (remaining >= requested)
                 }
                 Event::OptionalOutput {
@@ -734,7 +769,10 @@ impl<'a> DecodeContext<'a> {
                     if old_next.checked_sub(spaces.old_start) != Some(spaces.count) {
                         return false;
                     }
-                    spaces.count += 1;
+                    let Some(next_count) = spaces.count.checked_add(1) else {
+                        return false;
+                    };
+                    spaces.count = next_count;
                     candidate.derived_spaces.set(new_next);
                     true
                 }
@@ -753,30 +791,41 @@ impl<'a> DecodeContext<'a> {
                 }
             }
         }
-        if !groups.is_empty()
-            || exact_observation
-            || draw
-                && !self
-                    .budget
-                    .draw_growth(self.budget.pooled(), candidate.budget.pooled())
+        if !groups.is_empty() || exact_observation {
+            return false;
+        }
+        let Some(rebound) = trace
+            .events
+            .iter()
+            .copied()
+            .map(|event| rebind_space_event(event, &spaces))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        if draw
+            && !self
+                .budget
+                .draw_growth(self.budget.pooled(), candidate.budget.pooled())
             || !rebind(&spaces)
         {
             return false;
         }
-        for &event in &trace.events {
-            self.budget.record(match event {
-                Event::Space(expected) => {
-                    let mut space = SpaceId::from_index(expected + 1);
-                    spaces.rebind(&mut space);
-                    Event::Space(space.index() - 1)
-                }
-                event => event,
-            });
+        for event in rebound {
+            self.budget.record(event);
         }
         self.budget.restore(&candidate.budget.state());
         self.derived_spaces.set(candidate.derived_spaces.get());
         true
     }
+}
+
+fn rebind_space_event(event: Event, spaces: &DecodeSpaceRebinding) -> Option<Event> {
+    let Event::Space(expected) = event else {
+        return Some(event);
+    };
+    let space = spaces.try_rebind(SpaceId::from_index(expected.checked_add(1)?))?;
+    Some(Event::Space(space.index().checked_sub(1)?))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Distance-angle and two-distance chamfers whose edges and support face join
 //! stored revisions of one input body state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength};
@@ -61,7 +62,9 @@ fn join<'a>(
         return None;
     }
     let mut joined = Vec::new();
-    for (edge_item, edge_source) in historical::listed_sources(edges, by_reference)? {
+    for (edge_item, edge_source) in
+        historical::sources(edges, by_reference, historical::EmptyItems::Skip)?
+    {
         let key = historical::EdgeKey::new(edge_item, edge_source)?;
         let edge = inventory
             .edge_inputs
@@ -172,7 +175,11 @@ pub(crate) fn project<'a>(
             }
             _ => continue,
         };
-        let charge = 2 + cadmpeg_core::decode::u64_from_index(joined.edges.len());
+        let charge = 2_u64
+            .checked_add(cadmpeg_core::decode::u64_from_index(joined.edges.len()))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor oriented chamfer entity charge overflow")
+            })?;
         *operation = Operation::Chamfer {
             edges: EdgeRead::Historical {
                 edges: joined.edges,

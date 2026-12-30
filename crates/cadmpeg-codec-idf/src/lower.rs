@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lowering of parsed IDF 2.0 / 3.0 / 4.0 documents into CADIR v11.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -93,6 +95,14 @@ struct LowerState<'a, 'ctx> {
     entity_cap_hit: bool,
 }
 
+fn checked_inc(counter: &mut usize, context: &'static str) -> Result<(), CodecError> {
+    let next = (*counter)
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{context} overflow")))?;
+    *counter = next;
+    Ok(())
+}
+
 impl LowerState<'_, '_> {
     fn lower_board(&mut self, parsed: &ParsedIdf) -> Result<(), CodecError> {
         let units = parsed.header.units.unwrap_or(IdfUnits::Mm);
@@ -118,7 +128,10 @@ impl LowerState<'_, '_> {
             let sketch_key = format!("outline-{index}");
             let name = outline_display_name(outline, index);
             if outline.kind.is_ecad_constraint() {
-                ecad_constraint_sections += 1;
+                checked_inc(
+                    &mut ecad_constraint_sections,
+                    "IDF constraint section count",
+                )?;
             }
             if matches!(
                 outline.kind,
@@ -127,7 +140,7 @@ impl LowerState<'_, '_> {
                     | OutlineSectionKind::OtherOutline
             ) && outline.thickness_or_height.is_some_and(|t| t > 0.0)
             {
-                extruded_outline_count += 1;
+                checked_inc(&mut extruded_outline_count, "IDF extruded outline count")?;
             }
 
             if let Some((feature, sketch_id)) = self.emit_outline_sketch(
@@ -342,7 +355,7 @@ impl LowerState<'_, '_> {
             let scale = fp.units.to_mm();
             let height_mm = fp.height * scale;
             if height_mm > 0.0 {
-                extruded_footprints += 1;
+                checked_inc(&mut extruded_footprints, "IDF extruded footprint count")?;
             }
             let def_id = mint_product_id(&format!("footprint-{index}"))?;
             let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
@@ -376,7 +389,7 @@ impl LowerState<'_, '_> {
                 )?;
             }
             for (prop_name, prop_val) in &fp.properties {
-                prop_count += 1;
+                checked_inc(&mut prop_count, "IDF footprint property count")?;
                 self.push_attr(
                     AttributeTarget::ProductDefinition(def_id.clone()),
                     &format!("idf.prop.{prop_name}"),
@@ -461,7 +474,7 @@ impl LowerState<'_, '_> {
             let mut boundary = Vec::new();
             let count = pts.len();
             if count < 2 {
-                degenerate_segments += 1;
+                checked_inc(&mut degenerate_segments, "IDF degenerate segment count")?;
                 continue;
             }
 
@@ -495,7 +508,7 @@ impl LowerState<'_, '_> {
                         });
                     }
                 } else {
-                    degenerate_segments += 1;
+                    checked_inc(&mut degenerate_segments, "IDF degenerate segment count")?;
                 }
                 if !boundary.is_empty() {
                     sketch_loops.push(SketchLoop::Boundary(boundary));
@@ -521,7 +534,7 @@ impl LowerState<'_, '_> {
                         }
                     }
                     None => {
-                        degenerate_segments += 1;
+                        checked_inc(&mut degenerate_segments, "IDF degenerate segment count")?;
                     }
                 }
             }
@@ -530,7 +543,7 @@ impl LowerState<'_, '_> {
             if let (Some(first), Some(last)) = (pts.first(), pts.last()) {
                 let gap = ((last.x - first.x) * scale).portable_hypot((last.y - first.y) * scale);
                 if gap > LOOP_CLOSURE_TOL_MM {
-                    unclosed_loops += 1;
+                    checked_inc(&mut unclosed_loops, "IDF unclosed loop count")?;
                     if let Some((curve, reversed)) = build_segment_curve(*last, *first, scale) {
                         if let Some(eid) = self.push_sketch_entity(
                             &sketch_id,
@@ -609,7 +622,7 @@ impl LowerState<'_, '_> {
                 FinitePoint2::new(Point2::new(cx, cy)),
                 PositiveLength::new(radius).filter(|r| r.get() > MIN_GEOMETRY_EXTENT_MM),
             ) else {
-                skipped += 1;
+                checked_inc(&mut skipped, "IDF skipped hole count")?;
                 continue;
             };
             if let Some(eid) = self.push_sketch_entity(
@@ -669,8 +682,8 @@ impl LowerState<'_, '_> {
         }
         self.ctx.charge_entities(1, "idf sketch entity")?;
         let idx = *local_idx;
-        *local_idx += 1;
-        self.emitted_entities += 1;
+        checked_inc(local_idx, "IDF local sketch entity index")?;
+        checked_inc(&mut self.emitted_entities, "IDF emitted entity count")?;
         let eid = mint_sketch_entity_id(&format!("{sketch_key}-e{idx}"))?;
         let entity = SketchEntity {
             construction: Some(false),
@@ -746,8 +759,16 @@ impl LowerState<'_, '_> {
         let mut npth = 0i64;
         for hole in &parsed.drilled_holes {
             match hole.plating {
-                crate::parser::HolePlating::Pth => pth += 1,
-                crate::parser::HolePlating::Npth => npth += 1,
+                crate::parser::HolePlating::Pth => {
+                    pth = pth.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("IDF PTH hole count overflow".to_owned())
+                    })?;
+                }
+                crate::parser::HolePlating::Npth => {
+                    npth = npth.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("IDF NPTH hole count overflow".to_owned())
+                    })?;
+                }
             }
         }
         self.push_attr(
@@ -789,7 +810,7 @@ impl LowerState<'_, '_> {
         values: Vec<Option<AttributeValue>>,
     ) -> Result<(), CodecError> {
         let id = mint_attribute_id(&format!("a{}", self.next_attr))?;
-        self.next_attr += 1;
+        checked_inc(&mut self.next_attr, "IDF attribute index")?;
         self.ctx.charge_entities(1, "idf attribute")?;
         self.ir.model.attributes.push(SourceAttribute {
             values,

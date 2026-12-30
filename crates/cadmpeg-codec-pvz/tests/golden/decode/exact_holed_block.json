@@ -3395,7 +3395,7 @@
             "namespace": "pvz"
           }
         },
-        "message": "1 appearance references carry a 17-byte tail whose meaning is an open item (PVZ-12); the tails were not transferred",
+        "message": "1 appearance references carry a 17-byte tail whose meaning is an open item (PVZ-12); the tails were not transferred; 1 §5.2 tails decoded (word 0xffffffff x1, 0x0 x0; flag 0 x1, 1 x0; all 12-byte trailers 0xff)",
         "severity": "info"
       }
     ],

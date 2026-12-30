@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::super::borrowed_wires::serialize_feature_header;
 use super::FeatureExtrudePayload32Branch;
 use crate::om::compact::RawCompactIndex;
 use cadmpeg_core::iter_wire::IterWire;
@@ -21,8 +22,7 @@ impl Serialize for FeatureExtrudePayload32Branch {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         let frame = &self.frame;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("body_object_index", &frame.terminal().value())?;
         wire.serialize_entry("scalar", &frame.scalar().value().get())?;
         wire.serialize_entry("raw_scalar", &NativeBytes::from(frame.scalar().raw()))?;

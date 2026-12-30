@@ -215,6 +215,76 @@ fn a_flat_sheet_with_another_length_beyond_the_second_bend_does_not_agree() {
 }
 
 #[test]
+fn a_flat_sheet_agrees_when_the_folded_body_has_a_transform() {
+    let mut ir = folded(&STEP, &[]);
+    let body = ir.geometry.bodies.first_mut().expect("folded body");
+    let r = |value: f64| FiniteReal::new(value).expect("finite");
+    body.transform = Some(cadmpeg_ir::transform::Transform::from_finite_rows([
+        [r(1.0), r(0.0), r(0.0), r(10.0)],
+        [r(0.0), r(1.0), r(0.0), r(20.0)],
+        [r(0.0), r(0.0), r(1.0), r(30.0)],
+    ]));
+    let mut occurrences = (0_usize..14)
+        .map(|index| {
+            let id = FaceId::compose(
+                &cadmpeg_ir::identity_namespace!("synthetic", "polyhedron", "face"),
+                index,
+            );
+            occurrence("folded", "Face", index, id.as_str())
+        })
+        .collect::<Vec<_>>();
+    occurrences.extend(
+        ir.geometry
+            .vertices
+            .iter()
+            .enumerate()
+            .map(|(index, vertex)| occurrence("folded", "Vertex", index, vertex.id.as_str())),
+    );
+    let length = flat_length();
+    for index in 0_usize..8 {
+        let at = |bit: usize, value: f64| if (index >> bit) & 1 == 1 { value } else { 0.0 };
+        let position = Point3::new(
+            at(0, length) + 10.0,
+            at(1, WIDTH) + 20.0,
+            at(2, -2.0) + 30.0,
+        );
+        let point = PointId::compose(
+            &cadmpeg_ir::identity_namespace!("synthetic", "flat", "point"),
+            index,
+        );
+        let vertex = VertexId::compose(
+            &cadmpeg_ir::identity_namespace!("synthetic", "flat", "vertex"),
+            index,
+        );
+        occurrences.push(occurrence("flat", "Vertex", index, vertex.as_str()));
+        ir.geometry.points.push(Point::new(
+            point.clone(),
+            FinitePoint3::new(position).expect("point"),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex::new(vertex, point));
+    }
+    let flat = ReadFlat {
+        face: ReadSelection {
+            property: "baseObject".to_owned(),
+            links: vec![Some(ReadLink {
+                object: "folded".to_owned(),
+                target: None,
+                subelements: vec!["Face1".to_owned()],
+                line: ReadLinePick::None,
+            })],
+        },
+        k_factor: FiniteReal::new(K_FACTOR).expect("K-factor"),
+        sketches: false,
+    };
+    let properties = [shape_property("folded"), shape_property("flat")];
+    assert_eq!(
+        StoredShapes::new(&ir, &properties, &occurrences).settle_flat("flat", &flat),
+        Ok(())
+    );
+}
+
+#[test]
 fn a_second_bend_with_one_cylindrical_face_is_not_read() {
     for strip in [&STEP, &CHANNEL] {
         assert_eq!(

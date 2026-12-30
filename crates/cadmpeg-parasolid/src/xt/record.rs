@@ -9,6 +9,7 @@
 //! [`crate::records`]; the fixed layout values are stated by
 //! [`crate::xt::layout_profile::ParasolidFixedLayout`], which a caller hands
 //! over through [`FixedLayout`].
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
@@ -102,7 +103,13 @@ impl RecordStarts<'_> {
                 .collect(),
             Self::Nodes { records, .. } => records
                 .iter()
-                .filter(|record| stream.get(record.start..record.start + 2) == Some(&[0, code]))
+                .filter(|record| {
+                    record
+                        .start
+                        .checked_add(2)
+                        .and_then(|end| stream.get(record.start..end))
+                        == Some(&[0, code])
+                })
                 .map(|record| (record.start, Some(record.end)))
                 .collect(),
         }

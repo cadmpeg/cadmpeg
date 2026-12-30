@@ -109,9 +109,7 @@ pub(crate) fn bind(
                 read = false;
                 break;
             };
-            let previous = scope
-                .previous_history_state_id()
-                .or_else(|| lookup.previous(Some(history), state));
+            let previous = super::binding_histories::previous_state(scope, &lookup, Some(history));
             if previous.is_some_and(|previous| ages.commits(identities, previous, state)) {
                 selected.push(history);
             }
@@ -120,27 +118,37 @@ pub(crate) fn bind(
             open.push((index, state, selected));
         }
     }
+    let mut selected = open
+        .iter()
+        .map(|(_, state, candidates)| candidates.iter().map(|&h| (h, *state)).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    settle(&mut selected);
+    for ((index, _, _), selected) in open.into_iter().zip(selected) {
+        if let [(history, _)] = selected.as_slice() {
+            scopes[index].identity_history =
+                historical_brep_source(&histories[*history].id).map(str::to_owned);
+        }
+    }
+}
+
+/// Remove every candidate that another entry already holds alone, repeating
+/// until no list shrinks.
+pub(super) fn settle<K: Ord + Copy>(open: &mut [Vec<K>]) {
     let mut taken = BTreeSet::new();
     loop {
         let before = taken.len();
-        for (_, state, selected) in &open {
-            if let [history] = selected.as_slice() {
-                taken.insert((*history, *state));
+        for candidates in open.iter() {
+            if let [only] = candidates.as_slice() {
+                taken.insert(*only);
             }
         }
         if taken.len() == before {
             break;
         }
-        for (_, state, selected) in &mut open {
-            if selected.len() > 1 {
-                selected.retain(|history| !taken.contains(&(*history, *state)));
+        for candidates in open.iter_mut() {
+            if candidates.len() > 1 {
+                candidates.retain(|candidate| !taken.contains(candidate));
             }
-        }
-    }
-    for (index, _, selected) in open {
-        if let [history] = selected.as_slice() {
-            scopes[index].identity_history =
-                historical_brep_source(&histories[*history].id).map(str::to_owned);
         }
     }
 }

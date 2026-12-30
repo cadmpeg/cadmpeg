@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded SVG template subset with explicit refusals for other constructs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -244,6 +245,14 @@ fn point(x: f64, y: f64, height: f64) -> Option<FiniteVector<2>> {
     FiniteVector::new([x, height - y])
 }
 
+fn point_attr(node: Node<'_, '_>, x: &str, y: &str, height: f64) -> Option<FiniteVector<2>> {
+    point(
+        number(node, x, Some(0.0))?,
+        number(node, y, Some(0.0))?,
+        height,
+    )
+}
+
 fn rectangle(node: Node<'_, '_>, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
     let x = number(node, "x", Some(0.0))?;
     let y = number(node, "y", Some(0.0))?;
@@ -265,27 +274,15 @@ fn rectangle(node: Node<'_, '_>, height: f64) -> Option<Vec<DrawingCurveGeometry
 
 fn circle(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
     Some(DrawingCurveGeometry::Circle {
-        center: point(
-            number(node, "cx", Some(0.0))?,
-            number(node, "cy", Some(0.0))?,
-            height,
-        )?,
+        center: point_attr(node, "cx", "cy", height)?,
         radius: PositiveLength::new(number(node, "r", None)?)?,
     })
 }
 
 fn line(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
     Some(DrawingCurveGeometry::Line {
-        start: point(
-            number(node, "x1", Some(0.0))?,
-            number(node, "y1", Some(0.0))?,
-            height,
-        )?,
-        end: point(
-            number(node, "x2", Some(0.0))?,
-            number(node, "y2", Some(0.0))?,
-            height,
-        )?,
+        start: point_attr(node, "x1", "y1", height)?,
+        end: point_attr(node, "x2", "y2", height)?,
     })
 }
 
@@ -298,7 +295,7 @@ fn numbers(text: &str) -> Option<Vec<f64>> {
 
 fn polyline(node: Node<'_, '_>, height: f64, closed: bool) -> Option<Vec<DrawingCurveGeometry>> {
     let values = numbers(node.attribute("points")?)?;
-    if values.len() < 4 || values.len() % 2 != 0 {
+    if values.len() < 4 || !values.len().is_multiple_of(2) {
         return None;
     }
     let points = values
@@ -346,21 +343,51 @@ fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
-    let mut expanded = String::new();
-    for character in text.chars() {
-        if character.is_ascii_alphabetic() {
-            expanded.push(' ');
-            expanded.push(character);
-            expanded.push(' ');
-        } else {
-            expanded.push(character);
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        while bytes
+            .get(i)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b',')
+        {
+            i = i.checked_add(1)?;
         }
+        if i == bytes.len() {
+            break;
+        }
+        let start = i;
+        if bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
+            i = i.checked_add(1)?;
+        } else {
+            while let Some(&byte) = bytes.get(i) {
+                if byte.is_ascii_whitespace() || byte == b',' {
+                    break;
+                }
+                if matches!(byte, b'e' | b'E')
+                    && i > start
+                    && i.checked_sub(1)
+                        .and_then(|prev| bytes.get(prev))
+                        .is_some_and(|prev| prev.is_ascii_digit() || *prev == b'.')
+                {
+                    if let Some(&next) = i.checked_add(1).and_then(|idx| bytes.get(idx)) {
+                        if next.is_ascii_digit() || matches!(next, b'+' | b'-') {
+                            let step =
+                                1_usize.checked_add(usize::from(matches!(next, b'+' | b'-')))?;
+                            i = i.checked_add(step)?;
+                            continue;
+                        }
+                    }
+                }
+                if byte.is_ascii_alphabetic() {
+                    break;
+                }
+                i = i.checked_add(1)?;
+            }
+        }
+        tokens.push(text.get(start..i)?);
     }
-    let tokens = expanded
-        .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    let mut index = 0;
+    let mut index: usize = 0;
     let mut command = "";
     let mut current = [0.0, 0.0];
     let mut start: Option<[f64; 2]> = None;
@@ -371,7 +398,7 @@ fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
             .all(|character| character.is_ascii_alphabetic())
         {
             command = token;
-            index += 1;
+            index = index.checked_add(1)?;
             if index == tokens.len() && !matches!(command, "Z" | "z") {
                 return None;
             }
@@ -388,7 +415,7 @@ fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
         }
         let mut next_number = || {
             let value = parse_finite(tokens.get(index)?)?;
-            index += 1;
+            index = index.checked_add(1)?;
             Some(value)
         };
         if matches!(command, "A" | "a") {
@@ -474,9 +501,9 @@ fn circular_arc(
         .to_degrees();
     let last = (center[1] - end[1]).atan2(end[0] - center[0]).to_degrees();
     let angle = if sweep {
-        -((first - last).rem_euclid(360.0))
+        -(f64::rem_euclid(first - last, 360.0))
     } else {
-        (last - first).rem_euclid(360.0)
+        f64::rem_euclid(last - first, 360.0)
     };
     if angle == 0.0 {
         return None;

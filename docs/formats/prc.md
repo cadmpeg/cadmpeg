@@ -18,6 +18,18 @@ A 3D PDF embeds a PRC stream in one of two PDF stream structures:
 
 PDF files that contain neither a `/Subtype /PRC` stream nor an embedded stream opening with a valid PRC header (including 2D PDFs and U3D-only 3D PDFs with `/Subtype /U3D`) are outside the PRC format.
 
+### 1.2 3D PDF annotations, views, and occurrence identity
+
+Alongside `/Subtype /PRC` streams, 3D PDF containers carry ISO 32000-1 §13.6 indirect dictionaries:
+
+- **3D annotations (`/Subtype /3D`):** Reference a 3D stream via `/3DD N G R`, optional activation settings via `/3DA`, a default view via `/3DV N G R`, and a view array via `/3DVA [ N G R ... ]`.
+- **3D views (`/Type /3DView`):** Carry display names (`/XN`, `/IN`), camera-to-world basis and eye position (`/C2W`), center of orbit (`/CO`), projection (`/P`, perspective `/FOV` or orthographic `/OS`), node overrides (`/NA` referencing `/Type /3DNode` dictionaries with `/N`, `/V`, `/O`, `/M`), and cross-sections (`/SA` referencing `/Type /3DCrossSection` dictionaries with `/C`, `/O`, `/PO`, `/IV`).
+- **Graphic callouts:** Markup annotations (`/FreeText`, `/Text`, `/Callout`, `/Markup`, `/Highlight`) may reference `/3DV` and `/3DNode`, but remain graphic-only and never establish semantic PMI requirements.
+
+Stream, annotation, view, node, and cross-section identity follows owning PDF object numbers `(obj, gen)` and indirect references resolved over the document object index regardless of object order. Missing or failed targets are reported explicitly without substituting another readable stream or view. In mixed containers, non-PRC 3D payloads (such as `/Subtype /U3D` or other `/Type /3D` subtypes) are recorded separately from PRC streams.
+
+When comparing a selected 3D PDF view against an external product assembly (such as a STEP AP242 delivery), association requires explicit persistent-ID mappings. Matching filenames, part labels, camera display names, callout text, or spatial proximity never establish or reattach an occurrence association. Exact geometry, semantic PMI, and occurrence association losses are tracked separately. The PRC codec is currently decode-only and refuses unsupported lossless write requests.
+
 ## 2. PRC binary framing
 
 All fixed-width header fields in ISO 14739-1 are little-endian unsigned integers.

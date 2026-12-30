@@ -7,40 +7,66 @@ use crate::om::scalar::ShiftedBinary64;
 use serde::{Deserialize, Serialize};
 
 /// Exact cross-block scalar lane selected by a point-construction header.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "FeaturePointConstructionScalarLaneWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(in crate::native) struct FeaturePointConstructionScalarLane {
     pub(in crate::native) id: String,
     pub(in crate::native) operation_label: String,
     pub(super) construction_header: String,
     pub(super) data_blocks: [String; 2],
+    #[serde(flatten)]
+    pub(super) values: PointScalarLaneValues,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PointScalarLaneValues {
     pub(super) scalars: [ShiftedBinary64; 6],
     pub(super) positions: PointScalarPositions,
 }
 
-#[derive(Serialize)]
-struct FeaturePointConstructionScalarLaneRef<'a> {
-    id: &'a str,
-    operation_label: &'a str,
-    construction_header: &'a str,
-    data_blocks: &'a [String; 2],
+#[derive(Serialize, Deserialize)]
+struct PointScalarLaneValuesWire {
     values: [f64; 6],
     raw_values: [NativeBytes<[u8; 8]>; 6],
     source_offsets: [u64; 6],
 }
 
-impl Serialize for FeaturePointConstructionScalarLane {
+impl Serialize for PointScalarLaneValues {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        FeaturePointConstructionScalarLaneRef {
-            id: &self.id,
-            operation_label: &self.operation_label,
-            construction_header: &self.construction_header,
-            data_blocks: &self.data_blocks,
+        PointScalarLaneValuesWire {
             values: self.scalars.map(|scalar| scalar.value().get()),
-            raw_values: (self.scalars.map(ShiftedBinary64::raw)).map(Into::into),
+            raw_values: self.scalars.map(ShiftedBinary64::raw).map(Into::into),
             source_offsets: self.positions.source_offsets(),
         }
         .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PointScalarLaneValues {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = PointScalarLaneValuesWire::deserialize(deserializer)?;
+        let [first, second, third, fourth, fifth, sixth] = std::array::from_fn::<_, 6, _>(|i| {
+            ShiftedBinary64::from_wire(wire.values[i], *wire.raw_values[i])
+                .map_err(|error| format!("values/raw_values[{i}]: {error}"))
+        });
+        let scalars = [
+            first.map_err(serde::de::Error::custom)?,
+            second.map_err(serde::de::Error::custom)?,
+            third.map_err(serde::de::Error::custom)?,
+            fourth.map_err(serde::de::Error::custom)?,
+            fifth.map_err(serde::de::Error::custom)?,
+            sixth.map_err(serde::de::Error::custom)?,
+        ];
+        let target_source_offset = wire.source_offsets[1].checked_sub(5).ok_or_else(|| {
+            serde::de::Error::custom("source_offsets[1]: target prefix underflow")
+        })?;
+        let positions = PointScalarPositions::new(wire.source_offsets[0], target_source_offset)
+            .map_err(serde::de::Error::custom)?;
+        if positions.source_offsets() != wire.source_offsets {
+            return Err(serde::de::Error::custom(
+                "source_offsets: inconsistent point scalar lane positions",
+            ));
+        }
+        Ok(Self { scalars, positions })
     }
 }
 
@@ -72,68 +98,6 @@ impl PointScalarPositions {
                 self.target_source_offset + 5 + (cadmpeg_core::decode::u64_from_index(slot) - 1) * 8
             }
         })
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct FeaturePointConstructionScalarLaneWire {
-    /// Globally unique point-construction scalar-lane identity.
-    id: String,
-    /// Owning `POINT` operation label.
-    operation_label: String,
-    /// Header selecting this lane.
-    construction_header: String,
-    /// Preceding and target data blocks in byte order.
-    data_blocks: [String; 2],
-    /// Six finite scalar values in byte order.
-    values: [f64; 6],
-    /// Exact shifted-binary64 encodings in byte order.
-    raw_values: [NativeBytes<[u8; 8]>; 6],
-    /// Absolute file offsets of the six scalar markers.
-    source_offsets: [u64; 6],
-}
-
-#[cfg(test)]
-impl From<FeaturePointConstructionScalarLane> for FeaturePointConstructionScalarLaneWire {
-    fn from(lane: FeaturePointConstructionScalarLane) -> Self {
-        let source_offsets = lane.positions.source_offsets();
-        Self {
-            id: lane.id,
-            operation_label: lane.operation_label,
-            construction_header: lane.construction_header,
-            data_blocks: lane.data_blocks,
-            values: lane.scalars.map(|scalar| scalar.value().get()),
-            raw_values: (lane.scalars.map(ShiftedBinary64::raw)).map(Into::into),
-            source_offsets,
-        }
-    }
-}
-
-impl TryFrom<FeaturePointConstructionScalarLaneWire> for FeaturePointConstructionScalarLane {
-    type Error = String;
-
-    fn try_from(wire: FeaturePointConstructionScalarLaneWire) -> Result<Self, Self::Error> {
-        let [first, second, third, fourth, fifth, sixth] = std::array::from_fn::<_, 6, _>(|i| {
-            ShiftedBinary64::from_wire(wire.values[i], *wire.raw_values[i])
-                .map_err(|error| format!("values/raw_values[{i}]: {error}"))
-        });
-        let scalars = [first?, second?, third?, fourth?, fifth?, sixth?];
-        let target_source_offset = wire.source_offsets[1]
-            .checked_sub(5)
-            .ok_or("source_offsets[1]: target prefix underflow")?;
-        let positions = PointScalarPositions::new(wire.source_offsets[0], target_source_offset)?;
-        let lane = Self {
-            id: wire.id,
-            operation_label: wire.operation_label,
-            construction_header: wire.construction_header,
-            data_blocks: wire.data_blocks,
-            scalars,
-            positions,
-        };
-        if lane.positions.source_offsets() != wire.source_offsets {
-            return Err("source_offsets: inconsistent point scalar lane positions".into());
-        }
-        Ok(lane)
     }
 }
 

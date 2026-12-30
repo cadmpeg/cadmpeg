@@ -38,6 +38,7 @@ pub(crate) enum ScopeHistoryPredecessor<'a> {
     None,
     Scope(&'a DesignParameterScope),
     Ambiguous,
+    Cyclic,
 }
 
 pub(crate) enum ScopeHistoryBinding {
@@ -223,20 +224,17 @@ impl<'a> ScopeHistoryGraph<'a> {
                 return Ok(ScopeHistoryPredecessor::Ambiguous);
             };
             if candidate.id == scope.id {
-                if visited.is_empty() {
-                    return Ok(ScopeHistoryPredecessor::None);
-                }
-                return Err(CodecError::Malformed(
-                    "Design scope history-state dependency is cyclic".into(),
-                ));
+                return Ok(if visited.is_empty() {
+                    ScopeHistoryPredecessor::None
+                } else {
+                    ScopeHistoryPredecessor::Cyclic
+                });
             }
             if projected(candidate) {
                 return Ok(ScopeHistoryPredecessor::Scope(candidate));
             }
             if !visited.insert(candidate.id.as_str()) {
-                return Err(CodecError::Malformed(
-                    "Design scope history-state dependency is cyclic".into(),
-                ));
+                return Ok(ScopeHistoryPredecessor::Cyclic);
             }
             let Some(previous_state_id) = candidate.previous_history_state_id() else {
                 return Ok(ScopeHistoryPredecessor::None);

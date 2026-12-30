@@ -5,6 +5,7 @@
 //! straight edge, arc, straight edge.
 //!
 //! Stored lengths are metres; the values returned are metres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -52,7 +53,7 @@ fn layer_face(bytes: &[u8], at: usize) -> Option<(f64, f64, f64)> {
         let vector = next.checked_add(bend_arc::RADIUS_VECTOR)?;
         let mut sum = 0.0_f64;
         for axis in 0..3_usize {
-            let value = View::f64_le_at(bytes, vector.checked_add(axis * 8)?)?;
+            let value = View::f64_le_at(bytes, vector.checked_add(axis.checked_mul(8)?)?)?;
             sum += value * value;
         }
         *radius = sum.sqrt();

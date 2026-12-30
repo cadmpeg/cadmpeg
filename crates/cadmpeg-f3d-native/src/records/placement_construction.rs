@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned placement operands and their complete source encodings.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::native::bytes::NativeBytes;

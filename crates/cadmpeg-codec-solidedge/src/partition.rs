@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parasolid stream framing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{ParseError, View};
@@ -207,9 +209,9 @@ pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     };
     let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|byte| byte.is_ascii_digit());
     let prefix_match = |prefix: &str| {
-        (stem.len() > prefix.len() && stem[..prefix.len()].eq_ignore_ascii_case(prefix))
-            .then(|| &stem[prefix.len()..])
-            .filter(|index| is_digits(index))
+        let head = stem.get(..prefix.len())?;
+        let index = stem.get(prefix.len()..)?;
+        (head.eq_ignore_ascii_case(prefix) && is_digits(index)).then_some(index)
     };
     if let Some(index) = prefix_match("STREAM") {
         return Some(Stream {
@@ -462,6 +464,8 @@ mod tests {
             "PARASOLID/CNSTRCT0.D_B",
             "PARASOLID/SKETCH.P_B",
             "PARASOLID/a\u{00e9}bxy",
+            "PARASOLID/aaaaa\u{00e9}.P_B",
+            "PARASOLID/aaaaaa\u{00e9}.P_B",
         ] {
             assert_eq!(content(path), None, "{path}");
         }

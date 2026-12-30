@@ -613,7 +613,7 @@ fn build_extent_extrusion(
             .filter(|note| note.code.local_code()
                 == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code())
             .count(),
-        usize::from(plane_side_assumed)
+        usize::from(plane_side_assumed && projected.is_some())
     );
     losses.retain(|note| {
         note.code.local_code()
@@ -635,7 +635,15 @@ fn build_extent_extrusion(
                         .code()
             })
             .count();
-        assert_eq!(losses.len(), profile_losses + bound_losses);
+        let operand_losses = losses
+            .iter()
+            .filter(|note| {
+                note.code.local_code()
+                    == crate::loss::InventorLossCode::FeatureExtrusionOperandsNative.code()
+            })
+            .count();
+        assert_eq!(losses.len(), profile_losses + bound_losses + operand_losses);
+        assert_eq!(operand_losses, usize::from(projected.is_none()));
         assert_eq!(
             bound_losses,
             usize::from(projected.is_some() && solid_input != SolidInput::None)

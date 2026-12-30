@@ -5,6 +5,8 @@
 //! Each spec maps to the statement the text encoding states for it, so
 //! composition and the model read both encodings through one tree.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;

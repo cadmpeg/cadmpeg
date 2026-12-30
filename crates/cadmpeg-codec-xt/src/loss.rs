@@ -44,11 +44,12 @@ pub(crate) enum XtLossCode {
     KernelSchemaBaseUnestablished,
     KernelSchemaFieldsAssumed,
     SourceKernelDialectUnverified,
-    SourceDialectLayerCollision,
     SourceTextStreamStopped,
     SourceBareStreamUnframed,
+    SourceNonTransmitGuise,
     KernelTextReadingAssumed,
     MetadataAttributeUnresolved,
+    MetadataAttributeTextNonUtf8,
     AssemblyInstanceUnplaced,
     AssemblyPlacementAssumed,
     AssemblyRootPartAssumed,
@@ -109,11 +110,12 @@ impl XtLossCode {
         Self::KernelSchemaBaseUnestablished,
         Self::KernelSchemaFieldsAssumed,
         Self::SourceKernelDialectUnverified,
-        Self::SourceDialectLayerCollision,
         Self::SourceTextStreamStopped,
         Self::SourceBareStreamUnframed,
+        Self::SourceNonTransmitGuise,
         Self::KernelTextReadingAssumed,
         Self::MetadataAttributeUnresolved,
+        Self::MetadataAttributeTextNonUtf8,
         Self::AssemblyInstanceUnplaced,
         Self::AssemblyPlacementAssumed,
         Self::AssemblyRootPartAssumed,
@@ -173,11 +175,12 @@ impl XtLossCode {
             Self::KernelSchemaBaseUnestablished => "kernel.schema-base-unestablished",
             Self::KernelSchemaFieldsAssumed => "kernel.schema-fields-assumed",
             Self::SourceKernelDialectUnverified => "source.kernel-dialect-unverified",
-            Self::SourceDialectLayerCollision => "source.dialect-layer-collision",
             Self::SourceTextStreamStopped => "source.text-stream-stopped",
             Self::SourceBareStreamUnframed => "source.bare-stream-unframed",
+            Self::SourceNonTransmitGuise => "source.non-transmit-guise",
             Self::KernelTextReadingAssumed => "kernel.text-reading-assumed",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
+            Self::MetadataAttributeTextNonUtf8 => "metadata.attribute-text-non-utf8",
             Self::AssemblyInstanceUnplaced => "assembly.instance-unplaced",
             Self::AssemblyPlacementAssumed => "assembly.placement-assumed",
             Self::AssemblyRootPartAssumed => "assembly.root-part-assumed",
@@ -238,11 +241,12 @@ impl XtLossCode {
             | Self::KernelSchemaBaseUnestablished
             | Self::KernelSchemaFieldsAssumed
             | Self::SourceKernelDialectUnverified
-            | Self::SourceDialectLayerCollision
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
+            | Self::SourceNonTransmitGuise
             | Self::KernelTextReadingAssumed
             | Self::MetadataAttributeUnresolved
+            | Self::MetadataAttributeTextNonUtf8
             | Self::AssemblyInstanceUnplaced
             | Self::AssemblyPlacementAssumed
             | Self::AssemblyRootPartAssumed
@@ -282,7 +286,7 @@ impl XtLossCode {
         match self {
             Self::HeaderFormatUndeclared
             | Self::HeaderMetadataNoncanonical
-            | Self::SourceDialectLayerCollision => LossTaxonomy::NoncanonicalSourceSyntax,
+            | Self::MetadataAttributeTextNonUtf8 => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceKernelDialectUnverified
             | Self::KernelSchemaFieldsAssumed
             | Self::KernelTextReadingAssumed => LossTaxonomy::SourceDialectUnverified,
@@ -307,6 +311,7 @@ impl XtLossCode {
             | Self::KernelSchemaBaseUnestablished
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
+            | Self::SourceNonTransmitGuise
             | Self::MetadataAttributeUnresolved
             | Self::WriterUnreferencedCarrierOmitted
             | Self::WriterPcurveOmitted
@@ -379,6 +384,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. }
         | XtLoss::CarrierMeshNotTransferred { .. }
+        | XtLoss::CarrierSurfaceProfileUnresolved { .. }
         | XtLoss::CarrierPolylineNotTransferred { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,

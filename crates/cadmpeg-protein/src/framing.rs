@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Paged logical-record framing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::layout::{continuation_page, instance_stream_header, record_start_page, terminal_page};
 use crate::{CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER};
+
+const MIN_STREAM_LEN: usize = STREAM_HEADER_LEN + PAGE_SIZE;
+const FIRST_PAGE_PAYLOAD: usize = PAGE_SIZE - 4;
+const CONTINUATION_BODY_LEN: usize = PAGE_SIZE - continuation_page::BODY;
 
 /// One exact logical record recovered from the `InstanceProperties` page
 /// framing.
@@ -37,11 +42,14 @@ impl RecordFrame {
 /// offset 4. Every record is returned with the opening marker restored so
 /// record offsets match the on-page layout.
 pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
-    if bytes.len() < STREAM_HEADER_LEN + PAGE_SIZE {
+    let Some(pages) = bytes
+        .get(STREAM_HEADER_LEN..)
+        .filter(|pages| pages.len() >= PAGE_SIZE)
+    else {
         return Err(CodecError::Malformed(
             "Protein page stream is shorter than its header and one page".into(),
         ));
-    }
+    };
     if View::u16_le_at(bytes, instance_stream_header::DECLARED_SIZE).map(usize::from)
         != Some(PAGE_SIZE)
     {
@@ -49,7 +57,7 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
             "Protein declared page size is invalid".into(),
         ));
     }
-    if !(bytes.len() - STREAM_HEADER_LEN).is_multiple_of(PAGE_SIZE) {
+    if !pages.len().is_multiple_of(PAGE_SIZE) {
         return Err(CodecError::Malformed(
             "Protein page stream has a partial trailing page".into(),
         ));
@@ -57,7 +65,7 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
     let mut records = Vec::new();
     let mut current: Option<RecordFrame> = None;
     let mut logical_offset = 0usize;
-    for page in bytes[STREAM_HEADER_LEN..].chunks_exact(PAGE_SIZE) {
+    for page in pages.chunks_exact(PAGE_SIZE) {
         let (payload, terminal) = if page.get(terminal_page::MARKER..terminal_page::USED)
             == Some(TERMINAL_MARKER)
         {
@@ -66,7 +74,8 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
                     CodecError::Malformed("Protein terminal used-byte count is truncated".into())
                 })?);
             let payload = page
-                .get(terminal_page::BODY..terminal_page::BODY + used)
+                .get(terminal_page::BODY..)
+                .and_then(|body| body.get(..used))
                 .ok_or_else(|| {
                     CodecError::Malformed("Protein terminal payload is truncated".into())
                 })?;
@@ -146,16 +155,17 @@ pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
         .to_vec();
     bytes.extend_from_slice(&[0xff; 8]);
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    let first = logical.len().min(PAGE_SIZE - 4);
+    let first = logical.len().min(FIRST_PAGE_PAYLOAD);
+    let (head, mut rest) = logical.split_at(first);
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&logical[..first]);
-    bytes.resize(STREAM_HEADER_LEN + PAGE_SIZE, 0);
-    let mut rest = &logical[first..];
-    while rest.len() > PAGE_SIZE - 8 {
+    bytes.extend_from_slice(head);
+    bytes.resize(MIN_STREAM_LEN, 0);
+    while rest.len() > CONTINUATION_BODY_LEN {
+        let (body, tail) = rest.split_at(CONTINUATION_BODY_LEN);
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(CONTINUATION_MARKER);
-        bytes.extend_from_slice(&rest[..PAGE_SIZE - 8]);
-        rest = &rest[PAGE_SIZE - 8..];
+        bytes.extend_from_slice(body);
+        rest = tail;
     }
     if !rest.is_empty() {
         bytes.extend_from_slice(TERMINAL_MARKER);
@@ -164,7 +174,17 @@ pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
         bytes.extend_from_slice(&length.to_le_bytes());
         bytes.extend_from_slice(&0u16.to_le_bytes());
         bytes.extend_from_slice(rest);
-        let end = STREAM_HEADER_LEN + (bytes.len() - STREAM_HEADER_LEN).next_multiple_of(PAGE_SIZE);
+        let payload_len = bytes.len().checked_sub(STREAM_HEADER_LEN).ok_or_else(|| {
+            CodecError::Malformed("Protein page stream is shorter than its header".into())
+        })?;
+        let padded_len = payload_len
+            .checked_next_multiple_of(PAGE_SIZE)
+            .ok_or_else(|| {
+                CodecError::Malformed("Protein page stream length overflows usize".into())
+            })?;
+        let end = STREAM_HEADER_LEN.checked_add(padded_len).ok_or_else(|| {
+            CodecError::Malformed("Protein page stream length overflows usize".into())
+        })?;
         bytes.resize(end, 0);
     }
     Ok(bytes)

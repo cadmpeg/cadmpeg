@@ -23,6 +23,28 @@ pub(super) fn reference_lane_faces(
     reference_lane_faces_by(lane, NameReferences::Union)
 }
 
+/// Whether the distinct `selector_offset` groups of `lane` share no face.
+pub(super) fn lane_names_disjoint(
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+) -> bool {
+    let mut first_selector: Option<u64> = None;
+    let mut multiple_selectors = false;
+    for reference in lane {
+        if crate::design::face_resolve::effective_faces(reference).is_empty() {
+            continue;
+        }
+        match first_selector {
+            None => first_selector = Some(reference.selector_offset),
+            Some(first) if first != reference.selector_offset => {
+                multiple_selectors = true;
+                break;
+            }
+            Some(_) => {}
+        }
+    }
+    multiple_selectors && reference_lane_faces(lane).disjoint_names
+}
+
 pub(super) fn reference_lane_faces_by(
     lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     combine: NameReferences,
