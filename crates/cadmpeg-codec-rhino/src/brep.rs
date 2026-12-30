@@ -3712,7 +3712,7 @@ mod tests {
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
         let (sides, regions, nested, loaded) =
-            read_regions(&bytes, &mut reader, ArchiveVersion::V5, 1, &mut warnings)
+            super::read_regions(&bytes, &mut reader, ArchiveVersion::V5, 1, &mut warnings)
                 .expect("short region wrapper must be discarded, not fail");
         assert!(sides.is_empty());
         assert!(regions.is_empty());

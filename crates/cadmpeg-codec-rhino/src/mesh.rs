@@ -2716,8 +2716,8 @@ mod tests {
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
         let mut budget = MeshBudget::new();
-        let (count, values) = with_expand_policy(&bytes, DecodePolicy::service(), |expand| {
-            super::read_double_chunk(
+        with_expand_policy(&bytes, DecodePolicy::service(), |expand| {
+            let (count, values) = super::read_double_chunk(
                 expand,
                 &mut reader,
                 ArchiveVersion::V5,
@@ -2725,10 +2725,10 @@ mod tests {
                 0,
                 &mut budget,
             )
-        })
-        .expect("short double-vertex chunk must fall back, not fail");
-        assert_eq!(count, 0);
-        assert!(values.is_none());
+            .expect("short double-vertex chunk must fall back, not fail");
+            assert_eq!(count, 0);
+            assert!(values.is_none());
+        });
         assert!(
             !warnings.is_empty(),
             "expected warning for short double-vertex chunk"

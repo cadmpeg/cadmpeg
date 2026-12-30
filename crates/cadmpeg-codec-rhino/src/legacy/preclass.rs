@@ -253,12 +253,12 @@ pub(super) fn brep(
             items.retain(|index| kept_at(keep, *index));
             items.iter_mut().for_each(|index| moved(places, index));
         };
-        let old_positions = |keep: &[bool]| {
+        fn old_positions(keep: &[bool]) -> impl Iterator<Item = usize> + '_ {
             keep.iter()
                 .enumerate()
                 .filter(|(_, kept)| **kept)
                 .map(|(old_pos, _)| old_pos)
-        };
+        }
         let update_stated = |stated: &mut i32, old_pos: usize, new_pos: i32| {
             if i32::try_from(old_pos).ok() == Some(*stated) {
                 *stated = new_pos;
