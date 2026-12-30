@@ -353,7 +353,42 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn relationship_targets(&self, name: &str) -> Vec<String> {
-        self.composed_relationship_targets(name, Site::map_path)
+        self.relationship_targets_checked(name).0
+    }
+
+    /// The composed targets of relationship `name`, and whether composing it
+    /// left any authored target unmapped across a reference boundary.
+    pub(crate) fn relationship_targets_checked(&self, name: &str) -> (Vec<String>, bool) {
+        let statements = |site: &Site<'l>| {
+            site.body
+                .properties
+                .iter()
+                .filter_map(|property| match property {
+                    PropertySpec::Relationship(relationship) if relationship.name == name => {
+                        relationship_paths(relationship).map(|paths| (relationship.list_op, paths))
+                    }
+                    _ => None,
+                })
+                .map(|(op, paths)| {
+                    let mapped = paths
+                        .into_iter()
+                        .map(|path| site.map_path(path).ok_or_else(|| path.to_owned()))
+                        .collect();
+                    (op, mapped)
+                })
+                .collect()
+        };
+        let composed = composed_list(&self.sites, statements, |item| match item {
+            Ok(path) | Err(path) => path.as_str(),
+        });
+        let (mut mapped, mut has_unmapped) = (Vec::new(), false);
+        for item in composed {
+            match item {
+                Ok(path) => mapped.push(path),
+                Err(_) => has_unmapped = true,
+            }
+        }
+        (mapped, has_unmapped)
     }
 
     fn composed_relationship_targets(

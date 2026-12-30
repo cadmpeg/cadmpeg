@@ -99,6 +99,20 @@ pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<
     scalar(prim, name, issues, "expected one token", Typed::texts)
 }
 
+/// Matches `stated` against `choices`, and names one that is not allowed.
+pub(crate) fn choose<T: Copy>(
+    stated: &str,
+    name: &str,
+    choices: &[(&str, T)],
+    unread: &mut Vec<String>,
+) -> Option<T> {
+    let found = choices.iter().find(|(token, _)| *token == stated);
+    if found.is_none() {
+        unread.push(format!("{name} ({stated})"));
+    }
+    found.map(|(_, value)| *value)
+}
+
 /// Reads a token that must be one of `choices`, and names one that is not.
 pub(crate) fn choice<T: Copy>(
     prim: &Prim<'_>,
@@ -108,11 +122,7 @@ pub(crate) fn choice<T: Copy>(
     unread: &mut Vec<String>,
 ) -> Option<T> {
     let stated = token(prim, name, issues)?;
-    let found = choices.iter().find(|(token, _)| *token == stated);
-    if found.is_none() {
-        unread.push(format!("{name} ({stated})"));
-    }
-    found.map(|(_, value)| *value)
+    choose(&stated, name, choices, unread)
 }
 
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {

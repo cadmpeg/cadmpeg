@@ -124,6 +124,7 @@ pub(crate) struct JointData {
     pub(crate) bool_options: Vec<(String, bool)>,
     pub(crate) ratio: Option<f64>,
     pub(crate) coupled: Vec<Option<String>>,
+    pub(crate) coupled_ambiguous: bool,
     pub(crate) dropped: Vec<String>,
 }
 
@@ -187,19 +188,16 @@ fn tuple<const N: usize>(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Op
     Some(out)
 }
 
-fn single_target(prim: &Prim<'_>, name: &str) -> Option<String> {
-    match prim.relationship_targets(name).as_slice() {
-        [target] => Some(target.clone()),
-        _ => None,
+/// The single prim target that a relationship names, or `Err(())` when it
+/// names more than one target or leaves an authored target unmapped.
+fn single_target(prim: &Prim<'_>, name: &str) -> Result<Option<String>, ()> {
+    let (targets, unmapped) = prim.relationship_targets_checked(name);
+    if unmapped {
+        return Err(());
     }
-}
-
-/// The body that a side of a joint names, or the error that it does not name
-/// one prim of the stage.
-fn body(prim: &Prim<'_>, name: &str) -> Result<Option<String>, ()> {
-    match prim.relationship_targets(name).as_slice() {
+    match targets.as_slice() {
         [target] => Ok(Some(target.clone())),
-        [] if prim.authored_relationship_targets(name).is_empty() => Ok(None),
+        [] => Ok(None),
         _ => Err(()),
     }
 }
@@ -287,9 +285,22 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         .map(str::to_owned)
         .collect();
     dropped.append(&mut unread);
+    let couple = |names: [&str; 2]| {
+        let pair = names.map(|name| single_target(prim, name));
+        let ambiguous = pair.iter().any(Result::is_err);
+        (
+            pair.into_iter().map(|r| r.ok().flatten()).collect(),
+            ambiguous,
+        )
+    };
+    let (coupled, coupled_ambiguous) = match kind {
+        JointType::Gear => couple(["physics:hinge0", "physics:hinge1"]),
+        JointType::RackPinion => couple(["physics:hinge", "physics:prismatic"]),
+        _ => (Vec::new(), false),
+    };
     JointData {
         kind,
-        bodies: match ["physics:body0", "physics:body1"].map(|name| body(prim, name)) {
+        bodies: match ["physics:body0", "physics:body1"].map(|name| single_target(prim, name)) {
             [Ok(first), Ok(second)] => Some([first, second]),
             _ => None,
         },
@@ -335,17 +346,8 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
             _ => None,
         }
         .map(|[ratio]| ratio),
-        coupled: match kind {
-            JointType::Gear => vec![
-                single_target(prim, "physics:hinge0"),
-                single_target(prim, "physics:hinge1"),
-            ],
-            JointType::RackPinion => vec![
-                single_target(prim, "physics:hinge"),
-                single_target(prim, "physics:prismatic"),
-            ],
-            _ => Vec::new(),
-        },
+        coupled,
+        coupled_ambiguous,
         dropped,
     }
 }

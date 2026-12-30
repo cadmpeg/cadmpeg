@@ -1930,37 +1930,30 @@ def Xform "Placed" (
     let files = crate::test_support::Files(vec![("sub.usda", referenced.as_bytes())]);
     let decoded = crate::test_support::decode_with(root, &files);
     let split_id = crate::ids::joint("/Placed/Split");
+    let split_feature = crate::ids::joint_feature("/Placed/Split");
     let gear_id = crate::ids::joint("/Placed/Gear");
     assert!(
-        !decoded
+        decoded
             .ir()
-            .model
-            .joints
+            .design
+            .features
             .iter()
-            .any(|joint| joint.id == split_id),
+            .all(|feature| feature.id != split_feature),
         "Split joint should be rejected"
     );
-    let given_up = &decoded.report().losses;
+    let losses = &decoded.report().losses;
     assert!(
-        decoded
-            .ir()
-            .unknown
-            .given_up
-            .iter()
-            .any(|record| record.entity == split_id.as_str()
-                && record.cause == cadmpeg_ir::unknown::part::Cause::Unreadable),
-        "Split should be Unreadable: {:?} / {given_up:#?}",
-        decoded.ir().unknown.given_up
+        losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+                && loss.message.contains(split_id.as_str())
+        }),
+        "Split should be Unreadable: {losses:#?}"
     );
     assert!(
-        decoded
-            .ir()
-            .unknown
-            .given_up
-            .iter()
-            .any(|record| record.entity == gear_id.as_str()
-                && record.cause == cadmpeg_ir::unknown::part::Cause::Unreadable),
-        "Gear should be Unreadable: {:?} / {given_up:#?}",
-        decoded.ir().unknown.given_up
+        losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+                && loss.message.contains(gear_id.as_str())
+        }),
+        "Gear should be Unreadable: {losses:#?}"
     );
 }

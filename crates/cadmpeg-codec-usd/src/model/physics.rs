@@ -139,15 +139,38 @@ impl super::Builder<'_, '_, '_, '_> {
                 .physics_properties
                 .push(format!("{}.{name}", prim.path));
         }
+        let mut report_drops = |items: &[(&str, bool, bool)]| {
+            for &(name, authored, kept) in items {
+                if authored && !kept {
+                    self.tallies
+                        .physics_properties
+                        .push(format!("{}.{name}", prim.path));
+                }
+            }
+        };
         if schemas.contains("PhysicsRigidBodyAPI") {
             let data = crate::schema::physics::rigid_body(prim, &mut self.issues);
+            let linear_velocity = data.velocity.and_then(|[x, y, z]| {
+                FiniteVector3::new(Vector3::new(x * self.scale, y * self.scale, z * self.scale))
+            });
+            let angular_velocity = data.angular_velocity.and_then(|[x, y, z]| {
+                FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
+            });
+            report_drops(&[
+                (
+                    "physics:velocity",
+                    data.velocity.is_some(),
+                    linear_velocity.is_some(),
+                ),
+                (
+                    "physics:angularVelocity",
+                    data.angular_velocity.is_some(),
+                    angular_velocity.is_some(),
+                ),
+            ]);
             self.ir.model.rigid_bodies.push(RigidBody {
-                linear_velocity: data.velocity.and_then(|[x, y, z]| {
-                    FiniteVector3::new(Vector3::new(x * self.scale, y * self.scale, z * self.scale))
-                }),
-                angular_velocity: data.angular_velocity.and_then(|[x, y, z]| {
-                    FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
-                }),
+                linear_velocity,
+                angular_velocity,
                 ..RigidBody::new(
                     crate::ids::rigid_body(&prim.path),
                     occurrence.clone().into(),
@@ -185,18 +208,39 @@ impl super::Builder<'_, '_, '_, '_> {
                     ..PrincipalInertia::new([moments[0], moments[1], moments[2]])
                 })
             });
+            let mass = data
+                .mass
+                .and_then(|value| PositiveReal::new(value * kilograms));
+            let scaled_density = data
+                .density
+                .and_then(|value| PositiveReal::new(density(value)));
+            let center_of_mass = data.center_of_mass.and_then(|[x, y, z]| {
+                FinitePoint3::new(Point3::new(x * self.scale, y * self.scale, z * self.scale))
+            });
+            report_drops(&[
+                ("physics:mass", data.mass.is_some(), mass.is_some()),
+                (
+                    "physics:density",
+                    data.density.is_some(),
+                    scaled_density.is_some(),
+                ),
+                (
+                    "physics:centerOfMass",
+                    data.center_of_mass.is_some(),
+                    center_of_mass.is_some(),
+                ),
+                (
+                    "physics:diagonalInertia",
+                    data.diagonal_inertia.is_some(),
+                    inertia.is_some(),
+                ),
+            ]);
             self.ir.model.mass_properties.push(MassProperties {
                 id: crate::ids::mass_properties(&prim.path),
                 target: occurrence.clone().into(),
-                mass: data
-                    .mass
-                    .and_then(|value| PositiveReal::new(value * kilograms)),
-                density: data
-                    .density
-                    .and_then(|value| PositiveReal::new(density(value))),
-                center_of_mass: data.center_of_mass.and_then(|[x, y, z]| {
-                    FinitePoint3::new(Point3::new(x * self.scale, y * self.scale, z * self.scale))
-                }),
+                mass,
+                density: scaled_density,
+                center_of_mass,
                 inertia,
                 material: None,
             });
@@ -323,12 +367,17 @@ impl super::Builder<'_, '_, '_, '_> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
-            let density = data
-                .density
-                .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
+            let density = data.density.and_then(|value| {
+                PositiveReal::new(value * self.kilograms_per_unit / self.scale.powi(3))
+            });
+            if data.density.is_some() && density.is_none() {
+                self.tallies
+                    .physics_properties
+                    .push(format!("{}.physics:density", material.path));
+            }
             self.ir.model.physical_materials.push(PhysicalMaterial {
                 name: Some(material.display_name().to_owned()),
-                density: density.and_then(PositiveReal::new),
+                density,
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
@@ -463,11 +512,12 @@ impl super::Builder<'_, '_, '_, '_> {
                         .as_ref()
                         .is_some_and(|target| admitted.contains(&crate::ids::joint(target)))
                 }) {
-                    let rejection = if data
-                        .coupled
-                        .iter()
-                        .flatten()
-                        .any(|target| self.stage.holds_no_prim(target))
+                    let rejection = if data.coupled_ambiguous
+                        || data
+                            .coupled
+                            .iter()
+                            .flatten()
+                            .any(|target| self.stage.holds_no_prim(target))
                     {
                         JointRejection::CoupledPrimAbsent
                     } else {
@@ -571,6 +621,20 @@ impl super::Builder<'_, '_, '_, '_> {
                             let [low, high] =
                                 ["low", "high"].map(|end| format!("limit:{dof}:physics:{end}"));
                             report_limit([&low, &high], limit, factor);
+                        }
+                    }
+                }
+                JointType::Gear | JointType::RackPinion => {
+                    if let Some(ratio) = data.ratio {
+                        let (name, scaled) = if data.kind == JointType::Gear {
+                            ("physics:gearRatio", -ratio)
+                        } else {
+                            ("physics:ratio", ratio.to_radians() / self.scale)
+                        };
+                        if !scaled.is_finite() {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
                         }
                     }
                 }
