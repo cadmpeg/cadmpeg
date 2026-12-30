@@ -2529,9 +2529,11 @@ fn bind_one_extrude_profile_selection_indexed(
         });
         if let Some(reason) = reason {
             losses.push(
-                crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                    "Feature {feature_id} keeps its profile as {reason}."
-                )),
+                crate::loss::F3dLossCode::FeatureProfileRegionUnresolved
+                    .note(format!(
+                        "Feature {feature_id} keeps its profile as {reason}."
+                    ))
+                    .about(&feature_id),
             );
         }
         if let Some(sketch) = undivided {
@@ -2671,6 +2673,7 @@ pub(crate) fn unprofiled_region_losses(
     sketches: &[crate::design::sketches::Sketch],
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
+    caller_work: &crate::design::geometry::ProfileGeometryWork,
 ) -> Result<
     Vec<(
         cadmpeg_ir::design::ids::SketchEntityId,
@@ -2689,7 +2692,7 @@ pub(crate) fn unprofiled_region_losses(
         .iter()
         .filter_map(|(id, _)| sketch_of.get(id).copied())
         .collect();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
+    let work = caller_work.with_isolated_flags();
     let target_sketches: Vec<_> = sketches
         .iter()
         .filter(|sketch| candidates.contains(&sketch.id))
@@ -2721,6 +2724,7 @@ pub(crate) fn unprofiled_region_losses(
             }
         }
     }
+    caller_work.note_skips_of(&work);
     for (id, note) in &mut unprofiled {
         if boundaries.contains(id) {
             *note = crate::loss::F3dLossCode::SketchCurveRegionBoundary.note(format!(
@@ -7950,11 +7954,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             if let Some(reason) =
                 unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
             {
+                let feature_id = crate::record_ids::neutral_feature_id(revolution.scope);
                 losses.push(
-                    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                        "Feature {} keeps its profile as {reason}.",
-                        crate::record_ids::neutral_feature_id(revolution.scope)
-                    )),
+                    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved
+                        .note(format!(
+                            "Feature {feature_id} keeps its profile as {reason}."
+                        ))
+                        .about(&feature_id),
                 );
             }
             revolution.profile = Some(profile.clone());

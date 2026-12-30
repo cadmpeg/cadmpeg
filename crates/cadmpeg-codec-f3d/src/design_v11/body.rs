@@ -160,8 +160,10 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
-        self.assumed
-            .push(code.note(format!("feature {}: {text}.", self.feature)));
+        self.assumed.push(
+            code.note(format!("feature {}: {text}.", self.feature))
+                .about(self.feature),
+        );
     }
 
     pub(super) fn owner_vector(
@@ -411,6 +413,13 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
+    pub(super) fn unread_targets(&mut self) -> Targets {
+        if !self.scope.enters_empty_state() {
+            self.unread.push(TARGET_BODIES);
+        }
+        Targets::unread(Anchor::Input)
+    }
+
     pub(super) fn targets(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -423,8 +432,8 @@ impl<'a> Source<'a> {
             }
         } else if held {
             return Targets::Selected(select(self));
-        } else if !self.scope.enters_empty_state() {
-            self.unread.push(TARGET_BODIES);
+        } else {
+            return self.unread_targets();
         }
         Targets::unread(Anchor::Input)
     }

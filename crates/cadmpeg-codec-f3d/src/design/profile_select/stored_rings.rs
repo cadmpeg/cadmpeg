@@ -171,32 +171,39 @@ pub(super) fn rings(
     Some(rings)
 }
 
+/// The selection of each member of a group, in member order. `None` if a
+/// member has no selection or two selections name the same member.
+pub(super) fn ordered_group_members<'a, M>(
+    candidates: impl Iterator<Item = &'a M>,
+    expected: impl ExactSizeIterator<Item = u32>,
+    key: impl Fn(&M) -> (u32, u32),
+) -> Option<Vec<&'a M>> {
+    let mut by_member = std::collections::HashMap::new();
+    for candidate in candidates {
+        cadmpeg_core::decode::insert_unique(&mut by_member, key(candidate), candidate);
+    }
+    expected
+        .enumerate()
+        .map(|(ordinal, record_index)| {
+            let ordinal = u32::try_from(ordinal).ok()?;
+            by_member.get(&(ordinal, record_index)).copied().flatten()
+        })
+        .collect()
+}
+
 /// The curve selection of each member of `group`, in member order. `None` if
 /// a member has no selection or two selections name the same member.
 pub(super) fn member_selections<'a>(
     group: &DesignConstructionOperandGroup,
     selections: &'a [DesignProfileCurveSelection],
 ) -> Option<Vec<&'a DesignProfileCurveSelection>> {
-    let mut by_member = std::collections::HashMap::new();
-    for selection in selections
-        .iter()
-        .filter(|selection| super::selection_in_group(selection, group))
-    {
-        cadmpeg_core::decode::insert_unique(
-            &mut by_member,
-            (selection.group_member_ordinal, selection.record_index),
-            selection,
-        );
-    }
-    group
-        .members()
-        .iter()
-        .enumerate()
-        .map(|(ordinal, member)| {
-            let ordinal = u32::try_from(ordinal).ok()?;
-            by_member.get(&(ordinal, member.value)).copied().flatten()
-        })
-        .collect()
+    ordered_group_members(
+        selections
+            .iter()
+            .filter(|selection| super::selection_in_group(selection, group)),
+        group.members().iter().map(|member| member.value),
+        |selection| (selection.group_member_ordinal, selection.record_index),
+    )
 }
 
 #[cfg(test)]

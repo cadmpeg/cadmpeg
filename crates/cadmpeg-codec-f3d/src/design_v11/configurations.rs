@@ -590,6 +590,7 @@ pub(crate) fn restate(
             && active.contains(&row.id)
             && !present.contains(&row.id)
     });
+    let mut lookups = HashMap::new();
     let mut held = BTreeSet::new();
     let mut positions = BTreeMap::new();
     for row in rows.iter().chain(retained) {
@@ -617,10 +618,14 @@ pub(crate) fn restate(
             if let Some(position) = record.position {
                 positions.insert(&record.id, position);
             }
+            let lookup = lookups
+                .entry(&record.scope)
+                .or_insert_with(|| ScopeLookup::new(&record.scope, &design.parameters));
             overlay(
                 &mut restated,
                 record,
                 &input(&record.scope),
+                lookup,
                 &mut out.charges,
                 &mut out.rows.stated,
             );
@@ -644,9 +649,12 @@ pub(crate) fn restate(
             ));
             continue;
         }
+        let lookup = lookups
+            .entry(&record.scope)
+            .or_insert_with(|| ScopeLookup::new(&record.scope, &design.parameters));
         if stored
             .get(&record.id)
-            .is_some_and(|row| states_row(record, row, &input(&record.scope)))
+            .is_some_and(|row| states_row(record, row, &input(&record.scope), lookup))
         {
             continue;
         }
@@ -668,6 +676,7 @@ pub(crate) fn restate(
             &mut row,
             record,
             &input(&record.scope),
+            lookup,
             &mut out.charges,
             &mut out.rows.stated,
         );
@@ -703,7 +712,12 @@ pub(crate) fn restate(
     out
 }
 
-fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<'_>) -> bool {
+fn states_row(
+    record: &DesignConfiguration,
+    row: &Configuration,
+    input: &Scoped<'_>,
+    lookup: &ScopeLookup<'_>,
+) -> bool {
     let mut cells = record.overrides.clone();
     cells.occurrences.clear();
     record.parent.is_none()
@@ -715,7 +729,7 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
             row,
             input.scope,
             input.features,
-            &ScopeLookup::new(input.scope, input.parameters),
+            lookup,
             None,
             &mut Omitted::default(),
         ) == cells
@@ -808,6 +822,7 @@ fn overlay(
     row: &mut Configuration,
     record: &DesignConfiguration,
     input: &Scoped<'_>,
+    lookup: &ScopeLookup<'_>,
     charges: &mut Charges,
     stated_cells: &mut StatedCells,
 ) {
@@ -817,12 +832,11 @@ fn overlay(
         .map_or_else(|| row.clone(), |stored| (*stored).clone());
     let active = input.active.contains(&record.id);
     stored.active = active;
-    let lookup = ScopeLookup::new(input.scope, input.parameters);
     let projected = projected(
         &stored,
         input.scope,
         input.features,
-        &lookup,
+        lookup,
         None,
         &mut Omitted::default(),
     );
@@ -835,7 +849,7 @@ fn overlay(
     if input.moved.contains(input.scope) {
         row.active = input.active.contains(&record.id);
     }
-    let ScopeLookup { scoped, vocabulary } = &lookup;
+    let ScopeLookup { scoped, vocabulary } = lookup;
     let names = scoped
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))

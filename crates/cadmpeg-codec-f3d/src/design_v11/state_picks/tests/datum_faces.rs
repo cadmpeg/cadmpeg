@@ -254,7 +254,10 @@ fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
         (F3dLossCode::WorkPlaneOffsetParentInferred, "datum"),
         (F3dLossCode::WorkPlaneEdgeListAssumed, "datum"),
     ]
-    .map(|(code, feature)| code.note(format!("feature f3d:model:feature#{feature}: assumed")));
+    .map(|(code, feature)| {
+        let id = format!("f3d:model:feature#{feature}");
+        code.note(format!("feature {id}: assumed")).about(&id)
+    });
     let faces = || {
         vec![
             plane(1, [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),

@@ -558,9 +558,11 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             field: "value.element.value.inputs.0.reference.value.picks.value.0.witness".to_owned(),
             exactness: Exactness::Inferred,
         }];
-        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred.note(format!(
-            "feature {datum_id}: the plane states its offset from its parent plane"
-        ))];
+        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred
+            .note(format!(
+                "feature {datum_id}: the plane states its offset from its parent plane"
+            ))
+            .about(&datum_id)];
         resolve(
             &mut ir,
             &records,

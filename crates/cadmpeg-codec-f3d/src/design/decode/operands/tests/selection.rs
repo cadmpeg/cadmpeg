@@ -212,20 +212,11 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
 fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: 80,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "269".to_owned(),
             )
             .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 100,
-                offset: 926,
-            }],
-            lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -236,14 +227,22 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 953,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "265".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 1024,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                80,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: 100,
+                    offset: 926,
+                }],
+                DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+            )
         },
     )
     .unwrap();

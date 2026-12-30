@@ -309,8 +309,7 @@ impl<'a> InPlaneSketch<'a> {
             return Ok(());
         };
         let feature = &extrusion.feature;
-        let kept = format!("Feature {feature} keeps its profile as ");
-        losses.retain(|loss| loss.code != unresolved || !loss.message.starts_with(&kept));
+        losses.retain(|loss| loss.code != unresolved || !loss.is_about(feature));
         losses.extend(notes);
         losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
             "Feature {feature} selects regions between the curves of a spatial Sketch that lie on the Sketch plane; its stored selection names pieces of these curves, and no curve off the plane is read as a boundary (DR-780)."

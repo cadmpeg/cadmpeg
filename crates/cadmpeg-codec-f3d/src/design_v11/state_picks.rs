@@ -346,16 +346,7 @@ fn withdraw(losses: &mut Vec<LossNote>, code: F3dLossCode, features: &BTreeSet<F
         return;
     }
     let kind = code.kind();
-    let prefixes = features
-        .iter()
-        .map(|id| format!("feature {id}: "))
-        .collect::<Vec<_>>();
-    losses.retain(|loss| {
-        loss.code != kind
-            || !prefixes
-                .iter()
-                .any(|prefix| loss.message.starts_with(prefix))
-    });
+    losses.retain(|loss| loss.code != kind || !features.iter().any(|id| loss.is_about(id)));
 }
 
 #[derive(Default)]
@@ -1534,7 +1525,7 @@ struct OperandSlots<'a> {
     joint_groups: FastMap<(&'a str, u32), Option<u32>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: FastSet<OperandKey<'a>>,
-    member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember>,
+    member_unresolved: FastMap<OperandKey<'a>, (EntityKind, DesignUnresolvedMember)>,
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     vertex_operands: FastSet<OperandKey<'a>>,
     tool_bodies: tool_entities::ToolBodies<'a>,
@@ -1722,7 +1713,7 @@ impl<'a> OperandSlots<'a> {
         let mut group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>> = FastMap::default();
         let mut joint_groups: FastMap<(&'a str, u32), Option<u32>> = FastMap::default();
         let mut member_aliases: FastSet<OperandKey<'a>> = FastSet::default();
-        let mut member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember> =
+        let mut member_unresolved: FastMap<OperandKey<'a>, (EntityKind, DesignUnresolvedMember)> =
             FastMap::default();
         for group in &records.design_construction_operand_groups {
             let Some(selected) = &group.selected else {
@@ -1769,9 +1760,13 @@ impl<'a> OperandSlots<'a> {
                             member_aliases.insert(key);
                         }
                         DesignMemberEvidence::Unresolved(unresolved) => {
+                            let kind = match selected.entity {
+                                DesignGroupEntity::Face => EntityKind::Face,
+                                DesignGroupEntity::Edge => EntityKind::Edge,
+                            };
                             member_unresolved
                                 .entry(key)
-                                .or_insert_with(|| unresolved.clone());
+                                .or_insert_with(|| (kind, unresolved.clone()));
                         }
                     }
                 }
@@ -1838,7 +1833,7 @@ impl<'a> OperandSlots<'a> {
             let stream = native_stream(&operand.id)?;
             let key = (stream, operand.scope_record_index, operand.record_index());
             if matches!(
-                member_unresolved.get(&key).map(|entry| entry.reason),
+                member_unresolved.get(&key).map(|(_, entry)| entry.reason),
                 Some(DesignUnresolvedMemberReason::ConflictingIdentities)
             ) {
                 return None;
@@ -1872,7 +1867,7 @@ impl<'a> OperandSlots<'a> {
                 let stream = native_stream(&operand.id)?;
                 let key = (stream, operand.scope_record_index, operand.record_index());
                 if matches!(
-                    member_unresolved.get(&key).map(|entry| entry.reason),
+                    member_unresolved.get(&key).map(|(_, entry)| entry.reason),
                     Some(DesignUnresolvedMemberReason::ConflictingIdentities)
                 ) {
                     return None;
@@ -4129,16 +4124,13 @@ impl FeatureWalker<'_, '_> {
                 }
             }
         }
-        if let Some(unresolved) = self.slots.member_unresolved.get(&key) {
+        if let Some((kind, unresolved)) = self.slots.member_unresolved.get(&key) {
             let mut candidates = Vec::new();
             for &slot in &unresolved.candidate_slots {
-                if let Some(entity) = self.states.match_slot(
-                    stored,
-                    self.prefix,
-                    self.brep_source,
-                    EntityKind::Edge,
-                    slot,
-                ) {
+                if let Some(entity) =
+                    self.states
+                        .match_slot(stored, self.prefix, self.brep_source, *kind, slot)
+                {
                     if !candidates.contains(&entity) {
                         candidates.push(entity);
                     }
