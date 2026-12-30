@@ -426,7 +426,7 @@ pub enum ProjectionTail<R = f64> {
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
 )]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", derive(JsonSchema), schemars(!try_from))]
 #[serde(try_from = "String")]
 #[derive(cadmpeg_derive::Identities)]
 pub enum ProjectionRole {
