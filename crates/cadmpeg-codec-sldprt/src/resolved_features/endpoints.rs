@@ -4327,7 +4327,7 @@ fn legacy_compact_84_coordinate_roster_endpoint_indices(
     if record.get(legacy_84_roster::MARKER..legacy_84_roster::HEADER) != Some(LEGACY_SKETCH_MARKER)
         || !legacy_header(payload, offset)
         || record.get(legacy_84_roster::SHARED_SELECTOR..legacy_84_roster::NATIVE_KIND)
-            != Some(&[0x00, 0x00, 0x80, 0xbf])
+            != Some(&super::markers::NEG_ONE_F32)
         || record.get(legacy_84_roster::NATIVE_KIND + 4..legacy_84_roster::PROFILE_LOCUS)
             != Some(&[0; 2])
         || marker_locus(payload, offset) != Some(Locus::Profile)

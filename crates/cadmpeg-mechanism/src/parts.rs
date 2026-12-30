@@ -40,6 +40,8 @@ pub(crate) struct Component {
     /// Whether the component has geometry of its own that the document holds
     /// as no body: that of a file that is not read, or a mesh.
     pub(crate) unmeasured: bool,
+    /// Whether neither the component nor one that holds it is hidden.
+    pub(crate) shown: bool,
 }
 
 /// A placed instance of a body.
@@ -90,6 +92,7 @@ impl Assembly {
         let mut order = Vec::new();
         let instances = placed_instances(ir, &mut |placed| {
             let chain: Chain = placed.chain.iter().map(|step| step.id.clone()).collect();
+            let shown = placed.chain.iter().all(|step| step.visible != Some(false));
             if meshed.contains(placed.definition) {
                 assembly.meshed.insert(placed.definition.clone());
             }
@@ -101,6 +104,7 @@ impl Assembly {
                     definition: placed.definition.clone(),
                     placement: placed.placement,
                     unmeasured: !placed.held || meshed.contains(placed.definition),
+                    shown,
                 },
             );
         })?;

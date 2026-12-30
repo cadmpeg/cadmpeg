@@ -16,10 +16,10 @@ use crate::feature::tests::{test_feature, test_label, test_property};
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink, PmDcKernelEntityLinkPayload, BODY_SET_TYPE, BOOLEAN_TYPE,
-    KERNEL_ENTITY_LINK_TYPE,
 };
 use crate::label::PmDcFeatureLabel;
 use crate::native::ActiveCarrierRecord;
+use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 

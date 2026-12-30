@@ -2297,17 +2297,33 @@ fn attach_feature_operations(
                         }
                         continue;
                     };
-                    if let SketchConstraintKind::Coincident(a, b)
-                    | SketchConstraintKind::Distance { a, b, .. }
-                    | SketchConstraintKind::Angle { a, b, .. } = &kind
-                    {
-                        for op in [a, b] {
-                            if let crate::native::operation::SketchConstraintOperand::Entity(id) =
-                                op
-                            {
-                                used_vertex_ids.insert(id.clone());
+                    match &kind {
+                        SketchConstraintKind::Coincident(a, b)
+                        | SketchConstraintKind::Distance { a, b, .. }
+                        | SketchConstraintKind::Angle { a, b, .. } => {
+                            for op in [a, b] {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
                             }
                         }
+                        SketchConstraintKind::EqualDistance { first, second } => {
+                            for op in first.iter().chain(second.iter()) {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        SketchConstraintKind::Fixed(id) => {
+                            used_vertex_ids.insert(id.clone());
+                        }
+                        _ => {}
                     }
                     annotations.note(
                         &constraint_id,

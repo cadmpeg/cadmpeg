@@ -137,9 +137,7 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
 fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
     let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
-    if !near(dot(normal, normal), 1.0, EPS_PLANE_FRAME) {
-        return None;
-    }
+    crate::axis_tail::unit_direction_within(normal, EPS_PLANE_FRAME)?;
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
     let frame = at.checked_add(stored_plane::ROTATION)?;
     let (columns, translation, scale) = match flag {

@@ -74,14 +74,14 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if slot(0, super::PART_OPERATION_TYPE)
+    if slot(0, crate::pmdc::class_offsets::PART_OPERATION_TYPE)
         .and_then(PmDcFeatureProperty::part_operation)
         .and_then(super::operation::BodyBoolean::from_code)
         .is_none()
     {
         return Err(NativeReason::Operation);
     }
-    if !slot(1, super::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
+    if !slot(1, crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::References {
@@ -92,7 +92,7 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Profile);
     }
-    if !slot(2, crate::sketch::spatial::WORK_AXIS_TYPE).is_some_and(|record| {
+    if !slot(2, crate::pmdc::class_offsets::WORK_AXIS_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::WorkAxis {
@@ -372,9 +372,10 @@ fn end_options(
 mod tests {
     use super::*;
     use crate::feature::tests::{reference_list, test_feature, test_property};
-    use crate::feature::{PmDcFeatureEnumFamily, BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
+    use crate::feature::PmDcFeatureEnumFamily;
+    use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
+    use crate::pmdc::class_offsets::{BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
     use crate::record_identity::RecordTypeId;
-    use crate::sketch::spatial::WORK_AXIS_TYPE;
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn typed_property(

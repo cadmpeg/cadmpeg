@@ -434,10 +434,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     } else {
         return Err(bad(format!("pattern head at +{}", reader.p)));
     };
-    reader.st.sk.set_body_list(true);
     let bodies_at = reader.p;
-    let bodies = reader.ptr(Some(&["suObList"]));
-    reader.st.sk.set_body_list(false);
+    let bodies = super::super::with_flag(
+        reader,
+        |st| st.sk.body_list(),
+        |st, v| st.sk.set_body_list(v),
+        true,
+        |r| r.ptr(Some(&["suObList"])),
+    );
     let body_count = pattern_body_count(&bodies?);
     let body_block = match (class, body_count) {
         ("moCirPattern_c", Some(count)) => pattern_body_block(reader, count)?,
@@ -859,11 +863,14 @@ fn pattern_fields(
         return Ok(count);
     }
     if class == "moMirrorPattern_c" {
-        reader.st.sk.set_mirror(true);
         let site = reader.p;
-        let pl = reader.ptr(Some(&["moCompRefPlane_c", "moCompFace_c"]));
-        reader.st.sk.set_mirror(false);
-        let pl = pl?;
+        let pl = super::super::with_flag(
+            reader,
+            |st| st.sk.mirror(),
+            |st, v| st.sk.set_mirror(v),
+            true,
+            |r| r.ptr(Some(&["moCompRefPlane_c", "moCompFace_c"])),
+        )?;
         reader.note_pattern_mirror_plane(site, &pl);
         if let (V::Str(name), Some(plane)) = (count.get("name"), reader.entity_from(site)) {
             reader.mirrors.push(WalkedMirror {
