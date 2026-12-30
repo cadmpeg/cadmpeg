@@ -16,16 +16,14 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
+use crate::validate::json_walk::{parse_value, walk_json, WalkHook};
 use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::feature::FeatureDefinition;
-use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
-use cadmpeg_ir::hash::finite_json::{write_json, JsonFloats, Structs};
 use cadmpeg_ir::report::check::Finding;
+
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::queries::design::DesignRecords;
 
@@ -125,17 +123,9 @@ fn close(left: &Value, right: &Value, tolerance: f64) -> bool {
 type Places = BTreeMap<Vec<String>, Found>;
 
 fn dimensions(definition: &FeatureDefinition) -> Option<Places> {
-    let reader = RefCell::new(Reader::default());
-    let structs: &dyn Structs = &Sink(&reader);
-    write_json(
-        CanonicalAdmission::unlimited(),
-        JsonFloats::SerdeJson,
-        Some(structs),
-        &mut Sink(&reader),
-        definition,
-    )
-    .ok()?;
-    Some(reader.into_inner().found)
+    let mut collector = Collector::default();
+    walk_json(definition, true, &mut collector).ok()?;
+    Some(collector.found)
 }
 
 enum Role {
@@ -144,151 +134,47 @@ enum Role {
     Dimension { place: Vec<String>, from: usize },
 }
 
-enum Container {
-    Array {
-        index: usize,
-    },
-    Object {
-        map: bool,
-        tags: Vec<String>,
-        key: Option<String>,
-        expects_key: bool,
-        tag_from: Option<usize>,
-    },
-}
-
 #[derive(Default)]
-struct Reader {
-    text: Vec<u8>,
-    containers: Vec<Container>,
-    in_string: bool,
-    escaped: bool,
-    key_from: Option<usize>,
-    map_next: bool,
+struct Collector {
     structs: Vec<Role>,
     unentered: usize,
     found: Places,
 }
 
-impl Reader {
-    fn read(&mut self, byte: u8) {
-        self.text.push(byte);
-        if self.in_string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.in_string = false;
-                if let Some(from) = self.key_from.take() {
-                    let text = string(&self.text[from..]);
-                    if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
-                        *key = text;
-                    }
-                }
-            }
-            return;
-        }
-        let Some(end) = self.text.len().checked_sub(1_usize) else {
-            return;
-        };
-        match byte {
-            b'"' => {
-                self.in_string = true;
-                if let Some(Container::Object { expects_key, .. }) = self.containers.last_mut() {
-                    if *expects_key {
-                        *expects_key = false;
-                        self.key_from = Some(end);
-                    }
-                }
-            }
-            b'{' => self.containers.push(Container::Object {
-                map: std::mem::take(&mut self.map_next),
-                tags: Vec::new(),
-                key: None,
-                expects_key: true,
-                tag_from: None,
-            }),
-            b'[' => self.containers.push(Container::Array { index: 0 }),
-            b'}' | b']' => {
-                self.containers.pop();
-            }
-            b':' => {
-                if let Some(Container::Object {
-                    map: false,
-                    key: Some(key),
-                    tag_from,
-                    ..
-                }) = self.containers.last_mut()
-                {
-                    if key.as_str() == "kind" {
-                        *tag_from = Some(self.text.len());
-                    }
-                }
-            }
-            b',' => match self.containers.last_mut() {
-                Some(Container::Array { index }) => {
-                    if let Some(next) = index.checked_add(1_usize) {
-                        *index = next;
-                    }
-                }
-                Some(Container::Object {
-                    tags,
-                    expects_key,
-                    tag_from,
-                    ..
-                }) => {
-                    if let Some(from) = tag_from.take() {
-                        tags.extend(tag(&self.text[from..end]));
-                    }
-                    *expects_key = true;
-                }
-                None => {}
-            },
-            _ => {}
-        }
-    }
-
-    fn place(&self) -> Vec<String> {
-        let mut place = Vec::new();
-        for container in &self.containers {
-            match container {
-                Container::Array { index } => place.push(index.to_string()),
-                Container::Object { tags, key, .. } => {
-                    place.extend(tags.iter().cloned());
-                    place.extend(key.iter().cloned());
-                }
-            }
-        }
-        place
-    }
-
-    fn begin(&mut self, name: &'static str) {
+impl WalkHook for Collector {
+    fn begin(
+        &mut self,
+        name: &'static str,
+        path: impl FnOnce() -> Vec<String>,
+        start: usize,
+    ) -> bool {
         let role = if self.unentered > 0 || matches!(name, "TopoName" | "Picked") {
             Role::Unentered
         } else if name == "Dimension" {
             Role::Dimension {
-                place: self.place(),
-                from: self.text.len(),
+                place: path(),
+                from: start,
             }
         } else {
             Role::Entered
         };
-        if !matches!(role, Role::Entered) {
+        let captured = !matches!(role, Role::Entered);
+        if captured {
             if let Some(next) = self.unentered.checked_add(1_usize) {
                 self.unentered = next;
             }
         }
         self.structs.push(role);
+        captured
     }
 
-    fn end(&mut self) {
+    fn end(&mut self, text: &[u8]) {
         match self.structs.pop() {
             Some(Role::Dimension { place, from }) => {
                 if let Some(next) = self.unentered.checked_sub(1_usize) {
                     self.unentered = next;
                 }
-                if let Some(found) = dimension(&self.text[from..]) {
+                if let Some(found) = dimension(&text[from..]) {
                     self.found.insert(place, found);
                 }
             }
@@ -302,30 +188,8 @@ impl Reader {
     }
 }
 
-fn json(text: &[u8]) -> Option<Value> {
-    std::str::from_utf8(text)
-        .ok()
-        .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok())
-}
-
-fn string(text: &[u8]) -> Option<String> {
-    match json(text)? {
-        Value::String(text) => Some(text),
-        _ => None,
-    }
-}
-
-fn tag(text: &[u8]) -> Option<String> {
-    match json(text)? {
-        Value::String(text) => Some(text),
-        Value::Bool(flag) => Some(flag.to_string()),
-        Value::Number(number) if !number.is_f64() => Some(number.to_string()),
-        _ => None,
-    }
-}
-
 fn dimension(text: &[u8]) -> Option<Found> {
-    let Value::Object(mut members) = json(text)? else {
+    let Value::Object(mut members) = parse_value(text)? else {
         return None;
     };
     let Some(Value::String(arm)) = members.remove("kind") else {
@@ -336,36 +200,6 @@ fn dimension(text: &[u8]) -> Option<Found> {
     }
     let value = members.remove("value")?;
     Some(Found { arm, value })
-}
-
-impl Structs for Sink<'_> {
-    fn begin(&self, name: &'static str) {
-        self.0.borrow_mut().begin(name);
-    }
-
-    fn end(&self) {
-        self.0.borrow_mut().end();
-    }
-
-    fn map(&self) {
-        self.0.borrow_mut().map_next = true;
-    }
-}
-
-struct Sink<'a>(&'a RefCell<Reader>);
-
-impl std::io::Write for Sink<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut reader = self.0.borrow_mut();
-        for &byte in bytes {
-            reader.read(byte);
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[cfg(test)]

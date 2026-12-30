@@ -19,7 +19,9 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::process::state::{ProcessBase, ProcessState, ProcessStateOf};
 use cadmpeg_ir::queries::design::MemberKey;
 use cadmpeg_ir::queries::process::{setup_of_state, ProcessRecords};
-use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::report::check::{Check, Finding, RuleName, Ruled};
+use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::rule_name;
 
 pub(super) fn check_evaluations(
     records: &ProcessRecords<'_>,
@@ -85,58 +87,173 @@ fn check_configuration_states(records: &ProcessRecords<'_>, findings: &mut Vec<F
     }
 }
 
-/// At most one toolpath per (`operation`, `feature`, `configuration`); for
-/// one operation, toolpaths keyed `None` and keyed `Some` do not both occur;
-/// a configuration names one of the setup's scope (§7.8).
-fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut keys = BTreeMap::new();
-    let mut keyed: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
-    for toolpath in &records.ir.process.toolpaths {
-        let id = toolpath.id.as_str();
-        let operation = toolpath.operation.as_str();
-        let feature = toolpath.feature.as_ref().map(MachiningFeatureId::as_str);
-        let configuration = toolpath.configuration.as_ref().map(ConfigurationId::as_str);
-        if let Some(first) = keys.insert((operation, feature, configuration), id) {
-            super::error(
+#[derive(Clone, Copy)]
+enum KeyIssue {
+    Repeat,
+    Scope,
+    Mixed,
+}
+
+struct ConfigurationKeys<'a, K: Ord, O: Ord> {
+    keys: BTreeMap<(K, Option<&'a str>), &'a str>,
+    keyed: BTreeMap<O, (bool, bool, &'a str)>,
+    noun: &'static str,
+    rule_of: fn(KeyIssue) -> (Check, RuleName),
+}
+
+impl<'a, K: Ord, O: Ord> ConfigurationKeys<'a, K, O> {
+    fn new(noun: &'static str, rule_of: fn(KeyIssue) -> (Check, RuleName)) -> Self {
+        Self {
+            keys: BTreeMap::new(),
+            keyed: BTreeMap::new(),
+            noun,
+            rule_of,
+        }
+    }
+
+    fn emit(
+        &self,
+        findings: &mut Vec<Finding>,
+        entity: &str,
+        issue: KeyIssue,
+        message: std::fmt::Arguments<'_>,
+    ) {
+        let (check, rule) = (self.rule_of)(issue);
+        crate::validate::record_finding(
+            findings,
+            check,
+            Severity::Error,
+            Some(entity),
+            Ruled {
+                rule: &rule,
+                message,
+            },
+        );
+    }
+
+    fn record(
+        &mut self,
+        records: &ProcessRecords<'_>,
+        id: &'a str,
+        key: K,
+        owner: O,
+        (configuration, scope): (Option<&'a str>, Option<&str>),
+        repeat_what: &str,
+        findings: &mut Vec<Finding>,
+    ) {
+        let noun = self.noun;
+        if let Some(first) = self.keys.insert((key, configuration), id) {
+            self.emit(
                 findings,
                 id,
-                cadmpeg_ir::rule!("process.toolpath-repeats-operation-feature-configuration-toolpath", 
-                    "toolpath repeats the operation, feature, and configuration of toolpath {first}"
-                ),
+                KeyIssue::Repeat,
+                format_args!("{noun} repeats the {repeat_what} of {noun} {first}"),
             );
         }
-        let seen = keyed.entry(operation).or_default();
+        let seen = self.keyed.entry(owner).or_insert((false, false, id));
         match configuration {
             None => seen.0 = true,
             Some(configuration) => {
                 seen.1 = true;
-                let scope = records
-                    .setup_of(operation)
-                    .and_then(|setup| records.scope_of_setup(setup));
                 if !configuration_of(records, configuration, scope) {
-                    super::error(
+                    self.emit(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("process.toolpath-names-no-configuration-setup-scope", 
-                            "toolpath names {configuration}, which is no configuration of its setup's scope"
+                        KeyIssue::Scope,
+                        format_args!(
+                            "{noun} names {configuration}, which is no configuration of its setup's scope"
                         ),
                     );
                 }
             }
         }
     }
-    for (operation, (unkeyed, keyed)) in keyed {
-        if unkeyed && keyed {
-            super::error(
-                findings,
-                operation,
-                cadmpeg_ir::rule!(
-                    "process.operation-toolpaths-keyed-no-configuration-toolpaths",
-                    "operation has toolpaths keyed by no configuration and toolpaths keyed by one"
-                ),
-            );
+
+    fn finish(
+        self,
+        message: &str,
+        use_owner: impl Fn(&O, &'a str) -> &'a str,
+        findings: &mut Vec<Finding>,
+    ) {
+        let (check, rule) = (self.rule_of)(KeyIssue::Mixed);
+        for (owner, (unkeyed, keyed, id)) in self.keyed {
+            if unkeyed && keyed {
+                crate::validate::record_finding(
+                    findings,
+                    check,
+                    Severity::Error,
+                    Some(use_owner(&owner, id)),
+                    Ruled {
+                        rule: &rule,
+                        message: format_args!("{message}"),
+                    },
+                );
+            }
         }
     }
+}
+
+fn toolpath_key_rule(issue: KeyIssue) -> (Check, RuleName) {
+    match issue {
+        KeyIssue::Repeat => (
+            Check::Process,
+            rule_name!("process.toolpath-repeats-operation-feature-configuration-toolpath"),
+        ),
+        KeyIssue::Scope => (
+            Check::Process,
+            rule_name!("process.toolpath-names-no-configuration-setup-scope"),
+        ),
+        KeyIssue::Mixed => (
+            Check::Process,
+            rule_name!("process.operation-toolpaths-keyed-no-configuration-toolpaths"),
+        ),
+    }
+}
+
+fn state_key_rule(issue: KeyIssue) -> (Check, RuleName) {
+    match issue {
+        KeyIssue::Repeat => (
+            Check::Process,
+            rule_name!("process.process-state-repeats-configuration-process-state"),
+        ),
+        KeyIssue::Scope => (
+            Check::Process,
+            rule_name!("process.process-state-names-no-configuration-setup"),
+        ),
+        KeyIssue::Mixed => (
+            Check::Process,
+            rule_name!("process.process-states-one-keyed-no-configuration"),
+        ),
+    }
+}
+
+/// At most one toolpath per (`operation`, `feature`, `configuration`); for
+/// one operation, toolpaths keyed `None` and keyed `Some` do not both occur;
+/// a configuration names one of the setup's scope (§7.8).
+fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
+    let mut keys = ConfigurationKeys::new("toolpath", toolpath_key_rule);
+    for toolpath in &records.ir.process.toolpaths {
+        let operation = toolpath.operation.as_str();
+        let feature = toolpath.feature.as_ref().map(MachiningFeatureId::as_str);
+        let configuration = toolpath.configuration.as_ref().map(ConfigurationId::as_str);
+        let scope = records
+            .setup_of(operation)
+            .and_then(|setup| records.scope_of_setup(setup));
+        keys.record(
+            records,
+            toolpath.id.as_str(),
+            (operation, feature),
+            operation,
+            (configuration, scope),
+            "operation, feature, and configuration",
+            findings,
+        );
+    }
+    keys.finish(
+        "operation has toolpaths keyed by no configuration and toolpaths keyed by one",
+        |operation, _| operation,
+        findings,
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -164,8 +281,7 @@ impl<'a> OfKey<'a> {
 /// state and names a feature of the setup's scope.
 fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = records.ir;
-    let mut keys = BTreeMap::new();
-    let mut keyed: BTreeMap<OfKey<'_>, (bool, bool, &str)> = BTreeMap::new();
+    let mut keys = ConfigurationKeys::new("process state", state_key_rule);
     for state in &ir.process.states {
         let id = state.id.as_str();
         let of = OfKey::of(&state.of);
@@ -190,32 +306,15 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
         let setup = setup_of_state(records, state);
         let scope = setup.and_then(|setup| records.scope_of_setup(setup));
         let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
-        if let Some(first) = keys.insert((of, configuration), id) {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "process.process-state-repeats-configuration-process-state",
-                    "process state repeats the `of` and configuration of process state {first}"
-                ),
-            );
-        }
-        let seen = keyed.entry(of).or_insert((false, false, id));
-        match configuration {
-            None => seen.0 = true,
-            Some(configuration) => {
-                seen.1 = true;
-                if !configuration_of(records, configuration, scope) {
-                    super::error(
-                        findings,
-                        id,
-                        cadmpeg_ir::rule!("process.process-state-names-no-configuration-setup", 
-                            "process state names {configuration}, which is no configuration of its setup's scope"
-                        ),
-                    );
-                }
-            }
-        }
+        keys.record(
+            records,
+            id,
+            of,
+            of,
+            (configuration, scope),
+            "`of` and configuration",
+            findings,
+        );
         if let Some(feature) = &state.feature {
             check_state_feature(records, state, feature.as_str(), scope, findings);
         }
@@ -234,18 +333,22 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             Some(content) => check_base(records, ir, id, &content.base, scope, findings),
         }
     }
-    for (_, (unkeyed, keyed, id)) in keyed {
-        if unkeyed && keyed {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "process.process-states-one-keyed-no-configuration",
-                    "process states of one `of` are keyed by no configuration and by one"
-                ),
-            );
-        }
-    }
+    keys.finish(
+        "process states of one `of` are keyed by no configuration and by one",
+        |_, id| id,
+        findings,
+    );
+}
+
+fn is_material_removal(definition: &cadmpeg_ir::design::feature::FeatureDefinition) -> bool {
+    matches!(
+        &definition.operation,
+        FeatureOperation::MaterialRemoval
+            | FeatureOperation::Unresolved {
+                family: OperationFamily::MaterialRemoval,
+                ..
+            }
+    )
 }
 
 fn check_state_feature(
@@ -285,15 +388,7 @@ fn check_state_feature(
         let Some(definition) = records.design.definition_in(record, configuration, None) else {
             return;
         };
-        let removal = matches!(
-            &definition.operation,
-            FeatureOperation::MaterialRemoval
-                | FeatureOperation::Unresolved {
-                    family: OperationFamily::MaterialRemoval,
-                    ..
-                }
-        );
-        if !removal {
+        if !is_material_removal(definition) {
             super::error(
                 findings,
                 id,
@@ -436,20 +531,23 @@ fn check_material_removal(records: &ProcessRecords<'_>, findings: &mut Vec<Findi
     let mut named: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for state in &records.ir.process.states {
         if let (ProcessStateOf::Removal(operation), Some(feature)) = (&state.of, &state.feature) {
-            named
-                .entry(feature.as_str())
-                .or_default()
-                .insert(operation.as_str());
+            let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
+            let removal = records
+                .design
+                .features
+                .get(feature.as_str())
+                .and_then(|listed| records.design.definition_in(listed, configuration, None))
+                .is_some_and(is_material_removal);
+            if removal {
+                named
+                    .entry(feature.as_str())
+                    .or_default()
+                    .insert(operation.as_str());
+            }
         }
     }
     for (feature, operations) in named {
-        let removal = records.design.features.get(feature).is_some_and(|listed| {
-            matches!(
-                listed.definition.operation,
-                FeatureOperation::MaterialRemoval
-            )
-        });
-        if removal && operations.len() > 1 {
+        if operations.len() > 1 {
             super::error(
                 findings,
                 feature,

@@ -182,6 +182,28 @@ pub(super) const fn is_vertex(class: Class) -> bool {
     matches!(class, Class::Name(NameKind::Vertex))
 }
 
+pub(in crate::validate) const fn is_line(class: Class) -> bool {
+    matches!(
+        class,
+        Class::Name(NameKind::Edge | NameKind::Curve)
+            | Class::Datum
+            | Class::SketchFrame
+            | Class::SketchEntity
+            | Class::SpatialSketchEntity
+            | Class::Principal(
+                PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
+            )
+    )
+}
+
+pub(in crate::validate) const fn holds_faces(class: Class) -> bool {
+    is_plane(class)
+        || matches!(
+            class,
+            Class::Name(NameKind::Body) | Class::FeatureResult | Class::SketchRegion
+        )
+}
+
 pub(in crate::validate) const fn is_plane(class: Class) -> bool {
     matches!(
         class,

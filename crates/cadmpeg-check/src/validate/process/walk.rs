@@ -3,27 +3,27 @@
 //!
 //! A process record nests `Choice`s, process dimensions, selections, picks,
 //! and constructions through some two hundred fields. Writing the record's
-//! JSON through the canonical walk reaches every one of them: a struct is
-//! recognised by the name serde gives it, so a field added to a process type
-//! is walked without a change here. The [`Reader`] also measures the record's
-//! JSON nesting, which the reader bounds.
+//! JSON through [`crate::validate::json_walk`] reaches every one of them: a
+//! struct is recognised by the name serde gives it, so a field added to a
+//! process type is walked without a change here.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::serde_erase::json;
-use std::cell::RefCell;
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::validate::json_walk::{format_path, parse_value, walk_json, WalkHook};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, Picked};
-use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
-use cadmpeg_ir::hash::finite_json::{write_json, JsonFloats, Structs};
 use cadmpeg_ir::process::state::ProcessStateOf;
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 
-pub(super) type At = String;
+pub(super) type At = Vec<String>;
+
+pub(super) fn format_at(at: &[String]) -> String {
+    format_path(at)
+}
 
 pub(super) struct ChoiceSite {
     pub(super) at: At,
@@ -33,6 +33,7 @@ pub(super) struct ChoiceSite {
 
 #[derive(Default)]
 pub(in crate::validate) struct Found {
+    pub(super) error: Option<String>,
     pub(super) choices: Vec<ChoiceSite>,
     pub(in crate::validate) references: Vec<(At, ParamRef)>,
     pub(super) workpieces: Vec<(At, Option<u64>)>,
@@ -42,23 +43,24 @@ pub(in crate::validate) struct Found {
     pub(super) picks: Vec<(At, Picked)>,
 }
 
-pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&str) -> Option<&'a T> {
+pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&[String]) -> Option<&'a T> {
     let by_path = rows
         .iter()
-        .map(|(at, value)| (at.as_str(), value))
+        .map(|(at, value)| (at.as_slice(), value))
         .collect::<std::collections::HashMap<_, _>>();
     move |at| {
-        at.rmatch_indices('/')
-            .find_map(|(end, _)| by_path.get(&at[..end]).copied())
+        (0..at.len())
+            .rev()
+            .find_map(|end| by_path.get(&at[..end]).copied())
     }
 }
 
 impl Found {
-    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&str, &Anchor, &Picked)> {
+    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&[String], &Anchor, &Picked)> {
         let anchors = enclosing(&self.anchors);
         self.picks.iter().filter_map(move |(at, pick)| {
             let anchor = anchors(at)?;
-            Some((at.as_str(), anchor, pick))
+            Some((at.as_slice(), anchor, pick))
         })
     }
 
@@ -138,18 +140,11 @@ pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec
 }
 
 pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
-    let reader = RefCell::new(Reader::default());
-    let structs: &dyn Structs = &Sink(&reader);
-    match write_json(
-        CanonicalAdmission::unlimited(),
-        JsonFloats::SerdeJson,
-        Some(structs),
-        &mut Sink(&reader),
-        record,
-    ) {
-        Ok(()) | Err(_) => {}
+    let mut collector = Collector::default();
+    if let Err(error) = walk_json(record, false, &mut collector) {
+        collector.found.error = Some(error.to_string());
     }
-    reader.into_inner().found
+    collector.found
 }
 
 enum Capture {
@@ -236,161 +231,36 @@ struct Open {
     start: usize,
 }
 
-enum Container {
-    Array { index: usize },
-    Object { key: Vec<u8>, expects_key: bool },
-}
-
 #[derive(Default)]
-struct Reader {
-    containers: Vec<Container>,
-    in_string: bool,
-    escaped: bool,
-    in_key: bool,
+struct Collector {
     structs: Vec<Option<Open>>,
-    text: Vec<u8>,
-    captures: usize,
     found: Found,
 }
 
-impl Reader {
-    fn read(&mut self, byte: u8) {
-        if self.captures > 0 {
-            self.text.push(byte);
-        }
-        if self.in_string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.in_string = false;
-                self.in_key = false;
-                return;
-            }
-            if self.in_key {
-                if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
-                    key.push(byte);
-                }
-            }
-            return;
-        }
-        match byte {
-            b'"' => {
-                self.in_string = true;
-                if let Some(Container::Object { key, expects_key }) = self.containers.last_mut() {
-                    if *expects_key {
-                        *expects_key = false;
-                        key.clear();
-                        self.in_key = true;
-                    }
-                }
-            }
-            b'{' => self.open(Container::Object {
-                key: Vec::new(),
-                expects_key: true,
-            }),
-            b'[' => self.open(Container::Array { index: 0 }),
-            b'}' | b']' => {
-                self.containers.pop();
-            }
-            b',' => match self.containers.last_mut() {
-                Some(Container::Array { index }) => {
-                    if let Some(next) = index.checked_add(1_usize) {
-                        *index = next;
-                    }
-                }
-                Some(Container::Object { expects_key, .. }) => *expects_key = true,
-                None => {}
-            },
-            _ => {}
-        }
-    }
-
-    fn open(&mut self, container: Container) {
-        self.containers.push(container);
-    }
-
-    fn at(&self) -> At {
-        let mut at = String::new();
-        for container in &self.containers {
-            at.push('/');
-            match container {
-                Container::Array { index } => at.push_str(&index.to_string()),
-                Container::Object { key, .. } => at.push_str(&key_text(key)),
-            }
-        }
-        at
-    }
-
-    fn begin(&mut self, name: &'static str) {
+impl WalkHook for Collector {
+    fn begin(
+        &mut self,
+        name: &'static str,
+        path: impl FnOnce() -> Vec<String>,
+        start: usize,
+    ) -> bool {
         let open = Capture::of(name).map(|capture| Open {
             capture,
-            at: self.at(),
-            start: self.text.len(),
+            at: path(),
+            start,
         });
-        if open.is_some() {
-            if let Some(next) = self.captures.checked_add(1_usize) {
-                self.captures = next;
-            }
-        }
+        let captured = open.is_some();
         self.structs.push(open);
+        captured
     }
 
-    fn end(&mut self) {
+    fn end(&mut self, text: &[u8]) {
         let Some(Some(open)) = self.structs.pop() else {
             return;
         };
-        let members = std::str::from_utf8(&self.text[open.start..])
-            .ok()
-            .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok());
-        if let Some(next) = self.captures.checked_sub(1_usize) {
-            self.captures = next;
-        }
-        if self.captures == 0 {
-            self.text.clear();
-        }
-        if let Some(Value::Object(members)) = members {
+        if let Some(Value::Object(members)) = parse_value(&text[open.start..]) {
             open.capture.finish(open.at, members, &mut self.found);
         }
-    }
-}
-
-fn key_text(raw: &[u8]) -> String {
-    if !raw.contains(&b'\\') {
-        return String::from_utf8_lossy(raw).into_owned();
-    }
-    let cap = raw.len().checked_add(2_usize).map_or(raw.len(), |n| n);
-    let mut quoted = String::with_capacity(cap);
-    quoted.push('"');
-    quoted.push_str(&String::from_utf8_lossy(raw));
-    quoted.push('"');
-    serde_json::from_str(&quoted).unwrap_or_default()
-}
-
-impl Structs for Sink<'_> {
-    fn begin(&self, name: &'static str) {
-        self.0.borrow_mut().begin(name);
-    }
-
-    fn end(&self) {
-        self.0.borrow_mut().end();
-    }
-}
-
-struct Sink<'a>(&'a RefCell<Reader>);
-
-impl std::io::Write for Sink<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut reader = self.0.borrow_mut();
-        for &byte in bytes {
-            reader.read(byte);
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 

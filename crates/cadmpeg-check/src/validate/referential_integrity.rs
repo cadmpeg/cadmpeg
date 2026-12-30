@@ -62,23 +62,14 @@ pub(super) fn check_typed_references(
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let states = std::cell::OnceCell::new();
-    check_typed_references_with(
+    check_typed_references_impl(
         ctx,
         ir,
         index,
+        None,
         || states.get_or_init(|| super::design::states::States::new(ir)),
         findings,
     )
-}
-
-pub(super) fn check_typed_references_with<'s, 'a: 's>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &'a CadIr,
-    index: &dyn IdentitySet,
-    states: impl FnOnce() -> &'s super::design::states::States<'a>,
-    findings: &mut Vec<Finding>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    check_typed_references_impl(ctx, ir, index, None, states, findings)
 }
 
 pub(super) fn check_typed_references_sync_with<'s, 'a: 's, I: IdentitySet + Sync>(
@@ -224,48 +215,47 @@ struct ReferenceTargets<'a> {
     sync_index: Option<&'a (dyn IdentitySet + Sync)>,
 }
 
-fn check_entity_slice<T: EntitySchema>(
+fn check_entity<T: EntitySchema>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    entities: &[T],
+    entity: &T,
     targets: &ReferenceTargets<'_>,
+    index: &dyn IdentitySet,
     owned: &mut OwnerFindings,
     findings: &mut Vec<Finding>,
+    mut on_finding: impl FnMut(Option<&str>, &Finding),
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for entity in entities {
-        let owner = entity.identity();
-        let walk = entity.visit_references(ctx, &mut |target| {
-            if targets.design.contains(target) {
-                return Ok(());
-            }
-            if targets
+    let owner = entity.identity();
+    let walk = entity.visit_references(ctx, &mut |target| {
+        if targets.design.contains(target)
+            || targets
                 .resolved
                 .get(owner)
                 .is_some_and(|ids| ids.contains(target))
-            {
-                return Ok(());
-            }
-            if targets.index.contains(target) {
-                return Ok(());
-            }
-            if owned.names(findings, owner, target) {
-                return Ok(());
-            }
+            || index.contains(target)
+            || owned.names(findings, owner, target)
+        {
+            return Ok(());
+        }
+        record_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.unresolved-typed-reference",
+                "unresolved typed reference {target}"
+            ),
+        );
+        if let Some(finding) = findings.last() {
+            on_finding(Some(target), finding);
+        }
+        Ok(())
+    });
+    match walk {
+        Ok(()) => Ok(()),
+        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => {
             record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(owner),
-                cadmpeg_ir::rule!(
-                    "referential_integrity.unresolved-typed-reference",
-                    "unresolved typed reference {target}"
-                ),
-            );
-            Ok(())
-        });
-        match walk {
-            Ok(()) => {}
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 Severity::Error,
@@ -274,8 +264,32 @@ fn check_entity_slice<T: EntitySchema>(
                     "referential_integrity.entity-schema-cannot-state-typed-references",
                     "entity schema cannot state its typed references: {error}"
                 ),
-            ),
+            );
+            if let Some(finding) = findings.last() {
+                on_finding(None, finding);
+            }
+            Ok(())
         }
+    }
+}
+
+fn check_entity_slice<T: EntitySchema>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    entities: &[T],
+    targets: &ReferenceTargets<'_>,
+    owned: &mut OwnerFindings,
+    findings: &mut Vec<Finding>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for entity in entities {
+        check_entity(
+            ctx,
+            entity,
+            targets,
+            targets.index,
+            owned,
+            findings,
+            |_, _| {},
+        )?;
     }
     Ok(())
 }
@@ -324,57 +338,20 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         let mut local_findings = Vec::new();
         let mut chunk_entries: Vec<(Option<String>, Finding)> = Vec::new();
         for entity in chunk {
-            let owner = entity.identity();
-            let walk = entity.visit_references(fork_ctx, &mut |target| {
-                if targets.design.contains(target) {
-                    return Ok(());
-                }
-                if targets
-                    .resolved
-                    .get(owner)
-                    .is_some_and(|ids| ids.contains(target))
-                {
-                    return Ok(());
-                }
-                if par_index.contains(target) {
-                    return Ok(());
-                }
-                if local_owned.names(&local_findings, owner, target) {
-                    return Ok(());
-                }
-                record_finding(
-                    &mut local_findings,
-                    Check::ReferentialIntegrity,
-                    Severity::Error,
-                    Some(owner),
-                    cadmpeg_ir::rule!(
-                        "referential_integrity.unresolved-typed-reference",
-                        "unresolved typed reference {target}"
-                    ),
-                );
-                if let Some(finding) = local_findings.last().cloned() {
-                    chunk_entries.push((Some(target.to_owned()), finding));
-                }
-                Ok(())
-            });
-            match walk {
-                Ok(()) => {}
-                Err(cadmpeg_core::CodecError::ResourceLimit(_)) => return None,
-                Err(error) => {
-                    record_finding(
-                        &mut local_findings,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(owner),
-                        cadmpeg_ir::rule!(
-                            "referential_integrity.entity-schema-cannot-state-typed-references",
-                            "entity schema cannot state its typed references: {error}"
-                        ),
-                    );
-                    if let Some(finding) = local_findings.last().cloned() {
-                        chunk_entries.push((None, finding));
-                    }
-                }
+            if check_entity(
+                fork_ctx,
+                entity,
+                targets,
+                par_index,
+                &mut local_owned,
+                &mut local_findings,
+                |target, finding| {
+                    chunk_entries.push((target.map(str::to_owned), finding.clone()));
+                },
+            )
+            .is_err()
+            {
+                return None;
             }
         }
         Some(chunk_entries)

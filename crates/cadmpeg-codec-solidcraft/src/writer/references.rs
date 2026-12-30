@@ -2,7 +2,6 @@
 //! Resolve feature lineage to `SolidCraft` face references.
 
 use cadmpeg_ir::math::array::cross;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower::{Lineage, ProducerMeta};
@@ -14,6 +13,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::VertexId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::UnitVector3;
 use serde_json::Value;
@@ -40,10 +40,7 @@ pub(super) fn edge_resolver<'a>(
     ir: &'a CadIr,
     lineage: &'a Lineage,
 ) -> impl Fn(&Picked) -> Result<ResolvedEdge, CodecError> + 'a {
-    let edges = OnceCell::new();
-    let curves = OnceCell::new();
-    let vertices = OnceCell::new();
-    let points = OnceCell::new();
+    let records = TopologyRecords::new(&ir.geometry);
     move |pick| {
         use cadmpeg_ir::design::names::NativeNameValue;
         use cadmpeg_ir::design::selection::PickDomain;
@@ -94,25 +91,13 @@ pub(super) fn edge_resolver<'a>(
                 EntityRef::Edge(id) => Some(id),
                 _ => None,
             })?;
-            let edge = edges
-                .get_or_init(|| first_by_id(&ir.geometry.edges, |edge| &edge.id))
-                .get(edge_id)
-                .copied()?;
-            let curve = curves
-                .get_or_init(|| first_by_id(&ir.geometry.curves, |curve| &curve.id))
-                .get(edge.curve()?)
-                .copied()?;
+            let edge = records.edges(edge_id.as_str())?;
+            let curve = records.curves(edge.curve()?.as_str())?;
             Some((edge, curve))
         };
         let vertex_point = |id: &VertexId| {
-            let vertex = vertices
-                .get_or_init(|| first_by_id(&ir.geometry.vertices, |vertex| &vertex.id))
-                .get(id)
-                .copied()?;
-            let point = points
-                .get_or_init(|| first_by_id(&ir.geometry.points, |point| &point.id))
-                .get(&vertex.point)
-                .copied()?;
+            let vertex = records.vertices(id.as_str())?;
+            let point = records.points(vertex.point.as_str())?;
             Some(point.position())
         };
         let location = match location {
@@ -138,17 +123,6 @@ pub(super) fn edge_resolver<'a>(
             point,
         })
     }
-}
-
-fn first_by_id<'a, K: Ord, T>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> &'a K,
-) -> BTreeMap<&'a K, &'a T> {
-    records
-        .iter()
-        .rev()
-        .map(|record| (id(record), record))
-        .collect()
 }
 
 fn fail() -> CodecError {

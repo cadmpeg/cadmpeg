@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::walk;
+use super::{format_at, walk};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::test_support::process::document;
 
@@ -9,18 +9,22 @@ fn the_walk_finds_the_values_a_record_holds() {
     let ir = document();
     let mill = &ir.process.operations[2];
     let found = walk(mill);
-    let at: Vec<&str> = found
+    let at: Vec<String> = found
         .choices
         .iter()
-        .map(|choice| choice.at.as_str())
+        .map(|choice| format_at(&choice.at))
         .collect();
     assert_eq!(at, ["/heights/bottom/from"]);
     assert!(matches!(
         found.references.as_slice(),
-        [(at, ParamRef::Process(id))] if at == "/heights/bottom/offset/value" && id.as_str() == "test:process:parameter#depth"
+        [(at, ParamRef::Process(id))] if format_at(at) == "/heights/bottom/offset/value" && id.as_str() == "test:process:parameter#depth"
     ));
     assert_eq!(
-        found.workpieces,
+        found
+            .workpieces
+            .iter()
+            .map(|(at, idx)| (format_at(at), *idx))
+            .collect::<Vec<_>>(),
         [("/geometry/0/source/value/0".to_owned(), Some(0))]
     );
     assert_eq!(found.anchors.len(), 1);
@@ -35,53 +39,47 @@ fn a_walk_error_is_reported_rather_than_dropped() {
 
     let mut ir = document();
     ir.process.parameters[0].definition =
-        ProcessDefinition::Expression(Expression::Neutral(Neutral(Node::Number(-1.0))));
+        ProcessDefinition::Expression(Expression::Neutral(Neutral(Node::All(Vec::new()))));
     let found = process_findings(&ir);
     assert!(
-        found
-            .iter()
-            .any(|finding| finding.severity == Severity::Error),
-        "expected an error when walking a record fails serialization, got: {found:#?}"
+        found.iter().any(|finding| {
+            finding.severity == Severity::Error
+                && finding.rule.as_str() == "process.record-cannot-be-walked"
+        }),
+        "expected process.record-cannot-be-walked when walking a record fails serialization, got: {found:#?}"
     );
 }
 
 #[test]
-fn native_option_keys_with_slashes_keep_distinct_anchors() {
-    use cadmpeg_ir::design::names::CodecName;
-    use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
+fn map_keys_with_slashes_keep_distinct_anchors() {
+    use super::Found;
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 
-    let ir = document();
-    let mut mill = ir.process.operations[2].clone();
     let pinned = Anchor::Pinned(cadmpeg_ir::test_support::design::after("extrude"));
-    let sel_pinned = Selection::one(
-        pinned.clone(),
-        Picked::new(PickTarget::Native { within: None }),
-    );
-    let sel_current = Selection::one(
-        Anchor::Current,
-        Picked::new(PickTarget::Native { within: None }),
-    );
-    let f3d = cadmpeg_ir::codec_id!("f3d");
-    mill.native_options.insert(
-        CodecName::new(&f3d, "x").unwrap(),
-        NativeOption::List(vec![NativeOption::Selection(sel_pinned)]),
-    );
-    mill.native_options.insert(
-        CodecName::new(&f3d, "x/value/0").unwrap(),
-        NativeOption::Selection(sel_current),
-    );
-    let found = walk(&mill);
+    let segs = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let found = Found {
+        anchors: vec![
+            (
+                segs(&["native_options", "f3d:x", "value", "0"]),
+                pinned.clone(),
+            ),
+            (segs(&["native_options", "f3d:x/value/0"]), Anchor::Current),
+        ],
+        picks: vec![
+            (
+                segs(&["native_options", "f3d:x", "value", "0", "picks", "0"]),
+                Picked::new(PickTarget::Native { within: None }),
+            ),
+            (
+                segs(&["native_options", "f3d:x/value/0", "picks", "0"]),
+                Picked::new(PickTarget::Native { within: None }),
+            ),
+        ],
+        ..Found::default()
+    };
     let pairs: Vec<Anchor> = found
         .anchored_picks()
         .map(|(_, anchor, _)| anchor.clone())
         .collect();
-    assert!(
-        pairs.contains(&pinned),
-        "expected pinned anchor to survive key containing '/', got: {pairs:#?}"
-    );
-    assert!(
-        pairs.contains(&Anchor::Current),
-        "expected current anchor to survive key containing '/', got: {pairs:#?}"
-    );
+    assert_eq!(pairs, vec![pinned, Anchor::Current]);
 }
