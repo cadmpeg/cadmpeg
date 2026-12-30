@@ -21,11 +21,10 @@ fn occurrence(key: &str) -> OccurrenceId {
 }
 
 fn instance<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Occurrence {
-    ir.model
-        .occurrences
-        .iter_mut()
-        .find(|entry| entry.id == occurrence(key))
-        .unwrap()
+    let target = occurrence(key);
+    cadmpeg_test_support::ids::find_by_id_mut(&mut ir.model.occurrences, target.as_str(), |entry| {
+        entry.id.as_str()
+    })
 }
 
 fn assembly() -> CadIr {

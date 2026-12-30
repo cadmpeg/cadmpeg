@@ -32,7 +32,7 @@ use crate::sketch::{
 };
 
 use crate::native::protein::{ProteinAssetRecord, ProteinRecord, ProteinRejectionRecord};
-use crate::native::ufrx::{ExternalReferenceRecord, UfrxRecord};
+use crate::native::ufrx::{ExternalReferenceRecord, FamilyMembers, UfrxRecord};
 use crate::native::{
     ActiveCarrierRecord, AssemblyOccurrenceRecord, AssemblyPlacementRecord, DatabaseIssueRecord,
     DatabaseRecord, MetaSectionRecord, MetaTypeRecord, PmAppDefaultStyleRecord,
@@ -303,8 +303,8 @@ pub(crate) fn validate_native(
     validate_protein_assets(&data, &mut findings);
     validate_protein_rejections(&data, &mut findings);
     validate_protein_record_coverage(&data, &mut findings);
-    let joined = validate_ufrx(ir, &data, &mut findings);
-    validate_assembly(ctx, ir, &data, &joined, &mut findings)?;
+    let (joined, members) = validate_ufrx(ir, &data, &mut findings);
+    validate_assembly(ctx, ir, &data, &joined, &members, &mut findings)?;
     validate_presentation(ir, &data, &stored, &mut findings);
     validate_body_links(ir, &data, &mut findings);
     validate_history_and_am_dc(&data, &stored, &mut findings);
@@ -2177,7 +2177,7 @@ fn validate_ufrx(
     ir: &CadIr,
     data: &NativeData,
     findings: &mut Vec<Finding>,
-) -> HashMap<u32, JoinedOccurrences> {
+) -> (HashMap<u32, JoinedOccurrences>, FamilyMembers) {
     unique(
         findings,
         data.ufrx
@@ -2260,6 +2260,7 @@ fn validate_ufrx(
     let assembly_document = is_assembly_document(ir);
     let joined = joined_occurrences(ir, data);
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
+    let members = FamilyMembers::of(data.ufrx.external_references());
     for occurrence in data
         .ufrx
         .occurrences()
@@ -2269,7 +2270,7 @@ fn validate_ufrx(
         let resolved = resolve(occurrence).is_some_and(|reference| {
             !assembly_document
                 || recorded.contains(&occurrence.occurrence_id)
-                || reference.sets_state_2000()
+                || members.allow_no_record(reference)
         });
         if !resolved {
             findings.push(finding(
@@ -2280,10 +2281,11 @@ fn validate_ufrx(
             ));
         }
     }
-    let gap_explained = missing_occurrence_count(data.ufrx.external_references(), &joined)
-        .is_some_and(|missing| missing <= data.ufrx.unread_occurrence_count());
+    let gap_explained =
+        missing_occurrence_count(data.ufrx.external_references(), &joined, &members)
+            .is_some_and(|missing| missing <= data.ufrx.unread_occurrence_count());
     for reference in data.ufrx.external_references() {
-        let agrees = match joined_to(reference, &joined).missing(reference) {
+        let agrees = match joined_to(reference, &joined).missing(reference, &members) {
             Some(missing) => missing == 0 || gap_explained,
             None => false,
         };
@@ -2296,7 +2298,7 @@ fn validate_ufrx(
             ));
         }
     }
-    joined
+    (joined, members)
 }
 
 /// The `UFRxDoc` occurrences that join one external reference.
@@ -2310,30 +2312,30 @@ struct JoinedOccurrences {
 
 impl JoinedOccurrences {
     /// The occurrences that `reference` declares and the document does not list, or `None` when
-    /// it lists more than are declared. A reference with state bit `0x2000` and no recorded
-    /// occurrence can declare more than the document lists, so it misses none.
-    fn missing(self, reference: &ExternalReferenceRecord) -> Option<u64> {
-        let missing = u64::from(reference.occurrence_count).checked_sub(self.listed)?;
-        if reference.sets_state_2000() && self.recorded == 0 {
-            Some(0)
-        } else {
-            Some(missing)
-        }
+    /// it lists more than are declared.
+    fn missing(self, reference: &ExternalReferenceRecord, members: &FamilyMembers) -> Option<u64> {
+        declared_occurrences(reference, members)?.checked_sub(self.listed)
     }
 
-    /// The number of `AmDc` occurrences that the declared count of `reference` calls for. An
-    /// occurrence without one is allowed when the reference sets state bit `0x2000`.
-    fn declared_records(self, reference: &ExternalReferenceRecord) -> u64 {
-        let declared = u64::from(reference.occurrence_count);
-        if !reference.sets_state_2000() {
-            declared
-        } else if self.recorded == 0 {
-            0
-        } else {
+    /// The number of `AmDc` occurrences that the declared count of `reference` calls for.
+    fn declared_records(self, reference: &ExternalReferenceRecord, members: &FamilyMembers) -> u64 {
+        let declared = declared_occurrences(reference, members).unwrap_or_default();
+        if members.allow_no_record(reference) {
             let unrecorded = self.listed - self.recorded;
             declared.max(unrecorded) - unrecorded
+        } else {
+            declared
         }
     }
+}
+
+/// The occurrences that `reference` declares: its count without the member references that it
+/// is the factory of. `None` when the count is below the number of these references.
+fn declared_occurrences(
+    reference: &ExternalReferenceRecord,
+    members: &FamilyMembers,
+) -> Option<u64> {
+    u64::from(reference.occurrence_count).checked_sub(members.count(reference))
 }
 
 /// The ids of the occurrences that have an `AmDc` occurrence.
@@ -2372,48 +2374,26 @@ fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccur
 fn missing_occurrence_count(
     references: &[ExternalReferenceRecord],
     joined: &HashMap<u32, JoinedOccurrences>,
+    members: &FamilyMembers,
 ) -> Option<u64> {
     references
         .iter()
-        .filter_map(|reference| joined_to(reference, joined).missing(reference))
+        .filter_map(|reference| joined_to(reference, joined).missing(reference, members))
         .try_fold(0_u64, u64::checked_add)
 }
 
-/// The most occurrences of exempt references that can be among the unread table entries. The
-/// missing occurrences of the other references take their entries first. A reference with an
-/// `AmDc` occurrence lists as many as it declares, so its gap counts only when it fits whole into
-/// the entries that are left. For several such references this is an upper bound.
-fn exempt_unread_count(
-    references: &[ExternalReferenceRecord],
-    joined: &HashMap<u32, JoinedOccurrences>,
-    unread: u64,
-) -> u64 {
-    let free = missing_occurrence_count(references, joined)
-        .and_then(|missing| unread.checked_sub(missing))
-        .unwrap_or_default();
-    references
-        .iter()
-        .filter_map(|reference| {
-            let joined = joined_to(reference, joined);
-            (reference.sets_state_2000() && joined.recorded == 0)
-                .then(|| u64::from(reference.occurrence_count).checked_sub(joined.listed))?
-        })
-        .filter(|gap| *gap <= free)
-        .sum::<u64>()
-        .min(free)
-}
-
 /// The most unread table entries that can lack an `AmDc` occurrence and that the declared
-/// counts call for: the missing occurrences of the references with state bit `0x2000`.
+/// counts call for: the missing occurrences of the references that allow it.
 fn unrecorded_unread_count(
     references: &[ExternalReferenceRecord],
     joined: &HashMap<u32, JoinedOccurrences>,
+    members: &FamilyMembers,
     unread: u64,
 ) -> u64 {
     references
         .iter()
-        .filter(|reference| reference.sets_state_2000())
-        .filter_map(|reference| joined_to(reference, joined).missing(reference))
+        .filter(|reference| members.allow_no_record(reference))
+        .filter_map(|reference| joined_to(reference, joined).missing(reference, members))
         .sum::<u64>()
         .min(unread)
 }
@@ -2431,6 +2411,7 @@ fn validate_assembly(
     ir: &CadIr,
     data: &NativeData,
     joined: &HashMap<u32, JoinedOccurrences>,
+    members: &FamilyMembers,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     unique(
@@ -2487,13 +2468,13 @@ fn validate_assembly(
         let references = data.ufrx.external_references();
         let declared = references
             .iter()
-            .map(|reference| joined_to(reference, joined).declared_records(reference))
+            .map(|reference| joined_to(reference, joined).declared_records(reference, members))
             .chain([cadmpeg_core::decode::u64_from_index(unreferenced)])
             .sum::<u64>();
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
-        if recorded + unrecorded_unread_count(references, joined, unread) < declared
-            || recorded > declared + exempt_unread_count(references, joined, unread)
+        if recorded + unrecorded_unread_count(references, joined, members, unread) < declared
+            || recorded > declared
         {
             findings.push(finding(
                 Check::NativeLinks,
