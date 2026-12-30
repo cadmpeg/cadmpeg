@@ -391,16 +391,9 @@ fn canceled_weight_is_refused_by_fast_surface_paths() {
         );
         if curved <= 3 {
             assert!(
-                nurbs_surface_second_partials_fast(
-                    &eval,
-                    surface,
-                    [0.5, 0.5],
-                    [[0.0, 1.0], [0.0, 1.0]],
-                    &placement,
-                    &mut hint,
-                )
-                .unwrap()
-                .is_none(),
+                nurbs_surface_second_partials_fast(&eval, surface, 0.5, 0.5, &placement)
+                    .unwrap()
+                    .is_none(),
                 "fast second partials accepted canceled weight"
             );
         }

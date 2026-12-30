@@ -237,33 +237,11 @@ fn offset_pcurve_refuses_edge_range_outside_basis_domain() {
 
 #[test]
 fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
-    use cadmpeg_ir::geometry::SurfaceGeometry;
-    use cadmpeg_ir::ids::{EdgeId, LoopId, SurfaceId, VertexId};
-    use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::{Coedge, EdgeCarrier, EdgeEnds};
+    use cadmpeg_ir::topology::EdgeCarrier;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     let face = &ir.geometry.faces[0];
-    let surface_id: SurfaceId = face.surface.clone();
-    let loop_id: LoopId = face.loops.stated().next().expect("loop").clone();
-    let edge_id: EdgeId = ir.geometry.edges[0].id.clone();
-    let v0: VertexId = ir.geometry.vertices[0].id.clone();
-    let v1: VertexId = ir.geometry.vertices[1].id.clone();
-    let surface = ir
-        .geometry
-        .surfaces
-        .iter_mut()
-        .find(|s| s.id == surface_id)
-        .expect("surface");
-    surface.geometry = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-    ));
+    let loop_id = face.loops.stated().next().expect("loop").clone();
     let shifted_pcurve = Pcurve {
         id: PcurveId::mint("test:model:pcurve#shifted").expect("id"),
         geometry: PcurveGeometry::Nurbs {
@@ -280,6 +258,14 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
     };
     let pcurve_id = shifted_pcurve.id.clone();
     ir.geometry.pcurves.push(shifted_pcurve);
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|c| c.owner_loop == loop_id)
+        .expect("coedge");
+    let edge_id = coedge.edge.clone();
+    coedge.pcurves = vec![PcurveUse::new(pcurve_id)];
     let edge = ir
         .geometry
         .edges
@@ -287,22 +273,13 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
         .find(|e| e.id == edge_id)
         .expect("edge");
     edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
-    edge.ends = Some(EdgeEnds::new(v0, v1));
-    let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#shifted").expect("id");
-    let coedge = Coedge {
-        pcurves: vec![PcurveUse::new(pcurve_id.clone())],
-        ..Coedge::new(
-            coedge_id.clone(),
-            loop_id,
-            edge_id,
-            coedge_id,
-            Sense::Forward,
-        )
-    };
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let mut exporter = super::super::Exporter::new(&index);
-    assert!(exporter
-        .pcurve(&surface_id, &coedge, super::super::Chart::IDENTITY, true)
-        .is_none());
-    assert_eq!(exporter.unwritten.outside_pcurve_ranges, 1);
+    let (_text, report) = crate::test_support::encode(&ir);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportCurveRangeNotWritten.kind()),
+        "expected ExportCurveRangeNotWritten loss, got {:?}",
+        report.losses
+    );
 }
