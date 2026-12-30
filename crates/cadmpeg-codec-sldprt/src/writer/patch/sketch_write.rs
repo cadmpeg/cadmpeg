@@ -178,33 +178,28 @@ pub(super) fn patch_line_profile(
         Ok::<_, cadmpeg_core::CodecError>(())
     })?;
     let payload = &mut lane.native_payload;
-    let mut splices = edits
-        .ranges
-        .into_iter()
-        .map(|(range, bytes)| cadmpeg_core::bytes::Splice {
-            range,
-            with: std::borrow::Cow::Owned(bytes),
-        })
-        .collect::<Vec<_>>();
-    let mut rebuilt = if splices.is_empty() {
-        None
-    } else {
-        Some(
-            cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
-                cadmpeg_core::CodecError::malformed(
-                    "SLDPRT sketch stream ranges overlap or leave their lane",
-                )
-            })?,
-        )
-    };
-    let target = rebuilt.as_deref_mut().unwrap_or(payload.as_mut_slice());
+    let mut splices = Vec::with_capacity(edits.sizes.len() + edits.ranges.len());
     for (at, size) in edits.sizes {
-        cadmpeg_core::bytes::overwrite(target, at, &size.to_le_bytes()).map_err(|_| {
+        let end = at.checked_add(4).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("SLDPRT sketch stream size field leaves its lane")
         })?;
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: at..end,
+            with: std::borrow::Cow::Owned(size.to_le_bytes().to_vec()),
+        });
     }
-    if let Some(rebuilt) = rebuilt {
-        **payload = rebuilt;
+    for (range, bytes) in edits.ranges {
+        splices.push(cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(bytes),
+        });
+    }
+    if !splices.is_empty() {
+        **payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "SLDPRT sketch stream ranges overlap or leave their lane",
+            )
+        })?;
     }
     Ok(())
 }

@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn named_field_and_validated_and_read_pair_report_their_keys() {
+    fn named_field_and_validated_report_their_keys() {
         #[derive(Debug, PartialEq, serde::Deserialize)]
         struct Required {
             #[serde(deserialize_with = "deserialize_count")]

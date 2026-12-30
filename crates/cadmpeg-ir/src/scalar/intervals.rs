@@ -252,7 +252,7 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 /// A finite, non-zero-width directed parameter interval.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(transparent, try_from = "[f64; 2]")]
+#[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
 pub struct DirectedParameterRange([f64; 2]);
@@ -343,6 +343,12 @@ impl TryFrom<[f64; 2]> for DirectedParameterRange {
 
     fn try_from(values: [f64; 2]) -> Result<Self, Self::Error> {
         Self::new(values)
+    }
+}
+
+impl From<DirectedParameterRange> for [f64; 2] {
+    fn from(value: DirectedParameterRange) -> Self {
+        value.0
     }
 }
 
