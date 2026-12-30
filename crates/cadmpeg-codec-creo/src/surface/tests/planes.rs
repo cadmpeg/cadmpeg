@@ -293,3 +293,31 @@ fn decode_reports_a_plane_envelope_that_no_reading_reconciles_with_its_frame() {
             && loss.message.contains("Plane 7 ")
     }));
 }
+
+#[test]
+fn a_plane_frame_ends_before_a_linkage_of_one_or_two_reference_bytes() {
+    use crate::surface::{plane_local_system_reading, PlaneLocalSystemReading};
+    let rotation = [
+        0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x2f, 0x00, 0x00, 0x2f, 0x10, 0x00, 0x2f, 0x20,
+        0x00,
+    ];
+    let read = |linkage: &[u8]| {
+        let body = [&rotation[..], linkage].concat();
+        super::with_decode_ctx(&body, |ctx| {
+            plane_local_system_reading(
+                ctx,
+                &body,
+                &crate::scalar::ScalarCache::default(),
+                &mut Vec::new(),
+            )
+        })
+    };
+    let plain = read(&[]);
+    assert!(matches!(plain, PlaneLocalSystemReading::Frame(..)));
+    for linkage in [&[0xe1, 0xf7, 5][..], &[0xe1, 0xf7, 0x85, 0x01]] {
+        assert_eq!(read(linkage), plain, "{linkage:x?}");
+    }
+    for other in [&[0xe1, 0xf7, 0][..], &[0xe1, 0xf7, 5, 5], &[0xe1, 0xf7]] {
+        assert_ne!(read(other), plain, "{other:x?}");
+    }
+}

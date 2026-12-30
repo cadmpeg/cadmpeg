@@ -118,6 +118,9 @@ fn project(
             }
         }
     }
+    for pid in table.unnamed_pids() {
+        unusable.insert(pid);
+    }
     for pid in unusable {
         losses.push(
             SldprtLossCode::MetadataDefaultValueUnsupported.note(format!(

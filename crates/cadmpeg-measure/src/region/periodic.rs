@@ -13,6 +13,8 @@
 //!
 //! Every other configuration is unbounded or self-contradictory.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
@@ -59,10 +61,18 @@ pub(super) fn crossings_below(
             None => return Ok(0),
         }
     };
-    let mut crossings = 0;
+    let mut crossings = 0_usize;
     for index in 0..segments {
         let from = points[index];
-        let to = points[(index + 1) % points.len()];
+        let next = index
+            .checked_add(1_usize)
+            .and_then(|n| n.checked_rem(points.len()))
+            .ok_or_else(|| crate::failure::Missing {
+                reason: UnavailableReason::EvaluationWorkExhausted,
+                entity: None,
+                message: "periodic point index overflow".to_owned(),
+            })?;
+        let to = points[next];
         if from[0] == to[0] {
             continue;
         }
@@ -75,7 +85,14 @@ pub(super) fn crossings_below(
             let fraction = (lifted - from[0]) / (to[0] - from[0]);
             let height = from[1] + fraction * (to[1] - from[1]);
             if height < point[1] {
-                crossings += 1;
+                crossings =
+                    crossings
+                        .checked_add(1_usize)
+                        .ok_or_else(|| crate::failure::Missing {
+                            reason: UnavailableReason::EvaluationWorkExhausted,
+                            entity: None,
+                            message: "periodic crossing count overflow".to_owned(),
+                        })?;
             }
         }
     }
@@ -290,7 +307,10 @@ pub(super) fn classify(
     };
     if !wrapping.is_empty() {
         for (position, hole) in contractible.iter().enumerate() {
-            for other in contractible.iter().skip(position + 1) {
+            let Some(next) = position.checked_add(1_usize) else {
+                continue;
+            };
+            for other in contractible.iter().skip(next) {
                 if contains(hole, other)? || contains(other, hole)? {
                     return Err(invalid("one hole contains another"));
                 }

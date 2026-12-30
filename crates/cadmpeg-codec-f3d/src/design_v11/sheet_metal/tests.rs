@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, noted_with, place_last_parameter, scope, scope_at, Document, Stated, SCOPE,
-    STREAM,
+    edge_at, group, names, noted_with, place_last_parameter, scope, scope_at, state, Document,
+    Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::test_support::real;
@@ -17,7 +17,12 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::{
 use cadmpeg_f3d_native::records::sheet_metal_settings::{
     DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
 };
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::Exactness;
 
@@ -475,6 +480,81 @@ fn an_edge_flange_states_its_operands_in_their_roles() {
     assert_eq!(flange.height_datum, Some(HeightDatum::InnerSharp));
     assert_eq!(flange.position, Some(BendPosition::AtEdge));
     assert!(sheet(&stated).native_options.is_empty());
+}
+
+#[test]
+fn an_edge_flange_states_the_set_of_its_group_only_where_the_state_holds_it() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    for (held, complete) in [(vec![7, 8], true), (vec![7], false)] {
+        let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+        document.records.design_parameter_scopes[0].input_states = vec![state(
+            4,
+            held.into_iter()
+                .map(|slot| edge_at(slot, interior))
+                .collect(),
+        )];
+        document.records.design_construction_operand_groups[0].selected =
+            Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Edge,
+                state_id: 4,
+                member_slots: vec![Some(7)],
+                slots: vec![7, 8],
+                inferred: false,
+                member_evidence: Vec::new(),
+            });
+        let stated = document.stated();
+        let Picks::Rule { resolved, .. } = &flange(&stated).edges.picks else {
+            panic!("expected the rule of the group")
+        };
+        assert_eq!(
+            resolved.as_ref().map(|set| set.as_slice().len()),
+            complete.then_some(2)
+        );
+    }
+}
+
+#[test]
+fn a_flange_on_several_groups_states_one_set_only_where_the_state_holds_every_group() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    let together = |member: i64, slots: Vec<i64>| DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(member)],
+        slots,
+        inferred: false,
+        member_evidence: Vec::new(),
+    };
+    for (second, count) in [
+        (None, Some(3)),
+        (Some(together(9, vec![9, 8])), Some(3)),
+        (Some(together(9, vec![9, 10])), None),
+    ] {
+        let mut document = flange_document(flange_scope(flange_operation(
+            "symmetric_per_edge",
+            2,
+            &[40, 50],
+        )));
+        document.records.design_parameter_scopes[0].input_states = vec![state(
+            4,
+            [7, 8, 9]
+                .into_iter()
+                .map(|slot| edge_at(slot, interior))
+                .collect(),
+        )];
+        document.records.design_construction_operand_groups[0].selected =
+            Some(together(7, vec![7, 8]));
+        document.records.design_construction_operand_groups[1].selected = second;
+        let stated = document.stated();
+        let Picks::Rule {
+            terms, resolved, ..
+        } = &flange(&stated).edges.picks
+        else {
+            panic!("expected the rule of the groups")
+        };
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms[0].seeds.as_slice().len(), 2);
+        assert_eq!(resolved.as_ref().map(|set| set.as_slice().len()), count);
+    }
 }
 
 #[test]
@@ -1619,4 +1699,23 @@ fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
             Some(interior)
         );
     }
+}
+
+#[test]
+fn an_unknown_bend_position_reports_unstated_bend_position() {
+    let mut value = flange_operation("full_edge", 1, &[]);
+    value["bend_position"] = cadmpeg_core::json!({"unknown": 5});
+    let stated = flange_document(flange_scope(value)).stated();
+    assert_eq!(flange(&stated).position, None);
+    assert_eq!(
+        sheet(&stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:bend_position")),
+        Some(&NativeOption::Integer(Dimension::Literal(5)))
+    );
+    assert!(
+        stated.lost("the bend position"),
+        "expected unstated bend position loss for Unknown(5), got: {:?}",
+        stated.losses
+    );
 }

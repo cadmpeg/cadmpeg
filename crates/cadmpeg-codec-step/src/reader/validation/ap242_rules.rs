@@ -109,6 +109,10 @@ impl Ap242Edition {
         matches!(self, Self::E3 | Self::E4)
     }
 
+    pub(crate) const fn supports_e4_composite_instructions(self) -> bool {
+        matches!(self, Self::E4)
+    }
+
     pub(crate) const fn writer_status_note(self) -> &'static str {
         match self {
             Self::E1 | Self::E2 | Self::E3 => "supported writer target",
@@ -587,6 +591,34 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "Validates AP242 Edition 3/4 additive manufacturing build setup legality across E1..E4, placement target resolution, support target ambiguity, shape-role separation, and process-resource separation without a source sidecar.",
     },
+    RuleDescriptor {
+        id: "laminate_stack_and_instructions",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "LAMINATE_TABLE",
+            "PART_LAMINATE_TABLE",
+            "PLY_LAMINATE_TABLE",
+            "COMPOSITE_ASSEMBLY_TABLE",
+            "PLY_LAMINATE_SEQUENCE_DEFINITION",
+            "COMPOSITE_ASSEMBLY_SEQUENCE_DEFINITION",
+            "ZONE_STRUCTURAL_MAKEUP",
+            "THICKNESS_LAMINATE_TABLE",
+            "POINT_ZONE_GIVEN_BY_POINT",
+            "GUIDE_CURVE",
+            "FIBRE_ORIENTATION_TOLERANCE_REGION",
+        ],
+        dependencies: &[
+            "PRODUCT",
+            "PRODUCT_DEFINITION",
+            "PRODUCT_DEFINITION_FORMATION",
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
+            "CARTESIAN_POINT",
+            "DESCRIPTIVE_REPRESENTATION_ITEM",
+            "REPRESENTATION",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates composite laminate stacks, per-layer material and local orientation frame presence, validation properties, and AP242 E4 point/line/area composite instruction legality and target resolution without a source sidecar.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -878,6 +910,7 @@ fn validate_exchange(
         edition,
         &mut emitter,
     );
+    edition_checks::check_laminate_stack_and_instructions(input, exchange, edition, &mut emitter);
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);

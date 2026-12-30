@@ -368,7 +368,12 @@ fn read_libraries(
         let Some(packed_stream) = unpack_opened(ctx, member.open(ctx, entry), &rel, losses)? else {
             continue;
         };
-        let (records, error) = library::parse_library(&packed_stream.bytes);
+        let (records, error, bad_utf16) = library::parse_library(&packed_stream.bytes);
+        if bad_utf16 > 0 {
+            losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                "style library stream {rel} contains {bad_utf16} malformed UTF-16LE string(s) replaced with U+FFFD"
+            )));
+        }
         if let Some(error) = error {
             losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
                 "style library stream {rel} reads up to the record that does not parse: {error}"

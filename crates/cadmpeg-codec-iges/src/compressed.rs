@@ -287,10 +287,7 @@ fn parse_field_specs(bytes: &[u8]) -> Result<[Option<Rc<Vec<u8>>>; 16], CodecErr
                 .ok_or_else(|| malformed("Directory field cursor overflows"))?;
         }
         let value = &bytes[value_start..cursor];
-        if value
-            .iter()
-            .any(|byte| !byte.is_ascii() || byte.is_ascii_control())
-        {
+        if value.iter().any(u8::is_ascii_control) {
             return Err(malformed(format!(
                 "Directory field {field} contains a non-printable byte"
             )));

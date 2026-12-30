@@ -7,7 +7,10 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::Reader;
-use crate::history::literals::{parse_angle_rad, parse_dimension_display_length, parse_length_mm};
+use crate::history::literals::{
+    dimension_display, parse_angle_rad, parse_dimension_display_length, parse_length_mm,
+    DimensionText,
+};
 use crate::records::FeatureContent;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -29,7 +32,11 @@ impl Held {
     fn of(text: &str) -> Self {
         if let Some(angle) = parse_angle_rad(text) {
             Self::Kind(ANGLE, Some(angle.get()))
-        } else if let Some(length) = parse_length_mm(text) {
+        } else if let Some(length) = if dimension_display(text).is_some() {
+            parse_dimension_display_length(text)
+        } else {
+            parse_length_mm(DimensionText::of(text).number)
+        } {
             Self::Kind(LENGTH, Some(length.get()))
         } else {
             let number = text.trim().parse().ok();

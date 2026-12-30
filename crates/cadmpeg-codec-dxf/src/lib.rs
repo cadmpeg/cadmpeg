@@ -6,19 +6,31 @@
 //! codes and R13+ 2-byte little-endian group codes) across `AC1006` through
 //! `AC1032` plus headerless DXF drawings. It scans section framing, extracts
 //! `HEADER` version/codepage/unit metadata, inventories `CLASSES`, `TABLES`,
-//! `BLOCKS`, `ENTITIES`, `OBJECTS`, `THUMBNAILIMAGE`, and `ACDSDATA`, inspects
-//! embedded ACIS SAT and binary SAB payloads, and reports pending entity and
-//! solid-body lowering as explicit losses.
+//! `BLOCKS`, `ENTITIES`, `OBJECTS`, `THUMBNAILIMAGE`, and `ACDSDATA`, lowers
+//! embedded ACIS SAT and `ACDSDATA` binary SAB payloads through `cadmpeg-asm`,
+//! lowers core 2D/3D entities (including `HATCH`, `DIMENSION`, `LEADER`, `RAY`,
+//! and `XLINE`), and reports unreadable or unlowered items as explicit losses.
 //!
 //! <!-- generated: capability dxf -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autocad-dxf)).
 //! <!-- /generated: capability dxf -->
 
 mod acis;
+mod acis_lower;
+mod acis_scale;
+mod codepage;
 mod decode;
 mod dialect;
+mod entity_parse;
+mod hatch_parse;
 mod loss;
+mod lower;
+mod lower_extra;
+mod model;
+mod palette;
 mod sections;
+mod space;
+mod spline;
 mod stream;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -64,4 +76,8 @@ impl CodecBackend for DxfCodec {
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
+mod lower_tests;
+#[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave2_tests;

@@ -90,6 +90,20 @@ fn unique_surface_projection_excludes_every_collided_identity() {
 }
 
 #[test]
+fn a_surface_array_memo_gives_the_spans_of_its_section() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+    let spans = complete_surface_array_bounds(&payload);
+    assert_eq!(spans.len(), 1);
+    let memo = crate::surface::SurfaceArrayMemo::on();
+    for memo in [&memo, &memo, &crate::surface::SurfaceArrayMemo::default()] {
+        assert_eq!(memo.of(3, &payload)[..], spans);
+    }
+    assert!(memo.of(4, b"crv_array\0").is_empty());
+}
+
+#[test]
 fn a_surface_array_frame_withholds_more_rows_than_the_slots_it_declares() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);

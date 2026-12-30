@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Swept solids and the loft (§6.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::report::check::Ruled;
 use std::f64::consts::TAU;
 
@@ -557,17 +559,22 @@ pub(super) fn check_loft(
     loft: &Loft,
     findings: &mut Vec<Finding>,
 ) {
-    let stations =
-        loft.sections.len() + usize::from(loft.start.is_some()) + usize::from(loft.end.is_some());
-    if stations < 2 {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.loft-sections-point-ends-needs-least",
-                "Loft has {stations} sections and point ends; it needs at least 2"
-            ),
-        );
+    let ends = [loft.start.is_some(), loft.end.is_some()]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+    let stations = loft.sections.len().checked_add(ends);
+    if let Some(stations) = stations {
+        if stations < 2 {
+            error(
+                findings,
+                site.entity,
+                cadmpeg_ir::rule!(
+                    "design.loft-sections-point-ends-needs-least",
+                    "Loft has {stations} sections and point ends; it needs at least 2"
+                ),
+            );
+        }
     }
     if loft.cross.len() == 1 {
         error(
@@ -579,7 +586,7 @@ pub(super) fn check_loft(
             ),
         );
     }
-    if loft.shape.section_law.is_some() && stations <= 2 {
+    if loft.shape.section_law.is_some() && stations.is_some_and(|s| s <= 2) {
         error(
             findings,
             site.entity,
