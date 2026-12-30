@@ -1800,3 +1800,169 @@ def PhysicsJoint "Gen" (
         "{losses:#?}"
     );
 }
+
+/// A base that a fixed joint holds to the world and two arms on hinges, with
+/// the articulation root on the fixed joint. The first hinge names its arm
+/// first, and the third hinge closes a loop.
+const FIXED_BASE: &str = r#"#usda 1.0
+(
+    metersPerUnit = 0.001
+)
+def Xform "A"
+{
+    def Xform "Base" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])
+    {
+    }
+    def Xform "Left" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])
+    {
+    }
+    def Xform "Right" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])
+    {
+    }
+    def PhysicsFixedJoint "Ground" (
+        prepend apiSchemas = ["PhysicsArticulationRootAPI", "NewtonArticulationRootAPI"]
+    )
+    {
+        rel physics:body1 = </A/Base>
+        bool newton:selfCollisionEnabled = 0
+    }
+    def PhysicsRevoluteJoint "One"
+    {
+        rel physics:body0 = </A/Left>
+        rel physics:body1 = </A/Base>
+        uniform token physics:axis = "X"
+        point3f physics:localPos0 = (1, 2, 3)
+        point3f physics:localPos1 = (4, 5, 6)
+        float physics:lowerLimit = -90
+        float physics:upperLimit = 30
+    }
+    def PhysicsRevoluteJoint "Two"
+    {
+        rel physics:body0 = </A/Base>
+        rel physics:body1 = </A/Right>
+        uniform token physics:axis = "Z"
+    }
+    def PhysicsRevoluteJoint "Z_Loop"
+    {
+        rel physics:body0 = </A/Left>
+        rel physics:body1 = </A/Right>
+        uniform token physics:axis = "Z"
+    }
+}
+"#;
+
+/// The text of the prim `name` in `text`, without the prims after it.
+fn prim<'a>(text: &'a str, name: &str) -> &'a str {
+    let start = text
+        .find(&format!("\"{name}\""))
+        .unwrap_or_else(|| panic!("no prim {name} in {text}"));
+    let rest = &text[start..];
+    &rest[..rest.find("}\n").unwrap_or(rest.len())]
+}
+
+#[test]
+fn an_articulation_root_on_a_joint_is_the_body_that_the_joint_holds_to_the_world() {
+    let first = decode(FIXED_BASE);
+    let [articulation] = first.ir().model.articulations.as_slice() else {
+        panic!("one articulation: {:#?}", first.ir().model.articulations);
+    };
+    let ground = crate::ids::joint_feature("/A/Ground");
+    assert_eq!(articulation.joint.as_ref(), Some(&ground));
+    let PhysicsTarget::Occurrence { occurrence } = &articulation.root.entity else {
+        panic!("an occurrence: {articulation:#?}");
+    };
+    assert_eq!(occurrence, &crate::ids::occurrence("/A/Base"));
+
+    let (text, _) = encode(first.ir());
+    let written = prim(&text, "Ground");
+    assert!(written.contains("PhysicsArticulationRootAPI"), "{text}");
+    assert!(
+        written.contains("newton:selfCollisionEnabled = 0"),
+        "{text}"
+    );
+    assert_eq!(text.matches("PhysicsArticulationRootAPI").count(), 1);
+    let again = decode(&text);
+    assert_eq!(again.ir().model.articulations.len(), 1);
+    assert!(again.ir().model.articulations[0].joint.is_some());
+}
+
+#[test]
+fn an_articulation_root_on_a_joint_between_two_bodies_is_reported() {
+    let source = FIXED_BASE.replace(
+        "rel physics:body1 = </A/Base>\n        bool",
+        "rel physics:body0 = </A/Left>\n        rel physics:body1 = </A/Base>\n        bool",
+    );
+    assert_ne!(source, FIXED_BASE);
+    let result = decode(&source);
+    assert!(result.ir().model.articulations.is_empty());
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("/A/Ground: PhysicsArticulationRootAPI")));
+}
+
+#[test]
+fn a_joint_of_an_articulation_names_the_body_it_holds_second_and_keeps_its_motion() {
+    let first = decode(FIXED_BASE);
+    let (text, _) = encode(first.ir());
+    let written = prim(&text, "One");
+    let at = |name: &str| {
+        written
+            .find(name)
+            .unwrap_or_else(|| panic!("{name}: {written}"))
+    };
+    assert!(at("physics:body0") < at("Base>") && at("Base>") < at("physics:body1"));
+    assert!(written.contains("physics:lowerLimit = -90"), "{written}");
+    assert!(written.contains("physics:upperLimit = 30"), "{written}");
+    assert!(prim(&text, "Z_Loop").contains("physics:excludeFromArticulation = 1"));
+    assert!(!written.contains("excludeFromArticulation"), "{written}");
+
+    // Where the hinge turns by an angle, Left is at the same place in Base.
+    let second = decode(&text);
+    let place = |ir: &cadmpeg_ir::CadIr, base: usize, angle: f64| {
+        let id = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("One"))
+            .unwrap();
+        let FeatureOperation::Joint(joint) = &id.definition.operation else {
+            panic!("a joint");
+        };
+        let JointKind::Motion {
+            motion: JointMotion::Revolute { axis },
+            ..
+        } = &joint.kind
+        else {
+            panic!("a hinge");
+        };
+        let onto = crate::joint::alignment(*axis);
+        let (sin, cos) = angle.sin_cos();
+        let turn = cadmpeg_ir::transform::Transform::affine([
+            [cos, -sin, 0.0, 0.0],
+            [sin, cos, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        let frames = [0, 1].map(|side| {
+            let (_, frame) = crate::joint::side(&joint.connectors[side]).unwrap();
+            frame.compose(onto).unwrap()
+        });
+        let second_in_first = frames[0]
+            .compose(turn)
+            .unwrap()
+            .compose(frames[1].try_inverse_affine().unwrap())
+            .unwrap();
+        if base == 0 {
+            second_in_first
+        } else {
+            second_in_first.try_inverse_affine().unwrap()
+        }
+    };
+    for angle in [0.0, 0.4, -1.1] {
+        let before = place(first.ir(), 1, angle).affine_rows();
+        let after = place(second.ir(), 0, angle).affine_rows();
+        for (before, after) in before.iter().flatten().zip(after.iter().flatten()) {
+            assert!(close(*before, *after), "{before} != {after}");
+        }
+    }
+}

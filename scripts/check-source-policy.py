@@ -1711,7 +1711,9 @@ def scan_authoring_paths(sources: dict[Path, str] | None = None) -> list[Finding
 
 MEASUREMENT_CRATE = "cadmpeg-measure"
 MEASUREMENT_WRITER_CRATE = "cadmpeg-codec-f3d"
-MEASUREMENT_CONSUMERS = {"cadmpeg", "cadmpeg-registry", MEASUREMENT_WRITER_CRATE}
+MEASUREMENT_CONSUMERS = {
+    "cadmpeg", "cadmpeg-mechanism", "cadmpeg-registry", MEASUREMENT_WRITER_CRATE,
+}
 MEASUREMENT_WRITER_ROOT = f"crates/{MEASUREMENT_WRITER_CRATE}/src/writer/"
 PRODUCTION_DEPENDENCY_HEADER = re.compile(
     r"^\s*\[\s*(?:target\.[^\]]+?\.)?(?:build-)?dependencies\s*(?:\.|\])"
@@ -1901,7 +1903,8 @@ def scan_measurement_dependency() -> list[Finding]:
             line,
             f"{MEASUREMENT_WRITER_CRATE} lists {MEASUREMENT_CRATE} under no other name: "
             "measurement_use reads the name cadmpeg_measure." if renamed else
-            f"The cadmpeg CLI, cadmpeg-registry and {MEASUREMENT_WRITER_CRATE} can list "
+            f"The cadmpeg CLI, cadmpeg-mechanism, cadmpeg-registry and "
+            f"{MEASUREMENT_WRITER_CRATE} can list "
             f"{MEASUREMENT_CRATE} outside [dev-dependencies]; a codec selects its layout, carrier "
             "and interpretation from format semantics.",
         ))

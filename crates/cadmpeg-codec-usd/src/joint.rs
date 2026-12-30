@@ -51,6 +51,14 @@ pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     }
 }
 
+/// The half turn about x.
+pub(crate) fn half_turn() -> Transform {
+    const O: FiniteReal = FiniteReal::ZERO;
+    const I: FiniteReal = FiniteReal::ONE;
+    const N: FiniteReal = FiniteReal::NEG_ONE;
+    Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
+}
+
 pub(crate) struct Meeting {
     pub(crate) first: Transform,
     pub(crate) second: Transform,

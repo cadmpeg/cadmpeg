@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Simulate the USD physics scenes before and after a cadmpeg round trip.
+"""Simulate the USD physics that cadmpeg writes.
 
 Each scene in ``crates/cadmpeg-codec-usd/tests/simulation`` states a physical
 relation, such as a gear ratio. The check simulates the scene as authored and
 as cadmpeg writes it, verifies the relation in both runs, and verifies that
-the two runs agree. It is a manual check: it needs a simulator, not CI.
+the two runs agree. Each CAD assembly in ``CAD_CASES`` is converted with
+``--simulation``. Newton simulates it with the MuJoCo solver, which holds the
+joints of an articulation exactly, and the check verifies the motion that the
+joints leave. It is a manual check: it needs a simulator, not CI.
 
 Run it with an interpreter that has the engine installed, on the CPU. The
 PhysX engine runs with these versions; ovphysx 0.8 and ovstage 0.4 changed the
@@ -13,7 +16,7 @@ stage population API that the script calls:
 
     pip install ovphysx==0.7.0.74035321 ovstage==0.3.0.1791986420 \
         physx-usd-schemas==25.11.2.72696984   # --engine physx
-    pip install "newton[importers]"         # --engine newton
+    pip install "newton[sim,importers]"     # --engine newton
 
     python scripts/check-usd-simulation.py --engine physx
     python scripts/check-usd-simulation.py --engine newton --cadmpeg target/release/cadmpeg
@@ -73,6 +76,47 @@ CASES = [
     ("rack_cm.usda", 1.0, ["/World/Pinion", "/World/Rack"], rack, {"physx"}),
     ("fall_cm.usda", 1.0, ["/World/Ball"], fall, {"physx", "newton"}),
     ("mimic.usda", 1.0, ["/World/Leader", "/World/Follower"], mimic, {"physx", "newton"}),
+]
+
+
+def held(result, moving, seconds=1.0, gravity=9.81):
+    """The parts stand still, but each of ``moving`` falls freely."""
+    failures = []
+    for name, body in result.items():
+        moved = [after - before for after, before in zip(body["position"], body["start"])]
+        if name in moving:
+            steps = round(seconds / STEP)
+            drop = gravity * STEP * STEP * steps * (steps + 1) / 2.0
+            if not close(-moved[2], drop):
+                failures.append(f"{name} fell {-moved[2]:.5f} m, not {drop:.5f} m")
+        elif max(map(abs, moved)) > RUN_TOLERANCE:
+            failures.append(f"{name} moved by {moved} m")
+    return failures
+
+
+# A grounded base with a hinge and a slider on it. The axis of each joint is
+# vertical: gravity turns no hinge, and a slider falls to its limit.
+CAD_CASES = [
+    (
+        "f3d/joint_revolute_angle_offset_limits.f3d",
+        ["/Occurrence", "/Occurrence_1"],
+        lambda result: held(result, []),
+    ),
+    (
+        "f3d/joint_slider_offset_limits.f3d",
+        ["/Occurrence", "/Occurrence_1"],
+        lambda result: held(result, []),
+    ),
+    (
+        "f3d/motion_link_revolute_slider.f3d",
+        ["/Occurrence", "/Occurrence_1", "/Occurrence_2"],
+        lambda result: held(result, ["/Occurrence_2"]),
+    ),
+    (
+        "f3d/occurrence_ground_pin_nested.f3d",
+        ["/Occurrence", "/Occurrence_1/Occurrence", "/Occurrence_1/Occurrence_1"],
+        lambda result: held(result, []),
+    ),
 ]
 
 
@@ -144,7 +188,7 @@ def simulate_physx(path, seconds, bodies):
         physx.destroy()
 
 
-def simulate_newton(path, seconds, bodies):
+def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     import warp as wp
 
     wp.config.quiet = True
@@ -153,10 +197,12 @@ def simulate_newton(path, seconds, bodies):
     builder = newton.ModelBuilder()
     builder.add_usd(str(path))
     model = builder.finalize(device="cpu")
-    solver = newton.solvers.SolverXPBD(model)
+    solver = getattr(newton.solvers, solver)(model)
     state, next_state, control = model.state(), model.state(), model.control()
     labels = list(model.body_label)
     tracker = Tracker(len(labels))
+    newton.eval_fk(model, model.joint_q, model.joint_qd, state)
+    start = state.body_q.numpy().copy()
     for _ in range(round(seconds / STEP)):
         state.clear_forces()
         solver.step(state, next_state, control, None, STEP)
@@ -165,7 +211,11 @@ def simulate_newton(path, seconds, bodies):
             tracker.update(index, z_angle(pose[5], pose[6]))
     poses = state.body_q.numpy()
     return {
-        name: {"position": [float(v) for v in poses[labels.index(name)][:3]], "turned": tracker.turned[labels.index(name)]}
+        name: {
+            "position": [float(v) for v in poses[labels.index(name)][:3]],
+            "start": [float(v) for v in start[labels.index(name)][:3]],
+            "turned": tracker.turned[labels.index(name)],
+        }
         for name in bodies
     }
 
@@ -176,6 +226,21 @@ def in_metres(result, path):
         name: {"position": [value * scale for value in body["position"]], "turned": body["turned"]}
         for name, body in result.items()
     }
+
+
+def convert(cadmpeg, source, written, *flags):
+    subprocess.run(
+        [cadmpeg, "convert", str(source), "--force", *flags, "-o", str(written)],
+        check=True,
+        capture_output=True,
+    )
+
+
+def report(engine, case, problems):
+    print(f"{engine} {case}: {'FAILED' if problems else 'ok'}")
+    for problem in problems:
+        print(f"  {problem}")
+    return bool(problems)
 
 
 def main():
@@ -191,11 +256,7 @@ def main():
                 continue
             source = SCENES / scene
             written = pathlib.Path(scratch) / scene
-            subprocess.run(
-                [args.cadmpeg, "convert", str(source), "--force", "-o", str(written)],
-                check=True,
-                capture_output=True,
-            )
+            convert(args.cadmpeg, source, written)
             runs = {"round trip": in_metres(simulate(written, seconds, bodies), written)}
             # Newton reads lengths as metres and does not scale other units.
             if args.engine == "physx" or meters_per_unit(source) == 1.0:
@@ -208,11 +269,13 @@ def main():
                     deltas.append(abs(first["turned"] - second["turned"]))
                     if max(deltas) > RUN_TOLERANCE:
                         problems.append(f"{name}: the round trip differs from the source by {max(deltas):.2e}")
-            status = "ok" if not problems else "FAILED"
-            print(f"{args.engine} {scene}: {status} ({', '.join(sorted(runs))})")
-            for problem in problems:
-                print(f"  {problem}")
-            failures += bool(problems)
+            failures += report(args.engine, f"{scene} ({', '.join(sorted(runs))})", problems)
+        for source, bodies, relation in CAD_CASES if args.engine == "newton" else []:
+            written = (pathlib.Path(scratch) / source).with_suffix(".usda")
+            written.parent.mkdir(exist_ok=True)
+            convert(args.cadmpeg, ROOT / "corpus" / source, written, "--simulation")
+            result = simulate_newton(written, 1.0, bodies, "SolverMuJoCo")
+            failures += report(args.engine, source, relation(result))
     sys.exit(1 if failures else 0)
 
 

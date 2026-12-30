@@ -162,6 +162,7 @@ impl super::Builder<'_, '_, '_, '_> {
             self.ir.model.articulations.push(Articulation {
                 id: crate::ids::articulation(&prim.path),
                 root: occurrence.clone().into(),
+                joint: None,
             });
             self.admit("usd_articulation")?;
         }
@@ -659,6 +660,9 @@ impl super::Builder<'_, '_, '_, '_> {
             let joint_id = id;
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
+            if let Some(prim) = self.stage.find(&path) {
+                self.articulation_joint(prim, bodies, feature.as_ref())?;
+            }
             let target = feature.map(|feature| {
                 self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
@@ -676,6 +680,42 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Reads an articulation whose root API is on the joint that holds its root
+    /// body to the world.
+    fn articulation_joint(
+        &mut self,
+        prim: &Prim<'_>,
+        bodies: &[Option<String>; 2],
+        feature: Option<&FeatureId>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        if !crate::schema::physx::applied(prim).contains("PhysicsArticulationRootAPI") {
+            return Ok(());
+        }
+        let ([Some(body), None] | [None, Some(body)], Some(feature)) = (bodies, feature) else {
+            self.tallies
+                .joint_properties
+                .push(format!("{}: PhysicsArticulationRootAPI", prim.path));
+            return Ok(());
+        };
+        let id = crate::ids::articulation(&prim.path);
+        self.ir.model.articulations.push(Articulation {
+            id: id.clone(),
+            root: PhysicsTarget::Occurrence {
+                occurrence: crate::ids::occurrence(body),
+            }
+            .into(),
+            joint: Some(feature.clone()),
+        });
+        self.admit("usd_articulation")?;
+        self.physx(
+            prim,
+            &[Holder::Articulation],
+            Some(&SolverTarget::Articulation { articulation: id }),
+            None,
+        );
         Ok(())
     }
 

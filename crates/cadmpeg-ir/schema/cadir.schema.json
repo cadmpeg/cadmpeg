@@ -2315,6 +2315,10 @@
         "root": {
           "description": "The root: a body in the tree, or an occurrence or a definition that\nholds the tree.",
           "$ref": "#/$defs/PhysicsTargetInstanceTarget"
+        },
+        "joint": {
+          "description": "The joint that holds the root to the world as a joint of the tree;\n`None` where the source states the root alone.",
+          "$ref": "#/$defs/FeatureId"
         }
       },
       "additionalProperties": false,

@@ -383,10 +383,18 @@ impl DestinationPolicy {
     }
 }
 
+/// The request to add the physical records that a simulation needs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Simulation {
+    /// The density of a body that states none.
+    pub(crate) density: Option<cadmpeg_measure::Density>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ConversionPolicy {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: MissingStateForm,
+    pub(crate) simulation: Option<Simulation>,
     pub(crate) destination: DestinationPolicy,
     pub(crate) dry_run: bool,
 }
@@ -538,7 +546,7 @@ pub(crate) fn prepare_opened(
     policy: &ConversionPolicy,
 ) -> Result<PreparedConversion, ApplicationError> {
     let OpenedConversion {
-        document,
+        mut document,
         spool,
         destination,
         assets,
@@ -549,6 +557,10 @@ pub(crate) fn prepare_opened(
     if let Some(edit) = &edit {
         target
             .admit_edit(edit)
+            .map_err(|error| error.with_load(&document))?;
+    }
+    if let Some(simulation) = policy.simulation {
+        add_simulation(&mut document, simulation, &source.options.policy)
             .map_err(|error| error.with_load(&document))?;
     }
     let validation = match validate_loaded_with_demand(
@@ -587,6 +599,27 @@ pub(crate) fn prepare_opened(
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
     })
+}
+
+fn add_simulation(
+    document: &mut LoadedDocument,
+    simulation: Simulation,
+    policy: &cadmpeg_core::decode::DecodePolicy,
+) -> Result<(), ApplicationError> {
+    let measure = |error| ApplicationError::from(error).at_stage(RefusalStage::Measure);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx =
+        cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)
+            .map_err(measure)?;
+    let added = document.add_simulation(&ctx, simulation.density);
+    let finished = ctx.finish_session();
+    added.map_err(|error| match error {
+        cadmpeg_mechanism::MechanismError::Measure(cadmpeg_measure::MeasureError::Codec(error)) => {
+            measure(error)
+        }
+        error => ApplicationError::from(anyhow::Error::new(error)),
+    })?;
+    finished.map_err(measure)
 }
 
 fn binary_stdout_refusal(

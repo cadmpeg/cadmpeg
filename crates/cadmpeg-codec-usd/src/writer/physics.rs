@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
 };
@@ -26,6 +27,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
 use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::queries::joint_trees::joint_trees;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -97,6 +99,11 @@ pub(super) struct Plan {
     /// The schemas on a definition that has no prim, by definition.
     pub(super) unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     pub(super) joints: Vec<Feature>,
+    /// The joints that close a loop of an articulation.
+    closing: BTreeSet<FeatureId>,
+    /// The joints of an articulation whose first connector is on the component
+    /// that the joint holds.
+    child_first: BTreeSet<FeatureId>,
     joint_settings: BTreeMap<String, PrimPhysics>,
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
     scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics>,
@@ -206,7 +213,7 @@ impl Plan {
             .articulations
             .iter()
             .rev()
-            .map(|a| (&a.id, &a.root.entity))
+            .map(|a| (&a.id, a))
             .collect();
         let mut unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>> = BTreeMap::new();
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
@@ -324,11 +331,30 @@ impl Plan {
                 }
             }
         }
+        let mut joint_settings: BTreeMap<String, PrimPhysics> = BTreeMap::new();
         for articulation in &model.articulations {
-            add(
-                &articulation.root.entity,
-                "PhysicsArticulationRootAPI",
-                Vec::new(),
+            let schema = "PhysicsArticulationRootAPI";
+            if let Some(joint) = &articulation.joint {
+                let entry = joint_settings.entry(joint.as_str().to_owned()).or_default();
+                entry.0.push(api_schemas(&[schema]));
+            } else {
+                add(&articulation.root.entity, schema, Vec::new());
+            }
+        }
+        let trees = if model.articulations.is_empty() {
+            Vec::new()
+        } else {
+            joint_trees(ir)
+        };
+        let mut closing = BTreeSet::new();
+        let mut child_first = BTreeSet::new();
+        for tree in &trees {
+            closing.extend(tree.closing.iter().map(|feature| feature.id.clone()));
+            child_first.extend(
+                tree.joints
+                    .iter()
+                    .filter(|held| held.child_side == 0)
+                    .map(|held| held.feature.id.clone()),
             );
         }
         let mut unwritten_inertias = Vec::new();
@@ -463,7 +489,6 @@ impl Plan {
                 );
             }
         }
-        let mut joint_settings: BTreeMap<String, PrimPhysics> = BTreeMap::new();
         let mut material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics> = BTreeMap::new();
         let mut scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics> = BTreeMap::new();
         let mut unwritten_settings = 0;
@@ -496,7 +521,14 @@ impl Plan {
                     collider_targets.get(collider).copied().cloned()
                 }
                 SolverTarget::Articulation { articulation } => {
-                    roots.get(articulation).copied().cloned()
+                    let articulation = roots.get(articulation);
+                    match articulation.and_then(|articulation| articulation.joint.as_ref()) {
+                        Some(joint) => {
+                            onto(joint_settings.entry(joint.as_str().to_owned()).or_default());
+                            None
+                        }
+                        None => articulation.map(|articulation| articulation.root.entity.clone()),
+                    }
                 }
                 SolverTarget::Joint { joint } => {
                     onto(joint_settings.entry(joint.as_str().to_owned()).or_default());
@@ -543,6 +575,8 @@ impl Plan {
             unwritten_inertias,
             unplaced,
             joints,
+            closing,
+            child_first,
             joint_settings,
             material_settings,
             scene_settings,
@@ -684,6 +718,23 @@ fn forced_generic(joint: &Joint) -> bool {
         Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name)))
             if name.as_str() == "PhysicsJoint"
     )
+}
+
+/// Whether each limit and drive of a joint is on `axis`. The two sides of such
+/// a joint change places, with both frames turned about x, and each limit and
+/// drive keeps its value.
+fn moves_on(joint: &Joint, axis: DesignAxis) -> bool {
+    let JointKind::Motion { limits, drives, .. } = &joint.kind else {
+        return false;
+    };
+    limits.iter().all(|limit| match limit {
+        AxisLimits::Rotation { axis: limited, .. }
+        | AxisLimits::Translation { axis: limited, .. } => *limited == axis,
+    }) && drives.iter().all(|drive| match drive.axis {
+        DriveAxis::Rotation { axis: driven } | DriveAxis::Translation { axis: driven } => {
+            driven == axis
+        }
+    })
 }
 
 fn joint_type(joint: &Joint) -> Option<&'static str> {
@@ -872,7 +923,16 @@ impl Writer<'_, '_> {
         if sides.iter().all(|(body, _)| body.is_none()) {
             return false;
         }
-        if joint_type == "PhysicsFixedJoint" && sides[1].0.is_none() {
+        let turned = self.physics.child_first.contains(&feature.id) && moves_on(joint, axis);
+        if turned {
+            for (_, frame) in &mut sides {
+                let Ok(half_turned) = frame.compose(crate::joint::half_turn()) else {
+                    return false;
+                };
+                *frame = half_turned;
+            }
+        }
+        if turned || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none()) {
             sides.swap(0, 1);
         }
         let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
@@ -1126,6 +1186,13 @@ impl Writer<'_, '_> {
                     self.unwritten.joint_properties += 1;
                 }
             }
+        }
+        if self.physics.closing.contains(&feature.id)
+            && !joint
+                .native_options
+                .contains_key("usd:physics:excludeFromArticulation")
+        {
+            self.out.line("bool physics:excludeFromArticulation = 1");
         }
         self.coupling_lines(joint);
         let axis_limits = if joint_type == "PhysicsRevoluteJoint" {

@@ -41,6 +41,26 @@ impl JointConnector {
         })
     }
 
+    /// The path of the component that the connector's first pick with an
+    /// occurrence path is on. `None` where no pick has one.
+    #[must_use]
+    pub fn component_path(&self) -> Option<&OccurrencePath> {
+        let inputs = match self {
+            Self::Frame(value) => &value.inputs,
+            Self::Plane(value) => &value.inputs,
+            Self::Axis(value) => &value.inputs,
+            Self::Direction(value) => &value.inputs,
+            Self::Point(value) => &value.inputs,
+            Self::Entity(selection) => {
+                return match &selection.picks {
+                    Picks::Named(picks) => picks.as_slice().iter().find_map(occurrence),
+                    _ => None,
+                }
+            }
+        };
+        inputs.iter().flat_map(picks).find_map(occurrence)
+    }
+
     /// The path of the component this frame moves with, and the frame in the
     /// coordinates of that component's definition. No path is the definition
     /// that owns the joint. The first pick with an occurrence path names the
@@ -52,7 +72,7 @@ impl JointConnector {
         let Self::Frame(frame) = self else {
             return None;
         };
-        let path = frame.inputs.iter().flat_map(picks).find_map(occurrence);
+        let path = self.component_path();
         if path.is_none() && !frame.inputs.is_empty() {
             return None;
         }
