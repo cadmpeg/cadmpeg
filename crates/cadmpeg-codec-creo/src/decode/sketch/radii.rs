@@ -559,6 +559,14 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
         segment,
         missing_line,
     ) {
+        if let SectionGeometry::Arc { radius, .. } = geometry {
+            if let Some(stored) = segment.radius_ref.and_then(|key| radii.get(&key).copied()) {
+                let scale = radius.get().abs().max(stored.abs()).max(1.0);
+                if (radius.get() - stored).abs() > EPS_RADIUS_AGREEMENT * scale {
+                    return None;
+                }
+            }
+        }
         return Some(geometry);
     }
     if let Some(geometry) = section_proven_axis_line_carrier(definition, variable_points, segment) {

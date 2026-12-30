@@ -175,6 +175,7 @@ fn revolved_profile_with_apex_on_axis_emits_vertex_loops_on_incident_faces() {
     );
     ir.finalize();
     let volume = crate::test_support::face_sense_volume(&ir);
-    let expected = std::f64::consts::PI / 3.0;
+    // Revolving (0,0)-(1,0)-(1,1) around u=0 forms a unit cylinder minus a unit cone.
+    let expected = 2.0 * std::f64::consts::PI / 3.0;
     assert!((volume - expected).abs() < 1.0e-9, "volume={volume}");
 }

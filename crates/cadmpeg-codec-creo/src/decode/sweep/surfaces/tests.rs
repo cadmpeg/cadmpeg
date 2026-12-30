@@ -343,12 +343,18 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(pair_losses[0].message.contains("Curve 9 at byte 13"));
         assert!(pair_losses[0].message.contains("agreeing pair"));
         let mut with_unresolved = empty;
-        with_unresolved.surfaces.rows.push(surface_row(
-            8,
-            crate::surface::SurfaceKind::Plane,
-            1,
-            0,
-        ));
+        with_unresolved
+            .planes
+            .outlines
+            .push(crate::surface::OutlinePlane {
+                surface_id: 8,
+                origin: [0.0, 0.0, 0.0],
+                normal: cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                    .expect("normal"),
+                u_axis: cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                    .expect("u axis"),
+                offset: 0,
+            });
         let mut unresolved_losses = Vec::new();
         assert!(!super::admit_angular_constraints(
             ctx,
@@ -1233,7 +1239,7 @@ fn revolved_section_surface_scales_on_axis_threshold_at_large_coordinates() {
         0,
     )
     .expect("transform");
-    let line = SectionGeometry::line(Point2::new(1.0e-7, 0.0), Point2::new(10.0, 10.0))
+    let line = SectionGeometry::line(Point2::new(1.0e-7, 0.0), Point2::new(100.0, 100.0))
         .expect("cone generator");
     let surface = super::revolved_section_surface(&transform, &line, &axis);
     assert!(

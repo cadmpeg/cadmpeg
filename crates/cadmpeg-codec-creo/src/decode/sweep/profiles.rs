@@ -344,11 +344,27 @@ pub(in super::super) fn extrusion_profile_signed_area(
             _ => entity.piece().segment()?.doubled_area(about),
         };
     }
-    let scale = profile
-        .iter()
-        .flat_map(|entity| [entity.start(), entity.end()])
-        .flat_map(|point| [(point[0] - about.u).abs(), (point[1] - about.v).abs()])
-        .fold(0.0_f64, f64::max);
+    let mut scale = 0.0_f64;
+    let mut include = |point: [f64; 2]| {
+        scale = scale
+            .max((point[0] - about.u).abs())
+            .max((point[1] - about.v).abs());
+    };
+    for entity in profile {
+        include(entity.start());
+        include(entity.end());
+        match &entity.geometry {
+            ProfileGeometry::Arc { radius, .. } | ProfileGeometry::Circle { radius, .. } => {
+                scale = scale.max(radius.get());
+            }
+            ProfileGeometry::Nurbs { curve } => {
+                for pole in curve.pole_rows().points() {
+                    include([pole.u, pole.v]);
+                }
+            }
+            ProfileGeometry::Line { .. } => {}
+        }
+    }
     (scale.is_finite() && scale > 0.0 && area_twice.abs() > EPS_AREA * scale * scale)
         .then_some(0.5 * area_twice)
         .and_then(FiniteReal::new)
