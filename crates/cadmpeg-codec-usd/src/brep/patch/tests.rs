@@ -80,3 +80,11 @@ fn winding_keeps_precision_far_from_origin() {
         "got {reversed}"
     );
 }
+
+#[test]
+fn nesting_checks_all_overlapping_periods_on_a_helical_patch() {
+    let ribbon = vec![[0.0, 0.0], [2.0, 0.0], [7.0, 5.0], [5.0, 5.0]];
+    let hole = vec![[0.2, 0.05], [0.4, 0.05], [0.4, 0.15], [0.2, 0.15]];
+    let found = super::nesting(&[ribbon, hole], [Some(std::f64::consts::TAU), None]).unwrap();
+    assert!(found.contains(0, 1));
+}

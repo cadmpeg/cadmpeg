@@ -320,9 +320,44 @@ impl super::Builder<'_, '_, '_, '_> {
         let Some(material) = bound else {
             return Ok(None);
         };
+        self.read_material(material).map(Some)
+    }
+
+    /// Reads the materials that hold engineering data and that no collider
+    /// binds.
+    pub(super) fn materials_with_data(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let stage = self.stage;
+        for prim in &stage.prims {
+            if prim.in_instance.is_none()
+                && prim
+                    .api_schemas()
+                    .contains(crate::design::MATERIAL_DATA_API)
+            {
+                self.read_material(prim)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_material(
+        &mut self,
+        material: &Prim<'_>,
+    ) -> Result<cadmpeg_ir::ids::PhysicalMaterialId, cadmpeg_core::CodecError> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
+            let engineering = super::design::material_data(material, &mut self.issues)
+                .unwrap_or_else(|reason| {
+                    let schema = crate::design::MATERIAL_DATA_API;
+                    self.issues.malformed(material, schema, reason);
+                    None
+                })
+                .map(|(data, unread)| {
+                    for name in unread {
+                        *self.tallies.unread_properties.entry(name).or_default() += 1;
+                    }
+                    data
+                });
             let density = data
                 .density
                 .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
@@ -332,6 +367,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
+                data: engineering.map(Box::new),
                 ..PhysicalMaterial::new(id.clone())
             });
             self.admit("usd_physical_material")?;
@@ -344,7 +380,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 None,
             );
         }
-        Ok(Some(id))
+        Ok(id)
     }
 
     fn drive(&self, data: &JointData, drive: &Drive) -> Option<JointDrive> {

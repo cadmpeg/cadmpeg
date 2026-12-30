@@ -1219,17 +1219,9 @@ pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    let holds_all = |outer: usize| (0..count).all(|inner| inner == outer || contains(outer, inner));
-    let outer = exactly_one((0..count).filter(|outer| holds_all(*outer)))?;
-    let hole = |index: &usize| *index != outer;
-    (0..count)
-        .filter(hole)
-        .all(|first| {
-            (0..count)
-                .filter(hole)
-                .all(|second| first == second || !contains(first, second))
-        })
-        .then_some(outer)
+    let nesting = cadmpeg_ir::design::regions::nesting::Nesting::new(count, contains);
+    let outer = nesting.outermost()?;
+    (nesting.deepest() <= 1 && nesting.inside(outer).len() + 1 == count).then_some(outer)
 }
 
 /// Moves each polygon by the whole periods that place it in another one, if it
@@ -1239,7 +1231,8 @@ pub(in crate::decode) fn place_on_containing_turn(
     polygons: &mut [Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
 ) {
-    use cadmpeg_ir::numeric::planar::bounds;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::numeric::planar::{bounds, find_periodic_lift};
     if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
         return;
     }
@@ -1249,23 +1242,31 @@ pub(in crate::decode) fn place_on_containing_turn(
     };
     let mut order: Vec<_> = (0..polygons.len()).collect();
     order.sort_by(|first, second| extent(&polygons[*second]).total_cmp(&extent(&polygons[*first])));
+    let mut scratch = Vec::new();
     for (rank, &index) in order.iter().enumerate().skip(1) {
-        let [lower, _] = bounds(&polygons[index]);
-        let moved = order[..rank].iter().find_map(|&outer| {
-            let [outer_lower, _] = bounds(&polygons[outer]);
-            let shift: [f64; 2] = std::array::from_fn(|axis| {
-                periods[axis].map_or(0.0, |period| {
-                    ((outer_lower[axis] - lower[axis]) / period).ceil() * period
-                })
-            });
-            let moved: Vec<_> = polygons[index]
-                .iter()
-                .map(|point| [point[0] + shift[0], point[1] + shift[1]])
-                .collect();
-            polygon_strictly_contains_polygon(&polygons[outer], &moved).then_some(moved)
-        });
-        if let Some(moved) = moved {
-            polygons[index] = moved;
+        let first = polygons[index][0];
+        let mut accepted = false;
+        for &outer in &order[..rank] {
+            let [low, high] = bounds(&polygons[outer]);
+            let span = [Point2::from(low), Point2::from(high)];
+            let candidate = &polygons[index];
+            let target = &polygons[outer];
+            match find_periodic_lift(span, Point2::from(first), periods, |lifted| {
+                let shift = [lifted.u - first[0], lifted.v - first[1]];
+                scratch.clear();
+                scratch.extend(candidate.iter().map(|p| [p[0] + shift[0], p[1] + shift[1]]));
+                polygon_strictly_contains_polygon(target, &scratch)
+            }) {
+                Ok(Some(_)) => {
+                    accepted = true;
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => return,
+            }
+        }
+        if accepted {
+            std::mem::swap(&mut polygons[index], &mut scratch);
         }
     }
 }

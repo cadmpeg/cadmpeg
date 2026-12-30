@@ -331,6 +331,9 @@ pub(crate) fn decode(
                 }
             }
         }
+        if let Ok((parsed, _, _)) = &psm_parsed {
+            parsed.state_losses(&mut body.losses);
+        }
         complete_scopes(&mut ir);
         let unread_partitions =
             unread_other_partitions(&other_partitions, covered_caches(&ir, &body.losses));

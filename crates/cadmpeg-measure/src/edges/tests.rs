@@ -360,3 +360,61 @@ fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
         assert_eq!(start.reason(), UnavailableReason::PlacementNonSimilarity);
     }
 }
+
+#[test]
+fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
+    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
+    use cadmpeg_ir::ids::ProceduralCurveId;
+
+    let mut builder = Builder::new();
+    let start = builder.vertex([0.0, 0.025, 0.0]);
+    let end = builder.vertex([1.0, 0.025, 0.0]);
+    let line = builder.line(&start, &end);
+    let mut ir = builder.finish(BodyKind::Wire);
+    let curve_id = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id == line)
+        .and_then(|edge| edge.carrier.curve().cloned())
+        .unwrap();
+    let proc_id = ProceduralCurveId::mint("test:model:procedural_curve#p0").unwrap();
+    let cache = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        proc_id.clone(),
+        ProceduralCurveDefinition::Exact {
+            cache: Some(LegacyCache::try_new(0.05).unwrap()),
+        },
+    ));
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .unwrap();
+    curve.geometry = CurveGeometry::Procedural {
+        construction: proc_id,
+        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+    };
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == line)
+        .unwrap();
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id));
+    let [(interval, _)] = edges(&ir).try_into().ok().unwrap();
+    let [t0, t1] = interval.expect("cache_fit_tolerance 0.05 admits 0.025 offset");
+    assert!(t0.abs() < 1.0e-9, "{t0}");
+    assert!((t1 - 1.0).abs() < 1.0e-9, "{t1}");
+}

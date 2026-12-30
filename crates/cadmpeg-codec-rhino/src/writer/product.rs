@@ -27,83 +27,42 @@ const INSTANCE_REFERENCE_OBJECT_TYPE: i64 = 0x1000;
 const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct BBox {
-    min: [f64; 3],
-    max: [f64; 3],
-    empty: bool,
-}
+pub(super) struct BBox(cadmpeg_ir::math::Aabb3);
 
 impl BBox {
     pub(super) const fn empty() -> Self {
-        Self {
-            min: [f64::INFINITY; 3],
-            max: [f64::NEG_INFINITY; 3],
-            empty: true,
-        }
+        Self(cadmpeg_ir::math::Aabb3::EMPTY)
     }
 
     pub(super) fn from_points(points: impl IntoIterator<Item = Point3>) -> Self {
-        let mut box_ = Self::empty();
-        for p in points {
-            box_.include_point(p);
-        }
-        box_
-    }
-
-    pub(super) fn include_point(&mut self, p: Point3) {
-        if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() {
-            self.min[0] = self.min[0].min(p.x);
-            self.min[1] = self.min[1].min(p.y);
-            self.min[2] = self.min[2].min(p.z);
-            self.max[0] = self.max[0].max(p.x);
-            self.max[1] = self.max[1].max(p.y);
-            self.max[2] = self.max[2].max(p.z);
-            self.empty = false;
-        }
+        Self(cadmpeg_ir::math::Aabb3::from_finite_points(points))
     }
 
     pub(super) fn union(&mut self, other: Self) {
-        if other.empty {
-            return;
-        }
-        if self.empty {
-            *self = other;
-            return;
-        }
-        for axis in 0..3 {
-            self.min[axis] = self.min[axis].min(other.min[axis]);
-            self.max[axis] = self.max[axis].max(other.max[axis]);
-        }
+        self.0 = self.0.union(other.0);
     }
 
     pub(super) fn transformed(self, transform: Transform) -> Self {
-        if self.empty {
-            return Self::empty();
-        }
-        let mut out = Self::empty();
-        for &x in &[self.min[0], self.max[0]] {
-            for &y in &[self.min[1], self.max[1]] {
-                for &z in &[self.min[2], self.max[2]] {
-                    if let Some(p) = transform.apply_point(Point3::new(x, y, z)) {
-                        out.include_point(p.get());
-                    }
-                }
-            }
-        }
-        out
+        Self(cadmpeg_ir::math::Aabb3::from_finite_points(
+            self.0.corners().filter_map(|p| {
+                transform
+                    .apply_point(p)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
+            }),
+        ))
     }
 
     pub(super) fn to_array(self) -> [f64; 6] {
-        if self.empty {
+        if self.0.is_empty() {
             EMPTY_BOX
         } else {
             [
-                self.min[0],
-                self.min[1],
-                self.min[2],
-                self.max[0],
-                self.max[1],
-                self.max[2],
+                self.0.min[0],
+                self.0.min[1],
+                self.0.min[2],
+                self.0.max[0],
+                self.0.max[1],
+                self.0.max[2],
             ]
         }
     }
