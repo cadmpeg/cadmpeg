@@ -276,6 +276,30 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
         }
         match self {
             Self::Leaf { keys, values } => {
+                if let [(key, value)] = items {
+                    return match keys.binary_search(key) {
+                        Ok(idx) => {
+                            values[idx] = value.clone();
+                            SplitResult::empty()
+                        }
+                        Err(idx) => {
+                            keys.insert(idx, *key);
+                            values.insert(idx, value.clone());
+                            if let Some(next_ins) = inserted.checked_add(1_usize) {
+                                *inserted = next_ins;
+                            }
+                            if keys.len() <= MAX_KEYS {
+                                return SplitResult::empty();
+                            }
+                            let old_k = std::mem::take(keys);
+                            let old_v = std::mem::take(values);
+                            let (fk, fv, split) = Self::split_leaf_parts(old_k, old_v);
+                            *keys = fk;
+                            *values = fv;
+                            split
+                        }
+                    };
+                }
                 let cap = keys.len().checked_add(items.len()).unwrap_or(keys.len());
                 let mut merged_k = Vec::with_capacity(cap);
                 let mut merged_v = Vec::with_capacity(cap);
@@ -401,6 +425,52 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                 values,
                 children,
             } => {
+                if let [(key, value)] = items {
+                    return match keys.binary_search(key) {
+                        Ok(idx) => {
+                            values[idx] = value.clone();
+                            SplitResult::empty()
+                        }
+                        Err(idx) => {
+                            let split = Arc::make_mut(&mut children[idx])
+                                .insert_batch_sorted(items, inserted);
+                            if split.up_keys.is_empty() {
+                                return SplitResult::empty();
+                            }
+                            let Some(mut right_pos) = idx.checked_add(1_usize) else {
+                                return SplitResult::empty();
+                            };
+                            let mut ins_pos = idx;
+                            for ((uk, uv), r) in split
+                                .up_keys
+                                .into_iter()
+                                .zip(split.up_vals)
+                                .zip(split.rights)
+                            {
+                                keys.insert(ins_pos, uk);
+                                values.insert(ins_pos, uv);
+                                children.insert(right_pos, r);
+                                if let Some(next_ins) = ins_pos.checked_add(1_usize) {
+                                    ins_pos = next_ins;
+                                }
+                                if let Some(next_right) = right_pos.checked_add(1_usize) {
+                                    right_pos = next_right;
+                                }
+                            }
+                            if keys.len() <= MAX_KEYS {
+                                return SplitResult::empty();
+                            }
+                            let old_k = std::mem::take(keys);
+                            let old_v = std::mem::take(values);
+                            let old_c = std::mem::take(children);
+                            let parted = Self::split_internal_parts(old_k, old_v, old_c);
+                            *keys = parted.keys;
+                            *values = parted.values;
+                            *children = parted.children;
+                            parted.split
+                        }
+                    };
+                }
                 let mut new_keys = Vec::with_capacity(keys.len());
                 let mut new_vals = Vec::with_capacity(values.len());
                 let mut new_children = Vec::with_capacity(children.len());
@@ -765,6 +835,42 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
         }
         match self {
             Self::Leaf { keys, values } => {
+                if let [(k, v_opt)] = edits {
+                    return match (keys.binary_search(k), v_opt) {
+                        (Ok(idx), Some(v)) => {
+                            values[idx] = v.clone();
+                            on_dirty(*k, true);
+                            SplitResult::empty()
+                        }
+                        (Ok(idx), None) => {
+                            keys.remove(idx);
+                            values.remove(idx);
+                            if let Some(next_delta) = len_delta.checked_sub(1) {
+                                *len_delta = next_delta;
+                            }
+                            on_dirty(*k, false);
+                            SplitResult::empty()
+                        }
+                        (Err(idx), Some(v)) => {
+                            keys.insert(idx, *k);
+                            values.insert(idx, v.clone());
+                            if let Some(next_delta) = len_delta.checked_add(1) {
+                                *len_delta = next_delta;
+                            }
+                            on_dirty(*k, true);
+                            if keys.len() <= MAX_KEYS {
+                                return SplitResult::empty();
+                            }
+                            let old_k = std::mem::take(keys);
+                            let old_v = std::mem::take(values);
+                            let (fk, fv, split) = Self::split_leaf_parts(old_k, old_v);
+                            *keys = fk;
+                            *values = fv;
+                            split
+                        }
+                        (Err(_), None) => SplitResult::empty(),
+                    };
+                }
                 let cap = keys.len().checked_add(edits.len()).unwrap_or(keys.len());
                 let mut merged_k = Vec::with_capacity(cap);
                 let mut merged_v = Vec::with_capacity(cap);
@@ -854,6 +960,126 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                 values,
                 children,
             } => {
+                if let [(k, v_opt)] = edits {
+                    match keys.binary_search(k) {
+                        Ok(idx) => {
+                            if let Some(v) = v_opt {
+                                values[idx] = v.clone();
+                                on_dirty(*k, true);
+                                return SplitResult::empty();
+                            }
+                        }
+                        Err(idx) => {
+                            let split = Arc::make_mut(&mut children[idx])
+                                .apply_sorted_edits(edits, len_delta, on_dirty);
+                            if split.up_keys.is_empty() && children[idx].key_len() >= MIN_KEYS {
+                                return SplitResult::empty();
+                            }
+                            let old_keys = std::mem::take(keys);
+                            let old_vals = std::mem::take(values);
+                            let old_children = std::mem::take(children);
+                            let ch_cap = old_keys.len().checked_add(1).unwrap_or(old_keys.len());
+                            let mut flat_children: Vec<Arc<Self>> = Vec::with_capacity(ch_cap);
+                            let mut flat_seps: Vec<Option<(K, V)>> =
+                                Vec::with_capacity(old_keys.len());
+                            let mut val_iter = old_vals.into_iter();
+                            let mut child_iter = old_children.into_iter();
+                            let mut split_opt = Some(split);
+                            for (i, sep_k) in old_keys.into_iter().enumerate() {
+                                if let Some(ch_arc) = child_iter.next() {
+                                    flat_children.push(ch_arc);
+                                    if i == idx {
+                                        if let Some(sp) = split_opt.take() {
+                                            for ((uk, uv), r) in sp
+                                                .up_keys
+                                                .into_iter()
+                                                .zip(sp.up_vals)
+                                                .zip(sp.rights)
+                                            {
+                                                flat_seps.push(Some((uk, uv)));
+                                                flat_children.push(r);
+                                            }
+                                        }
+                                    }
+                                }
+                                flat_seps.push(val_iter.next().map(|sv| (sep_k, sv)));
+                            }
+                            if let Some(last_ch) = child_iter.next() {
+                                flat_children.push(last_ch);
+                                if let Some(sp) = split_opt.take() {
+                                    for ((uk, uv), r) in
+                                        sp.up_keys.into_iter().zip(sp.up_vals).zip(sp.rights)
+                                    {
+                                        flat_seps.push(Some((uk, uv)));
+                                        flat_children.push(r);
+                                    }
+                                }
+                            }
+                            let mut cur_children: Vec<Arc<Self>> =
+                                Vec::with_capacity(flat_children.len());
+                            let mut cur_seps: Vec<(K, V)> = Vec::with_capacity(flat_seps.len());
+                            let mut ch_iter = flat_children.into_iter();
+                            if let Some(first) = ch_iter.next() {
+                                cur_children.push(first);
+                            }
+                            for (sep_opt, right_ch) in flat_seps.into_iter().zip(ch_iter) {
+                                if let Some(sep) = sep_opt {
+                                    cur_seps.push(sep);
+                                    cur_children.push(right_ch);
+                                }
+                            }
+                            let mut ridx = 0_usize;
+                            while cur_children.len() > 1 && ridx < cur_children.len() {
+                                if cur_children[ridx].key_len() >= MIN_KEYS {
+                                    if let Some(next_idx) = ridx.checked_add(1_usize) {
+                                        ridx = next_idx;
+                                    } else {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                let merge_left = if ridx > 0 {
+                                    let Some(prev) = ridx.checked_sub(1_usize) else {
+                                        break;
+                                    };
+                                    prev
+                                } else {
+                                    0
+                                };
+                                let sep = cur_seps.remove(merge_left);
+                                let Some(right_idx) = merge_left.checked_add(1_usize) else {
+                                    break;
+                                };
+                                let right_ch = cur_children.remove(right_idx);
+                                let left_ch = std::mem::replace(
+                                    &mut cur_children[merge_left],
+                                    Arc::new(Self::new_leaf()),
+                                );
+                                let joined = Self::join_same_height(left_ch, Some(sep), right_ch);
+                                cur_children[merge_left] = joined.left;
+                                if let Some(p) = joined.promoted {
+                                    cur_seps.insert(merge_left, (p.key, p.val));
+                                    cur_children.insert(right_idx, p.right);
+                                    ridx = right_idx;
+                                } else {
+                                    ridx = merge_left;
+                                }
+                            }
+                            let mut new_keys = Vec::with_capacity(cur_seps.len());
+                            let mut new_vals = Vec::with_capacity(cur_seps.len());
+                            for (sk, sv) in cur_seps {
+                                new_keys.push(sk);
+                                new_vals.push(sv);
+                            }
+                            let parted =
+                                Self::split_internal_parts(new_keys, new_vals, cur_children);
+                            *keys = parted.keys;
+                            *values = parted.values;
+                            *children = parted.children;
+                            return parted.split;
+                        }
+                    }
+                }
                 let old_keys = std::mem::take(keys);
                 let old_vals = std::mem::take(values);
                 let old_children = std::mem::take(children);

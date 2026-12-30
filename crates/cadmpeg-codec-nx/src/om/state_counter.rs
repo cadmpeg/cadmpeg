@@ -125,7 +125,7 @@ impl<O: Copy> StateCounter<O> {
 impl StateCounter<usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<StateCounter> {
         StateCounter::new(
-            base.checked_add(u64::try_from(self.offset).ok()?)?,
+            super::checked_relocate(base, self.offset)?,
             self.kind,
             self.object,
             self.introduced,

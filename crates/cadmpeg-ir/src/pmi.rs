@@ -198,6 +198,10 @@ pub struct PmiValue {
 
 crate::units::named_field!(deserialize_pmi_value, crate::scalar::FiniteReal, "value");
 
+impl crate::design::dimension::DimensionStructName for PmiValue {
+    const DIMENSION_STRUCT: &'static str = "Dimension";
+}
+
 impl PmiValue {
     /// Build a semantic quantity from an admitted finite value.
     #[must_use]

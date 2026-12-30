@@ -221,10 +221,12 @@ impl PayloadScalarAtom {
         encoding: PayloadScalarEncoding,
         raw: &[u8],
     ) -> Result<Self, &'static str> {
-        let atom = Self::read(raw).ok_or("raw_values must contain complete scalar atoms")?;
-        if atom.raw().len() != raw.len() {
-            return Err("raw_values must contain exactly one scalar atom per entry");
-        }
+        let atom = super::check_wire(
+            Self::read(raw),
+            |atom| atom.raw().len() == raw.len(),
+            "raw_values must contain complete scalar atoms",
+            "raw_values must contain exactly one scalar atom per entry",
+        )?;
         if atom.encoding() != encoding {
             return Err("encodings must match raw_values");
         }

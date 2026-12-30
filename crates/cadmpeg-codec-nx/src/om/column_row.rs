@@ -74,14 +74,11 @@ impl<T, O> IndexRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u8 {
+    fn byte_len(&self) -> u16 {
         [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            INDEX_SUFFIX_LEN,
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            u16::from(INDEX_SUFFIX_LEN),
         ]
         .into_iter()
         .sum()
@@ -160,15 +157,12 @@ impl<T, O> LinkedRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u8 {
+    fn byte_len(&self) -> u16 {
         [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            4_u8,
-            ROW_SUFFIX_LEN,
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
         ]
         .into_iter()
         .sum()
@@ -257,15 +251,12 @@ impl<T, O> TargetRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u8 {
+    fn byte_len(&self) -> u16 {
         [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            4_u8,
-            ROW_SUFFIX_LEN,
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
         ]
         .into_iter()
         .sum()
