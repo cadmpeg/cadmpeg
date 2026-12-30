@@ -3,6 +3,8 @@
 //! of one sketch whose solve is current, and the picked sketch curves that
 //! are no line segments.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, EntityDefinition, EntityForm, PlanarCurve, SketchEntity, SketchSpace,
@@ -55,12 +57,12 @@ fn spatial_ends(piece: &BoundedCurve) -> Option<Ends> {
     let ellipse = |center: Point3, axis: Vector3, major: Vector3, radii: [f64; 2]| {
         let minor = axis.cross(major);
         let at = |angle: f64| {
-            let offset = major.scale(radii[0] * angle.portable_cos())
-                + minor.scale(radii[1] * angle.portable_sin());
+            let major_offset = major.scale(radii[0] * angle.portable_cos());
+            let minor_offset = minor.scale(radii[1] * angle.portable_sin());
             Point3::new(
-                center.x + offset.x,
-                center.y + offset.y,
-                center.z + offset.z,
+                center.x + major_offset.x + minor_offset.x,
+                center.y + major_offset.y + minor_offset.y,
+                center.z + major_offset.z + minor_offset.z,
             )
         };
         range.map_or(Ends::Closed, |[start, end]| Ends::Two(at(start), at(end)))
@@ -188,8 +190,9 @@ pub(super) fn shape<'a, O: MemberOrder>(
             Ends::Closed => return None,
             Ends::Two(start, end) => {
                 let first = points.len();
+                let second = first.checked_add(1_usize)?;
                 points.extend([start, end]);
-                curves.push([first, first + 1]);
+                curves.push([first, second]);
             }
         }
     }

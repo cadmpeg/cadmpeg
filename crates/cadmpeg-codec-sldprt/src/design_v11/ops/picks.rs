@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores, as picks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
@@ -767,8 +769,10 @@ pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
 fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
     match &hop.wraps {
         Some((_, words)) => words.clone(),
-        None => (0..hop.own.len() / 4)
-            .filter_map(|index| View::u32_le_at(&hop.own, 4 * index))
+        None => hop
+            .own
+            .chunks_exact(4)
+            .filter_map(|chunk| View::u32_le_at(chunk, 0))
             .collect(),
     }
 }

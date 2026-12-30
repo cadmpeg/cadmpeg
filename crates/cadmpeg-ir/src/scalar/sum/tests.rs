@@ -99,7 +99,10 @@ fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_
     let span = MAX_SCALED_EXPONENT - MIN_SCALED_EXPONENT;
     for left in [low, high, largest, smallest] {
         for right in [low, high, largest, smallest] {
-            let difference = left.exponent.difference(right.exponent);
+            let difference = left
+                .exponent
+                .difference(right.exponent)
+                .expect("exponent difference");
             assert!(
                 (-span..=span).contains(&difference),
                 "difference {difference} left -{span}..={span}"
@@ -113,7 +116,13 @@ fn every_exponent_the_scaled_value_constructors_produce_stays_inside_the_stated_
         .max()
         .expect("nonempty set");
     for value in [low, high, largest, smallest] {
-        assert!(value.exponent.difference(scale_exponent) <= 0);
+        assert!(
+            value
+                .exponent
+                .difference(scale_exponent)
+                .expect("exponent difference")
+                <= 0
+        );
         let scaled = value.scaled_by(scale_exponent);
         assert!(scaled.is_finite(), "scaled value {scaled} is not finite");
     }
@@ -224,15 +233,18 @@ fn bitwise_rounded_magnitude(
     let mut significand = 0_u64;
     let words = Words::full(magnitude);
     for bit in (highest_bit + 1 - keep..=highest_bit).rev() {
-        significand = (significand << 1) | u64::from(bit_is_set(words, usize::from(bit)));
+        significand = (significand << 1)
+            | u64::from(bit_is_set(words, usize::from(bit)).expect("bit index in range"));
     }
     if keep == 53 {
         let guard = highest_bit
             .checked_sub(keep)
-            .is_some_and(|bit| bit_is_set(words, usize::from(bit)));
-        let sticky = highest_bit
-            .checked_sub(keep)
-            .is_some_and(|bit| (0..bit).any(|candidate| bit_is_set(words, usize::from(candidate))));
+            .is_some_and(|bit| bit_is_set(words, usize::from(bit)).expect("bit index in range"));
+        let sticky = highest_bit.checked_sub(keep).is_some_and(|bit| {
+            (0..bit).any(|candidate| {
+                bit_is_set(words, usize::from(candidate)).expect("bit index in range")
+            })
+        });
         if guard && (sticky || significand & 1 != 0) {
             significand += 1;
             if significand == 1_u64 << 53 {
@@ -257,11 +269,12 @@ fn bitwise_subnormal_sum(magnitude: &[u64; EXACT_SUM_WORDS], highest_bit: usize)
     let mut units = 0_u64;
     if highest_bit >= SUBNORMAL_UNIT_BIT {
         for bit in (SUBNORMAL_UNIT_BIT..=highest_bit).rev() {
-            units = (units << 1) | u64::from(bit_is_set(words, bit));
+            units = (units << 1) | u64::from(bit_is_set(words, bit).expect("bit index in range"));
         }
     }
-    let guard = bit_is_set(words, SUBNORMAL_UNIT_BIT - 1);
-    let sticky = (0..SUBNORMAL_UNIT_BIT - 1).any(|bit| bit_is_set(words, bit));
+    let guard = bit_is_set(words, SUBNORMAL_UNIT_BIT - 1).expect("bit index in range");
+    let sticky =
+        (0..SUBNORMAL_UNIT_BIT - 1).any(|bit| bit_is_set(words, bit).expect("bit index in range"));
     if guard && (sticky || units & 1 != 0) {
         units += 1;
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized STEP Part 21 exchanges.
 
+mod additive_manufacturing;
 mod anchors;
 mod ap242_editions;
 mod assembly_bodies;

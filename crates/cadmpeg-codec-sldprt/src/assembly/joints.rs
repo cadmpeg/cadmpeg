@@ -9,6 +9,7 @@
 //! do not resolve to an occurrence, keeps its joint with native picks: the
 //! surface string that the mate stores for each face of two components, in the
 //! occurrence of its component, or else the stored component names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -280,8 +281,8 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
     let point = |at: usize| -> Option<[f64; 3]> {
         Some([
             *geometry.get(at)?,
-            *geometry.get(at + 1)?,
-            *geometry.get(at + 2)?,
+            *geometry.get(at.checked_add(1)?)?,
+            *geometry.get(at.checked_add(2)?)?,
         ])
     };
     let (origin, axis) = match kind {
@@ -612,14 +613,18 @@ pub(super) fn project(records: &[&MateRecord], walked: Option<&[V]>, tree: &Tree
                     continue;
                 }
                 name_first.get_or_insert((index, candidate));
-                name_count += 1;
+                if let Some(next) = name_count.checked_add(1) {
+                    name_count = next;
+                }
                 if record
                     .class
                     .as_deref()
                     .is_some_and(|class| candidate.get("class").as_str() == Some(class))
                 {
                     class_first.get_or_insert((index, candidate));
-                    class_count += 1;
+                    if let Some(next) = class_count.checked_add(1) {
+                        class_count = next;
+                    }
                 }
             }
             let (chosen, count) = if let Some(found) = class_first {
@@ -760,7 +765,10 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             (connectors, concentric)
         }
         Form::Width => {
-            let pair = |first: usize| match (operands.get(first), operands.get(first + 1)) {
+            let pair = |first: usize| match (
+                operands.get(first),
+                first.checked_add(1).and_then(|second| operands.get(second)),
+            ) {
                 (Some(a), Some(b)) => {
                     let picks = [a.pick(), b.pick()];
                     match picks {

@@ -87,7 +87,7 @@ impl<'a> Forest<'a> {
                     ProcessBase::State(_) => chains
                         .base(at)
                         .filter(|&base| states[base].content.is_some())
-                        .map(|base| Parent::Record(offset + base)),
+                        .and_then(|base| offset.checked_add(base).map(Parent::Record)),
                     ProcessBase::Design(StateBase::Empty) => Some(Parent::Bottom(Bottom::Empty)),
                     ProcessBase::Design(StateBase::Current(position)) => {
                         scope(state).map(|scope| {
@@ -193,10 +193,14 @@ impl<'a> Forest<'a> {
         while let Some(step) = steps.pop() {
             match step {
                 Step::Enter(at) => {
-                    entering -= 1;
+                    if let Some(next) = entering.checked_sub(1_usize) {
+                        entering = next;
+                    }
                     let mark = enter(state, at, self.records[at])?;
                     steps.push(Step::Leave(mark));
-                    entering += children[at].len();
+                    if let Some(next) = entering.checked_add(children[at].len()) {
+                        entering = next;
+                    }
                     steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
                 }
                 Step::Leave(mark) => leave(state, mark, entering == 0),

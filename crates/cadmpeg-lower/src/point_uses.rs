@@ -4,6 +4,8 @@
 //! edge without a curve that starts and ends at one vertex is such a pole only
 //! where this holds: a closed edge whose curve is not known has the same form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::ResourceLimit;
 
 use super::use_intervals::finite_domain;

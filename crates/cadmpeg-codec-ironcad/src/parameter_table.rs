@@ -150,9 +150,10 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
         0x100 | 0x200 => 4,
         _ => return None,
     };
+    let is_array = kind & ARRAY != 0;
     let values = match flags {
         UNSET => None,
-        0 if elements == count => {
+        0 if elements == count || (is_array && count <= elements) => {
             let end = at.checked_add(count.checked_mul(width)?)?;
             let stored = bytes.get(at..end)?;
             at = end;

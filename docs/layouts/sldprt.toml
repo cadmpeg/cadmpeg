@@ -8687,7 +8687,7 @@ anchor = "+108 stores two zero bytes"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
-contains = "compact_component_paths(payload, marker + 18, count)"
+contains = "marker.checked_add(18)?,"
 note = "The owning component-path parser starts counted entries 18 bytes after the compact marker."
 
 [[record]]
@@ -22283,12 +22283,12 @@ anchor = "twenty-nine zero bytes before the next object"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
-contains = "let zeros = r.p + zero_block::ZEROS;"
+contains = "let zeros = r.p.checked_add(zero_block::ZEROS)?;"
 note = "The zero block's trailing zero bytes start at the record's zero field."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
-contains = "if r.pu32(first + 4).ok()? != word {"
+contains = "if r.pu32(first.checked_add(4)?).ok()? != word {"
 note = "The two u32 of the zero block are equal."
 
 [[record]]
@@ -22605,12 +22605,12 @@ anchor = "| +64 | little-endian u32 |"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
-contains = "let rest = at + own::LEN + if count == 0 { 0 } else { 4 };"
+contains = ".and_then(|rest| rest.checked_add(extra))"
 note = "The second table starts after the first table and the u32 that a nonzero count adds."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
-contains = "objat(reader, rest + rest_table::LEN)"
+contains = "rest.checked_add(rest_table::LEN)"
 note = "The next object opens at the end of the second table, which places the end of the block tail."
 
 [[record]]

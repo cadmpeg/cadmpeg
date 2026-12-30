@@ -225,7 +225,9 @@ pub(crate) fn incomplete_history_reference_features(
                 || incomplete_content
                 || unresolved_dependency
             {
-                incomplete += 1;
+                incomplete = incomplete.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SLDPRT incomplete feature count overflow")
+                })?;
             }
         }
     }

@@ -1,4 +1,5 @@
 //! The GUID pairs an in-place mark record can write after its identifier lists.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::super::reader::Reader;
 use super::{objat, PMARK_GUIDS};
@@ -13,9 +14,10 @@ pub(super) fn pairs_end(r: &Reader<'_>, lists: usize) -> Option<usize> {
         .pu32(lists)
         .ok()
         .filter(|n| (1..=PMARK_GUIDS).contains(n))?;
-    let mut end = lists + 4;
+    let mut end = lists.checked_add(4)?;
     for _ in 0..pairs {
-        end = r.cstring_end(end + 4)?;
+        end = r.cstring_end(end.checked_add(4)?)?;
     }
-    (r.zeros(end, CLOSE_ZEROS) && objat(r, end + CLOSE_ZEROS)).then_some(end + CLOSE_ZEROS)
+    let after = end.checked_add(CLOSE_ZEROS)?;
+    (r.zeros(end, CLOSE_ZEROS) && objat(r, after)).then_some(after)
 }

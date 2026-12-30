@@ -806,16 +806,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some((element, motion)) = element.zip(motion) else {
             return Ok(Read::new(None, OPEN));
         };
-        if matches!(motion, Motion::Rotate { .. })
-            || matches!(
-                &motion,
-                Motion::Translate { direction, .. }
-                    if !matches!(
-                        direction,
-                        Heading::Vector(_) | Heading::Components { frame: None, .. }
-                    )
-            )
-        {
+        if matches!(motion, Motion::Rotate { .. }) {
             self.open.senses.push(record.object.id.clone());
         }
         Ok(Read::new(
@@ -826,6 +817,39 @@ impl<'r, 'a> Reader<'r, 'a> {
             }),
             &["ResultType"],
         ))
+    }
+
+    pub(super) fn settled_direction(&mut self, direction: &Heading) -> bool {
+        use cadmpeg_ir::design::selection::PrincipalEntity::{XAxis, YAxis, ZAxis};
+        let is_axis = |entity| matches!(entity, XAxis | YAxis | ZAxis);
+        match direction {
+            Heading::Vector(_) | Heading::Components { frame: None, .. } => true,
+            Heading::Element(target) => match target.selected.as_deref() {
+                Some(crate::operation::Selected::Frame { feature, entity }) if is_axis(*entity) => {
+                    let entity_id = feature
+                        .as_str()
+                        .rsplit_once('-')
+                        .and_then(|(_, raw)| raw.parse::<u32>().ok())
+                        .filter(|id| {
+                            crate::native::member_feature_id(self.graph_offset, *id)
+                                .ok()
+                                .as_ref()
+                                == Some(feature)
+                        });
+                    entity_id
+                        .filter(|id| {
+                            self.named
+                                .record(self.graph, *id)
+                                .is_some_and(|r| r.fields().entity("RefAxisSystem").is_none())
+                        })
+                        .and_then(|id| self.places.of(id))
+                        .is_some_and(|position| !position.assumed)
+                }
+                None => target.principal.is_some_and(is_axis),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn translation(&self, record: &NamedRecord<'a>) -> Result<Option<Motion>, CodecError> {
