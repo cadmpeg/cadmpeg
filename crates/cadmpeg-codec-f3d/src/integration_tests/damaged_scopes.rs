@@ -180,9 +180,16 @@ fn a_sketch_scope_that_names_no_entity_is_reported() {
 fn with_repeated_record(archive: &[u8], record: u32) -> F3dNative {
     let edited = crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
         let records = crate::design::test_support::indexed_record_offsets_for_test(payload);
-        let (start, end) = records.frames(record).next().expect("a frame");
+        let (start, end) = records.frames(record).next().map_or_else(
+            || {
+                let start = *records.offsets(record).first().expect("a record");
+                let end = records.next_offset(start + 1).unwrap_or(payload.len());
+                (start, end)
+            },
+            |(start, paired)| (start, paired + 11),
+        );
         let last = [&[3, 0, 0, 0][..], b"999", &u32::MAX.to_le_bytes()].concat();
-        [payload, &last, &payload[start..end + 11]].concat()
+        [payload, &last, &payload[start..end]].concat()
     });
     read(&edited).0
 }
@@ -227,6 +234,67 @@ fn a_pattern_direction_takes_no_identity_from_a_repeated_selector() {
         stored.selection_record_index,
     ));
     assert_eq!(kept.selection_entity, None);
+}
+
+/// The record index of the indexed header that stands last before `offset` of
+/// the design stream of `archive`.
+fn record_holding(archive: &[u8], offset: u64) -> u32 {
+    let mut found = None;
+    crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
+        let header = payload[..usize::try_from(offset).unwrap()]
+            .windows(11)
+            .rfind(|header| {
+                header.starts_with(&[3, 0, 0, 0]) && header[4..7].iter().all(u8::is_ascii_digit)
+            })
+            .expect("a record header");
+        found = Some(u32::from_le_bytes(header[7..11].try_into().unwrap()));
+        payload.to_vec()
+    });
+    found.expect("a design stream")
+}
+
+#[test]
+fn a_mirror_takes_no_plane_frame_from_a_repeated_record() {
+    let archive = include_bytes!("../../../../corpus/f3d/mirror_body_root_plane.f3d");
+    let frame = |native: &F3dNative| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .filter_map(DesignParameterScope::mirror_construction)
+            .find_map(|construction| construction.plane_frame.clone())
+    };
+    let stored = frame(&read(archive).0).expect("a mirror plane frame");
+    let kept = frame(&with_repeated_record(archive, stored.record_index));
+    assert_eq!(kept, None);
+}
+
+#[test]
+fn a_mirror_takes_no_combine_flag_from_repeated_settings() {
+    let archive = include_bytes!("../../../../corpus/f3d/mirror_body_combine.f3d");
+    let combine = |native: &F3dNative| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .filter_map(DesignParameterScope::mirror_construction)
+            .find_map(|construction| construction.combine)
+    };
+    let stored = combine(&read(archive).0).expect("a combine flag");
+    let settings = record_holding(archive, stored.offset);
+    assert_eq!(combine(&with_repeated_record(archive, settings)), None);
+}
+
+#[test]
+fn an_as_built_joint_takes_no_code_from_a_repeated_joint_record() {
+    let archive = include_bytes!("../../../../corpus/f3d/as_built_rigid_joint.f3d");
+    let code = |native: &F3dNative| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find_map(|scope| scope.assembly_alignment()?.joint_code.clone())
+    };
+    let stored = code(&read(archive).0).expect("a joint code");
+    let joint = record_holding(archive, stored.offset);
+    assert_eq!(code(&with_repeated_record(archive, joint)), None);
 }
 
 #[test]
@@ -330,4 +398,20 @@ fn a_record_with_two_envelopes_that_nothing_selects_keeps_the_later() {
     assert_eq!(kept.collect::<Vec<_>>(), [(u64_from_index(end), 7)]);
     let named = losses.iter().filter(|loss| loss.code == code.kind());
     assert_eq!(named.count(), 1, "{losses:#?}");
+}
+
+#[test]
+fn a_fillet_with_an_unread_set_list_reports_it_beside_its_radius_groups() {
+    use crate::test_support::fillet_set_fixture::{f3d_with_fillet, Law, Set};
+    let smbh = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
+    let archive = f3d_with_fillet(&smbh, &[Set::new(Law::Radius(0.2))]);
+    let (native, losses) = read(&archive);
+    let code = F3dLossCode::FeatureFilletSetListNative;
+    assert!(!reports(&losses, code), "{losses:#?}");
+    let prefix_zeros = scope(&native, "Fillet").expect("a fillet").byte_offset() + 11;
+    let (native, losses) = damaged(&archive, prefix_zeros, &[1]);
+    let kept = scope(&native, "Fillet").expect("the fillet");
+    assert!(kept.fillet_sets().is_none());
+    assert!(!native.design_fillet_radius_groups.is_empty());
+    assert!(reports(&losses, code), "{losses:#?}");
 }

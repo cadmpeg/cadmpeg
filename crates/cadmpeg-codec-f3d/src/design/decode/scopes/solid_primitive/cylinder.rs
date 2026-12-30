@@ -256,3 +256,6 @@ fn read_typed_prologue(
         },
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -502,6 +502,22 @@ fn read_displaced(
     Some((relationship, losses))
 }
 
+#[test]
+fn a_repeated_locator_gives_no_relationship() {
+    let (mut bytes, types, members) = build(VALID);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let start = records.offsets(LOCATOR_A)[0];
+    let end = records.next_offset(start + 1).unwrap();
+    let copy = bytes[start..end].to_vec();
+    bytes.extend_from_slice(&copy);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
+    let scope = scope_over(&members);
+    assert!(read(View::over_retained(&bytes), &records, &scope, &types).is_none());
+}
+
 /// The group and point locators of a displaced operand store its pose, and the
 /// locator of the relation does not.
 #[test]
@@ -657,4 +673,28 @@ fn a_locator_ends_at_the_next_indexed_header() {
             None
         );
     }
+}
+
+#[test]
+fn an_unread_occurrence_path_is_charged_and_not_read_as_empty() {
+    let (mut bytes, types, members) = build(Variant {
+        displaced: Some(DISPLACED),
+        ..VALID
+    });
+    let header = IndexedRecordOffsets::build(&bytes).offsets(TABLE_A)[0];
+    // A nonzero byte in the zero run that follows the name of the table.
+    bytes[header + 15] = 1;
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = scope_over(&members);
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
+    let source = View::over_retained(&bytes);
+    let relationship = read(source, &records, &scope, &types).expect("the other operand enters");
+    let losses = pose_losses(source, &records, &scope, &types, &relationship);
+    let unresolved = crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved.kind();
+    assert!(
+        losses.iter().any(|loss| loss.code == unresolved),
+        "{losses:?}"
+    );
 }

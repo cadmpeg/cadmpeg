@@ -458,3 +458,28 @@ fn a_hole_accepts_a_lowercase_point_direction_type_guid() {
     types.insert(55, (lower.as_str(), 4));
     assert!(exact_hole_construction(&bytes, &records, &scope, &types).is_some());
 }
+
+#[test]
+fn a_hole_keeps_the_places_beside_a_point_record_that_does_not_read() {
+    let (mut bytes, mut scope, _, _) = hole_point_stream_version(4);
+    // Record 71 is registered as point data and has no frame.
+    with_point_records(&mut scope, &mut bytes, &[(70, [0.3, 0.5, 0.7], 10)]);
+    scope
+        .try_edit(|draft| {
+            let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
+            values.push(71);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(values);
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let types = StreamTypes::from_iter([
+        (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+        (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+        (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+    ]);
+    let hole = exact_hole_construction(&bytes, &records, &scope, &types).unwrap();
+    let kept = hole.locations.iter().map(|location| location.record_index);
+    assert_eq!(kept.collect::<Vec<_>>(), [70]);
+}
