@@ -198,11 +198,77 @@ fn rotation_cylinder_body_prefix(
     ))
 }
 
+fn compact_cylinder_frame_scalar(
+    head: u8,
+    view: &mut cadmpeg_core::decode::View<'_>,
+) -> Option<f64> {
+    if head == 0x0d {
+        return scalar::named_constant(0x0d);
+    }
+    scalar::frame_scalar(head, view)
+}
+
+fn compact_cylinder_frame_scalars<const N: usize>(
+    body: &[u8],
+    start: usize,
+    require_grouped: bool,
+) -> Option<(cadmpeg_ir::scalar::FiniteVector<N>, usize)> {
+    let mut view = cadmpeg_core::decode::View::over_retained(body);
+    view.seek(start)?;
+    let mut slots = [0.0_f64; N];
+    let mut filled = 0_usize;
+    let mut saw_grouped = false;
+    while filled < N {
+        let head = view.u8()?;
+        if let 0xe4..=0xe6 = head {
+            let previous = *slots.get(filled.checked_sub(1)?)?;
+            let count = usize::from(head.checked_sub(0xe3)?);
+            let next = filled.checked_add(count)?;
+            slots.get_mut(filled..next)?.fill(previous);
+            filled = next;
+        } else {
+            saw_grouped |= matches!(head, 0x19..=0x4a);
+            *slots.get_mut(filled)? = compact_cylinder_frame_scalar(head, &mut view)?;
+            filled = filled.checked_add(1)?;
+        }
+    }
+    (!require_grouped || saw_grouped).then_some(())?;
+    Some((
+        cadmpeg_ir::scalar::FiniteVector::new(slots)?,
+        view.read_len(),
+    ))
+}
+
+fn frame_scalar_rotation_cylinder_body_prefix(
+    body: &[u8],
+) -> Option<(CylinderRotationFrame, usize)> {
+    let (envelope, end) = compact_cylinder_frame_scalars::<10>(body, 0, true)?;
+    let mut view = cadmpeg_core::decode::View::over_retained(body);
+    view.seek(end)?;
+    (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
+    let (slots, after_frame) = compact_cylinder_frame_scalars::<12>(body, view.read_len(), false)?;
+    view.seek(after_frame)?;
+    let head = view.u8()?;
+    let radius = compact_cylinder_frame_scalar(head, &mut view)?;
+    let values = envelope.get();
+    let bounds = [values[0], values[1], values[2], values[3]];
+    let corners = [
+        values[4], values[5], values[6], values[7], values[8], values[9],
+    ];
+    Some((
+        CylinderRotationFrame::from_frame(bounded_rotation_cylinder_frame(
+            bounds, corners, slots, radius,
+        )),
+        view.read_len(),
+    ))
+}
+
 pub(super) fn compact_rotation_cylinder_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<super::InlineSurfaceBody> {
-    let (frame, terminal_close) = rotation_cylinder_body_prefix(body, cache)?;
+    let (frame, terminal_close) = rotation_cylinder_body_prefix(body, cache)
+        .or_else(|| frame_scalar_rotation_cylinder_body_prefix(body))?;
     let mut view = cadmpeg_core::decode::View::over_retained(body);
     view.seek(terminal_close)?;
     (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;

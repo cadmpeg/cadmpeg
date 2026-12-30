@@ -922,7 +922,7 @@ impl Persistence {
         unique_scalar(&self.real_values.rows, parent, name).map(|value| value.value())
     }
 
-    fn unique_text_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
+    pub(crate) fn unique_text_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
         let matches = self
             .string_values
             .iter()
