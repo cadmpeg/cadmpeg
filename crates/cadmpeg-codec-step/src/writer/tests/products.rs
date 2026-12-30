@@ -1469,3 +1469,62 @@ fn writer_keeps_split_product_definition_ids_neutral_by_default() {
         assert!(!id.contains(':'), "{id}");
     }
 }
+
+#[test]
+fn occurrence_without_placement_charges_loss_naming_its_id() {
+    let mut ir = unit_cube().expect("unit cube");
+    let root = root_definition(
+        "test:model:product-definition#root",
+        &["test:model:occurrence#unplaced"],
+    );
+    let part = part_definition("test:model:product-definition#part", Vec::new());
+    let mut occ = unnamed_occurrence(
+        "test:model:occurrence#unplaced",
+        "test:model:product-definition#part",
+    );
+    occ.transform = None;
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occ];
+    let (_, report) = crate::test_support::exchange::written_step(&ir, StepSchema::Ap214);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains("test:model:occurrence#unplaced")
+        }),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn cyclic_product_definitions_charge_dependency_cycle_loss() {
+    let mut ir = unit_cube().expect("unit cube");
+    let a = root_definition(
+        "test:model:product-definition#a",
+        &["test:model:occurrence#a-to-b"],
+    );
+    let b = root_definition(
+        "test:model:product-definition#b",
+        &["test:model:occurrence#b-to-a"],
+    );
+    ir.model.product_definitions = vec![a, b];
+    ir.model.occurrences = vec![
+        unnamed_occurrence(
+            "test:model:occurrence#a-to-b",
+            "test:model:product-definition#b",
+        ),
+        unnamed_occurrence(
+            "test:model:occurrence#b-to-a",
+            "test:model:product-definition#a",
+        ),
+    ];
+    let (_, report) = crate::test_support::exchange::written_step(&ir, StepSchema::Ap214);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "export/dependency.cycle-broken"),
+        "{:?}",
+        report.losses
+    );
+}
