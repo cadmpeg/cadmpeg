@@ -178,8 +178,8 @@ fn part_extrusion(
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let Carried { profile_normal, .. } = &carried;
     let drafts = [
-        draft(required!(taper_angle(ctx, properties, PART_FORWARD.taper)?)),
-        draft(required!(taper_angle(ctx, properties, PART_REVERSE.taper)?)),
+        draft(required!(taper_angle(properties, PART_FORWARD.taper))),
+        draft(required!(taper_angle(properties, PART_REVERSE.taper))),
     ];
     let stored_class = match crate::native::property(properties, "FaceMakerClass") {
         Some(property) => super::string_property_value(ctx, property)?,
@@ -216,7 +216,7 @@ fn part_extrusion(
         _ => return Ok(None),
     };
     let length = |name| -> Result<_, CodecError> {
-        Ok(match super::scalar_named(ctx, properties, name)? {
+        Ok(match super::scalar_named(properties, name) {
             Some(value) => Some(value),
             None => Some(FiniteReal::ZERO),
         })
@@ -510,7 +510,7 @@ fn pad_side(
         legacy_two_lengths
     )?);
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
-    let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
+    let angle = match (taper_angle(properties, names.taper), &termination) {
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
         (angle, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => angle,
         (_, _) => None,
@@ -542,20 +542,18 @@ fn termination(
     };
     let offset = if crate::native::property(properties, &format!("Offset{suffix}")).is_some() {
         Some(Length::from_assigned_real(required!(super::scalar_named(
-            ctx,
             properties,
             &format!("Offset{suffix}"),
-        )?)))
+        ))))
     } else {
         None
     };
     Ok(match termination_type {
         0 => Some(ReadTermination::Blind(required!(
             NonZeroLength::from_assigned_real(required!(super::scalar_named(
-                ctx,
                 properties,
                 &format!("Length{suffix}"),
-            )?))
+            )))
         ))),
         1 if kind.contains("Pocket") => Some(ReadTermination::ThroughAll),
         1 => Some(ReadTermination::ToLast),
@@ -581,13 +579,9 @@ fn draft(angle: SlopeAngle) -> Option<SlopeAngle> {
     Some(angle).filter(|angle| angle.get() != 0.0)
 }
 
-fn taper_angle(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    key: &str,
-) -> Result<Option<SlopeAngle>, CodecError> {
-    let degrees = super::scalar_named(ctx, properties, key)?.unwrap_or(FiniteReal::ZERO);
-    Ok(SlopeAngle::new(degrees.get().to_radians()))
+fn taper_angle(properties: &[&PropertyRecord], key: &str) -> Option<SlopeAngle> {
+    let degrees = super::scalar_named(properties, key).unwrap_or(FiniteReal::ZERO);
+    SlopeAngle::new(degrees.get().to_radians())
 }
 
 fn legacy_two_lengths(properties: &[&PropertyRecord]) -> bool {

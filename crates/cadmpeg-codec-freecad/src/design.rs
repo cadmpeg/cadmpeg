@@ -1373,7 +1373,7 @@ fn append_operation_parameters(
         if known.contains(&property.name) {
             continue;
         }
-        let Some(value) = scalar_value(ctx, property)? else {
+        let Some(value) = scalar_value(property) else {
             continue;
         };
         let (engine, expression) = stored_expression(ctx, properties, property, value)?;
@@ -3691,16 +3691,11 @@ fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
         .filter(|root| tags.contains(root))
 }
 
-fn scalar_value(
-    _ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<FiniteReal>, CodecError> {
-    let Some(tag) = value_tag(&property.type_name, &["Integer", "Float"]) else {
-        return Ok(None);
-    };
-    Ok(crate::facts::attribute(property, tag)
+fn scalar_value(property: &PropertyRecord) -> Option<FiniteReal> {
+    let tag = value_tag(&property.type_name, &["Integer", "Float"])?;
+    crate::facts::attribute(property, tag)
         .and_then(crate::native::parse_finite)
-        .and_then(FiniteReal::new))
+        .and_then(FiniteReal::new)
 }
 
 fn direct_parsed_value<T>(
@@ -3959,15 +3954,8 @@ fn scalar_link(property: &PropertyRecord) -> Option<&crate::native::LinkTarget> 
     link.as_ref()
 }
 
-fn scalar_named(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<FiniteReal>, CodecError> {
-    Ok(property(properties, name)
-        .map(|property| scalar_value(ctx, property))
-        .transpose()?
-        .flatten())
+fn scalar_named(properties: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
+    scalar_value(property(properties, name)?)
 }
 
 fn string_property_value(
@@ -3985,7 +3973,7 @@ fn integer_property(
     properties: &[&PropertyRecord],
     name: &str,
 ) -> Result<Option<u64>, CodecError> {
-    let value = required!(scalar_named(ctx, properties, name)?);
+    let value = required!(scalar_named(properties, name));
     let value = value.get();
     if value < 0.0 || value.fract() != 0.0 {
         return Ok(None);

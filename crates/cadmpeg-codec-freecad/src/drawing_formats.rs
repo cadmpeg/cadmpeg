@@ -229,7 +229,7 @@ pub(crate) fn geometry_kind(
     Some((shape, BASE_GEOMETRY, fields))
 }
 
-/// Boolean value grammar of TechDraw cosmetic/format records, which store
+/// Boolean value grammar of `TechDraw` cosmetic/format records, which store
 /// either `"0"`/`"1"` or case-insensitive `"true"`/`"false"`.
 pub(crate) fn techdraw_bool(value: &str) -> Option<bool> {
     if value == "1" || value.eq_ignore_ascii_case("true") {

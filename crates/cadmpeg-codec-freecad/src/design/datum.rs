@@ -42,7 +42,7 @@ pub(super) fn read(
         _ => return Ok(None),
     };
     let length = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?.map(Length::from_assigned_real))
+        Ok(super::scalar_named(properties, name).map(Length::from_assigned_real))
     };
     Ok(Some(ReadDatum {
         element,

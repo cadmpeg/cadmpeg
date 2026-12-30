@@ -122,10 +122,10 @@ pub(super) fn read(
     links: &Links<'_>,
 ) -> Result<Option<ReadPrimitive>, CodecError> {
     let length = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?.map(Length::from_assigned_real))
+        Ok(super::scalar_named(properties, name).map(Length::from_assigned_real))
     };
     let angle = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?
+        Ok(super::scalar_named(properties, name)
             .and_then(|value| Angle::new(value.get().to_radians())))
     };
     let angles = || -> Result<Option<[Angle; 3]>, CodecError> {
@@ -239,11 +239,9 @@ pub(super) fn read_plane(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadPlane>, CodecError> {
-    let length =
-        |name: &str| -> Result<_, CodecError> {
-            Ok(super::scalar_named(ctx, properties, name)?
-                .and_then(PositiveLength::from_assigned_real))
-        };
+    let length = |name: &str| -> Result<_, CodecError> {
+        Ok(super::scalar_named(properties, name).and_then(PositiveLength::from_assigned_real))
+    };
     Ok(Some(ReadPlane {
         length: required!(length("Length")?),
         width: required!(length("Width")?),

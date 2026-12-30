@@ -1092,7 +1092,7 @@ fn a_circular_count_word_is_not_a_record_link() -> TestResult {
 fn distinct_native_defects_emit_distinct_rule_names() -> TestResult {
     let (ctx, token, mut ir) = empty_native_ir("part")?;
     let unknown = cadmpeg_ir::NativeUnknownRecord::new(cadmpeg_ir::ids::UnknownId::mint(
-        "inventor:unknown#dup",
+        "inventor:asm:unknown#dup",
     )?);
     ir.native
         .own_mut(token)
