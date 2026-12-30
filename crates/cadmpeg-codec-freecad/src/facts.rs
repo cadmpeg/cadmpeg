@@ -288,8 +288,8 @@ pub(crate) fn point(vector: FiniteVector<3>) -> Option<FinitePoint3> {
     FinitePoint3::new(cadmpeg_ir::math::Point3 { x, y, z })
 }
 
-pub(crate) fn vector_components(
-    mut get: impl FnMut(&str) -> Option<&str>,
+pub(crate) fn vector_components<'a>(
+    mut get: impl FnMut(&str) -> Option<&'a str>,
 ) -> Option<FiniteVector<3>> {
     FiniteVector::new([
         get("valueX")?.parse().ok()?,
