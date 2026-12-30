@@ -401,6 +401,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
 
     write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
     write_seed("seeds/mjcf_codec", "minimal", b"<mujoco model=\"seed\"><worldbody><body><joint/><geom size=\"1\"/></body></worldbody></mujoco>\n")?;
+    write_seed("seeds/urdf_codec", "minimal", b"<robot name=\"seed\"><link name=\"a\"/><link name=\"b\"/><joint name=\"c\" type=\"fixed\"><parent link=\"a\"/><child link=\"b\"/></joint></robot>\n")?;
     write_seed("seeds/ckd_codec", "minimal", &synthetic_ckd_seed())?;
 
     write_seed("seeds/kompas_codec", "minimal", &synthetic_kompas_seed()?)?;

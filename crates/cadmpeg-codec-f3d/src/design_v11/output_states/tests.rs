@@ -14,20 +14,20 @@ use cadmpeg_f3d_native::records::identity::Located;
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace."
-    ))
+    )).about(feature).with_tally(count)
 }
 
 /// [`slots`] once the state after the feature gives some of its slots.
 fn unstated(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace and without a body in the stored state after the feature."
-    ))
+    )).about(feature).with_tally(count)
 }
 
 fn binding(feature: &str) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has a Base Feature body binding without a unique active body in its BREP namespace."
-    ))
+    )).about(feature)
 }
 
 /// `losses` once the states of `ir` withdraw what they give of `unbound`, the
@@ -144,14 +144,9 @@ fn only_the_loss_of_the_feature_is_withdrawn() {
         slots(&format!("{feature}2"), 1),
         same_text,
     ];
-    let losses = [
-        &others[..],
-        &[
-            slots(feature.as_str(), 1),
-            slots(&format!("xref part: {feature}"), 1),
-        ],
-    ]
-    .concat();
+    let mut of_member = slots(feature.as_str(), 1);
+    of_member.message.insert_str(0, "xref part: ");
+    let losses = [&others[..], &[slots(feature.as_str(), 1), of_member]].concat();
     assert_eq!(
         noted(&held, Unbound::Slots(bodies(&["a"])), &[], &losses),
         others

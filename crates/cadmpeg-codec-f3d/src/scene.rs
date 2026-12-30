@@ -108,7 +108,7 @@ fn row(
     }
     SceneTransform::try_from(matrix).map_err(RowError::Grammar)?;
     for matrix_row in &mut matrix[..3] {
-        matrix_row[3] *= 10.0;
+        matrix_row[3] *= crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
     }
     let transform = SceneTransform(matrix);
     if fixed.req_take(prefix::PATH_MARKERS_VALUE.len())? != prefix::PATH_MARKERS_VALUE
@@ -318,17 +318,27 @@ pub(crate) fn bind(
     ) {
         Ok(expanded) => expanded,
         Err(error) if error.is_fatal() => return Err(error),
-        Err(_) => crate::tree::Expanded {
-            definitions: ir.model.product_definitions.clone(),
-            parents: crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences),
-            occurrences: ir.model.occurrences.clone(),
-            occurrence_of: ir
-                .model
-                .occurrences
-                .iter()
-                .map(|record| (record.id.clone(), record.id.clone()))
-                .collect(),
-        },
+        Err(error) => {
+            if error.to_string().contains("cycle") {
+                losses.push(crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.note(format!(
+                    "instance tree could not be expanded for display poses ({error}); using unexpanded tree"
+                )));
+            }
+            crate::tree::Expanded {
+                definitions: ir.model.product_definitions.clone(),
+                parents: crate::tree::parent_ids(
+                    &ir.model.product_definitions,
+                    &ir.model.occurrences,
+                ),
+                occurrences: ir.model.occurrences.clone(),
+                occurrence_of: ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .map(|record| (record.id.clone(), record.id.clone()))
+                    .collect(),
+            }
+        }
     };
     let occurrences = expanded
         .occurrences

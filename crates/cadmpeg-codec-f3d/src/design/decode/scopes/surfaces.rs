@@ -90,7 +90,12 @@ pub(super) fn surface_extend_loss(
             operation.extension(),
             SurfaceExtension::Perpendicular | SurfaceExtension::Linear
         );
-    if cadmpeg_ir::scalar::PositiveLength::new(distance * 10.0).is_none() && !opposite_side {
+    if cadmpeg_ir::scalar::PositiveLength::new(
+        distance * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+    )
+    .is_none()
+        && !opposite_side
+    {
         return Some(
             crate::loss::F3dLossCode::FeatureSurfaceExtendDistanceNonpositive.note(format!(
                 "SurfaceExtend scope {scope_id} stores extension distance {distance} cm; a natural, unresolved, or zero-distance extension states no limit (DR-312)."
