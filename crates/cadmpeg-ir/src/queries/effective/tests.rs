@@ -434,6 +434,44 @@ fn a_replacement_in_a_parent_configuration_applies_until_the_child_states_its_ow
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
 }
 
+/// The parent configuration puts another part in place and selects a
+/// configuration of it. The child puts the first part back, so the selection
+/// that the occurrence states for that part holds (§8.1).
+#[test]
+fn a_part_that_a_child_configuration_puts_back_keeps_the_selection_stated_for_it() {
+    let mut document = with_replacement();
+    replace_in(&mut document, 12, Some(52));
+    document
+        .design
+        .configurations
+        .iter_mut()
+        .find(|candidate| candidate.id == configuration(11))
+        .unwrap()
+        .parent = Some(configuration(12));
+    configured(&mut document, 11).occurrences.insert(
+        occurrence(1),
+        OccurrenceOverride {
+            prototype: Some(definition(2)),
+            ..OccurrenceOverride::default()
+        },
+    );
+    configured(&mut document, 22).occurrences.insert(
+        occurrence(2),
+        OccurrenceOverride {
+            transform: Some(shift(0.0, 3.0, 0.0)),
+            ..OccurrenceOverride::default()
+        },
+    );
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            ..OccurrenceDesign::new()
+        },
+    );
+    assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
+}
+
 fn posed(keys: &[u32], at: Transform) -> CurrentState {
     CurrentState {
         poses: BTreeMap::from([(path(keys), at)]),

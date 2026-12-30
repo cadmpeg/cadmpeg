@@ -27,7 +27,7 @@ use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::queries::state_view::{may_stand, StateChains};
+use crate::queries::state_view::{is_usable_root, StateChains};
 use crate::queries::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
 use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::owners::BodyOwners;
@@ -850,11 +850,24 @@ impl<'a> StateSources<'a> {
             position,
         );
         if let Some(&evaluation) = self.evaluations.get(&state) {
-            let Some(at) = evaluation.filter(|&at| self.chains.is_current(at)) else {
-                return StateSourceLookup::Invalid;
-            };
-            return match self.chains.root(at, self.limits) {
-                Ok((_, root)) if root.is_none_or(|place| self.stands(place, configuration)) => {
+            return match evaluation {
+                Some(at)
+                    if self.chains.chain(at, self.limits).is_ok_and(|chain| {
+                        crate::queries::state_view::is_usable_chain(
+                            &scope.definition,
+                            configuration,
+                            &chain,
+                            |(root_scope, root_state)| {
+                                is_usable_root(
+                                    &self.ir.design,
+                                    &scope.definition,
+                                    configuration,
+                                    &self.ir.design.scopes[root_scope].current[root_state],
+                                )
+                            },
+                        )
+                    }) =>
+                {
                     StateSourceLookup::Found(StateSource::Eval(at))
                 }
                 _ => StateSourceLookup::Invalid,
@@ -865,20 +878,18 @@ impl<'a> StateSources<'a> {
         }
         match scope.current_place(position) {
             Ok(None) => StateSourceLookup::Absent,
-            Ok(Some(state)) if self.stands((scope_idx, state), configuration) => {
+            Ok(Some(state))
+                if is_usable_root(
+                    &self.ir.design,
+                    &scope.definition,
+                    configuration,
+                    &scope.current[state],
+                ) =>
+            {
                 StateSourceLookup::Found(StateSource::Root(Some((scope_idx, state))))
             }
             Ok(Some(_)) | Err(_) => StateSourceLookup::Invalid,
         }
-    }
-
-    fn stands(
-        &self,
-        (scope, state): CurrentPlace,
-        configuration: Option<&ConfigurationId>,
-    ) -> bool {
-        let scope = &self.ir.design.scopes[scope];
-        may_stand(scope, &scope.current[state], configuration)
     }
 
     fn entering(

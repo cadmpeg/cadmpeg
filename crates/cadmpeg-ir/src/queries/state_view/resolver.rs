@@ -10,10 +10,10 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::super::EditError;
-use super::chains::{may_stand, StateChains};
+use super::chains::{evaluation_holds, is_usable_chain, is_usable_root, StateChains};
 use super::{ResolvedState, StateResolutionError, UsableState};
 use crate::brep::Topology;
-use crate::design::evaluation::{Evaluation, EvaluationStatus, StateDelta};
+use crate::design::evaluation::{Evaluation, StateDelta};
 use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Evaluated, Position, RecordRef};
@@ -944,25 +944,26 @@ impl<'a> EvaluationResolver<'a> {
         for position in positions {
             let Some(index) = design.evaluations.iter().position(|evaluation| {
                 matches!(&evaluation.of, Evaluated::State(at) if at == position)
-                    && evaluation.scope == *scope
-                    && evaluation.configuration.as_ref() == configuration
-                    && evaluation.status == EvaluationStatus::Current
+                    && evaluation_holds(scope, configuration, evaluation)
             }) else {
                 continue;
             };
             let evaluation = &design.evaluations[index];
-            let root = match self.chains.root(index, limits) {
-                Ok((_, root)) => root,
+            let chain = match self.chains.chain(index, limits) {
+                Ok(chain) => chain,
                 Err(error) => {
                     failed(evaluation, error)?;
                     continue;
                 }
             };
-            let standing = root.is_none_or(|(scope_idx, current_idx)| {
-                let held = &design.scopes[scope_idx];
-                may_stand(held, &held.current[current_idx], configuration)
-            });
-            if !standing || !self.chains.is_current(index) {
+            if !is_usable_chain(scope, configuration, &chain, |(scope_idx, current_idx)| {
+                is_usable_root(
+                    design,
+                    scope,
+                    configuration,
+                    &design.scopes[scope_idx].current[current_idx],
+                )
+            }) {
                 continue;
             }
             match self.resolve(&evaluation.id, limits) {

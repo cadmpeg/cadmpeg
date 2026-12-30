@@ -65,6 +65,7 @@ default = [
   "svg",
   "topsolid",
   "u3d",
+  "urdf",
   "usd",
   "vda",
   "vwx",
@@ -125,6 +126,7 @@ step = ["_writer", "dep:cadmpeg-codec-step"]
 svg = ["_reader", "dep:cadmpeg-codec-svg"]
 topsolid = ["_reader", "dep:cadmpeg-codec-topsolid"]
 u3d = ["_reader", "dep:cadmpeg-codec-u3d"]
+urdf = ["_writer", "dep:cadmpeg-codec-urdf"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vda = ["_reader", "dep:cadmpeg-codec-vda"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
@@ -198,6 +200,7 @@ cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-svg = { workspace = true, optional = true }
 cadmpeg-codec-topsolid = { workspace = true, optional = true }
 cadmpeg-codec-u3d = { workspace = true, optional = true }
+cadmpeg-codec-urdf = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vda = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }

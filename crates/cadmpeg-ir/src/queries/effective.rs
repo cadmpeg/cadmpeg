@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
-use super::configured::occurrence_overrides;
+use super::configured::{configured_statements, nested_statements, occurrence_overrides};
 use super::EditError;
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
@@ -30,7 +30,7 @@ use crate::design::parameter::ParameterValue;
 use crate::design::refs::{ConfigurationRef, StateRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
-use crate::display::{item_record, target_record, DisplayIndex};
+use crate::display::{item_record, own_display, target_record, DisplayIndex};
 use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::TessellationId;
@@ -636,33 +636,24 @@ impl<'a> DisplayQueries<'a> {
         let state = self.ir.display_state(target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
         let body = holding_body(&topology, &target.entity);
-        let own = body.as_ref().and_then(|body| {
-            topology
-                .bodies
-                .iter()
-                .find(|record| &record.id == body)
-                .and_then(|record| record.visible)
-        });
+        let mut entities = vec![target.entity.clone()];
+        let body_target = body.map(AppearanceTarget::Body);
+        let own = body_target
+            .as_ref()
+            .and_then(|whole| own_display(&self.ir.model, &topology, whole, |id| self.mesh(id)).1);
         let carrier = match &target.entity {
-            AppearanceTarget::Tessellation(id) => self.mesh(id).and_then(|mesh| match &mesh.of {
-                crate::tessellation::Meshed::Definition { visible, .. } => *visible,
-                _ => None,
-            }),
-            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
-                .ir
-                .model
-                .point_clouds
-                .iter()
-                .find(|cloud| cloud.id.as_ref() == id)
-                .and_then(|cloud| cloud.visible),
+            AppearanceTarget::Tessellation(_) | AppearanceTarget::Record { .. } => {
+                own_display(&self.ir.model, &topology, &target.entity, |id| {
+                    self.mesh(id)
+                })
+                .1
+            }
             _ => None,
         };
         if own == Some(false) || carrier == Some(false) {
             return Ok(false);
         }
-        let mut entities = vec![target.entity.clone()];
-        if let Some(body) = body {
-            let whole = AppearanceTarget::Body(body);
+        if let Some(whole) = body_target {
             if whole != target.entity {
                 entities.push(whole);
             }
@@ -726,29 +717,8 @@ impl<'a> DisplayQueries<'a> {
         }
         let state = self.ir.display_state(target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
-        let own = |entity: &AppearanceTarget| match entity {
-            AppearanceTarget::Body(id) => topology
-                .bodies
-                .iter()
-                .find(|record| &record.id == id)
-                .and_then(|record| record.color),
-            AppearanceTarget::Face(id) => topology
-                .faces
-                .iter()
-                .find(|record| &record.id == id)
-                .and_then(|record| record.color),
-            AppearanceTarget::Tessellation(id) => self.mesh(id).and_then(|mesh| match &mesh.of {
-                crate::tessellation::Meshed::Definition { color, .. } => *color,
-                _ => None,
-            }),
-            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
-                .ir
-                .model
-                .point_clouds
-                .iter()
-                .find(|cloud| cloud.id.as_ref() == id)
-                .and_then(|cloud| cloud.color),
-            _ => None,
+        let own = |entity: &AppearanceTarget| {
+            own_display(&self.ir.model, &topology, entity, |id| self.mesh(id)).0
         };
         let body = holding_body(&topology, &target.entity);
         let inherits = match &target.entity {
@@ -987,10 +957,21 @@ impl PathResolver<'_> {
                     Some(configuration) => self.design.configuration_chain(configuration)?,
                     None => Vec::new(),
                 };
-                let levels = occurrence_overrides(&level.arrangements, &chain);
-                scope
-                    .occurrence_configuration_under(levels, level.occurrence)
-                    .cloned()
+                let statements = configured_statements(&chain, level.record);
+                let own = scope.occurrences.get(level.occurrence);
+                let selected = self.design.selected_of(
+                    level.prototype,
+                    &level.arrangements,
+                    &statements,
+                    level.record,
+                    own,
+                );
+                let stated = own.is_some_and(|own| own.configuration.is_some())
+                    || (statements.iter()).any(|(entry, _)| entry.configuration.is_some());
+                if selected.is_none() && stated {
+                    self.passed_over.set(true);
+                }
+                selected.cloned()
             }
         })
     }
@@ -1155,7 +1136,7 @@ impl PathResolver<'_> {
                     self.applies_below(parent, path.0[at - 1].configuration.as_ref(), scope)?
                 }
             };
-            let prototype = self.prototype_in_force(occurrence, record, configuration.as_ref())?;
+            let prototype = self.prototype_in_force(record, configuration.as_ref())?;
             levels.push(Level {
                 occurrence,
                 record,
@@ -1175,25 +1156,16 @@ impl PathResolver<'_> {
     /// (§5.11). An arrangement's override states no prototype (part 10).
     fn prototype_in_force<'a>(
         &'a self,
-        occurrence: &OccurrenceId,
         record: &'a Occurrence,
         configuration: Option<&ConfigurationId>,
     ) -> Result<&'a ProductDefinitionId, EditError> {
         let Some(configuration) = configuration else {
             return Ok(&record.prototype);
         };
-        Ok(self
-            .design
-            .configuration_chain(configuration)?
-            .into_iter()
-            .find_map(|state| {
-                state
-                    .overrides
-                    .occurrences
-                    .get(occurrence)
-                    .and_then(|entry| entry.prototype.as_ref())
-            })
-            .unwrap_or(&record.prototype))
+        let chain = self.design.configuration_chain(configuration)?;
+        Ok(configured_statements(&chain, record)
+            .first()
+            .map_or(&record.prototype, |(_, prototype)| *prototype))
     }
 
     fn resolve_level(
@@ -1224,9 +1196,9 @@ impl PathResolver<'_> {
     }
 
     /// The nested overrides that the occurrences above the one at `at` state
-    /// for it, per field: for one occurrence above, its configuration's entry
-    /// before its parent's resolved entry before its base list's; across
-    /// them the outermost occurrence's value holds (§4, §5.11).
+    /// for it, per field: for one occurrence above, in the order of
+    /// [`nested_statements`]; across them the outermost occurrence's value
+    /// holds (§4).
     fn nested_for(
         &self,
         levels: &[Level<'_>],
@@ -1241,24 +1213,11 @@ impl PathResolver<'_> {
                 Some(configuration) => self.design.configuration_chain(configuration)?,
                 None => Vec::new(),
             };
-            for overrides in occurrence_overrides(&outer.arrangements, &chain) {
-                if let Some(entry) = overrides.occurrences.get(outer.occurrence) {
-                    for entry in entry
-                        .nested
-                        .iter()
-                        .filter(|entry| names(&entry.path, below))
-                    {
-                        nested = nested.or(entry.into());
-                    }
+            let levels = occurrence_overrides(&outer.arrangements, &chain);
+            for entry in nested_statements(levels, outer.record) {
+                if names(&entry.path, below) {
+                    nested = nested.or(entry.into());
                 }
-            }
-            for entry in outer
-                .record
-                .overrides
-                .iter()
-                .filter(|entry| names(&entry.path, below))
-            {
-                nested = nested.or(entry.into());
             }
         }
         Ok(nested)

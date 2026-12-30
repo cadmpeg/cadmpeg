@@ -9,7 +9,7 @@ the two runs agree. ``COUPLED`` puts other couplings into one of the scenes. Eac
 CAD assembly in ``CAD_CASES`` is converted with ``--simulation``, and the check
 verifies the motion that the joints leave. Newton simulates it with the MuJoCo
 solver, which holds the joints of an articulation exactly. The engine ``mujoco``
-simulates the assemblies as MJCF. It is a manual check: it needs
+simulates the assemblies as MJCF and as URDF. It is a manual check: it needs
 a simulator, not CI.
 
 Run it with an interpreter that has the engine installed, on the CPU. The
@@ -469,12 +469,27 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     }
 
 
-def simulate_mujoco(path, seconds, bodies):
+def simulate_mujoco(path, seconds, bodies, starts):
+    """Simulates a model. ``starts`` has the coordinates that URDF does not state."""
     import mujoco
 
-    model = mujoco.MjModel.from_xml_path(str(path))
-    model.opt.timestep = STEP
+    spec = mujoco.MjSpec.from_file(str(path))
+    if path.suffix == ".urdf":
+        # MuJoCo makes one body of links without a joint between them.
+        spec.compiler.fusestatic = False
+        # URDF does not state which links collide.
+        spec.option.disableflags |= mujoco.mjtDisableBit.mjDSBL_CONTACT
+    model = spec.compile()
+    step = STEP
+    if path.suffix == ".urdf":
+        # MuJoCo holds a mimic joint softly. The shorter its step, the stiffer it can be.
+        step = STEP / 4.0
+        model.eq_solref[:] = [2.0 * step, 1.0]
+        model.eq_solimp[:, :3] = [0.9999, 0.9999, 0.001]
+    model.opt.timestep = step
     data = mujoco.MjData(model)
+    for joint, start in starts:
+        data.joint(joint).qpos = start
     if model.nkey:
         mujoco.mj_resetDataKeyframe(model, data, 0)
 
@@ -485,7 +500,7 @@ def simulate_mujoco(path, seconds, bodies):
     mujoco.mj_forward(model, data)
     start, first = poses(), None
     tracker = Tracker(start)
-    for _ in range(round(seconds / STEP)):
+    for _ in range(round(seconds / step)):
         mujoco.mj_step(model, data)
         mujoco.mj_kinematics(model, data)
         first = first or poses()
@@ -525,8 +540,15 @@ def report(engine, case, problems):
     return bool(problems)
 
 
+def omitted_starts(losses):
+    """The message that states the coordinates of the joints that do not start at zero."""
+    losses = losses["export"]["losses"]
+    starts = (loss["message"] for loss in losses if loss["code"]["value"]["code"] == "joint.start-omitted")
+    return next(starts, "")
+
+
 def check_mujoco(cadmpeg):
-    """Simulates the coupled scene and the CAD assemblies as MJCF."""
+    """Simulates the coupled scene and the CAD assemblies as MJCF and as URDF."""
     leader = ["/World/Leader", "/World/Follower", "/World/Slide"]
     cases = [
         (SCENES / scene, bodies, relation, seconds)
@@ -537,13 +559,19 @@ def check_mujoco(cadmpeg):
     cases += [(ROOT / "corpus" / source, *rest) for source, *rest in CAD_CASES]
     failures = 0
     with tempfile.TemporaryDirectory() as scratch:
-        for source, bodies, relation, seconds in cases:
-            written = pathlib.Path(scratch) / f"{source.stem}.xml"
-            convert(cadmpeg, source, written)
-            names = links(f"{source.parent.name}/{source.name}", bodies)
-            found = simulate_mujoco(written, seconds, names)
-            result = {body: found[name] for body, name in zip(bodies, names, strict=True)}
-            failures += report("mujoco", source.name, relation(result))
+        for suffix in (".xml", ".urdf"):
+            for source, bodies, relation, seconds in cases:
+                # URDF states no loop and no motor.
+                if suffix == ".urdf" and source.parent == SCENES:
+                    continue
+                written = pathlib.Path(scratch) / f"{source.stem}{suffix}"
+                losses = written.with_suffix(".json")
+                convert(cadmpeg, source, written, "--report", str(losses))
+                starts = re.findall(r"(\w+) at (-?[\d.]+)", omitted_starts(json.loads(losses.read_text())))
+                names = links(f"{source.parent.name}/{source.name}", bodies)
+                found = simulate_mujoco(written, seconds, names, [(name, float(start)) for name, start in starts])
+                result = {body: found[name] for body, name in zip(bodies, names, strict=True)}
+                failures += report("mujoco", written.name, relation(result))
     return failures
 
 

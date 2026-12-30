@@ -490,5 +490,12 @@ pub(super) fn refusal(
     }
 }
 
+/// Format the error message for a procedural construction with no unique
+/// owning carrier.
+#[must_use]
+pub fn missing_owner_message(noun: &str, id: &str) -> String {
+    format!("procedural {noun} {id} has no unique owning {noun}")
+}
+
 #[cfg(test)]
 mod tests;

@@ -10,13 +10,13 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
 use super::model_objects::{
-    parse_model_line, read_compact_u15, read_list_len, read_model_ref, read_om_scalar,
-    ModelObjectTable, ModelRef,
+    parse_model_line, project_point, read_compact_u15, read_list_len, read_model_ref,
+    read_om_scalar, ModelObjectTable, ModelRef, PLANARITY_FLOOR,
 };
 
 const SKETCH_CONSTRAINTS_MARKER: [u8; 6] = [0xe0, 0x18, 0x01, 0x10, 0x81, 0x01];
@@ -30,7 +30,6 @@ const DIM_ALT_PREFIX_03: [u8; 4] = [0x00, 0x00, 0x03, 0x01];
 const DIM_ALT_PREFIX_65: [u8; 4] = [0x00, 0x00, 0x65, 0x01];
 const DIM_ALT_PREFIX_04_65: [u8; 3] = [0x04, 0x00, 0x65];
 const DIM_OBJ_VALUE_MARKER: [u8; 10] = [0x01, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00];
-const VERTEX_POS_MARKER: [u8; 10] = [0x04, 0x01, 0xc0, 0x40, 0x04, 0x00, 0x80, 0x86, 0x01, 0x00];
 
 const AXIS_ALIGN_TOLERANCE: f64 = 1.0e-4;
 const MIN_REF_LINE_LENGTH: f64 = 1.0e-9;
@@ -343,16 +342,39 @@ fn parse_geo_code(after: &[u8]) -> Option<(u8, u8)> {
     None
 }
 
-fn parse_vertex_pos_2d(bytes: &[u8], length_scale: f64) -> Option<Point2> {
-    let mp = find_bytes(bytes, &VERTEX_POS_MARKER)?;
-    let mut at = mp.checked_add(VERTEX_POS_MARKER.len())?;
-    let u = read_om_scalar(bytes, &mut at)? * length_scale;
-    let v = read_om_scalar(bytes, &mut at)? * length_scale;
-    if u.is_finite() && v.is_finite() {
-        Some(Point2 { u, v })
-    } else {
-        None
+const VERTEX_POS_TAG_MARKER: [u8; 2] = [0x01, 0xc0];
+
+fn parse_vertex_pos_3d(bytes: &[u8], length_scale: f64) -> Option<Point3> {
+    let mut scan = 1_usize;
+    while scan.checked_add(9).is_some_and(|end| end <= bytes.len()) {
+        let rel = find_bytes(bytes.get(scan..)?, &VERTEX_POS_TAG_MARKER)?;
+        let pos = scan.checked_add(rel)?;
+        let prefix = pos.checked_sub(1).and_then(|i| bytes.get(i)).copied();
+        let ver = bytes.get(pos.checked_add(2)?).copied();
+        let lead = bytes.get(pos.checked_add(3)?).copied();
+        let tag = bytes.get(pos.checked_add(4)?).copied();
+        if matches!(prefix, Some(0x03 | 0x04))
+            && matches!(ver, Some(0x40 | 0x43 | 0x45))
+            && matches!(lead, Some(0x00 | 0x04))
+            && tag == Some(0x00)
+        {
+            let mut at = pos.checked_add(5)?;
+            if read_compact_u15(bytes, &mut at).is_some() && bytes.get(at) == Some(&0x01) {
+                let mut v_at = at.checked_add(1)?;
+                let triple = (|| {
+                    let x = read_om_scalar(bytes, &mut v_at)? * length_scale;
+                    let y = read_om_scalar(bytes, &mut v_at)? * length_scale;
+                    let z = read_om_scalar(bytes, &mut v_at)? * length_scale;
+                    (x.is_finite() && y.is_finite() && z.is_finite()).then(|| Point3::new(x, y, z))
+                })();
+                if let Some(point) = triple {
+                    return Some(point);
+                }
+            }
+        }
+        scan = pos.checked_add(1)?;
     }
+    None
 }
 
 fn point_dist_2d(a: Point2, b: Point2) -> f64 {
@@ -520,23 +542,38 @@ fn select_vertex_transform(
     best
 }
 
+struct VertexSpace {
+    origin: Point3,
+    basis: [Vector3; 3],
+    length_scale: f64,
+    tol: f64,
+}
+
 fn resolve_vertices(
     table: &ModelObjectTable<'_>,
     bindings: &[RawVertexBinding],
     ref_entities: &BTreeSet<usize>,
     geom_entities: &BTreeMap<usize, GeomEntityEntry<'_>>,
-    length_scale: f64,
-    tol: f64,
+    space: &VertexSpace,
 ) -> BTreeMap<usize, ResolvedSketchVertex> {
+    let VertexSpace {
+        origin,
+        basis,
+        length_scale,
+        tol,
+    } = *space;
+    let plane_tol = tol.max(PLANARITY_FLOOR);
     let mut vertex_pos = BTreeMap::new();
     for &b in bindings {
         if ref_entities.contains(&b.curve_idx) || b.is_center {
             continue;
         }
-        if let Some((v_bytes, _)) = table.object(b.vertex_idx) {
-            if let Some(pt) = parse_vertex_pos_2d(v_bytes, length_scale) {
-                vertex_pos.entry(b.vertex_idx).or_insert(pt);
-            }
+        if let Some(pt2) = table
+            .object(b.vertex_idx)
+            .and_then(|(v_bytes, _)| parse_vertex_pos_3d(v_bytes, length_scale))
+            .and_then(|pt3| project_point(pt3, origin, basis, plane_tol))
+        {
+            vertex_pos.entry(b.vertex_idx).or_insert(pt2.get());
         }
     }
     let xform = select_vertex_transform(bindings, &vertex_pos, geom_entities, tol);
@@ -1280,6 +1317,7 @@ fn note_used_vertices(kind: &ResolvedConstraintKind, used: &mut BTreeSet<u32>) {
 pub(super) struct SketchConstraintInput<'a> {
     pub(super) sketch_index: usize,
     pub(super) sketch_bytes: &'a [u8],
+    pub(super) origin: Point3,
     pub(super) basis: [Vector3; 3],
     pub(super) ref_entities: &'a BTreeSet<usize>,
     pub(super) geom_entities: &'a BTreeMap<usize, GeomEntityEntry<'a>>,
@@ -1295,6 +1333,7 @@ pub(super) fn parse_sketch_constraints(
     let SketchConstraintInput {
         sketch_index,
         sketch_bytes,
+        origin,
         basis,
         ref_entities,
         geom_entities,
@@ -1380,8 +1419,12 @@ pub(super) fn parse_sketch_constraints(
         &raw_bindings,
         ref_entities,
         geom_entities,
-        length_scale,
-        tolerances.linear.get(),
+        &VertexSpace {
+            origin,
+            basis,
+            length_scale,
+            tol: tolerances.linear.get(),
+        },
     );
     let env = DecodeEnv {
         table,

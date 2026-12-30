@@ -11,8 +11,9 @@ use crate::design::evaluation::{
 };
 use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
-use crate::design::scope::{at_most_one, DesignScope};
+use crate::design::scope::at_most_one;
 use crate::design::state_chain::{Chain, ChainWalk, StateLink};
+use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::CadIr;
@@ -41,16 +42,50 @@ impl<'a, C> StateChain<'a, C> {
     }
 }
 
-/// Whether the current state `current` of `scope` may stand for a result in
-/// `configuration` (§3.4): it is `Current`, and `configuration` is the active
-/// one, whose geometry it holds (§5.5).
-pub(crate) fn may_stand(
-    scope: &DesignScope,
-    current: &CurrentState,
+/// Whether `current`, as the root of a state chain for `scope` and
+/// `configuration`, is current and belongs to the active configuration of
+/// `scope`.
+#[must_use]
+pub fn is_usable_root(
+    design: &Design,
+    scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
+    current: &CurrentState,
 ) -> bool {
     current.status == EvaluationStatus::Current
-        && scope.active_configuration.as_ref() == configuration
+        && design.scopes.iter().any(|held| {
+            held.definition == *scope && held.active_configuration.as_ref() == configuration
+        })
+}
+
+/// Whether `evaluation` belongs to `scope` and `configuration` and is current.
+#[must_use]
+pub fn evaluation_holds(
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    evaluation: &Evaluation,
+) -> bool {
+    evaluation.scope == *scope
+        && evaluation.configuration.as_ref() == configuration
+        && evaluation.status == EvaluationStatus::Current
+}
+
+/// Whether `chain` is usable for `scope` and `configuration`: its root (when
+/// stated) satisfies `root_ok` and every evaluation in the chain satisfies
+/// [`evaluation_holds`].
+#[must_use]
+pub fn is_usable_chain<C: Copy>(
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    chain: &StateChain<'_, C>,
+    root_ok: impl FnOnce(C) -> bool,
+) -> bool {
+    chain.root.is_none_or(root_ok)
+        && chain
+            .evaluations
+            .iter()
+            .copied()
+            .all(|evaluation| evaluation_holds(scope, configuration, evaluation))
 }
 
 /// The base chains of a set of evaluations, each walked once.
@@ -196,9 +231,9 @@ impl<'a, C: Copy> StateChains<'a, C> {
     }
 
     /// Whether the evaluation at `index` and every evaluation that its base
-    /// chain names are [`EvaluationStatus::Current`] states of one scope and
-    /// configuration. False where the chain returns to itself. A current
-    /// state at its start is not read: see [`may_stand`].
+    /// chain names are [`EvaluationStatus::Current`]. False where the chain
+    /// returns to itself. The status of a current state at its start is not
+    /// read.
     pub fn is_current(&mut self, index: usize) -> bool {
         if self.walk(index).returns {
             return false;
@@ -211,15 +246,10 @@ impl<'a, C: Copy> StateChains<'a, C> {
                 break known;
             }
             path.push(at);
-            let evaluation = self.evaluations[at];
-            next = self.walk(at).base;
-            let mixed = next.is_some_and(|base| {
-                let base = self.evaluations[base];
-                base.scope != evaluation.scope || base.configuration != evaluation.configuration
-            });
-            if evaluation.status != EvaluationStatus::Current || mixed {
+            if self.evaluations[at].status != EvaluationStatus::Current {
                 break false;
             }
+            next = self.walk(at).base;
         };
         for at in path {
             self.up_to_date[at] = Some(current);

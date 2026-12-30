@@ -23,8 +23,9 @@ use crate::transform::Transform;
 use crate::CadIr;
 
 mod chains;
-pub(crate) use chains::may_stand;
-pub use chains::{StateBodies, StateChain, StateChains};
+pub use chains::{
+    evaluation_holds, is_usable_chain, is_usable_root, StateBodies, StateChain, StateChains,
+};
 mod resolver;
 pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
