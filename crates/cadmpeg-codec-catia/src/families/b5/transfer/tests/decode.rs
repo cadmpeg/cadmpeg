@@ -290,16 +290,34 @@ fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
     })
     .expect("parse")
     .expect("graph");
-    // Add a second face referencing missing surface 999 inside the same body group,
-    // and make the group fail planning by dropping face 500's loop so plan_result is None.
+    // Both faces keep closed loops matching their pcurves (so graph.closes() is true),
+    // but both reference missing surfaces so plan_with_withholding withholds both and
+    // returns planned = None.
+    let mut loop_401 = graph.loops.get(&400).expect("loop 400").clone();
+    loop_401.object_id = 401;
+    loop_401.surface = 999;
+    let first_pcurve_id = loop_401.members[0].pcurve;
+    let mut pcurve_210 = graph.pcurves.get(&first_pcurve_id).expect("pcurve").clone();
+    pcurve_210.object_id = 210;
+    pcurve_210.surface = 999;
+    graph.pcurves.insert(210, pcurve_210);
+    for member in &mut loop_401.members {
+        member.pcurve = 210;
+    }
+    graph.loops.insert(401, loop_401);
     let mut bad_face = graph.faces[0].clone();
     bad_face.object_id = 501;
     bad_face.surface = 999;
     bad_face.loops = vec![401];
     graph.faces.push(bad_face);
-    let mut empty_face = graph.faces[0].clone();
-    empty_face.loops.clear();
-    graph.faces[0] = empty_face;
+    let loop_400 = graph.loops.get_mut(&400).expect("loop 400");
+    loop_400.surface = 998;
+    for member in &loop_400.members {
+        if let Some(pcurve) = graph.pcurves.get_mut(&member.pcurve) {
+            pcurve.surface = 998;
+        }
+    }
+    graph.faces[0].surface = 998;
     let group = B5BodyGroup {
         object_id: 700,
         faces: vec![500, 501],

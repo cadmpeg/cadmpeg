@@ -351,11 +351,17 @@ mod tests {
             major_radius: PositiveLength::new(10.0).expect("major"),
             minor_radius: PositiveLength::new(2.0).expect("minor"),
             major_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),
-            major_angular_domain: IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
-                .expect("domain"),
+            major_angular_domain: IncreasingParameterInterval::new([
+                0.5 - std::f64::consts::PI,
+                0.5 + std::f64::consts::PI,
+            ])
+            .expect("domain"),
             minor_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),
-            minor_angular_domain: IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
-                .expect("domain"),
+            minor_angular_domain: IncreasingParameterInterval::new([
+                0.5 - std::f64::consts::PI,
+                0.5 + std::f64::consts::PI,
+            ])
+            .expect("domain"),
             major_scale: PositiveReal::new(10.0).expect("scale"),
             minor_scale: PositiveReal::new(2.0).expect("scale"),
         };

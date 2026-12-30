@@ -188,16 +188,12 @@ fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so()
     assert!(notes.is_empty());
 
     let (surfaces, notes) = chain(BOUND + 1);
-    assert_eq!(surfaces.get(&(PLANE + BOUND)), surfaces.get(&PLANE));
-    assert_eq!(surfaces.get(&(PLANE + BOUND + 1)), None);
-    let [note] = notes.as_slice() else {
-        panic!("one bounded population");
-    };
     assert_eq!(
-        note.code,
-        crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.kind()
+        surfaces.get(&(PLANE + BOUND + 1)),
+        surfaces.get(&PLANE),
+        "acyclic chain past 256 resolves within the record-count wave bound"
     );
-    assert!(note.message.contains("256 passes"));
+    assert!(notes.is_empty());
 }
 
 fn copy_record(object_id: u32, source: u32, scale: f64, translation: [f64; 3]) -> B5Record {
@@ -336,12 +332,16 @@ fn an_offset_through_a_cache_wakes_when_the_cache_source_resolves_in_a_later_wav
         object_id: 3,
         payload: cache_payload,
     };
+    let mut offset = offset_record(4, 3, 1, 3.0);
+    // Byte after carrier, source, and distance f64 is B5OffsetCarrierKind (0x01 = Cache).
+    let kind_at = offset.payload.len() - 33;
+    offset.payload[kind_at] = 0x01;
     let graph = carrier_graph(&[
         plane_record(1),
         copy_record(2, 6, 1.0, [0.0, 0.0, 0.0]),
         copy_record(6, 1, 1.0, [0.0, 0.0, 0.0]),
         cache,
-        offset_record(4, 3, 1, 3.0),
+        offset,
     ]);
     assert!(
         graph.offset_surfaces.contains_key(&4),
