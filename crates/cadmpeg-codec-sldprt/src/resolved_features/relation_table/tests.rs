@@ -367,6 +367,55 @@ mod projection {
             .expect("row projected")
     }
 
+    /// The stream of another configuration repeats the rows of a sketch that the design draws once.
+    #[test]
+    fn a_repeated_table_adds_only_the_rows_that_the_drawn_one_does_not_hold() {
+        let fixture = fixture();
+        let other = "sldprt:feature-input:resolved-features#other";
+        let mut repeat = fixture.lane.clone();
+        repeat.id = other.into();
+        for marker in &mut repeat.sketch_entities {
+            let mut renamed = SketchInputEntity::new(
+                format!("other:{}", marker.offset()),
+                other,
+                0,
+                marker.offset(),
+                SketchInputKind::Point,
+            );
+            renamed.feature_ref.clone_from(&marker.feature_ref);
+            *marker = renamed;
+        }
+        let project = |lanes: &[FeatureInputLane]| {
+            let sketches = HashMap::from([(FEATURE, &fixture.sketch)]);
+            let mut constraints = Vec::new();
+            project_relation_tables(&mut constraints, &sketches, &fixture.entities, lanes);
+            let ids = constraints.into_iter().map(|constraint| constraint.id);
+            ids.collect::<Vec<_>>()
+        };
+        let alone = project(std::slice::from_ref(&fixture.lane));
+        assert!(!alone.is_empty());
+        let lanes = [fixture.lane.clone(), repeat.clone()];
+        assert_eq!(project(&lanes), alone);
+        // The projection of the other stream alone gives its rows, which that of all streams names.
+        let sketches = HashMap::from([(FEATURE, &fixture.sketch)]);
+        let read = crate::resolved_features::relation_table::project_relation_tables_with_cache(
+            crate::resolved_features::lane_cache::CachedLaneContext::default(),
+            &mut Vec::new(),
+            &sketches,
+            &fixture.entities,
+            &lanes,
+        );
+        let mut other_rows = Vec::new();
+        project_relation_tables(&mut other_rows, &sketches, &fixture.entities, &lanes[1..]);
+        assert_eq!(other_rows.len(), alone.len());
+        assert!(other_rows.iter().all(|row| read.repeats(row)));
+        let mut payload = repeat.native_payload.to_vec();
+        payload[fixture.rows[0]] = 5;
+        repeat.native_payload = payload.into();
+        let changed = project(&[fixture.lane.clone(), repeat]);
+        assert_eq!(changed.len(), alone.len() + 1);
+    }
+
     #[test]
     fn a_flag_zero_row_types_and_a_flag_one_row_or_a_row_the_geometry_breaks_stays_native() {
         let fixture = fixture();
@@ -611,4 +660,48 @@ fn a_wide_handle_tag_takes_the_class_that_the_walk_reads() {
     };
     let kind = operand_kind(operand, &HashMap::new(), None);
     assert_eq!((kind, operand.slot), (Some(ArrayKind::Spline), 4));
+}
+
+#[test]
+fn the_instances_of_the_taken_dimensions_lie_in_their_objects() {
+    let dimension = |at: usize, name: &str, slot: u16| WalkedDimension {
+        at,
+        end: at + 100,
+        class: "sgCircleDim".into(),
+        name: name.into(),
+        measure: Some(15),
+        applied: true,
+        operands: vec![("sgArcHandle".into(), Some(slot))],
+    };
+    let instance = |offset: u64| crate::records::FeatureInputRelationInstance {
+        id: format!("instance#{offset}"),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset,
+        family: crate::classification::FeatureInputRelationFamily::CircleDiameter,
+        class_ref: "class".into(),
+        feature_ref: "feature".into(),
+        scalars: crate::records::relation_scalars::RelationScalars::from_refs(
+            vec!["scalar".into()],
+            Some("scalar".into()),
+            None,
+        )
+        .expect("scalars"),
+        operands: Vec::new(),
+    };
+    let mut lane = feature_lane("other", Vec::new());
+    lane.relation_instances = [40, 160, 260, 300].map(instance).to_vec();
+    let drawn = [dimension(900, "D1", 0), dimension(1000, "D2", 1)];
+    let drawn = drawn.iter().map(dimension_key).collect::<HashSet<_>>();
+    // The first two repeat a drawn dimension; the third names another arc.
+    let other = [
+        dimension(0, "D1", 0),
+        dimension(100, "D2", 1),
+        dimension(200, "D2", 2),
+    ];
+    let repeated = instances_within(&lane, &other, |one| drawn.contains(&dimension_key(one)));
+    assert_eq!(
+        repeated.collect::<Vec<_>>(),
+        ["instance#40", "instance#160"]
+    );
 }
