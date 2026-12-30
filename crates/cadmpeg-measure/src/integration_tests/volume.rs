@@ -3,18 +3,19 @@
 //! expectations from geometry.
 
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::translate;
 
 use crate::reason::{Category, UnavailableReason};
 use crate::report::BodyMeasures;
 use crate::select::Selection;
 use crate::test_support::builders::{
     assert_measured, cuboid_stated_twice_with_split_edges, cuboids_in_one_shell,
-    cuboids_sharing_an_edge, disk_and_ring_sharing_a_circle, measure, plate_with_hole,
-    prisms_in_one_shell, Builder, TEST_ABSOLUTE_FLOOR,
+    cuboids_sharing_an_edge, cylinders_crossing_at_an_ellipse, disk_and_ring_sharing_a_circle,
+    measure, plate_with_hole, prisms_in_one_shell, Builder, TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading};
 
@@ -258,6 +259,41 @@ fn solids_that_touch_along_a_circle_are_closed() {
         &disk_and_ring_sharing_a_circle(),
         4.0 * std::f64::consts::PI,
     );
+}
+
+#[test]
+fn faces_that_change_their_order_along_an_edge_leave_it_open() {
+    let open_edges = |range| {
+        let report = measure(
+            &cylinders_crossing_at_an_ellipse(range),
+            &Selection::default(),
+        );
+        *only_body(&report).shells()[0].open_edge_count()
+    };
+    let tangent = std::f64::consts::FRAC_PI_2;
+    assert_eq!(open_edges([tangent - 1.4, tangent - 0.2]), 0);
+    assert_eq!(open_edges([tangent + 0.2, tangent + 1.4]), 0);
+    // The senses alternate on both sides of the tangent point.
+    assert_eq!(open_edges([tangent - 1.4, tangent + 0.6]), 1);
+}
+
+#[test]
+fn a_placed_surface_orders_the_faces_at_a_shared_edge() {
+    let mut boxes = cuboids_sharing_an_edge();
+    for surface in &mut boxes.geometry.surfaces {
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+            panic!("a box has planes");
+        };
+        // Moved along itself, the plane stays where it is.
+        let normal = *plane.frame().axis().as_raw();
+        let placed = PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(*plane)),
+            translate(normal.y.abs(), normal.z.abs(), normal.x.abs()),
+        )
+        .expect("placed plane");
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed));
+    }
+    assert_closed(&boxes, 2.0);
 }
 
 #[test]

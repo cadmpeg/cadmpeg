@@ -411,46 +411,77 @@ impl Closure<'_> {
     }
 }
 
+/// Where along an edge the order of its faces is read, as parts of its range.
+/// The ends are left out: surfaces that cross along the edge can be tangent
+/// there.
+const ORDER_SAMPLES: [f64; 3] = [0.25, 0.5, 0.75];
+
 /// Whether material and empty space alternate around an edge that several
-/// faces use, seen at its middle: the faces leave it in different directions,
-/// and their coedge senses alternate from each to the next.
+/// faces use: at each of `ORDER_SAMPLES` the faces leave it in different
+/// directions, their coedge senses alternate from each to the next, and their
+/// order is the same.
 ///
 /// A face stated twice, two solids that overlap from the edge on, and faces
-/// tangent to each other there leave in one direction. `false` also where a
-/// direction has no closed form.
+/// tangent to each other on the same side leave in one direction. `false` also
+/// where a direction has no closed form.
 fn sectors_alternate<'ir>(
     owners: &Owners<'_, 'ir>,
     edge: &EdgeGeometry<'_>,
     uses: &[(&'ir Face, Sense)],
 ) -> bool {
-    let Some(mut directions) = directions_around(owners, edge, uses) else {
+    let mut orders = ORDER_SAMPLES
+        .iter()
+        .map(|&at| alternating_order(owners, edge, uses, at));
+    let Some(Some(order)) = orders.next() else {
         return false;
     };
-    directions.sort_by(|(a, _), (b, _)| a.total_cmp(b));
-    let Some(&(first, sense)) = directions.first() else {
-        return false;
-    };
-    let next = directions
-        .iter()
-        .copied()
-        .skip(1)
-        .chain([(first + TAU, sense)]);
-    directions
-        .iter()
-        .zip(next)
-        .all(|(&(angle, sense), next)| next.0 - angle > TANGENT_WITNESS_ANGLE && next.1 != sense)
+    orders.all(|other| other.as_ref() == Some(&order))
 }
 
-/// The direction in which each face leaves the edge at its middle, as an angle
-/// around the edge, with the sense of the face's coedge.
+/// The positions in `uses` in the order in which the faces follow each other
+/// around the edge, from the first use on. `None` unless they alternate.
+fn alternating_order<'ir>(
+    owners: &Owners<'_, 'ir>,
+    edge: &EdgeGeometry<'_>,
+    uses: &[(&'ir Face, Sense)],
+    at: f64,
+) -> Option<Vec<usize>> {
+    let mut directions: Vec<_> = directions_around(owners, edge, uses, at)?
+        .into_iter()
+        .enumerate()
+        .collect();
+    directions.sort_by(|(_, (a, _)), (_, (b, _))| a.total_cmp(b));
+    let &(_, (first, sense)) = directions.first()?;
+    let next = directions
+        .iter()
+        .map(|&(_, direction)| direction)
+        .skip(1)
+        .chain([(first + TAU, sense)]);
+    let alternate = directions
+        .iter()
+        .zip(next)
+        .all(|(&(_, (angle, sense)), next)| {
+            next.0 - angle > TANGENT_WITNESS_ANGLE && next.1 != sense
+        });
+    if !alternate {
+        return None;
+    }
+    let start = directions.iter().position(|&(index, _)| index == 0)?;
+    directions.rotate_left(start);
+    Some(directions.into_iter().map(|(index, _)| index).collect())
+}
+
+/// The direction in which each face leaves the edge at the part `at` of its
+/// range, as an angle around the edge, with the sense of the face's coedge.
 fn directions_around<'ir>(
     owners: &Owners<'_, 'ir>,
     edge: &EdgeGeometry<'_>,
     uses: &[(&'ir Face, Sense)],
+    at: f64,
 ) -> Option<Vec<(f64, Sense)>> {
     let curve = edge.curve.as_ref().ok()?;
     let [start, end] = *edge.interval.as_ref().ok()?;
-    let (point, tangent) = curve.closed_point_and_tangent(0.5 * (start + end))?;
+    let (point, tangent) = curve.closed_point_and_tangent(at.mul_add(end - start, start))?;
     let tangent = tangent.unit()?;
     let mut axes = None;
     uses.iter()
@@ -488,7 +519,10 @@ fn directions_around<'ir>(
 
 fn is_analytic(surface: &Surface) -> bool {
     matches!(
-        surface.geometry.solved(),
+        surface
+            .geometry
+            .solved()
+            .map(SolvedSurfaceGeometry::unplaced),
         Some(
             SolvedSurfaceGeometry::Plane(_)
                 | SolvedSurfaceGeometry::Cylinder(_)

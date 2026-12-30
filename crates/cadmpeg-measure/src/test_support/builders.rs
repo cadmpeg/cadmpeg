@@ -1225,6 +1225,45 @@ pub(crate) fn prisms_in_one_shell(polygons: &[&[[f64; 2]]], sense: Sense) -> Cad
     builder.finish(BodyKind::Solid)
 }
 
+/// Four faces that use one edge, two on the cylinder `x² + y² = 1` and two on
+/// the cylinder `x² + z² = 1`. The edge lies on the ellipse
+/// `(sin t, cos t, cos t)` over `range`. At `t = π/2` the cylinders are
+/// tangent, and their order around the ellipse changes.
+pub(crate) fn cylinders_crossing_at_an_ellipse(range: [f64; 2]) -> CadIr {
+    let mut builder = Builder::new();
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let [start, end] = range.map(|t: f64| {
+        let (sine, cosine) = t.sin_cos();
+        builder.vertex([sine, cosine, cosine])
+    });
+    let edge = builder.ellipse_arc(
+        Frame {
+            origin: [0.0; 3],
+            axis: [0.0, half, -half],
+            reference: [0.0, half, half],
+        },
+        [std::f64::consts::SQRT_2, 1.0],
+        range,
+        &start,
+        &end,
+    );
+    let upright = builder.cylinder(Frame::z_up([0.0; 3]), 1.0);
+    let lying = builder.cylinder(
+        Frame {
+            origin: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            reference: [1.0, 0.0, 0.0],
+        },
+        1.0,
+    );
+    for (surface, coedge) in [(&upright, Sense::Forward), (&lying, Sense::Reversed)] {
+        for sense in [Sense::Forward, Sense::Reversed] {
+            builder.face(surface, sense, &[vec![(edge.clone(), coedge)]], false);
+        }
+    }
+    builder.finish(BodyKind::Solid)
+}
+
 /// The disk of radius 1 from `z = 0` to `z = 1`, and the ring from radius 1 to
 /// radius 2 from `z = 1` to `z = 2`, in one shell. They touch along the circle
 /// of radius 1 at `z = 1`, one edge that four faces use.
