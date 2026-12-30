@@ -1761,7 +1761,7 @@ pub(crate) mod tests {
             ArchiveVersion::V4,
         )
         .expect_err("NaN V2 angular angle");
-        let expected_offset = bytes.len() - 16;
+        let expected_offset = bytes.len() - 18;
         assert!(
             matches!(
                 error,

@@ -3663,11 +3663,21 @@ mod tests {
 
     #[test]
     fn mesh_side_wrapper_keeps_good_first_slot_when_later_slot_fails() {
-        let presence = [1_u8, 1_u8];
         let good = mesh_class_wrapper_with_userdata();
         let mut bad_length = vec![0x00, 0x00, 0x00, 0x40];
         bad_length.extend_from_slice(&999_u64.to_le_bytes());
-        let bytes = anonymous_mixed(&presence, &[&good, &bad_length]);
+        let mut body = vec![1_u8];
+        let first = body.len()..body.len() + good.len();
+        body.extend_from_slice(&good);
+        body.push(1_u8);
+        let second = body.len()..body.len() + bad_length.len();
+        body.extend_from_slice(&bad_length);
+        let bytes = crc_chunk_excluding(
+            ArchiveVersion::V5,
+            crate::wire::ANONYMOUS,
+            &body,
+            &[first, second],
+        );
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
         let (slots, _) = cadmpeg_core::decode::test_support::with_decode_context(

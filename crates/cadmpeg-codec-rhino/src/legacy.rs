@@ -4337,14 +4337,17 @@ mod tests {
         let edge_base = swapped.edges.len();
         let mut second_trims = Vec::new();
         for (i, trim_idx) in first_trim_indices.iter().enumerate() {
-            let mut trim = swapped.trims[*trim_idx as usize].clone();
+            let trim_slot = usize::try_from(*trim_idx).expect("trim index fits usize");
+            let mut trim = swapped.trims[trim_slot].clone();
             let new_trim_idx = i32::try_from(trim_base + i).expect("trim index fits i32");
             let new_edge_idx = i32::try_from(edge_base + i).expect("edge index fits i32");
-            let mut edge = swapped.edges[trim.edge_index as usize].clone();
+            let edge_slot = usize::try_from(trim.edge_index).expect("edge index fits usize");
+            let mut edge = swapped.edges[edge_slot].clone();
             edge.index = new_edge_idx;
             edge.trim_indices = vec![new_trim_idx];
             for vertex_idx in edge.vertex_indices {
-                swapped.vertices[vertex_idx as usize]
+                let vertex_slot = usize::try_from(vertex_idx).expect("vertex index fits usize");
+                swapped.vertices[vertex_slot]
                     .edge_indices
                     .push(new_edge_idx);
             }

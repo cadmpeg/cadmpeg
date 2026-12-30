@@ -680,11 +680,11 @@ fn subd_level_crc_mismatch_warns_without_refusing_cage() {
     // Flip a byte inside the level chunk body after CRC computation so its CRC fails.
     // Find the first 0x4000_8000 chunk after the outer SubDimple header (level 0).
     let mut mutated = bytes.clone();
-    let outer = crate::chunks::chunk_at(&bytes, 0, bytes.len(), fixture.archive, false)
+    let outer = crate::chunks::chunk_at(&bytes, 1, bytes.len(), fixture.archive, false)
         .expect("outer subd chunk");
     let mut r = crate::chunks::BoundedReader::new(&bytes, outer.body().start, outer.body().end)
         .expect("outer reader");
-    r.skip(8).expect("version");
+    r.skip(72).expect("SubDimple header before level 0");
     let mut found = None;
     while r.remaining() >= 12 {
         let pos = r.position();

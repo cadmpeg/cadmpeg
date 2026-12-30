@@ -582,8 +582,8 @@ fn v1_layer_reference_uses_last_child_and_reports_duplicate_resolved() {
         super::super::TCODE_RH_POINT,
         &[
             vec![0_u8; 24],
-            chunk(LAYER_REFERENCE, &1_i32.to_le_bytes()),
-            chunk(LAYER_REFERENCE, &2_i32.to_le_bytes()),
+            short(LAYER_REFERENCE, 1),
+            short(LAYER_REFERENCE, 2),
         ],
     );
     let parsed = crate::chunks::chunk_at(

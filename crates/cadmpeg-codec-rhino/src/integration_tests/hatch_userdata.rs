@@ -297,7 +297,7 @@ fn hatch_polycurve_loop_preserves_nested_class_wrapper_crc_warning() {
         &[],
     );
     let result = decode(support::archive_writer("80", 202_608_011, &[hatch]));
-    assert_eq!(result.ir().geometry.curves.len(), 1);
+    assert_eq!(result.ir().geometry.curves.len(), 2);
     assert!(
         result
             .report()

@@ -1436,13 +1436,15 @@ fn parse_units_reader_checked(
     ))
 }
 
+type VersionedPayload<'a> = (BoundedReader<'a>, Range<usize>, (i32, i32));
+
 fn versioned_anonymous_payload<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     label: &str,
     warnings: &mut Diagnostics,
-) -> Result<(BoundedReader<'a>, Range<usize>, (i32, i32)), FramingError> {
+) -> Result<VersionedPayload<'a>, FramingError> {
     let (chunk, payload, version) = crate::chunks::open_versioned_anonymous(
         data,
         reader.position(),
