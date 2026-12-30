@@ -101,7 +101,7 @@ fn a_tag_values_record_is_a_boundary_at_every_length() {
         record(3, 30, &[7, 9]),
         record(2, 30, &[7, 0]),
         record(1, 1, &[7]),
-        record(9_001, 30, &[5; 9_000]),
+        record(9_001, 30, &vec![5; 9_000]),
     ] {
         assert!(!fixed_record_boundary(&ParasolidFixedLayout, &bytes, 0));
     }

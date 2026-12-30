@@ -1248,7 +1248,7 @@ fn parse_profile(stream: &[u8]) -> Graph {
 /// Two type-88 records. The references of the first have the form of a
 /// complete POINT 11; the second holds one large index.
 fn tag_records(program: &[u8]) -> Vec<u8> {
-    let mut references = vec![1; 20];
+    let mut references = [1_u32; 20];
     references[..2].copy_from_slice(&[29, 11]);
     let lane: Vec<u8> = references.into_iter().flat_map(encoded_xmt).collect();
     let mut bytes = declared_node(88, program, 20, 300, &lane);
@@ -1284,9 +1284,7 @@ fn a_scanned_body_after_tag_values_keeps_its_topology() {
 fn a_scanned_point_before_a_long_tag_list_keeps_its_place() {
     let topology = topology_partition_stream();
     let plain = parse_profile(&topology);
-    let lane: Vec<u8> = std::iter::repeat_n(5, 9_000)
-        .flat_map(encoded_xmt)
-        .collect();
+    let lane = encoded_xmt(5).repeat(9_000);
     let mut stream = topology;
     stream.extend(declared_node(88, &[], 9_000, 300, &lane));
 
