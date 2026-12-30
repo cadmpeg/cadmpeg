@@ -44,6 +44,20 @@ impl ParameterUnit {
         }
     }
 
+    /// Returns the positive scale factor for this parameter unit.
+    #[must_use]
+    pub const fn scale_positive(
+        self,
+        length_scale: PositiveReal,
+        angle_scale: PositiveReal,
+    ) -> PositiveReal {
+        match self {
+            Self::Length => length_scale,
+            Self::Angle => angle_scale,
+            Self::Unitless => PositiveReal::ONE,
+        }
+    }
+
     /// Parameter unit of a solved curve carrier. `None` for wrappers or
     /// compounds whose unit depends on their inner geometry.
     #[must_use]
