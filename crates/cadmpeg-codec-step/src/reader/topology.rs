@@ -1870,7 +1870,7 @@ fn outer_boundary_by_containment(
         .iter()
         .map(|(_, _, _, _, uvs)| uvs.clone().filter(|uvs| uvs.len() >= 3))
         .collect::<Option<Vec<_>>>()?;
-    cadmpeg_ir::numeric::planar::align_polygons_periodic(&mut polygons, outer, periods);
+    cadmpeg_ir::numeric::planar::align_polygons_periodic(&mut polygons, outer, periods).ok()?;
     let scale = polygons
         .iter()
         .flat_map(|polygon| polygon.iter())

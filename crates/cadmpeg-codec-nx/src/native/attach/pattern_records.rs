@@ -28,7 +28,12 @@ pub(super) fn pattern_records<'a>(
             continue;
         };
         let copied = pattern.copies.as_ref().and_then(|copies| {
-            let record = copied_features(copies, label, history, layout(label)?, features)?;
+            let mirror = label.value == "Mirror Feature";
+            let resolved_layout = (!mirror).then(|| layout(label)).flatten();
+            if !mirror && resolved_layout.is_none() {
+                return None;
+            }
+            let record = copied_features(copies, label, history, resolved_layout, features)?;
             for instance in copies.members.iter().flat_map(|member| &member.instances) {
                 features.remove(instance.as_str());
             }
@@ -57,7 +62,7 @@ fn copied_features(
     copies: &FeaturePatternCopies,
     pattern: &FeatureOperationLabel,
     history: &[&FeatureOperationLabel],
-    layout: &ResolvedPattern,
+    layout: Option<&ResolvedPattern>,
     features: &BTreeMap<&str, FeatureId>,
 ) -> Option<PatternRecord> {
     let group = |operations: &[String]| {
@@ -114,18 +119,25 @@ fn copied_features(
     })
 }
 
-/// The coordinates of `member` in a layout of one or two runs.
-fn instance_index(member: &FeaturePatternMember, layout: &ResolvedPattern) -> Option<Vec<i32>> {
+/// The coordinates of `member` in a layout of one or two runs, or the single
+/// reflection of a mirror (`layout == None`).
+fn instance_index(
+    member: &FeaturePatternMember,
+    layout: Option<&ResolvedPattern>,
+) -> Option<Vec<i32>> {
     let [first, second] = member.place.map(i32::try_from);
     let (first, second) = (first.ok()?, second.ok()?);
     match layout {
-        ResolvedPattern::Linear {
+        None => (first == 1 && second == 0).then(|| vec![1]),
+        Some(ResolvedPattern::Linear {
             second: Some(_), ..
-        } => Some(vec![first, second]),
-        ResolvedPattern::Linear { second: None, .. }
-        | ResolvedPattern::Circular { radial: None, .. } => (second == 0).then(|| vec![first]),
-        ResolvedPattern::Circular {
+        }) => Some(vec![first, second]),
+        Some(
+            ResolvedPattern::Linear { second: None, .. }
+            | ResolvedPattern::Circular { radial: None, .. },
+        ) => (second == 0).then(|| vec![first]),
+        Some(ResolvedPattern::Circular {
             radial: Some(_), ..
-        } => None,
+        }) => None,
     }
 }

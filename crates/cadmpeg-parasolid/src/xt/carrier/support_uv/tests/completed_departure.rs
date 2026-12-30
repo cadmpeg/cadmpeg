@@ -435,6 +435,7 @@ fn restate_departures_counts_unmeasured_statement_under_exhausted_work_limit() {
             &[(pcurve_id, statement)],
             (&[blend], &std::collections::BTreeMap::new()),
             1,
+            None,
         )
         .unwrap()
     });

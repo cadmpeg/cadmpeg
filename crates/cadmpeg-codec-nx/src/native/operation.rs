@@ -298,6 +298,7 @@ pub(crate) struct DraftRecord {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct MirrorFeatureRecord {
     pub(crate) plane: Option<PlaneValue>,
+    pub(crate) repeats: Option<PatternRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
