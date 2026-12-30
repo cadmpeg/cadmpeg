@@ -255,6 +255,56 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
     }
 }
 
+/// `base` without the records `removed` names and with `incoming` in place of the records of
+/// the same identity, new ones last: what [`remove_from_arena`] and [`upsert_arena`] make of it,
+/// in one pass over borrowed records.
+fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
+    base: &[T],
+    removed: &HashSet<&str, FastBuildHasher>,
+    incoming: &[T],
+    hashed: &mut usize,
+) -> Vec<T> {
+    let mut slots: HashMap<&str, Option<usize>, FastBuildHasher> = incoming
+        .iter()
+        .map(|record| (record.record_identity(), None))
+        .collect();
+    *hashed += incoming.len();
+    let mut out = Vec::with_capacity(base.len() + incoming.len());
+    for record in base {
+        let id = record.record_identity();
+        if !removed.is_empty() {
+            *hashed += 1;
+            if removed.contains(id) {
+                continue;
+            }
+        }
+        if !slots.is_empty() {
+            *hashed += 1;
+            // Of several records under one identity the last one is replaced.
+            if let Some(slot) = slots.get_mut(id) {
+                *slot = Some(out.len());
+            }
+        }
+        out.push(record.clone());
+    }
+    for record in incoming {
+        let Some(slot) = slots.get_mut(record.record_identity()) else {
+            continue;
+        };
+        if let Some(held) = slot.and_then(|slot| out.get_mut(slot)) {
+            // As in `upsert_arena`, a record that compares equal stays: equal is not identical
+            // where a zero has a sign.
+            if *held != *record {
+                *held = record.clone();
+            }
+        } else {
+            *slot = Some(out.len());
+            out.push(record.clone());
+        }
+    }
+    out
+}
+
 macro_rules! shared_topology_impl {
     ($($field:ident $arm:ident),*) => {
         #[derive(Debug, Clone, Default)]
@@ -279,6 +329,21 @@ macro_rules! shared_topology_impl {
         #[derive(Debug, Default)]
         struct ArenaIndexes {
             $($field: ArenaIndex,)*
+        }
+
+        /// The records of `base` with `delta` applied, without sharing any of them.
+        fn composed_topology(base: &Topology, delta: &StateDelta, hashed: &mut usize) -> Topology {
+            let removed: HashSet<&str, FastBuildHasher> =
+                delta.removed.iter().map(record_ref_id).collect();
+            *hashed += delta.removed.len();
+            Topology {
+                $($field: composed_arena(
+                    &base.$field,
+                    &removed,
+                    &delta.records.$field,
+                    hashed,
+                ),)*
+            }
         }
 
         impl SharedTopology {
@@ -401,6 +466,28 @@ impl SharedState {
                 .unwrap_or_else(|shared| (*shared).clone()),
             poses: Arc::try_unwrap(self.poses).unwrap_or_else(|shared| (*shared).clone()),
         }
+    }
+}
+
+/// `parent` with `delta` applied, for a session that keeps no state: with nobody to share the
+/// records with, each is copied once and no index of the whole state is built.
+fn composed_state(parent: &ResolvedState, delta: &StateDelta, stats: &mut ResolverStats) -> State {
+    fn mapped<K: Ord + Clone, V: Clone>(
+        base: &BTreeMap<K, V>,
+        delta: &BTreeMap<K, Option<V>>,
+    ) -> BTreeMap<K, V> {
+        let mut out = base.clone();
+        apply_map(&mut out, delta);
+        out
+    }
+    stats.applied_deltas += 1;
+    State {
+        records: composed_topology(parent.records(), delta, &mut stats.hashed_identities),
+        names: mapped(&parent.state.names, &delta.names),
+        owners: mapped(&parent.state.owners, &delta.owners),
+        members: mapped(&parent.state.members, &delta.members),
+        instance_bodies: mapped(&parent.state.instance_bodies, &delta.instance_bodies),
+        poses: mapped(&parent.state.poses, &delta.poses),
     }
 }
 
@@ -1086,6 +1173,17 @@ impl<'a> EvaluationResolver<'a> {
             }
             cur = chain.base;
         };
+
+        if let (StartSource::ParentHint(parent), [(eval_idx, _)], 0) =
+            (&source, suffix.as_slice(), self.cache.max_states)
+        {
+            let evaluation = &self.ir.design.evaluations[*eval_idx];
+            let Some(content) = &evaluation.content else {
+                return Err(StateResolutionError::MissingContent(evaluation.id.clone()));
+            };
+            let state = composed_state(parent, &content.delta, &mut self.stats);
+            return Ok((target_idx, state));
+        }
 
         let mut working = match source {
             StartSource::Cursor(working) => *working,
