@@ -33,7 +33,10 @@ fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
     else {
         return false;
     };
-    (values.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < UNIT_TOLERANCE
+    let [x, y, z] = values.as_slice() else {
+        return false;
+    };
+    crate::axis_tail::unit_direction_within([*x, *y, *z], UNIT_TOLERANCE).is_some()
 }
 
 /// `moRefDim2E_c`: a dimension between two references. Three u32 words

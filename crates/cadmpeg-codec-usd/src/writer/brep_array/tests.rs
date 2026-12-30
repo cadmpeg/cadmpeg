@@ -224,7 +224,7 @@ fn cone_sectors_share_the_apex_position_and_bound_the_normal_turn() {
     );
     let ir = decoded.ir();
     let index = ModelIndex::new_model_only(ir);
-    let options = super::super::brep::mesh_options(&index, &ir.geometry.bodies[0]);
+    let options = cadmpeg_tessellate::display_options(&index, &ir.geometry.bodies[0].id);
     let mut tessellator = Tessellator::new(ir, options);
     let side = ir
         .geometry
