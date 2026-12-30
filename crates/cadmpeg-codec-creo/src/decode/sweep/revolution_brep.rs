@@ -121,7 +121,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
-        let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
+        let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
         else {
             skip("has a section profile that is not a closed chain of resolved curves; its B-rep was skipped");
             continue;
@@ -458,10 +458,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 (0, index, RevolutionBoundary::Start),
                 (1, next, RevolutionBoundary::End),
             ] {
-                if (slot == 1 && vertex_index == index)
-                    || emitted_boundaries[slot]
-                    || edges[vertex_index].is_some()
-                {
+                if emitted_boundaries[slot] || edges[vertex_index].is_some() {
                     continue;
                 }
                 let Some(vertex_id) = vertices[vertex_index].clone() else {
