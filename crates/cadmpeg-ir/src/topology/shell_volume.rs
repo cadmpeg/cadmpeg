@@ -42,7 +42,7 @@ impl ShellVolume {
         let origin = *self.origin.get_or_insert(first[0]);
         let apex = match inside {
             Some(point) => point,
-            None => mean_point(first)?,
+            None => mean_and_spread(first)?.0,
         }
         .vector_from(origin);
         for ring in rings.iter().map(Ring::as_ref) {
@@ -181,20 +181,40 @@ pub fn mean_chart_point(points: &[Point2]) -> Option<Point2> {
     ))
 }
 
-fn mean_point(points: &[Point3]) -> Option<Point3> {
-    let share = f64_from_index(points.len())?.recip();
+/// The mean of `points` and the distance from it to the farthest of them.
+/// A vertex that joins several edge ends lies at this mean. `None` without a
+/// point.
+#[must_use]
+pub fn mean_and_spread(points: &[Point3]) -> Option<(Point3, f64)> {
+    let count = f64_from_index(points.len()).filter(|count| *count > 0.0)?;
+    let share = count.recip();
     let sum = |axis: fn(&Point3) -> f64| points.iter().map(axis).sum::<f64>();
-    Some(Point3::new(
+    let mean = Point3::new(
         sum(|point| point.x) * share,
         sum(|point| point.y) * share,
         sum(|point| point.z) * share,
-    ))
+    );
+    let spread = points
+        .iter()
+        .map(|point| point.distance(mean))
+        .fold(0.0, f64::max);
+    Some((mean, spread))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mean_chart_point, turn_about, ShellVolume};
+    use super::{mean_and_spread, mean_chart_point, turn_about, ShellVolume};
     use crate::math::{Point2, Point3};
+
+    #[test]
+    fn a_joined_vertex_lies_at_the_mean_of_its_ends() {
+        let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
+        assert_eq!(
+            mean_and_spread(&ends),
+            Some((Point3::new(1.0, 0.0, 0.0), 1.0))
+        );
+        assert_eq!(mean_and_spread(&[]), None);
+    }
 
     fn square() -> Vec<Point3> {
         [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]

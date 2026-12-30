@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::end_order::{
 use cadmpeg_ir::math::array::{add, cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::turn_about;
+use cadmpeg_ir::topology::shell_volume::{mean_and_spread, turn_about};
 use cadmpeg_ir::topology::Sense;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1227,19 +1227,15 @@ fn join_vertices(
     let mut positions = Vec::new();
     let mut spread = Vec::new();
     for list in &members {
-        let count = cadmpeg_core::convert::f64_from_index(list.len())
-            .unwrap_or(1.0)
-            .max(1.0);
-        let mean = scale(
-            list.iter().fold([0.0; 3], |sum, point| add(sum, *point)),
-            count.recip(),
-        );
-        spread.push(
-            list.iter()
-                .map(|point| distance(*point, mean))
-                .fold(0.0, f64::max),
-        );
-        positions.push(mean);
+        let points = list
+            .iter()
+            .map(|&[x, y, z]| Point3::new(x, y, z))
+            .collect::<Vec<_>>();
+        // An unplaced vertex has no point and stands at the origin.
+        let (mean, farthest) =
+            mean_and_spread(&points).unwrap_or((Point3::new(0.0, 0.0, 0.0), 0.0));
+        positions.push([mean.x, mean.y, mean.z]);
+        spread.push(farthest);
     }
     topology.slot_vertex = slot_vertex;
     topology.vertices = positions;
