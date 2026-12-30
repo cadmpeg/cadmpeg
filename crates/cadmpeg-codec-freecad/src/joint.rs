@@ -453,7 +453,7 @@ pub(crate) mod tests {
                     .report()
                     .losses
                     .iter()
-                    .any(|loss| loss.code == crate::loss::FreecadLossCode::RecordUnreadable));
+                    .any(|loss| loss.code.to_string() == "decode/record.unreadable"));
             }
         }
     }
