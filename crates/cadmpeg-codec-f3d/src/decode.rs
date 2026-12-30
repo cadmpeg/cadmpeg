@@ -3132,6 +3132,12 @@ impl<'a> F3dDecodeSession<'a> {
                 records: {
                     let mut records = crate::design_v11::records::Records::from(self.native);
                     records.removed_occurrences = self.removed_occurrences;
+                    if ctx.wants(Product::StoredStates) {
+                        records.lost_references =
+                            crate::design::decode::operands::lost_references::LostReferences::read(
+                                scan,
+                            )?;
+                    }
                     records
                 },
                 native_compact: self.native_compact,

@@ -6066,6 +6066,20 @@ pub(crate) mod operand_status_record_prefix {
     pub(crate) const PROPERTY_BLOCK: usize = 20;
 }
 
+/// Byte offsets for the `lost_reference_record_prefix` record.
+///
+/// Spec §3.1. Record length 29 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header; the marker follows the prefix.
+/// ```
+pub(crate) mod lost_reference_record_prefix {
+    /// Offset of `zero_run_14` (`bytes[14]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_14: usize = 11;
+    /// Offset of `marker_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MARKER_LENGTH: usize = 25;
+}
+
 /// Byte offsets for the `component_insert_identity_scope_compact` record.
 ///
 /// Spec §3.1. Record length 261 B.
@@ -7538,44 +7552,6 @@ pub(crate) mod typed_reference_profile_identity_record {
     pub(crate) const SELECTION_REFERENCE: usize = 21;
     /// Offset of `region_group_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REGION_GROUP_COUNT: usize = 72;
-}
-
-/// Byte offsets for the `typed_reference_profile_status_record` record.
-///
-/// Spec §3.1. Record length 29 B.
-///
-/// ```text
-/// Offsets are relative to the status record indexed header; the counted typed references begin at offset 29.
-/// ```
-pub(crate) mod typed_reference_profile_status_record {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 29;
-    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_9: usize = 11;
-    /// Offset of `constant_one` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const CONSTANT_ONE: usize = 20;
-    /// Offset of `zero_byte` (`u8`). Spec §3.1.
-    pub(crate) const ZERO_BYTE: usize = 24;
-    /// Offset of `lost_reference_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const LOST_REFERENCE_COUNT: usize = 25;
-}
-
-/// Byte offsets for the `typed_reference_profile_lost_record` record.
-///
-/// Spec §3.1. Record length 51 B.
-///
-/// ```text
-/// Offsets are relative to the lost profile-reference record indexed header.
-/// ```
-pub(crate) mod typed_reference_profile_lost_record {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 51;
-    /// Offset of `zero_run_14` (`bytes[14]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_14: usize = 11;
-    /// Offset of `marker_length` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const MARKER_LENGTH: usize = 25;
-    /// Offset of `marker` (`bytes[22]`). Spec §3.1.
-    pub(crate) const MARKER: usize = 29;
 }
 
 /// Byte offsets for the `typed_reference_companion_prefix` record.

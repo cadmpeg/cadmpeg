@@ -52,6 +52,7 @@ mod image;
 mod input_faces;
 pub(crate) mod joint;
 mod loft;
+pub(crate) mod lost_references;
 mod mesh;
 mod move_faces;
 mod native_values;
@@ -1171,6 +1172,15 @@ pub(crate) fn project(
         _ => {}
     }
     if !retain_member_scopes {
+        if ctx.wants(Product::StoredStates) {
+            lost_references::charge(
+                ctx,
+                &records.lost_references,
+                &bound_move_faces,
+                &ir.design.features,
+                losses,
+            )?;
+        }
         mark_incomplete_scopes(ir, losses);
     }
     Ok(Projected {

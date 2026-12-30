@@ -1171,6 +1171,13 @@ fn finalize_result(
             true,
             &mut body.losses,
         );
+        crate::design_v11::lost_references::charge(
+            ctx,
+            &records.lost_references,
+            &projected.bound_move_faces,
+            &ir.design.features,
+            &mut body.losses,
+        )?;
     } else if root.is_some() {
         let records = match projected.loaded_records.take() {
             Some(loaded) => loaded,
