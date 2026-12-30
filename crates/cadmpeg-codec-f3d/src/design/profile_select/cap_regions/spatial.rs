@@ -10,6 +10,8 @@
 //! union of the profiles and the outline of the union of the far faces cover
 //! each other, carrier by carrier over their whole intervals.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     face_outlines_cover_caps, far_caps, parallel_sense, parallel_vectors, push_polyline, Cap,
     CapPlane, PlaneFrame, Step,
@@ -116,7 +118,10 @@ fn profile_cap(
     let mut corners = Vec::new();
     for (index, piece) in pieces.iter().enumerate() {
         let (start, end) = piece.ends();
-        let (next, _) = pieces[(index + 1) % pieces.len()].ends();
+        let next_piece = pieces
+            .get(index.checked_add(1_usize)?)
+            .or_else(|| pieces.first())?;
+        let (next, _) = next_piece.ends();
         if super::distance(end, next) > tolerance {
             return None;
         }

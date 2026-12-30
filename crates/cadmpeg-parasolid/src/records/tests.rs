@@ -1097,3 +1097,305 @@ fn normalize_pre11004_synthesizes_att_def_id_for_system_name_type_8017_only() {
         .nodes()
         .all(|node| node.kind() != node_type::ATT_DEF_ID));
 }
+
+#[test]
+fn normalize_pre11004_rewrites_legacy_type_69_bspline_to_b_surface() {
+    use super::normalize::normalize_pre11004;
+    use super::{node_type, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE test_legacy_69_bspline";
+    let schema = b"SCH_401021_4039";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    // Node 69 (xmt = 2): bspline -> 3, bezier -> NULL_XMT.
+    raw.extend_from_slice(&69_u16.to_be_bytes());
+    pointer::write(&mut raw, 2).unwrap();
+    raw.extend_from_slice(&10_u32.to_be_bytes()); // node_id
+    for p in [NULL_XMT, NULL_XMT, NULL_XMT, NULL_XMT, NULL_XMT] {
+        pointer::write(&mut raw, p).unwrap();
+    }
+    raw.push(b'-'); // sense preserved
+    pointer::write(&mut raw, NULL_XMT).unwrap(); // bezier
+    pointer::write(&mut raw, 3).unwrap(); // bspline -> 66
+
+    // Node 66 (xmt = 3): col_count = 2 (u), row_count = 2 (v), u_order = 2, v_order = 2, dim = 3.
+    raw.extend_from_slice(&66_u16.to_be_bytes());
+    pointer::write(&mut raw, 3).unwrap();
+    pointer::write(&mut raw, 4).unwrap(); // row_knots (along u, len 4)
+    pointer::write(&mut raw, 5).unwrap(); // col_knots (along v, len 4)
+    raw.extend_from_slice(&3_u16.to_be_bytes()); // vertex_dimension
+    raw.extend_from_slice(&2_u32.to_be_bytes()); // col_count (n_u)
+    raw.extend_from_slice(&2_u32.to_be_bytes()); // row_count (n_v)
+    raw.extend_from_slice(&2_u16.to_be_bytes()); // u_order
+    raw.extend_from_slice(&2_u16.to_be_bytes()); // v_order
+    pointer::write(&mut raw, 6).unwrap(); // bspline_vertices
+
+    // Node 44 (xmt = 4): row_knots (u) = [0, 0, 2, 2], periodic = false.
+    raw.extend_from_slice(&44_u16.to_be_bytes());
+    raw.extend_from_slice(&4_u32.to_be_bytes());
+    pointer::write(&mut raw, 4).unwrap();
+    raw.push(0); // periodic
+    raw.extend_from_slice(&4_u32.to_be_bytes()); // knot_count
+    for k in [0.0_f64, 0.0, 2.0, 2.0] {
+        raw.extend_from_slice(&k.to_be_bytes());
+    }
+
+    // Node 44 (xmt = 5): col_knots (v) = [0, 0, 3, 3], periodic = true.
+    raw.extend_from_slice(&44_u16.to_be_bytes());
+    raw.extend_from_slice(&4_u32.to_be_bytes());
+    pointer::write(&mut raw, 5).unwrap();
+    raw.push(1); // periodic
+    raw.extend_from_slice(&4_u32.to_be_bytes()); // knot_count
+    for k in [0.0_f64, 0.0, 3.0, 3.0] {
+        raw.extend_from_slice(&k.to_be_bytes());
+    }
+
+    // Node 45 (xmt = 6): v-major vertices: (u=0,v=0), (u=1,v=0), (u=0,v=1), (u=1,v=1).
+    let v_major = [
+        0.0_f64, 0.0, 0.0, // (0,0)
+        1.0, 0.0, 0.0, // (1,0)
+        0.0, 2.0, 0.0, // (0,1)
+        1.0, 2.0, 0.0, // (1,1)
+    ];
+    raw.extend_from_slice(&45_u16.to_be_bytes());
+    raw.extend_from_slice(&u32::try_from(v_major.len()).unwrap().to_be_bytes());
+    pointer::write(&mut raw, 6).unwrap();
+    for v in v_major {
+        raw.extend_from_slice(&v.to_be_bytes());
+    }
+
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    pointer::write(&mut raw, NULL_XMT).unwrap();
+
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 4039 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized stream frames");
+    };
+    let bsurf = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::B_SURFACE && n.index() == 2)
+        .expect("rewritten B_SURFACE preserves xmt");
+    assert_eq!(bsurf.char("sense"), Some(b'-'));
+    assert_eq!(bsurf.pointer("data"), Some(NULL_XMT));
+    let nurbs_xmt = bsurf.pointer("nurbs").unwrap();
+    let nurbs = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::NURBS_SURF && n.index() == nurbs_xmt)
+        .expect("synthesized NURBS_SURF");
+    assert_eq!(nurbs.logical("u_periodic"), Some(false));
+    assert_eq!(nurbs.logical("v_periodic"), Some(true));
+    assert_eq!(nurbs.short("u_degree"), Some(1));
+    assert_eq!(nurbs.short("v_degree"), Some(1));
+    assert_eq!(nurbs.integer("n_u_knots"), Some(2));
+    assert_eq!(nurbs.integer("n_v_knots"), Some(2));
+    let verts_xmt = nurbs.pointer("bspline_vertices").unwrap();
+    let verts = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::BSPLINE_VERTICES && n.index() == verts_xmt)
+        .expect("synthesized BSPLINE_VERTICES")
+        .reals("vertices")
+        .unwrap();
+    // u-major: (0,0), (0,1), (1,0), (1,1).
+    assert_eq!(
+        verts,
+        vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 1.0, 2.0, 0.0]
+    );
+    let u_knots = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::KNOT_SET && n.index() == nurbs.pointer("u_knots").unwrap())
+        .unwrap()
+        .reals("knots")
+        .unwrap();
+    let v_knots = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::KNOT_SET && n.index() == nurbs.pointer("v_knots").unwrap())
+        .unwrap()
+        .reals("knots")
+        .unwrap();
+    assert_eq!(u_knots, vec![0.0, 2.0]);
+    assert_eq!(v_knots, vec![0.0, 3.0]);
+}
+
+#[test]
+fn normalize_pre11004_rewrites_legacy_type_61_bezier_and_split_patch_to_b_surface() {
+    use super::normalize::normalize_pre11004;
+    use super::{node_type, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    let write_header_fields = |buf: &mut Vec<u8>, sense: u8| {
+        buf.extend_from_slice(&0_u32.to_be_bytes());
+        for p in [NULL_XMT, NULL_XMT, NULL_XMT, NULL_XMT, NULL_XMT] {
+            pointer::write(buf, p).unwrap();
+        }
+        buf.push(sense);
+    };
+    let write_64 = |buf: &mut Vec<u8>, xmt: u32, verts: &[f64]| {
+        buf.extend_from_slice(&64_u16.to_be_bytes());
+        buf.extend_from_slice(&u32::try_from(verts.len()).unwrap().to_be_bytes());
+        pointer::write(buf, xmt).unwrap();
+        buf.extend_from_slice(&1.0_f64.to_be_bytes()); // u_length
+        buf.extend_from_slice(&1.0_f64.to_be_bytes()); // v_length
+        for &v in verts {
+            buf.extend_from_slice(&v.to_be_bytes());
+        }
+    };
+
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE test_legacy_61";
+    let schema = b"SCH_301017_3000";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    // Type 61 (xmt = 2): col = 0, row = 0 -> plain 64 patch (xmt = 6).
+    raw.extend_from_slice(&61_u16.to_be_bytes());
+    pointer::write(&mut raw, 2).unwrap();
+    write_header_fields(&mut raw, b'+');
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+    pointer::write(&mut raw, 4).unwrap();
+
+    // Type 61 (xmt = 3): col = 1, row = 0 -> split 105 patch (xmt = 7) with matching seam.
+    raw.extend_from_slice(&61_u16.to_be_bytes());
+    pointer::write(&mut raw, 3).unwrap();
+    write_header_fields(&mut raw, b'+');
+    raw.extend_from_slice(&1_u32.to_be_bytes());
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+    pointer::write(&mut raw, 4).unwrap();
+
+    // Type 61 (xmt = 11): col = 2, row = 0 -> split 105 patch (xmt = 10) with mismatched seam.
+    raw.extend_from_slice(&61_u16.to_be_bytes());
+    pointer::write(&mut raw, 11).unwrap();
+    write_header_fields(&mut raw, b'+');
+    raw.extend_from_slice(&2_u32.to_be_bytes());
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+    pointer::write(&mut raw, 4).unwrap();
+
+    // Type 69 (xmt = 4): bezier -> 104 (xmt = 5), bspline -> NULL_XMT.
+    raw.extend_from_slice(&69_u16.to_be_bytes());
+    pointer::write(&mut raw, 4).unwrap();
+    write_header_fields(&mut raw, b'+');
+    pointer::write(&mut raw, 5).unwrap();
+    pointer::write(&mut raw, NULL_XMT).unwrap();
+
+    // Type 104 (xmt = 5): 3x1 grid of (u_order=2, v_order=2, dim=3) patches [6, 7, 10].
+    raw.extend_from_slice(&104_u16.to_be_bytes());
+    raw.extend_from_slice(&3_u32.to_be_bytes());
+    pointer::write(&mut raw, 5).unwrap();
+    raw.extend_from_slice(&3_u16.to_be_bytes()); // vertex_dimension
+    raw.extend_from_slice(&3_u32.to_be_bytes()); // col_count
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // row_count
+    raw.extend_from_slice(&2_u16.to_be_bytes()); // u_order
+    raw.extend_from_slice(&2_u16.to_be_bytes()); // v_order
+    raw.push(b'V');
+    for p in [6_u32, 7, 10] {
+        pointer::write(&mut raw, p).unwrap();
+    }
+
+    // Patch 64 (xmt = 6) and halves 8, 9 for matching U-split 105 (xmt = 7).
+    write_64(
+        &mut raw,
+        6,
+        &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0],
+    );
+    write_64(
+        &mut raw,
+        8,
+        &[1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 1.0, 0.0, 2.0, 1.0, 0.0],
+    );
+    write_64(
+        &mut raw,
+        9,
+        &[2.0, 0.0, 0.0, 4.0, 0.0, 0.0, 2.0, 1.0, 0.0, 4.0, 1.0, 0.0],
+    );
+    // Mismatched half 12 for 105 (xmt = 10).
+    write_64(
+        &mut raw,
+        12,
+        &[9.0, 0.0, 0.0, 4.0, 0.0, 0.0, 9.0, 1.0, 0.0, 4.0, 1.0, 0.0],
+    );
+
+    // Matching split 105 (xmt = 7)
+    raw.extend_from_slice(&105_u16.to_be_bytes());
+    pointer::write(&mut raw, 7).unwrap();
+    raw.extend_from_slice(&0.4_f64.to_be_bytes());
+    raw.push(b'U');
+    pointer::write(&mut raw, 8).unwrap();
+    pointer::write(&mut raw, 9).unwrap();
+    raw.extend_from_slice(&3.0_f64.to_be_bytes());
+    raw.extend_from_slice(&1.0_f64.to_be_bytes());
+
+    // Mismatched split 105 (xmt = 10)
+    raw.extend_from_slice(&105_u16.to_be_bytes());
+    pointer::write(&mut raw, 10).unwrap();
+    raw.extend_from_slice(&0.4_f64.to_be_bytes());
+    raw.push(b'U');
+    pointer::write(&mut raw, 8).unwrap();
+    pointer::write(&mut raw, 12).unwrap();
+    raw.extend_from_slice(&3.0_f64.to_be_bytes());
+    raw.extend_from_slice(&1.0_f64.to_be_bytes());
+
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    pointer::write(&mut raw, NULL_XMT).unwrap();
+
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 3000 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized stream frames");
+    };
+
+    // Plain patch 61 (xmt = 2) -> B_SURFACE.
+    let s2 = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::B_SURFACE && n.index() == 2)
+        .expect("plain 61 rewritten to B_SURFACE");
+    let n2 = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::NURBS_SURF && n.index() == s2.pointer("nurbs").unwrap())
+        .unwrap();
+    assert_eq!(n2.integer("n_u_vertices"), Some(2));
+    assert_eq!(n2.integer("n_v_vertices"), Some(2));
+
+    // Matching split patch 61 (xmt = 3) -> B_SURFACE with knot 0.4 and 3 u-vertices.
+    let s3 = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::B_SURFACE && n.index() == 3)
+        .expect("split 61 rewritten to B_SURFACE");
+    let n3 = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::NURBS_SURF && n.index() == s3.pointer("nurbs").unwrap())
+        .unwrap();
+    assert_eq!(n3.integer("n_u_vertices"), Some(3));
+    assert_eq!(n3.integer("n_v_vertices"), Some(2));
+    let u_knots3 = reframed
+        .nodes()
+        .find(|n| n.kind() == node_type::KNOT_SET && n.index() == n3.pointer("u_knots").unwrap())
+        .unwrap()
+        .reals("knots")
+        .unwrap();
+    assert_eq!(u_knots3, vec![0.0, 0.4, 1.0]);
+
+    // Mismatched split patch 61 (xmt = 11) stays as raw 61.
+    assert!(reframed.nodes().any(|n| n.kind() == 61 && n.index() == 11));
+}

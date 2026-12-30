@@ -460,6 +460,7 @@ fn only_an_assumed_hole_sense_charges_the_direction_note() {
             diameter: None,
             depth: None,
             flat_bottom: false,
+            extent: crate::decode::operation::HoleExtent::Stored,
         })
     };
     for assumed in [false, true] {
@@ -470,6 +471,74 @@ fn only_an_assumed_hole_sense_charges_the_direction_note() {
                 .any(|loss| loss.code
                     == crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.kind()),
             assumed
+        );
+    }
+}
+
+#[test]
+fn hole_depth_and_section_losses_follow_only_the_operands_used() {
+    use crate::decode::operation::{Hole, HoleExtent, HoleForm};
+    use crate::loss::CreoLossCode;
+    use cadmpeg_ir::scalar::NonZeroLength;
+    for (extent, expected) in [
+        (HoleExtent::Stored, None),
+        (HoleExtent::ThroughAll, None),
+        (
+            HoleExtent::Measured,
+            Some(CreoLossCode::FeatureHoleDepthComputed),
+        ),
+        (
+            HoleExtent::SectionLength,
+            Some(CreoLossCode::FeatureHoleLengthInferred),
+        ),
+    ] {
+        for depth in [None, NonZeroLength::new(12.0)] {
+            let hole = Hole {
+                entry: None,
+                placements: Vec::new(),
+                direction_from_axis: false,
+                form: HoleForm::Simple,
+                diameter: None,
+                depth,
+                flat_bottom: false,
+                extent,
+            };
+            let (_, losses) = project_model(vec![record(42, Operation::Hole(hole))], vec![]);
+            for code in [
+                CreoLossCode::FeatureHoleDepthComputed,
+                CreoLossCode::FeatureHoleLengthInferred,
+            ] {
+                assert_eq!(
+                    losses.iter().any(|loss| loss.code == code.kind()),
+                    depth.is_some() && expected == Some(code)
+                );
+            }
+        }
+    }
+    for form in [
+        HoleForm::Simple,
+        HoleForm::Counterbore {
+            diameter: None,
+            depth: None,
+        },
+    ] {
+        let unresolved = matches!(form, HoleForm::Counterbore { .. });
+        let hole = Hole {
+            entry: None,
+            placements: Vec::new(),
+            direction_from_axis: false,
+            form,
+            diameter: None,
+            depth: None,
+            flat_bottom: false,
+            extent: HoleExtent::Stored,
+        };
+        let (_, losses) = project_model(vec![record(42, Operation::Hole(hole))], vec![]);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|loss| loss.code == CreoLossCode::FeatureHoleSectionUnresolved.kind()),
+            unresolved
         );
     }
 }

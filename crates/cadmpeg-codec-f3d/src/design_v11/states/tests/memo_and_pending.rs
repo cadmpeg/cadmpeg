@@ -234,6 +234,7 @@ fn t19_pass2_hits_memo_when_owned_item_shifts_items_and_matches_unmemoized() {
     assert_eq!(memo_proj.carried, base_proj.carried);
     assert_eq!(memo_proj.projected_ends, base_proj.projected_ends);
     assert_eq!(memo_proj.head_consumed, base_proj.head_consumed);
+    assert_eq!(memo_proj.head_working, base_proj.head_working);
 
     // Verify `ordinal_keys` toggle produces a distinct `HistoryWalkKey` (memo miss).
     let base_key = HistoryWalkKey {

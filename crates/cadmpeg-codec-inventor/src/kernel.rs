@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed Inventor kernel-carrier selection and envelope framing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -302,17 +303,19 @@ fn parse_carrier_layout<'a>(
     // the same words in the carrier head: the head is the plain head with one
     // word inserted before `header_value` and one before `schema`, so the
     // kernel bytes start at offset 22 and the footer states the kernel end.
-    let u32_at = |offset, field| {
-        crate::reader::u32(
-            &mut crate::reader::at(payload, payload.start() + offset, field)?,
-            field,
-        )
+    let u32_at = |offset: usize, field| {
+        let at = payload
+            .start()
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier offset overflows"))?;
+        crate::reader::u32(&mut crate::reader::at(payload, at, field)?, field)
     };
-    let u16_at = |offset, field| {
-        crate::reader::u16(
-            &mut crate::reader::at(payload, payload.start() + offset, field)?,
-            field,
-        )
+    let u16_at = |offset: usize, field| {
+        let at = payload
+            .start()
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier offset overflows"))?;
+        crate::reader::u16(&mut crate::reader::at(payload, at, field)?, field)
     };
     let class_offsets = crate::pmdc::class_offsets::stores_class_offsets(segment_version_major);
     let (state_offset, kind_offset, value_offset, schema_offset, layout) = if class_offsets {
@@ -369,11 +372,14 @@ fn parse_carrier_layout<'a>(
         .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier layout length overflows"))?;
     if bytes.len() < needed {
         return Err(CodecError::truncated(
-            payload.location_at(payload.start() + bytes.len()),
+            payload.location_at(payload.end()),
             "kernel carrier",
         ));
     }
-    let carrier_end = bytes.len() - layout.footer_len;
+    let carrier_end = bytes
+        .len()
+        .checked_sub(layout.footer_len)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier footer length overflows"))?;
     let kernel = &bytes[layout.header_len..carrier_end];
     let family = if kernel.starts_with(b"ASM BinaryFile") {
         KernelFamily::Asm
@@ -385,11 +391,16 @@ fn parse_carrier_layout<'a>(
                 .into(),
         ));
     };
+    let carrier_start = payload
+        .start()
+        .checked_add(layout.header_len)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier start overflows"))?;
+    let carrier_limit = payload
+        .start()
+        .checked_add(carrier_end)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier end overflows"))?;
     let carrier = payload
-        .child(
-            payload.start() + layout.header_len,
-            payload.start() + carrier_end,
-        )
+        .child(carrier_start, carrier_limit)
         .ok_or_else(|| CodecError::Malformed("Inventor kernel-carrier range is invalid".into()))?;
     let carrier_len = cadmpeg_core::decode::u64_from_index(carrier.window().len());
     let Some(carrier_len) = std::num::NonZeroU64::new(carrier_len) else {
@@ -464,7 +475,11 @@ fn parse_flagged_footer(
     carrier_end: usize,
     segment_version_major: u8,
 ) -> Result<CarrierFooter, CodecError> {
-    let mut view = crate::reader::at(payload, payload.start() + carrier_end, "carrier footer")?;
+    let footer_start = payload
+        .start()
+        .checked_add(carrier_end)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier footer offset overflows"))?;
+    let mut view = crate::reader::at(payload, footer_start, "carrier footer")?;
     let selected_key = crate::reader::u32(&mut view, "carrier selected key")?;
     let enabled = match crate::reader::u8(&mut view, "carrier enabled flag")? {
         0 => false,
@@ -502,12 +517,18 @@ fn parse_class_offset_footer(
     payload: View<'_>,
     carrier_end: usize,
 ) -> Result<CarrierFooter, CodecError> {
-    let at_rel = |offset, field| crate::reader::at(payload, payload.start() + offset, field);
+    let at_rel = |offset: usize, field| {
+        let at = payload
+            .start()
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier offset overflows"))?;
+        crate::reader::at(payload, at, field)
+    };
+    let kernel_end_offset = carrier_end
+        .checked_add(carrier_footer_class_offsets::KERNEL_END)
+        .ok_or_else(|| CodecError::malformed("carrier kernel end offset overflows"))?;
     let kernel_end = crate::reader::u32(
-        &mut at_rel(
-            carrier_end + carrier_footer_class_offsets::KERNEL_END,
-            "carrier kernel end",
-        )?,
+        &mut at_rel(kernel_end_offset, "carrier kernel end")?,
         "carrier kernel end",
     )?;
     if usize::try_from(kernel_end).ok() != Some(carrier_end) {
@@ -515,27 +536,27 @@ fn parse_class_offset_footer(
             "Inventor kernel-carrier footer states kernel end {kernel_end}, expected {carrier_end}"
         )));
     }
+    let selected_key_offset = carrier_end
+        .checked_add(carrier_footer_class_offsets::SELECTED_KEY)
+        .ok_or_else(|| CodecError::malformed("carrier selected key offset overflows"))?;
+    let delta_state_offset = carrier_end
+        .checked_add(carrier_footer_class_offsets::DELTA_STATE)
+        .ok_or_else(|| CodecError::malformed("carrier delta state offset overflows"))?;
+    let history_reference_offset = carrier_end
+        .checked_add(carrier_footer_class_offsets::HISTORY_REFERENCE)
+        .ok_or_else(|| CodecError::malformed("carrier history reference offset overflows"))?;
     Ok(CarrierFooter {
         selected_key: crate::reader::u32(
-            &mut at_rel(
-                carrier_end + carrier_footer_class_offsets::SELECTED_KEY,
-                "carrier selected key",
-            )?,
+            &mut at_rel(selected_key_offset, "carrier selected key")?,
             "carrier selected key",
         )?,
         enabled: None,
         delta_state: crate::reader::i32(
-            &mut at_rel(
-                carrier_end + carrier_footer_class_offsets::DELTA_STATE,
-                "carrier delta state",
-            )?,
+            &mut at_rel(delta_state_offset, "carrier delta state")?,
             "carrier delta state",
         )?,
         history_reference: crate::reader::u32(
-            &mut at_rel(
-                carrier_end + carrier_footer_class_offsets::HISTORY_REFERENCE,
-                "carrier history reference",
-            )?,
+            &mut at_rel(history_reference_offset, "carrier history reference")?,
             "carrier history reference",
         )?,
     })

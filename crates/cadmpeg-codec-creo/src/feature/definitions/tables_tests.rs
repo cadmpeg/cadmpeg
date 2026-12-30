@@ -52,6 +52,8 @@ fn variable_table_withholds_duplicate_coordinate_identities() {
     assert_eq!(table.points()[0].v, Some(3.0));
 }
 
+mod order_tables;
+mod segment_tables;
 mod trim_tables;
 
 #[test]

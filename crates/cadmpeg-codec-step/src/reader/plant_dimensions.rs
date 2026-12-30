@@ -11,6 +11,7 @@
 //! whose shape representation states the geometry context. The decode reads
 //! every value as stated and reports a context whose items agree on another
 //! length unit.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 

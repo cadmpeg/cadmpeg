@@ -6,6 +6,7 @@
 //! stops at exact frame and row boundaries and does not construct neutral
 //! loops.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::{bounded_len, View};
@@ -78,29 +79,31 @@ pub(crate) struct LoopArrayScan {
 fn find_named_field(data: &[u8], start: usize, end: usize, name: &[u8]) -> Option<usize> {
     let window = data.get(start..end)?;
     cadmpeg_core::bytes::find_iter(window, name)
-        .find(|&relative| {
-            relative >= 2
-                && window[relative - 2] == 0xe0
-                && window.get(relative + name.len()) == Some(&0)
+        .find_map(|relative| {
+            let prefix = relative.checked_sub(2)?;
+            let nul_at = relative.checked_add(name.len())?;
+            (window.get(prefix) == Some(&0xe0) && window.get(nul_at) == Some(&0)).then_some(prefix)
         })
-        .map(|relative| start + relative - 2)
+        .and_then(|prefix| start.checked_add(prefix))
 }
 
 fn compact_at(data: &[u8], offset: usize, end: usize) -> Option<(u32, usize)> {
-    crate::psb::compact_int(data, offset).filter(|&(_, next)| next == offset + 1 || next <= end)
+    let one_byte = offset.checked_add(1)?;
+    crate::psb::compact_int(data, offset).filter(|&(_, next)| next == one_byte || next <= end)
 }
 
 fn prototype_close(data: &[u8], start: usize, end: usize, class_id: u32) -> Option<usize> {
     let close_end = end.checked_sub(4)?;
     for offset in start..=close_end {
-        if data.get(offset..offset + 2) != Some(&[0xf1, 0xf7]) {
+        let ref_start = offset.checked_add(2)?;
+        if data.get(offset..ref_start) != Some(&[0xf1, 0xf7]) {
             continue;
         }
-        let Ok((reference, after_reference)) = psb::reference_id(data, offset + 2) else {
+        let Ok((reference, after_reference)) = psb::reference_id(data, ref_start) else {
             continue;
         };
         if reference == class_id && after_reference < end && data[after_reference] == 0xe3 {
-            return Some(after_reference + 1);
+            return after_reference.checked_add(1);
         }
     }
     None
@@ -245,7 +248,10 @@ fn parse_frame(data: &[u8], offset: usize) -> Option<(LoopArrayFrame, Vec<LoopAr
             offset: cursor,
             body_offset: prefix.body_offset,
         });
-        cursor = close + 1;
+        let Some(next_cursor) = close.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
     }
     let overfull = records.len() == max_records && row_prefix(data, cursor, end).is_some();
     if overfull {

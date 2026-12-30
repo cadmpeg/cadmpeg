@@ -1525,10 +1525,11 @@ pub(crate) fn project<'a>(
                      read as empty and its direct-edit feature is not stated",
                 ));
             }
-            for object in &sections.repeated {
+            if let Some(first) = sections.repeated.first() {
                 losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "the feature navigator lists object {object:#x} again; the first entry is \
-                     kept"
+                    "the feature navigator repeats {} entry or entries, the first of object \
+                     {first:#x}; the first entry of each object is kept",
+                    sections.repeated.len()
                 )));
             }
             if let Some(tail) = unread_tail {
@@ -1685,6 +1686,7 @@ pub(crate) fn project<'a>(
     crate::spatial_sketch::project(ctx, cluster, types, &listed, ir, losses)?;
     crate::reference_planes::project(cluster, types, &listed, ir, losses);
     crate::coord_system::project(cluster, types, &listed, ir, losses);
+    crate::combine::project(cluster, types, &listed, ir, losses);
     crate::scale::project(cluster, types, &listed, &stored.keys, ir, losses);
     let mut producer_links = crate::patterns::project(cluster, types, &listed, ir, losses);
     if targets_at_end && crate::face_names::sole_stored_body_owner(ir).is_some() {

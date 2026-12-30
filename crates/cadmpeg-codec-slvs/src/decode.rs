@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolveSpace` `.slvs` document decode into [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -116,7 +118,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut transferred_model = false;
 
     if !ctx.container_only() {
-        populate_type_attributes(&parsed, &mut attributes);
+        populate_type_attributes(&parsed, &mut attributes)?;
 
         let links = parser::collect_linked_files(&parsed.groups);
         if !links.is_empty() {
@@ -152,7 +154,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
         }
 
-        let (validated_curves, skipped_curves, curve_capped) = validate_entity_curves(&parsed);
+        let (validated_curves, skipped_curves, curve_capped) = validate_entity_curves(&parsed)?;
         if validated_curves > 0 {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("slvs.validated_analytic_curve_count"),
@@ -226,19 +228,22 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 fn populate_type_attributes(
     parsed: &ParsedSlvs,
     attributes: &mut BTreeMap<NonBlankString, String>,
-) {
+) -> Result<(), CodecError> {
     let mut group_types = BTreeMap::new();
     let mut suppressed_groups = 0usize;
     let mut linked_groups = 0usize;
     for group in &parsed.groups {
         if let Some(gt) = group.group_type {
-            *group_types.entry(gt).or_insert(0usize) += 1;
+            parser::bump_usize(
+                group_types.entry(gt).or_insert(0usize),
+                "SLVS group type counter",
+            )?;
             if gt == GROUP_LINKED {
-                linked_groups += 1;
+                parser::bump_usize(&mut linked_groups, "SLVS linked group counter")?;
             }
         }
         if group.suppress == Some(true) {
-            suppressed_groups += 1;
+            parser::bump_usize(&mut suppressed_groups, "SLVS suppressed group counter")?;
         }
     }
     if !group_types.is_empty() {
@@ -265,7 +270,10 @@ fn populate_type_attributes(
     let mut request_types = BTreeMap::new();
     for req in &parsed.requests {
         if let Some(rt) = req.request_type {
-            *request_types.entry(rt).or_insert(0usize) += 1;
+            parser::bump_usize(
+                request_types.entry(rt).or_insert(0usize),
+                "SLVS request type counter",
+            )?;
         }
     }
     if !request_types.is_empty() {
@@ -286,16 +294,19 @@ fn populate_type_attributes(
     let mut arcs = 0usize;
     for ent in &parsed.entities {
         if let Some(et) = ent.entity_type {
-            *entity_types.entry(et).or_insert(0usize) += 1;
+            parser::bump_usize(
+                entity_types.entry(et).or_insert(0usize),
+                "SLVS entity type counter",
+            )?;
             match et {
-                2_000..=2_999 => points += 1,
-                3_000..=3_999 => normals += 1,
-                4_000..=4_999 => distances += 1,
-                5_000..=5_999 => faces += 1,
-                ENTITY_WORKPLANE => workplanes += 1,
-                ENTITY_LINE_SEGMENT => lines += 1,
-                ENTITY_CIRCLE => circles += 1,
-                ENTITY_ARC => arcs += 1,
+                2_000..=2_999 => parser::bump_usize(&mut points, "SLVS point counter")?,
+                3_000..=3_999 => parser::bump_usize(&mut normals, "SLVS normal counter")?,
+                4_000..=4_999 => parser::bump_usize(&mut distances, "SLVS distance counter")?,
+                5_000..=5_999 => parser::bump_usize(&mut faces, "SLVS face counter")?,
+                ENTITY_WORKPLANE => parser::bump_usize(&mut workplanes, "SLVS workplane counter")?,
+                ENTITY_LINE_SEGMENT => parser::bump_usize(&mut lines, "SLVS line counter")?,
+                ENTITY_CIRCLE => parser::bump_usize(&mut circles, "SLVS circle counter")?,
+                ENTITY_ARC => parser::bump_usize(&mut arcs, "SLVS arc counter")?,
                 _ => {}
             }
         }
@@ -342,7 +353,10 @@ fn populate_type_attributes(
     let mut constraint_types = BTreeMap::new();
     for con in &parsed.constraints {
         if let Some(ct) = con.constraint_type {
-            *constraint_types.entry(ct).or_insert(0usize) += 1;
+            parser::bump_usize(
+                constraint_types.entry(ct).or_insert(0usize),
+                "SLVS constraint type counter",
+            )?;
         }
     }
     if !constraint_types.is_empty() {
@@ -372,6 +386,7 @@ fn populate_type_attributes(
             parsed.total_curve_points.to_string(),
         );
     }
+    Ok(())
 }
 
 fn format_type_counts(counts: &BTreeMap<u32, usize>) -> String {
@@ -389,7 +404,7 @@ fn uri_basename(uri: &str) -> Option<NonBlankString> {
 
 /// Validates non-construction analytic entity curves (lines, circles, arcs)
 /// using unit-quaternion normal frames and returns `(valid_count, skipped_count, capped)`.
-fn validate_entity_curves(parsed: &ParsedSlvs) -> (usize, usize, bool) {
+fn validate_entity_curves(parsed: &ParsedSlvs) -> Result<(usize, usize, bool), CodecError> {
     let mut valid = 0usize;
     let mut seen_ids = BTreeSet::new();
     let mut skipped = 0usize;
@@ -410,7 +425,7 @@ fn validate_entity_curves(parsed: &ParsedSlvs) -> (usize, usize, bool) {
             break;
         }
         let Some(handle) = ent.handle else {
-            skipped += 1;
+            parser::bump_usize(&mut skipped, "SLVS skipped curve counter")?;
             continue;
         };
         if !seen_ids.insert(handle) {
@@ -423,13 +438,13 @@ fn validate_entity_curves(parsed: &ParsedSlvs) -> (usize, usize, bool) {
             _ => false,
         };
         if ok {
-            valid += 1;
+            parser::bump_usize(&mut valid, "SLVS validated curve counter")?;
         } else {
-            skipped += 1;
+            parser::bump_usize(&mut skipped, "SLVS skipped curve counter")?;
         }
     }
 
-    (valid, skipped, capped)
+    Ok((valid, skipped, capped))
 }
 
 fn lookup_point(parsed: &ParsedSlvs, handle: Option<u32>) -> Option<Point3> {

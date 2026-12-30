@@ -10,6 +10,7 @@
 //! Every reservation is an RAII [`MemoryReservation`] that gives its bytes
 //! back when dropped. The ledger tracks physical residency only; it never
 //! changes logical `DecodeContext` admission.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -157,7 +158,9 @@ impl MemoryReservation {
             self.shrink(bytes);
             return true;
         }
-        let growth = bytes - self.bytes;
+        let Some(growth) = bytes.checked_sub(self.bytes) else {
+            return true;
+        };
         if !self.ledger.try_grow(growth) {
             return false;
         }
@@ -169,8 +172,8 @@ impl MemoryReservation {
     pub fn resize_mandatory(&mut self, bytes: u64) {
         if bytes <= self.bytes {
             self.shrink(bytes);
-        } else {
-            self.ledger.grow(bytes - self.bytes);
+        } else if let Some(growth) = bytes.checked_sub(self.bytes) {
+            self.ledger.grow(growth);
             self.bytes = bytes;
         }
     }
@@ -178,8 +181,10 @@ impl MemoryReservation {
     /// Give back every byte above `bytes`.
     pub fn shrink(&mut self, bytes: u64) {
         if bytes < self.bytes {
-            self.ledger.release(self.bytes - bytes);
-            self.bytes = bytes;
+            if let Some(released) = self.bytes.checked_sub(bytes) {
+                self.ledger.release(released);
+                self.bytes = bytes;
+            }
         }
     }
 

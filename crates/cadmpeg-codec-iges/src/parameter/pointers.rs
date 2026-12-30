@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter positions of the pointers in boundary, loop, and analytic surface
 //! records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 /// The Type 141 support.
 pub(crate) const BOUNDARY_SUPPORT: usize = 3;
@@ -63,12 +64,15 @@ impl CurveUses {
     };
 
     pub(crate) const fn first(self) -> usize {
-        self.count + 1
+        match self.count.checked_add(1) {
+            Some(first) => first,
+            None => self.count,
+        }
     }
 
     /// The parameter curve count of the use that starts at `start`.
     pub(crate) fn pcurve_count(self, start: usize) -> Option<usize> {
-        start.checked_add(self.fixed - 1)
+        start.checked_add(self.fixed.checked_sub(1)?)
     }
 
     /// The pointer to parameter curve `index` of the use that starts at `start`.

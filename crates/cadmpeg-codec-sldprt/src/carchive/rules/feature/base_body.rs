@@ -1,5 +1,6 @@
 //! Imported base bodies: the `moBaseBody_c` head and trailer and the
 //! `moAtom_c` records its head lists.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::framed_string::MARKER as STRING_MARKER;
 use std::collections::BTreeMap;
@@ -112,7 +113,8 @@ pub(crate) fn atom(r: &mut Reader<'_>) -> Res<V> {
     } else {
         let at = r.p;
         named(r)?;
-        r.copy_bytes(at, r.p - at)?
+        let len = r.p.checked_sub(at).ok_or_else(|| bad("atom header"))?;
+        r.copy_bytes(at, len)?
     };
     let data = r.read_bytes(atom_data::LEN)?;
     Ok(V::map([
@@ -126,7 +128,9 @@ pub(crate) fn basebody_tail(
     properties: &mut BTreeMap<String, String>,
 ) -> Res<V> {
     if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS)
-        && r.eq(r.p + BASE_BODY_UNMARKED_ZEROS, &STRING_MARKER)
+        && r.p
+            .checked_add(BASE_BODY_UNMARKED_ZEROS)
+            .is_some_and(|at| r.eq(at, &STRING_MARKER))
     {
         // Zero bytes in place of the mark record, then the trailer.
         r.skip(BASE_BODY_UNMARKED_ZEROS);

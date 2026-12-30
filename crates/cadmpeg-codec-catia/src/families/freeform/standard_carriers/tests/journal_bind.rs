@@ -837,6 +837,57 @@ fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
         true,
     );
 
+    // 0x37 0x88 contiguous mapped A:0x32 without the +2 extended sheet trailer
+    // is accepted on the journal route, while unmapped A:0x32 stays assumed.
+    let mut mapped_a32 = extended_a32(true);
+    let mapped_tail = crate::test_support::test_a5a8::a5_freeform_curve_stream().len() - 79;
+    mapped_a32[mapped_tail + 32..mapped_tail + 40].copy_from_slice(&4.0_f64.to_le_bytes());
+    mapped_a32.truncate(mapped_a32.len() - 2);
+    let mapped_len = u32::try_from(mapped_a32.len() - 8).expect("short jet");
+    mapped_a32[3..7].copy_from_slice(&mapped_len.to_le_bytes());
+    check_assumed(
+        "0x37 0x88 contiguous mapped without +2 trailer",
+        vec![mapped_a32, b2_frame(0x37, 5, &w88)],
+        1,
+        false,
+    );
+    check_assumed(
+        "0x37 0x88 contiguous unmapped A:32",
+        vec![
+            crate::test_support::test_a5a8::a5_freeform_curve_stream(),
+            b2_frame(0x37, 5, &w88),
+        ],
+        1,
+        true,
+    );
+
+    // 0x38 0x82 ruled bridge accepts a B:0x1a ellipse profile pcurve and keeps
+    // unrecognized profile classes assumed.
+    let mut ruled_82 = vec![0x82, 0x05, 0x09, 0x05, 0x01, 0x01];
+    for value in [0.0_f64, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0] {
+        ruled_82.extend_from_slice(&value.to_le_bytes());
+    }
+    check_assumed(
+        "0x38 0x82 with B:0x1a profile",
+        vec![
+            b2_frame(0x1a, 5, &[0]),
+            a5_frame(0x39, 5, &u32_guide_payload([-1.0, 3.0])),
+            b2_frame(0x38, 5, &ruled_82),
+        ],
+        2,
+        false,
+    );
+    check_assumed(
+        "0x38 0x82 with B:0x1b profile",
+        vec![
+            b2_frame(0x1b, 5, &[0]),
+            a5_frame(0x39, 5, &u32_guide_payload([-1.0, 3.0])),
+            b2_frame(0x38, 5, &ruled_82),
+        ],
+        2,
+        true,
+    );
+
     // prev_contiguous_record checks resolved record identity matches records[origin - 1].
     let pair_bytes = [
         b2_frame(0x28, 5, &[0]),
@@ -852,4 +903,50 @@ fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
     assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[1])).is_some());
     assert!(prev_contiguous_record(&recs, 2, back1, Some(&recs[0])).is_none());
     assert!(prev_contiguous_record(&recs, 2, back1, None).is_none());
+}
+
+#[test]
+fn stated_carriers_propagates_resource_limit_for_spanning_a5_surface() {
+    let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
+    let payload = [1_u8; 16];
+    let spanning_start = bytes.len();
+    bytes.extend_from_slice(&[0xa5, 0x03, 0x34]);
+    bytes.extend_from_slice(
+        &u32::try_from(payload.len())
+            .expect("payload len")
+            .to_le_bytes(),
+    );
+    bytes.push(0x05);
+    bytes.extend_from_slice(&payload);
+    let split = spanning_start + 10;
+    let sources = vec![vec![
+        crate::wire::records::SourceExtent::within(&bytes, 0, split).expect("ext 0"),
+        crate::wire::records::SourceExtent::within(&bytes, split, bytes.len()).expect("ext 1"),
+    ]];
+    let records =
+        crate::wire::records::consolidated_records_in_sources(&bytes, &sources).expect("records");
+    assert_eq!(records.len(), 2);
+    let a5_by_pos = HashMap::new();
+    let tables = CarrierTables {
+        b2_cones: HashMap::new(),
+        b2_spheres: HashMap::new(),
+        b2_tori: HashMap::new(),
+        compact_jets: HashMap::new(),
+    };
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let refused = crate::test_support::with_retained_limit(7, |ctx| {
+        let carriers = StatedCarriers {
+            ctx,
+            data: &bytes,
+            sources: &sources,
+            a5_by_pos: &a5_by_pos,
+            decoded_a5: std::cell::RefCell::new(HashMap::new()),
+            tables: &tables,
+        };
+        carriers.resolve(&records[1], &mut refusal)
+    });
+    assert!(matches!(
+        refused,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
 }

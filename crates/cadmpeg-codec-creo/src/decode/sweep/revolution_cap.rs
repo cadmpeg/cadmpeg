@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Strict containment of circular holes in a planar cap.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 const EPS_CAP_CONTAINMENT: f64 = 1.0e-9;
 
 fn cap_containment_tolerance(polygon: &[[f64; 2]], circles: &[([f64; 2], f64)]) -> Option<f64> {
@@ -38,7 +40,12 @@ pub(in crate::decode) fn convex_polygon_contains_circles(
         return false;
     }
     for (index, first) in polygon.iter().copied().enumerate() {
-        let next = (index + 1) % polygon.len();
+        let Some(next) = index
+            .checked_add(1)
+            .and_then(|next| next.checked_rem(polygon.len()))
+        else {
+            return false;
+        };
         let second = polygon[next];
         let length = (second[0] - first[0]).hypot(second[1] - first[1]);
         if !length.is_finite() || length <= tolerance {
@@ -81,8 +88,13 @@ fn polygon_contains_circles_with_tolerance(
             && *radius > 0.0
             && crate::decode::analytic::carriers::polygon_strictly_contains(polygon, *center)
             && (0..polygon.len()).all(|index| {
-                let [Some(first), Some(second)] =
-                    [polygon[index], polygon[(index + 1) % polygon.len()]].map(finite)
+                let Some(next) = index
+                    .checked_add(1)
+                    .and_then(|next| next.checked_rem(polygon.len()))
+                else {
+                    return false;
+                };
+                let [Some(first), Some(second)] = [polygon[index], polygon[next]].map(finite)
                 else {
                     return false;
                 };
@@ -97,12 +109,14 @@ fn circles_are_separate(circles: &[([f64; 2], f64)], tolerance: f64) -> bool {
         .iter()
         .enumerate()
         .any(|(index, (first, first_radius))| {
-            circles
-                .iter()
-                .skip(index + 1)
-                .any(|(second, second_radius)| {
-                    (first[0] - second[0]).hypot(first[1] - second[1])
-                        <= first_radius + second_radius + tolerance
+            index
+                .checked_add(1)
+                .and_then(|next| circles.get(next..))
+                .is_none_or(|rest| {
+                    rest.iter().any(|(second, second_radius)| {
+                        (first[0] - second[0]).hypot(first[1] - second[1])
+                            <= first_radius + second_radius + tolerance
+                    })
                 })
         })
 }

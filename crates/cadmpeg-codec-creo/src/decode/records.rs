@@ -2,10 +2,11 @@
 //! Record shadow-layer structs and their `ContainerScan` mappers, moved
 //! verbatim from `decode.rs`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::sha256;
@@ -441,7 +442,11 @@ impl Serialize for CreoLoopArrayRecord<'_> {
         record.serialize_field("body", &self.body)?;
         record.serialize_field("offset", &self.offset)?;
         record.serialize_field("body_offset", &self.body_offset)?;
-        record.serialize_field("end", &(self.body_offset + self.body.len()))?;
+        let end = self
+            .body_offset
+            .checked_add(self.body.len())
+            .ok_or_else(|| serde::ser::Error::custom("loop array record end overflows usize"))?;
+        record.serialize_field("end", &end)?;
         record.serialize_field("source_section", &self.source_section)?;
         record.end()
     }
@@ -664,12 +669,8 @@ struct HexDigest([u8; 32]);
 
 impl std::fmt::Display for HexDigest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const DIGITS: [char; 16] = [
-            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-        ];
         for byte in self.0 {
-            formatter.write_char(DIGITS[usize::from(byte >> 4)])?;
-            formatter.write_char(DIGITS[usize::from(byte & 0x0f)])?;
+            write!(formatter, "{byte:02x}")?;
         }
         Ok(())
     }
@@ -1225,8 +1226,8 @@ pub(super) fn half_edge_records<'a>(scan: &'a ContainerScan) -> Vec<CreoHalfEdge
 
 pub(super) fn loop_records<'a>(scan: &'a ContainerScan) -> Vec<CreoLoopRecord<'a>> {
     let mut records = Vec::new();
-    for (index, record) in scan.topology.loops.iter().enumerate() {
-        let id = format!("creo:topology:loop#{}", index + 1);
+    for (ordinal, record) in (1_usize..).zip(&scan.topology.loops) {
+        let id = format!("creo:topology:loop#{ordinal}");
         records.push(CreoLoopRecord {
             id,
             face_id: record.face_id().map_or(0, std::num::NonZeroU32::get),
@@ -1243,7 +1244,7 @@ pub(super) fn loop_array_frame_records<'a>(
     for record in &scan.loop_arrays.records {
         let count = match counts.entry(record.frame_offset) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0_usize),
         };
         *count = count.checked_add(1).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("Creo native loop array frame counts overflows")
@@ -1330,8 +1331,8 @@ pub(super) fn face_component_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFaceComponentRecord<'a>> {
     let mut records = Vec::new();
-    for (index, record) in scan.topology.face_components.iter().enumerate() {
-        let id = format!("creo:topology:face_component#{}", index + 1);
+    for (ordinal, record) in (1_usize..).zip(&scan.topology.face_components) {
+        let id = format!("creo:topology:face_component#{ordinal}");
         records.push(CreoFaceComponentRecord {
             id,
             face_ids: record.face_ids(),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Find the curves of a sketch that lie apart from the others.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use super::{entities_share_carrier, near_pairs, ArrangementCurveKind, ProfileGeometryWork};
@@ -46,7 +48,8 @@ pub(crate) fn detached_curves(
     let groups = roots(parents);
     let mut sizes = BTreeMap::<usize, usize>::new();
     for group in &groups {
-        *sizes.entry(*group).or_default() += 1;
+        let size = sizes.entry(*group).or_default();
+        *size = size.checked_add(1_usize)?;
     }
     let largest = sizes.values().copied().max().unwrap_or(0);
     Some(

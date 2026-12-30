@@ -2,6 +2,8 @@
 //! Conversion of parsed pre-R13 [`LegacyDocument`] records into the shared
 //! [`DwgDatabase`] model using the same typed entity payloads as R13–R2018+.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -560,9 +562,14 @@ pub(crate) fn into_database(
         .iter()
         .filter(|e| !e.common.erased)
         .collect();
+    let erased_blocks = doc
+        .block_entities
+        .len()
+        .checked_sub(block_ents.len())
+        .ok_or_else(|| CodecError::Malformed("erased entity count underflow".into()))?;
     stats.erased_entities = stats
         .erased_entities
-        .checked_add(doc.block_entities.len() - block_ents.len())
+        .checked_add(erased_blocks)
         .ok_or_else(|| CodecError::Malformed("erased entity count overflow".into()))?;
     let mut block_ent_handles = Vec::with_capacity(block_ents.len());
     for ent in &block_ents {
@@ -1754,7 +1761,10 @@ fn build_entity_record(
         Some(typed) => typed,
         None => {
             let name = type_tag.name().into_owned();
-            *stats.unmapped_entity_types.entry(name).or_insert(0) += 1;
+            let count = stats.unmapped_entity_types.entry(name).or_insert(0);
+            *count = count.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("unmapped entity type count overflow".into())
+            })?;
             ObjectPayload::Unparsed
         }
     };

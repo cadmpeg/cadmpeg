@@ -3,6 +3,8 @@
 //! hold"): each item is dropped or degraded with a loss naming it, and the
 //! rest of the document is written.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, HashMap};
 
@@ -116,12 +118,20 @@ pub(super) fn producer_attributes_omitted(
     let (mut faces, mut bodies) = (0_usize, 0_usize);
     for entity in named {
         match entity {
-            EntityRef::Face(_) => faces += 1,
-            EntityRef::Body(_) => bodies += 1,
+            EntityRef::Face(_) => {
+                if let Some(next) = faces.checked_add(1) {
+                    faces = next;
+                }
+            }
+            EntityRef::Body(_) => {
+                if let Some(next) = bodies.checked_add(1) {
+                    bodies = next;
+                }
+            }
             _ => {}
         }
     }
-    (faces + bodies > 0).then(|| {
+    (faces > 0 || bodies > 0).then(|| {
         SldprtLossCode::WriterProducerAttributesOmitted.note(format!(
             "the generated SLDPRT partitions carry no FACE_ID_2001, \
              LAST_BODY_MODIFYING_FEATURE_ID or ATOM_ID_2001 attribute, from which a reader takes \
@@ -492,7 +502,11 @@ pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
         };
         for position in open_joints(ends.iter().map(|(_, ends)| *ends)) {
             broken.insert(ends[position].0);
-            broken.insert(ends[(position + 1) % ends.len()].0);
+            let next = position
+                .checked_add(1)
+                .filter(|&next| next < ends.len())
+                .unwrap_or(0);
+            broken.insert(ends[next].0);
         }
     }
     if broken.is_empty() {

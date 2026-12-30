@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation frame of a sheet-metal hem.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::shared_frames::{marked_record_reference, zeros};
 use super::{Unclaimed, SHEET_METAL_HEADER_SHIFTS};
 use crate::layout::edge_flange_reference_groups_wide as groups;
@@ -184,7 +186,7 @@ fn common_controls(view: &mut View<'_>, unclaimed: &mut Unclaimed) -> Option<Con
     }
     zeros(
         view,
-        controls::COMPATIBILITY_FOUR - controls::LEGACY_REFERENCES,
+        const { controls::COMPATIBILITY_FOUR - controls::LEGACY_REFERENCES },
     )?;
     if view.u32_le()? != 4 {
         return None;
@@ -238,17 +240,17 @@ fn operation(
     }
     let parameter_owners = owners(slots);
     let form = form(view.u32_le()?, &parameter_owners, !control_word)?;
-    zeros(&mut view, tail::THICKNESS_COPY - tail::ZERO)?;
+    zeros(&mut view, const { tail::THICKNESS_COPY - tail::ZERO })?;
     let thickness_copy = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     if control_word && view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
         return None;
     }
-    zeros(&mut view, tail::RESULT_COUNT - tail::EXTENT_ZERO)?;
+    zeros(&mut view, const { tail::RESULT_COUNT - tail::EXTENT_ZERO })?;
     let results = view.u32_le()?;
     let results = view.counted(u64::from(results), 5)?.get();
     for ordinal in 0..results {
         nullable(&mut view)?;
-        if view.u32_le()? != u32::from(ordinal + 1 < results) {
+        if view.u32_le()? != u32::from(ordinal.checked_add(1_usize)? < results) {
             return None;
         }
     }
@@ -316,11 +318,11 @@ fn fixed_operation(
     }
     let parameter_owners = owners(slots);
     let form = form(view.u32_le()?, &parameter_owners, true)?;
-    view.skip(tail::THICKNESS_COPY - tail::ZERO)?;
+    view.skip(const { tail::THICKNESS_COPY - tail::ZERO })?;
     let thickness_copy = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
-    view.skip(tail::RESULT_COUNT - tail::EXTENT_ZERO + FIXED_RESULTS_LEN)?;
+    view.skip(const { tail::RESULT_COUNT - tail::EXTENT_ZERO + FIXED_RESULTS_LEN })?;
     let aggregate_group = unclaimed.required(&mut view)?;
-    view.skip(groups::GROUP_COUNT + 4)?;
+    view.skip(const { groups::GROUP_COUNT + 4 })?;
     let edge_group = unclaimed.required(&mut view)?;
     unclaimed.close(aggregate_group, edge_group)?;
     Some(DesignHemOperation {

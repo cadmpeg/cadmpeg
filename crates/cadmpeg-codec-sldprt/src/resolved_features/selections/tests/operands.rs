@@ -1,6 +1,6 @@
 //! Selections that the operations of a lane store, and the losses for those it gives up.
 
-use super::super::edge_owners::refused_selection_count;
+use super::super::edge_owners::{records_with_named_edges, refused_selection_count};
 use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource, ObjectId};
 use crate::resolved_features::bindings::finalize_lane_bindings;
@@ -72,7 +72,12 @@ fn stored_by(
 }
 
 fn refused(history: &FeatureHistory, lane: &FeatureInputLane) -> usize {
-    refused_selection_count(std::slice::from_ref(history), std::slice::from_ref(lane))
+    refused_selection_count(
+        std::slice::from_ref(history),
+        std::slice::from_ref(lane),
+        None,
+        &std::collections::HashSet::new(),
+    )
 }
 
 #[test]
@@ -137,4 +142,74 @@ fn faces_in_a_number_that_the_operation_does_not_take_are_a_loss() {
         panic!("one loss, not {notes:?}");
     };
     assert!(note.message.contains("1 face selection"), "{note:?}");
+}
+
+#[test]
+fn a_record_whose_edges_the_design_names_refuses_no_owner() {
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::ops::dressup::{BlendControls, Chamfer, ChamferSet};
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+
+    let record = "sldprt:history:feature#1:2";
+    let maker = crate::history::project::neutral_feature_id("maker").unwrap();
+    let named = PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Edge,
+        feature: maker,
+        role: None,
+        generator: None,
+        index: None,
+    });
+    let native = PickTarget::Native { within: None };
+    let edges = |targets: &[&PickTarget]| {
+        let picks = targets.iter().map(|target| Picked::new((*target).clone()));
+        Picks::Named(Members::new(picks.collect()).unwrap())
+    };
+    for (picks, stated) in [
+        (edges(&[&named]), true),
+        (edges(&[&named, &native]), false),
+        (Picks::Named(Members::default()), false),
+        (Picks::Unread, false),
+    ] {
+        let set = ChamferSet::new(Selection::new(Anchor::Input, picks));
+        let chamfer = Chamfer {
+            sets: vec![set],
+            ..Chamfer::new(BlendControls::default())
+        };
+        let mut feature = Feature::new(
+            crate::history::project::neutral_feature_id("chamfer").unwrap(),
+            FeatureDefinition::new(FeatureOperation::Chamfer(Box::new(chamfer))),
+        );
+        feature.native_ref = Some(cadmpeg_ir::ids::Identity::new(record).unwrap());
+        let features = [feature];
+        let records = records_with_named_edges(&features);
+        assert_eq!(records.contains(record), stated);
+    }
+}
+
+#[test]
+fn the_names_of_one_lane_do_not_answer_for_another_lane() {
+    let mut cells = cell(PRODUCER, 0);
+    push_fields(
+        &mut cells,
+        "00*4 u16:0x8140 00 00 u16:0x8150 00 00 u32:3 u32:4 u32:9 00*4 u32:9 00*8",
+    );
+    let (_, history, lane) = stored_by("Chamfer_c", &[vector(2, 2, &cells)]);
+    let record = lane.edge_selections[0].feature_ref.clone();
+    let named = std::collections::HashSet::from([record.as_str()]);
+    let of_slot = |slot: &str| FeatureInputLane {
+        id: format!("lane-{slot}"),
+        configuration: Some(slot.into()),
+        ..lane.clone()
+    };
+    let count = |lanes: &[FeatureInputLane], active| {
+        refused_selection_count(std::slice::from_ref(&history), lanes, active, &named)
+    };
+    assert_eq!(count(&[of_slot("0")], Some(0)), 0);
+    assert_eq!(count(&[of_slot("0"), of_slot("1")], Some(1)), 1);
+    let bare = FeatureInputLane {
+        edge_selections: Vec::new(),
+        ..of_slot("1")
+    };
+    assert_eq!(count(&[of_slot("0"), bare], Some(1)), 0);
 }

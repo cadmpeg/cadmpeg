@@ -3,6 +3,8 @@
 //! default feature tree and one `moBaseBody_c` stored body per body
 //! (`docs/formats/sldprt.md` §2.2, §2.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 
@@ -109,10 +111,16 @@ pub(super) fn resolved_features(
     }
     // The u16 after the map count is the top-level object count minus two.
     let objects = nodes::at_top_level(nodes::DEFAULT.iter().chain(&numbered))
-        + Plane::ALL.len()
-        + facts.features.len()
-        + facts.bodies.len();
-    let tops: u16 = archive.count(objects - 2, "top-level object count");
+        .checked_add(Plane::ALL.len())
+        .and_then(|count| count.checked_add(facts.features.len()))
+        .and_then(|count| count.checked_add(facts.bodies.len()))
+        .ok_or_else(|| {
+            CodecError::malformed("SLDPRT native skeleton: top-level object count overflow")
+        })?;
+    let top_count = objects.checked_sub(2).ok_or_else(|| {
+        CodecError::malformed("SLDPRT native skeleton: top-level object count underflow")
+    })?;
+    let tops: u16 = archive.count(top_count, "top-level object count");
     let (objects, _) = archive.finish()?;
     let mut stream = count.to_le_bytes().to_vec();
     stream.extend_from_slice(&tops.to_le_bytes());

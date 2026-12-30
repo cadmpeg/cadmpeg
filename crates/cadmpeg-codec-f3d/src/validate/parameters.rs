@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of parameter owners, companions, and values.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};

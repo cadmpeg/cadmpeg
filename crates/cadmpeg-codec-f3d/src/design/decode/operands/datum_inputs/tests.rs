@@ -383,6 +383,7 @@ fn a_vertex_recipe_of_a_placed_group_gives_its_names() {
     let places = LimitPlaces {
         own: place(),
         target: place(),
+        confirmed: None,
     };
     let placed = HashMap::from([(id.clone(), places)]);
     for (name, program, kind, limits, names) in [

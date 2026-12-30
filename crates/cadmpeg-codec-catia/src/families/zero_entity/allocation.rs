@@ -44,9 +44,7 @@ struct Member {
 }
 
 fn record(records: &[ZeroEntityRecordIdentity], ordinal: u32) -> Option<&ZeroEntityRecordIdentity> {
-    records
-        .get(usize::try_from(ordinal.checked_sub(1)?).ok()?)
-        .filter(|r| r.record_ordinal == ordinal)
+    records::by_ordinal(records, ordinal).filter(|r| r.record_ordinal == ordinal)
 }
 
 pub(crate) fn parse(

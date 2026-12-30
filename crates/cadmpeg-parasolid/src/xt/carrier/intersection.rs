@@ -311,6 +311,7 @@ pub struct IntersectionCurve {
     pub(crate) terminator_extended: [bool; 2],
     pub(crate) limit_absent: bool,
     pub(crate) rows_after_chart: bool,
+    pub(crate) base_scale_assumed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -427,6 +428,7 @@ struct Chart {
     ext_support_uv: SupportUv,
     chord_scale: Option<f64>,
     rows_after_count: bool,
+    base_scale_assumed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -599,10 +601,12 @@ fn scan_with_auxiliaries(
                             DistinctSupports::new(primary, secondary?)
                         }),
                         witness.as_ref().and_then(|witness| {
-                            Some((
-                                witness.endpoints,
-                                PositiveReal::new(witness.tolerance() * 1000.0)?,
-                            ))
+                            let tolerance = if is_null_real(witness.tolerance()) {
+                                crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                            } else {
+                                witness.tolerance() * 1000.0
+                            };
+                            Some((witness.endpoints, PositiveReal::new(tolerance)?))
                         }),
                     ) {
                         result.uncharted.push(UnchartedIntersection {
@@ -729,6 +733,7 @@ fn enrich(
         terminator_extended,
         limit_absent,
         rows_after_chart: chart.rows_after_count,
+        base_scale_assumed: chart.base_scale_assumed,
     })
 }
 
@@ -983,7 +988,13 @@ fn chart_records(
     let mut out = BTreeMap::new();
     let mut complemented = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
-    for source in chart_source_records_from(layout, stream, point_layout, starts) {
+    for source in chart_source_records_from(
+        layout,
+        stream,
+        point_layout,
+        starts,
+        point_layout == ChartPointLayout::Xyz3,
+    ) {
         if duplicates.contains(&u32::from(source.xmt)) {
             continue;
         }
@@ -1000,6 +1011,7 @@ fn chart_records(
             ext_support_uv,
             chord_scale: (!has_native_parameters).then(|| source.preamble.base_scale()),
             rows_after_count: source.rows_after_chart > 0,
+            base_scale_assumed: source.preamble.base_scale_assumed(),
         };
 
         match out.entry(u32::from(source.xmt)) {
@@ -1046,7 +1058,7 @@ pub fn chart_source_records(
     stream: &[u8],
     point_layout: ChartPointLayout,
 ) -> Vec<ChartSourceRecord> {
-    chart_source_records_from(layout, stream, point_layout, RecordStarts::Scan)
+    chart_source_records_from(layout, stream, point_layout, RecordStarts::Scan, false)
 }
 
 fn chart_source_records_from(
@@ -1054,12 +1066,19 @@ fn chart_source_records_from(
     stream: &[u8],
     point_layout: ChartPointLayout,
     starts: RecordStarts<'_>,
+    allow_null_base_scale: bool,
 ) -> Vec<ChartSourceRecord> {
     let mut out = Vec::new();
     if let RecordStarts::Nodes { .. } = starts {
         for (tag, node_end) in starts.tags(stream, 40) {
-            if let Some((record, _)) = chart_source_record_at(layout, stream, tag, point_layout)
-                .filter(|(_, end)| node_end == Some(*end))
+            if let Some((record, _)) = chart_source_record_at_inner(
+                layout,
+                stream,
+                tag,
+                point_layout,
+                allow_null_base_scale,
+            )
+            .filter(|(_, end)| node_end == Some(*end))
             {
                 out.push(record);
             }
@@ -1070,7 +1089,13 @@ fn chart_source_records_from(
     let mut tag = 0usize;
     while tag.checked_add(2).is_some_and(|end| end <= stream.len()) {
         if stream.get(tag..tag + 2) == Some(&[0, 40]) {
-            if let Some((record, end)) = chart_source_record_at(layout, stream, tag, point_layout) {
+            if let Some((record, end)) = chart_source_record_at_inner(
+                layout,
+                stream,
+                tag,
+                point_layout,
+                allow_null_base_scale,
+            ) {
                 out.push(record);
                 tag = end;
                 continue;
@@ -1109,6 +1134,16 @@ pub fn chart_source_record_at(
     tag: usize,
     point_layout: ChartPointLayout,
 ) -> Option<(ChartSourceRecord, usize)> {
+    chart_source_record_at_inner(layout, stream, tag, point_layout, false)
+}
+
+fn chart_source_record_at_inner(
+    layout: &dyn FixedLayout,
+    stream: &[u8],
+    tag: usize,
+    point_layout: ChartPointLayout,
+    allow_null_base_scale: bool,
+) -> Option<(ChartSourceRecord, usize)> {
     probe_escape(stream, tag, [0, 40], |base, escaped| {
         let count = View::over_retained(stream)
             .child(base, stream.len())
@@ -1131,8 +1166,17 @@ pub fn chart_source_record_at(
         if [e0, e1] != [NULL_REAL, NULL_REAL] {
             return None;
         }
-        let preamble_values =
-            ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error).ok()?;
+        let preamble_values = if allow_null_base_scale && point_layout == ChartPointLayout::Xyz3 {
+            ChartPreamble::new_allowing_null_base_scale(
+                base_parameter,
+                base_scale,
+                chordal_error,
+                angular_error,
+            )
+        } else {
+            ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error)
+        }
+        .ok()?;
         let block = preamble + layout.chart().preamble_len;
         let (data, chart_end) = chart_points(stream, block, chart_rows, point_layout)?;
         let end = rows_after_chart

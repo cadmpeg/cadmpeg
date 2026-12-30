@@ -2,6 +2,8 @@
 //! Fusion and CADIR share arithmetic precedence. Translate only Fusion
 //! lexemes, then let the bounded CADIR parser build the chains and powers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
@@ -83,20 +85,25 @@ impl<'a> Vocabulary<'a> {
         dependencies: &[ParameterId],
     ) -> Expression {
         let mut named = HashSet::new();
-        let placed = lex(text)
-            .filter(|(_, _, kind)| *kind == Kind::Name)
-            .filter_map(|(at, word, _)| {
-                let id = self.resolve(parameter, word)?;
-                named.insert(id);
-                Some((at..at + word.len(), reference(id)))
-            })
-            .collect::<Vec<_>>();
+        let mut placed = Vec::new();
+        let mut span_overflow = false;
+        for (at, word, _) in lex(text).filter(|(_, _, kind)| *kind == Kind::Name) {
+            let Some(id) = self.resolve(parameter, word) else {
+                continue;
+            };
+            let Some(end) = at.checked_add(word.len()) else {
+                span_overflow = true;
+                break;
+            };
+            named.insert(id);
+            placed.push((at..end, reference(id)));
+        }
         let unplaced = dependencies
             .iter()
             .filter(|id| self.records.contains_key(*id) && !named.contains(*id))
             .map(reference)
             .collect::<Vec<_>>();
-        if unplaced.is_empty() {
+        if !span_overflow && unplaced.is_empty() {
             if let Some(node) = self.neutral(text, parameter, &placed) {
                 return Expression::Neutral(Neutral(node));
             }
@@ -111,7 +118,7 @@ impl<'a> Vocabulary<'a> {
         placed: &[(Range<usize>, ParameterRef)],
     ) -> Option<Node<ParameterRef>> {
         let kind = parameter.kind.as_ref()?;
-        if lex(text).take(MAX_LEXEMES + 1).count() > MAX_LEXEMES {
+        if lex(text).nth(MAX_LEXEMES).is_some() {
             return None;
         }
         if placed.is_empty() {
@@ -199,7 +206,8 @@ fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<N
                     multiple: false,
                 } = stack.pop()?
                 {
-                    text.replace_range(offset..offset + 3, "   ");
+                    let end = offset.checked_add(3)?;
+                    text.replace_range(offset..end, "   ");
                 }
                 text.push(')');
             }

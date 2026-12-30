@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Carrier equation types and vector/quadric/conic algebra.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
@@ -473,8 +475,14 @@ fn restrict_quadric_to_plane(
 
 pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 3]> {
     for first in 0..planes.len() {
-        for second in first + 1..planes.len() {
-            for third in second + 1..planes.len() {
+        let Some(second_start) = first.checked_add(1_usize) else {
+            continue;
+        };
+        for second in second_start..planes.len() {
+            let Some(third_start) = second.checked_add(1_usize) else {
+                continue;
+            };
+            for third in third_start..planes.len() {
                 let a = planes[first];
                 let b = planes[second];
                 let c = planes[third];
@@ -779,7 +787,9 @@ fn real_polynomial_roots(
     {
         scaled.pop();
     }
-    let degree = scaled.len() - 1;
+    let Some(degree) = scaled.len().checked_sub(1_usize) else {
+        return Ok(Vec::new());
+    };
     if degree == 0 {
         return Ok(Vec::new());
     }
@@ -953,7 +963,13 @@ fn polynomial_product(
     let mut product = ctx.alloc_filled(count, 0.0, "creo polynomial product")?;
     for (first_power, first_coefficient) in first.iter().enumerate() {
         for (second_power, second_coefficient) in second.iter().enumerate() {
-            product[first_power + second_power] += first_coefficient * second_coefficient;
+            let slot = first_power
+                .checked_add(second_power)
+                .ok_or_else(|| CodecError::malformed("Creo polynomial product degree overflow"))?;
+            let entry = product.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo polynomial product index out of bounds")
+            })?;
+            *entry += first_coefficient * second_coefficient;
         }
     }
     Ok(product)
@@ -1479,9 +1495,17 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     let mut polynomial_terms = [0.0; 5];
     for (left_power, left) in shifted_distance.into_iter().enumerate() {
         for (right_power, right) in shifted_distance.into_iter().enumerate() {
-            polynomial[left_power + right_power] += left * right;
-            polynomial_terms[left_power + right_power] +=
-                shifted_distance_terms[left_power] * shifted_distance_terms[right_power];
+            let slot = left_power
+                .checked_add(right_power)
+                .ok_or_else(|| CodecError::malformed("Creo torus polynomial degree overflow"))?;
+            let entry = polynomial.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo torus polynomial index out of bounds")
+            })?;
+            *entry += left * right;
+            let term_entry = polynomial_terms.get_mut(slot).ok_or_else(|| {
+                CodecError::malformed("Creo torus polynomial term index out of bounds")
+            })?;
+            *term_entry += shifted_distance_terms[left_power] * shifted_distance_terms[right_power];
         }
     }
     let radial_scale = 4.0 * torus.major_radius * torus.major_radius;

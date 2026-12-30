@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry records that surfaces need from every object run of a stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
@@ -22,8 +24,8 @@ pub(in crate::families) fn surface_closure(
     let mut faces = Vec::new();
     for Range { start, end } in object_stream_run_ranges(stream) {
         for mut frame in object_stream_frames(&stream[start..end]) {
-            frame.start += start;
-            frame.end += start;
+            frame.start = frame.start.checked_add(start)?;
+            frame.end = frame.end.checked_add(start)?;
             if frame.family == 0xb5 && frame.class == 0x5f && tags.contains(&frame.object_id) {
                 faces.push(frame);
             }

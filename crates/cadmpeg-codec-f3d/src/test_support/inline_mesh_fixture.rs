@@ -58,6 +58,7 @@ pub(crate) fn mesh_record(
     positions: &[[f32; 3]],
     triangles: &[[u32; 3]],
     edges: &[[u32; 2]],
+    placement: Option<[[f64; 4]; 4]>,
 ) -> Vec<u8> {
     let count = |len: usize| u32::try_from(len).unwrap().to_le_bytes();
     let mut bytes = header(tag, record);
@@ -75,7 +76,17 @@ pub(crate) fn mesh_record(
     }
     bytes.resize(77, 0);
     push_reference_u64(&mut bytes, u64::from(scope));
-    bytes.resize(109, 0);
+    match placement {
+        None => bytes.push(1),
+        Some(rows) => {
+            bytes.push(0);
+            for element in rows.iter().flatten() {
+                bytes.extend(element.to_le_bytes());
+            }
+        }
+    }
+    bytes.extend(1.0_f32.to_le_bytes());
+    bytes.extend([0; 16]);
     bytes.extend(count(3 * positions.len()));
     for value in positions.iter().flatten() {
         bytes.extend(value.to_le_bytes());
@@ -152,7 +163,7 @@ pub(crate) fn f3d_with_inline_mesh_versions(
             &[1410],
         ),
         MESH,
-        &|tag| mesh_record(tag, MESH, SCOPE, &POSITIONS, &TRIANGLES, &EDGES),
+        &|tag| mesh_record(tag, MESH, SCOPE, &POSITIONS, &TRIANGLES, &EDGES, None),
     );
     records.push((TIMELINE, u64::try_from(bulk.len()).expect("record offset")));
     bulk.extend(timeline(&(256 + types.len()).to_string(), u64::from(SCOPE)));

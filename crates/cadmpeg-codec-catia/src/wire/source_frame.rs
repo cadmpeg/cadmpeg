@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Readers for `7C` source frames and their packed integers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Range;
 
@@ -25,7 +26,9 @@ pub(crate) fn blocks<T>(
     let mut blocks = Vec::new();
     let mut accepted_end = 0;
     for pos in memchr::memmem::find_iter(bytes, &[0x7c, kind]) {
-        let Some(end) = View::u32_le_at(bytes, pos + DECLARED_LEN)
+        let Some(end) = pos
+            .checked_add(DECLARED_LEN)
+            .and_then(|at| View::u32_le_at(bytes, at))
             .and_then(|length| usize::try_from(length).ok())
             .and_then(|length| pos.checked_add(length)?.checked_add(trailer))
             .filter(|end| *end <= bytes.len() && *end > accepted_end)

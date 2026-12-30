@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete owner frames, occurrence coordinates, and byte-consistent fields.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -111,8 +112,13 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
             if references.is_empty()
                 || references.len() > 127
                 || references.len() != reference_encodings.len()
-                || payload.first().copied().map(usize::from) != Some(128 + references.len())
             {
+                return false;
+            }
+            let Some(expected_lead) = 128_usize.checked_add(references.len()) else {
+                return false;
+            };
+            if payload.first().copied().map(usize::from) != Some(expected_lead) {
                 return false;
             }
             let mut at = 1;

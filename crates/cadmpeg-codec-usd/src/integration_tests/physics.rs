@@ -13,6 +13,8 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::test_support::{decode, encode, solver_value};
 
+mod articulations;
+mod couplings;
 mod joint_frames;
 
 const FLOAT_TOLERANCE: f64 = 1e-6;
@@ -362,8 +364,8 @@ def Xform "Robot" {
         .iter()
         .map(|joint| {
             [
-                crate::joint::side(&joint.connectors[0]).unwrap(),
-                crate::joint::side(&joint.connectors[1]).unwrap(),
+                joint.connectors[0].component_frame().unwrap(),
+                joint.connectors[1].component_frame().unwrap(),
             ]
         })
         .collect();
@@ -491,7 +493,7 @@ fn physics_records_decode_in_ir_units() {
         panic!("rotation limits");
     };
     assert!(close(maximum.get(), std::f64::consts::FRAC_PI_2));
-    let (_, frame) = crate::joint::side(&joint.connectors[0]).unwrap();
+    let (_, frame) = joint.connectors[0].component_frame().unwrap();
     let rows = frame.affine_rows();
     assert!(close(rows[0][3], 10.0) && close(rows[2][3], 30.0));
     let drive = &drives[0];
@@ -536,8 +538,8 @@ fn physics_records_survive_a_write() {
     assert!(close(stiffness(one), stiffness(two)));
     let turn = crate::joint::alignment(DesignAxis::X);
     for (left, right) in one.connectors.iter().zip(&two.connectors) {
-        let (_, left) = crate::joint::side(left).unwrap();
-        let (_, right) = crate::joint::side(right).unwrap();
+        let (_, left) = left.component_frame().unwrap();
+        let (_, right) = right.component_frame().unwrap();
         let expected = left.compose(turn).unwrap();
         for (row_left, row_right) in expected.affine_rows().iter().zip(right.affine_rows()) {
             for (a, b) in row_left.iter().zip(row_right) {

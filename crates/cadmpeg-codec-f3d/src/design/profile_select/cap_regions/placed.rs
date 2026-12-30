@@ -7,6 +7,8 @@
 //! along each edge of the start section. These curves bound the regions, one
 //! for each face of the start section.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
@@ -49,6 +51,15 @@ impl Run<'_> {
     }
 }
 
+/// The frame of the Sketch in the component of the Extrude.
+pub(super) fn frame(sketch: &Sketch, places: &DesignProfilePlaces) -> Option<PlaneFrame> {
+    let placement = places
+        .source
+        .placement_in(&places.own)
+        .filter(Transform::is_proper_rigid)?;
+    Some(PlaneFrame::of_frame(sketch.frame.moved(placement)?))
+}
+
 /// The regions that the start section of the new body shows, when each of the
 /// curves `named` meets its outline.
 pub(in crate::design::profile_select) fn new_body_regions(
@@ -64,11 +75,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
     if (heights[1] - heights[0]).abs() <= tolerance {
         return None;
     }
-    let placement = places
-        .source
-        .placement_in(&places.own)
-        .filter(Transform::is_proper_rigid)?;
-    let frame = PlaneFrame::of_frame(sketch.frame.moved(placement)?);
+    let frame = frame(sketch, places)?;
     let step = Step::of(resolution.histories, state_ids)?;
     let faces = &step.transition.topology.faces;
     if !faces.deleted.is_empty() || !faces.updated.is_empty() {
@@ -317,12 +324,12 @@ fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<
                 return vec![Run {
                     id: curve.id,
                     span: [0.0, f64::INFINITY],
-                    first: start_angle.rem_euclid(TAU),
+                    first: f64::rem_euclid(start_angle, TAU),
                     rate: turn / radius,
                 }];
             }
             let entry = if turn > 0.0 { a.min(b) } else { a.max(b) };
-            let offset = (turn * (entry - start_angle)).rem_euclid(TAU);
+            let offset = f64::rem_euclid(turn * (entry - start_angle), TAU);
             [offset, offset - TAU]
                 .into_iter()
                 .map(|offset| Run {

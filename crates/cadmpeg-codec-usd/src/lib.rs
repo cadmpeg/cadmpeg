@@ -134,6 +134,8 @@ impl EncoderBackend for UsdCodec {
         DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+
+    const HOLDS_PHYSICS: bool = true;
     const USES_SPOOL: bool = true;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;

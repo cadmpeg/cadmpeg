@@ -65,12 +65,11 @@ pub(super) fn component<'a>(
                 "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyVector"
             ) =>
         {
-            let attr = match *axis {
-                "x" => "valueX",
-                "y" => "valueY",
-                _ => "valueZ",
-            };
-            let text = source.sole_value("PropertyVector")?.attributes.get(attr)?;
+            let text = crate::facts::axis_text(
+                source.sole_value("PropertyVector")?,
+                axis,
+                ["valueX", "valueY", "valueZ"],
+            )?;
             let number: f64 = text.parse().ok()?;
             let value = match source.type_name.as_str() {
                 "App::PropertyVectorDistance" | "App::PropertyPosition" => {

@@ -2,6 +2,7 @@
 //! The wall of the `SheetMetal` add-on: a Python feature of class
 //! `SMBendWall` that bends a wall up from edges of a plate
 //! (`docs/formats/freecad_fcstd.md` §8).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -848,11 +849,11 @@ impl<'a> StoredShapes<'a> {
         let matches = |wall: &ReadWall| {
             let mut explained = plate_vertices.to_vec();
             let each = edges.iter().zip(&shared).all(|(sides, shared)| {
-                let mut found = 0;
+                let mut found = 0_usize;
                 for edge in sides {
                     let mut own = Vec::new();
                     if agrees(wall, edge, *shared, vertices, &mut own) {
-                        found += 1;
+                        found = found.checked_add(1).unwrap_or(2);
                         explained.extend(own);
                     }
                 }

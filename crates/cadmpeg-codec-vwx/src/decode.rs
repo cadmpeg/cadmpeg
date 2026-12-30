@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Vectorworks` `.vwx` document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -396,10 +398,14 @@ pub(crate) fn decode(
                             }
                         }
                         if entry.owner_layer_record.is_some() {
-                            linked_layer += 1;
+                            linked_layer = linked_layer.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("linked layer counter overflow".into())
+                            })?;
                         }
                         if entry.owner_symdef_record.is_some() {
-                            linked_symdef += 1;
+                            linked_symdef = linked_symdef.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("linked symdef counter overflow".into())
+                            })?;
                         }
                     }
                     if linked_layer > 0 {
@@ -514,9 +520,13 @@ pub(crate) fn decode(
                         solids_outcome.undecoded_parasolid_streams
                     )));
                 }
-                let unread_records = count_unread_records(&tree);
+                let unread_records = count_unread_records(&tree)?;
                 if !unread_records.is_empty() {
-                    let total: u64 = unread_records.values().sum();
+                    let total: u64 = unread_records.values().try_fold(0_u64, |acc, &n| {
+                        acc.checked_add(n).ok_or_else(|| {
+                            CodecError::Malformed("unread record total overflow".into())
+                        })
+                    })?;
                     let detail = unread_records
                         .iter()
                         .map(|(rt, n)| format!("{rt}={n}"))
@@ -548,9 +558,9 @@ pub(crate) fn decode(
     })
 }
 
-fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
+fn count_unread_records(tree: &RecordTree<'_>) -> Result<BTreeMap<u8, u64>, CodecError> {
     use crate::records::kind;
-    let mut unread = BTreeMap::new();
+    let mut unread: BTreeMap<u8, u64> = BTreeMap::new();
     for rec in tree.iter() {
         let rt = rec.rec_type();
         let handled = matches!(
@@ -617,10 +627,13 @@ fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
                 | kind::VIEWPORT
         );
         if !handled {
-            *unread.entry(rt).or_default() += 1;
+            let entry = unread.entry(rt).or_default();
+            *entry = entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("unread record counter overflow".into()))?;
         }
     }
-    unread
+    Ok(unread)
 }
 
 fn inventory_payloads(

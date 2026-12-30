@@ -87,12 +87,7 @@ pub(crate) fn sheet(property: &PmDcFeatureProperty) -> Option<&SheetMetalPropert
     }
 }
 
-pub(crate) fn boolean(property: &PmDcFeatureProperty) -> Option<bool> {
-    match property.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
-}
+pub(crate) use crate::feature::boolean_value as boolean;
 
 pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> {
     match sheet(property)? {
@@ -444,11 +439,23 @@ fn transition<'a>(
         .refuse(PlateRefusal::Length)
 }
 
-fn corner<'a>(
+pub(crate) struct CornerControl {
+    pub(crate) gap: Length,
+    pub(crate) size: Length,
+    pub(crate) jacobi_radius: Length,
+    pub(crate) control: bool,
+    pub(crate) option: bool,
+    pub(crate) relief_form: (i16, u16),
+    pub(crate) secondary_form: (i16, u16),
+    pub(crate) corner_form: (i16, u16),
+    pub(crate) raw_value: u32,
+}
+
+pub(crate) fn corner_control<'a>(
     source: &PmDcFeatureProperty,
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     length: &impl Fn(PmDcReference) -> Option<Length>,
-) -> bool {
+) -> Option<CornerControl> {
     let Some(SheetMetalProperty::Corner {
         control,
         gap,
@@ -457,21 +464,54 @@ fn corner<'a>(
         corner_form,
         secondary_form,
         jacobi_radius,
-        value: 0,
+        value,
         option,
     }) = sheet(source)
     else {
-        return false;
+        return None;
     };
-    [*control, *option]
-        .iter()
-        .all(|reference| property(*reference).and_then(boolean).is_some())
-        && [*relief_form, *corner_form, *secondary_form]
+    Some(CornerControl {
+        gap: length(*gap)?,
+        size: length(*size)?,
+        jacobi_radius: length(*jacobi_radius)?,
+        control: boolean(property(*control)?)?,
+        option: boolean(property(*option)?)?,
+        relief_form: enumeration(property(*relief_form)?)?,
+        secondary_form: enumeration(property(*secondary_form)?)?,
+        corner_form: enumeration(property(*corner_form)?)?,
+        raw_value: *value,
+    })
+}
+
+fn corner<'a>(
+    source: &PmDcFeatureProperty,
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    length: &impl Fn(PmDcReference) -> Option<Length>,
+) -> bool {
+    corner_control(source, property, length).is_some_and(|c| {
+        c.raw_value == 0
+            && c.gap.get() >= 0.0
+            && c.size.get() >= 0.0
+            && c.jacobi_radius.get() >= 0.0
+    })
+}
+
+pub(crate) fn corner_shares_plate<'a>(
+    plate: &PmDcFeature,
+    corner: &PmDcFeature,
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> bool {
+    let p = plate.properties.references();
+    let c = corner.properties.references();
+    c.len() == 7
+        && p.len() >= 16
+        && plate.identity.segment_token == corner.identity.segment_token
+        && [(9, 0), (12, 3), (0, 4), (15, 6)]
             .iter()
-            .all(|reference| property(*reference).and_then(enumeration).is_some())
-        && [*gap, *size, *jacobi_radius]
-            .iter()
-            .all(|reference| length(*reference).is_some_and(|value| value.get() >= 0.0))
+            .all(|&(left, right)| same(p[left], c[right]))
+        && c[1].index() == 0
+        && c[5].index() == 0
+        && property(c[2]).is_some_and(|p| feature_dimensions(Some(p)))
 }
 
 pub(crate) fn unattached_bend<'a>(
@@ -630,19 +670,6 @@ pub(crate) const ATTACHMENT_SLOT: usize = 4;
 pub(crate) const JOINED_EDGE_SLOT: usize = 5;
 pub(crate) const SELECTION_LIST_SLOT: usize = 12;
 
-pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
-    let slots = source.properties.references();
-    if PlateForm::of(source) == Some(PlateForm::Collection)
-        && slots
-            .get(SELECTION_LIST_SLOT)
-            .is_some_and(|reference| reference.index() == 0)
-    {
-        JOINED_EDGE_SLOT
-    } else {
-        SELECTION_LIST_SLOT
-    }
-}
-
 pub(crate) fn attachment_list<'a>(
     selection: &PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -666,17 +693,48 @@ pub(crate) fn attachment_list<'a>(
         .collect()
 }
 
+pub(crate) fn attachment_collections<'a>(
+    source: &PmDcFeature,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Result<(&'a PmDcFeatureProperty, Vec<&'a PmDcFeatureProperty>), PlateRefusal> {
+    let slots = source.properties.references();
+    let null = |slot: usize| slots.get(slot).is_some_and(|r| r.index() == 0);
+    if null(SELECTION_LIST_SLOT) {
+        return match (PlateForm::of(source), null(JOINED_EDGE_SLOT)) {
+            (Some(_), true) => Err(PlateRefusal::AttachmentNotStored),
+            (Some(PlateForm::Collection), false) => {
+                let collection = property(
+                    *slots
+                        .get(JOINED_EDGE_SLOT)
+                        .refuse(PlateRefusal::SelectionList)?,
+                )
+                .refuse(PlateRefusal::SelectionList)?;
+                match &collection.kind {
+                    PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::EdgeCollection,
+                        ..
+                    } => Ok((collection, vec![collection])),
+                    _ => Err(PlateRefusal::SelectionList),
+                }
+            }
+            _ => Err(PlateRefusal::SelectionList),
+        };
+    }
+    let selection = property(
+        *slots
+            .get(SELECTION_LIST_SLOT)
+            .refuse(PlateRefusal::SelectionList)?,
+    )
+    .refuse(PlateRefusal::SelectionList)?;
+    let collections = attachment_list(selection, property).refuse(PlateRefusal::SelectionList)?;
+    Ok((selection, collections))
+}
+
 pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<Vec<EdgeKey>> {
-    let slot = selection_slot(source);
-    let root = property(*source.properties.references().get(slot)?)?;
-    let collections = if slot == JOINED_EDGE_SLOT {
-        vec![root]
-    } else {
-        attachment_list(root, &property)?
-    };
+    let (_, collections) = attachment_collections(source, &property).ok()?;
     let mut sources = Vec::new();
     for collection in collections {
         if collection_items(&collection.kind)?.is_empty() {

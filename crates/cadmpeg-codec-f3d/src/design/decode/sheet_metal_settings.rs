@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode MetaStream-bounded common sheet-metal settings frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::sheet_metal_rule_record;
 use crate::container::ContainerScan;
@@ -367,13 +368,13 @@ fn parse_order(
     } else {
         None
     };
-    let mut inline_types = 0;
+    let mut inline_types = 0_u32;
     let mut reference = |view: &mut View<'_>| -> Option<Option<u64>> {
         if version != 1 {
             return local(view).ok();
         }
         let (target, inline_type) = typed_local(view, types)?;
-        inline_types += u32::from(inline_type);
+        inline_types = inline_types.checked_add(u32::from(inline_type))?;
         Some(target)
     };
     let (mask, mut inputs, rule) = match version {

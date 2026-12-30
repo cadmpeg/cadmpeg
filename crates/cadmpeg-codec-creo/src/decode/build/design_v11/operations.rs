@@ -21,6 +21,7 @@ use super::names::Names;
 use super::options;
 use super::sketches::Owners;
 
+mod class_steps;
 mod curves;
 mod datums;
 mod dressup;
@@ -155,6 +156,7 @@ pub(super) fn operation(
             },
             options,
         )?,
+        Operation::ClassStep(step) => class_steps::step(step, &record.id, stated, options)?,
         Operation::Helix(helix) => curves::helix(helix, options),
         Operation::CurveEquation { frame, .. } => {
             curves::equation(frame.as_ref(), record.native_ref.as_deref(), options)

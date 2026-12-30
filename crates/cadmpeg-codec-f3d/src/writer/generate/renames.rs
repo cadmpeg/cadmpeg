@@ -2,6 +2,8 @@
 //! Bind retained expressions in their original Design streams before the
 //! generator places the records together in one stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
@@ -77,7 +79,9 @@ impl<'a> Renames<'a> {
             output.push_str(&text[start..at]);
             replacements.push((output.len(), *name));
             output.push_str(name);
-            start = at + word.len();
+            start = at.checked_add(word.len()).ok_or_else(|| {
+                CodecError::InvalidInput("parameter rename offset overflows usize".into())
+            })?;
         }
         if start == 0 {
             return Ok(None);

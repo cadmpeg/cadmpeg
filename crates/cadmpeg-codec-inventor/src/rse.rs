@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{btree_map, BTreeMap, HashMap};
@@ -909,23 +910,26 @@ fn join_registry<B>(segments: &mut [SegmentDescriptor<'_, B>], registry: &Segmen
     }
 }
 
+const BULK_PREFIX_LEN: usize = envelope::FORM - envelope::PREFIX;
+
 fn parse_bulk_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<BulkEnvelope<'a>, CodecError> {
     let mut header = source;
-    let prefix = crate::reader::array::<{ envelope::FORM - envelope::PREFIX }>(
-        &mut header,
-        "bulk envelope prefix",
-    )?;
+    let prefix = crate::reader::array::<BULK_PREFIX_LEN>(&mut header, "bulk envelope prefix")?;
     let form = BulkForm(crate::reader::u16(&mut header, "bulk envelope form")?);
     if header.remaining() == 0 {
         return Err(CodecError::Malformed(
             "RSe bulk envelope has no compressed member".into(),
         ));
     }
+    let compressed_start = source
+        .start()
+        .checked_add(envelope::LEN)
+        .ok_or_else(|| CodecError::Malformed("RSe bulk member offset overflows".into()))?;
     let compressed = source
-        .child(source.start() + envelope::LEN, source.end())
+        .child(compressed_start, source.end())
         .ok_or_else(|| CodecError::Malformed("RSe bulk member range is invalid".into()))?;
     let expanded = expand_rse_body(ctx, compressed, form.compression_method())?;
     Ok(BulkEnvelope {
@@ -1502,7 +1506,9 @@ pub(crate) fn take_derived_issues(
         .collect::<Vec<_>>();
     let before = issues.len();
     issues.retain(|issue| !derived.contains(&&issue.segment_token));
-    before - issues.len()
+    let after = issues.len();
+    debug_assert!(before >= after);
+    before.abs_diff(after)
 }
 
 #[cfg(test)]

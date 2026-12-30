@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve carriers that the visible-body list shows as wire edges.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
+
+use cadmpeg_core::CodecError;
 
 use crate::families::b5::graph::{one_face_on_each_plane, AXIS_SYSTEM_CARRIERS};
 use crate::wire::bytes::{allocation_reference, leading_count};
@@ -16,7 +20,11 @@ pub(in crate::families::freeform) struct ShownWires {
 }
 
 impl ShownWires {
-    pub(super) fn read(selected: &SelectedGroups, bytes: &[u8], extents: &LogicalExtents) -> Self {
+    pub(super) fn read(
+        selected: &SelectedGroups,
+        bytes: &[u8],
+        extents: &LogicalExtents,
+    ) -> Result<Self, CodecError> {
         let mut shown = Self::default();
         for &start in &selected.groups {
             let curves = group_curves(&selected.allocation, bytes, start).and_then(|curves| {
@@ -27,10 +35,14 @@ impl ShownWires {
             });
             match curves {
                 Some(curves) => shown.curves.extend(curves),
-                None => shown.unread_groups += 1,
+                None => {
+                    shown.unread_groups = shown.unread_groups.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("CATIA unread wire group count overflow")
+                    })?;
+                }
             }
         }
-        shown
+        Ok(shown)
     }
 }
 
@@ -107,16 +119,16 @@ pub(in crate::families::freeform) fn is_axis_system_group(
     mut first_ref: impl FnMut(usize) -> Option<usize>,
 ) -> bool {
     use crate::wire::records::ConsolidatedFamily as Family;
-    one_face_on_each_plane(
-        &[carrier_start, carrier_start + 1, carrier_start + 2],
-        faces,
-        |&face, &plane| {
-            records[face].family() == Family::B
-                && records[face].class() == 0x5f
-                && records[face].flag() == Flag::Flag03
-                && first_ref(face) == Some(plane)
-        },
-    )
+    let (Some(second), Some(third)) = (carrier_start.checked_add(1), carrier_start.checked_add(2))
+    else {
+        return false;
+    };
+    one_face_on_each_plane(&[carrier_start, second, third], faces, |&face, &plane| {
+        records[face].family() == Family::B
+            && records[face].class() == 0x5f
+            && records[face].flag() == Flag::Flag03
+            && first_ref(face) == Some(plane)
+    })
 }
 
 fn members(alloc: &Allocations, bytes: &[u8], index: usize) -> Option<Vec<usize>> {

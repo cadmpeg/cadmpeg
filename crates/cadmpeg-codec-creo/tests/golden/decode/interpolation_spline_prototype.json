@@ -124,125 +124,8 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "kind": "nurbs",
-              "normal_reversed": false,
-              "poles": {
-                "kind": "polynomial",
-                "rows": [
-                  [
-                    {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    {
-                      "x": 0.0,
-                      "y": 0.3333333333333333,
-                      "z": 0.3333333333333333
-                    },
-                    {
-                      "x": 0.0,
-                      "y": 0.6666666666666667,
-                      "z": 0.6666666666666667
-                    },
-                    {
-                      "x": 0.0,
-                      "y": 1.0,
-                      "z": 1.0
-                    }
-                  ],
-                  [
-                    {
-                      "x": 0.3333333333333333,
-                      "y": 0.0,
-                      "z": 0.3333333333333333
-                    },
-                    {
-                      "x": 0.3333333333333333,
-                      "y": 0.3333333333333333,
-                      "z": 0.6666666666666666
-                    },
-                    {
-                      "x": 0.3333333333333333,
-                      "y": 0.6666666666666667,
-                      "z": 1.0
-                    },
-                    {
-                      "x": 0.3333333333333333,
-                      "y": 1.0,
-                      "z": 1.3333333333333333
-                    }
-                  ],
-                  [
-                    {
-                      "x": 0.6666666666666667,
-                      "y": 0.0,
-                      "z": 0.6666666666666667
-                    },
-                    {
-                      "x": 0.6666666666666667,
-                      "y": 0.3333333333333333,
-                      "z": 1.0
-                    },
-                    {
-                      "x": 0.6666666666666667,
-                      "y": 0.6666666666666667,
-                      "z": 1.3333333333333335
-                    },
-                    {
-                      "x": 0.6666666666666667,
-                      "y": 1.0,
-                      "z": 1.6666666666666667
-                    }
-                  ],
-                  [
-                    {
-                      "x": 1.0,
-                      "y": 0.0,
-                      "z": 1.0
-                    },
-                    {
-                      "x": 1.0,
-                      "y": 0.3333333333333333,
-                      "z": 1.3333333333333333
-                    },
-                    {
-                      "x": 1.0,
-                      "y": 0.6666666666666667,
-                      "z": 1.6666666666666667
-                    },
-                    {
-                      "x": 1.0,
-                      "y": 1.0,
-                      "z": 2.0
-                    }
-                  ]
-                ]
-              },
-              "u_degree": 3,
-              "u_knots": [
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                1.0,
-                1.0,
-                1.0
-              ],
-              "u_periodic": false,
-              "v_degree": 3,
-              "v_knots": [
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                1.0,
-                1.0,
-                1.0
-              ],
-              "v_periodic": false
+              "kind": "unknown",
+              "record": "creo:VisibGeom:section#76"
             }
           },
           "id": "creo:visibgeom:surface#7",
@@ -384,29 +267,16 @@
                 "opaque": "",
                 "scalar_count": 3,
                 "scalar_dimensions": 4,
-                "scalar_tokens": [
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "e4",
-                  "2f0000"
-                ],
+                "scalar_tokens": [],
                 "scalar_values": [
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
                   1.0,
                   1.0,
                   1.0,
-                  0.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
                   1.0,
                   1.0,
                   1.0,
@@ -420,38 +290,12 @@
                 "compact_values": [],
                 "name": "end_u_tangts",
                 "offset": 161,
-                "opaque": "",
-                "scalar_count": 3,
-                "scalar_dimensions": 4,
-                "scalar_tokens": [
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4"
-                ],
-                "scalar_values": [
-                  1.0,
-                  0.0,
-                  1.0,
-                  1.0,
-                  0.0,
-                  1.0,
-                  1.0,
-                  0.0,
-                  1.0,
-                  1.0,
-                  0.0,
-                  1.0
-                ],
-                "value_kind": "scalar_array",
+                "opaque": "f90403e40fe4e40fe4e40fe4e40fe4",
+                "scalar_count": null,
+                "scalar_dimensions": null,
+                "scalar_tokens": [],
+                "scalar_values": [],
+                "value_kind": "opaque",
                 "value_offset": 176
               },
               {
@@ -462,31 +306,18 @@
                 "opaque": "",
                 "scalar_count": 3,
                 "scalar_dimensions": 4,
-                "scalar_tokens": [
-                  "0f",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4",
-                  "0f",
-                  "e4",
-                  "e4"
-                ],
+                "scalar_tokens": [],
                 "scalar_values": [
-                  0.0,
                   1.0,
                   1.0,
-                  0.0,
                   1.0,
                   1.0,
-                  0.0,
                   1.0,
                   1.0,
-                  0.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
                   1.0,
                   1.0
                 ],
@@ -501,33 +332,20 @@
                 "opaque": "",
                 "scalar_count": 3,
                 "scalar_dimensions": 4,
-                "scalar_tokens": [
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f",
-                  "0f"
-                ],
+                "scalar_tokens": [],
                 "scalar_values": [
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
                 ],
                 "value_kind": "scalar_array",
                 "value_offset": 236
@@ -541,11 +359,11 @@
                 "scalar_count": 2,
                 "scalar_dimensions": null,
                 "scalar_tokens": [
-                  "0f",
-                  "e4"
+                  "",
+                  ""
                 ],
                 "scalar_values": [
-                  0.0,
+                  1.0,
                   1.0
                 ],
                 "value_kind": "counted_scalar_array",
@@ -560,11 +378,11 @@
                 "scalar_count": 2,
                 "scalar_dimensions": null,
                 "scalar_tokens": [
-                  "0f",
-                  "e4"
+                  "",
+                  ""
                 ],
                 "scalar_values": [
-                  0.0,
+                  1.0,
                   1.0
                 ],
                 "value_kind": "counted_scalar_array",
@@ -830,8 +648,8 @@
       "retained_unknown_visible_extrusion_surface_row_count": 0,
       "retained_unknown_visible_fillet_surface_row_count": 0,
       "retained_unknown_visible_plane_surface_row_count": 0,
-      "retained_unknown_visible_spline_surface_row_count": 0,
-      "retained_unknown_visible_surface_row_count": 0,
+      "retained_unknown_visible_spline_surface_row_count": 1,
+      "retained_unknown_visible_surface_row_count": 1,
       "retained_unknown_visible_torus_or_sphere_surface_row_count": 0,
       "round_edge_carrier_validation_failure_count": 0,
       "round_edge_complete_envelope_count": 0,
@@ -868,7 +686,7 @@
       "transferred_feature_skamp_constraint_count": 0,
       "transferred_filled_surface_feature_count": 0,
       "transferred_fillet_feature_count": 0,
-      "transferred_first_instance_prototype_surface_count": 1,
+      "transferred_first_instance_prototype_surface_count": 0,
       "transferred_geometry_generator_feature_count": 1,
       "transferred_hole_cylinder_count": 0,
       "transferred_hole_feature_count": 0,
@@ -973,8 +791,8 @@
       "transferred_visible_extrusion_surface_row_count": 0,
       "transferred_visible_fillet_surface_row_count": 0,
       "transferred_visible_plane_surface_row_count": 0,
-      "transferred_visible_spline_surface_row_count": 1,
-      "transferred_visible_surface_row_count": 1,
+      "transferred_visible_spline_surface_row_count": 0,
+      "transferred_visible_surface_row_count": 0,
       "transferred_visible_torus_or_sphere_surface_row_count": 0,
       "unique_visible_curve_row_count": 0,
       "unique_visible_surface_row_count": 1,
@@ -988,8 +806,8 @@
       "untransferred_visible_extrusion_surface_row_count": 0,
       "untransferred_visible_fillet_surface_row_count": 0,
       "untransferred_visible_plane_surface_row_count": 0,
-      "untransferred_visible_spline_surface_row_count": 0,
-      "untransferred_visible_surface_row_count": 0,
+      "untransferred_visible_spline_surface_row_count": 1,
+      "untransferred_visible_surface_row_count": 1,
       "untransferred_visible_torus_or_sphere_surface_row_count": 0,
       "visible_cone_surface_row_count": 0,
       "visible_cylinder_surface_row_count": 0,
@@ -1024,7 +842,7 @@
             "namespace": "creo"
           }
         },
-        "message": "PSB container decoded structurally: 1 section(s), ND layout, VisibGeom namespace census srf_array=1 / crv_array=0; 1 typed surface rows (1 transferred surface carrier(s)), 0 labeled curve prototypes, 0 canonical curve-topology rows (0 transferred curve carrier(s)), 0 closed native loops, and 0 display tessellation(s).",
+        "message": "PSB container decoded structurally: 1 section(s), ND layout, VisibGeom namespace census srf_array=1 / crv_array=0; 1 typed surface rows (0 transferred surface carrier(s)), 0 labeled curve prototypes, 0 canonical curve-topology rows (0 transferred curve carrier(s)), 0 closed native loops, and 0 display tessellation(s).",
         "severity": "info"
       },
       {
@@ -1043,13 +861,25 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "carrier.first-instance-prototypes",
-            "kind": "carrier_summary",
+            "code": "geometry.surface-prototype-field-retained",
+            "kind": "geometry_not_transferred",
             "namespace": "creo"
           }
         },
-        "message": "Transferred 1 first-instance ND plane, cylinder, cone, torus, or interpolation-spline carrier(s) from complete named parameters.",
-        "severity": "info"
+        "message": "creo surface prototype splsrf at offset 36: named field `end_u_tangts` declares 12 scalar slots and states byte 0xe4 at slot 0, which no scalar form defines",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.instance-carriers-gated",
+            "kind": "geometry_not_transferred",
+            "namespace": "creo"
+          }
+        },
+        "message": "Additional model-space carriers are gated by unresolved lane-specific scalar prefixes, feature-local transform bindings, placement-incomplete or untagged `0x26` torus/sphere variants, and the round/fillet feature evaluator. These gaps prevent transfer of the remaining non-plane per-instance surfaces, curves, and vertices.",
+        "severity": "blocking"
       },
       {
         "code": {
@@ -1079,6 +909,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.visibgeom-surface-untransferred",
+            "kind": "geometry_not_transferred",
+            "namespace": "creo"
+          }
+        },
+        "message": "Unique VisibGeom surface rows were not transferred as carriers and remain structural namespace records: spline [7]",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "geometry.length-unit-assumed",
             "kind": "decode_diagnostic",
             "namespace": "creo"
@@ -1095,7 +937,7 @@
       "container-level enumeration; `decode` preserves PSB geometry sections as unknown records and transfers only carriers whose model-space placement is complete"
     ],
     "transfer": {
-      "geometry_transferred": true,
+      "geometry_transferred": false,
       "kind": "design"
     },
     "transfer_ledger": {
@@ -1111,7 +953,7 @@
           "kind": "entity"
         },
         "creo:visibgeom:surface#7": {
-          "entity": "derived",
+          "entity": "unknown",
           "fields": {},
           "kind": "entity"
         }
@@ -1128,9 +970,9 @@
           "tag": "geometry_generator_feature"
         },
         "creo:visibgeom:surface#7": {
-          "offset": 112,
+          "offset": 106,
           "stream": "creo:VisibGeom",
-          "tag": "first_instance_surface_prototype"
+          "tag": "unresolved_visible_surface_carrier"
         },
         "creo:visibgeom:surface_parameter#7": {
           "offset": 112,

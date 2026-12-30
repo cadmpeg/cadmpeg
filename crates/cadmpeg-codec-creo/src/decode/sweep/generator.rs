@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The straight edge between two patches of one stored cylinder.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::surface::PositionalCylinderFrame;
@@ -42,7 +44,7 @@ impl CylinderPatch {
 
     fn holds(&self, [angle, height]: [f64; 2], tolerance: f64) -> bool {
         let [angular, axial] = self.bounds;
-        let turn = (angle - angular[0]).rem_euclid(TAU);
+        let turn = f64::rem_euclid(angle - angular[0], TAU);
         let slack = (tolerance / self.frame.radius().get()).max(EPS_GENERATOR_ANGLE);
         (turn <= angular[1] - angular[0] + slack || turn >= TAU - slack)
             && height >= axial[0].min(axial[1]) - tolerance

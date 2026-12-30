@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete multi-instance selector groups and their trailing references.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact::LocatedCompactIndex;
 use super::reference_index::FeatureReferenceToken;
@@ -38,7 +39,7 @@ impl<O> MultiInstanceOutputs<O> {
                 .iter()
                 .filter(|(prior, _)| prior.atom.value() == selector.atom.value())
                 .count();
-            if usize::from(*ordinal) != preceding + 2 {
+            if preceding.checked_add(2) != Some(usize::from(*ordinal)) {
                 return Err("ordinals: each selector must enumerate instances from two");
             }
         }
@@ -73,26 +74,5 @@ impl<O> MultiInstanceOutputs<O> {
                     .count();
                 u8::try_from(preceding + 2).expect("validated selector count fits u8")
             })
-    }
-
-    pub(crate) fn map_offsets<P>(self, mut map: impl FnMut(O) -> P) -> MultiInstanceOutputs<P> {
-        let mut selectors = Vec::new();
-        for selector in self.selectors {
-            selectors.push(LocatedCompactIndex {
-                atom: selector.atom,
-                offset: map(selector.offset),
-            });
-        }
-        let mut references = Vec::new();
-        for reference in self.references {
-            references.push(PayloadObjectReference {
-                token: reference.token,
-                offset: map(reference.offset),
-            });
-        }
-        MultiInstanceOutputs {
-            selectors,
-            references,
-        }
     }
 }

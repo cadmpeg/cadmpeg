@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved extrusion B-rep transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[cfg(test)]
 use super::super::feature_history::draft::feature_allows_additive_linear_extrusion;
 use super::super::feature_history::draft::feature_allows_additive_linear_extrusion_with;
@@ -87,7 +89,10 @@ fn cap_coedge_ids(
     let mut ids = Vec::new();
     for position in 0..count {
         let index = if reversed {
-            count - 1 - position
+            count
+                .checked_sub(1)
+                .and_then(|last| last.checked_sub(position))
+                .ok_or_else(|| cadmpeg_core::CodecError::malformed("cap coedge index overflow"))?
         } else {
             position
         };
@@ -113,14 +118,17 @@ fn sketch_profiles_cover_generated_extrusion_sides(
     section: &Section,
 ) -> bool {
     let mut profile_entity_set = BTreeSet::<&str>::new();
-    let mut profile_count = 0;
+    let mut profile_count = 0_usize;
     for entity_use in section.profiles.iter().flatten() {
-        profile_count += 1;
+        let Some(next_count) = profile_count.checked_add(1) else {
+            return false;
+        };
+        profile_count = next_count;
         let id = entity_use.entity.as_str();
         profile_entity_set.insert(id);
     }
     let mut expected_entity_set = BTreeSet::<&str>::new();
-    let mut expected_count = 0;
+    let mut expected_count = 0_usize;
     for table in scan
         .features
         .entity_tables
@@ -148,7 +156,10 @@ fn sketch_profiles_cover_generated_extrusion_sides(
             ) {
                 continue;
             }
-            expected_count += 1;
+            let Some(next_count) = expected_count.checked_add(1) else {
+                return false;
+            };
+            expected_count = next_count;
             expected_entity_set.insert(*matched);
         }
     }
@@ -442,7 +453,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let counts = definition_id_counts(scan);
     let native_solid_features = super::revolution_carriers::native_solid_feature_ids(scan, ir);
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
@@ -572,7 +583,12 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             let mut top_edges = Vec::new();
             let mut vertical_edges = Vec::new();
             for (index, entity) in profile.iter().enumerate() {
-                let next = (index + 1) % count;
+                let next = index
+                    .checked_add(1)
+                    .and_then(|next| next.checked_rem(count))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("profile ring index overflow")
+                    })?;
                 for (side_key, curve, vertices, arena) in [
                     (
                         cadmpeg_ir::identity_key!("bottom"),
@@ -688,7 +704,12 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 ),
             });
             for ring_index in 0..count {
-                let edge_index = count - 1 - ring_index;
+                let edge_index = count
+                    .checked_sub(1)
+                    .and_then(|last| last.checked_sub(ring_index))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("bottom cap edge index overflow")
+                    })?;
                 let id = copy_id!(bottom_coedges[ring_index]);
                 let bottom_pcurve = add_extrusion_pcurve(
                     ctx,
@@ -768,7 +789,12 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             }
 
             for (index, entity) in profile.into_iter().enumerate() {
-                let next = (index + 1) % count;
+                let next = index
+                    .checked_add(1)
+                    .and_then(|next| next.checked_rem(count))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("profile side index overflow")
+                    })?;
                 let surface_id =
                     extrusion_id!(SurfaceId, "surface:{}:side:{}", profile_index, index);
                 source_carriers.admit_surface(
@@ -814,7 +840,17 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 ];
                 for use_index in 0..4 {
                     let radial_next = match use_index {
-                        0 => copy_id!(bottom_coedges[count - 1 - index]),
+                        0 => {
+                            let bottom_index = count
+                                .checked_sub(1)
+                                .and_then(|last| last.checked_sub(index))
+                                .ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "bottom coedge index overflow",
+                                    )
+                                })?;
+                            copy_id!(bottom_coedges[bottom_index])
+                        }
                         1 => extrusion_id!(
                             CoedgeId,
                             "coedge:{}:{}:side-vertical-in",
@@ -917,7 +953,9 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
         source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
-        transferred += 1;
+        transferred = transferred.checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("extrusion B-rep transfer count overflow")
+        })?;
     }
     Ok(transferred)
 }

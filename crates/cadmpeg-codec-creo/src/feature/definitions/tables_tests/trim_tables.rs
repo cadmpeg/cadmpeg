@@ -102,8 +102,8 @@ fn an_entity_separator_ends_the_last_order_row() {
         (b"\x0a\x02\x01\xf2\xf7\x50\xe2\x0b\x03\x00\xe2", 1),
     ] {
         for table in reference_order_tables(None, rows) {
-            assert_eq!(table.rows.len(), count);
-            assert_eq!(table.rows[0].external_id, 10);
+            assert_eq!(table.rows.len(), count + 1);
+            assert_eq!(table.rows[1].external_id, 10);
             assert_eq!(table.is_complete(), count == 2);
         }
     }
@@ -115,10 +115,10 @@ fn order_tables_require_the_null_rg_ref_id_on_each_row() {
         let mut rows = b"\x0a\x02\x01\xf6\xe2\x0b\x03\x00".to_vec();
         rows.extend_from_slice(suffix);
         for table in reference_order_tables(Some(b"\xf6"), &rows) {
-            assert!(table.has_prototype);
             assert!(!table.is_complete());
-            assert_eq!(table.rows.len(), 1);
-            assert_eq!(table.rows[0].external_id, 10);
+            assert_eq!(table.rows.len(), 2);
+            assert_eq!(table.rows[0].external_id, 9);
+            assert_eq!(table.rows[1].external_id, 10);
             assert_eq!(table.internal_id(10), None);
             assert_eq!(table.external_id(2), None);
         }

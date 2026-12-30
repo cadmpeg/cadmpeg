@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 23952 QIF XML detection, opening, and container summary.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

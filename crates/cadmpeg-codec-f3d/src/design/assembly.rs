@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod motion_link;
 pub(crate) mod rigid_group_poses;
@@ -92,12 +93,23 @@ impl AssemblyOperandFrameVariant {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct AlignmentLanes {
+    owner_count: usize,
+    start: usize,
+    end: usize,
+    limit_owners: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct AssemblyScopeGeneration {
     operand_frame: Option<AssemblyOperandFrameVariant>,
-    /// The owner count, and the start and end of the alignment owners.
-    alignment: Option<(usize, usize, usize)>,
+    /// The owner count, alignment owner bounds, and trailing limit owner count.
+    alignment: Option<AlignmentLanes>,
     locator_offsets: Option<[usize; 2]>,
 }
+
+const LEGACY_388_SECOND_LOCATOR_REFERENCE: usize =
+    crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES + 11;
 
 impl AssemblyScopeGeneration {
     fn of_length(scope: &DesignParameterScope) -> Self {
@@ -167,7 +179,7 @@ impl AssemblyScopeGeneration {
             {
                 (of_classes(("388", "266"), LegacyClass388), Some((28, 4, 8)), Some([
                     crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES,
-                    crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES + 11,
+                    LEGACY_388_SECOND_LOCATOR_REFERENCE,
                 ]))
             }
             length
@@ -191,52 +203,96 @@ impl AssemblyScopeGeneration {
             671 | 744 | 748 => operand_frame.is_some(),
             _ => true,
         };
+        let alignment = lanes
+            .filter(|_| states_lanes)
+            .and_then(|(owner_count, start, end)| {
+                Some(AlignmentLanes {
+                    owner_count,
+                    start,
+                    end,
+                    limit_owners: owner_count.checked_sub(end)?,
+                })
+            });
         Self {
             operand_frame,
-            alignment: lanes.filter(|_| states_lanes),
+            alignment,
             locator_offsets,
         }
     }
 
     pub(crate) fn for_scope(scope: &DesignParameterScope) -> Self {
         if let Some(layout) = RigidGroupLayout::for_scope(scope) {
+            let locator_offsets = layout
+                .first_reference
+                .checked_add(layout.stride)
+                .map(|second| [layout.first_reference, second]);
             Self {
                 operand_frame: None,
-                alignment: Some((0, 0, 0)),
-                locator_offsets: Some([
-                    layout.first_reference,
-                    layout.first_reference + layout.stride,
-                ]),
+                alignment: Some(AlignmentLanes {
+                    owner_count: 0,
+                    start: 0,
+                    end: 0,
+                    limit_owners: 0,
+                }),
+                locator_offsets,
             }
         } else if let Some(count) = ownerless_as_built_owner_count(scope) {
             use crate::layout::assembly_ownerless_as_built_scope as layout;
+            let locator_offsets = count.checked_mul(11_usize).and_then(|extra| {
+                Some([
+                    layout::FIRST_LOCATOR_REFERENCE.checked_add(extra)?,
+                    layout::SECOND_LOCATOR_REFERENCE.checked_add(extra)?,
+                ])
+            });
             Self {
                 operand_frame: None,
-                alignment: Some((count, 0, 0)),
-                locator_offsets: Some([
-                    layout::FIRST_LOCATOR_REFERENCE + 11 * count,
-                    layout::SECOND_LOCATOR_REFERENCE + 11 * count,
-                ]),
+                alignment: Some(AlignmentLanes {
+                    owner_count: count,
+                    start: 0,
+                    end: 0,
+                    limit_owners: count,
+                }),
+                locator_offsets,
             }
         } else if let Some((count, shift)) = wide_placement_as_built_layout(scope) {
             use crate::layout::assembly_as_built_scope_378 as layout;
+            let alignment = count
+                .checked_add(4_usize)
+                .map(|owner_count| AlignmentLanes {
+                    owner_count,
+                    start: 0,
+                    end: 4,
+                    limit_owners: count,
+                });
+            let locator_offsets = count
+                .checked_mul(11_usize)
+                .and_then(|extra| extra.checked_add(shift))
+                .and_then(|offset| {
+                    Some([
+                        layout::FIRST_LOCATOR_REFERENCE.checked_add(offset)?,
+                        layout::SECOND_LOCATOR_REFERENCE.checked_add(offset)?,
+                    ])
+                });
             Self {
                 operand_frame: None,
-                alignment: Some((4 + count, 0, 4)),
-                locator_offsets: Some([
-                    layout::FIRST_LOCATOR_REFERENCE + 11 * count + shift,
-                    layout::SECOND_LOCATOR_REFERENCE + 11 * count + shift,
-                ]),
+                alignment,
+                locator_offsets,
             }
         } else if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
             use crate::layout::assembly_as_built_scope_378 as layout;
+            let locator_offsets = layout::FIRST_LOCATOR_REFERENCE
+                .checked_add(shift)
+                .zip(layout::SECOND_LOCATOR_REFERENCE.checked_add(shift))
+                .map(|(first, second)| [first, second]);
             Self {
                 operand_frame: None,
-                alignment: Some((4, 0, 4)),
-                locator_offsets: Some([
-                    layout::FIRST_LOCATOR_REFERENCE + shift,
-                    layout::SECOND_LOCATOR_REFERENCE + shift,
-                ]),
+                alignment: Some(AlignmentLanes {
+                    owner_count: 4,
+                    start: 0,
+                    end: 4,
+                    limit_owners: 0,
+                }),
+                locator_offsets,
             }
         } else {
             Self::of_length(scope)
@@ -249,18 +305,20 @@ impl AssemblyScopeGeneration {
 
     pub(crate) fn alignment_lane_bounds(self, owner_count: usize) -> Option<(usize, usize)> {
         if self.operand_frame == Some(AssemblyOperandFrameVariant::VariableReference)
-            && owner_count >= 12
-            && matches!((owner_count - 12) % 4, 0 | 2)
+            && owner_count
+                .checked_sub(12_usize)
+                .and_then(|extra| extra.checked_rem(4_usize))
+                .is_some_and(|rem| matches!(rem, 0 | 2))
         {
             return Some((8, 12));
         }
-        let (count, start, end) = self.alignment?;
-        (owner_count == count).then_some((start, end))
+        let lanes = self.alignment?;
+        (owner_count == lanes.owner_count).then_some((lanes.start, lanes.end))
     }
 
     /// The owners that follow the alignment owners: a joint's limits.
     pub(crate) fn limit_owner_count(self) -> usize {
-        self.alignment.map_or(0, |(count, _, end)| count - end)
+        self.alignment.map_or(0, |lanes| lanes.limit_owners)
     }
 
     pub(crate) fn operand_path_locator_offsets(self) -> Option<[usize; 2]> {
@@ -289,21 +347,25 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
             OperandContainer::External { document: None } | OperandContainer::Root => {}
         }
     }
-    let (direct, unnamed) = occurrences
+    let mut unnamed_budget = documents.len();
+    occurrences
         .iter()
         .filter(|occurrence| {
             crate::xref::is_document_definition(&occurrence.prototype)
                 && occurrence.transform.unwrap_or_default().rows()
                     == cadmpeg_ir::transform::Transform::identity().rows()
         })
-        .fold((0_usize, 0_usize), |(direct, unnamed), occurrence| {
+        .filter(|occurrence| {
             if named.contains(&occurrence.id) {
-                (direct + 1, unnamed)
+                true
+            } else if let Some(remaining) = unnamed_budget.checked_sub(1_usize) {
+                unnamed_budget = remaining;
+                true
             } else {
-                (direct, unnamed + 1)
+                false
             }
-        });
-    direct + unnamed.min(documents.len())
+        })
+        .count()
 }
 
 pub(crate) fn joint_placed_occurrence_loss(
@@ -659,7 +721,8 @@ pub(crate) fn compact_placement_as_built_prefix_shift(
         .reference_count_offset()
         .checked_sub(scope.byte_offset())
         == Some(u64_from_index(count_offset)))
-    .then_some(count_offset - layout::REFERENCE_COUNT)
+    .then(|| count_offset.checked_sub(layout::REFERENCE_COUNT))
+    .flatten()
 }
 
 pub(crate) const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -784,10 +847,12 @@ pub(crate) fn placement_ordered_references_hold(
         .or_else(|| wide_placement_as_built_layout(scope).map(|(_, shift)| shift))
         .unwrap_or_default();
     usize::try_from(run.count.value) == Ok(count)
-        && run.count.offset
-            == scope.byte_offset() + u64_from_index(layout::ADDITIONAL_OWNER_COUNT + shift)
+        && Some(run.count.offset)
+            == layout::ADDITIONAL_OWNER_COUNT
+                .checked_add(shift)
+                .and_then(|offset| scope.byte_offset().checked_add(u64_from_index(offset)))
         && run.references.len() == count
-        && owners.len() == 4 + count
+        && Some(owners.len()) == count.checked_add(4_usize)
         && owners
             .iter()
             .enumerate()
@@ -799,7 +864,7 @@ pub(crate) fn placement_ordered_references_hold(
             .zip(owners)
             .all(|(reference, (_, index))| reference.value == *index)
         && (compact_shift.is_some()
-            || (table.len() == 9 + count
+            || (Some(table.len()) == count.checked_add(9_usize)
                 && (count != 0
                     || table.values_in(5..9).is_some_and(|values| {
                         values.eq(alignment.owners.iter().map(|owner| &owner.value))
@@ -811,18 +876,23 @@ pub(crate) fn placement_ordered_references_hold(
             .enumerate()
             .all(|(ordinal, (reference, (_, index)))| {
                 reference.value == *index
-                    && reference.offset
-                        == scope.byte_offset()
-                            + u64_from_index(
-                                layout::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal,
-                            )
+                    && Some(reference.offset)
+                        == ordinal.checked_mul(11_usize).and_then(|step| {
+                            let offset = layout::ADDITIONAL_OWNER_REFERENCES
+                                .checked_add(shift)?
+                                .checked_add(step)?;
+                            scope.byte_offset().checked_add(u64_from_index(offset))
+                        })
                     && scope.names_record(*index)
             })
         && (0..table.len())
             .filter(|&start| {
-                table.values_in(start..start + 4).is_some_and(|values| {
-                    values.eq(alignment.owners.iter().map(|owner| &owner.value))
-                })
+                start
+                    .checked_add(4_usize)
+                    .and_then(|end| table.values_in(start..end))
+                    .is_some_and(|values| {
+                        values.eq(alignment.owners.iter().map(|owner| &owner.value))
+                    })
             })
             .count()
             == 1
@@ -835,7 +905,7 @@ pub(crate) fn wide_placement_as_built_layout(
     if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt {
         return None;
     }
-    let (count, shift) = match scope.canonical_name_frame_length()? {
+    let (count, shift): (usize, usize) = match scope.canonical_name_frame_length()? {
         378 => (0, 0),
         382 => (0, 4),
         422 => (2, 0),
@@ -844,11 +914,18 @@ pub(crate) fn wide_placement_as_built_layout(
         448 => (3, 4),
         _ => return None,
     };
-    (scope.reference_members().len() == 9 + count
+    (Some(scope.reference_members().len()) == count.checked_add(9_usize)
         && scope
             .reference_count_offset()
             .checked_sub(scope.byte_offset())
-            == Some(u64_from_index(layout::REFERENCE_COUNT + 11 * count + shift)))
+            == count
+                .checked_mul(11_usize)
+                .and_then(|extra| {
+                    layout::REFERENCE_COUNT
+                        .checked_add(extra)?
+                        .checked_add(shift)
+                })
+                .map(u64_from_index))
     .then_some((count, shift))
 }
 
@@ -860,17 +937,18 @@ pub(crate) fn ownerless_as_built_owner_count(scope: &DesignParameterScope) -> Op
     let extra = scope
         .canonical_name_frame_length()?
         .checked_sub(cadmpeg_core::decode::u64_from_index(layout::LEN))?;
-    if extra % 22 != 0 {
+    if extra.checked_rem(22_u64) != Some(0_u64) {
         return None;
     }
-    let count = usize::try_from(extra / 22).ok()?;
-    (scope.reference_members().len() == 5 + count
+    let count = usize::try_from(extra.checked_div(22_u64)?).ok()?;
+    (Some(scope.reference_members().len()) == count.checked_add(5_usize)
         && scope
             .reference_count_offset()
             .checked_sub(scope.byte_offset())
-            == Some(cadmpeg_core::decode::u64_from_index(
-                layout::REFERENCE_COUNT + 11 * count,
-            )))
+            == count
+                .checked_mul(11_usize)
+                .and_then(|offset| layout::REFERENCE_COUNT.checked_add(offset))
+                .map(cadmpeg_core::decode::u64_from_index))
     .then_some(count)
 }
 
@@ -1622,14 +1700,16 @@ fn rigid_group_member_joints(
     let first_frame = super::components::neutral_transform(first.frame.transform.rows());
     let (Some(angle), [Some(x), Some(y), Some(z)], Ok(first_frame)) = (angle, offset, first_frame)
     else {
-        projected.unprojected = (2..alignment.additional_members.len() + 2).collect();
+        projected.unprojected = (2_usize..)
+            .take(alignment.additional_members.len())
+            .collect();
         return projected;
     };
     let first_paired = first
         .qualifier
         .occurrence_path()
         .is_some_and(|path| !path.occurrence_lists().is_empty());
-    for (ordinal, member) in alignment.additional_members.iter().enumerate() {
+    for (slot, member) in (2_usize..).zip(&alignment.additional_members) {
         let operands = project_qualified_operands(
             [&first.qualifier, &member.qualifier],
             [first, member].map(null_construction_operand),
@@ -1642,11 +1722,11 @@ fn rigid_group_member_joints(
         let member_frame = super::components::neutral_transform(member.frame.transform.rows());
         let (Some([first_operand, member_operand]), Ok(member_frame)) = (operands, member_frame)
         else {
-            projected.unprojected.push(ordinal + 2);
+            projected.unprojected.push(slot);
             continue;
         };
         let joint = ScopeJoint {
-            id: crate::record_ids::neutral_assembly_group_joint_id(scope, ordinal + 2),
+            id: crate::record_ids::neutral_assembly_group_joint_id(scope, slot),
             scope: scope.id.clone(),
             form: JointForm::Motion(ScopeMotion {
                 angle,
