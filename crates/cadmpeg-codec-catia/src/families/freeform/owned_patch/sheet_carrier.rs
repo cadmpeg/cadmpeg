@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
@@ -25,7 +24,7 @@ use crate::families::b2::records::{b2_sphere_geometry, b2_torus_geometry};
 use crate::families::consolidated::plane_record::plane_record;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
-use crate::wire::bytes::{allocation_reference, AllocationReference};
+use crate::wire::bytes::AllocationReference;
 use crate::wire::records::ConsolidatedRecord;
 
 use super::super::REVOLVED_CENTER_TOLERANCE_MM;

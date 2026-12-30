@@ -52,6 +52,8 @@ use crate::wire::records::{
 
 const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-6;
 const EPS_SAMPLE_AGREEMENT: f64 = 1.0e-6;
+/// The share of a point's magnitude that its rounding error can reach.
+const EPS_ROUNDING_RESIDUAL: f64 = 1.0e-12;
 const EPS_ENDPOINT_RANGE: f64 = 1.0e-6;
 const EPS_CIRCLE_ENDPOINT: f64 = 1.0e-9;
 const LIFT_TOLERANCE: f64 = 2.0e-3;
@@ -1996,6 +1998,8 @@ fn nurbs_carrier_offset_surface(
         return Ok(None);
     }
     let mut first = None::<FiniteReal>;
+    // The length of the largest rounding noise that stands for a zero offset.
+    let mut noise = None::<f64>;
     for (&[u, v], &anchor) in parameters.iter().zip(anchors) {
         let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
             Ok(partials) => partials,
@@ -2027,11 +2031,19 @@ fn nurbs_carrier_offset_surface(
         let Some(distance) = FiniteReal::new(distance) else {
             return Ok(None);
         };
-        if !residual_length.is_finite()
-            || !transverse_length.is_finite()
-            || transverse_length > EPS_TRANSVERSE_RESIDUAL * residual_length
-        {
+        if !residual_length.is_finite() || !transverse_length.is_finite() {
             return Ok(None);
+        }
+        if transverse_length > EPS_TRANSVERSE_RESIDUAL * residual_length {
+            let magnitude = [anchor.x, anchor.y, anchor.z, point.x, point.y, point.z]
+                .into_iter()
+                .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+            let floor = EPS_ROUNDING_RESIDUAL * magnitude;
+            if residual_length > floor {
+                return Ok(None);
+            }
+            noise = Some(noise.map_or(floor, |largest| largest.max(floor)));
+            continue;
         }
         if let Some(value) = first {
             if (distance.get() - value.get()).abs()
@@ -2043,7 +2055,13 @@ fn nurbs_carrier_offset_surface(
             first = Some(distance);
         }
     }
-    Ok(first)
+    Ok(match noise {
+        // A site of noise has no offset, so each other site must have none.
+        Some(floor) => first
+            .is_none_or(|value| value.get().abs() <= floor)
+            .then_some(FiniteReal::ZERO),
+        None => first,
+    })
 }
 
 fn pcurve_matches_circle(pcurve: &ConsolidatedPcurve, circle: &B2Circle) -> bool {

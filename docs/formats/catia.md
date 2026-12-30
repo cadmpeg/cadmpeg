@@ -1251,7 +1251,7 @@ Each side stores its jet in its own carrier's chart. The free side's carrier is 
 | plane                      | plane isometry | solved from the block's shared 3D loci |
 | any other kind             | none defined   | none                                   |
 
-The plane isometry is the one rigid motion of the parameter plane that carries every stored definition site onto the image of its shared locus in the target plane's chart. It exists when every shared locus lies on the target plane and the stored sites are not collinear. It applies to the stored positions, and its linear part alone applies to the stored first and second derivatives.
+The plane isometry is the one rigid motion of the parameter plane that carries every stored definition site onto the image of its shared locus in the target plane's chart. It exists when every shared locus lies on the target plane and the stored sites are not collinear. Collinear sites admit a rotation and a reflection; they give one isometry when every stored derivative is parallel to the line of the sites. It applies to the stored positions, and its linear part alone applies to the stored first and second derivatives.
 
 A side pcurve binds to a face's coedge only with an endpoint-lift witness: the pcurve's parameter-interval extremes, mapped through that face's carrier, reach the edge's two vertex positions in either order, within `0.01` mm widened by any stored edge, vertex, or face tolerance. A lifted consolidated 3D curve binds to the standard edge under the same endpoint witness, using the stored edge and vertex tolerances. A carrier with no geometry has no chart, admits no witness, and keeps the pairing. Each side takes the witness independently; a side without it is not bound.
 

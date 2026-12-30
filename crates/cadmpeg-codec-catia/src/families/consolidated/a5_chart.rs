@@ -65,7 +65,7 @@ pub(crate) fn a5_chart_boundaries(
         }
         match chart(data, carrier, sides) {
             Some(chart) => charts.push(chart),
-            None => unread.push(carrier.pos),
+            None => unread.push(carrier.byte_offset()),
         }
     }
     (charts, unread)

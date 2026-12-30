@@ -3629,6 +3629,14 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                                     Some(loci) => solve_planar_chart_rechart(
                                         admission.context(),
                                         &partner_points,
+                                        resolved.block.pcurves[partner].sites.iter().flat_map(
+                                            |site| {
+                                                [
+                                                    site.first_derivatives.get(),
+                                                    site.second_derivatives.get(),
+                                                ]
+                                            },
+                                        ),
                                         loci,
                                         standard_partner_geometry,
                                     )?,
@@ -3986,10 +3994,13 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
 }
 
 const CONSOLIDATED_SITE_TOLERANCE: f64 = 2e-3;
+/// The relative difference at which two motions give one derivative.
+const EPS_MOTION_DERIVATIVE: f64 = 1.0e-9;
 
 fn solve_planar_chart_rechart(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     sites: &[[f64; 2]],
+    derivatives: impl Iterator<Item = [f64; 2]> + Clone,
     loci: &[Point3],
     target: &SurfaceGeometry,
 ) -> Result<Option<ConsolidatedCarrierChart>, cadmpeg_core::CodecError> {
@@ -4129,10 +4140,27 @@ fn solve_planar_chart_rechart(
             continue;
         }
         if residual <= CONSOLIDATED_SITE_TOLERANCE {
-            if admissible.is_some() {
+            let Some(first) = &admissible else {
+                admissible = Some(chart);
+                continue;
+            };
+            // Sites on one line admit a rotation and a reflection. They are one
+            // answer when no stored value leaves that line.
+            let one_answer = sites.iter().all(|&site| {
+                let (a, b) = (first.point(site), chart.point(site));
+                (a[0] - b[0]).hypot(a[1] - b[1]) <= CONSOLIDATED_SITE_TOLERANCE
+            }) && derivatives.clone().all(|derivative| {
+                let (Some(a), Some(b)) =
+                    (first.derivative(derivative), chart.derivative(derivative))
+                else {
+                    return false;
+                };
+                (a[0] - b[0]).hypot(a[1] - b[1])
+                    <= EPS_MOTION_DERIVATIVE * derivative[0].hypot(derivative[1])
+            });
+            if !one_answer {
                 return Ok(None);
             }
-            admissible = Some(chart);
         }
     }
     Ok(admissible)
@@ -4534,7 +4562,9 @@ mod tests {
         target: &SurfaceGeometry,
     ) -> Option<ConsolidatedCarrierChart> {
         crate::test_support::with_service_context(|ctx| {
-            super::solve_planar_chart_rechart(ctx, sites, loci, target)
+            // A derivative across the line y = x: collinear sites on it stay ambiguous.
+            let across = std::iter::once([1.0, -1.0]);
+            super::solve_planar_chart_rechart(ctx, sites, across, loci, target)
         })
         .expect("solve planar chart rechart")
     }
