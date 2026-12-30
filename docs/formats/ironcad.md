@@ -656,8 +656,8 @@ decoder falls back to linear record scanning. A record name is the bytes
 `ff ff fe`, a `u8` count of UTF-16 code units, and that many little-endian
 UTF-16 code units. The count byte `0xff` is followed by the count as a `u16`.
 Every counted text behind this marker has this form. A marker with count `0`
-opens a record with an empty name when the header of a part copy record follows
-it, and no record otherwise.
+opens a record with an empty name when the header of a part copy record of a
+nonzero version follows it, and no record otherwise.
 
 The bytes `ff ff ff ff e1 ff` and a `u32` scene object identifier (§6) come
 before sibling records whose preceding node ended with `0xffffffff`.
@@ -684,7 +684,7 @@ A class `0x3de1004b` record is a **part copy record**. A version `2` part copy
 record holds the `ModelGUID` property, then a property set of class
 `0x3de1004a`, then the matrix. A version `1` part copy record holds the
 `ModelGUID` property and the matrix, and places one more occurrence of a part
-or an assembly. The decoder reads a named part copy record of another version as
+or an assembly. The decoder reads a part copy record of another version as
 a version `2` record and a class `0x3de1004a` record of another version as a
 version `2` or `3` record, and reports each with
 `ironcad/placement.record-version-unrecognized`. Scene object records of other classes come between feature

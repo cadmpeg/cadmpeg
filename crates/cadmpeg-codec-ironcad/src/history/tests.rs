@@ -1134,7 +1134,7 @@ fn a_construction_circle_of_no_radius_costs_only_that_curve() {
         radius: 0.0,
         construction: true,
     });
-    let (ir, held) = history(vec![boxed(1, shape, 0.0)]);
+    let (ir, held) = history(vec![boxed(1, shape, -25.0)]);
     assert!(held.is_some());
     assert!(matches!(operation(&ir, 0), FeatureOperation::Extrude(_)));
     assert_eq!(ir.design.sketch_entities.len(), 4);

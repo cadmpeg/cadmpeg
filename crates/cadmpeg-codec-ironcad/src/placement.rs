@@ -338,11 +338,12 @@ fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
 }
 
 /// The name of the record whose name marker is at `at`, and its end. A name is
-/// empty only in front of the header of a part copy record.
+/// empty only in front of the header of a part copy record of a nonzero version.
 fn record_name(payload: &[u8], at: usize) -> Option<(String, usize)> {
     marked_text(payload, at).filter(|(name, after)| {
         !name.is_empty()
-            || object_header(payload, *after).is_some_and(|(_, class)| class == PART_COPY_CLASS)
+            || object_header(payload, *after)
+                .is_some_and(|(version, class)| class == PART_COPY_CLASS && version != 0)
     })
 }
 

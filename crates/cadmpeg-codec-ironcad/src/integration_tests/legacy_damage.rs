@@ -128,7 +128,7 @@ fn a_child_without_a_part_object_is_reported() {
 fn a_placement_table_that_does_not_read_is_reported() {
     let mut shape_data = vec![0; 32];
     let good = part(&mut shape_data, &minimal_sat_plane());
-    let at = usize::try_from(good.place.0).unwrap();
+    let at = usize::try_from(good.place.0).unwrap() + crate::parameter_table::FRAME_PREFIX;
     shape_data[at..at + 4].copy_from_slice(&0x7777_u32.to_le_bytes());
     let contents = contents(&[(1, "Good", &good)]);
     let result = decode_scene(&[1], &contents, &shape_data);
@@ -165,7 +165,11 @@ fn a_damaged_brep_record_does_not_stop_the_walk() {
     brep.extend(sat_record(&sat));
     let brep = crate::test_support::framed_with(&brep, crate::frame::LEGACY_BLOCK_SIZE, 0x3_0000);
     let document = legacy_doc_data(0x14, 0.0254, "Inches", "in");
-    let bytes = scene_cfb(&[(BREP_DATA, &brep), (DOCUMENT_DATA, &document)]);
+    let bytes = scene_cfb(&[
+        (BREP_DATA, &brep),
+        (DOCUMENT_DATA, &document),
+        (SHAPE_DATA, &[0_u8; 4096]),
+    ]);
     let result = IronCadCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
