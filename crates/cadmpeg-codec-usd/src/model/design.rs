@@ -369,6 +369,7 @@ struct Reading<'r> {
     /// The first `Camera` prim below the prim.
     camera: Option<&'r Prim<'r>>,
     camera_issues: RefCell<Issues>,
+    camera_unread: RefCell<Vec<String>>,
 }
 
 impl Reading<'_> {
@@ -406,7 +407,8 @@ impl Reading<'_> {
 
     fn view_camera(&self, camera: &Prim<'_>) -> Result<Value, String> {
         let mut issues = self.camera_issues.borrow_mut();
-        let read = view::read(camera, self.units, &mut issues)?;
+        let mut unread = self.camera_unread.borrow_mut();
+        let read = view::read(camera, self.units, &mut issues, &mut unread)?;
         if issues.malformed.is_empty() {
             return Ok(read);
         }
@@ -971,6 +973,7 @@ impl Builder<'_, '_, '_, '_> {
                 units: self.scale,
                 camera,
                 camera_issues: RefCell::default(),
+                camera_unread: RefCell::default(),
             };
             let malformed = self.issues.malformed.get(since..).unwrap_or_default();
             let outcome = if malformed.is_empty() {
@@ -983,6 +986,12 @@ impl Builder<'_, '_, '_, '_> {
                 ))
             };
             self.issues.extend(reading.camera_issues.take());
+            for name in reading.camera_unread.take() {
+                let entry = self.tallies.unread_properties.entry(name).or_default();
+                *entry = entry.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("unread property count overflows")
+                })?;
+            }
             let names = resolver.named.take();
             let missing = resolver.missing.take();
             let outcome = outcome.and_then(|record| match missing.first() {

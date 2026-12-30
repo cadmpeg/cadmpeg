@@ -881,27 +881,15 @@ fn eval_nurbs_1d(
         let weight = *weights.get(idx).unwrap_or(&1.0);
         work.push([pt[0] * weight, pt[1] * weight, pt[2] * weight, weight]);
     }
-    for level in 1..=degree {
-        for ctrl_j in (level..=degree).rev() {
-            let idx = knot_idx - degree + ctrl_j;
-            let left = knots[idx];
-            let right = knots[idx + degree + 1 - level];
-            let denom = right - left;
-            let alpha = if denom.abs() <= 1.0e-18 {
-                0.0
-            } else {
-                (clamped - left) / denom
-            };
-            let prev = work[ctrl_j - 1];
-            let cur = work[ctrl_j];
-            work[ctrl_j] = [
-                (1.0 - alpha) * prev[0] + alpha * cur[0],
-                (1.0 - alpha) * prev[1] + alpha * cur[1],
-                (1.0 - alpha) * prev[2] + alpha * cur[2],
-                (1.0 - alpha) * prev[3] + alpha * cur[3],
-            ];
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(
+        degree,
+        knots,
+        knot_idx - degree,
+        clamped,
+        &mut work,
+        None,
+        1.0e-18,
+    )?;
     let out = work[degree];
     if !out[3].is_finite() || out[3].abs() <= 1.0e-18 {
         return None;

@@ -146,7 +146,7 @@ impl Serialize for FeatureHolePackageConstructionGroupLane {
             self.references.iter().map(|item| {
                 (
                     item.token.value(),
-                    item.token.raw(),
+                    cadmpeg_ir::native::bytes::NativeBytes::from(item.token.raw()),
                     Some(item.data_block.as_str()),
                     item.source_offset,
                 )

@@ -6,10 +6,10 @@ mod record_ends;
 mod region_tail;
 mod zero_runs;
 
-/// A u16 `0` can stand between two faces of a shell's list. It is no member. Before the first
-/// face, and in the list of another feature, it is a null member.
+/// A u16 `0` can stand between two faces of a list that is kept. It is no member. Before the
+/// first face, and in the list of another feature, it is a null member.
 #[test]
-fn a_shell_list_reads_a_face_after_a_face_and_two_zero_bytes() {
+fn a_kept_list_reads_a_face_after_a_face_and_two_zero_bytes() {
     let face = crate::test_support::carchive::inline_declaration("moCompFace_c");
     // The two members of the list: whether the read of the second one is that of the face, which
     // this stream does not hold whole, and how many members were kept.
@@ -26,7 +26,7 @@ fn a_shell_list_reads_a_face_after_a_face_and_two_zero_bytes() {
     };
     let (earlier, zeros) = (&[5, 0][..], &[0, 0][..]);
     assert_eq!(read("moShell_c", [earlier, zeros]), (true, 1));
-    assert_eq!(read("Fillet_c", [earlier, zeros]), (false, 2));
+    assert_eq!(read("Fillet_c", [earlier, zeros]), (true, 1));
     assert_eq!(read("moShell_c", [zeros, &[]]), (true, 1));
     assert_eq!(read("moChamfer_c", [earlier, zeros]), (false, 0));
 }

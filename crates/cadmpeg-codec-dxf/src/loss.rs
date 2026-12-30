@@ -16,6 +16,10 @@ pub(crate) enum DxfLossCode {
     EntityDegenerate,
     BlockReferenceInvalid,
     AcisPending,
+    AcisDecodeFailed,
+    AcisDecodePartial,
+    HatchFillNotTransferred,
+    CurveUnbounded,
 }
 }
 
@@ -43,6 +47,15 @@ impl DxfLossCode {
                 LossTaxonomy::GeometryNotTransferred,
             ),
             Self::AcisPending => ("acis.decode-pending", LossTaxonomy::GeometryNotTransferred),
+            Self::AcisDecodeFailed => ("acis.decode-failed", LossTaxonomy::GeometryNotTransferred),
+            Self::AcisDecodePartial => {
+                ("acis.decode-partial", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::HatchFillNotTransferred => (
+                "hatch.fill-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::CurveUnbounded => ("curve.unbounded", LossTaxonomy::GeometryNotTransferred),
         }
     }
 
@@ -78,6 +91,13 @@ mod tests {
                 "block.reference-invalid",
             ),
             (DxfLossCode::AcisPending, "acis.decode-pending"),
+            (DxfLossCode::AcisDecodeFailed, "acis.decode-failed"),
+            (DxfLossCode::AcisDecodePartial, "acis.decode-partial"),
+            (
+                DxfLossCode::HatchFillNotTransferred,
+                "hatch.fill-not-transferred",
+            ),
+            (DxfLossCode::CurveUnbounded, "curve.unbounded"),
         ];
         assert_eq!(DxfLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

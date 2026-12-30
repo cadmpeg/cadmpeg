@@ -13,9 +13,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{
-    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
-    DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
-    FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, DomeShape, Draft,
+    DraftAngle, DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile,
+    FilletSection, FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations,
+    ValueStation,
 };
 use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{
@@ -544,7 +545,8 @@ fn value_station(
     })
 }
 
-fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
+/// The faces that the scan of the lane reads for `operand`. The scan does not read the list
+fn scanned_faces(reader: &mut Reader<'_>, operand: &'static str) -> SetSelection {
     let walked = match &reader.context.read.faces(reader.record)[..] {
         [face] if face.hops.len() != 1 => reader.context.read.object_face(reader.record),
         _ => None,
@@ -552,24 +554,24 @@ fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
     let named = walked.and_then(|list| reader.named_face(&list));
     match named.and_then(|face| picks::named(std::iter::once(Some(face)))) {
         Some(face) => reader.selection(face),
-        None => reader.stored_faces("the faces a shell removes"),
+        None => reader.stored_faces(operand),
     }
 }
 
-/// The faces that a shell removes: the members of the first object list of its
-/// object.
-fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+/// The faces that a shell removes, or that a dome rises from: the members of
+/// the first object list of its object.
+fn listed_faces(reader: &mut Reader<'_>, operand: &'static str) -> SetSelection {
     let lists = fillet_lists(reader);
     let faces = lists.as_ref().and_then(|lists| lists.first());
     let faces = faces.filter(|faces| !faces.is_empty()).map(|faces| {
         faces.iter().map(|member| match member {
-            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            Some(face) if face.names_face() => reader.entity(face),
             _ => None,
         })
     });
     match faces.and_then(picks::named) {
         Some(faces) => reader.selection(faces),
-        None => scanned_faces(reader),
+        None => scanned_faces(reader, operand),
     }
 }
 
@@ -586,7 +588,7 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
             side,
         }),
-        ..ShellFeature::new(removed_faces(&mut reader))
+        ..ShellFeature::new(listed_faces(&mut reader, "the faces a shell removes"))
     }))
 }
 
@@ -754,10 +756,17 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn dome(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side and the form of a dome");
+    let plain = reader.context.read.plain_dome(reader.record);
+    if plain {
+        reader.out.plain_domes.push(reader.feature.id.clone());
+    } else {
+        reader.unread("the side and the form of a dome");
+    }
     FeatureOperation::Dome(Box::new(Dome {
         height: reader.size(&LENGTH, NonNegativeLength::new, "the height of a dome"),
-        ..Dome::new(reader.stored_faces("the faces of a dome"))
+        concave: plain.then_some(Dimension::Literal(false)),
+        shape: plain.then_some(DomeShape::Default),
+        ..Dome::new(listed_faces(&mut reader, "the faces of a dome"))
     }))
 }
 

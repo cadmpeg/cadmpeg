@@ -245,13 +245,11 @@ impl ExpansionBudget {
     }
 
     fn charge(value: &mut usize, amount: usize, limit: usize) -> bool {
-        match value.checked_add(amount) {
-            Some(requested) if requested <= limit => {
-                *value = requested;
-                true
-            }
-            _ => false,
-        }
+        let Some(requested) = crate::mesh::admit_within(*value, amount, limit) else {
+            return false;
+        };
+        *value = requested;
+        true
     }
 
     fn charge_budget(
@@ -413,6 +411,7 @@ pub(crate) struct DecodeContext<'a> {
     /// The object record of each transferred dimension that names a dimension
     /// style, and the style.
     dimension_styles: Vec<(usize, crate::wire::Uuid)>,
+    colliding_keys: std::collections::HashSet<&'a str>,
 }
 
 struct MeshBody {
@@ -441,12 +440,17 @@ impl<'a> DecodeContext<'a> {
         let session = expand.ctx();
 
         let mut object_candidates = HashMap::new();
+        let mut seen_keys = std::collections::HashSet::new();
+        let mut colliding_keys = std::collections::HashSet::new();
         for (source_order, object) in scan.objects.iter().enumerate() {
             if let Some(identity) = object.identity() {
                 object_candidates
                     .entry(identity.object_id)
                     .or_insert_with(Vec::new)
                     .push(source_order);
+                if !seen_keys.insert(identity.key.as_str()) {
+                    colliding_keys.insert(identity.key.as_str());
+                }
             }
         }
         let mut definition_candidates = HashMap::new();
@@ -485,6 +489,7 @@ impl<'a> DecodeContext<'a> {
             layouts,
             pending_details: Vec::new(),
             dimension_styles: Vec::new(),
+            colliding_keys,
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -1689,7 +1694,11 @@ impl<'a> DecodeContext<'a> {
 
         stack.push(definition_id);
 
-        path.push(identity.key.clone());
+        if self.colliding_keys.contains(identity.key.as_str()) {
+            path.push(format!("{}-{source_order}", identity.key));
+        } else {
+            path.push(identity.key.clone());
+        }
         let previous_display = self.instance_display;
         self.instance_display = Some(InstanceDisplay {
             color: identity
@@ -1865,6 +1874,47 @@ impl<'a> DecodeContext<'a> {
         }
         if transform.orientation().is_some_and(|sign| sign < 0.0) {
             turn_faces_over(ir, before);
+        }
+        let stretch_factor = transform.largest_stretch();
+        let mut lost_tolerances = Vec::new();
+        for edge in before
+            .added_mut::<Edge>(ir)
+            .ok_or_else(|| "instance decode removed existing edges".to_string())?
+        {
+            if !cadmpeg_ir::queries::body_placement::stretch_tolerance(
+                &mut edge.tolerance,
+                stretch_factor,
+            ) {
+                lost_tolerances.push(edge.id.as_str().to_owned());
+            }
+        }
+        for vertex in before
+            .added_mut::<Vertex>(ir)
+            .ok_or_else(|| "instance decode removed existing vertices".to_string())?
+        {
+            if !cadmpeg_ir::queries::body_placement::stretch_tolerance(
+                &mut vertex.tolerance,
+                stretch_factor,
+            ) {
+                lost_tolerances.push(vertex.id.as_str().to_owned());
+            }
+        }
+        for face in before
+            .added_mut::<Face>(ir)
+            .ok_or_else(|| "instance decode removed existing faces".to_string())?
+        {
+            if !cadmpeg_ir::queries::body_placement::stretch_tolerance(
+                &mut face.tolerance,
+                stretch_factor,
+            ) {
+                lost_tolerances.push(face.id.as_str().to_owned());
+            }
+        }
+        if !lost_tolerances.is_empty() {
+            self.report.phase_warnings.push(format_args!(
+                "instance: {} tolerance(s) left the finite range under placement scaling and were cleared",
+                lost_tolerances.len()
+            ));
         }
         for mesh in before
             .added_mut::<Tessellation>(ir)
@@ -2612,24 +2662,6 @@ impl<'a> DecodeContext<'a> {
             .push(format_args!("{class}: {message}"));
     }
 
-    fn charge_entities(
-        &mut self,
-        source_order: usize,
-        amount: usize,
-    ) -> Result<bool, cadmpeg_core::CodecError> {
-        let mut budget = self.expansion_budget;
-        if self.instance_selection.is_some() && !budget.entities(amount) {
-            self.scan_warning(source_order, format_args!("{ENTITY_BUDGET_EXCEEDED}"));
-            self.note_entity_cap();
-            return Ok(false);
-        }
-        self.expand
-            .ctx()
-            .charge_entities(u64_from_index(amount), "rhino_instance_entities")?;
-        self.expansion_budget = budget;
-        Ok(true)
-    }
-
     fn note_entity_cap(&mut self) {
         if let (Some(undo), Some(selected)) = (&mut self.expansion_undo, &self.instance_selection) {
             undo.capped.insert(selected.source_order);
@@ -2657,40 +2689,59 @@ impl<'a> DecodeContext<'a> {
         }
         match decoded {
             crate::curves::DecodedGeometry::Point { position, scaled } => {
-                if !self.charge_entities(source_order, 5)? {
-                    return Ok(false);
-                }
                 let ids = unplaced::object_body_ids(&key);
                 let body_id = ids.body.clone();
-                let point_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::PointId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-                        key.clone(),
-                    ))
-                }?;
-                let vertex_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::VertexId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-                        key.clone(),
-                    ))
-                }?;
-                self.session.append_geometry_mut()?.points.push(Point::new(
-                    point_id.clone(),
-                    position,
-                    Some(association.clone()),
-                ));
-                self.session
-                    .append_geometry_mut()?
-                    .vertices
-                    .push(Vertex::new(vertex_id.clone(), point_id.clone()));
-                push_point_body(
-                    self.session.append_geometry_mut()?,
-                    ids.clone(),
-                    vec![vertex_id.clone()],
-                    display,
+                let point_id = cadmpeg_ir::ids::PointId::compose(
+                    &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
+                    key.clone(),
                 );
-                self.annotate_point_topology(&point_id, &vertex_id, &ids, scaled);
-                self.append_link(source_order, body_id.as_str())?;
+                let vertex_id = cadmpeg_ir::ids::VertexId::compose(
+                    &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
+                    key.clone(),
+                );
+                let point_exactness = if scaled {
+                    Exactness::Derived
+                } else {
+                    Exactness::ByteExact
+                };
+                let result =
+                    self.validate_candidate_fallible(|candidate, candidate_annotations| {
+                        candidate.geometry.points.push(Point::new(
+                            point_id.clone(),
+                            position,
+                            Some(association.clone()),
+                        ));
+                        candidate
+                            .geometry
+                            .vertices
+                            .push(Vertex::new(vertex_id.clone(), point_id.clone()));
+                        push_point_body(
+                            &mut candidate.geometry,
+                            ids.clone(),
+                            vec![vertex_id.clone()],
+                            display,
+                        );
+                        candidate_annotations.exactness(&point_id, point_exactness);
+                        for id in [
+                            cadmpeg_ir::annotations::AnnotationKey::from(&vertex_id),
+                            cadmpeg_ir::annotations::AnnotationKey::from(&ids.shell),
+                            cadmpeg_ir::annotations::AnnotationKey::from(&ids.region),
+                            cadmpeg_ir::annotations::AnnotationKey::from(&ids.body),
+                        ] {
+                            candidate_annotations.exactness(id, Exactness::Derived);
+                        }
+                        Ok::<_, CandidateError>(())
+                    });
+                match result {
+                    Ok(()) => self.append_link(source_order, body_id.as_str())?,
+                    Err(CandidateError::Codec(error)) => return Err(error),
+                    Err(error) => {
+                        self.report
+                            .phase_warnings
+                            .push(format!("point candidate rejected: {error}"));
+                        return Ok(false);
+                    }
+                }
             }
             crate::curves::DecodedGeometry::PointCloud(cloud) => {
                 let crate::curves::PointCloud {
@@ -2702,71 +2753,61 @@ impl<'a> DecodeContext<'a> {
                 self.report
                     .phase_warnings
                     .append_prefixed(warnings, format_args!("{}", identity.record_id()));
-                let Some(entity_count) = points
-                    .len()
-                    .checked_mul(2)
-                    .and_then(|count| count.checked_add(3))
-                else {
-                    self.scan_warning(
-                        source_order,
-                        format_args!("point-cloud entity count overflow"),
-                    );
-                    return Ok(false);
-                };
-                if !self.charge_entities(source_order, entity_count)? {
-                    return Ok(false);
-                }
-                let ids = unplaced::object_body_ids(&key);
-                let body_id = ids.body.clone();
-
-                let mut vertices = Vec::new();
-
-                let point_start = self.session.document().geometry.points.len();
-                for (index, position) in points.into_iter().enumerate() {
-                    let point_key = key.clone().then(cadmpeg_ir::identity_key!(".")).then(index);
-                    let point_id = cadmpeg_ir::ids::PointId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-                        point_key,
-                    );
-
-                    let vertex_key = key.clone().then(cadmpeg_ir::identity_key!(".")).then(index);
-                    let vertex_id = cadmpeg_ir::ids::VertexId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-                        vertex_key,
-                    );
-                    self.session.append_geometry_mut()?.points.push(Point::new(
-                        point_id.clone(),
-                        position,
-                        Some(association.clone()),
-                    ));
-                    self.session
-                        .append_geometry_mut()?
-                        .vertices
-                        .push(Vertex::new(vertex_id.clone(), point_id));
-                    vertices.push(vertex_id);
-                }
-                if vertices.is_empty() {
+                if points.is_empty() {
                     self.scan_warning(
                         source_order,
                         format_args!("{}", cadmpeg_ir::members::BodySelectionError::Empty),
                     );
                     return Ok(false);
                 }
-                push_point_body(self.session.append_geometry_mut()?, ids, vertices, display);
-                let mut annotations =
-                    AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
-                for point in &self.session.document().geometry.points[point_start..] {
-                    annotations.exactness(
-                        &point.id,
-                        if scaled {
-                            Exactness::Derived
-                        } else {
-                            Exactness::ByteExact
-                        },
-                    );
+                let ids = unplaced::object_body_ids(&key);
+                let body_id = ids.body.clone();
+                let point_exactness = if scaled {
+                    Exactness::Derived
+                } else {
+                    Exactness::ByteExact
+                };
+                let result =
+                    self.validate_candidate_fallible(|candidate, candidate_annotations| {
+                        let mut vertices = Vec::with_capacity(points.len());
+                        for (index, position) in points.into_iter().enumerate() {
+                            let point_key =
+                                key.clone().then(cadmpeg_ir::identity_key!(".")).then(index);
+                            let point_id = cadmpeg_ir::ids::PointId::compose(
+                                &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
+                                point_key,
+                            );
+                            let vertex_key =
+                                key.clone().then(cadmpeg_ir::identity_key!(".")).then(index);
+                            let vertex_id = cadmpeg_ir::ids::VertexId::compose(
+                                &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
+                                vertex_key,
+                            );
+                            candidate_annotations.exactness(&point_id, point_exactness);
+                            candidate.geometry.points.push(Point::new(
+                                point_id.clone(),
+                                position,
+                                Some(association.clone()),
+                            ));
+                            candidate
+                                .geometry
+                                .vertices
+                                .push(Vertex::new(vertex_id.clone(), point_id));
+                            vertices.push(vertex_id);
+                        }
+                        push_point_body(&mut candidate.geometry, ids, vertices, display);
+                        Ok::<_, CandidateError>(())
+                    });
+                match result {
+                    Ok(()) => self.append_link(source_order, body_id.as_str())?,
+                    Err(CandidateError::Codec(error)) => return Err(error),
+                    Err(error) => {
+                        self.report
+                            .phase_warnings
+                            .push(format!("point-cloud candidate rejected: {error}"));
+                        return Ok(false);
+                    }
                 }
-                self.annotations = annotations.build();
-                self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::Curve { curve } => {
                 curve.append_warnings(
@@ -2831,29 +2872,34 @@ impl<'a> DecodeContext<'a> {
                     crate::surfaces::DecodedSurface::Typed {
                         geometry, derived, ..
                     } => {
-                        if !self.charge_entities(source_order, 1)? {
-                            return Ok(false);
-                        }
-                        let surface_id = {
-                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-                                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                                key.clone(),
-                            ))
-                        }?;
-                        self.session.append_geometry_mut()?.surfaces.push(Surface {
-                            source_object: Some(association.clone()),
-                            ..Surface::new(surface_id.clone(), geometry.into_geometry())
-                        });
-                        set_exactness(
-                            &mut self.annotations,
-                            &surface_id,
-                            if derived {
-                                Exactness::Derived
-                            } else {
-                                Exactness::ByteExact
-                            },
+                        let surface_id = cadmpeg_ir::ids::SurfaceId::compose(
+                            &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                            key.clone(),
                         );
-                        self.append_link(source_order, surface_id.as_str())?;
+                        let exactness = if derived {
+                            Exactness::Derived
+                        } else {
+                            Exactness::ByteExact
+                        };
+                        let result =
+                            self.validate_candidate_fallible(|candidate, candidate_annotations| {
+                                candidate.geometry.surfaces.push(Surface {
+                                    source_object: Some(association.clone()),
+                                    ..Surface::new(surface_id.clone(), geometry.into_geometry())
+                                });
+                                candidate_annotations.exactness(&surface_id, exactness);
+                                Ok::<_, CandidateError>(())
+                            });
+                        match result {
+                            Ok(()) => self.append_link(source_order, surface_id.as_str())?,
+                            Err(CandidateError::Codec(error)) => return Err(error),
+                            Err(error) => {
+                                self.report
+                                    .phase_warnings
+                                    .push(format!("surface candidate rejected: {error}"));
+                                return Ok(false);
+                            }
+                        }
                     }
                     crate::surfaces::DecodedSurface::Procedural {
                         geometry,
@@ -3065,29 +3111,6 @@ impl<'a> DecodeContext<'a> {
         Ok(true)
     }
 
-    fn annotate_point_topology(
-        &mut self,
-        point: &cadmpeg_ir::ids::PointId,
-        vertex: &cadmpeg_ir::ids::VertexId,
-        ids: &WireBodyIds,
-        scaled: bool,
-    ) {
-        let point_exactness = if scaled {
-            Exactness::Derived
-        } else {
-            Exactness::ByteExact
-        };
-        set_exactness(&mut self.annotations, point, point_exactness);
-        for id in [
-            cadmpeg_ir::annotations::AnnotationKey::from(vertex),
-            cadmpeg_ir::annotations::AnnotationKey::from(&ids.shell),
-            cadmpeg_ir::annotations::AnnotationKey::from(&ids.region),
-            cadmpeg_ir::annotations::AnnotationKey::from(&ids.body),
-        ] {
-            set_exactness(&mut self.annotations, id, Exactness::Derived);
-        }
-    }
-
     fn commit_mesh(
         &mut self,
         source_order: usize,
@@ -3099,8 +3122,29 @@ impl<'a> DecodeContext<'a> {
         let Some(identity) = object.identity() else {
             return Ok(false);
         };
-        if !self.charge_entities(source_order, 1)? {
-            return Ok(false);
+        let id = mesh.tessellation.id.to_string();
+        let key = cadmpeg_ir::annotations::AnnotationKey::from(&mesh.tessellation.id);
+        let mut tessellation = mesh.tessellation;
+        tessellation.source_object = Some(self.source_association(identity)?);
+        let exactness = if mesh.scaled || mesh.quad_count != 0 {
+            Exactness::Derived
+        } else {
+            Exactness::ByteExact
+        };
+        let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
+            candidate.model.tessellations.push(tessellation);
+            candidate_annotations.exactness(key, exactness);
+            Ok::<_, CandidateError>(())
+        });
+        match result {
+            Ok(()) => {}
+            Err(CandidateError::Codec(error)) => return Err(error),
+            Err(error) => {
+                self.report
+                    .phase_warnings
+                    .push(format!("mesh candidate rejected: {error}"));
+                return Ok(false);
+            }
         }
         for mut loss in mesh.losses {
             loss.message = format!("{}: {}", identity.record_id(), loss.message);
@@ -3109,10 +3153,6 @@ impl<'a> DecodeContext<'a> {
         self.report
             .phase_warnings
             .append_prefixed(mesh.warnings, format_args!("{}", identity.record_id()));
-        let id = mesh.tessellation.id.to_string();
-        let key = cadmpeg_ir::annotations::AnnotationKey::from(&mesh.tessellation.id);
-        let mut tessellation = mesh.tessellation;
-        tessellation.source_object = Some(self.source_association(identity)?);
         let display = self.object_display(identity);
         self.mesh_bodies.insert(
             id.clone(),
@@ -3120,19 +3160,6 @@ impl<'a> DecodeContext<'a> {
                 name: cadmpeg_core::text::NonBlankString::new(identity.name.clone()),
                 color: display.color,
                 visible: display.visible,
-            },
-        );
-        self.session
-            .append_model_mut()?
-            .tessellations
-            .push(tessellation);
-        set_exactness(
-            &mut self.annotations,
-            key,
-            if mesh.scaled || mesh.quad_count != 0 {
-                Exactness::Derived
-            } else {
-                Exactness::ByteExact
             },
         );
         if mesh.ngon_count != 0 {
@@ -4089,7 +4116,7 @@ impl BrepDraft {
 pub(crate) fn admit_brep_draft(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     tolerances: cadmpeg_ir::units::Tolerances,
-    staged: BrepDraft,
+    mut staged: BrepDraft,
 ) -> Result<BrepDraft, cadmpeg_core::CodecError> {
     if !matches!(staged.kind, BrepTransferKind::FullTopology) {
         return Ok(staged);
@@ -4108,9 +4135,126 @@ pub(crate) fn admit_brep_draft(
         return Ok(staged);
     }
     let findings = validation_findings(&report);
+    if let Some((dropped_by_coedge, unreferenced_pcurves)) =
+        drop_failing_coedge_pcurves(&mut candidate.geometry, &report)
+    {
+        let recheck = cadmpeg_check::validate::admit::admit_with_annotations(
+            ctx,
+            &candidate,
+            &cadmpeg_ir::Annotations::default(),
+            cadmpeg_check::validate::admit::DRAFT_CORE,
+        )?;
+        if recheck.is_ok() {
+            *staged.draft.geometry_mut() = candidate.geometry;
+            if !unreferenced_pcurves.is_empty() {
+                staged
+                    .links
+                    .retain(|id| !unreferenced_pcurves.contains(id.as_str()));
+                staged
+                    .draft
+                    .retain_exactness(|id| !unreferenced_pcurves.contains(id));
+            }
+            for (coedge_id, pcurves, reason) in dropped_by_coedge {
+                staged.warnings.push_coded(
+                    RhinoLossCode::TrimPcurveDropped,
+                    format_args!(
+                        "dropped pcurve(s) [{}] from coedge {coedge_id} while keeping the Brep \
+                         body: {reason}",
+                        pcurves.join(", "),
+                    ),
+                );
+            }
+            return Ok(staged);
+        }
+    }
     Ok(staged.free_carrier_fallback(format_args!(
         "Brep failed geometric consistency validation: {findings}"
     )))
+}
+
+const PCURVE_MISS_RULE: &str = "geometry_consistency.pcurve-mapped-through-face-surface-misses";
+const PCURVE_AGAINST_RULE: &str = "geometry_consistency.pcurve-interval-runs-against-coedge";
+
+type DroppedPcurves = (
+    Vec<(String, Vec<String>, String)>,
+    std::collections::BTreeSet<String>,
+);
+
+fn drop_failing_coedge_pcurves(
+    geometry: &mut cadmpeg_ir::brep::Topology,
+    report: &cadmpeg_ir::report::check::ValidationReport,
+) -> Option<DroppedPcurves> {
+    let coedge_ids: std::collections::HashSet<&str> = geometry
+        .coedges
+        .iter()
+        .map(|coedge| coedge.id.as_str())
+        .collect();
+    let mut failing: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for finding in &report.findings {
+        if finding.severity != cadmpeg_ir::report::Severity::Error {
+            continue;
+        }
+        let rule = finding.rule.as_str();
+        if rule != PCURVE_MISS_RULE && rule != PCURVE_AGAINST_RULE {
+            return None;
+        }
+        let entity = finding.entity.as_deref()?;
+        if !coedge_ids.contains(entity) {
+            return None;
+        }
+        failing
+            .entry(entity.to_owned())
+            .or_default()
+            .push(finding.message.clone());
+    }
+    if failing.is_empty() {
+        return None;
+    }
+    let mut dropped_by_coedge = Vec::new();
+    let mut candidate_pcurves = std::collections::BTreeSet::new();
+    for coedge in &mut geometry.coedges {
+        let Some(reasons) = failing.remove(coedge.id.as_str()) else {
+            continue;
+        };
+        if coedge.pcurves.is_empty() {
+            return None;
+        }
+        let pcurves: Vec<String> = coedge
+            .pcurves
+            .drain(..)
+            .map(|use_| {
+                let id = use_.pcurve.as_str().to_owned();
+                candidate_pcurves.insert(id.clone());
+                id
+            })
+            .collect();
+        dropped_by_coedge.push((coedge.id.as_str().to_owned(), pcurves, reasons.join("; ")));
+    }
+    if dropped_by_coedge.is_empty() || !failing.is_empty() {
+        return None;
+    }
+    let mut still_used = std::collections::HashSet::new();
+    for coedge in &geometry.coedges {
+        for use_ in &coedge.pcurves {
+            still_used.insert(use_.pcurve.as_str());
+        }
+    }
+    for loop_ in &geometry.loops {
+        for use_ in loop_.vertex_pcurves() {
+            still_used.insert(use_.pcurve.as_str());
+        }
+    }
+    let unreferenced: std::collections::BTreeSet<String> = candidate_pcurves
+        .into_iter()
+        .filter(|id| !still_used.contains(id.as_str()))
+        .collect();
+    if !unreferenced.is_empty() {
+        geometry
+            .pcurves
+            .retain(|pcurve| !unreferenced.contains(pcurve.id.as_str()));
+    }
+    Some((dropped_by_coedge, unreferenced))
 }
 
 fn stage_brep_carriers(
@@ -4935,11 +5079,12 @@ fn interval_is_stated(domain: crate::settings::Interval) -> bool {
 }
 
 fn spline_domain(curve: &PcurveNurbs) -> Option<[f64; 2]> {
-    let knots = curve.knots().as_slice();
-    let degree = usize::try_from(curve.degree()).ok()?;
-    let start = *knots.get(degree)?;
-    let end = *knots.get(curve.pole_rows().count())?;
-    (start < end).then_some([start, end])
+    cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+        curve.degree(),
+        curve.knots().as_slice(),
+        curve.pole_rows().count(),
+    )
+    .filter(|[start, end]| start < end)
 }
 
 fn edge_vertices(

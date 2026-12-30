@@ -268,7 +268,7 @@ pub(crate) fn project(
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         roots,
-        occurrences: joints.grounded,
+        occurrences: joints.occurrences,
         current,
         ..DesignScope::new(definition)
     };
