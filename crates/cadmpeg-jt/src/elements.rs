@@ -184,54 +184,81 @@ pub fn read_object_ids(encoded: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// Vertex-shape data version carried by a JT 9 tri-strip shape node.
+/// Schema version paired with the extra field introduced by version 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JtVertexVersion {
-    /// Version 1 (100-byte family block).
+pub enum JtVersioned<T> {
+    /// Version 1 without the version-2 field.
     One,
-    /// Version 2 (108-byte family block with repeated `vertex_bindings`).
-    Two(u64),
+    /// Version 2 carrying its required value.
+    Two(T),
 }
+
+impl<T> JtVersioned<T> {
+    /// Validates a `(version, optional_value)` wire pair.
+    ///
+    /// # Errors
+    /// Returns `err` for any version other than 1 (without value) or 2 (with a valid value).
+    pub fn from_wire<W>(
+        version: u16,
+        value: Option<W>,
+        parse: impl FnOnce(W) -> Result<T, &'static str>,
+        err: &'static str,
+    ) -> Result<Self, &'static str> {
+        match (version, value) {
+            (1, None) => Ok(Self::One),
+            (2, Some(value)) => Ok(Self::Two(parse(value)?)),
+            _ => Err(err),
+        }
+    }
+
+    /// Splits into `(version_number, optional_value)` for wire serialization.
+    #[must_use]
+    pub fn into_wire_with<W>(self, map: impl FnOnce(T) -> W) -> (u16, Option<W>) {
+        match self {
+            Self::One => (1, None),
+            Self::Two(value) => (2, Some(map(value))),
+        }
+    }
+}
+
+/// Vertex-shape data version carried by a JT 9 tri-strip shape node.
+pub type JtVertexVersion = JtVersioned<u64>;
 
 impl TryFrom<(u16, Option<u64>)> for JtVertexVersion {
     type Error = &'static str;
     fn try_from((version, bindings): (u16, Option<u64>)) -> Result<Self, Self::Error> {
-        match (version, bindings) {
-            (1, None) => Ok(Self::One),
-            (2, Some(bindings)) => Ok(Self::Two(bindings)),
-            _ => Err("vertex_version/version_2_vertex_bindings: version 1 has no repeated bindings and version 2 requires them"),
-        }
+        Self::from_wire(
+            version,
+            bindings,
+            Ok,
+            "vertex_version/version_2_vertex_bindings: version 1 has no repeated bindings and version 2 requires them",
+        )
     }
 }
 
 impl JtVertexVersion {
     /// Splits into `(version_number, optional_v2_bindings)` for wire serialization.
     #[must_use]
-    pub const fn into_wire(self) -> (u16, Option<u64>) {
-        match self {
-            Self::One => (1, None),
-            Self::Two(bindings) => (2, Some(bindings)),
-        }
+    pub fn into_wire(self) -> (u16, Option<u64>) {
+        self.into_wire_with(|bindings| bindings)
     }
 }
 
 /// Material-attribute schema version and optional version-2 reflectivity.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum JtMaterialVersion {
-    /// Version 1 (79-byte body, no reflectivity).
-    One,
-    /// Version 2 (83-byte body with unit reflectivity).
-    Two(UnitBinary32),
-}
+pub type JtMaterialVersion = JtVersioned<UnitBinary32>;
 
 impl TryFrom<(u16, Option<f32>)> for JtMaterialVersion {
     type Error = &'static str;
     fn try_from((version, reflectivity): (u16, Option<f32>)) -> Result<Self, Self::Error> {
-        match (version, reflectivity) {
-            (1, None) => Ok(Self::One),
-            (2, Some(value)) => Ok(Self::Two(UnitBinary32::try_from(value).map_err(|_| "reflectivity: expected a finite fraction in 0..=1")?)),
-            _ => Err("version/reflectivity: version 1 has no reflectivity and version 2 requires a finite fraction in 0..=1"),
-        }
+        Self::from_wire(
+            version,
+            reflectivity,
+            |value| {
+                UnitBinary32::try_from(value)
+                    .map_err(|_| "reflectivity: expected a finite fraction in 0..=1")
+            },
+            "version/reflectivity: version 1 has no reflectivity and version 2 requires a finite fraction in 0..=1",
+        )
     }
 }
 
@@ -239,10 +266,7 @@ impl JtMaterialVersion {
     /// Splits into `(version_number, optional_reflectivity)` for wire serialization.
     #[must_use]
     pub fn into_wire(self) -> (u16, Option<f32>) {
-        match self {
-            Self::One => (1, None),
-            Self::Two(value) => (2, Some(value.into())),
-        }
+        self.into_wire_with(Into::into)
     }
 }
 

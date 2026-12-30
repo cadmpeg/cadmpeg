@@ -64,6 +64,21 @@ combinations and the admitted geometry and feature-family matrix have not
 been fixed. Until that matrix is closed and exercised by representative
 fixtures, scores above L1 remain blocked.
 
+### Colors and layers
+
+The reader projects referenced `NeuPrtSld` color rows as appearances and
+bindings to the part definition by assumption, or to a unique face.
+The part-owner assumption has its own loss note. Readable colors with no
+readable owner stay native with a loss note.
+Unknown component values remain native and charge a loss. `DispDataColor`
+labels use a unique complete-value match with an assumption note.
+Synthetic tests cover named and positional rows, scalar-lane restrictions,
+replay bounds, split faces, conflicting references, incomplete tables, and
+unmatched or ambiguous labels.
+The layer tables and saved layer states remain native. Appearance precedence,
+surface-side order, nonempty properties, textures, and ASCII display-color
+projection are not read.
+
 ### Release checks
 
 All seven saves select `creo:nd`. Each has three `ND:0:<Name>:1` entries for
@@ -189,6 +204,7 @@ that gate.
 | Hole owners and generators | Explicit hole owners pair plane/cylinder samples to prove circular edge intervals and complete cap pcurves under bounded-carrier, sample-agreement, endpoint, and strict-ordering predicates. Hole generators pair two partial cylinder domains with matching endpoints, a shared angular boundary, opposing interiors, bounded full-chart travel, and the rotation placement gate. | `geometry.hole-circle-interval-unresolved` (curve and offset); `geometry.hole-generator-unresolved`; remaining small scalar forms in SE-15. |
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
 | Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
+| Ruled side faces | Positional and first labelled `ruled_srf` rows read `arc_z` and `line` rails with at least one arc. Lines run over their arc rail's parameter interval. Rail and ruling boundaries require agreement between stored chart paths and solved vertices. The common face and shell gates admit the closed material body. | Synthetic tests cover both rail orders and row forms, reversed lines, shifted parameter bounds, conflicting paths, two-line and truncated-row refusal, and closed-body transfer. `creo/geometry.ruled-arc-end-bound-assumed` reports the half-turn upper-bound assumption. Other rail and chart forms remain in GS-32. |
 
 - Complete binary type-40 interpolation rows transfer bicubic NURBS carriers
   from their six arrays. Named extents and positional extent overrides are
@@ -519,9 +535,26 @@ that gate.
   tolerance segment. An annotation dimension's two attachment links select the
   faces of their surfaces, or for two edges each edge's face that the other
   edge does not bound; a tolerance attached to that dimension uses the same
-  faces. Other datum-feature and geometric-target associations and tolerance
-  modifiers remain unresolved. Failed compressed
+  faces. Type-4 stacked frames and type-5 dimension leaders use the selected
+  annotation's targets with an inference loss. Segment texts transfer zone
+  forms, material and state modifiers, projected lengths, profile displacement,
+  maximum values, and unit areas. Conflicts and unread suffixes retain native
+  text and name the affected segment in a loss. Displayed tangent symbols take
+  precedence over clear logical fields with `pmi.tangent-plane-display-assumed`. Composite segments retain their
+  grouping and separate datum systems. Other datum-feature and geometric-target
+  associations remain unresolved. Failed compressed
   expansions retain their existing unresolved classification.
+- Datum-tag and definition slot joins count intervening and trailing nulls.
+  Each tag selects its stored definition slot, including the first tag.
+  Additional tag text transfers separately. Unread rows keep the label roster
+  incomplete and do not discard later readable labels.
+- The counted `Notes.notes` rows supply full multiline note text, displayed
+  dimension slots, and single edge or surface leaders. Attribute-only text
+  remains readable with losses for incomplete content and leaders. Prefix and
+  displayed-reference text joins charge `pmi.note-text-assumed`. Stored
+  `&ad<n>` references join typed dimension slots. Dimension callouts retain
+  their displayed dimension semantics. Symbol names transfer with a loss for
+  unread definition geometry. Every omitted note target names its owner.
 - Count-selected curve frames retain their exact parameter bodies and literal
   topology references. When count evidence is necessary to fix a boundary, the
   generic Native scalar view exposes only literal zero slots as numeric tokens.
@@ -789,6 +822,15 @@ that gate.
   uniquely identified ordinary segment row from an incomplete segment table.
   Profile chains, model-space placement, and whole-table topology continue to
   require the complete-table proof.
+- Section arcs with `arcorient=0` run counterclockwise from their first point
+  to their second. Solved segments, saved entities, trimmed carriers, midpoint
+  constraints, endpoint references, and profile uses share that order. Other
+  orientation values remain undrawn. Saved-arc `t0` and `t1` read angular
+  literals, replaced-byte forms, and positive scalar forms. A parameter that
+  disagrees with its endpoint angle leaves the saved arc native and reports
+  `geometry.section-segment-unresolved`. Synthetic cases cover a closed rounded
+  corner with a quarter turn, agreeing and conflicting saved angles, incomplete
+  angular tokens, and an undrawn orientation-one arc.
 - A unique ordinary arc row with complete center and endpoint coordinates adds
   its consistent radius to radius solving despite an incomplete segment table;
   active complete equal-radius incidences use that row's radius reference.
@@ -1511,3 +1553,12 @@ off-plane endpoints. They also cover short edges with and without a stored
 direction, the signed forms in a two-row body, and separate loop regions. The
 refused region cases are a path outside the accuracy, an absent accuracy, loops
 that are too near, and a loop that goes round the cylinder.
+
+### Section scalar positions
+
+Variable, dimension, and saved-entity fields use the bounded section scalar
+language. Synthetic tests cover signed eight-byte forms, seven-byte DICT
+heads, small-value forms, constants, adjusted constants, tokens without a
+value, and short-image refusals. They cover angle constants in both slots of
+labeled and positional dimension rows of angle and other types. Saved line endpoints and `var_arr` values share
+that reader.

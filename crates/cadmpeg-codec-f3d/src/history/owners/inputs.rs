@@ -181,6 +181,7 @@ pub(super) fn read(
     sketches: &Sketches,
     features: &[Owned],
     parameters: &[crate::design::parameters::Parameter],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<BTreeSet<usize>>, CodecError> {
     let index = Index::new(native, sketches, features);
     let history = ScopeHistoryGraph::new(
@@ -209,8 +210,17 @@ pub(super) fn read(
     let held = |scope: &DesignParameterScope| feature(scope).is_some();
     for (&(stream, _), &(position, scope)) in &index.scopes {
         let consumed = &mut consumed[position];
-        if let ScopeHistoryPredecessor::Scope(before) = history.predecessor(scope, held)? {
-            consumed.extend(feature(before));
+        match history.predecessor(scope, held)? {
+            ScopeHistoryPredecessor::Scope(before) => {
+                consumed.extend(feature(before));
+            }
+            ScopeHistoryPredecessor::Cyclic => {
+                losses.push(crate::loss::F3dLossCode::HistoryStateUnread.note(format!(
+                    "Scope {} has a cyclic history-state dependency; its preceding feature is left unresolved.",
+                    scope.id
+                )));
+            }
+            ScopeHistoryPredecessor::None | ScopeHistoryPredecessor::Ambiguous => {}
         }
         if let Some(point) = scope.work_point_construction() {
             for input in point.rule.inputs() {
@@ -324,4 +334,54 @@ pub(super) fn read(
         consumed.remove(&position);
     }
     Ok(consumed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cyclic_scope_history_dependency_emits_loss_without_failing_decode() {
+        let scope = |record_index: u32, current: i64, previous: i64| {
+            let mut scope = DesignParameterScope::try_empty(
+                &format!("f3d:stream:design-parameter-scope#{record_index}"),
+                DesignFeatureKind::Extrude,
+                record_index,
+            )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(current);
+                    draft.previous_history_state_id = Some(previous);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope
+        };
+        let native = F3dNative {
+            design_parameter_scopes: vec![scope(1, 5, 7), scope(2, 7, 5), scope(3, 9, 7)],
+            ..F3dNative::default()
+        };
+        let feature = Owned {
+            scope: 2,
+            id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:stream:feature#3").unwrap(),
+            owner: None,
+            outputs: Vec::new(),
+            placed: None,
+            sketch: None,
+            partial: false,
+            consumed: None,
+            recorded: Vec::new(),
+            stated: false,
+            changes_history: true,
+        };
+        let mut losses = Vec::new();
+        let consumed = read(&native, &Sketches::default(), &[feature], &[], &mut losses)
+            .expect("cycle must not fail decode");
+        assert_eq!(consumed.len(), 1);
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::HistoryStateUnread.kind()
+                && loss.message.contains("cyclic history-state dependency")
+        }));
+    }
 }

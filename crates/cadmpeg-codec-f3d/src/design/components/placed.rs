@@ -45,6 +45,7 @@ pub(crate) fn read(
     sources: &Sources<'_>,
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
+    let mirrored = mirrored_paths(scopes);
     for scope in scopes {
         if !timeline_scopes.contains(&scope.id) {
             continue;
@@ -56,7 +57,11 @@ pub(crate) fn read(
                 .and_then(|run| repeated(scope, run, sources)),
             DesignScopePayload::ComponentInsert(_) => inserted(scope, sources, &mut losses),
             DesignScopePayload::DerivedInstance(stored) => {
-                Some(derived(scope, stored.as_ref(), sources, &mut losses))
+                let mut placed = derived(scope, stored.as_ref(), sources, &mut losses);
+                placed.mirror_seed = stored
+                    .as_ref()
+                    .and_then(|stored| mirror_seed(scope, stored, &mirrored, sources, &mut losses));
+                Some(placed)
             }
             DesignScopePayload::CopyPaste(Some(operation)) => {
                 copied(scope, operation, sources, &mut losses)
@@ -93,8 +98,8 @@ fn inserted(
                 scope.id
             )));
             return Some(DesignPlacedOccurrences {
-                occurrences: Vec::new(),
                 unjoined: vec![u64::from(scope.record_index)],
+                ..DesignPlacedOccurrences::default()
             });
         }
     };
@@ -123,6 +128,7 @@ fn inserted(
         DesignPlacedOccurrences {
             occurrences: Vec::new(),
             unjoined: vec![u64::from(scope.record_index)],
+            mirror_seed: None,
         }
     })
 }
@@ -148,21 +154,7 @@ fn derived(
             .relation
             .as_ref()
             .and_then(|relation| relation.carrier.as_ref())
-            .map(|carrier| {
-                crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid)
-            })
-            .and_then(|id| {
-                let key = cadmpeg_ir::ids::Identity::from(id.clone())
-                    .key()
-                    .as_str()
-                    .to_ascii_lowercase();
-                if sources.paths.ambiguous(stream, &[key]) {
-                    None
-                } else {
-                    sources.paths.resolve_id(stream, &id).or(Some(id))
-                }
-            })
-            .filter(|id| sources.projected(id));
+            .and_then(|carrier| keyed(stream, &carrier.occurrence_guid, sources));
         match occurrence {
             Some(id) if placed.occurrences.contains(&id) => {}
             Some(id) => placed.occurrences.push(id),
@@ -178,6 +170,78 @@ fn derived(
         losses.push(code.note(format!("{} {detail}.", scope.id)));
     }
     placed
+}
+
+/// The one projected occurrence of the key `key` in `stream`.
+fn keyed(stream: &str, key: &DesignOccurrenceKey, sources: &Sources<'_>) -> Option<OccurrenceId> {
+    let id = crate::record_ids::neutral_component_occurrence_id(key);
+    let key = cadmpeg_ir::ids::Identity::from(id.clone())
+        .key()
+        .as_str()
+        .to_ascii_lowercase();
+    if sources.paths.ambiguous(stream, &[key]) {
+        return None;
+    }
+    Some(sources.paths.resolve_id(stream, &id).unwrap_or(id)).filter(|id| sources.projected(id))
+}
+
+/// A path of occurrence keys that a step of a component-mirror item copies:
+/// the stream, the record of the item, and the keys.
+type MirroredPath = (String, u64, Vec<DesignOccurrenceKey>);
+
+/// The occurrences that the steps of each component-mirror item copy.
+fn mirrored_paths(scopes: &[DesignParameterScope]) -> HashSet<MirroredPath> {
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let stored = scope.derived_instance_construction()?;
+            let step = stored.component_mirror.as_ref()?;
+            Some((
+                cadmpeg_f3d_native::ids::native_stream(&scope.id)?.to_owned(),
+                stored.reference.target,
+                step.seed_path.clone(),
+            ))
+        })
+        .filter(|(_, _, path)| !path.is_empty())
+        .collect()
+}
+
+/// The occurrence whose mirror image the step `scope` places. A step whose
+/// path extends the path of another step of its item copies a component that
+/// the mirrored component contains: the copy is no mirror image of its own.
+fn mirror_seed(
+    scope: &DesignParameterScope,
+    stored: &DesignDerivedInstanceConstruction,
+    mirrored: &HashSet<MirroredPath>,
+    sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<OccurrenceId> {
+    let step = stored.component_mirror.as_ref()?;
+    if stored.places_no_source() {
+        return None;
+    }
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    let nested = (1..step.seed_path.len()).any(|count| {
+        mirrored.contains(&(
+            stream.to_owned(),
+            stored.reference.target,
+            step.seed_path[..count].to_vec(),
+        ))
+    });
+    if nested {
+        return None;
+    }
+    let seed = step
+        .seed_path
+        .last()
+        .and_then(|seed| keyed(stream, seed, sources));
+    if seed.is_none() {
+        losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+            "{} is a step of a component mirror whose seed has no unique occurrence path; it is stated as the placement of its copy.",
+            scope.id
+        )));
+    }
+    seed
 }
 
 fn copied(
@@ -328,7 +392,7 @@ fn patterned(
         .collect::<Option<_>>()?;
     Some(DesignPlacedOccurrences {
         occurrences,
-        unjoined: Vec::new(),
+        ..DesignPlacedOccurrences::default()
     })
 }
 

@@ -1136,6 +1136,43 @@ fn binary_pcurve_with_surplus_knots_drops_only_the_pcurve() {
 }
 
 #[test]
+fn topology_version_try_from_enforces_form_range() {
+    use crate::{BinaryTopologyVersion, TextTopologyVersion};
+    assert_eq!(
+        TextTopologyVersion::try_from(0),
+        Err("text topology_version must be in 1..=3".to_owned())
+    );
+    assert_eq!(
+        TextTopologyVersion::try_from(1),
+        Ok(TextTopologyVersion::V1)
+    );
+    assert_eq!(
+        TextTopologyVersion::try_from(3),
+        Ok(TextTopologyVersion::V3)
+    );
+    assert_eq!(
+        TextTopologyVersion::try_from(4),
+        Err("text topology_version must be in 1..=3".to_owned())
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(0),
+        Err("binary topology_version must be in 1..=4".to_owned())
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(1),
+        Ok(BinaryTopologyVersion::V1)
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(4),
+        Ok(BinaryTopologyVersion::V4)
+    );
+    assert_eq!(
+        BinaryTopologyVersion::try_from(5),
+        Err("binary topology_version must be in 1..=4".to_owned())
+    );
+}
+
+#[test]
 fn text_surface_kind_300_is_not_implemented_like_kind_200() {
     let res_200 = read_surface(&mut TextLexer::new("200"), 0, 1);
     let res_300 = read_surface(&mut TextLexer::new("300"), 0, 1);

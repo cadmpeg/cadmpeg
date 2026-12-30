@@ -69,7 +69,14 @@ pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::Annotati
             annotations.field_exactness(&edge.id, "carrier.param_range", Exactness::ByteExact)?;
         }
     }
-    refusal.push_edge_curve_misses_vertex(widened, misses.len() - widened, largest);
+    let edges = misses.len();
+    let unranged = edges - widened;
+    refusal.push_note(
+        crate::loss::CatiaLossCode::TopologyEdgeCurveMissesVertex,
+        format!(
+            "The curve of {edges} standard edge(s) misses a stored vertex by at most {largest:.6} mm; {widened} edge(s) state the miss as their tolerance and {unranged} edge(s) keep the curve without a parameter range."
+        ),
+    );
     Ok(())
 }
 

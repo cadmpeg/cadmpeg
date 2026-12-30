@@ -527,6 +527,11 @@ fn a_sharp_bend_refines_only_the_patches_around_it() {
 }
 
 fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
+    cylinder_on_spline_from(linear, -2.0)
+}
+
+/// The spline surface lies between `border` and 2 along x.
+fn cylinder_on_spline_from(linear: f64, border: f64) -> (crate::CadIr, CurveId) {
     use crate::geometry::analytic::CylinderSurface;
     use crate::geometry::intersection_curves::IntcurveSupportSide;
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -534,14 +539,17 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
 
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.tolerances.linear = crate::scalar::PositiveLength::new(linear).unwrap();
-    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
+    let between = |first: f64| [0.0, 1.0, 2.0, 3.0].map(|step| first + (2.0 - first) * step / 3.0);
+    let (across, along) = (between(border), between(-2.0));
     let spline = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceLanes::new(
-            grid.iter()
+            across
+                .iter()
                 .map(|&x| {
-                    grid.iter()
+                    along
+                        .iter()
                         .map(|&y| Point3::new(x, y, 0.3 * x * y))
                         .collect()
                 })
@@ -647,6 +655,57 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
     };
     assert!(departure_from_supports(&fitted, 4000) <= linear);
     assert_eq!(approximator.free_form_curve_fits().0, 0);
+}
+
+#[test]
+fn an_intersection_that_leaves_a_surface_is_fitted_where_its_edges_run() {
+    use crate::ids::EdgeId;
+    use crate::topology::{Edge, EdgeCarrier};
+
+    let linear = 1.0e-5;
+    let fitted_within = |ranges: &[[f64; 2]], stated: Option<f64>| {
+        let (mut ir, curve) = cylinder_on_spline_from(linear, -0.2);
+        let ProceduralCurveDefinition::Intersection { context, asm, .. } =
+            ir.geometry.procedural_curves[0].definition().clone()
+        else {
+            panic!("an intersection");
+        };
+        ir.geometry.procedural_curves[0] = ProceduralCurve::new(
+            ir.geometry.procedural_curves[0].id.clone(),
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm,
+                cache: stated
+                    .map(|fit| crate::geometry::legacy_cache::LegacyCache::try_new(fit).unwrap()),
+            },
+        );
+        for (ordinal, &range) in ranges.iter().enumerate() {
+            ir.geometry.edges.push(Edge::new(
+                EdgeId::mint(format!("test:approximation:edge#{ordinal}")).unwrap(),
+                EdgeCarrier::new(Some(curve.clone()), Some(range)).unwrap(),
+            ));
+        }
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        match Approximator::new(&ir, &context).exact_intersection(curve.as_str()) {
+            Some(SolvedCurveGeometry::Nurbs(fitted)) => Some(fitted),
+            _ => None,
+        }
+    };
+    let fitted = |ranges: &[[f64; 2]]| fitted_within(ranges, None);
+    let on_the_surface = fitted(&[[4.0, 6.5], [1.0, 4.0]]).unwrap();
+    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(&on_the_surface)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints);
+    assert_eq!(domain, Some([1.0, 6.5]));
+    assert!(departure_from_supports(&on_the_surface, 4000) <= linear);
+    assert!(fitted(&[]).is_none());
+    assert!(fitted(&[[1.0, 4.0], [4.0, 7.9]]).is_none());
+
+    // The edge ends about 0.002 past the border.
+    let past = [[1.0, 7.37]];
+    assert!(fitted_within(&past, Some(0.0005)).is_none());
+    let over_the_border = fitted_within(&past, Some(0.02)).unwrap();
+    assert!(departure_from_supports(&over_the_border, 4000) <= linear);
 }
 
 #[test]

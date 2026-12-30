@@ -793,12 +793,7 @@ fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
         .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
         .unwrap();
     let mut edges = vec![Edge::from_solved(source, None).unwrap()];
-    let result = walk_boundary(
-        &mut edges,
-        &solved,
-        &BTreeMap::new(),
-        &mut Recovery::default().budget,
-    );
+    let result = walk_boundary(&mut edges, &solved, &BTreeMap::new());
     (result, edges)
 }
 
@@ -1002,14 +997,20 @@ fn many_interior_segments_stay_inside_the_work_limit() {
     let curves: Vec<_> = (0..count)
         .map(|index| {
             let x = f64::from(u32::try_from(index).unwrap());
-            edge(&format!("s{index}"), &line([x, 0.0], [x + 0.5, 0.5]))
+            (format!("s{index}"), line([x, 0.0], [x + 0.5, 0.5]))
         })
         .collect();
-    let mut budget = Budget {
-        work: WORK_LIMIT,
-        output: 0,
-        bytes: 0,
-        exhausted: false,
-    };
-    assert!(interior_line_trees(&curves, |_| false, |_| true, 1e-9, &mut budget).unwrap());
+    let solved = trim_sketch(
+        &curves
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let entities: Vec<_> = solved
+        .entities
+        .iter()
+        .map(|e| e.planar(&solved.id).unwrap())
+        .collect();
+    let arrangement = Arrangement::with_cuts(&entities, &solved.id, 1e-9, &[]).unwrap();
+    assert!(arrangement.faces().is_ok());
 }

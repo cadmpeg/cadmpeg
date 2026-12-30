@@ -1557,12 +1557,12 @@ fn role(operation: &FeatureOperation) -> Role {
             Role::Outside
         }
         // Only the item of a derive record that names no scope is a link
-        // without a body list.
+        // without a body.
         FeatureOperation::Stored {
-            bodies: None,
+            bodies,
             origin: StoredOrigin::Linked(_),
             ..
-        } => Role::Context,
+        } if bodies.as_ref().is_none_or(Vec::is_empty) => Role::Context,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
@@ -1666,6 +1666,13 @@ fn creates<'a>(
                 created &= placed.insert(occurrence);
             }
             created && set.native_options.is_empty()
+        }
+        FeatureOperation::MirrorComponents(mirror) => {
+            let mut created = true;
+            for result in &mirror.results {
+                created &= placed.insert(&result.occurrence);
+            }
+            created
         }
         operation => matches!(
             role(operation),
@@ -5186,7 +5193,11 @@ impl<'r> Reader<'r, '_> {
                 .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
                 .count();
             let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let heavy_inner_workers = heavy_inner_workers_for(outer_workers, active_heavy);
+            let heavy_inner_workers = if active_heavy <= 1 {
+                outer_workers.max(1)
+            } else {
+                heavy_inner_workers_for(outer_workers, active_heavy)
+            };
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));

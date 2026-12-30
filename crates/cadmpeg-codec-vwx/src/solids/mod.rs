@@ -243,10 +243,8 @@ pub(crate) fn decode_solids(
 
     walker.push_summary_losses();
 
-    let has_geometry = !walker.ir.geometry.bodies.is_empty()
-        || !walker.ir.model.tessellations.is_empty()
-        || !walker.ir.geometry.surfaces.is_empty()
-        || !walker.ir.geometry.points.is_empty();
+    let has_geometry =
+        walker.ir.has_transferred_geometry() || !walker.ir.geometry.bodies.is_empty();
 
     Ok(SolidsOutcome {
         emitted: walker.emitted,

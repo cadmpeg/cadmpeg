@@ -14,7 +14,7 @@ use super::super::holes::sweep::{
     compact_simple_hole_geometry, extrusion_extent, hole_placement, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
-use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
+use super::super::sketch_ids::{feature_sketch_record_id, model_sketch_id_with_counts};
 use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
     unique_feature_datum_plane, unique_feature_definition_for_transform,
@@ -50,7 +50,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::exactly_one;
-use crate::vecmath::normalize;
+use crate::vecmath::{local_system_lanes, normalize};
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -305,8 +305,10 @@ pub(in super::super) fn schema_operation(
             None => None,
         };
         let sketch = match definition {
-            Some(definition) => model_sketch_id(scan, definition)
-                .filter(|sketch| source_carriers.section(sketch).is_some()),
+            Some(definition) => {
+                model_sketch_id_with_counts(source_carriers.definition_counts(scan), definition)
+                    .filter(|sketch| source_carriers.section(sketch).is_some())
+            }
             None => None,
         };
         return Ok(Operation::Sketch(sketch));
@@ -596,7 +598,7 @@ pub(in super::super) fn schema_operation(
             let profile = match definition {
                 Some(definition) => section_profile_ref(
                     source_carriers,
-                    feature_sketch_record_id_in_scan(scan, definition),
+                    feature_sketch_record_id(source_carriers.definition_counts(scan), definition),
                 ),
                 None => Profile::Unread,
             };
@@ -691,12 +693,9 @@ pub(in super::super) fn schema_operation(
                 .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
         ) {
             if let Some(values) = crate::placement::unique_complete_local_system(definition) {
-                let values = values.get();
-                let raw_normal = [values[6], values[7], values[8]];
-                let raw_u_axis = [values[0], values[1], values[2]];
+                let [raw_u_axis, _, raw_normal, origin] = local_system_lanes(values.get());
                 if let (Some(normal), Some(u_axis)) = (normalize(raw_normal), normalize(raw_u_axis))
                 {
-                    let origin = [values[9], values[10], values[11]];
                     if let Some(frame) = PlaneFrame::new(
                         Point3::from(origin),
                         Vector3::from(normal),
@@ -725,11 +724,10 @@ pub(in super::super) fn schema_operation(
                 .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
         ) {
             if let Some(values) = crate::placement::unique_complete_local_system(definition) {
-                let values = values.get();
-                let x_axis = normalize([values[0], values[1], values[2]]);
-                let y_axis = normalize([values[3], values[4], values[5]]);
-                let z_axis = normalize([values[6], values[7], values[8]]);
-                let origin = [values[9], values[10], values[11]];
+                let [raw_x, raw_y, raw_z, origin] = local_system_lanes(values.get());
+                let x_axis = normalize(raw_x);
+                let y_axis = normalize(raw_y);
+                let z_axis = normalize(raw_z);
                 if let (Some(x_axis), Some(y_axis), Some(z_axis)) = (x_axis, y_axis, z_axis) {
                     if let Some(frame) = CoordinateFrame::new(
                         Point3::from(origin),

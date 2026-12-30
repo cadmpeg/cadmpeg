@@ -440,3 +440,582 @@ fn affine_surface_copy_accepts_unequal_orthogonal_scales_and_reflections_and_rej
     ))
     .is_none());
 }
+
+#[test]
+fn ring_tail_accepts_u16_count_token_above_255() {
+    let mut tail = vec![0x18, 0x2c, 0x01, 0x41];
+    tail.resize(tail.len() + (3 * 300usize).div_ceil(8), 0);
+    tail.push(0x01);
+    assert_eq!(ring_tail(&tail, 300, false), Some(RingTail::Unbounded));
+}
+
+#[test]
+fn moved_preserves_fitted_extrusion_and_revolution_markers() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        )
+        .expect("grid"),
+        false,
+    )
+    .expect("surface");
+    let identity = cadmpeg_ir::transform::Transform::identity();
+    for carrier in [
+        Carrier::Extrusion(Box::new(surface.clone())),
+        Carrier::Revolution {
+            surface: Box::new(surface),
+            turn: crate::nurbs::bounded_arc([0.0, 1.0], [0.0, 1.0]).expect("arc"),
+            fitted: true,
+        },
+    ] {
+        let moved = carrier.moved(&identity).expect("moved carrier");
+        assert!(matches!(
+            moved.surface_fit(),
+            Some(super::super::super::SheetSurfaceFit::Extrusion)
+        ));
+        assert!(moved.roster_sense_inferred());
+    }
+}
+
+#[test]
+fn affine_surface_copy_of_a_copy_composes_both_transforms() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+    let base_surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 1.0), Point3::new(0.0, 1.0, 2.0)],
+                vec![Point3::new(1.0, 0.0, 3.0), Point3::new(1.0, 1.0, 4.0)],
+            ],
+            None,
+        )
+        .expect("grid"),
+        false,
+    )
+    .expect("surface");
+    let mut bytes = vec![0xa5, 0x03, 0x34, 0, 0, 0, 0, 5];
+    for dz in [5.0_f64, 3.0] {
+        let mut copy = vec![0x05];
+        for value in [0.0_f64, 0.0, 1.0, 1.0] {
+            copy.extend(value.to_le_bytes());
+        }
+        for ord in [1_u32; 4] {
+            copy.extend(ord.to_le_bytes());
+        }
+        for value in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, dz] {
+            copy.extend(value.to_le_bytes());
+        }
+        frame(&mut bytes, 0x3d, &copy);
+    }
+    let tensors = BTreeMap::from([(0usize, base_surface)]);
+    let moved = with_carrier(&bytes, 2, &tensors, |carrier, _, _| match carrier {
+        Some(Carrier::OwnedTensor(surface)) => *surface,
+        _ => panic!("expected composed affine surface copy"),
+    });
+    assert_eq!(
+        moved.pole(1, 1).expect("pole").get(),
+        Point3::new(1.0, 1.0, 12.0)
+    );
+}
+
+#[test]
+fn axial_directrix_on_a_plane_reports_assumed_sign() {
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let wrapper = vec![0x81, 0x03, 0x0f, 0x87];
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x40];
+    line.extend(numbers(&[2.0, 6.0, 0.0, 0.0]));
+    frame(&mut bytes, 0x18, &line);
+    let mut plane = numbers(&[0.0, 0.0, 0.0]);
+    plane.push(0xc0);
+    plane.extend(numbers(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    frame(&mut bytes, 0x27, &plane);
+
+    let notes = with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+        assert!(carrier.is_some(), "expected plane extrusion carrier");
+        refusal.take_notes()
+    });
+    assert!(
+        !notes.is_empty(),
+        "axial line on an unbounded plane silently assumed a sign"
+    );
+}
+
+#[test]
+fn compact_class_18_directrix_without_wrapper_range_uses_stored_limits() {
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let wrapper = vec![0x81, 0x03, 0x0f, 0x87];
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x02, 0x00];
+    line.extend(numbers(&[1.0, 1.0, 3.0]));
+    frame(&mut bytes, 0x18, &line);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+
+    let start = carrier_point(&bytes, 0, [1.0, 0.5]).expect("start point of the sweep");
+    let end = carrier_point(&bytes, 0, [3.0, 0.5]).expect("end point of the sweep");
+
+    let expected_start = Point3::new(2.0 * 0.5_f64.cos(), 2.0 * 0.5_f64.sin(), 1.5);
+    let expected_end = Point3::new(2.0 * 1.5_f64.cos(), 2.0 * 1.5_f64.sin(), 1.5);
+    assert!(
+        start.distance(expected_start) < 1e-3,
+        "{start:?}, not {expected_start:?}"
+    );
+    assert!(
+        end.distance(expected_end) < 1e-3,
+        "{end:?}, not {expected_end:?}"
+    );
+}
+
+#[test]
+fn unverified_surface_wrapper_follows_first_ref_and_reports_assumed() {
+    for (class, payload) in [
+        (0x37, vec![0x81, 0x03]),
+        (0x38, vec![0x82, 0x03, 0x03, 0x05]),
+        (0x3b, vec![0x82, 0x03, 0x03, 0x05]),
+    ] {
+        let mut bytes = Vec::new();
+        frame(&mut bytes, class, &payload);
+        frame(&mut bytes, 0x28, &cylinder_payload());
+        let (has_carrier, codes) =
+            with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+                (
+                    carrier.is_some(),
+                    refusal
+                        .take_notes()
+                        .into_iter()
+                        .map(|note| note.code)
+                        .collect::<Vec<_>>(),
+                )
+            });
+        assert!(
+            has_carrier,
+            "wrapper class 0x{class:02x} dropped its target"
+        );
+        assert_eq!(
+            codes,
+            [crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind()],
+            "wrapper class 0x{class:02x} must report GeometrySurfaceWrapperAssumed"
+        );
+    }
+}
+
+#[test]
+fn axial_directrix_with_neither_sign_fitting_reports_assumed_sign() {
+    let trim = LineTrim::axial([0.0, 0.0], 0, [10.0, 12.0], [-1.0, 1.0]);
+    assert!(
+        trim.sign_assumed,
+        "LineTrim::axial must set sign_assumed when neither sign fits"
+    );
+}
+
+#[test]
+fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
+    let fwd = |delta: u8| delta * 4 + 3;
+    for count_prefix in [vec![0x08, 0x05], vec![0x18, 0x05, 0x00]] {
+        let mut bytes = Vec::new();
+        // Record 0: class 0x30 offset bridge (result -> 1, support -> 6, class B:0x2c).
+        let mut offset = vec![fwd(0), fwd(5)];
+        offset.extend(numbers(&[0.5]));
+        offset.extend(8_u16.to_le_bytes());
+        offset.extend(numbers(&[1.0, 3.0, 0.0, 2.0]));
+        frame(&mut bytes, 0x30, &offset);
+        // Record 1: class 0x2c extrusion (directrix -> 2, v_bounds = [0.0, 2.0]).
+        let mut extrusion = vec![fwd(0)];
+        extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 2.0, 1.0, 0.0, 0.0, 2.0]));
+        extrusion.extend([0x05, 0x05]);
+        frame(&mut bytes, 0x2c, &extrusion);
+        // Record 2: class 0x14 directrix offset (source -> 3, from = [1.0, 3.0], result = [1.0, 3.0]).
+        let mut directrix = vec![fwd(0)];
+        directrix.extend(numbers(&[1.0, 3.0]));
+        directrix.push(0x05);
+        directrix.extend(numbers(&[0.5, 0.0, 0.0, 1.0, 1.0, 3.0]));
+        frame(&mut bytes, 0x14, &directrix);
+        // Record 3: class 0x23 identity parameter map (target/source -> 5).
+        let mut map = vec![0x82, fwd(1), fwd(1), 0x0a];
+        map.extend(0x0003_u16.to_le_bytes());
+        // target_range=[1,3], signed=0, source_range=[1,3], scale=1, offset=0, sites=[1,3], fit=0.
+        map.extend(numbers(&[1.0, 3.0, 0.0, 1.0, 3.0, 1.0, 0.0, 1.0, 3.0, 0.0]));
+        frame(&mut bytes, 0x23, &map);
+        // Record 4: class 0x30 base bridge (result/support -> 6, class B:0x31, bounds contain jet u=[0.5, 1.5]).
+        let mut base = vec![fwd(1), fwd(1)];
+        base.extend(numbers(&[0.0]));
+        base.extend(0_u16.to_le_bytes());
+        base.extend(numbers(&[0.0, 4.0, -2.0, 4.0]));
+        frame(&mut bytes, 0x30, &base);
+        // Record 5: A-family class 0x20 owned pcurve jet (0x05 = compact 1 and BackwardDistance(1) -> 4).
+        let mut jet = vec![0x05, 0x15, 0x09, 0x0c];
+        jet.extend(numbers(&[1.0, 3.0]));
+        jet.extend([0x09, 0]);
+        jet.extend(numbers(&[0.5, 1.5, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]));
+        jet.push(5);
+        jet.extend(numbers(&[0.0, 0.0, 0.0, 0.0, 1.0, 3.0]));
+        jet.push(7);
+        bytes.extend([0xa5, 0x03, 0x20]);
+        bytes.extend(u32::try_from(jet.len()).expect("jet len").to_le_bytes());
+        bytes.push(5);
+        bytes.extend(jet);
+        // Record 6: class 0x28 cylinder support.
+        frame(&mut bytes, 0x28, &cylinder_payload());
+        // Record 7: class 0x62 ring owner with 5 refs using 0x08 or 0x18 count form.
+        let mut ring = count_prefix.clone();
+        ring.extend([0x03; 5]);
+        ring.extend([0x82, 0x41, 0x00, 0x0d]);
+        ring.extend(numbers(&[1.0, -1.0, 3.0, 3.0]));
+        ring.push(0x01);
+        for axis in [-10.0_f32, 10.0, -10.0, 10.0, -10.0, 10.0] {
+            ring.extend(axis.to_le_bytes());
+        }
+        frame(&mut bytes, 0x62, &ring);
+
+        let records = consolidated_records(&bytes);
+        let source = Source {
+            bytes: &bytes,
+            records: &records,
+            resolve: |index: usize, reference: AllocationReference| {
+                let value = usize::try_from(reference.value).ok()?;
+                match reference.encoding {
+                    AllocationReferenceEncoding::OwnedChild => {
+                        index.checked_add(1)?.checked_add(value)
+                    }
+                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
+                    _ => None,
+                }
+            },
+            physical: Some,
+            tensors: &BTreeMap::new(),
+            referenced_tensors: RefCell::default(),
+            rolling: RollingSupports::default(),
+        };
+        let ir = CadIr::empty();
+        let mut refusal = LaneRefusals::new();
+        let carrier = source.extrusion_ring_carrier(
+            &ir,
+            0,
+            7,
+            [[1.0, 3.0], [0.0, 2.0]],
+            &BTreeMap::new(),
+            &mut refusal,
+        );
+        assert!(
+            matches!(carrier, Some(Carrier::Extrusion(_))),
+            "count prefix {count_prefix:x?} was not accepted by extrusion_ring_carrier"
+        );
+    }
+}
+
+#[test]
+fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
+    let mut plane = numbers(&[0.0, 0.0, 0.0]);
+    plane.push(0xc0);
+    plane.extend(numbers(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    let sphere = numbers(&[
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        2.0,
+        0.0,
+        std::f64::consts::TAU,
+        -std::f64::consts::FRAC_PI_2,
+        std::f64::consts::FRAC_PI_2,
+        2.0,
+        0.0,
+    ]);
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+    let check = |label: &str, bytes: &[u8], wrapper_idx: usize, expect_assumed: bool| {
+        let (has_carrier, saw) = with_carrier(
+            bytes,
+            wrapper_idx,
+            &BTreeMap::new(),
+            |carrier, refusal, _| {
+                (
+                    carrier.is_some(),
+                    refusal.take_notes().iter().any(|n| n.code == assumed),
+                )
+            },
+        );
+        assert!(has_carrier, "{label}: dropped target");
+        assert_eq!(saw, expect_assumed, "{label}: assumed={saw}");
+    };
+
+    // 0x2e good / damaged (leading 0x81).
+    let mut good_2e = Vec::new();
+    frame(&mut good_2e, 0x28, &cylinder_payload());
+    frame(&mut good_2e, 0x2e, &[0x05]);
+    check("0x2e good", &good_2e, 1, false);
+    let mut bad_2e = Vec::new();
+    frame(&mut bad_2e, 0x28, &cylinder_payload());
+    frame(&mut bad_2e, 0x2e, &[0x81, 0x05]);
+    check("0x2e bad", &bad_2e, 1, true);
+
+    // 0x37 0x85 analytic cylinder bridge good / damaged (wrong radius).
+    let mut b37_85_good = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_85_good.extend(numbers(&[2.0]));
+    b37_85_good.extend([0x01, 0x03]);
+    b37_85_good.extend([0; 8]);
+    b37_85_good.extend([0x01, 0x05]);
+    let mut b37_85_bad = b37_85_good.clone();
+    b37_85_bad[8..16].copy_from_slice(&99.0_f64.to_le_bytes());
+    let mut good_85 = Vec::new();
+    frame(&mut good_85, 0x28, &cylinder_payload());
+    frame(&mut good_85, 0x37, &b37_85_good);
+    check("0x37 0x85 good", &good_85, 1, false);
+    let mut bad_85 = Vec::new();
+    frame(&mut bad_85, 0x28, &cylinder_payload());
+    frame(&mut bad_85, 0x37, &b37_85_bad);
+    check("0x37 0x85 bad", &bad_85, 1, true);
+
+    // 0x37 0x87 extended rolling good / damaged (nonzero byte in zero lane).
+    let mut a32 = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    let tail = a32.len() - 79;
+    for offset in [24, 49] {
+        a32[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+    }
+    a32[tail + 57] = 1;
+    a32.extend(2.0_f64.to_le_bytes());
+    a32.extend([0, 0]);
+    let len = u32::try_from(a32.len() - 8).expect("short jet");
+    a32[3..7].copy_from_slice(&len.to_le_bytes());
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        frame(&mut a32, class, &[0]);
+    }
+    let mut b37_87_good = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    b37_87_good.extend([0; 8]);
+    b37_87_good.extend([1, 5]);
+    let mut b37_87_bad = b37_87_good.clone();
+    b37_87_bad[13] = 1;
+    let mut good_87 = a32.clone();
+    frame(&mut good_87, 0x37, &b37_87_good);
+    check("0x37 0x87 good", &good_87, 7, false);
+    let mut bad_87 = a32;
+    frame(&mut bad_87, 0x37, &b37_87_bad);
+    // Standalone A:0x32 has no cached sheet carrier; verify parse_surface_wrapper flags it directly.
+    let records_bad = consolidated_records(&bad_87);
+    let resolve_bad = |reference: AllocationReference| {
+        (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+            .then(|| 7_usize.checked_sub(usize::try_from(reference.value).ok()?))
+            .flatten()
+            .and_then(|i| records_bad.get(i))
+    };
+    let prev_bad = |reference: AllocationReference| {
+        crate::families::consolidated::allocation::prev_contiguous_record(
+            &records_bad,
+            7,
+            reference,
+            resolve_bad(reference),
+        )
+    };
+    let lookup_bad = WrapperLookup {
+        data: &bad_87,
+        sources: &[],
+        resolve: &resolve_bad,
+        prev_contiguous: &prev_bad,
+    };
+    assert!(matches!(
+        parse_surface_wrapper(0x37, &b37_87_bad, &lookup_bad),
+        Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
+    ));
+
+    // 0x37 0x88 mapped sphere good / damaged (bad terminal).
+    let mut b37_88_good = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_88_good.extend([0x0d, 0x09, 3, 3]);
+    b37_88_good.extend([0; 8]);
+    b37_88_good.extend([5, 9]);
+    let mut b37_88_bad = b37_88_good.clone();
+    let tail_at = b37_88_bad.len() - 1;
+    b37_88_bad[tail_at] = 1;
+    let mut good_88 = Vec::new();
+    frame(&mut good_88, 0x2a, &sphere);
+    frame(&mut good_88, 0x37, &b37_88_good);
+    check("0x37 0x88 good", &good_88, 1, false);
+    let mut bad_88 = Vec::new();
+    frame(&mut bad_88, 0x2a, &sphere);
+    frame(&mut bad_88, 0x37, &b37_88_bad);
+    check("0x37 0x88 bad", &bad_88, 1, true);
+
+    // 0x38 0x81 analytic class good (cone) / damaged (cylinder instead of cone).
+    let mut good_38 = Vec::new();
+    frame(&mut good_38, 0x29, &turned_payload(0x29, 1.0));
+    frame(&mut good_38, 0x38, &[0x81, 0x05, 0x05, 0x01, 0x09]);
+    check("0x38 good", &good_38, 1, false);
+    let mut bad_38 = Vec::new();
+    frame(&mut bad_38, 0x28, &cylinder_payload());
+    frame(&mut bad_38, 0x38, &[0x81, 0x05, 0x05, 0x01, 0x09]);
+    check("0x38 bad", &bad_38, 1, true);
+
+    // 0x3b 0x85 chamfer bridge good / damaged (surface class in curve slot).
+    let mut b3b_good = vec![0x85, 0x05, 0x05, 0x05, 0x09, 0x09];
+    b3b_good.extend(2_u16.to_le_bytes()); // 0x27 plane
+    b3b_good.extend(0_u16.to_le_bytes());
+    b3b_good.push(1);
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(4_u32.to_le_bytes());
+    b3b_good.extend(numbers(&[1.0, 2.0]));
+    let mut b3b_bad = b3b_good.clone();
+    b3b_bad[4] = 0x05;
+    let mut good_3b = Vec::new();
+    frame(&mut good_3b, 0x18, &[0]);
+    frame(&mut good_3b, 0x27, &plane);
+    frame(&mut good_3b, 0x3b, &b3b_good);
+    check("0x3b good", &good_3b, 2, false);
+    let mut bad_3b = Vec::new();
+    frame(&mut bad_3b, 0x18, &[0]);
+    frame(&mut bad_3b, 0x27, &plane);
+    frame(&mut bad_3b, 0x3b, &b3b_bad);
+    check("0x3b bad", &bad_3b, 2, true);
+}
+
+#[test]
+fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
+    let extended_a32 = |matching_v_end: bool| {
+        let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+        let tail = bytes.len() - 79;
+        for offset in [24, 49] {
+            bytes[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+        }
+        if matching_v_end {
+            // Mapped-sheet extended form: chart_v_end = 4.0 and extended_v_end = Some(4.0).
+            bytes.truncate(tail + 57);
+            bytes.extend([1, 1]);
+            for scalar in [0.0_f64, 1.0, 1.0, 1.0, 0.0, 0.0] {
+                bytes.extend(scalar.to_le_bytes());
+            }
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+            bytes.extend(1.0_f64.to_le_bytes());
+            bytes.extend(4.0_f64.to_le_bytes());
+        } else {
+            // Unmapped doubled-span form: chart_v_end = 2.0 and extended_v_end = Some(4.0).
+            bytes[tail + 57] = 1;
+            bytes.extend(2.0_f64.to_le_bytes());
+        }
+        bytes.extend([0, 0]);
+        let len = u32::try_from(bytes.len() - 8).expect("short jet");
+        bytes[3..7].copy_from_slice(&len.to_le_bytes());
+        bytes
+    };
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+
+    // 0x37 0x87 targeting non-extended A:0x32 returns UnverifiedFirstRef (matches journal route).
+    let mut non_ext = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        frame(&mut non_ext, class, &[0]);
+    }
+    let mut w87 = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    w87.extend([0; 8]);
+    w87.extend([1, 5]);
+    frame(&mut non_ext, 0x37, &w87);
+    let recs_87 = consolidated_records(&non_ext);
+    let resolve_87 = |r: AllocationReference| {
+        (r.encoding == AllocationReferenceEncoding::BackwardDistance)
+            .then(|| 7_usize.checked_sub(usize::try_from(r.value).ok()?))
+            .flatten()
+            .and_then(|i| recs_87.get(i))
+    };
+    let prev_87 = |r: AllocationReference| {
+        crate::families::consolidated::allocation::prev_contiguous_record(
+            &recs_87,
+            7,
+            r,
+            resolve_87(r),
+        )
+    };
+    assert!(matches!(
+        parse_surface_wrapper(
+            0x37,
+            &w87,
+            &WrapperLookup {
+                data: &non_ext,
+                sources: &[],
+                resolve: &resolve_87,
+                prev_contiguous: &prev_87,
+            },
+        ),
+        Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
+    ));
+
+    // 0x37 0x88 mapped rolling with extended_v_end != chart_v_end returns UnverifiedFirstRef.
+    let mut w88 = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    w88.extend([0x11, 0x09, 3, 3]);
+    w88.extend([0; 8]);
+    w88.extend([1, 5]);
+    let mut mismatch = extended_a32(false);
+    frame(&mut mismatch, 0x37, &w88);
+    let recs_mm = consolidated_records(&mismatch);
+    let resolve_mm = |r: AllocationReference| {
+        (r.encoding == AllocationReferenceEncoding::BackwardDistance)
+            .then(|| 1_usize.checked_sub(usize::try_from(r.value).ok()?))
+            .flatten()
+            .and_then(|i| recs_mm.get(i))
+    };
+    let prev_mm = |r: AllocationReference| {
+        crate::families::consolidated::allocation::prev_contiguous_record(
+            &recs_mm,
+            1,
+            r,
+            resolve_mm(r),
+        )
+    };
+    assert!(matches!(
+        parse_surface_wrapper(
+            0x37,
+            &w88,
+            &WrapperLookup {
+                data: &mismatch,
+                sources: &[],
+                resolve: &resolve_mm,
+                prev_contiguous: &prev_mm,
+            },
+        ),
+        Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
+    ));
+
+    // Sheet-route prev_contiguous must reject when resolve(support, BackwardDistance(1)) != support - 1.
+    let mut bytes = Vec::new();
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    bytes.extend(extended_a32(true));
+    frame(&mut bytes, 0x37, &w88);
+    let recs = consolidated_records(&bytes);
+    let source = Source {
+        bytes: &bytes,
+        records: &recs,
+        resolve: |_index: usize, _reference: AllocationReference| Some(0),
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
+        rolling: RollingSupports::default(),
+    };
+    let ir = CadIr::empty();
+    let mut refusal = LaneRefusals::new();
+    let carrier = source.carrier(&ir, 2, &BTreeMap::new(), &mut refusal);
+    assert!(matches!(carrier, Some(Carrier::Cylinder(_))));
+    assert!(
+        refusal.take_notes().iter().any(|n| n.code == assumed),
+        "mismatched BackwardDistance(1) must fall back to UnverifiedFirstRef and report assumed"
+    );
+}

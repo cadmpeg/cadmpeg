@@ -666,6 +666,8 @@ pub(crate) enum ParseDiagnosticKind {
     EntityNameUnreadable,
     SchemaObjectIdentifierOutOfRange,
     ImplementationLevelUnverified,
+    /// A circular anchor reference or an unresolved `REFERENCE` entry became `$`.
+    ReferenceUnresolved,
 }
 
 impl ParseDiagnosticKind {
@@ -932,6 +934,7 @@ fn named_carrier_arities(name: &str) -> &'static [usize] {
         | "ANNOTATION_FILL_AREA_OCCURRENCE"
         | "ANNOTATION_PLANE"
         | "AXIS2_PLACEMENT_3D"
+        | "BOUNDED_SURFACE_CURVE"
         | "CONICAL_SURFACE"
         | "CURVE_BOUNDED_SURFACE"
         | "ELLIPSE"
@@ -1211,7 +1214,13 @@ impl Parser<'_, '_, '_> {
             return self.err("input length overflows the expansion payload allowance");
         };
         if !anchors.is_empty() || !self.given_up_anchors.is_empty() {
-            null_circular_anchor_references(&mut anchors);
+            for (offset, message) in null_circular_anchor_references(&mut anchors) {
+                self.diagnostic(
+                    offset,
+                    ParseDiagnosticKind::ReferenceUnresolved,
+                    format_args!("{message}"),
+                );
+            }
             let values = anchor_values(&anchors, self.budget)?;
             let bounded = expand_items(
                 &mut AnchorResolver::new(
@@ -1258,17 +1267,24 @@ impl Parser<'_, '_, '_> {
         }
         if !reference_entries.is_empty() {
             let values = anchor_values(&anchors, self.budget)?;
-            let bounded = expand_items(
-                &mut ReferenceResolver::new(
-                    &reference_entries,
-                    &values,
-                    &self.given_up_anchors,
-                    payload_limit,
-                    self.budget,
-                ),
-                &mut anchors,
-                &mut records,
-            )?;
+            let mut resolver = ReferenceResolver::new(
+                &reference_entries,
+                &values,
+                &self.given_up_anchors,
+                payload_limit,
+                self.budget,
+            );
+            let bounded = expand_items(&mut resolver, &mut anchors, &mut records)?;
+            let unresolved = std::mem::take(&mut resolver.unresolved);
+            for reference in &reference_entries {
+                if let Some(reason) = unresolved.get(&reference.name) {
+                    self.diagnostic(
+                        reference.span.start,
+                        ParseDiagnosticKind::ReferenceUnresolved,
+                        format_args!("REFERENCE {} resolved to $: {reason}", reference.name),
+                    );
+                }
+            }
             self.omit_bounded_expansions(bounded, &mut anchors, &mut records, &mut omitted_spans);
         }
         if !draft {

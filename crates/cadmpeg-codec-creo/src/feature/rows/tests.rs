@@ -409,6 +409,46 @@ fn section_owner_rows_retain_unlisted_datum_prototypes_and_refuse_truncated_head
     assert!(truncated.is_empty());
 }
 
+fn datum_ids_of(body: &[u8]) -> Vec<Option<Vec<u32>>> {
+    let row = FeatureRow {
+        feature_id: 40,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: body.to_vec().try_into().expect("row body"),
+        body_offset: 1,
+        offset: 0,
+    };
+    geometry_tables(&[row])
+        .iter()
+        .map(|table| table.kind.datum_ids().map(<[u32]>::to_vec))
+        .collect()
+}
+
+#[test]
+fn a_named_datum_table_holds_later_entries_without_names() {
+    let head = b"dtm_id_tab\0\xf8\x03\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe0\x01dim_id\0\xf6";
+    let table = |rest: &[u8]| [&head[..], rest].concat();
+    assert_eq!(
+        datum_ids_of(&table(
+            b"\xf1\xf7\x4f\xe2\x2a\x05\xe0\x01dtm_id\0\xc0\x46\x30\xe3"
+        )),
+        [Some(vec![41, 42, 0x4630])]
+    );
+    // Another class in the second entry, and a table that ends too early.
+    for rest in [
+        &b"\xf1\xf7\x4e\xe2\x2a\x05\xf1\xf7\x4f\xe2\x2b\x05"[..],
+        b"\xf1\xf7\x4f\xe2\x2a\x05\xe3",
+    ] {
+        assert_eq!(datum_ids_of(&table(rest)), [None]);
+    }
+}
+
+#[test]
+fn a_positional_datum_table_reads_packed_datum_identifiers() {
+    let body = b"dtm_id_tab\0\xf8\x01\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe3\xf8\x02\xf7\x4f\xfb\xe2\xf7\x50\xc0\x46\x30\xf6\xf1\xf7\x4f\xe2\x33\x05";
+    assert_eq!(datum_ids_of(body), [Some(vec![41]), Some(vec![0x4630, 51])]);
+}
+
 #[test]
 fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
     let mut payload = Vec::new();

@@ -2,12 +2,22 @@
 //! The sketch curve that a stored selection names by its persistent numbers.
 
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionMember;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
+use std::collections::hash_map::Entry;
+use std::hash::BuildHasherDefault;
+
+#[inline]
+pub(crate) fn native_stream_fast(id: &str) -> Option<&str> {
+    let bytes = id.as_bytes();
+    let prefix_len = if bytes.starts_with(b"f3d:") { 4 } else { 0 };
+    let rest = bytes.get(prefix_len..)?;
+    let rel = rest.iter().position(|&b| b == b':')?;
+    id.get(..prefix_len + rel)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CurveName<'a> {
@@ -64,7 +74,7 @@ impl<'a> CurveName<'a> {
             && self
                 .secondary
                 .is_none_or(|secondary| curve.secondary_id == secondary)
-            && native_stream(&curve.id) == Some(self.stream)
+            && native_stream_fast(&curve.id) == Some(self.stream)
     }
 
     pub(crate) fn sole_of<'c>(
@@ -75,19 +85,45 @@ impl<'a> CurveName<'a> {
     }
 }
 
+enum CurveSlot<'a> {
+    One(&'a SketchCurveIdentity),
+    Many(Vec<&'a SketchCurveIdentity>),
+}
+
 #[derive(Default)]
 pub(crate) struct SketchCurveIndex<'a> {
-    curves: FastMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    curves: FastMap<(&'a str, u32, u64), CurveSlot<'a>>,
+    by_owner: FastMap<&'a str, FastMap<u32, Vec<&'a SketchCurveIdentity>>>,
 }
 
 impl<'a> SketchCurveIndex<'a> {
     pub(crate) fn new(curves: impl IntoIterator<Item = &'a SketchCurveIdentity>) -> Self {
-        let mut index = Self::default();
-        for curve in curves {
-            if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
+        let iter = curves.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut index = Self {
+            curves: FastMap::with_capacity_and_hasher(lower, BuildHasherDefault::default()),
+            by_owner: FastMap::default(),
+        };
+        for curve in iter {
+            index.insert_curve(curve);
+        }
+        index
+    }
+
+    pub(crate) fn with_owners(curves: impl IntoIterator<Item = &'a SketchCurveIdentity>) -> Self {
+        let iter = curves.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut index = Self {
+            curves: FastMap::with_capacity_and_hasher(lower, BuildHasherDefault::default()),
+            by_owner: FastMap::default(),
+        };
+        for curve in iter {
+            if let Some((stream, owner)) = index.insert_curve(curve) {
                 index
-                    .curves
-                    .entry((stream, owner, curve.primary_id.get()))
+                    .by_owner
+                    .entry(stream)
+                    .or_default()
+                    .entry(owner)
                     .or_default()
                     .push(curve);
             }
@@ -95,23 +131,57 @@ impl<'a> SketchCurveIndex<'a> {
         index
     }
 
+    #[inline]
+    fn insert_curve(&mut self, curve: &'a SketchCurveIdentity) -> Option<(&'a str, u32)> {
+        let (stream, owner) = (native_stream_fast(&curve.id)?, curve.owner_reference?);
+        match self.curves.entry((stream, owner, curve.primary_id.get())) {
+            Entry::Vacant(slot) => {
+                slot.insert(CurveSlot::One(curve));
+            }
+            Entry::Occupied(mut slot) => match slot.get_mut() {
+                CurveSlot::One(existing) => {
+                    let first = *existing;
+                    *slot.get_mut() = CurveSlot::Many(vec![first, curve]);
+                }
+                CurveSlot::Many(list) => list.push(curve),
+            },
+        }
+        Some((stream, owner))
+    }
+
+    pub(crate) fn owner_curves(&self, stream: &str, owner: u32) -> &[&'a SketchCurveIdentity] {
+        self.by_owner
+            .get(stream)
+            .and_then(|owners| owners.get(&owner))
+            .map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn named<'n>(
         &'n self,
         name: CurveName<'n>,
     ) -> impl Iterator<Item = &'a SketchCurveIdentity> + 'n {
-        self.curves
-            .get(&(name.stream, name.owner, name.primary))
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(move |curve| {
-                name.secondary
-                    .is_none_or(|secondary| curve.secondary_id == secondary)
-            })
+        let slice = match self.curves.get(&(name.stream, name.owner, name.primary)) {
+            Some(CurveSlot::One(curve)) => std::slice::from_ref(curve),
+            Some(CurveSlot::Many(list)) => list.as_slice(),
+            None => &[],
+        };
+        slice.iter().copied().filter(move |curve| {
+            name.secondary
+                .is_none_or(|secondary| curve.secondary_id == secondary)
+        })
     }
 
     pub(crate) fn sole(&self, name: CurveName<'_>) -> Option<&'a SketchCurveIdentity> {
-        sole(self.named(name))
+        match self.curves.get(&(name.stream, name.owner, name.primary))? {
+            CurveSlot::One(curve) => name
+                .secondary
+                .is_none_or(|secondary| curve.secondary_id == secondary)
+                .then_some(*curve),
+            CurveSlot::Many(list) => sole(list.iter().copied().filter(|curve| {
+                name.secondary
+                    .is_none_or(|secondary| curve.secondary_id == secondary)
+            })),
+        }
     }
 
     pub(crate) fn entity_id(
@@ -147,16 +217,20 @@ impl<'a> SketchCurveIndex<'a> {
     }
 
     fn shares_name(&self, curve: &SketchCurveIdentity) -> bool {
-        let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) else {
+        let (Some(stream), Some(owner)) = (native_stream_fast(&curve.id), curve.owner_reference)
+        else {
             return false;
         };
-        let name = CurveName {
-            stream,
-            owner,
-            primary: curve.primary_id.get(),
-            secondary: Some(curve.secondary_id),
-        };
-        self.named(name).nth(1).is_some()
+        match self.curves.get(&(stream, owner, curve.primary_id.get())) {
+            Some(CurveSlot::One(_)) | None => false,
+            Some(CurveSlot::Many(list)) => {
+                let secondary = curve.secondary_id;
+                list.iter()
+                    .filter(|other| other.secondary_id == secondary)
+                    .nth(1)
+                    .is_some()
+            }
+        }
     }
 }
 

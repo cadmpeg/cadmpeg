@@ -865,8 +865,9 @@ fn frame_archived(
 
 /// The span of the solved records of a stream.
 pub(crate) fn active_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
-    let start = crate::asm_header::record_stream_start(bytes)?;
-    Some(start..crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len()))
+    let header = crate::kernel_header::BinaryHeader::parse(bytes)?;
+    let start = header.record_stream_start(bytes)?;
+    Some(start..header.solved_record_limit(bytes).unwrap_or(bytes.len()))
 }
 
 /// Whether a solved span of `framed` records holds the `active` ones of the

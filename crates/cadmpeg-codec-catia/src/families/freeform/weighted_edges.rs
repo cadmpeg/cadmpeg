@@ -340,6 +340,7 @@ fn resolve_support_surface_and_chart<'a>(
                         start_index,
                         raw_support,
                         0,
+                        Some(refusal),
                     )
                 })
                 .map_or(raw_support, |(_, resolved, _)| resolved);

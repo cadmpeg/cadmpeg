@@ -113,6 +113,41 @@ pub(super) struct FaceCatalog<'a> {
     pub(super) bodies: &'a super::bind::BodyNames,
 }
 
+/// Owned persistent-name catalog retained from the decoded history so cached
+/// body face names can be entered into `design.names` and evaluation deltas
+/// using the exact same parser as feature picks.
+#[derive(Default)]
+pub(crate) struct FaceNameCatalog {
+    faces: BTreeMap<u64, ExtrudeFace>,
+    order: BTreeMap<u64, usize>,
+    bodies: super::bind::BodyNames,
+}
+
+impl FaceNameCatalog {
+    pub(super) fn new(
+        faces: BTreeMap<u64, ExtrudeFace>,
+        order: BTreeMap<u64, usize>,
+        bodies: super::bind::BodyNames,
+    ) -> Self {
+        Self {
+            faces,
+            order,
+            bodies,
+        }
+    }
+
+    pub(crate) fn parse_face(&self, name: &str) -> Option<TopoName> {
+        parse_face(
+            name,
+            FaceCatalog {
+                faces: &self.faces,
+                order: &self.order,
+                bodies: &self.bodies,
+            },
+        )
+    }
+}
+
 /// How a stored name of one kind of element reads.
 pub(super) type Parse = fn(&str, FaceCatalog<'_>) -> Option<TopoName>;
 

@@ -411,6 +411,28 @@ and cannot exceed the three-channel field. The following appearance
 component cannot complete a missing RGB channel. Preserve each physical
 token even when it emits more than one channel.
 
+`color_tab` in the `colors` object of `NeuPrtSld` is an object array:
+`f8 <count> f7 <class> fb`. The count includes the named prototype.
+The prototype stores these fields in order:
+
+```text
+e2 e0 02 color_rgb\0 f8 03 <rgb>
+e0 02 ambient\0 <scalar> e0 02 diffuse\0 <scalar>
+e0 02 specular\0 <scalar> e0 02 spec_coef\0 <scalar>
+e0 02 transmission\0 <scalar> e0 02 highlight\0 f8 03 <vector>
+e0 02 reflection\0 <scalar>
+e0 00 bump\0 e1 e0 00 decal\0 e1 e0 00 texture\0 e1
+```
+
+`f1 f7 <class>` introduces the second row. Positional rows store `e2`
+and the same values without field labels or vector counts. A nonempty
+`bump`, `decal`, or `texture` body is outside this grammar. `colors e1`
+states a null color object. Scalar forms that store IEEE bytes use their
+§2.3 values. RGB `0d` and `18` remain unresolved (TP-16). A known channel
+must be in `[0, 1]`. A black color with three explicit zero channels is a
+color. An unresolved channel supplies no default. Non-RGB constants keep
+their field-qualified meanings above.
+
 ### 1.3 Units
 
 `_principal_sys_units_id` is a complete compact integer that identifies the
@@ -876,6 +898,7 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 ### 3.2 Surface prototypes
 
 `srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. The close ends the prototype, not the surface row: the envelope, the row tail and the positional rows after it belong to the enclosing `srf_array`, also when `local_sys` is the last field of the prototype. The last `f9` field ends at the first close whose reference is nonzero, also when the field holds a scalar that has no reading. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
+A twelve-slot named prototype `local_sys` (`f9 04 03`) or a six-slot named prototype `end_tangts` (`f9 02 03`) may also encode all of its slots using the §9.1 `frame_scalar` grouped lattice (`19..4a`, `4b..df`, `a4`, `0f`/`10`/`18`, and `e4..e6` repeat runs); for `local_sys` the upper 3×3 matrix must be strictly right-handed orthonormal. Decoding the exact declared slot count bounds the field past any `e3` mantissa byte, and for `local_sys` a structural `f1 f7 <nonzero_ref>` or `f2 f7 <nonzero_ref>` close terminated by `e3`, `e1`, or end-of-slice (or a bare trailing `e1`) ends the field.
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
@@ -2090,8 +2113,20 @@ surface envelope and its `e3` close:
    optional `f7` entity reference and `e3`.
 2. **Positional `ruled_srf` replay:** A twelve-slot `local_sys` transform
    followed by a finite scalar `height` (with optional `e3` separator) and two
-   `arc_z` curve records (`curve_1` and `curve_2`), with optional `e3`
-   separators after the first curve and at the record boundary.
+   curve records (`curve_1` and `curve_2`), with optional `e3` separators after
+   the first curve and at the record boundary. Each rail is an `arc_z` or a
+   `line`, and at least one rail is an `arc_z`.
+
+The first labelled `ruled_srf` row stores the same fields in the same order:
+`srf_prim_ptr(ruled_srf)` followed by `e3`, `local_sys` with array prefix
+`f9 04 03`, `height`, `curve_1(<family>)`, and `curve_2(<family>)`. Each curve
+label names `line` or `arc_z` and precedes `e3`, optionally prefixed by `f1`.
+The fields within each rail keep their names in the labelled row.
+
+Each `line` record stores compact or referenced `id`, `gen_info`, signed
+`flip`, and distinct finite `end1` and `end2` points. In a positional replay,
+`gen_info` (`e2`) directly follows `id`. Positive `flip` starts at `end1`;
+negative `flip` (`f6`) starts at `end2`. Both points use `local_sys`.
 
 Each `arc_z` record stores compact or referenced `id`, compact `type = 15` (`0f`),
 `gen_info` (`e2` with optional `f7` entity reference and subindex), signed `flip`
@@ -2102,8 +2137,34 @@ scalars), with optional `f8 03` vector prefixes. In local curve space, both
 endpoints lie on the circle of the stored radius about `center`, perpendicular
 to `z_vec`, and rotate from `end1` to `end2` around `+z_vec` by angle `t1 - t0`.
 When `flip` is negative (`f6`), curve traversal starts at `end2` around
-`-z_vec`. Placing both rails into `local_sys` defines a ruled surface between
-the two circular rails.
+`-z_vec`. A bound can store `00 <constant> <byte>`, which replaces the last
+IEEE byte of the named constant. Placing both rails into `local_sys` defines
+the model-space ruled surface.
+
+When a nonzero `t0`, opposite endpoints, and upper-bound token `11` contradict
+the absolute upper bound, the reader assumes `t1 = t0 + pi` if that sweep
+agrees with the endpoints. It reports
+`creo/geometry.ruled-arc-end-bound-assumed` for each such rail. A bound read
+directly from its stored scalar does not charge this assumption.
+
+The native ruled chart uses `u` from zero to one along each rail in traversal
+order and `v` from zero on `curve_1` to one on `curve_2`. On an arc, `u` is
+the fraction of the angle from `t0` to `t1`; on a line it is the fraction of
+the segment length. Equal `u` points on the rails join by straight rulings.
+The neutral ruled carrier keeps each arc's stored interval. A line rail is a
+degree-one curve over the interval of its arc rail. A native chart path maps
+to the neutral chart through `u_neutral = t0 + u_native * (t1 - t0)`. Two arc
+rails require equal stored intervals for this boundary mapping.
+
+A constant-`u` chart path states a straight ruling. A constant-`v` path at
+`v = 0` or `v = 1` states the corresponding rail. Its chart coordinates must
+stay within `[0, 1]`, proceed without retracing, and place both solved edge
+vertices in one unambiguous traversal order. Coordinates within `1e-9` of a
+chart bound snap to that bound. An edge with a contradictory path and vertices
+states no ruled boundary. An endpoint row and a sampled row for the same
+curve and face must state the same oriented curve, interval, and chart ends.
+These boundaries transfer as lines or circles with chart pcurves. They use
+the common face admission and material-shell closure rules.
 
 A repeated `tab_cyl` cubic-curve replay has this structure:
 
@@ -2626,7 +2687,7 @@ fields. Both extents in `f9 <dimensions_ci> <count_ci>` use compact integers.
 The field declares exactly
 `dimensions * count` scalar slots and retains unresolved slots in position.
 `u_params` and `v_params` can instead use `f8 <count>` followed by exactly
-`count` scalar slots; unresolved slots retain their declared positions.
+`count` scalar slots; unresolved slots retain their declared positions. A trailing `f1 f7 <nonzero_ref>` prototype block close ends the field before its scalar slots are read. In `u_params` and `v_params`, `18` immediately before a positive DICT opener (`5b..a3`) encodes literal `0.0`, and `00 <constant_tag> <low_byte>` encodes that base constant (including `12` = π/2) with its final IEEE-754 byte replaced by `<low_byte>`.
 
 In the spline point and derivative fields, `dimensions` is the number of
 three-coordinate vectors and `count` is three. Vectors are serialized
@@ -4593,10 +4654,9 @@ radii equal. A solved positive radius propagates through the connected radius
 component. A solved arc center and endpoint supply their Euclidean distance as
 the radius. A positive saved-arc or saved-circle radius anchors a connected
 `segtab` radius component. Conflicting solved radii leave the component unresolved.
-For an `arcorient = 0` arc these map to the neutral end and start loci,
-respectively, because the analytic arc orientation is reversed. A two-item
-type-four incidence makes the referenced entities tangent at their selected
-endpoint loci.
+For an `arcorient = 0` arc these map to the neutral start and end loci,
+respectively. A two-item type-four incidence makes the referenced entities
+tangent at their selected endpoint loci.
 A two-item type-three incidence has one sense-zero point entity and one
 endpoint-selected entity; the point and endpoint loci map to a neutral
 coincident-loci constraint. Two sense-zero point entities also map to neutral
@@ -4762,8 +4822,8 @@ Distinct `verhor`, `relat_ptr`, and `skamp_ptr` source records remain distinct
 neutral constraints when they express equivalent equations; semantic
 equivalence does not merge their source identities.
 For an ordered saved line, senses `2` and `3` select its first and second stored
-endpoints. For an ordered saved arc they select the neutral end and start loci,
-respectively, because saved-arc evaluation reverses the stored endpoint order.
+endpoints. For an ordered saved arc they likewise select the neutral start and
+end loci, respectively.
 Sense-zero saved lines participate in type-one horizontal, type-two vertical,
 type-five perpendicular, type-seven parallel, type-eight equal-length, and
 type-fourteen symmetry-axis incidences through their `order_table` external
@@ -4974,10 +5034,21 @@ the second point slot is a control sentinel.
 
 An arc radius is the distance from its center to an endpoint in `var_arr`. A trim-vertex identifier is distinct from a `segtab` point identifier.
 
-For `arcorient = 0`, an arc traverses clockwise from its first endpoint to its
-second endpoint about `cntrid`. In a counterclockwise angular
-parameterization, its start is the second endpoint angle and its end is the
-first endpoint angle advanced by full turns until it exceeds the start. Its neutral curve orientation is therefore opposite the `ent_tab` start-to-end orientation.
+For `arcorient = 0`, an arc traverses counterclockwise from its first endpoint
+to its second endpoint about `cntrid`. Its angular start is the first endpoint
+angle. Its angular end is the second endpoint angle advanced by a full turn
+when needed to exceed the start. This order agrees with the `ent_tab`
+start-to-end orientation. Other `arcorient` values have unread sense.
+
+A saved arc's `t0` and `t1` state the angles of `end1` and `end2`, respectively,
+in radians about its center in section coordinates. Each present parameter
+must agree with its endpoint angle modulo a full turn within `1e-6` radians.
+A disagreement leaves the saved arc's bounded geometry unread. An absent
+parameter adds no condition. A bare `18` parameter is zero. The angular literals
+are `11` pi, `12` pi/2, `13` 2*pi, `14` 3*pi/2, `15` -pi, `16` -pi/2, and `17` -2*pi.
+The form `<n> <literal> <tail>`, with `n` in `00..02`, replaces the last
+`n + 1` IEEE-754 bytes of the angular literal with `<tail>`. The positive
+DICT lane and `31 <tail6>` form also encode saved-arc parameters.
 
 `gsec2d_ptr.dimtab_ptr` stores ordered feature dimensions. Each row contains
 `type`, `value`, `direct`, `aux_value`, and `ext_id`; type `0x0a` is an angular
@@ -5022,13 +5093,9 @@ parameter rows within one snapshot use occurrence-qualified identities in source
 order. In positional dimension rows, a bare
 `18` in the `aux_value` slot encodes zero and does not consume the following
 compact `ext_id`.
-The positional `value` lane uses the positive DICT lane of the seven-byte DICT
-form for prefixes `51` and `53..a3`, and the following six bytes complete the value; `ad` is an alias for leading bytes `3F D9`. The seven-byte
-`31 <tail6>` form reconstructs `[40, tail6, 00]`. A bare `18` value is zero.
-Every other value prefix uses the `var_arr` coordinate lane. Unresolved `00 XX YY` and `01 XX YY ZZ`
-value forms occupy three and four bytes respectively. Compact `0e` is `-0.5`,
-and compact `12` in a type `0x0a` (radians) row is `π/2`, so
-the following one-byte `direct`, `aux_value`, and compact `ext_id` fields remain
+Both slots of the labeled row and of a positional row use the section scalar
+lane, which also states the width of a token without a value. The following
+one-byte `direct`, `aux_value`, and compact `ext_id` fields therefore remain
 aligned. Each unresolved form is a bounded token distinct from a scalar value
 or expression.
 Type `0x03` has radius display semantics.
@@ -5067,8 +5134,8 @@ When `ent_tab` is absent, emitted line and arc `segtab` rows use their two
 loop only when every point has degree two and traversal consumes every row and
 returns to its starting point. Open, branched, isolated, and incompletely
 decoded components remain construction geometry. For `arcorient=0`, profile
-traversal reverses the analytic arc when it runs from the first `pointid` to
-the second.
+traversal from the first `pointid` to the second uses the analytic arc forward.
+The `reversed` flag records traversal against that order.
 
 A `crv_array` row carries face-side references and successor curve identifiers.
 A directed ring follows same-face successors and returns to its first side.
@@ -6887,7 +6954,9 @@ table naming that non-surface datum as a class-zero entity.
 An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly
-`count` named `dtm_id` compact integers. These identifiers occupy the outer
+`count` entries. The first is a named `dtm_id` with an optional named `dim_id`.
+Each later entry has the same names, or the additional-entry form of a
+positional table. These identifiers occupy the outer
 datum namespace used by `gsec3d.plane_id`; they are distinct from
 `ActDatums.srf_array.geom_id` values.
 
@@ -6896,7 +6965,8 @@ class for following positional feature rows. A positional table begins
 `f8 <count> f7 <class> fb e2`. Its first entry begins
 `f7 <class + 1> <dtm_id> <dim_id>`. Each additional entry begins
 `[f1|f2] f7 <class> e2 <dtm_id> <dim_id>`. The datum and dimension identifiers
-use canonical reference-id encoding; `f6` is a null dimension identifier.
+use canonical reference-id encoding, and a datum identifier of `4000` hex or
+more uses the packed form `c0..df XX YY`; `f6` is a null dimension identifier.
 Exactly `count` datum identifiers belong to the owning positional feature row.
 Table-class state does not cross an `AllFeatur` stream boundary.
 
@@ -6937,12 +7007,17 @@ unresolved. A unique complete candidate in one namespace remains eligible.
 `place_instruction_ptrs` declares an entity-reference class. Each instantiated
 positional row begins `f1 f7 <declared-class> e3`, followed by instruction
 type, scalar offset, nullable dimension, nullable reference, nullable first and
-second geometry operands, and two membership selectors. `f6` is null in an
-identifier lane. Instruction type 20127 with exact zero offset, null dimension
-and reference, the `gsec3d` reference datum as its first geometry operand, null
-second geometry operand, and zero membership selectors places the section at
-zero offset from the standard datum parallel to the generated cap. Repeated
-identical rows are identical regeneration states of one placement.
+second geometry operands, and two membership selectors. The scalar offset
+column uses the unit-token table: `18` is `0.0`, `0d` is `0.25`, `0e` is `0.5`,
+`0f` is `1.0`, and `10` is `-1.0` (not the row lane where `0d` is `-1.0` and
+`0f` is `0.0`). Repeat tokens `e4`, `e5`, and `e6` have no preceding offset
+scalar in this single-column field and are unread. Other forms use the variable
+scalar lane. `f6` is null in an identifier lane. Instruction type 20127 with exact zero offset, null
+offset, null dimension and reference, the `gsec3d` reference datum as its first
+geometry operand, null second geometry operand, and zero membership selectors
+places the section at zero offset from the standard datum parallel to the
+generated cap. Repeated identical rows are identical regeneration states of one
+placement.
 
 In `gsec3d` placement, the reference-derived section frame follows the
 orientation rule in §8.2. The section-to-model transform is a proper
@@ -7052,32 +7127,42 @@ model-coordinate cross-section plane carrier; it is not a material model face.
 
 ### 8.1 Scalar and datum tokens
 
-A `0x99` DICT prefix maps to IEEE prefix `40 0E` in positive reads and `C0 0E` in the mirrored saved-section lane.
+A `0x99` DICT prefix maps to IEEE prefix `40 0E`.
 Model-reference coordinate rows encode `ed <bytes8>` as the big-endian
 IEEE-754 value `<bytes8>`.
 Their `19 <bytes7>` and `32 <bytes7>` forms encode the big-endian IEEE-754 value
 `3f <bytes7>`.
-In the saved-section scalar lane, `dd` maps to IEEE prefix `40 0c`; its six
-payload bytes are the remaining IEEE bytes.
-In the same lane, `b3`, `cb`, and `d6` map to IEEE prefixes `bf e0`, `bf f8`,
-and `c0 04`, respectively; their six payload bytes are the remaining IEEE
-bytes.
-In the `radius` field of a named saved arc or circle, the prefixes `5b..a3`
-and `b7` use the positive DICT head rule of §2.3. This rule takes precedence
-over the other saved-section forms of those prefixes.
-The positional `var_arr` scalar lane maps `64`, `69`, `9c`, `9d`, `9f`, `a0`,
-`ad`, `b3`, `cb`, `cc`, `d0`, `d2`, and `d6` to IEEE prefixes `3f d9`,
-`3f de`, `40 11`, `40 12`, `40 14`, `40 15`, `3f d9`, `bf e0`, `bf f8`,
-`bf f9`, `bf fe`, `c0 00`, and `c0 04`. Its `28 <tail7>` form maps to
-`[3f, tail7]`, and its `2d <tail7>` form maps to `[40, tail7]`.
-The positional generated-arc scalar lane maps `9b`, `9c`, `9d`, `9e`, `9f`, `a0`, `5e`,
-`60`, `64`, `ad`, `cc`, `d0`, `d2`, `d5`, `de`, and `df` to IEEE prefixes
-`40 10`, `40 11`, `40 12`, `40 13`, `40 14`, `40 15`, `3f d3`, `3f d5`, `3f d9`, `3f d9`, `bf f9`, `bf fe`,
-`c0 00`, `c0 03`, `c0 10`, and `c0 11`, respectively. Its eight-byte
-`28 <tail7>` form maps to `[3f, tail7]`. Outside that positional arc lane,
-saved-entity `d5` is the negative subunit form `[bf, tail6, 00]`.
-An `18` immediately before any positional generated-arc scalar opener is a
-standalone zero and does not consume that opener as a cache index.
+The `value` and `aux_value` slots of `dimtab_ptr`, the `value` and `guess` slots
+of `var_arr`, and the coordinate, center, radius, and angle slots of saved lines,
+arcs, circles, and conics use one section scalar lane. A token has the same
+width and value in each slot, for each following byte. Prefixes `19..4a` use the
+five-form lattice of §2.3: the positive leading IEEE bytes are `3c..40`, and the
+negative leading bytes are `bc..c0`. Thus `28` supplies `3f`, `41` supplies
+`bf`, `2d` supplies `40`, and `46` supplies `c0`. A seven-byte DICT form uses the
+positive and negative head ranges of §2.3 and carries the six remaining IEEE
+bytes. Thus `8a`, `d5`, and `dd` supply `3f ff`, `c0 03`, and `c0 0c`.
+
+The lane has these one-byte constants:
+
+| Byte | Value                             | Byte | Value    |
+| ---- | --------------------------------- | ---- | -------- |
+| `04` | the greatest binary64 below `1`   | `12` | `pi/2`   |
+| `0d` | `0.25`                            | `13` | `2 pi`   |
+| `0e` | `0.5`                             | `14` | `3 pi/2` |
+| `0f` | `1`                               | `15` | `-pi`    |
+| `10` | `-1`                              | `16` | `-pi/2`  |
+| `11` | `pi`                              | `17` | `-2 pi`  |
+|      |                                   | `18` | `0`      |
+
+A prefix `00..02`, one of these constants, and `prefix + 1` bytes replace that
+many low bytes of the constant's IEEE image. `18` takes one byte, so it is not a
+cache index in this lane. The angle constants `11..17`, alone or after a prefix
+`00..02`, supply no value in the `value` and `aux_value` slots of a labeled or positional dimension row whose
+type is not an angle. A token of the lane that has no known
+value, such as the fourth lattice form or `a4`, keeps its width and supplies no
+value. A token that the lane does not define, or that ends after its field, takes
+one byte and supplies no value. Full-width variable images keep their role-specific numeric or
+opaque interpretation from §5.
 
 In plane `local_sys` rows, `18 e5` encodes `[0, 1, 0]`. `18 10`, `18 e4`, `18 e6`, and bare `10` encode standalone zero values under their row-specific token rules.
 The positional row scalar `0e` encodes `-0.5`.
@@ -7357,7 +7442,7 @@ the join ambiguous.
 For a joined line, saved `end1` and `end2` are the section coordinates of the
 first and second `segtab.pointid` fields. For a joined arc, saved `end1` and
 `end2` likewise supply the first and second `segtab.pointid` coordinates;
-`arcorient = 0` renders the second point as the angular start and the first
+`arcorient = 0` renders the first point as the angular start and the second
 point as the angular end. The saved arc center supplies the coordinate of its
 `segtab.cntrid`. Complete saved endpoints and centers participate in the
 section coordinate equations and must agree with stored and constraint-derived
@@ -7644,15 +7729,16 @@ after unrelated bytes does not complete the header. This local grammar does
 not establish the enclosing row boundary. The identifier joins
 `order_table.int_id`, and the joined
 `order_table.ext_id` supplies the entity kind from `segtab`. An arc row's
-scalar body stores `center(3)`, `radius`, `end1(3)`, `end2(3)`, and two
-trailing parameter slots in that order. The trailing slots alone do not
-establish angular units or a trim interval. A line row stores `end1(3)` and `end2(3)`; a horizontal or
-vertical line is valid only when the corresponding endpoint coordinate is
+scalar body stores `center(3)`, `radius`, `end1(3)`, `end2(3)`, `t0`, and `t1`
+in that order. The last two slots have the saved-arc parameter roles stated
+above. A bare `18` in the third coordinate of each stored section point is
+one zero slot, including before an angular parameter. A line row stores
+`end1(3)` and `end2(3)`; a horizontal or vertical line is valid only when the corresponding endpoint coordinate is
 equal. A complete saved entity supplies section-space geometry when its
 `var_arr` carrier is relation-backed. For an arc row with complete center and
 radius fields, `ent_tab` start and end trim vertices supply the arc endpoints
-when both vertices lie on that circle. `arcorient = 0` orders the second trim
-vertex before the first in increasing angular parameter.
+when both vertices lie on that circle. `arcorient = 0` orders the first trim
+vertex before the second in increasing angular parameter.
 When the saved arc also stores both endpoints, `end1` binds
 `ent_tab.start_vtx` and `end2` binds `ent_tab.end_vtx`; these coordinates seed
 the solved trim-vertex graph.
@@ -8173,15 +8259,69 @@ count includes the named prototype. The final complete row reaches the next
 named-record header without an extra face selector.
 
 In this index lane, `e4` stores literal one and `f6` stores an undefined
-index; canonical compact integers retain their index values. Index-slot order
-and undefined state remain explicit. A nonempty property body does not use
-the two-empty-property grammar.
+index; canonical compact integers retain their index values. Each defined index selects a zero-based
+`color_tab` row (§1.2). Index-slot order and undefined state remain explicit.
+A nonempty property body does not use the two-empty-property grammar.
+The decoder assumes that an `element_id` of `f6` selects the complete part.
+This path charges `appearance.part-owner-assumed`. It accepts a defined first
+index with an undefined second slot, or two equal defined indices.
 
 An `element_id` comparison uses the owning model's topology face-reference
 namespace even when no same-ID surface row is materialized.
 Equal identifiers do not select one bounded face instance when that reference
 has several contour-defined outer boundaries. A missing namespace match does
 not permit an ordinal or nearest-identifier face assignment.
+
+The decoder binds equal defined side indices to the only face with that
+native face-reference identifier. Split faces and a surface identifier alone
+leave the owner unread. The assumed part reference binds to the product
+definition. Assembly
+part references, conflicting duplicate element rows, unequal side indices,
+single-sided surface colors, missing indices, and unmatched model-item
+identifiers charge `appearance.element-unresolved` and get no binding.
+One note per reason lists the elements.
+Two undefined slots select no color.
+
+A referenced row retains its known shading components as appearance
+properties. Three known RGB channels and zero transmission supply its
+opaque base color. Other transmission values have no alpha conversion;
+unresolved channels and components charge `appearance.component-unresolved`.
+The native section retains their tokens. An unread table header, repeated
+field, repeated section, or unread row charges `appearance.table-unread`.
+Complete rows before an unread row remain available by their stored indices.
+A readable color row without a readable owner stays native and charges
+`appearance.color-unbound`, including absent, null, and empty element tables.
+Container-depth decoding retains native sections without this projection.
+
+`DispDataColor` stores `ref_color_table`. Its empty body is `e2 f1`.
+The one-label form is:
+
+```text
+e2 e0 00 ref_color_arr\0 f8 01 f7 <class> fb e2
+e0 02 maximum\0 f8 03 <rgb>
+e0 02 ambient\0 <scalar> e0 02 diffuse\0 <scalar>
+e0 02 specular\0 <scalar> e0 02 spec_coef\0 <scalar>
+e0 02 transmission\0 <scalar>
+e0 01 threshold\0 <integer> e0 01 gl_ind\0 <integer>
+e0 02 highlight\0 f8 03 <vector> e0 02 reflection\0 <scalar>
+e0 02 bump_height\0 <scalar> e0 03 bump\0 e1
+e0 02 decal_intensity\0 <scalar> e0 03 decal\0 e1 e0 03 texture\0 e1
+e0 0a name\0 <text>\0
+[e0 01 attribute\0 f8 02 <index> <index>]
+e0 00 surfprop_ptr\0 e1 e0 0a label\0 <text>\0
+e0 0a description\0 e1 e0 0a keywords\0 e1 f3
+```
+
+`maximum` uses the RGB grammar. Shading fields use the same lanes as
+`color_tab`. `name` and `gl_ind` are display keys. `label` is display text;
+the record contains no color-table index or model-item reference.
+The decoder assumes that the label names the only complete `color_tab`
+row whose RGB, shading, and highlight values all equal those in this
+record. This inferred join charges `appearance.name-inferred` only when
+the label is assigned to a referenced appearance. An unread display row,
+an incomplete neutral table, or zero or several equal rows charges
+`appearance.name-unresolved` and assigns no label. The display row alone
+assigns no appearance to the model.
 
 ### 8.7 ASCII display surface records
 
@@ -8279,6 +8419,35 @@ decoder counts the label in `pmi.datum-label-unresolved`.
 `PTC_GTOL_2_TOL_STRING` carries the displayed second-segment magnitude and its
 tolerance-zone symbols.
 
+`PTC_GTOL_1_TOL_STRING` stores the first segment's displayed value. One leading
+`e8` is a font marker. A leading `⌀` states a cylindrical or circular zone;
+`S⌀` states a spherical zone. The decimal magnitude follows. The suffix symbols
+`Ⓜ`, `Ⓛ`, `Ⓕ`, `Ⓣ`, and U+E002 state maximum material, least material, free
+state, tangent plane, and statistical tolerance. `Ⓟ<length>` states a projected
+zone. `Ⓤ<length>` states profile displacement. After a material symbol,
+`⌀<length> MAX` states a maximum greater than the magnitude. `/ <length>`,
+`/ ⌀<diameter>`, and `/ <length> X <width>` state a unit length, circular unit
+area, and rectangular unit area. These lengths use the model length unit by
+assumption when the first displayed magnitude agrees with the primary numeric
+attribute. A missing first displayed magnitude or a disagreement leaves suffix
+lengths unread. The second segment links to the first through `composite_of`
+and uses its own symbols and datums.
+Transferred suffix lengths charge `pmi.text-length-unit-assumed` on that path.
+
+The logical fields `PTC_GTOL_DIAMETER_SYMBOL`, `PTC_GTOL_FREE_STATE`,
+`PTC_GTOL_STATICAL_TOL`, and `PTC_GTOL_TANGENT_PLANE` state the corresponding
+zone or modifier. `PTC_GTOL_MATERIAL_CONDITION` stores `None`, `MMC`, or `LMC`.
+`PTC_GTOL_SET_BOUNDARY` and `PTC_GTOL_ALLOVER_SYMBOL` retain native modifier
+names. Unknown, repeated, or conflicting suffix symbols retain the text and
+charge `pmi.modifiers-unresolved` for the named segment. Unknown attribute
+values retain their native value and charge the same loss. Conflicting
+attributes use the first value by assumption and charge
+`pmi.first-attribute-assumed`. A displayed `Ⓣ` takes precedence over a clear
+tangent-plane attribute by assumption and charges
+`pmi.tangent-plane-display-assumed` on that path. A tolerance with no modifier
+fields has no unread modifier. A unit area transfers only after all required
+lengths read.
+
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
 `PTC_GTOL_TEXT_BELOW` is the formatted text below that frame. Its owner is
@@ -8363,6 +8532,14 @@ positionally: `e3 [f0] [f7 <class>] <type> <id> [f7 <class>] f8 <count> ...`.
 A type-2 placement and its type-`25` attachment store the same surface
 identifier.
 
+A type-4 placement selects the `geom_tol_array` slot of the frame above it.
+A type-5 placement and its type-5 attachment repeat a `dim_array` slot; an
+`index` field precedes the attachment offsets. The decoder uses the selected
+frame's or dimension's targets by assumption and charges
+`pmi.tolerance-target-inferred`. A cyclic stack or an ambiguous slot establishes
+no target. Text height, width, thickness, and vertical extents are scalar
+fields, including constant tokens with replaced low bytes.
+
 An annotation dimension's `dim_array` element stores `p_sld_info` as
 `e3 [f7 <class>] <ref_type> <ref_id> ...`; the named form labels the two
 fields `ref_type` and `ref_id`. `ref_id` and `ref_type` equal the `AE_Id` and
@@ -8387,6 +8564,24 @@ A later tag row starts `e3 <attributes> <dtm_def_id> e3 [f7 <class>]
 <ref_type> <ref_id>`; `<attributes>` and `<dtm_def_id>` are compact integers,
 and the second compound is the positional `p_sld_info`.
 
+The tag and definition arrays count null slots. Runs of `e1` and complete
+`f7 <class>` references can separate populated rows. A populated tag's
+`dtm_def_id` selects the definition slot after those null slots. This
+selection applies to the first tag and to later tags independently of tag
+array order. The class
+reference after the prototype bounds its row by assumption. Later tag and
+definition prefixes select rows only when the rows and null slots fill the
+declared array. The decoder charges `pmi.datum-tag-boundary-assumed` and
+`pmi.datum-definition-slot-assumed` on those joins. An unread tag row leaves
+the label roster incomplete; later readable labels remain separate identities.
+
+`p_addl_text` stores text beside a tag. Its first value is
+`[f1] e3 [f7 <class>] 3e 12 <text> 00`. Later rows store two
+`e3 3e 12 <text> 00` text elements: the label and the additional text. The
+additional text has a separate presentation that names its datum semantic.
+Unread text charges `pmi.record-unresolved` for the tag. A prototype's `p_ldr`
+can replay a stored class before its leader attributes and `note_att`.
+
 The `gtol_datum_def_xar` prototype labels `datum_type`, `datum_id`, `feat_id`,
 `gtol_id`, and `p_ldr`; `p_ldr` labels `ldr_attrib` and `note_att`. A later
 definition row starts `e3 <datum_type> <datum_id> <feat_id> <gtol_id>
@@ -8394,6 +8589,58 @@ e3 <ldr_attrib> <note_att>`, where the three identifiers are `f6` or compact
 integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
+
+The `Notes` section owns the counted `notes` array. Its first populated row
+labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
+`note_text.wrap_width`, `origin_line`, and `line_array`. Later rows replay
+these fields positionally. Each line has a counted `text_array`. Text type
+`12` stores literal characters, `10` a displayed dimension value, `2e` a
+displayed parameter value, `823` a tolerance frame, and `86` the line end.
+Type `823` separates frame cells with U+0001, `|`, and U+0002. One leading
+`e8` is a font marker. Line boundaries supply line feeds. Text type `10`
+stores its `dim_array` slot after the text attributes. The trailing text
+format stores the vertical extents.
+
+An annotation element of type `44` selects its zero-based `notes` slot.
+A slot selected by more than one note element has unresolved ownership.
+Note rows without a selecting element, including type-2 tolerance
+presentations, charge one `pmi.note-owner-unresolved` that lists their
+slots. The neutral
+`PTC_NOTE_TEXT` attribute can stop after 79 bytes. Text at or beyond that
+length uses prefix agreement by assumption; a displayed dimension reference
+also uses prefix and slot agreement by assumption. These joins charge
+`pmi.note-text-assumed`. A matching `Notes` row supplies the full text and
+leader. Complete literal text requires equal words after whitespace folding. The attribute flattens line
+breaks to spaces and encloses formatting in `{<number>:<content>}`, `@[`,
+and `@]` marks. A conflicting row leaves the attribute text in place and
+charges `pmi.note-text-unresolved` for the owner. A missing or unread row
+retains the readable attribute text. Incomplete or unexpanded text charges
+`pmi.note-text-unresolved`. Unread dimension owners do not establish text
+agreement with an attribute that names dimensions.
+
+`note_ldr` stores `e3 <ldr_attrib> <note_att>`. A free note has `note_att`
+type `0b`, followed by `attach_id`, `view_id`, a point, and four private
+attributes. One `ldr_paths` row has an `end_att` attachment. Its type `1`
+names an edge; type `25` names a surface. A stored edge remains an edge target.
+The unique face of a surface is a target by assumption and charges
+`pmi.note-target-inferred` only when transferred. Unread, multiple, or
+unresolved leaders charge `pmi.note-target-unresolved` for the note.
+
+`&ad<n>` in annotation text names zero-based `dim_array` slot `<n>`.
+The slot joins only annotation elements of type `8` in the owning section.
+Other annotation types can use the same slot number. Duplicate type-8
+elements select no dimension. A note's presentation names the dimensions
+that its text displays. A dimension text that displays other dimensions has
+a callout presentation that names itself and those dimensions; its formatted
+text remains in `creo:dim_text`. A final numeric reference in complete text is readable; an
+incomplete formatting group or a reference cut at the attribute limit has no
+complete final token. Unresolved references charge
+`pmi.associations-unresolved` for the owner.
+
+An annotation element of type `4c` selects a symbol. `PTC_SYMBOL_NAME` retains
+its definition name in `creo:symbol_name`. Its presentation states the symbol
+form. Unread definition geometry and leaders charge `pmi.symbol-unresolved`
+and `pmi.note-target-unresolved` for the owner.
 
 ### 8.10 Feature records in version 11
 

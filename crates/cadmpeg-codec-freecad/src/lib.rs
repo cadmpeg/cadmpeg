@@ -169,18 +169,12 @@ fn validate_native(
     token: NativeToken,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    match native_findings(ctx, namespace, ir) {
-        Ok(findings) => Ok(findings),
-        Err(error) => {
-            Ok(vec![error.into_finding(
-                NATIVE_RECORDS,
-                "FCStd native records are invalid",
-            )?])
-        }
-    }
+    cadmpeg_ir::native::validate_own_native(
+        ir.native.own(token),
+        NATIVE_RECORDS,
+        "FCStd native records are invalid",
+        |namespace| native_findings(ctx, namespace, ir),
+    )
 }
 
 fn native_findings(
@@ -965,10 +959,13 @@ impl CodecBackend for FcstdCodec {
             product::copies::transfer(
                 ctx,
                 &mut product_layer,
-                &graph.objects,
-                &graph.properties,
-                &scan.data,
-                &entry_records,
+                product::copies::CopySources {
+                    objects: &graph.objects,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    shapes: &entry_records,
+                },
+                design::is_design_object,
                 &mut transfer_losses,
             )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
@@ -1121,6 +1118,7 @@ impl CodecBackend for FcstdCodec {
                         products: product_nodes,
                         topology: &topology_occurrences,
                         dropped: &graph.dropped,
+                        consumed_path_arrays: &product_layer.consumed_path_arrays,
                     },
                     &graph.properties,
                     &shape_payloads,

@@ -33,6 +33,7 @@ use crate::carchive::surface_words::SurfaceWords;
 use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::RadiusStation;
 use crate::sole;
 use crate::stored::{millimetres, NATIVE_TO_IR};
@@ -91,8 +92,15 @@ fn fillet_section(reader: &mut Reader<'_>) -> (Option<FilletSize>, Option<Fillet
     (size, profile)
 }
 
+fn fillet_lists<'a>(reader: &Reader<'a>) -> Option<Vec<&'a [Option<WalkedEntity>]>> {
+    reader
+        .context
+        .read
+        .held_list(reader.record, ExactProfiles::fillet_lists)
+}
+
 fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
-    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let lists = fillet_lists(reader)?;
     let [first, second, third] = lists[..] else {
         return None;
     };
@@ -161,7 +169,7 @@ fn sized_edges(reader: &Reader<'_>) -> Option<Vec<Picked>> {
     if !variable_fillet(reader.record) {
         return None;
     }
-    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let lists = fillet_lists(reader)?;
     let edges = lists.first().filter(|edges| !edges.is_empty())?;
     let edges = edges.iter().map(|edge| match edge {
         Some(edge) if edge.is_edge() => reader.entity(edge),
@@ -171,7 +179,7 @@ fn sized_edges(reader: &Reader<'_>) -> Option<Vec<Picked>> {
 }
 
 fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
-    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let lists = fillet_lists(reader)?;
     // The last list with members closes the lists; empty ones can follow it.
     let closing = lists.iter().rposition(|list| !list.is_empty());
     let end = closing.filter(|_| lists.len() > FILLET_LISTS);
@@ -236,7 +244,7 @@ fn listed_edges<O: MemberOrder>(
 
 fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     let radii = sizes_of(reader, RadiusForm::Edge);
-    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let lists = fillet_lists(reader)?;
     let [edges, others @ .., last] = &lists[..] else {
         return None;
     };
@@ -246,17 +254,14 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     if [edges.len(), last.len()] != [radii.len(); 2] {
         return None;
     }
-    let mut groups: Vec<(&str, Vec<Picked>)> = Vec::new();
+    let mut entries = Vec::new();
     for radius in radii {
         let edge = radius.edge.as_ref();
         let edge = edge.filter(|edge| edge.is_edge())?;
         let picked = reader.entity(edge)?;
-        let name = radius.name.as_str();
-        match groups.iter_mut().find(|(group, _)| *group == name) {
-            Some((_, picks)) => picks.push(picked),
-            None => groups.push((name, vec![picked])),
-        }
+        entries.push((radius.name.as_str(), picked));
     }
+    let groups = super::by_group(entries);
     let known = |(name, _): &(&str, Vec<Picked>)| reader.holds(name, &LENGTH);
     if groups.len() < 2 || !groups.iter().all(known) {
         return None;
@@ -277,7 +282,11 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
 
 /// The sizes of `form` in the object of the fillet, in stream order.
 fn sizes_of<'a>(reader: &Reader<'a>, form: RadiusForm) -> Vec<&'a WalkedRadius> {
-    let sizes = reader.context.read.edge_radii(reader.record).iter();
+    let sizes = reader
+        .context
+        .read
+        .listed(reader.record, ExactProfiles::edge_radii)
+        .iter();
     sizes.filter(|size| size.form == form).collect()
 }
 
@@ -357,8 +366,8 @@ fn face_distances<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a st
 }
 
 fn rounds_faces(reader: &Reader<'_>) -> bool {
-    let lists = reader.context.read.fillet_lists(reader.record);
-    lists.is_some_and(|lists| matches!(&lists[..], [_, faces, _, _, ..] if !faces.is_empty()))
+    fillet_lists(reader)
+        .is_some_and(|lists| matches!(&lists[..], [_, faces, _, _, ..] if !faces.is_empty()))
 }
 
 fn round(reader: &mut Reader<'_>, stored: &Stored<'_>) -> SetSelection {
@@ -546,7 +555,7 @@ fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
 /// The faces that a shell removes: the members of the first object list of its
 /// object.
 fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
-    let lists = reader.context.read.fillet_lists(reader.record);
+    let lists = fillet_lists(reader);
     let faces = lists.as_ref().and_then(|lists| lists.first());
     let faces = faces.filter(|faces| !faces.is_empty()).map(|faces| {
         faces.iter().map(|member| match member {
@@ -779,7 +788,10 @@ fn wrap_effect(reader: &mut Reader<'_>, walked: &WalkedWrap) -> Option<EmbossEff
 const EPS_WRAP_DEPTH: f64 = 1.0e-6;
 
 pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
-    let walked = reader.context.read.wrap(reader.record);
+    let walked = reader
+        .context
+        .read
+        .by_source(reader.record, ExactProfiles::wrap);
     let effect = walked.and_then(|walked| wrap_effect(&mut reader, walked));
     if effect.is_none() {
         reader.unread("the effect and the depth of a wrap");
@@ -814,7 +826,7 @@ fn chamfered_edges<'a>(
         edges.all(|edge| reader.bounded(edge).is_some())
     });
     if !named {
-        let lists = reader.context.read.fillet_lists(reader.record);
+        let lists = fillet_lists(reader);
         if let Some([edges, faces, []]) = lists.as_deref() {
             if let Some(picks) = listed_edges(reader, edges, faces) {
                 let beside = edges.iter().map(|edge| match edge {
@@ -971,7 +983,10 @@ fn chamfer_reference(
     setback: &str,
     edges: &[Stored<'_>],
 ) -> Option<SetSelection> {
-    let walked = reader.context.read.walked_chamfer(reader.record);
+    let walked = reader
+        .context
+        .read
+        .named(reader.record, ExactProfiles::chamfer);
     let bounds = edges
         .iter()
         .map(|edge| match edge.hops.get(..2)? {

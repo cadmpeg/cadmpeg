@@ -606,7 +606,7 @@ fn finish_decode(
         "admit CATIA route entities",
     )?;
     let consolidated_record_sources = container::consolidated_record_sources(scan);
-    let legacy_streams = RunStreams::of(&scan.data);
+    let legacy_streams = RunStreams::of_charged(ctx, &scan.data)?;
     let legacy_runs = legacy_streams.runs();
     let design = DesignSource::new(
         ctx,
@@ -616,13 +616,20 @@ fn finish_decode(
             .as_ref()
             .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
     )?;
+    let pre_scanned = if std::ptr::eq(design.bytes().as_ptr(), scan.data.as_ptr())
+        && design.bytes().len() == scan.data.len()
+    {
+        scan.take_inventory()
+    } else {
+        None
+    };
     let native = CatiaNative::decode_with_record_sources(
         ctx,
         &scan.data,
         &design,
         &consolidated_record_sources,
         &legacy_runs,
-        &scan.edge_blocks,
+        (&scan.edge_blocks, pre_scanned),
         refusal,
     )?;
     let native_data = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
@@ -715,7 +722,7 @@ fn finish_decode(
                 ),
             ));
     }
-    let sheet_count = sketch::outer_sheet::transfer(
+    let (sheet_count, refused_fills) = sketch::outer_sheet::transfer(
         ctx,
         cadmpeg_core::decode::View::over_retained(design.bytes()),
         &mut ir,
@@ -723,6 +730,16 @@ fn finish_decode(
         &native,
         &modeling_graph_scope,
     )?;
+    if refused_fills != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::TopologySheetFillUnread.note_count(
+                refused_fills,
+                format!(
+                    "{refused_fills} GSMFill sheet candidate(s) could not be planned from their source boundary."
+                ),
+            ));
+    }
     if sheet_count != 0 {
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,

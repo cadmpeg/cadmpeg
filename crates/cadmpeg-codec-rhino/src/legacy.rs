@@ -2125,6 +2125,7 @@ fn transfer_brep(
         mesh_budget: &mut crate::mesh::MeshBudget::new(),
     })
     .map_err(geometry_error)?;
+    let staged = crate::decode::admit_brep_draft(ctx, ir.tolerances, staged)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(staged.draft.entity_count()),
         "Rhino V1 Brep topology",

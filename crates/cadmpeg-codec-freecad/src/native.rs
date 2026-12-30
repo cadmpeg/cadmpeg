@@ -2109,6 +2109,32 @@ pub(crate) fn parse_finite(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
+pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
+    value
+        .split(|character: char| !character.is_ascii_digit() && character != '.')
+        .filter(|part| part.contains('.'))
+        .find_map(|part| {
+            let mut components = part.split('.');
+            Some((
+                components.next()?.parse().ok()?,
+                components.next()?.parse().ok()?,
+            ))
+        })
+}
+
+pub(crate) fn is_python_proxy(
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+    type_names: &[&str],
+    module: &str,
+    class: &str,
+) -> bool {
+    type_names.contains(&object.type_name.as_str())
+        && properties
+            .iter()
+            .any(|property| property.name == "Proxy" && property.is_python_class(module, class))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Binding<'a> {
     pub(crate) path: &'a str,
@@ -2195,7 +2221,7 @@ impl PropertyRecord {
         }
     }
 
-    fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
+    pub(crate) fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
         match &self.body {
             PropertyBody::Persisted { dynamic, .. } => dynamic.as_ref(),
             PropertyBody::Transient | PropertyBody::Unreadable(_) => None,

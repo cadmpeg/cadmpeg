@@ -109,6 +109,9 @@ pub(in crate::families) fn try_decode_e5(
         refusal,
     )?;
     for jet in crate::families::e5::records::e5_rolling_ball_jets(stream) {
+        if jet.chord_angles > 0 {
+            refusal.push_rolling_ball_chord_angles(jet.record_id, jet.chord_angles);
+        }
         let construction = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "e5", "procedural-surf"),
             surfaces.len(),
@@ -550,6 +553,20 @@ pub(in crate::families) fn try_decode_e5(
         if let Err(error) = link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations) {
             return Some(Err(error));
         }
+        let mut face_families = crate::face_family::FaceFamilies::default();
+        let e5_allocations = crate::families::e5::graph::body_allocations(stream);
+        for body in &ir.geometry.bodies {
+            if let Some(record_id) = body
+                .id
+                .as_str()
+                .strip_prefix("catia:e5:body#")
+                .and_then(|id| id.parse::<u32>().ok())
+            {
+                if let Some(&allocation_end) = e5_allocations.get(&record_id) {
+                    face_families.record_e5_allocation(body.id.clone(), allocation_end);
+                }
+            }
+        }
         let annotations = annotations.build();
         Some(Ok(FamilyOutput {
             ir,
@@ -562,7 +579,7 @@ body
             unknowns,
             given_up: Vec::new(),
             admitted_model_entities: admission.admitted(),
-            face_families: crate::face_family::FaceFamilies::default(),
+            face_families,
         }))
     })()
     .transpose()

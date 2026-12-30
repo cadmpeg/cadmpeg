@@ -94,27 +94,23 @@ impl CodecBackend for NxCodec {
         ir: &cadmpeg_ir::CadIr,
         source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-        let Some(namespace) = ir.native.own(token) else {
-            return Ok(Vec::new());
-        };
-        let admitted =
-            native::display_jt::admission::DisplayJtGraph::from_namespace(ctx, namespace)
-                .and_then(|_| {
-                    native::structure::occurrences::FastLoadOccurrences::from_namespace(
-                        ctx, namespace,
-                    )
-                })
-                .and_then(|_| native::admit_construction_records(ctx, namespace))
-                .and_then(|()| native::rmfastload_storage::admit(ctx, namespace))
-                .and_then(|()| native::assembly_placement::admit_object_records(ctx, namespace))
-                .and_then(|()| native::admit_deltas_records(ctx, namespace, source));
-        Ok(match admitted {
-            Ok(findings) => findings,
-            Err(error) => vec![error.into_finding(
-                cadmpeg_ir::rule_name!("nx/lib.native-namespace"),
-                "NX native namespace is invalid",
-            )?],
-        })
+        const RULE: cadmpeg_ir::report::check::RuleName =
+            cadmpeg_ir::rule_name!("nx/lib.native-namespace");
+        cadmpeg_ir::native::validate_own_native(
+            ir.native.own(token),
+            RULE,
+            "NX native namespace is invalid",
+            |namespace| {
+                native::display_jt::admission::DisplayJtGraph::from_namespace(ctx, namespace)?;
+                native::structure::occurrences::FastLoadOccurrences::from_namespace(
+                    ctx, namespace,
+                )?;
+                native::admit_construction_records(ctx, namespace)?;
+                native::rmfastload_storage::admit(ctx, namespace)?;
+                native::assembly_placement::admit_object_records(ctx, namespace)?;
+                native::admit_deltas_records(ctx, namespace, source)
+            },
+        )
     }
     fn detect_impl(
         &self,

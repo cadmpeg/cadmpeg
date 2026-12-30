@@ -58,9 +58,9 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
         assert_eq!(map.get(&4).map(String::as_str), Some("moNodeName_c"));
         let version = crate::container::stated_walk_version(None, config, None);
         assert_eq!(version, Some(super::VERSION));
-        let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-            .expect("walk")
-            .expect("the walk runs");
+        let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+        let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+            .expect("walk");
         assert_eq!(walk.status, crate::carchive::Status::End, "{bodies} bodies");
         let marks = walk.marks.iter().filter_map(|mark| mark.owner.as_deref());
         let owners = marks.collect::<Vec<_>>();
@@ -209,9 +209,16 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
-        .expect("walk")
-        .expect("the walk runs");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(
+        &ctx,
+        &map,
+        resolved,
+        opening,
+        Some(super::VERSION),
+        &[],
+    )
+    .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     let profiles = walk
         .trace
@@ -260,9 +267,16 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
-        .expect("walk")
-        .expect("the walk runs");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(
+        &ctx,
+        &map,
+        resolved,
+        opening,
+        Some(super::VERSION),
+        &[],
+    )
+    .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     (streams, walk)
 }
@@ -345,9 +359,9 @@ fn a_sheet_body_takes_the_surface_body_class() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the walk runs");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
 }
 

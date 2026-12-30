@@ -23,6 +23,7 @@ use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
 use crate::design_v11::derived_context::{derived_origin, source_selection, LinkSource};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
 use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base_kind;
@@ -41,9 +42,19 @@ pub(super) struct Followed {
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
     identities: BTreeMap<String, ExternalDocument>,
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
+    pub(super) unread: NamedRecords,
 }
 
 impl Followed {
+    pub(super) fn emit_unread(&self, losses: &mut Vec<LossNote>) {
+        if !self.unread.is_empty() {
+            losses.push(F3dLossCode::HistoryExternalDeriveLayoutAssumed.note_records(
+                &self.unread,
+                "registered ExternalDerived v4 record(s) do not match the expected frame layout and are omitted.",
+            ));
+        }
+    }
+
     pub(super) fn member_paths(&self) -> Vec<String> {
         self.identities.keys().cloned().collect()
     }
@@ -73,11 +84,12 @@ fn read_document(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
     path: &str,
+    unread: &mut NamedRecords,
 ) -> Result<Option<Document>, CodecError> {
     let read = session
         .archive
         .with_member_scan(&session.scan, path, |scan| {
-            let derives = decode_external_derives(scan)?;
+            let derives = decode_external_derives(scan, unread)?;
             let sources = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
                 Ok(Some(table)) => table
                     .derived_references
@@ -134,11 +146,12 @@ fn locate(
     cache: &mut BTreeMap<String, Option<Document>>,
     candidates: &[String],
     guid: &str,
+    unread: &mut NamedRecords,
 ) -> Result<Option<String>, CodecError> {
     let mut matching = Vec::new();
     for path in candidates {
         if !cache.contains_key(path) {
-            let document = read_document(ctx, session, path)?;
+            let document = read_document(ctx, session, path, unread)?;
             cache.insert(path.clone(), document);
         }
         let matches = cache
@@ -163,7 +176,7 @@ pub(super) fn resolve(
         ..Followed::default()
     };
     let mut cache = BTreeMap::new();
-    let document = read_document(ctx, session, &root)?;
+    let document = read_document(ctx, session, &root, &mut followed.unread)?;
     cache.insert(root.clone(), document);
     let mut visited = BTreeSet::from([root.clone()]);
     let mut pending = vec![root];
@@ -179,6 +192,7 @@ pub(super) fn resolve(
                 &mut cache,
                 &sources,
                 &derive.source_asset_guid,
+                &mut followed.unread,
             )?
             else {
                 continue;
@@ -360,6 +374,7 @@ pub(super) fn apply(
     losses: &mut Vec<LossNote>,
     notes: &mut Vec<String>,
 ) -> Result<BTreeSet<ProductDefinitionId>, CodecError> {
+    followed.emit_unread(losses);
     if followed.documents.is_empty() {
         return Ok(BTreeSet::new());
     }

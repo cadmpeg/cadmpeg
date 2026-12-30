@@ -19,10 +19,10 @@ use crate::class_wrapper::{parse_userdata, require_long, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
-    scaled_coordinate, utf16_retained, EarthAnchor, IoSettings, MeshParameters, MillimeterScale,
+    read_scaled_length, utf16_retained, EarthAnchor, IoSettings, MeshParameters, MillimeterScale,
     PluginDeveloper, PluginSdk, UnitBinding, UnitSystem, UnitsAndTolerances,
 };
-use crate::wire::{flag_i32, Uuid};
+use crate::wire::{flag_i32, read_finite, Uuid};
 
 const SETTINGS_TABLE: u32 = 0x1000_0015;
 const ANNOTATION_SETTINGS: u32 = 0x2000_8034;
@@ -355,19 +355,11 @@ fn length(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
 ) -> Result<FiniteReal, FramingError> {
-    scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position(),
-            "scaled setting length is invalid",
-        ))
-    })
+    read_scaled_length(reader, scale, "setting length")
 }
 
 fn annotation_scale(reader: &mut BoundedReader<'_>) -> Result<FiniteReal, FramingError> {
-    let value = reader.f64()?;
-    FiniteReal::new(value).ok_or_else(|| {
-        FramingError::structural(reader.position(), "annotation scale is non-finite")
-    })
+    read_finite(reader, "annotation scale")
 }
 
 fn annotation_settings(

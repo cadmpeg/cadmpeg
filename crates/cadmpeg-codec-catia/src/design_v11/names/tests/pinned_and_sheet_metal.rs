@@ -950,7 +950,7 @@ fn keeps_report_member_inherits_single_entity_source_kind() {
 }
 
 #[test]
-fn shell_keyed_multi_face_node_forms_assumed_partial_name() {
+fn shell_keyed_multi_face_node_merges_source_faces() {
     const SHELL: u8 = 60;
     let mut records = part(side(FIRST), end(SECOND));
     records.push(NamedEntity::new(SHELL, "Shell"));
@@ -1002,13 +1002,429 @@ fn shell_keyed_multi_face_node_forms_assumed_partial_name() {
                 &[&f1, &f2],
                 &mut room,
             )
-            .expect("shell partial face");
+            .expect("shell merged face");
+        let expected_from: BTreeSet<TopoName> = [
+            generated(NameKind::Face, &pad, numbered_role("1"), None),
+            generated(NameKind::Face, &pad, numbered_role("2"), None),
+        ]
+        .into_iter()
+        .collect();
         assert!(matches!(
             cell,
             Cell::Entity(e)
-                if e.assumed
-                    && e.partial
-                    && e.name == generated(NameKind::Face, &shell, numbered_role("1"), None)
+                if !e.assumed
+                    && !e.partial
+                    && e.name == generated(
+                        NameKind::Face,
+                        &shell,
+                        numbered_role("1"),
+                        Some(Generator::Entity(Box::new(TopoName::Merged {
+                            feature: None,
+                            from: expected_from,
+                        }))),
+                    )
         ));
+    });
+}
+
+#[test]
+fn stamp_extruded_hole_punch_resolves_to_its_owning_stamp() {
+    const STAMP: u8 = 60;
+    const PUNCH: u8 = 61;
+    const OTHER_PUNCH: u8 = 62;
+    const LOOSE_STAMP: u8 = 63;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(STAMP, "CATSmd_Stamp").one("Stamp_Punch", PUNCH),
+        NamedEntity::new(PUNCH, "CATSm_ExtrudedHolePunch").owned_by(STAMP),
+        NamedEntity::new(LOOSE_STAMP, "CATSmd_Stamp"),
+        NamedEntity::new(OTHER_PUNCH, "CATSm_ExtrudedHolePunch").owned_by(LOOSE_STAMP),
+    ]);
+    let stream = named_part(&[PAD, STAMP, LOOSE_STAMP, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let stamp = id(STAMP);
+    let mut st = stated();
+    st.features.insert(u32::from(STAMP), stamp.clone());
+    st.features.insert(u32::from(LOOSE_STAMP), id(LOOSE_STAMP));
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        let maker = names.maker(u32::from(PUNCH)).expect("stamp maker");
+        assert_eq!(maker.entity.entity_id, u32::from(STAMP));
+        // Negative: a punch whose owning stamp does not reference it via Stamp_Punch stays itself.
+        let unlinked = names.maker(u32::from(OTHER_PUNCH)).expect("punch maker");
+        assert_eq!(unlinked.entity.entity_id, u32::from(OTHER_PUNCH));
+    });
+}
+
+#[test]
+fn internal_pattern_mechanical_shape_feature_resolves_to_its_owning_pattern() {
+    const CIRC: u8 = 60;
+    const MSF: u8 = 61;
+    const MSF_SOLID: u8 = 62;
+    const OTHER_MSF: u8 = 63;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(CIRC, "CircPattern"),
+        NamedEntity::new(MSF, "MechanicalShapeFeature")
+            .named("InternalPattern")
+            .owned_by(CIRC),
+        NamedEntity::new(MSF_SOLID, "Solid").owned_by(MSF),
+        NamedEntity::new(OTHER_MSF, "MechanicalShapeFeature")
+            .named("Other")
+            .owned_by(CIRC),
+    ]);
+    let stream = named_part(&[PAD, CIRC, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let circ = id(CIRC);
+    let mut st = stated();
+    st.features.insert(u32::from(CIRC), circ);
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        assert_eq!(
+            names
+                .maker(u32::from(MSF))
+                .expect("msf maker")
+                .entity
+                .entity_id,
+            u32::from(CIRC)
+        );
+        // Solid owned by InternalPattern strips both wrappers to the owning pattern.
+        assert_eq!(
+            names
+                .maker(u32::from(MSF_SOLID))
+                .expect("solid maker")
+                .entity
+                .entity_id,
+            u32::from(CIRC)
+        );
+        // Negative: another second name on MechanicalShapeFeature stays itself.
+        assert_eq!(
+            names
+                .maker(u32::from(OTHER_MSF))
+                .expect("other msf maker")
+                .entity
+                .entity_id,
+            u32::from(OTHER_MSF)
+        );
+    });
+}
+
+#[test]
+fn name_depth_cap_admits_deep_chains_above_32() {
+    let nested = |depth: usize| format!("2{}{}", "(E".repeat(depth), ")".repeat(depth));
+    assert!(parse(&nested(35)).is_some());
+    assert!(parse(&nested(MAX_NAME_DEPTH)).is_some());
+    assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
+}
+
+#[test]
+fn shell_and_thick_surface_numbered_key_with_multiple_faces_merges_generator() {
+    const SHELL: u8 = 60;
+    const THICK: u8 = 61;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(SHELL, "Shell"),
+        NamedEntity::new(THICK, "ThickSurface"),
+    ]);
+    let stream = named_part(&[PAD, SHELL, THICK, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let shell = id(SHELL);
+    let thick = id(THICK);
+    let pad = id(PAD);
+    let mut st = stated();
+    st.features.insert(u32::from(SHELL), shell.clone());
+    st.features.insert(u32::from(THICK), thick.clone());
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        let face_a = Rc::new(
+            made(
+                generated(NameKind::Face, &pad, Some(GenerationRole::Start), None),
+                &mut 100,
+            )
+            .expect("face a"),
+        );
+        let face_b = Rc::new(
+            made(
+                generated(NameKind::Face, &pad, Some(GenerationRole::End), None),
+                &mut 100,
+            )
+            .expect("face b"),
+        );
+        let expected_from: BTreeSet<TopoName> = [
+            generated(NameKind::Face, &pad, Some(GenerationRole::Start), None),
+            generated(NameKind::Face, &pad, Some(GenerationRole::End), None),
+        ]
+        .into_iter()
+        .collect();
+        for (entity_id, feature) in [(SHELL, &shell), (THICK, &thick)] {
+            let mut room = 100;
+            let cell = names
+                .cell(
+                    u32::from(entity_id),
+                    "1",
+                    &[&face_a, &face_b],
+                    &[None, None],
+                    NameKind::Face,
+                    &mut room,
+                )
+                .expect("merged shell offset face");
+            let Cell::Entity(entity) = cell.as_ref() else {
+                panic!("expected entity");
+            };
+            assert!(!entity.assumed);
+            assert!(!entity.partial);
+            assert_eq!(
+                entity.name,
+                generated(
+                    NameKind::Face,
+                    feature,
+                    Some(numbered_role("1").expect("key:1")),
+                    Some(Generator::Entity(Box::new(TopoName::Merged {
+                        feature: None,
+                        from: expected_from.clone(),
+                    }))),
+                )
+            );
+        }
+        // Negative: mixing a face with a sketch element falls back to partly (assumed).
+        let elem = Rc::new(Cell::Element(None));
+        let mut room = 100;
+        let mixed = names
+            .cell(
+                u32::from(SHELL),
+                "1",
+                &[&face_a, &elem],
+                &[None, None],
+                NameKind::Face,
+                &mut room,
+            )
+            .expect("mixed falls back to partly");
+        let Cell::Entity(mixed_entity) = mixed.as_ref() else {
+            panic!("expected entity");
+        };
+        assert!(mixed_entity.assumed);
+    });
+}
+
+#[test]
+fn nested_rect_pattern_four_part_keys_resolve_outer_and_inner_instances() {
+    const INNER: u8 = 60;
+    const OUTER: u8 = 61;
+    const OTHER_INNER: u8 = 62;
+    const TWO_SEED_OUTER: u8 = 63;
+    const SHIFTED_INNER: u8 = 64;
+    const SHIFTED_OUTER: u8 = 65;
+    const LINE: u8 = 66;
+    const CIRC_INNER: u8 = 67;
+    const CIRC_SEED_OUTER: u8 = 68;
+    const TWO: u8 = 69;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(LINE, "GSMLine"),
+        NamedEntity::new(TWO, "Integer").stores(Stored::Integer(2)),
+        NamedEntity::new(INNER, "RectPattern").one("Line1", LINE),
+        NamedEntity::new(OUTER, "RectPattern")
+            .one("Line1", LINE)
+            .one("Item", INNER),
+        NamedEntity::new(OTHER_INNER, "RectPattern").one("Line1", LINE),
+        NamedEntity::new(TWO_SEED_OUTER, "RectPattern")
+            .one("Line1", LINE)
+            .list("ListSpec", &[INNER, OTHER_INNER]),
+        NamedEntity::new(SHIFTED_INNER, "RectPattern")
+            .one("Line1", LINE)
+            .one("i", TWO),
+        NamedEntity::new(SHIFTED_OUTER, "RectPattern")
+            .one("Line1", LINE)
+            .one("Item", SHIFTED_INNER),
+        NamedEntity::new(CIRC_INNER, "CircPattern").one("Direction", LINE),
+        NamedEntity::new(CIRC_SEED_OUTER, "RectPattern")
+            .one("Line1", LINE)
+            .one("Item", CIRC_INNER),
+    ]);
+    let stream = named_part(
+        &[
+            PAD,
+            INNER,
+            OUTER,
+            OTHER_INNER,
+            TWO_SEED_OUTER,
+            SHIFTED_INNER,
+            SHIFTED_OUTER,
+            CIRC_INNER,
+            CIRC_SEED_OUTER,
+            DRAFT,
+            FILLET,
+            PATTERN,
+        ],
+        records,
+    );
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let pad = id(PAD);
+    let inner = id(INNER);
+    let outer = id(OUTER);
+    let mut st = stated();
+    for entity in [
+        INNER,
+        OUTER,
+        OTHER_INNER,
+        TWO_SEED_OUTER,
+        SHIFTED_INNER,
+        SHIFTED_OUTER,
+        CIRC_INNER,
+        CIRC_SEED_OUTER,
+    ] {
+        st.features.insert(u32::from(entity), id(entity));
+    }
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        let base_face_name = generated(NameKind::Face, &pad, Some(GenerationRole::Side), None);
+        let base_face = Rc::new(made(base_face_name.clone(), &mut 100).expect("base face"));
+        // Inner (0, 0) wraps only the outer instance.
+        let mut room = 100;
+        let seed_copy = names
+            .cell(
+                u32::from(OUTER),
+                "1-0-0-0",
+                &[&base_face],
+                &[None],
+                NameKind::Face,
+                &mut room,
+            )
+            .expect("1-0-0-0 resolves");
+        let Cell::Entity(seed_entity) = seed_copy.as_ref() else {
+            panic!("expected entity");
+        };
+        assert!(!seed_entity.assumed);
+        assert_eq!(
+            seed_entity.name,
+            TopoName::Instance {
+                feature: outer.clone(),
+                instance: InstanceIndex(vec![1]),
+                of: Box::new(base_face_name.clone()),
+            }
+        );
+        // Inner (1, 0) nests outer Instance around inner Instance.
+        let mut room = 100;
+        let nested_copy = names
+            .cell(
+                u32::from(OUTER),
+                "1-0-1-0",
+                &[&base_face],
+                &[None],
+                NameKind::Face,
+                &mut room,
+            )
+            .expect("1-0-1-0 resolves");
+        let Cell::Entity(nested_entity) = nested_copy.as_ref() else {
+            panic!("expected entity");
+        };
+        assert!(!nested_entity.assumed);
+        assert_eq!(
+            nested_entity.name,
+            TopoName::Instance {
+                feature: outer.clone(),
+                instance: InstanceIndex(vec![1]),
+                of: Box::new(TopoName::Instance {
+                    feature: inner.clone(),
+                    instance: InstanceIndex(vec![1]),
+                    of: Box::new(base_face_name.clone()),
+                }),
+            }
+        );
+        // Edge selection uses the same nested instance rule.
+        let base_edge_name = generated(NameKind::Edge, &pad, None, None);
+        let base_edge = Rc::new(made(base_edge_name.clone(), &mut 100).expect("base edge"));
+        let mut room = 100;
+        let edge_copy = names
+            .cell(
+                u32::from(OUTER),
+                "1-0-1-0",
+                &[&base_edge],
+                &[None],
+                NameKind::Edge,
+                &mut room,
+            )
+            .expect("edge 1-0-1-0 resolves");
+        let Cell::Entity(edge_entity) = edge_copy.as_ref() else {
+            panic!("expected entity");
+        };
+        assert_eq!(
+            edge_entity.name,
+            TopoName::Instance {
+                feature: outer,
+                instance: InstanceIndex(vec![1]),
+                of: Box::new(TopoName::Instance {
+                    feature: inner,
+                    instance: InstanceIndex(vec![1]),
+                    of: Box::new(base_edge_name),
+                }),
+            }
+        );
+        // Negatives: 3-part key, multiple seeds, non-RectPattern seed, non-first inner origin.
+        for (entity_id, key) in [
+            (OUTER, "1-0-1"),
+            (OUTER, "1-0-0-1"),
+            (TWO_SEED_OUTER, "1-0-1-0"),
+            (CIRC_SEED_OUTER, "1-0-1-0"),
+            (SHIFTED_OUTER, "1-0-0-0"),
+        ] {
+            assert!(
+                names
+                    .cell(
+                        u32::from(entity_id),
+                        key,
+                        &[&base_face],
+                        &[None],
+                        NameKind::Face,
+                        &mut 100,
+                    )
+                    .is_none(),
+                "expected rejection for entity {entity_id} key {key}"
+            );
+        }
     });
 }

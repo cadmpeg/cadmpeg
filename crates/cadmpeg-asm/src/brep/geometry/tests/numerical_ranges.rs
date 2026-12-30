@@ -146,3 +146,86 @@ fn numerical_audit_pcurve_ranges_keep_active_domain_and_nonzero_intervals() {
         (Some([0., 1.]), false)
     );
 }
+
+#[test]
+fn coedge_pcurve_interval_shifts_periodic_edge_range_into_pcurve_domain() {
+    use crate::sab::{Record, Token};
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::topology::Sense;
+    let pi = std::f64::consts::PI;
+    let tau = std::f64::consts::TAU;
+    let first = 2.98;
+    let last = 0.06 + tau;
+    let points = vec![Point2::new(0., 0.), Point2::new(1., 0.)];
+    let pcurve =
+        PcurveNurbs::from_lanes(1, vec![first, first, last, last], points, None, false).unwrap();
+    let edge = Record {
+        index: 1,
+        name: "tedge".into(),
+        tokens: vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(2),
+            Token::Double(-pi),
+            Token::Ref(3),
+            Token::Double(0.06),
+            Token::Ref(-1),
+            Token::Ref(4),
+            Token::False,
+        ]
+        .into(),
+        offset: 0,
+        len: 0,
+    };
+    assert_eq!(
+        super::super::coedge_pcurve_interval_with_period(
+            &pcurve,
+            Some(&edge),
+            Sense::Forward,
+            false,
+            Some(tau),
+        ),
+        (Some([pi, 0.06 + tau]), false)
+    );
+    assert_eq!(
+        super::super::coedge_pcurve_interval_with_period(
+            &pcurve,
+            Some(&edge),
+            Sense::Forward,
+            false,
+            None,
+        ),
+        (Some([first, last]), true)
+    );
+    let wider_edge = Record {
+        index: 2,
+        name: "tedge".into(),
+        tokens: vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(2),
+            Token::Double(-pi),
+            Token::Ref(3),
+            Token::Double(pi),
+            Token::Ref(-1),
+            Token::Ref(4),
+            Token::False,
+        ]
+        .into(),
+        offset: 0,
+        len: 0,
+    };
+    assert_eq!(
+        super::super::coedge_pcurve_interval_with_period(
+            &pcurve,
+            Some(&wider_edge),
+            Sense::Forward,
+            false,
+            Some(tau),
+        ),
+        (Some([first, last]), true)
+    );
+}

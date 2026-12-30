@@ -280,68 +280,69 @@ fn validate_gui_string_list(
     .map(drop)
 }
 
-fn validate_gui_integer_list(
-    root: roxmltree::Node<'_, '_>,
+fn validate_gui_flat_sequence<'a, K: PartialOrd>(
+    root: roxmltree::Node<'a, '_>,
     property_name: &str,
-    require_sorted_unique: bool,
+    tag: &str,
+    item_tag: &str,
+    noun: &str,
+    sorted_unique: bool,
+    mut read_key: impl FnMut(roxmltree::Node<'a, '_>) -> Result<K, CodecError>,
 ) -> Result<(), CodecError> {
-    let tag = if require_sorted_unique {
-        "IntegerSet"
-    } else {
-        "IntegerList"
-    };
-    let values = flat_gui_records(root, property_name, tag, "value", |value| {
-        !value.has_tag_name("I")
+    let records = flat_gui_records(root, property_name, tag, noun, |value| {
+        !value.has_tag_name(item_tag)
     })?;
     let mut previous = None;
-    for value in values {
-        let number = value
-            .attribute("v")
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} {tag} value has no v attribute"
-                ))
-            })?
-            .parse::<i64>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} {tag} value is not an integer"
-                ))
-            })?;
-        if require_sorted_unique && previous.is_some_and(|previous| number <= previous) {
+    for value in records {
+        let key = read_key(value)?;
+        if sorted_unique && previous.as_ref().is_some_and(|prev| key <= *prev) {
             return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} IntegerSet is not sorted and unique"
+                "GUI property {property_name} {tag} is not sorted and unique"
             )));
         }
-        previous = Some(number);
+        previous = Some(key);
     }
     Ok(())
 }
 
+fn validate_gui_integer_list(
+    root: roxmltree::Node<'_, '_>,
+    property_name: &str,
+    sorted_unique: bool,
+) -> Result<(), CodecError> {
+    let tag = if sorted_unique {
+        "IntegerSet"
+    } else {
+        "IntegerList"
+    };
+    validate_gui_flat_sequence(root, property_name, tag, "I", "value", sorted_unique, |v| {
+        let raw = v.attribute("v").ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} {tag} value has no v attribute"
+            ))
+        })?;
+        raw.parse::<i64>().map_err(|_| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} {tag} value is not an integer"
+            ))
+        })
+    })
+}
+
 fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Result<(), CodecError> {
-    let items = flat_gui_records(root, property_name, "Map", "item tag", |value| {
-        !value.has_tag_name("Item")
-    })?;
-    let mut previous_key = None;
-    for value in items {
-        let key = value.attribute("key").ok_or_else(|| {
+    validate_gui_flat_sequence(root, property_name, "Map", "Item", "item tag", true, |v| {
+        let key = v.attribute("key").ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "GUI property {property_name} Map item has no key"
             ))
         })?;
-        if value.attribute("value").is_none() {
+        if v.attribute("value").is_none() {
             return Err(CodecError::malformed(format_args!(
                 "GUI property {property_name} Map item has no value"
             )));
         }
-        if previous_key.is_some_and(|previous| key <= previous) {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} Map keys are not sorted and unique"
-            )));
-        }
-        previous_key = Some(key);
-    }
-    Ok(())
+        Ok(key)
+    })
 }
 
 fn flat_gui_records<'a, 'input>(

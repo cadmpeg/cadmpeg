@@ -477,7 +477,10 @@ fn support_uv_lane_matches_surface_with_budget(
         (surface, geometry),
         points,
         values.iter().map(|uv| {
-            if uv.iter().any(|value| missing_support_parameter(*value)) {
+            if uv
+                .iter()
+                .any(|value| crate::records::fields::is_null_real(*value))
+            {
                 return None;
             }
             support_surface_parameters(index, geometry, **uv).map(FinitePoint2::get)
@@ -633,11 +636,12 @@ fn assign_ext11_support_uv_to_surfaces_with_index(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<SupportUv>, cadmpeg_core::CodecError> {
     let lane_matches_surface = |surface: &SurfaceId, lane: usize| {
+        let tolerance = blend_spine_cache_fit_tolerance_with_index(index, surface, fit_tolerance);
         support_uv_lane_matches_surface_with_budget(
             index,
             surface,
             points,
-            fit_tolerance,
+            tolerance,
             lanes[lane].as_ref(),
             geometry_budget,
         )
@@ -803,16 +807,12 @@ pub fn validated_support_uv_endpoint_witnesses(
     witnesses
 }
 
-pub(super) fn missing_support_parameter(value: f64) -> bool {
-    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
-}
-
 pub(crate) fn pcurve_holds_null_parameter(pcurve: &PcurveGeometry) -> bool {
     match pcurve {
-        PcurveGeometry::Nurbs { nurbs } => nurbs
-            .control_points()
-            .iter()
-            .any(|point| missing_support_parameter(point.u) || missing_support_parameter(point.v)),
+        PcurveGeometry::Nurbs { nurbs } => nurbs.control_points().iter().any(|point| {
+            crate::records::fields::is_null_real(point.u)
+                || crate::records::fields::is_null_real(point.v)
+        }),
         _ => false,
     }
 }
@@ -825,7 +825,10 @@ fn pcurve_control_point_seed(pcurve: Option<&PcurveGeometry>, index: usize) -> O
         .control_points()
         .get(index)
         .map(|point| point.get())
-        .filter(|point| !missing_support_parameter(point.u) && !missing_support_parameter(point.v))
+        .filter(|point| {
+            !crate::records::fields::is_null_real(point.u)
+                && !crate::records::fields::is_null_real(point.v)
+        })
 }
 
 fn serialized_support_uv_seed_candidates(
@@ -851,7 +854,7 @@ fn serialized_support_uv_seed_candidates(
             continue;
         };
         let [u, v] = **uv;
-        if !missing_support_parameter(u) && !missing_support_parameter(v) {
+        if !crate::records::fields::is_null_real(u) && !crate::records::fields::is_null_real(v) {
             *output = support_surface_parameters(index, geometry, [u, v]).map(FinitePoint2::get);
         }
     }
@@ -887,37 +890,19 @@ fn opposite_lane_seed(
 fn ordered_support_uv_seed_candidates(
     serialized: [Option<Point2>; 4],
     opposite_lane: Option<Point2>,
-    retained_pcurve: Option<Point2>,
     continuation: Option<Point2>,
     linear_offset_surface: bool,
-) -> [(Option<Point2>, SeedOrigin); 7] {
+) -> [(Option<Point2>, SeedOrigin); 6] {
     let [first, mut second, third, fourth] = serialized.map(|seed| (seed, SeedOrigin::Serialized));
     if second.0.is_none() {
         second.0 = opposite_lane;
     }
-    let retained_pcurve = (retained_pcurve, SeedOrigin::Decoded);
     let continuation = (continuation, SeedOrigin::Decoded);
     let unseeded = (None, SeedOrigin::Decoded);
     if linear_offset_surface && continuation.0.is_some() {
-        [
-            continuation,
-            first,
-            second,
-            third,
-            fourth,
-            retained_pcurve,
-            unseeded,
-        ]
+        [continuation, first, second, third, fourth, unseeded]
     } else {
-        [
-            first,
-            second,
-            third,
-            fourth,
-            retained_pcurve,
-            continuation,
-            unseeded,
-        ]
+        [first, second, third, fourth, continuation, unseeded]
     }
 }
 
@@ -978,7 +963,7 @@ fn serialized_support_uv_seed_for_side(
             continue;
         };
         let [u, v] = **uv;
-        if !missing_support_parameter(u) && !missing_support_parameter(v) {
+        if !crate::records::fields::is_null_real(u) && !crate::records::fields::is_null_real(v) {
             if let Some(point) = support_surface_parameters(index, geometry, [u, v]) {
                 return Some(point.get());
             }
@@ -1087,7 +1072,7 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
             if values
                 .iter()
                 .flat_map(|pair| pair.iter())
-                .any(|value| missing_support_parameter(*value))
+                .any(|value| crate::records::fields::is_null_real(*value))
             {
                 continue;
             }
@@ -1538,9 +1523,7 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
             geometry_work: usize,
             geometry_exhausted: bool,
             geometry_allowance: usize,
-            support_work: usize,
             support_exhausted: bool,
-            blend_frames: super::blend::BlendSurfaceFrameCache,
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         if workers > 1 && pending.len() >= 4 {
@@ -1752,47 +1735,43 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
                     let fork_support = WorkBudget::new(*support_allowance);
                     let outcome =
                         validate_samples(fork_ctx, task, &fork_support, &fork_geom).ok()?;
-                    Some(SpeculativeInvalidation {
-                        outcome,
-                        geometry_work: fork_geom.consumed(),
-                        geometry_exhausted: fork_geom.exhausted(),
-                        geometry_allowance: *geom_allowance,
-                        support_work: fork_support.consumed(),
-                        support_exhausted: fork_support.exhausted(),
-                        blend_frames: fork_geom.into_blend_frame_fork()?,
-                    })
+                    Some((
+                        SpeculativeInvalidation {
+                            outcome,
+                            geometry_work: fork_geom.consumed(),
+                            geometry_exhausted: fork_geom.exhausted(),
+                            geometry_allowance: *geom_allowance,
+                            support_exhausted: fork_support.exhausted(),
+                        },
+                        fork_support.consumed(),
+                        fork_geom.into_blend_frame_fork()?,
+                    ))
                 },
                 |_, task, fork| {
                     if geometry_budget.exhausted() || support_uv_budget_exhausted(support_budget) {
                         return Ok(TakeOutcome::Committed);
                     }
                     let slice_limit = lane_work.map(|lw| geometry_budget.slice_limit(lw.slice));
-                    let admitted = fork.filter(|fork| {
-                        let spec = &fork.value;
-                        !spec.support_exhausted
-                            && support_budget.remaining() >= spec.support_work
-                            && match slice_limit {
-                                Some(slice) => {
-                                    spec.geometry_allowance == slice
-                                        && geometry_budget.remaining() >= slice
-                                        && spec.geometry_work <= slice
+                    let admitted = geometry_budget.take_side_fork(
+                        fork,
+                        slice_limit.unwrap_or(0),
+                        support_budget,
+                        |spec| {
+                            !spec.support_exhausted
+                                && match slice_limit {
+                                    Some(slice) => {
+                                        spec.geometry_allowance == slice
+                                            && spec.geometry_work <= slice
+                                    }
+                                    None => {
+                                        !spec.geometry_exhausted
+                                            && geometry_budget.remaining() >= spec.geometry_work
+                                    }
                                 }
-                                None => {
-                                    !spec.geometry_exhausted
-                                        && geometry_budget.remaining() >= spec.geometry_work
-                                }
-                            }
-                            && geometry_budget.admits_blend_frame_fork(&spec.blend_frames)
-                            && ctx.commit_fork(fork)
-                    });
+                        },
+                    );
                     match admitted {
-                        Some(fork) => {
-                            let spec = fork.value;
-                            if spec.support_work > 0 {
-                                let charged = support_budget.charge_by(spec.support_work);
-                                debug_assert!(charged);
-                            }
-                            geometry_budget.absorb_blend_frame_fork(spec.blend_frames);
+                        Some(spec) => {
                             let parent_exhausted =
                                 geometry_budget.consume_work(spec.geometry_work).is_err();
                             if slice_limit.is_some() {
@@ -2379,8 +2358,6 @@ struct WaveSinks<'s> {
 struct SpeculativeLane {
     solution: LaneSolution,
     work: LaneWork,
-    support_work: usize,
-    blend_frames: super::blend::BlendSurfaceFrameCache,
     grid_reads: Vec<(SurfaceId, bool)>,
     built_grids: BlendGrids,
 }
@@ -2460,18 +2437,12 @@ fn complete_lane_tasks(
             if task.failed_before(sinks.failed_attempts) {
                 return Ok(TakeOutcome::Committed);
             }
-            let admitted = fork.filter(|fork| {
-                let lane = &fork.value;
-                parent.remaining() >= slice
-                    && support_budget.remaining() >= lane.support_work
-                    && parent.admits_blend_frame_fork(&lane.blend_frames)
-                    && lane
-                        .grid_reads
-                        .iter()
-                        .all(|(surface, present)| grids.contains_key(surface) == *present)
-                    && parent.ctx.commit_fork(fork)
+            let admitted = parent.take_side_fork(fork, slice, support_budget, |lane| {
+                lane.grid_reads
+                    .iter()
+                    .all(|(surface, present)| grids.contains_key(surface) == *present)
             });
-            let Some(fork) = admitted else {
+            let Some(lane) = admitted else {
                 complete_lane_task(
                     wave,
                     task,
@@ -2481,12 +2452,6 @@ fn complete_lane_tasks(
                 )?;
                 return Ok(TakeOutcome::ReplayedSerial);
             };
-            let lane = fork.value;
-            if lane.support_work > 0 {
-                let charged = support_budget.charge_by(lane.support_work);
-                debug_assert!(charged);
-            }
-            parent.absorb_blend_frame_fork(lane.blend_frames);
             grids.extend(lane.built_grids);
             commit_lane(task, lane.solution, &lane.work, parent, sinks);
             Ok(TakeOutcome::Committed)
@@ -2683,21 +2648,9 @@ pub(super) fn evaluate_in_order<'t, T: Sync, R: Send>(
             Some((value, work.consumed(), work.into_blend_frame_fork()?))
         },
         |_, task, fork| {
-            let accepted = fork.filter(|fork| {
-                let (_, work, frames) = &fork.value;
-                !budget.exhausted()
-                    && budget.remaining() >= *work
-                    && budget.admits_blend_frame_fork(frames)
-                    && budget.ctx.commit_fork(fork)
-            });
+            let accepted = budget.accept_fork(fork, 0, |_| true);
             let (value, outcome) = match accepted {
-                Some(fork) => {
-                    let (value, work, frames) = fork.value;
-                    budget.absorb_blend_frame_fork(frames);
-                    let charged = budget.consume_work(work);
-                    debug_assert!(charged.is_ok());
-                    (value, TakeOutcome::Committed)
-                }
+                Some(value) => (value, TakeOutcome::Committed),
                 None => (evaluate(task, budget)?, TakeOutcome::ReplayedSerial),
             };
             values.push(value);
@@ -2914,7 +2867,7 @@ fn speculate_lane(
     (support_allowance, slice): (usize, usize),
     frozen: &std::sync::Arc<super::blend::BlendSurfaceFrameCache>,
     grids: &BlendGrids,
-) -> Option<SpeculativeLane> {
+) -> Option<(SpeculativeLane, usize, super::blend::BlendSurfaceFrameCache)> {
     let opposite_contact = lane_opposite_contact(wave.index, task, ctx).ok()?;
     let support = WorkBudget::new(support_allowance);
     let lane = GeometryWorkBudget::forked(ctx, slice, frozen);
@@ -2938,14 +2891,16 @@ fn speculate_lane(
     };
     drop(serialized);
     let (built, reads) = lane_grids.into_parts();
-    Some(SpeculativeLane {
-        solution,
-        work,
-        support_work: support.consumed(),
-        blend_frames: lane.into_blend_frame_fork()?,
-        grid_reads: reads,
-        built_grids: built,
-    })
+    Some((
+        SpeculativeLane {
+            solution,
+            work,
+            grid_reads: reads,
+            built_grids: built,
+        },
+        support.consumed(),
+        lane.into_blend_frame_fork()?,
+    ))
 }
 
 fn complete_lane_task(
@@ -2983,6 +2938,55 @@ fn complete_lane_task(
     Ok(())
 }
 
+pub(super) struct BlendSupportContact<'a> {
+    pub(super) support_ordinal: usize,
+    pub(super) pcurve: &'a PcurveGeometry,
+}
+
+pub(super) fn unique_blend_support_ordinal(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    supports: [&SurfaceId; 2],
+    surface: &SurfaceId,
+) -> Result<Option<usize>, ResourceLimit> {
+    let mut matched = None;
+    for (ordinal, candidate) in supports.into_iter().enumerate() {
+        if parameterization_equivalent_surfaces_with_index(index, candidate, surface)?
+            && matched.replace(ordinal).is_some()
+        {
+            return Ok(None);
+        }
+    }
+    Ok(matched)
+}
+
+pub(super) fn unique_blend_support_contact<'a>(
+    index: &cadmpeg_ir::index::ModelIndex<'a>,
+    blend: &SurfaceId,
+    support: &SurfaceId,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<BlendSupportContact<'a>>, ResourceLimit> {
+    let Some(CircularBlendDefinition {
+        supports,
+        spine,
+        radius,
+        ..
+    }) = blend_surface_definition_with_index(index, blend)
+    else {
+        return Ok(None);
+    };
+    let Some(support_ordinal) = unique_blend_support_ordinal(index, supports, support)? else {
+        return Ok(None);
+    };
+    let Some(pcurve) = spine_contact_pcurve_with_index(index, support, spine, radius, 0, ctx)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(BlendSupportContact {
+        support_ordinal,
+        pcurve,
+    }))
+}
+
 fn lane_opposite_contact<'t>(
     index: &'t cadmpeg_ir::index::ModelIndex<'_>,
     task: &LaneTask<'t>,
@@ -3001,28 +3005,7 @@ fn lane_opposite_contact<'t>(
     else {
         return Ok(None);
     };
-    let Some(CircularBlendDefinition {
-        supports,
-        spine,
-        radius,
-        ..
-    }) = blend_surface_definition_with_index(index, task.surface_id)
-    else {
-        return Ok(None);
-    };
-    let mut selected = None;
-    for (ordinal, candidate) in supports.into_iter().enumerate() {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, other_surface)?
-            && selected.replace(ordinal).is_some()
-        {
-            return Ok(None);
-        }
-    }
-    let Some(support_ordinal) = selected else {
-        return Ok(None);
-    };
-    let Some(contact_pcurve) =
-        spine_contact_pcurve_with_index(index, other_surface, spine, radius, 0, ctx)?
+    let Some(contact) = unique_blend_support_contact(index, task.surface_id, other_surface, ctx)?
     else {
         return Ok(None);
     };
@@ -3030,8 +3013,8 @@ fn lane_opposite_contact<'t>(
         other_surface,
         &other_pcurve.geometry,
         other_geometry,
-        contact_pcurve,
-        support_ordinal,
+        contact.pcurve,
+        contact.support_ordinal,
     )))
 }
 
@@ -3137,10 +3120,6 @@ fn attempt_support_uv_lane(
                 point_index,
             );
             let continuation_seed = uv.last().copied();
-            let retained_pcurve_seed = pcurve_control_point_seed(
-                sides[side].pcurve.as_ref().map(|pcurve| &pcurve.geometry),
-                point_index,
-            );
             let opposite_lane_seed =
                 source_pcurve
                     .zip(other_support_geometry)
@@ -3155,7 +3134,6 @@ fn attempt_support_uv_lane(
             let seed_candidates = ordered_support_uv_seed_candidates(
                 serialized_seeds,
                 opposite_lane_seed,
-                retained_pcurve_seed,
                 continuation_seed,
                 linear_offset_surface,
             )
@@ -4005,17 +3983,7 @@ fn complete_blend_boundary_support_uv_with_index_and_budget(
         else {
             continue;
         };
-        let mut support_matches = 0;
-        for support in supports {
-            if parameterization_equivalent_surfaces_with_index(
-                index,
-                support,
-                surfaces[1 - blend_side],
-            )? {
-                support_matches += 1;
-            }
-        }
-        if support_matches == 1 {
+        if unique_blend_support_ordinal(index, supports, surfaces[1 - blend_side])?.is_some() {
             selected_sides = Some((blend_side, 1 - blend_side));
             break;
         }
@@ -4162,27 +4130,6 @@ fn complete_coupled_support_uv_tracking(
                 break;
             }
         }
-        let mut seeded_procedural_support = false;
-        for side in 0..2 {
-            if missing[side]
-                && pcurve_control_point_seed(
-                    context.sides()[side]
-                        .pcurve
-                        .as_ref()
-                        .map(|pcurve| &pcurve.geometry),
-                    0,
-                )
-                .is_some()
-                && model_index
-                    .surfaces(surfaces[side].as_str(), cadmpeg_ir::index::StandardIndex)
-                    .is_some_and(|surface| {
-                        matches!(surface.geometry, SurfaceGeometry::Procedural { .. })
-                    })
-            {
-                seeded_procedural_support = true;
-                break;
-            }
-        }
         let mut sourced_procedural_support = false;
         for side in 0..2 {
             if missing[side]
@@ -4197,10 +4144,7 @@ fn complete_coupled_support_uv_tracking(
                 break;
             }
         }
-        if !(seeded_procedural_support
-            || sourced_procedural_support
-            || (both_lanes_missing && has_procedural_support))
-        {
+        if !(sourced_procedural_support || (both_lanes_missing && has_procedural_support)) {
             continue;
         }
         let points = samples.points();
@@ -4301,19 +4245,19 @@ fn complete_coupled_support_uv_tracking(
             if !coupled_support_budget.charge_by(work_units(sample_work)) {
                 return Ok(TakeOutcome::Break);
             }
-            let admitted = fork.filter(|fork| {
-                let attempt = &fork.value;
-                parent.remaining() >= slice
-                    && parent.admits_blend_frame_fork(&attempt.blend_frames)
-                    && attempt
+            let admitted = parent.admit_fork(
+                fork,
+                slice,
+                |attempt| &attempt.blend_frames,
+                |attempt| {
+                    attempt
                         .grid_reads
                         .iter()
                         .all(|(surface, present)| grids.contains_key(surface) == *present)
-                    && parent.ctx.commit_fork(fork)
-            });
+                },
+            );
             match admitted {
-                Some(fork) => {
-                    let attempt = fork.value;
+                Some(attempt) => {
                     parent.absorb_blend_frame_fork(attempt.blend_frames);
                     grids.extend(attempt.built_grids);
                     commit_coupled_lanes(task, attempt.lanes, &attempt.work, parent, &mut sinks);
@@ -5351,6 +5295,22 @@ pub(super) fn restate_departures(
     statements: &[(PcurveId, DepartureStatement)],
     (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
 ) -> Result<usize, ResourceLimit> {
+    restate_departures_within(
+        ctx,
+        ir,
+        statements,
+        (reordered, rails),
+        COMPLETED_PCURVE_STATEMENT_WORK,
+    )
+}
+
+pub(super) fn restate_departures_within(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    statements: &[(PcurveId, DepartureStatement)],
+    (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
+    statement_work: usize,
+) -> Result<usize, ResourceLimit> {
     struct Restated<'a> {
         position: usize,
         statement: &'a DepartureStatement,
@@ -5406,12 +5366,13 @@ pub(super) fn restate_departures(
             } else {
                 Schedule::default()
             };
-            measure_departures(
+            measure_departures_within(
                 &index,
                 &budget,
                 &mut matched,
                 schedule,
                 Some(std::time::Instant::now()),
+                statement_work,
             )?;
             Ok::<_, ResourceLimit>(
                 matched
@@ -5644,9 +5605,9 @@ impl MatchedPcurve<'_> {
         &mut self,
         index: &cadmpeg_ir::index::ModelIndex<'_>,
         parent: &GeometryWorkBudget<'_>,
+        statement_work: usize,
     ) -> Result<(), ResourceLimit> {
-        (self.ends, self.departure) =
-            self.measure(index, &parent.phase(COMPLETED_PCURVE_STATEMENT_WORK))?;
+        (self.ends, self.departure) = self.measure(index, &parent.phase(statement_work))?;
         Ok(())
     }
 }
@@ -5660,9 +5621,27 @@ fn measure_departures(
     schedule: Schedule,
     started: Option<std::time::Instant>,
 ) -> Result<(), ResourceLimit> {
+    measure_departures_within(
+        index,
+        budget,
+        statements,
+        schedule,
+        started,
+        COMPLETED_PCURVE_STATEMENT_WORK,
+    )
+}
+
+fn measure_departures_within(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    budget: &GeometryWorkBudget<'_>,
+    statements: &mut [MatchedPcurve<'_>],
+    schedule: Schedule,
+    started: Option<std::time::Instant>,
+    statement_work: usize,
+) -> Result<(), ResourceLimit> {
     let mut done = 0;
     while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
-        statements[done].finish(index, budget)?;
+        statements[done].finish(index, budget, statement_work)?;
         done += 1;
     }
     let rest = &mut statements[done..];
@@ -5675,7 +5654,7 @@ fn measure_departures(
     };
     if rest.len() < min_parallel || schedule.workers <= 1 {
         for statement in rest {
-            statement.finish(index, budget)?;
+            statement.finish(index, budget, statement_work)?;
         }
         return Ok(());
     }
@@ -5686,28 +5665,25 @@ fn measure_departures(
                 budget
                     .ctx
                     .fork_each(schedule.workers, batch, |ctx, statement| {
-                        let work = GeometryWorkBudget::forked(
-                            ctx,
-                            COMPLETED_PCURVE_STATEMENT_WORK,
-                            &frozen,
-                        );
+                        let work = GeometryWorkBudget::forked(ctx, statement_work, &frozen);
                         let measured = statement.measure(index, &work).ok()?;
                         Some((measured, work.into_blend_frame_fork()?))
                     })
             });
         let mut forks = forks.into_iter();
         for statement in &mut *batch {
-            let measured = forks.next().and_then(|fork| {
-                (budget.admits_blend_frame_fork(&fork.value.1) && budget.ctx.commit_fork(&fork))
-                    .then_some(fork.value)
-            });
+            let measured = budget
+                .admit_fork(forks.next(), 0, |(_, frames)| frames, |_| true)
+                .map(|(measured, frames)| {
+                    budget.absorb_blend_frame_fork(frames);
+                    measured
+                });
             match measured {
-                Some((measured, cache)) => {
-                    budget.absorb_blend_frame_fork(cache);
+                Some(measured) => {
                     (statement.ends, statement.departure) = measured;
                 }
                 None => {
-                    statement.finish(index, budget)?;
+                    statement.finish(index, budget, statement_work)?;
                 }
             }
         }

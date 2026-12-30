@@ -524,11 +524,35 @@ pub(super) fn project(records: &[&MateRecord], walked: Option<&[V]>, tree: &Tree
     let mut used = BTreeSet::new();
     for record in records {
         let mate = walked.and_then(|walked| {
-            let (index, mate) = walked.iter().enumerate().find(|(index, mate)| {
-                !used.contains(index) && mate.get("name").as_str() == Some(record.name.as_str())
-            })?;
-            used.insert(index);
-            Some(mate)
+            let mut name_first = None;
+            let mut name_count = 0_usize;
+            let mut class_first = None;
+            let mut class_count = 0_usize;
+            for (index, candidate) in walked.iter().enumerate() {
+                if used.contains(&index) || candidate.get("name").as_str() != Some(&record.name) {
+                    continue;
+                }
+                name_first.get_or_insert((index, candidate));
+                name_count += 1;
+                if record
+                    .class
+                    .as_deref()
+                    .is_some_and(|class| candidate.get("class").as_str() == Some(class))
+                {
+                    class_first.get_or_insert((index, candidate));
+                    class_count += 1;
+                }
+            }
+            let (chosen, count) = if let Some(found) = class_first {
+                (found, class_count)
+            } else {
+                (name_first?, name_count)
+            };
+            if count > 1 {
+                joints.assumed.push(record.name.clone());
+            }
+            used.insert(chosen.0);
+            Some(chosen.1)
         });
         let feature = feature(record, mate, tree, &mut joints);
         joints.features.push(feature);

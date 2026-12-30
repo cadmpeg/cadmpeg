@@ -20,7 +20,7 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Selection};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
-use super::{degrees_to_radians, switch, Domain, Reader, FULL_TURN_EPS};
+use super::{degrees_to_radians, Domain, Reader, FULL_TURN_EPS};
 use crate::design_v11::selections;
 use crate::ids::neutral_history_id;
 use crate::native::design_object_id;
@@ -340,7 +340,7 @@ impl<'a> Reader<'_, 'a> {
         let side = if centered {
             Some(NormalSide::Symmetric)
         } else {
-            switch(record, "Wall_MaterialDir").map(|along| {
+            record.properties().flag("Wall_MaterialDir").map(|along| {
                 if along {
                     NormalSide::Along
                 } else {

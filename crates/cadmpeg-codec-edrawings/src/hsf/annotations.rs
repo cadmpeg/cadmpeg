@@ -2,9 +2,10 @@
 //! Projection of non-geometry, non-colour model data from a [`SegmentTree`]:
 //!
 //! - 3D annotations (`dim_annot` children) into neutral PMI dimensions,
-//!   presentation notes, and (for `l`/`L`/`G`/`C` strokes inside `layer*`
-//!   sub-segments) model-space `Polyline` and `Circle` curves referenced from
-//!   [`Presentation::curves`] and [`PresentationLayer`];
+//!   presentation notes, and (for `l`/`L`/`G`/`0x10`/`C` strokes and `X`
+//!   markers inside `layer*` sub-segments) model-space `Polyline`, `Circle`,
+//!   and `Point` records referenced from [`Presentation::curves`] and
+//!   [`PresentationLayer`];
 //! - hole markers (`hole markers/axisN`) into diameter PMI dimensions and
 //!   center-mark presentations;
 //! - mass properties (`massprops`, SI units) into [`MassProperties`],
@@ -43,7 +44,7 @@ use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
     AttributeId, CurveId, DeclaredMeasureId, IdentityKey, LayerId, MassPropertiesId, OccurrenceId,
-    PhysicalMaterialId, PmiId, ProductDefinitionId,
+    PhysicalMaterialId, PmiId, PointId, ProductDefinitionId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
@@ -58,6 +59,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::topology::Point as IrPoint;
 use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
 
@@ -162,6 +164,7 @@ struct Projector<'a, 'r> {
     next_asset: usize,
     next_attr: usize,
     next_curve: usize,
+    next_point: usize,
     next_camera: usize,
     next_annot_view: usize,
     pending_annot_views: Vec<(usize, String)>,
@@ -225,6 +228,7 @@ pub(super) fn apply<'a>(
         next_asset: ir.model.assets.len(),
         next_attr: ir.model.attributes.len(),
         next_curve: ir.geometry.curves.len(),
+        next_point: ir.geometry.points.len(),
         next_camera: 0,
         next_annot_view: 0,
         pending_annot_views: Vec::new(),
@@ -306,6 +310,15 @@ impl Projector<'_, '_> {
         self.next_curve += 1;
         CurveId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "curve"),
+            IdentityKey::encode_segment(&key),
+        )
+    }
+
+    fn next_point_id(&mut self) -> PointId {
+        let key = format!("annot-point-{}", self.next_point);
+        self.next_point += 1;
+        PointId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "point"),
             IdentityKey::encode_segment(&key),
         )
     }
@@ -809,12 +822,20 @@ impl Projector<'_, '_> {
             .then(|| first_text.and_then(|t| t.rgb))
             .flatten();
 
-        if joined.is_none() && placement.is_none() && collected.curves.is_empty() {
+        if joined.is_none()
+            && placement.is_none()
+            && collected.curves.is_empty()
+            && collected.points.is_empty()
+        {
             self.counters.empty_annotations += 1;
             return Ok(());
         }
 
         let curve_ids = self.push_layer_curves(ir, claimed, collected.curves)?;
+        self.push_layer_points(ir, claimed, collected.points)?;
+        if joined.is_none() && placement.is_none() && curve_ids.is_empty() {
+            return Ok(());
+        }
 
         let targets = self.root_targets();
         let is_stated_dimension = is_numbered(&segment.name, "dim")
@@ -912,6 +933,9 @@ impl Projector<'_, '_> {
         if !collected.curves.is_empty() {
             // discarded-value: standalone active-view layer strokes belong to PresentationLayer with no owning PMI presentation.
             let _ = self.push_layer_curves(ir, claimed, collected.curves)?;
+        }
+        if !collected.points.is_empty() {
+            self.push_layer_points(ir, claimed, collected.points)?;
         }
         Ok(())
     }
@@ -1019,6 +1043,30 @@ impl Projector<'_, '_> {
         Ok(())
     }
 
+    fn ensure_layer(&mut self, ir: &mut CadIr, layer_name: &str) -> Result<usize, CodecError> {
+        if let Some(pos) = ir
+            .model
+            .presentation_layers
+            .iter()
+            .position(|layer| layer.name == layer_name)
+        {
+            return Ok(pos);
+        }
+        let bytes = u64_from_index(layer_name.len())
+            .checked_add(CURVE_OVERHEAD_BYTES)
+            .ok_or_else(|| CodecError::malformed("annotation layer size overflow"))?;
+        self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
+        let pos = ir.model.presentation_layers.len();
+        let id = LayerId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "layer"),
+            pos,
+        ));
+        ir.model
+            .presentation_layers
+            .push(PresentationLayer::new(id, layer_name.to_owned()));
+        Ok(pos)
+    }
+
     fn push_layer_curves(
         &mut self,
         ir: &mut CadIr,
@@ -1027,28 +1075,7 @@ impl Projector<'_, '_> {
     ) -> Result<Vec<CurveId>, CodecError> {
         let mut curve_ids = Vec::new();
         for (slot_id, layer_name, geoms) in curves {
-            let layer_pos = if let Some(pos) = ir
-                .model
-                .presentation_layers
-                .iter()
-                .position(|layer| layer.name == layer_name)
-            {
-                pos
-            } else {
-                let bytes = u64_from_index(layer_name.len())
-                    .checked_add(CURVE_OVERHEAD_BYTES)
-                    .ok_or_else(|| CodecError::malformed("annotation layer size overflow"))?;
-                self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
-                let pos = ir.model.presentation_layers.len();
-                let id = LayerId::from(cadmpeg_ir::ids::Identity::compose(
-                    &cadmpeg_ir::identity_namespace!("edrawings", "model", "layer"),
-                    pos,
-                ));
-                ir.model
-                    .presentation_layers
-                    .push(PresentationLayer::new(id, layer_name));
-                pos
-            };
+            let layer_pos = self.ensure_layer(ir, &layer_name)?;
             for geom in geoms {
                 let bytes = match &geom {
                     SolvedCurveGeometry::Polyline(polyline) => {
@@ -1078,6 +1105,35 @@ impl Projector<'_, '_> {
             claimed.objects.insert(slot_id);
         }
         Ok(curve_ids)
+    }
+
+    fn push_layer_points(
+        &mut self,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        points: Vec<(u32, String, Vec<FinitePoint3>)>,
+    ) -> Result<(), CodecError> {
+        let point_bytes = CURVE_OVERHEAD_BYTES
+            .checked_add(CURVE_POINT_BYTES)
+            .ok_or_else(|| CodecError::malformed("annotation point size overflow"))?;
+        for (slot_id, layer_name, positions) in points {
+            let layer_pos = self.ensure_layer(ir, &layer_name)?;
+            for pos in positions {
+                self.ctx.retain_bytes(point_bytes, RETAIN_ANNOT_CURVE)?;
+                let point_id = self.next_point_id();
+                ir.geometry
+                    .points
+                    .push(IrPoint::new(point_id.clone(), pos, None));
+                if let Some(layer) = ir.model.presentation_layers.get_mut(layer_pos) {
+                    layer
+                        .items
+                        .insert(PresentationItem::Point { point: point_id }.into());
+                }
+                self.maybe_admit(ir)?;
+            }
+            claimed.objects.insert(slot_id);
+        }
+        Ok(())
     }
 
     fn emit_hole_marker(
@@ -1967,7 +2023,7 @@ fn collect_dim_subtree<'t>(
                         claimed.texts.insert(id);
                     }
                 }
-                if !claimed.objects.contains(&id) && has_dim_curve_record(tree, id) {
+                if !claimed.objects.contains(&id) && has_dim_layer_record(tree, id, true) {
                     let slot_layer = state.layer.or_else(|| {
                         closed_seg
                             .map(|s| s.name.as_str())
@@ -1981,14 +2037,20 @@ fn collect_dim_subtree<'t>(
                                 Some(inner) => out.composed(inner, state.matrix),
                                 None => state.matrix,
                             };
-                            if let Some(curves) = read_dim_curves(
+                            if let Some(geom) = read_dim_geometry(
                                 ctx,
                                 tree,
                                 id,
                                 CurveFrame::StreamUnits(mat.unwrap_or_else(Transform::identity)),
                                 unit_scale,
+                                true,
                             )? {
-                                out.curves.push((id, layer_name.to_owned(), curves));
+                                if !geom.curves.is_empty() {
+                                    out.curves.push((id, layer_name.to_owned(), geom.curves));
+                                }
+                                if !geom.points.is_empty() {
+                                    out.points.push((id, layer_name.to_owned(), geom.points));
+                                }
                             }
                         }
                     }
@@ -2113,7 +2175,7 @@ fn find_texture_image_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<
     None
 }
 
-fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
+fn has_dim_layer_record(tree: &SegmentTree<'_>, id: u32, allow_markers: bool) -> bool {
     tree.reopened_object(id).is_some_and(|reopened| {
         reopened.records.iter().any(|record| {
             matches!(
@@ -2123,9 +2185,13 @@ fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
                     | RecordKind::Polygon(_)
                     | RecordKind::PolyPolyline(_)
                     | RecordKind::Circle { .. }
-            )
+            ) || (allow_markers && matches!(record.kind, RecordKind::Marker(_)))
         })
     })
+}
+
+fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
+    has_dim_layer_record(tree, id, false)
 }
 
 fn collect_perimeter_slots(
@@ -2220,6 +2286,11 @@ fn build_dim_circle(pts: &[FinitePoint3]) -> Option<CircleCurve> {
     CircleCurve::try_new(center_3d, axis, u_dir, radius).ok()
 }
 
+struct DimLayerGeometry {
+    curves: Vec<SolvedCurveGeometry>,
+    points: Vec<FinitePoint3>,
+}
+
 fn read_dim_curves(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
@@ -2227,10 +2298,24 @@ fn read_dim_curves(
     frame: CurveFrame,
     unit_scale: f64,
 ) -> Result<Option<Vec<SolvedCurveGeometry>>, CodecError> {
+    Ok(read_dim_geometry(ctx, tree, id, frame, unit_scale, false)?
+        .filter(|geom| !geom.curves.is_empty())
+        .map(|geom| geom.curves))
+}
+
+fn read_dim_geometry(
+    ctx: &DecodeContext<'_>,
+    tree: &SegmentTree<'_>,
+    id: u32,
+    frame: CurveFrame,
+    unit_scale: f64,
+    allow_markers: bool,
+) -> Result<Option<DimLayerGeometry>, CodecError> {
     let Some(reopened) = tree.reopened_object(id) else {
         return Ok(None);
     };
-    let mut out = Vec::new();
+    let mut curves = Vec::new();
+    let mut points = Vec::new();
     for record in &reopened.records {
         match record.kind {
             RecordKind::Line { points } => {
@@ -2246,7 +2331,7 @@ fn read_dim_curves(
                 let Some(poly) = build_dim_polyline(pts) else {
                     return Ok(None);
                 };
-                out.push(SolvedCurveGeometry::Polyline(poly));
+                curves.push(SolvedCurveGeometry::Polyline(poly));
             }
             RecordKind::Polyline(span) => {
                 let Some(Record::Polyline { points }) = tree.parse_record(span) else {
@@ -2261,7 +2346,7 @@ fn read_dim_curves(
                 let Some(poly) = build_dim_polyline(pts) else {
                     return Ok(None);
                 };
-                out.push(SolvedCurveGeometry::Polyline(poly));
+                curves.push(SolvedCurveGeometry::Polyline(poly));
             }
             RecordKind::Polygon(span) => {
                 let Some(Record::Polygon { points }) = tree.parse_record(span) else {
@@ -2281,7 +2366,7 @@ fn read_dim_curves(
                 let Some(poly) = build_dim_polyline(pts) else {
                     return Ok(None);
                 };
-                out.push(SolvedCurveGeometry::Polyline(poly));
+                curves.push(SolvedCurveGeometry::Polyline(poly));
             }
             RecordKind::PolyPolyline(span) => {
                 let Some(Record::PolyPolyline(batch)) = tree.parse_record(span) else {
@@ -2304,7 +2389,7 @@ fn read_dim_curves(
                     let Some(poly) = build_dim_polyline(pts) else {
                         return Ok(None);
                     };
-                    out.push(SolvedCurveGeometry::Polyline(poly));
+                    curves.push(SolvedCurveGeometry::Polyline(poly));
                 }
             }
             RecordKind::Circle { points } => {
@@ -2320,10 +2405,19 @@ fn read_dim_curves(
                 let Some(circle) = build_dim_circle(&pts) else {
                     return Ok(None);
                 };
-                out.push(SolvedCurveGeometry::Circle(circle));
+                curves.push(SolvedCurveGeometry::Circle(circle));
+            }
+            RecordKind::Marker(point) => {
+                if !allow_markers {
+                    return Ok(None);
+                }
+                let Some(pt) = transform_point_frame_mm(point.map(f64::from), frame, unit_scale)
+                else {
+                    return Ok(None);
+                };
+                points.push(pt);
             }
             RecordKind::Image(_)
-            | RecordKind::Marker(_)
             | RecordKind::CircularArc { .. }
             | RecordKind::Ellipse { .. }
             | RecordKind::EllipticalArc(_)
@@ -2331,7 +2425,7 @@ fn read_dim_curves(
             _ => {}
         }
     }
-    Ok((!out.is_empty()).then_some(out))
+    Ok((!curves.is_empty() || !points.is_empty()).then_some(DimLayerGeometry { curves, points }))
 }
 
 #[derive(Default)]
@@ -2342,6 +2436,7 @@ struct DimCollect {
     fallback_matrix: Option<Transform>,
     texts: Vec<DimText>,
     curves: Vec<(u32, String, Vec<SolvedCurveGeometry>)>,
+    points: Vec<(u32, String, Vec<FinitePoint3>)>,
     seen_curve_slots: BTreeSet<u32>,
     undecoded_texts: usize,
     non_rigid_matrices: usize,

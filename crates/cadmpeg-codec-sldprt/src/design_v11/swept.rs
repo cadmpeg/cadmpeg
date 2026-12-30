@@ -10,8 +10,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
+use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, SketchRegion};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
@@ -19,6 +19,7 @@ use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
+use super::profile_check::contours::{chosen_curves, chosen_regions, NamedRegion};
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{selection, Stored};
@@ -57,7 +58,7 @@ pub(super) struct Context<'a> {
     pub(super) idle: HashSet<FeatureId>,
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
+    pub(super) profiles: RefCell<HashMap<ProfileKey, Profiled>>,
     pub(super) face_by_id: HashMap<&'a FaceId, &'a Face>,
     pub(super) surface_by_id: HashMap<&'a SurfaceId, &'a Surface>,
     pub(super) identities_by_producer: HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>,
@@ -141,7 +142,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
 }
 
-const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
+pub(super) const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
 
 /// A sketch picture, a cosmetic weld bead, and the folders of the beads.
 const BODILESS_CLASSES: [&str; 4] = [
@@ -171,29 +172,165 @@ fn operation_changes_body(operation: &FeatureOperation) -> bool {
     }
 }
 
+/// A sketch, the profile feature through which a feature takes it, and whether it makes a solid.
+type ProfileKey = (SketchId, Option<String>, bool);
+
 type Profiled = Result<Profile, &'static str>;
+
+/// How the contours of a profile feature match its sketch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Contours {
+    /// The feature states none, or each names a region.
+    Matched,
+    /// The feature takes the regions of some; the others name curves that the sketch lacks.
+    PassedOver,
+    /// The feature takes the whole sketch in their place.
+    Unmatched,
+}
 
 #[derive(Clone)]
 pub(super) struct Profile {
     pub(super) picks: OrderedSelection,
     pub(super) differences: Result<Vec<Difference>, Unchecked>,
+    pub(super) contours: Contours,
 }
 
-pub(super) fn profile(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+/// The profile that a feature takes of `sketch` through the profile feature `record`.
+pub(super) fn profile(
+    sketch: &SketchId,
+    record: Option<&str>,
+    context: &Context<'_>,
+    solid: bool,
+) -> Profiled {
     let mut profiles = context.profiles.borrow_mut();
     profiles
-        .entry((sketch.clone(), solid))
-        .or_insert_with(|| check(sketch, context, solid))
+        .entry((sketch.clone(), record.map(str::to_owned), solid))
+        .or_insert_with(|| check(sketch, record, context, solid))
         .clone()
 }
 
-fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+/// What a profile feature takes of its sketch.
+enum Taken {
+    /// The regions, or none for the whole sketch, with whether a contour is passed over.
+    Regions(Option<Vec<SketchRegion>>, bool),
+    /// Curves, where the feature makes a sheet or a thin wall, in the order of the chains, or none
+    /// for the whole sketch, with whether a contour is passed over.
+    Curves(Option<Vec<SketchEntityId>>, bool),
+    /// Contours that match no region of the sketch.
+    Unmatched,
+}
+
+/// What the profile feature `record` takes of `sketch`. None where it states no selection.
+fn taken_regions(
+    sketch: &SketchId,
+    record: &str,
+    context: &Context<'_>,
+    (curves, solid): (&HashMap<&SketchEntityId, &PlanarCurve>, bool),
+) -> Option<Taken> {
+    let record = context.read.record_of_id(record)?;
+    let feature = context.features.get(&record.id)?;
+    let base = match context.sketch_aliases.get(feature) {
+        Some(owner) => {
+            let (base, _) = context.features.iter().find(|(_, id)| *id == owner)?;
+            context.read.record_of_id(base)?
+        }
+        None => record,
+    };
+    let (parts, records) = context.read.taken_parts(record, base)?;
+    let merged = context.merged.iter().map(|(entity, into)| (entity, into));
+    let stated = context.entities.iter().map(|entity| (entity, &entity.id));
+    let stated = stated
+        .chain(merged)
+        .filter(|(entity, _)| &entity.sketch == sketch);
+    let stated = stated.filter_map(|(entity, id)| Some((entity.native_ref.as_ref()?.as_str(), id)));
+    let stated = stated.collect::<HashMap<_, _>>();
+    let mut entities = HashMap::<u32, HashSet<&SketchEntityId>>::new();
+    for (identifier, record) in records {
+        let entity = stated
+            .get(record)
+            .filter(|entity| curves.contains_key(**entity));
+        entities.entry(identifier).or_default().extend(entity);
+    }
+    let entity = |identifier: &u32| {
+        let entity = entities.get(identifier)?.iter().copied();
+        crate::sole::sole(entity).cloned()
+    };
+    let frame = context.stored.get(sketch).and_then(|stored| stored.frame);
+    let regions = parts.regions.iter().map(|region| {
+        let curves = region.curves.iter().map(|curve| {
+            let beside = curve.beside.each_ref();
+            let beside = beside.map(|end| end.as_ref().and_then(entity));
+            Some((entity(&curve.curve)?, beside))
+        });
+        NamedRegion {
+            curves: curves.collect(),
+            around: region.around.zip(frame),
+        }
+    });
+    let chains = parts.chains.iter().map(|chain| {
+        let curves = chain.iter().map(entity);
+        curves.collect::<Option<Vec<_>>>()
+    });
+    let regions = regions.collect::<Vec<_>>();
+    let chains = chains.collect::<Option<Vec<_>>>();
+    let named = parts.chosen || !regions.is_empty() || !parts.chains.is_empty();
+    let unmatched = || named.then_some(Taken::Unmatched);
+    if !solid {
+        let chosen = chains.and_then(|chains| chosen_curves(sketch, &regions, &chains, curves));
+        return match chosen {
+            Some(chosen) => Some(Taken::Curves(
+                (!chosen.whole).then_some(chosen.curves),
+                chosen.passed_over,
+            )),
+            None => unmatched(),
+        };
+    }
+    let chosen = chains.and_then(|chains| chosen_regions(sketch, &regions, &chains, curves));
+    match chosen {
+        Some(chosen) => Some(Taken::Regions(
+            (!chosen.whole).then_some(chosen.regions),
+            chosen.passed_over,
+        )),
+        None => unmatched(),
+    }
+}
+
+fn region_targets(sketch: &SketchId, regions: Vec<SketchRegion>) -> Vec<PickTarget> {
+    let regions = regions.into_iter().map(|region| PickTarget::SketchRegion {
+        sketch: sketch.clone(),
+        region,
+    });
+    regions.collect()
+}
+
+fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: bool) -> Profiled {
     let stored = context.stored.get(sketch);
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
+    let mut contours = Contours::Matched;
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
         curves
             .retain(|id, _| !context.helper_curves.contains(*id) && !context.deleted.contains(*id));
+        let taken =
+            record.and_then(|record| taken_regions(sketch, record, context, (&curves, solid)));
+        match taken {
+            Some(Taken::Regions(regions, passed_over)) => {
+                if passed_over {
+                    contours = Contours::PassedOver;
+                }
+                let targets = regions.map(|regions| region_targets(sketch, regions));
+                return Ok((Vec::new(), targets));
+            }
+            Some(Taken::Curves(curves, passed_over)) => {
+                if passed_over {
+                    contours = Contours::PassedOver;
+                }
+                let targets = curves.map(|curves| curves.into_iter().map(PickTarget::SketchEntity));
+                return Ok((Vec::new(), targets.map(Iterator::collect)));
+            }
+            Some(Taken::Unmatched) => contours = Contours::Unmatched,
+            None => {}
+        }
         let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
@@ -205,22 +342,15 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
         {
             return Ok((differences, None));
         }
+        let regions = profile_check::stored_regions(sketch, loops, &curves);
         Ok((
             differences,
-            profile_check::stored_regions(sketch, loops, &curves),
+            regions.map(|regions| region_targets(sketch, regions)),
         ))
     })();
     let (picks, differences) = match inspection {
-        Ok((_, Some(regions))) => (
-            regions
-                .into_iter()
-                .map(|region| {
-                    Picked::new(PickTarget::SketchRegion {
-                        sketch: sketch.clone(),
-                        region,
-                    })
-                })
-                .collect(),
+        Ok((_, Some(targets))) => (
+            targets.into_iter().map(Picked::new).collect(),
             Ok(Vec::new()),
         ),
         other => (
@@ -231,5 +361,6 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
     Ok(Profile {
         picks: selection(picks)?,
         differences,
+        contours,
     })
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of datum-plane payloads and descriptors.
 
+use super::borrowed_wires::serialize_feature_header;
 use super::{
     FeatureDatumPlaneDescriptor, FeatureDatumPlanePayload, FeaturePayloadBlock,
     FeaturePayloadContent,
@@ -67,8 +68,7 @@ impl Serialize for FeatureDatumPlanePayload {
 impl Serialize for FeatureDatumPlaneDescriptor {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("datum_plane_header", &self.datum_plane_header)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
         wire.serialize_entry("data_block", &self.data_block)?;

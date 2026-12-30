@@ -7,15 +7,18 @@ use crate::design_v11::body::tests::{
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::patterns::{
-    DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
-    DesignRectangularPatternDirection,
+    DesignPatternAxisEntity, DesignRectangularPatternConstruction,
+    DesignRectangularPatternConstructionWire, DesignRectangularPatternDirection,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances};
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Vector3;
+
+mod named_direction;
 
 fn scope(
     counts: [u32; 2],
@@ -51,7 +54,7 @@ fn scope_with(
                 [0.0, 1.0, 0.0]
             }),
             displacement_offset: 49,
-            selection_identity: None,
+            selection_entity: None,
         })
         .enumerate()
         .map(|(axis, mut direction)| {
@@ -399,7 +402,11 @@ fn direction_targets(
     use cadmpeg_f3d_native::records::identity::Located;
     let scope = scope_with([3, 2], [1.5, -1.0], 8, false, |axis, direction| {
         direction.selection_kind = kind;
-        direction.selection_identity = identities[axis].map(|value| Located { value, offset: 0 });
+        direction.selection_entity = identities[axis].map(|value| DesignPatternAxisEntity {
+            identity: Located { value, offset: 0 },
+            curve: None,
+            curve_secondary: None,
+        });
     });
     let mut document = document(scope).entities(entities);
     document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
@@ -445,10 +452,9 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([Some(43), Some(39)], 8),
         ([native(), native()], true, false)
     );
-    // What selection kind 16 selects is open (DR-95).
     assert_eq!(
         targets([Some(40), Some(41)], 16),
-        ([native(), native()], true, false)
+        targets([Some(40), Some(41)], 8)
     );
     let named = |identities| {
         direction_targets(
@@ -652,6 +658,7 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
+                mirror_seed: None,
             },
         );
         let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
@@ -690,6 +697,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
+                mirror_seed: None,
             },
         );
         let stated = document(scope.clone())

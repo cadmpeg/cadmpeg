@@ -103,7 +103,10 @@ impl TryFrom<ChartBoundaryWire> for CatiaConsolidatedA5Chart {
             if payload_len > u64::from(u8::MAX) {
                 return Err("chart payload exceeds its B-family frame");
             }
-            let frame_len = 4 + u64_from_index(side.frame.token_len()) + payload_len;
+            let frame_len = side
+                .frame
+                .byte_len()
+                .ok_or("chart side frame length overflow")?;
             next = side
                 .source_offset
                 .checked_add(frame_len)

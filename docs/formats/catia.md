@@ -232,7 +232,7 @@ When `MainDataStream` begins with `A3 FF`, it stores a recursive `BagRep` (`0x62
 - `has_sphere` (`u32be`) at `+3`: `0` or `1` when the marker is `04 FD FF`. The decoder admits any stored `u32be` at `+3`. A header whose marker is `04 FF FF` keeps the same field offsets.
 - `reserved_a` (`bytes[21]`) at `+7`
 - `entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity
-- `kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`
+- `kind` (`bytes[2]`) at `+32`: `FF 03`, `FF FF`, or `09 00`
 - `vis_byte` (`u8`) at `+34`: `0` hides the node and `1` shows the node
 - `reserved_b` (`bytes[3]`) at `+35`
 - `child_count` (`u32le`) at `+38`
@@ -264,6 +264,8 @@ An auxiliary span draws a line or a symbol of a reference element. Each offset i
 Byte `+36` of a symbol is the number of its parts, and byte `+37` is the kind of the first part. The center of a plane symbol is a point of the plane. The normal of the plane is the direction of `second_diagonal × first_diagonal`, and its horizontal direction is that of `first_diagonal + second_diagonal`. The symbol of an axis system has seven parts: its origin, its three axes, and its three planes.
 
 `cgm_allocation_end` states no visibility. A shown span can be absent from the visible-body list (§3.1).
+
+In an E5 body stream (§9), a class-`0x0d` reference bundle with payload `81 <body_ref> 01 00 00 00 03 00` immediately preceding its class-`0x01` body record (`bundle_id + 1 == body_id`) binds that body to the unique non-auxiliary `3DRep` span whose `cgm_allocation_end` equals `bundle_id - 1`.
 
 Each `BagRep` node displays the `CATPrtCont` entity that its `entity_id` names. The ancestor chain of a representation span is the run of nodes from the root node to the node that lists the span. The deepest node of the chain that names a `MechanicalTool`, a `HybridBody`, a `GSMTool`, or an `Open_body` names the body or the set that the span displays. The span is shown where each node of its chain has `vis_byte` 1. It is hidden where one node has `vis_byte` 0. A hidden body or set (§7.4) has no node with children, so the tree holds no span for its records. A hidden body transfers with its geometry and with the visibility `false`.
 
@@ -3692,7 +3694,7 @@ schema := <outer> <field>
 
 The first group holds the record that makes the entity of the node. An empty group is the letter `S` of a label. The second group holds the records of the child nodes. The entity record holds the key: each octet is one identity token, and the octets have the form of a `key` of the naming report. The two schema pairs are equal, and the first `<field>` of the entity record is the second selector of the pair. A node whose first group holds the null identity `FE` has no reading.
 
-A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record for a feature copy inside a `GenerativeTool` (or a `Solid` or `SurfaceSolid` owned by one) stands for the pattern that owns that `GenerativeTool` when the node has no key and at least one child. When the owning pattern is a `Mirror` and the node has a key or no child, the copy's same-graph persistent head identity selects its seed feature (which must share the copy's class and appear in `ListSpec` or `Item` of that `Mirror`), and the node names instance `[1]` of the seed entity under the `Mirror`. A sketch owned by such a `Mirror` copy resolves its keyed element through its same-graph persistent head identity to the seed sketch of the same class. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, silhouette, or offset set child is the unique decoded element of that set. A node without a key whose class is a projected, intersected, silhouette, or offset set is the unique decoded element of that set. A node of a feature is a face:
+A record of the class `Solid` or `SurfaceSolid` in the list stands for the feature that owns it. A record of the class `CATSm_ExtrudedHolePunch` owned by a `CATSmd_Stamp` whose `Stamp_Punch` selects it stands for that `CATSmd_Stamp`. A record of the class `MechanicalShapeFeature` with second name `InternalPattern` owned by a stated pattern (`RectPattern`, `CircPattern`, or `UserPattern`) stands for that pattern (also when referenced through its owned `Solid` or `SurfaceSolid`). A record for a feature copy inside a `GenerativeTool` (or a `Solid` or `SurfaceSolid` owned by one) stands for the pattern that owns that `GenerativeTool` when the node has no key and at least one child. When the owning pattern is a `Mirror` and the node has a key or no child, the copy's same-graph persistent head identity selects its seed feature (which must share the copy's class and appear in `ListSpec` or `Item` of that `Mirror`), and the node names instance `[1]` of the seed entity under the `Mirror`. A sketch owned by such a `Mirror` copy resolves its keyed element through its same-graph persistent head identity to the seed sketch of the same class. A record of the class `CATSHM_FeatForTopoStorage` stands for the unique feature whose `_FtrList` holds it. A node of a sketch is the element of that sketch whose last `ReportName` integer is equal to the key. A node of a sketch without a key and with one projected, intersected, silhouette, or offset set child is the unique decoded element of that set. A node without a key whose class is a projected, intersected, silhouette, or offset set is the unique decoded element of that set. A node of a feature is a face:
 
 | Class of the feature | Key | Children | Face |
 |---|---|---|---|
@@ -3712,7 +3714,9 @@ A record of the class `Solid` or `SurfaceSolid` in the list stands for the featu
 | another sheet-metal feature | `0` | none, one sketch element, or one face | a side face of the feature |
 | another sheet-metal feature | `1`, `2` | none or one face | a sheet face with role `catia:key:1` or `catia:key:2` |
 | `Shell`, `ThickSurface` | a number | one face | the offset of that face |
+| `Shell`, `ThickSurface` | a number | two or more faces | the offset of the merged face |
 | `RectPattern` | `i-j` | one face | the copy of the face at step `i` of `Line1` and step `j` of `Line2` |
+| `RectPattern` | `i-j-k-l` | one face | when the pattern's unique seed is another `RectPattern`, the outer copy at step `(i, j)` of the inner copy at step `(k, l)` (or of the seed face directly when `k` and `l` are both `0`) |
 | `CircPattern` | `i-j` | one face | the copy of the face at radial step `i` and angular step `j` |
 | `UserPattern` | `n-0` | one face | the copy of the face at the 1-based position of `n` in `InstanceNumberList` (matching `VertexList`, where `n >= 1` appears once and `InstanceNumberList.len() == VertexList.len()`) |
 
@@ -3726,6 +3730,7 @@ For a selection of a wire or a border, the outer nodes are edges or vertices:
 | any other than a point or a plane | a number | one sketch element | the one that the feature makes from the element |
 | `GSMTranslate`, `GSMRotate`, `GSMSymmetry`, `GSMScaling`, `GSMProject`, `GSMNear`, `GSMTrim`, `GSMSplit`, `GSMAssemble`, `GSMExtract`, `GSMBoundary`, `GSMExtrapol` | none | one edge, vertex, or sketch element | that one, which the feature changes |
 | `RectPattern`, `CircPattern` | `i-j` | one edge or vertex | its copy, as for a face |
+| `RectPattern` | `i-j-k-l` | one edge or vertex | its copy from a nested `RectPattern`, as for a face |
 | `UserPattern` | `n-0` | one edge or vertex | its copy at the 1-based position of `n` in `InstanceNumberList` (matching `VertexList`, where `n >= 1` appears once and `InstanceNumberList.len() == VertexList.len()`) |
 
 A number has no known role for the other features, and the face transfers with the role `catia:key:<number>`. The steps of a `RectPattern` or `CircPattern` count from its seed. They are read only when the seed is the first instance. The number `n` of a `UserPattern` is mapped to its 1-based position in `InstanceNumberList` to match the pattern's `VertexList` order.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::parameter_scope::{admit_history_bound_scope_variants, SupersededScopeEnvelopes};
+use super::super::parameter_scope::{
+    admit_history_bound_scope_variants, AssumedScopeEnvelope, SupersededScopeEnvelopes,
+};
 use crate::test_support::history::linked_state as history_state;
 use crate::test_support::real;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -79,8 +81,47 @@ fn retains_the_unique_history_bound_scope_envelope() {
     assert_eq!(scopes.len(), 1);
     assert_eq!(scopes[0].byte_offset(), 100);
 }
+/// Admits `scopes` and asserts that the last of its envelopes stays, with one
+/// loss that names the others.
+#[track_caller]
+fn assert_the_later_is_assumed(
+    scopes: &mut Vec<DesignParameterScope>,
+    histories: &[AsmHistory],
+    primary: &std::collections::HashSet<(String, u64)>,
+) -> AssumedScopeEnvelope {
+    let offsets = scopes.iter().map(DesignParameterScope::byte_offset);
+    assert_assumed(offsets.max().unwrap(), scopes, histories, primary)
+}
+#[track_caller]
+fn assert_assumed(
+    kept_at: u64,
+    scopes: &mut Vec<DesignParameterScope>,
+    histories: &[AsmHistory],
+    primary: &std::collections::HashSet<(String, u64)>,
+) -> AssumedScopeEnvelope {
+    let kept = scopes.iter().find(|scope| scope.byte_offset() == kept_at);
+    let kept = kept.unwrap().clone();
+    let offsets = scopes.iter().map(DesignParameterScope::byte_offset);
+    let others = offsets.filter(|offset| *offset != kept_at);
+    let others = others.collect::<Vec<_>>();
+    let superseded =
+        with_test_ctx(|ctx| admit_history_bound_scope_variants(ctx, scopes, histories, primary))
+            .expect("an assumed envelope");
+    assert_eq!(*scopes, [kept]);
+    let codes = superseded.losses().map(|loss| loss.code);
+    let code = crate::loss::F3dLossCode::FeatureScopeEnvelopeSuperseded;
+    assert_eq!(codes.collect::<Vec<_>>(), [code.kind()]);
+    let [assumed] = superseded.assumed.as_slice() else {
+        panic!("one assumed envelope: {superseded:?}");
+    };
+    assert_eq!((&assumed.scope, assumed.record_index), (&scopes[0].id, 42));
+    assert_eq!(assumed.kept.byte_offset, kept_at);
+    let named = assumed.others.iter().map(|other| other.byte_offset);
+    assert_eq!(named.collect::<Vec<_>>(), others);
+    assumed.clone()
+}
 #[test]
-fn refuses_duplicate_scope_envelopes_without_one_history_binding() {
+fn duplicate_scope_envelopes_with_several_transitions_keep_the_primary_or_the_later() {
     let mut scopes = vec![scope(42, 100, 7, 6), scope(42, 200, 9, 8)];
     scopes[1].feature_ordinal = std::num::NonZeroU32::new(2).expect("nonzero ordinal");
     let histories = [history(vec![
@@ -90,13 +131,9 @@ fn refuses_duplicate_scope_envelopes_without_one_history_binding() {
         history_state(6, None),
     ])];
 
-    assert!(with_test_ctx(|ctx| admit_history_bound_scope_variants(
-        ctx,
-        &mut scopes.clone(),
-        &histories,
-        &Default::default()
-    ))
-    .is_err());
+    assert_the_later_is_assumed(&mut scopes.clone(), &histories, &Default::default());
+    scopes.reverse();
+    assert_the_later_is_assumed(&mut scopes.clone(), &histories, &Default::default());
 
     for byte_offset in [100, 200] {
         let primary = std::collections::HashSet::from([("f3d:stream".to_owned(), byte_offset)]);
@@ -114,10 +151,20 @@ fn refuses_duplicate_scope_envelopes_without_one_history_binding() {
         ("f3d:stream".to_owned(), 100),
         ("f3d:stream".to_owned(), 200),
     ]);
-    assert!(with_test_ctx(|ctx| {
-        admit_history_bound_scope_variants(ctx, &mut scopes, &histories, &primary)
-    })
-    .is_err());
+    assert_the_later_is_assumed(&mut scopes.clone(), &histories, &primary);
+
+    let mut unbound = scope(42, 300, 20, 19);
+    unbound.feature_ordinal = std::num::NonZeroU32::new(3).expect("nonzero ordinal");
+    scopes.push(unbound.clone());
+    let assumed = assert_assumed(200, &mut scopes, &histories, &Default::default());
+    assert!(assumed.kept.resolves);
+    let others = assumed.others.iter();
+    let others = others.map(|other| (other.byte_offset, other.resolves));
+    assert_eq!(others.collect::<Vec<_>>(), [(100, true), (300, false)]);
+
+    let mut one_transition = vec![unbound, scope(42, 200, 7, 6), scope(42, 100, 7, 6)];
+    one_transition[1].feature_ordinal = std::num::NonZeroU32::new(2).expect("nonzero ordinal");
+    assert_assumed(200, &mut one_transition, &histories, &Default::default());
 }
 #[test]
 fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary() {
@@ -151,7 +198,7 @@ fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary
         superseded,
         SupersededScopeEnvelopes {
             primary_indexed: 2,
-            tail_flags: Vec::new(),
+            ..Default::default()
         }
     );
     assert_eq!(
@@ -297,16 +344,10 @@ fn scope_variants_that_differ_in_a_payload_float_are_not_equivalent() {
     assert_eq!(equivalent[0].byte_offset(), 200);
 
     let mut different = thicken_variants(&[-1.0, -1.0 - f64::EPSILON]);
-    assert!(with_test_ctx(|ctx| admit_history_bound_scope_variants(
-        ctx,
-        &mut different,
-        &[],
-        &Default::default()
-    ))
-    .is_err());
+    assert_the_later_is_assumed(&mut different, &[], &Default::default());
 }
 #[test]
-fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
+fn scope_variants_that_differ_in_suppression_and_payload_keep_the_later() {
     let mut variants = thicken_variants(&[-1.0, -2.0]);
     for (scope, suppressed) in variants.iter_mut().zip([true, false]) {
         scope.tail_flags = Some(
@@ -322,13 +363,21 @@ fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
             },
         );
     }
-    assert!(with_test_ctx(|ctx| admit_history_bound_scope_variants(
-        ctx,
-        &mut variants,
-        &[],
-        &Default::default()
-    ))
-    .is_err());
+    let mut later_without_flags = variants.clone();
+    later_without_flags[1].tail_flags = None;
+
+    let assumed = assert_the_later_is_assumed(&mut variants, &[], &Default::default());
+    let [other] = assumed.others.as_slice() else {
+        panic!("one other envelope: {assumed:?}");
+    };
+    assert!(!assumed.kept.tail.is_empty() && !other.tail.is_empty());
+    assert_ne!(assumed.kept.tail, other.tail);
+
+    let without_flags =
+        assert_the_later_is_assumed(&mut later_without_flags, &[], &Default::default());
+    assert_eq!(later_without_flags[0].tail_flags, None);
+    assert_eq!(without_flags.others[0].tail, other.tail);
+    assert_ne!(without_flags.kept.tail, assumed.kept.tail);
 }
 #[test]
 fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
@@ -391,9 +440,21 @@ fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
             "{losses:?}"
         );
     }
-    let mut with_references = vec![position(100, 1, vec![7]), position(300, 2, vec![7])];
-    assert!(with_test_ctx(|ctx| {
-        admit_history_bound_scope_variants(ctx, &mut with_references, &[], &Default::default())
+    let with_references = vec![position(100, 1, vec![7]), position(300, 2, vec![7])];
+    assert_the_later_is_assumed(&mut with_references.clone(), &[], &Default::default());
+
+    let mut scopes = with_references;
+    scopes.push(position(500, 3, Vec::new()));
+    let superseded = with_test_ctx(|ctx| {
+        admit_history_bound_scope_variants(ctx, &mut scopes, &[], &Default::default())
     })
-    .is_err());
+    .unwrap();
+    let kept = scopes.iter().map(DesignParameterScope::byte_offset);
+    assert_eq!(kept.collect::<Vec<_>>(), [300]);
+    assert_eq!(superseded.tail_flags.len(), 1);
+    let [assumed] = superseded.assumed.as_slice() else {
+        panic!("one assumed envelope: {superseded:?}");
+    };
+    let others = assumed.others.iter().map(|other| other.byte_offset);
+    assert_eq!(others.collect::<Vec<_>>(), [100]);
 }

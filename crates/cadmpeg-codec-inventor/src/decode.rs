@@ -1219,9 +1219,7 @@ fn decode_container<'a>(
         }
     }
     ir.set_native_unknowns(ctx, "inventor", &[])?;
-    let mut geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let mut geometry_transferred = ir.has_transferred_geometry();
     let body_ids = ir
         .geometry
         .bodies
@@ -1240,7 +1238,7 @@ fn decode_container<'a>(
         geometry_failure = Some(if empty_kernel_stream {
             "the part has no bodies: its active kernel carrier holds no model records".to_owned()
         } else {
-            "the active kernel carrier decoded no surfaces, points, or faces".to_owned()
+            "the active kernel carrier decoded no geometry carriers".to_owned()
         });
     }
     let presentation_projection = crate::presentation::project_bindings(
@@ -1822,12 +1820,25 @@ fn decode_container<'a>(
             losses.push(loss);
         }
         losses.extend(crate::feature::thicken_operand_losses(read));
-        let partial_shells = projected_operations
+        let (full_shells, native_face_shells) = projected_operations
             .values()
             .filter(|operation| matches!(operation, Operation::Shell { .. }))
-            .count();
-        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(partial_shells, |partial_shells| format!(
-                "Transferred {partial_shells} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
+            .fold((0_usize, 0_usize), |(full, native), operation| {
+                if operation
+                    .all_faces()
+                    .into_iter()
+                    .any(crate::feature::face_selection::has_native_face)
+                {
+                    (full, native + 1)
+                } else {
+                    (full + 1, native)
+                }
+            });
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(full_shells, |count| format!(
+                "Transferred {count} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
+            )));
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(native_face_shells, |count| format!(
+                "Transferred {count} Inventor shell operation(s) with wall thickness and direction where read; unresolved removed-face or override selections and corner and intersection controls remain native."
             )));
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),
@@ -2022,6 +2033,9 @@ fn decode_container<'a>(
                 .loss(),
             );
         }
+        losses.extend(family_member_unlinked_loss(
+            crate::native::ufrx::FamilyMembers::of(external_references).unlinked(),
+        ));
         let occurrence_table =
             matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
@@ -3418,6 +3432,14 @@ fn occurrence_without_reference_loss(unreferenced: usize) -> Option<LossNote> {
     InventorLossCode::AssemblyOccurrenceWithoutReference.counted(unreferenced, |unreferenced| {
         format!(
             "Retained {unreferenced} assembly occurrence(s) that name no external reference in native records."
+        )
+    })
+}
+
+fn family_member_unlinked_loss(unlinked: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyFamilyMemberUnlinked.counted(unlinked, |unlinked| {
+        format!(
+            "Retained {unlinked} external reference(s) with an unclear family link in native records: a family member whose value names no single reference that can be its factory, or a reference whose factory flag does not agree with the members that name it. A member without a factory counts for no reference."
         )
     })
 }

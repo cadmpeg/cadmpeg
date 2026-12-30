@@ -1191,3 +1191,83 @@ fn intersecting_ellipses_bound_three_faces() {
         ]
     );
 }
+
+#[test]
+fn complete_chain_refuses_when_a_curve_is_unread() {
+    let mut drawn = rectangle("r", (0.0, 0.0), (4.0, 2.0));
+    drawn.push(unread_segment("bad", (1.0, 1.0), (3.0, 1.0)));
+    let arrangement = arrange(&drawn);
+    let bottom = entity_id("rs");
+    let listed = [(
+        &bottom,
+        [
+            crate::math::Point2::new(0.0, 0.0),
+            crate::math::Point2::new(4.0, 0.0),
+        ],
+    )];
+    assert_eq!(arrangement.complete_chain(&listed), Ok(None));
+}
+
+#[test]
+fn complete_chain_refuses_doubled_closing_edge_when_unlisted_duplicate_precedes_listed() {
+    let mut drawn = vec![line("dup", (2.0, 2.0), (4.0, 2.0))];
+    drawn.extend(rectangle("r", (0.0, 0.0), (4.0, 2.0)));
+    let arrangement = arrange(&drawn);
+    let (top, left, bottom, right) = (
+        entity_id("rn"),
+        entity_id("rw"),
+        entity_id("rs"),
+        entity_id("re"),
+    );
+    let listed = [
+        (
+            &top,
+            [
+                crate::math::Point2::new(2.0, 2.0),
+                crate::math::Point2::new(0.0, 2.0),
+            ],
+        ),
+        (
+            &left,
+            [
+                crate::math::Point2::new(0.0, 2.0),
+                crate::math::Point2::new(0.0, 0.0),
+            ],
+        ),
+        (
+            &bottom,
+            [
+                crate::math::Point2::new(0.0, 0.0),
+                crate::math::Point2::new(4.0, 0.0),
+            ],
+        ),
+        (
+            &right,
+            [
+                crate::math::Point2::new(4.0, 0.0),
+                crate::math::Point2::new(4.0, 2.0),
+            ],
+        ),
+    ];
+    assert_eq!(arrangement.complete_chain(&listed), Ok(None));
+}
+
+#[test]
+fn complete_chain_refuses_a_pinched_face() {
+    let mut drawn = rectangle("r", (0.0, 0.0), (4.0, 4.0));
+    drawn.extend([
+        line("t1", (2.0, 4.0), (1.0, 2.0)),
+        line("t2", (1.0, 2.0), (3.0, 2.0)),
+        line("t3", (3.0, 2.0), (2.0, 4.0)),
+    ]);
+    let arrangement = arrange(&drawn);
+    let bottom = entity_id("rs");
+    let listed = [(
+        &bottom,
+        [
+            crate::math::Point2::new(0.0, 0.0),
+            crate::math::Point2::new(4.0, 0.0),
+        ],
+    )];
+    assert_eq!(arrangement.complete_chain(&listed), Ok(None));
+}

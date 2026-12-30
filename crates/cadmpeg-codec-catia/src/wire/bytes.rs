@@ -196,6 +196,16 @@ pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
     usize::try_from(value).ok()
 }
 
+/// A nonzero reference or element count: `08 <u8>`, `18 <u16le>`, or `80 + n`.
+pub(crate) fn leading_count(data: &[u8]) -> Option<(usize, usize)> {
+    let (count, at) = match *data.first()? {
+        0x08 => (usize::from(*data.get(1)?), 2),
+        0x18 => (usize::from(View::u16_le_at(data, 1)?), 3),
+        lead => (usize::from(lead.checked_sub(0x80)?), 1),
+    };
+    (count != 0).then_some((count, at))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

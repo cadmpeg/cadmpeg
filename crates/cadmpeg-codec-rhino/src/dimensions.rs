@@ -15,7 +15,7 @@ use crate::class_wrapper::{
 use crate::settings::{
     plane, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane,
 };
-use crate::wire::{uuid, Uuid};
+use crate::wire::{read_finite_array, uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveAngle, PositiveReal};
@@ -249,10 +249,10 @@ fn anonymous(
 }
 
 fn point2(reader: &mut BoundedReader<'_>) -> Result<FiniteVector<2>, FramingError> {
-    let value = [reader.f64()?, reader.f64()?];
-    FiniteVector::new(value).ok_or_else(|| {
-        FramingError::structural(reader.position() - 16, "dimension point is not finite")
-    })
+    Ok(FiniteVector::from(read_finite_array::<2, FiniteReal>(
+        reader,
+        "dimension point",
+    )?))
 }
 
 fn text_content(

@@ -2,13 +2,15 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use super::*;
+use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
 use crate::test_support::history::{delta_state, history, history_scope};
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation,
+    AsmHistoricalEdge, AsmHistoricalEnvelope, AsmHistoricalFaceSense,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation,
 };
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
@@ -34,6 +36,9 @@ fn point([x, y, z]: Corner) -> Point3 {
     Point3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
+/// The first slot of the faces without known bounds.
+const UNBOUNDED: i64 = 900;
+
 /// The axis of a face that is tipped by an eighth turn about the x axis.
 const TIPPED: usize = 3;
 
@@ -48,6 +53,18 @@ fn unit(axis: usize) -> Vector3 {
 
 fn binding(entity: i64, carrier: i64) -> AsmHistoricalCarrierBinding {
     AsmHistoricalCarrierBinding { entity, carrier }
+}
+
+fn envelope(entity: i64, loops: &[Vec<Corner>]) -> AsmHistoricalEnvelope {
+    let along = |axis: usize| loops.iter().flatten().map(move |corner| corner[axis]);
+    let low = [0, 1, 2].map(|axis| along(axis).min().unwrap());
+    let high = [0, 1, 2].map(|axis| along(axis).max().unwrap());
+    AsmHistoricalEnvelope {
+        entity,
+        boundary: Vec::new(),
+        low: point(low),
+        high: point(high),
+    }
 }
 
 fn solid(faces: &[Face]) -> AsmHistoricalTopology {
@@ -73,6 +90,9 @@ fn solid(faces: &[Face]) -> AsmHistoricalTopology {
             face: *face,
             forward: *forward,
         });
+        if *face < UNBOUNDED {
+            topology.face_envelopes.push(envelope(*face, loops));
+        }
         let mut slots = Vec::new();
         let mut coedge = COEDGES + face * 1_000;
         for ring in loops {
@@ -142,6 +162,7 @@ fn solid(faces: &[Face]) -> AsmHistoricalTopology {
     topology.loops.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.coedges.sort_unstable();
+    topology.face_envelopes.sort_by_key(|row| row.entity);
     topology.face_senses.sort_by_key(|row| row.face);
     topology.face_surfaces.sort_by_key(|row| row.entity);
     topology.surface_planes.sort_by_key(|row| row.surface);
@@ -201,8 +222,9 @@ fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
 struct Case {
     record: u32,
     operation: DesignExtrudeOperation,
+    start: TravelStart,
     length: f64,
-    /// An end without a distance, along the normal or against it.
+    /// Another end than an undrafted distance, along the normal or against it.
     through: Option<(TravelEnd, bool)>,
     groups: Vec<DesignProfileRegionGroup>,
     is_foreign: bool,
@@ -213,6 +235,7 @@ impl Case {
         Self {
             record: 10,
             operation,
+            start: TravelStart::ProfilePlane,
             length,
             through: None,
             groups: rings(loops),
@@ -228,12 +251,14 @@ impl Case {
     }
 
     fn travel(&self) -> crate::design::extrude_travel::ExtrudeTravel {
-        match &self.through {
-            Some((end, reversed)) => crate::design::extrude_travel::ExtrudeTravel {
-                reversed: Some(*reversed),
-                ..travel(self.operation, TravelSides::One(end.clone()))
-            },
-            None => travel(self.operation, TravelSides::One(distance(self.length))),
+        let (end, reversed) = self
+            .through
+            .clone()
+            .unwrap_or_else(|| (distance(self.length), false));
+        crate::design::extrude_travel::ExtrudeTravel {
+            reversed: Some(reversed),
+            start: self.start.clone(),
+            ..travel(self.operation, TravelSides::One(end))
         }
     }
 
@@ -626,7 +651,151 @@ fn a_cut_through_the_body_needs_whole_holes_and_no_floor() {
         ..through()
     };
     assert!(one(join, &before, &after).is_none());
-    assert!(one(Case::new(Cut, -12.0, &[4]), &before, &after).is_none());
+    let offset = Case {
+        start: TravelStart::Offset(1.0),
+        ..through()
+    };
+    assert!(one(offset, &before, &after).is_none());
+}
+
+#[test]
+fn a_distance_that_leaves_the_body_shows_the_profile_of_its_cut() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let after = pierced(&[([2, 5], [2, 5])]);
+    for (length, plane) in [(-9.0, 9.0), (-12.0, 9.0), (12.0, 0.0)] {
+        let read = one(Case::new(Cut, length, &[4]), &before, &after).unwrap();
+        assert_eq!(
+            corners(&read),
+            (plane, vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]])
+        );
+        assert!(matches!(read.source, Source::Mouths));
+    }
+    assert!(one(Case::new(Cut, -8.0, &[4]), &before, &after).is_none());
+}
+
+#[test]
+fn a_cut_that_would_meet_more_of_the_body_shows_no_profile() {
+    let hole = [([2, 5], [2, 5])];
+    let read = |more: &[Face], length| {
+        let before = [block(10, [0, 9], [0, 9], [0, 9]), more.to_vec()].concat();
+        let after = [pierced(&hole), more.to_vec()].concat();
+        one(Case::new(Cut, length, &[4]), &before, &after)
+    };
+    let behind = block(90, [0, 9], [0, 9], [-6, -4]);
+    assert!(read(&behind, -13.0).is_some());
+    assert!(read(&behind, -14.0).is_none());
+    let beside = block(90, [6, 9], [6, 9], [-6, -4]);
+    assert!(read(&beside, -14.0).is_some());
+}
+
+#[test]
+fn a_flat_face_without_bounds_counts_where_it_lies_before_the_far_end() {
+    let read = |z: [i32; 2]| {
+        let more = block(UNBOUNDED, [0, 9], [0, 9], z);
+        let before = [block(10, [0, 9], [0, 9], [0, 9]), more.clone()].concat();
+        let after = [pierced(&[([2, 5], [2, 5])]), more].concat();
+        one(Case::new(Cut, -14.0, &[4]), &before, &after)
+    };
+    assert!(read([12, 14]).is_some());
+    assert!(read([-6, -4]).is_none());
+}
+
+#[test]
+fn the_first_region_of_a_group_is_the_outline_of_its_parts() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let after = pierced(&[([2, 5], [2, 5])]);
+    let parts = |first: &[u64]| {
+        let mut case = Case::new(Cut, -12.0, first);
+        let part = |loops: &[u64]| rings(loops).remove(0).region;
+        case.groups[0].further = vec![part(&[4]), part(&[4, 4])];
+        case
+    };
+    assert!(one(parts(&[4]), &before, &after).is_some());
+    assert!(one(parts(&[4, 4]), &before, &after).is_none());
+}
+
+#[test]
+fn an_offset_start_moves_the_profile_plane() {
+    let start = |case| Case {
+        start: TravelStart::Offset(2.0),
+        ..case
+    };
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let read = one(start(Case::new(Cut, -4.0, &[4])), &before, &pocketed(5)).unwrap();
+    assert_eq!(
+        corners(&read),
+        (7.0, vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]])
+    );
+    let body = block(10, [1, 5], [2, 4], [3, 9]);
+    let read = one(start(Case::new(NewBody, 6.0, &[4])), &[], &body).unwrap();
+    assert_eq!(
+        corners(&read),
+        (1.0, vec![vec![rectangle([1.0, 5.0], [2.0, 4.0])]])
+    );
+}
+
+/// Four leaning walls from the square `foot` to the square `head`, and the end
+/// face there.
+fn tapered(slot: i64, foot: [i32; 2], head: [i32; 2], [start, end]: [i32; 2]) -> Vec<Face> {
+    let (from, to) = (flat(foot, foot, start), flat(head, head, end));
+    let mut faces = (0..4_usize)
+        .zip(slot..)
+        .map(|(at, slot)| {
+            let next = (at + 1) % 4;
+            let wall = vec![from[at], from[next], to[next], to[at]];
+            (slot, 1 - at % 2, true, vec![wall])
+        })
+        .collect::<Vec<_>>();
+    faces.push((slot + 4, 2, true, vec![to]));
+    faces
+}
+
+#[test]
+fn drafted_walls_show_the_profile_where_they_meet_the_body() {
+    let drafted = |operation, length, loops: &[u64]| Case {
+        operation,
+        ..Case::through(
+            TravelEnd::Distance {
+                length,
+                drafted: true,
+            },
+            operation == Cut,
+            loops,
+        )
+    };
+    let before = block(10, [0, 9], [0, 9], [0, 5]);
+    let mut after = before.clone();
+    after[5].3.push(flat([2, 6], [2, 6], 5));
+    let mut cut = after.clone();
+    after.extend(tapered(40, [2, 6], [3, 5], [5, 7]));
+    cut.extend(tapered(40, [2, 6], [3, 5], [5, 1]));
+    let mut loose = after.clone();
+    loose.push(tapered(60, [7, 8], [7, 8], [5, 7]).remove(0));
+    assert!(one(drafted(Join, 2.0, &[4]), &before, &loose).is_none());
+    for (operation, length, after) in [(Join, 2.0, &after), (Cut, 4.0, &cut)] {
+        let read = one(drafted(operation, length, &[4]), &before, after).unwrap();
+        assert_eq!(
+            corners(&read),
+            (5.0, vec![vec![rectangle([2.0, 6.0], [2.0, 6.0])]])
+        );
+        assert!(matches!(read.source, Source::Feet));
+        assert!(read.loss().message.contains("drafted walls"));
+        let offset = Case {
+            start: TravelStart::Offset(1.0),
+            ..drafted(operation, length, &[4])
+        };
+        let read = one(offset, &before, after).unwrap();
+        assert!((read.profile.origin.z - 4.0).abs() < 1e-9);
+        assert!(one(drafted(operation, length + 1.0, &[4]), &before, after).is_none());
+        assert!(one(drafted(operation, length, &[5]), &before, after).is_none());
+        let undrafted = Case {
+            operation,
+            ..Case::through(distance(length), operation == Cut, &[4])
+        };
+        assert!(
+            !one(undrafted, &before, after).is_some_and(|read| matches!(read.source, Source::Feet))
+        );
+    }
 }
 
 #[test]
@@ -666,6 +835,9 @@ fn the_growth_of_an_end_face_shows_the_profile_between_two_bodies() {
     assert!(matches!(read.source, Source::EndFaces { met: true }));
     assert!(read.loss().message.contains("grows"));
     assert!(one(Case::new(Join, 3.0, &[5]), &posts(), &after).is_none());
+    let mut parts = Case::new(Join, 3.0, &[4]);
+    parts.groups[0].further = vec![rings(&[4]).remove(0).region];
+    assert!(one(parts, &posts(), &after).is_none());
 }
 
 #[test]

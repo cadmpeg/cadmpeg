@@ -1566,10 +1566,12 @@ not STEP unit ownership. It does not identify or select a unit occurrence,
 and entity-id or source order never selects the scale. When the exchange states no
 `LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
 unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
-reader reports a `geometry.document-length-unit-assumed` warning. An exchange
-whose DATA sections hold no instance states no length and no angle, so the
-reader reports neither this warning nor
-`geometry.document-angle-unit-unresolved` for it. When at least
+reader reports a `geometry.document-length-unit-assumed` warning. When the
+exchange states no `PLANE_ANGLE_UNIT` in any context or unscoped record, angles
+remain unscaled with an assumed radian default, and the reader reports a
+`geometry.document-angle-unit-assumed` warning. An exchange whose DATA sections
+hold no instance states no length and no angle, so the reader reports neither
+warning nor `geometry.document-angle-unit-unresolved` for it. When at least
 one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
 conflicting length scales, unscoped values remain unscaled (`millimeter`
 default, `factor_to_mm: 1.0`) and the reader reports a
@@ -3980,33 +3982,68 @@ Each stated count is a separate assertion, including contradictory assertions.
 
 Reader capability: after product structure and PMI decoding, each supported
 count is compared with the records decoded for its target definition. An equal
-count is consumed. A difference emits `assembly.child-count-differs` for children
-or `pmi.count-differs` for PMI, with warning severity, the definition, the count
-type, and both numbers. A difference permits decode to continue. An unresolved
-target or an unreadable, negative, or fractional count keeps the existing opaque
-record loss. Saved views remain outside this comparison: `number of views` and
-counts attached to saved-view records remain opaque. Counts add no CADIR member.
+count is consumed. A `number of children` difference emits
+`assembly.child-count-differs` with error severity and records a
+`DeclaredQuantity::Count` validation measure so `check` fails, naming the
+definition and both numbers. A PMI count difference emits `pmi.count-differs`
+with warning severity. A saved-view `number of views` difference emits
+`drawing.view-count-differs` with warning severity and records a
+`DeclaredQuantity::Count` validation measure so `check` warns without failing.
+An unresolved target or an unreadable, negative, or fractional count keeps the
+existing opaque record loss.
 
 Writer capability: schemas that support validation properties receive
 `number of children` for each emitted assembly definition, including an empty
-assembly. The writer counts the usage occurrences that it emits and writes a
-geometric validation property of the definition shape. AP203 edition 1 omits
-these properties, as it does geometric validation measures. PMI counts remain
-outside the writer capability.
+assembly, `pmi validation property` counts computed from emitted PMI records
+(counting datum features only, excluding datums established solely by datum
+targets), and `number of views` computed from emitted saved views. Source count
+assertions are never copied verbatim to the output. AP203 edition 1 omits these
+properties, as it does geometric validation measures.
+
+AP242 Edition 4 quality-report controls (`reader::validation::quality_reports`)
+resolve `GAP_IN_TRIANGULATED_FACE` criteria,
+`TSDQ_POSITIVE_LENGTH_MEASURE_FOR_GAP_IN_TRIANGULATED_FACE` offset-radius
+parameters (kept separate from the Boolean inspection judgement),
+`TSDQ_LOCATION_OF_EXTREME_VALUE` face/edge-set bindings,
+missing-presentation finding provenance (`AuthorSupplied` vs `LocalRecheck`)
+across graphic-link moves, and criterion/instance summaries with or without
+`A3M_DETAILED_REPORT_REQUEST`. A summary alone establishes no affected edge or
+annotation. Older target schemas report the exact unsupported quality-report
+scope and retain independently usable geometry.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
-Its description names the quantity: `material name` or `density of part`. A
-`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
-item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+Its description names the quantity: `material name`, `density of part`,
+`mass of part` (`mass`), `centre of mass` (`center of mass`),
+`moments of inertia` (`principal moments of inertia`), or `thermal expansion`
+(`coefficient of thermal expansion`, with optional `;source=<key>;basis=<basis>`). A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation.
+For `material name` the representation holds one `DESCRIPTIVE_REPRESENTATION_ITEM`;
 its description, the text that ISO 10303-41 gives such an item, is the name
-of the part's material. For `density of part` the item is a
-`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
-unit. Either item may be a complex instance. The name is the last attribute
+of the part's material. For `density of part` and `mass of part` it holds one
+`MEASURE_REPRESENTATION_ITEM` whose value is the quantity in its unit
+(mass over length cubed, or mass). Either item may be a complex instance. The name is the last attribute
 of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
 unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
 where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
-partial. The property name
+partial. For `centre of mass` the representation holds a single
+`CARTESIAN_POINT` scaled by the representation's length unit; multiple points
+stay unread. For `moments of inertia` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in a `mass * length^2` derived unit (normalized
+to `kg.mm2`) and an optional `AXIS2_PLACEMENT_3D` naming the principal axes
+frame. For `thermal expansion` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in reciprocal kelvin (`K^-1`) and a linked
+`REPRESENTATION_RELATIONSHIP` named `applicability interval` carrying kelvin
+(or Celsius) temperature bounds. Missing units, missing environment conditions,
+or incomplete tensors stay unread with `material.property-unread`; absent
+components are never substituted with zero. Distinct material designations
+sharing the same label on separate product definitions keep separate
+`PhysicalMaterial` identities and owners. AP242 editions 1–3 write and read
+all six quantities; AP203 edition 2 and AP214 write `material name` and
+`density of part` and report missing mass, centre-of-mass, inertia/frame, and
+thermal-expansion/condition records with `material.property-not-written`;
+AP203 edition 1 reports missing material property, unit, frame, condition, and
+owner records. The property name
 `material property` and the quantity descriptions are case-insensitive;
 material names compare exactly.
 

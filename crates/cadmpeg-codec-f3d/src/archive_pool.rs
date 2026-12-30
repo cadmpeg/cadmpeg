@@ -602,6 +602,22 @@ impl HistoryArchivePool {
         self.counters.unpinned_tier2_bytes()
     }
 
+    /// Total unpinned Tier-1 + Tier-2 bytes that can be evicted without touching active leases.
+    #[must_use]
+    pub(crate) fn evictable_bytes(&self) -> u64 {
+        let t1 = self.counters.unpinned_tier1_bytes();
+        let t2 = self.counters.unpinned_tier2_bytes();
+        t1.checked_add(t2).unwrap_or_else(|| t1.max(t2))
+    }
+
+    /// Total currently pinned Tier-1 + Tier-2 bytes held by active leases.
+    #[must_use]
+    pub(crate) fn pinned_bytes(&self) -> u64 {
+        let t1 = self.counters.pinned_tier1_bytes.load(Ordering::Acquire);
+        let t2 = self.counters.pinned_tier2_bytes.load(Ordering::Acquire);
+        t1.checked_add(t2).unwrap_or_else(|| t1.max(t2))
+    }
+
     #[must_use]
     pub(crate) fn stats(&self) -> PoolStats {
         let inner = self.read();
@@ -2119,6 +2135,8 @@ mod tests {
         assert!(pool.evicted_receipt(arch_key).is_some());
         assert_eq!(pool.unpinned_tier1_bytes(), 0);
         assert_eq!(pool.unpinned_tier2_bytes(), 0);
+        assert_eq!(pool.evictable_bytes(), 0);
+        assert_eq!(pool.pinned_bytes(), 0);
         assert_eq!(pool.stats().ledger_live_bytes, 0);
     }
 
@@ -2159,6 +2177,8 @@ mod tests {
         };
         assert_eq!(pool.unpinned_tier1_bytes(), raw_len);
         assert_eq!(pool.unpinned_tier2_bytes(), arch_bytes);
+        assert_eq!(pool.evictable_bytes(), raw_len + arch_bytes);
+        assert_eq!(pool.pinned_bytes(), 0);
 
         let before = pool.stats();
         let outcomes: Vec<bool> = cadmpeg_core::parallelism::Schedule::at_once(8).map(32, |_| {
@@ -2197,5 +2217,7 @@ mod tests {
         assert_eq!(after.tier2_rebuilds, 0);
         assert_eq!(pool.unpinned_tier1_bytes(), raw_len);
         assert_eq!(pool.unpinned_tier2_bytes(), arch_bytes);
+        assert_eq!(pool.evictable_bytes(), raw_len + arch_bytes);
+        assert_eq!(pool.pinned_bytes(), 0);
     }
 }

@@ -379,6 +379,7 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineOwnerCompeting,
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
+    FeatureOrderUnread,
     FeaturePatternFeatureSeedSubstituted,
     /// The axis selection of a Revolve identifies no line, or an entity that does
     /// not state the stored line, so the axis is the line that the selection stores.
@@ -389,6 +390,10 @@ pub(crate) enum F3dLossCode {
     /// the new body.
     FeatureRevolveAxisTransitionAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
+    /// The plane of a component mirror is read in the component that contains
+    /// the seed, and the axes of seed and copy do not confirm it, or that
+    /// component is placed in the component of the feature.
+    FeatureMirrorPlaneFrameAssumed,
     FeatureMirrorOriginPlaneFrameAssumed,
     FeatureMirrorWorkPlaneFrameAssumed,
     /// The plane selection of a Mirror binds no plane that is read, so the plane
@@ -406,6 +411,7 @@ pub(crate) enum F3dLossCode {
     /// pattern, and the sense of travel about an axis that no 220-byte or
     /// 221-byte record stores.
     FeatureCircularPatternControlsAssumed,
+    FeaturePatternAxisComponentAssumed,
     FeaturePatternPayloadSeedUnconfirmed,
     FeatureRectangularPatternDistanceFormAssumed,
     FeaturePatternOptimizedComputeAssumed,
@@ -662,7 +668,8 @@ pub(crate) enum F3dLossCode {
     /// Several region operands of one Extrude are composed as the union of their regions.
     FeatureExtrudeProfileGroupUnionAssumed,
     /// The profile of an Extrude whose Sketch is absent is read from its end
-    /// faces, or from an Extrude whose selection stores the same rings.
+    /// faces, from the loops of its walls in the body, or from an Extrude whose
+    /// selection stores the same rings.
     FeatureExtrudeProfileCapAssumed,
     FeatureExtrudeProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
@@ -1467,10 +1474,12 @@ impl F3dLossCode {
             Self::FeatureTimelineOwnerCompeting => "feature.timeline-owner-competing",
             Self::FeatureTimelineNullSlotAssumed => "feature.timeline-null-slot-assumed",
             Self::FeatureTimelineOwnerUnpaired => "feature.timeline-owner-unpaired",
+            Self::FeatureOrderUnread => "feature.order-unread",
             Self::FeaturePatternFeatureSeedSubstituted => {
                 "feature.pattern-feature-seed-substituted"
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
+            Self::FeatureMirrorPlaneFrameAssumed => "feature.mirror-plane-frame-assumed",
             Self::FeatureMirrorOriginPlaneFrameAssumed => {
                 "feature.mirror-origin-plane-frame-assumed"
             }
@@ -1487,6 +1496,7 @@ impl F3dLossCode {
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
             }
+            Self::FeaturePatternAxisComponentAssumed => "feature.pattern-axis-component-assumed",
             Self::FeaturePatternPayloadSeedUnconfirmed => {
                 "feature.pattern-payload-seed-unconfirmed"
             }
@@ -2702,8 +2712,10 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerCompeting
             | Self::FeatureTimelineNullSlotAssumed
             | Self::FeatureTimelineOwnerUnpaired
+            | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
@@ -2714,6 +2726,7 @@ impl F3dLossCode {
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
+            | Self::FeaturePatternAxisComponentAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionTwoRecordAssumed
@@ -3511,8 +3524,10 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerCompeting
             | Self::FeatureTimelineNullSlotAssumed
             | Self::FeatureTimelineOwnerUnpaired
+            | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
@@ -3523,6 +3538,7 @@ impl F3dLossCode {
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
+            | Self::FeaturePatternAxisComponentAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeaturePatternOptimizedComputeAssumed
@@ -4567,18 +4583,21 @@ mod tests {
                 "feature.timeline-owner-competing",
                 "feature.timeline-null-slot-assumed",
                 "feature.timeline-owner-unpaired",
+                "feature.order-unread",
                 "feature.pattern-feature-seed-substituted",
                 "feature.revolve-axis-stored-line-assumed",
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.revolve-axis-transition-assumed",
                 "feature.mirror-plane-work-plane-assumed",
+                "feature.mirror-plane-frame-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
                 "feature.mirror-plane-stored-frame-assumed",
                 "feature.mirror-plane-result-assumed",
                 "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
+                "feature.pattern-axis-component-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
                 "feature.pattern-optimized-compute-assumed",

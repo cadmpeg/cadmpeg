@@ -55,6 +55,21 @@ fn count_copies_match(source: &PmDcPatternFeature, count: u32) -> bool {
         .all(|reference| reference.index() == count)
 }
 
+pub(super) fn suppression_pairs_valid(
+    pairs: &[[u32; 2]],
+    first_count: Option<u32>,
+    second_count: Option<u32>,
+) -> bool {
+    let mut distinct = HashSet::new();
+    pairs.iter().all(|pair| {
+        !pair.contains(&0)
+            && *pair != [1, 1]
+            && distinct.insert(*pair)
+            && first_count.is_none_or(|limit| pair[1] <= limit)
+            && second_count.is_none_or(|limit| pair[0] <= limit)
+    })
+}
+
 pub(super) fn read_suppression(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -89,11 +104,7 @@ pub(super) fn read_suppression(
         *pair = cursor.u32_array("suppressed instance coordinates")?;
     }
     cursor.finish("pattern suppressions")?;
-    let mut distinct = HashSet::new();
-    if pairs
-        .iter()
-        .any(|pair| pair.contains(&0) || *pair == [1, 1] || !distinct.insert(*pair))
-    {
+    if !suppression_pairs_valid(&pairs, None, None) {
         return Err(CodecError::malformed(
             "Inventor pattern suppression coordinates are invalid",
         ));
@@ -132,14 +143,10 @@ fn omitted(
         return Some(Vec::new());
     };
     let pairs = suppressions.get(&(source.identity.segment_token.as_str().to_owned(), ordinal))?;
-    let mut omitted = Vec::new();
-    for pair in pairs {
-        if pair[1] != 1 || pair[0] < 2 || pair[0] > count {
-            return None;
-        }
-        omitted.push(pair[0] - 1);
+    if !suppression_pairs_valid(pairs, Some(1), Some(count)) {
+        return None;
     }
-    Some(omitted)
+    Some(pairs.iter().map(|pair| pair[0] - 1).collect())
 }
 
 pub(super) fn project(

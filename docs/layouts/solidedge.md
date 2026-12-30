@@ -1194,6 +1194,27 @@ Unstated regions:
 - `20..113` (93 B): §9.2 states no other field between the state word and the site identifier.
 - `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
 
+## `assembly_reference_middle_tail`
+
+Spec §9.2 · layout: byte offsets · size: 225 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `state` | `u32` | little | spec | The middle tail starts at offset 109. |
+| 109 | 4 | `site` | `u32` | little | spec | The middle tail starts at offset 109. |
+| 121 | 72 | `rotation` | `f64[9]` | little | spec | The middle tail starts at offset 109. |
+| 193 | 24 | `translation` | `f64[3]` | little | spec | The middle tail starts at offset 109. |
+| 217 | 8 | `unit` | `f64` | little | spec | The middle tail starts at offset 109. · value `1.0` |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.2 states no field before the state word.
+- `20..109` (89 B): §9.2 states no other field between the state word and the site identifier.
+- `113..121` (8 B): §9.2 states no field between the site identifier and the rotation.
+
 ## `assembly_reference_early_tail`
 
 Spec §9.2 · layout: byte offsets · size: 217 B
@@ -1431,6 +1452,33 @@ Unstated regions:
 
 - `0..8` (8 B): §9.8 states no field before the first operand group.
 
+## `assembly_angular_three_picks`
+
+Spec §9.8 · layout: byte offsets · size: 50 B
+
+The 54-byte form appends the dimension identifier at offset 50.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first operand `CLSID_JAsmReference` object \| |
+| 12 | 4 | `pick_first` | `u32` | little | spec | \| 12 \| `u32` identifier of the first operand pick \| |
+| 16 | 1 | `direction_first` | `u8` | little | spec | \| 16 \| `u8` first control byte; value `2`, meaning unsettled \| · value `2` |
+| 17 | 4 | `zero` | `u32` | little | spec | \| 17 \| `u32` word with value `0` \| · value `0` |
+| 21 | 4 | `operand_second` | `u32` | little | spec | \| 21 \| `u32` identifier of the second operand `CLSID_JAsmReference` object \| |
+| 25 | 4 | `pick_second` | `u32` | little | spec | \| 25 \| `u32` identifier of the second operand pick \| |
+| 29 | 1 | `direction_second` | `u8` | little | spec | \| 29 \| `u8` second control byte; value `0x12`, meaning unsettled \| · value `18` |
+| 30 | 4 | `pick_third` | `u32` | little | spec | \| 30 \| `u32` third pick identifier; role unsettled \| |
+| 34 | 8 | `angle` | `f64` | little | spec | \| 34 \| `f64` angle between the two picked entities, in radians \| |
+| 42 | 4 | `state` | `u32` | little | spec | \| 42 \| `u32` relation state \| |
+| 46 | 4 | `flags` | `u32` | little | spec | \| 46 \| `u32` flags \| |
+
+Unstated regions:
+
+- `0..8` (8 B): §9.8 states no field before the first operand.
+
 ## `file_moniker_extension`
 
 Spec §9.3 · layout: byte offsets · size: 30 B
@@ -1547,13 +1595,13 @@ Parsed by:
 | 17 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 | 21 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 | 25 | 1 | `selector_second` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 26 | 4 | `state` | `u32` | little | spec | The `u32` at offset 26 holds the |
 | 30 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `26..30` (4 B): No field is stated in this range.
-- `34..62` (28 B): No field is stated in this range.
+- `34..62` (28 B): No field is stated in this range. The 34-byte form ends before it.
 
 ## `assembly_gear`
 
@@ -3998,6 +4046,44 @@ Unstated regions:
 - `0..104` (104 B): Fields before the marker are not read.
 - `112..158` (46 B): Fields between the target references are not read.
 
+## `dimension_older_348`
+
+Spec §7.1 · layout: byte offsets · size: 166 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `marker` | `u32` | little | spec | The 348-byte dimension form · value `1` |
+| 104 | 4 | `target` | `u32` | little | spec | The 348-byte dimension form |
+| 154 | 4 | `target_repeat` | `u32` | little | spec | The 348-byte dimension form |
+| 158 | 8 | `value` | `f64` | little | spec | The 348-byte dimension form |
+
+Unstated regions:
+
+- `0..100` (100 B): Fields before the marker are not read.
+- `108..154` (46 B): Fields between the target references are not read.
+
+## `dimension_legacy_317`
+
+Spec §7.1 · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `marker` | `u32` | little | spec | The 317-byte dimension form · value `1` |
+| 96 | 4 | `target` | `u32` | little | spec | The 317-byte dimension form |
+| 130 | 4 | `target_repeat` | `u32` | little | spec | The 317-byte dimension form |
+| 134 | 8 | `value` | `f64` | little | spec | The 317-byte dimension form |
+
+Unstated regions:
+
+- `0..92` (92 B): Fields before the marker are not read.
+- `100..130` (30 B): Fields between the target references are not read.
+
 ## `dimension_legacy_325`
 
 Spec §7.1 · layout: byte offsets · size: 150 B
@@ -4996,6 +5082,67 @@ Unstated regions:
 - `888..912` (24 B): Other feature fields.
 - `916..940` (24 B): Other feature fields.
 - `944..968` (24 B): Other feature fields.
+
+## `reference_plane_parent_slots`
+
+Spec §8.2 · layout: byte offsets · size: 268 B
+
+Offsets are relative to the end of the counted construction function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes/parents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `kind` | `u32` | little | spec | \| 40 \| identifier of a `Double Value Object`, the construction type \| |
+| 68 | 4 | `first_parent` | `u32` | little | spec | \| 68 \| first parent \| |
+| 96 | 4 | `second_parent` | `u32` | little | spec | \| 96 \| second parent \| |
+| 124 | 4 | `edge` | `u32` | little | spec | \| 124 \| edge or third point \| |
+| 152 | 4 | `measure` | `u32` | little | spec | \| 152 \| distance or angle scalar, or curve-end scalar \| |
+| 180 | 4 | `side` | `u32` | little | spec | \| 180 \| identifier of a `Double Value Object`, the side \| |
+| 208 | 4 | `edge_sense` | `u32` | little | spec | \| 208 \| identifier of a `Double Value Object`, the edge sense \| |
+| 264 | 4 | `key_point` | `u32` | little | spec | \| 264 \| key point \| |
+
+Unstated regions:
+
+- `0..40` (40 B): Other operand data and slot headers.
+- `44..68` (24 B): Other operand data and slot headers.
+- `72..96` (24 B): Other operand data and slot headers.
+- `100..124` (24 B): Other operand data and slot headers.
+- `128..152` (24 B): Other operand data and slot headers.
+- `156..180` (24 B): Other operand data and slot headers.
+- `184..208` (24 B): Other operand data and slot headers.
+- `212..264` (52 B): Other operand data and slot headers.
+
+## `assembly_ref_plane_prefix`
+
+Spec §9.7 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `word` | `u32` | little | spec | \| 8 \| Reference-plane control word. \| |
+| 12 | 4 | `name_count` | `u32` | little | spec | \| 12 \| UTF-16LE code-unit count of the plane name. \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header before the reference-plane fields.
+
+## `assembly_ref_plane_frame`
+
+Spec §9.7 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `header` | `bytes[8]` | little | spec | \| 0 \| Plane geometry header. \| · value `[1, 25, 0, 7, 0, 0, 0, 14]` |
+| 8 | 24 | `point` | `f64[3]` | little | spec | \| 8 \| Point on the plane, in metres. \| |
+| 32 | 24 | `normal` | `f64[3]` | little | spec | \| 32 \| Unit plane normal. \| |
+| 56 | 24 | `x_axis` | `f64[3]` | little | spec | \| 56 \| Orthogonal unit local X-axis. \| |
 
 ## Not tabulated
 

@@ -113,14 +113,17 @@ pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
         return None;
     }
     let naming = NamingAttribute::of_record(record)?;
-    if naming.custom && !SCHEMA_44_FAMILIES.contains(&naming.family) {
+    if naming.custom
+        && !SCHEMA_44_FAMILIES.contains(&naming.family)
+        && !super::edge_selection::SPLIT_NAME_FAMILIES.contains(&naming.family)
+    {
         return None;
     }
     Some((naming.schema, naming.sources()?))
 }
 
 fn classify(record: &Record) -> Option<Class> {
-    if record.head() == "body" {
+    if super::naming_attribute::record_head(record) == "body" {
         return Some(Class::Body(long(record, 1).filter(|key| *key >= 0)?));
     }
     naming_tag(record).map(|(schema, sources)| Class::Naming(schema, sources))
@@ -160,13 +163,14 @@ pub(crate) fn prepare<'a>(
 ) -> Result<Prepared<'a>, CodecError> {
     let views = chain.views(bytes);
     let mut preframed = chain.preframed.borrow_mut();
-    let frames = if let Some(header) = cadmpeg_asm::kernel_header::BinaryHeader::parse(bytes)
-        .filter(|header| header.family == cadmpeg_asm::kernel_header::KernelFamily::Acis)
-    {
-        decode_acis_archive_frames(ctx, &header, &views, bytes, width, active, &mut preframed)?
-    } else {
-        decode_record_archive_with_frames(ctx, &views, bytes, width, active, Some(&mut *preframed))?
-    };
+    let frames = decode_record_archive_with_frames(
+        ctx,
+        &views,
+        bytes,
+        width,
+        active,
+        Some(&mut *preframed),
+    )?;
     let Some(frames) = frames else {
         return Ok(Prepared::Unread(Unread::Unclosed));
     };
@@ -194,113 +198,6 @@ pub(crate) fn prepare<'a>(
         archived_ids,
         active_count,
     })))
-}
-
-/// Frames the active and archived records of an `ACIS BinaryFile` history
-/// stream. `cadmpeg_asm::history::decode_record_archive_with_frames` locates
-/// the active span via `asm_header`, which only parses `ASM BinaryFile`
-/// magics, so ACIS carriers resolve the solved span via
-/// [`cadmpeg_asm::kernel_header::BinaryHeader`].
-fn decode_acis_archive_frames(
-    ctx: &DecodeContext<'_>,
-    header: &cadmpeg_asm::kernel_header::BinaryHeader,
-    states: &[DeltaStateView<'_>],
-    bytes: &[u8],
-    width: RefWidth,
-    active: Option<FramedSpan>,
-    preframed: &mut PreframedRecords,
-) -> Result<Option<cadmpeg_asm::history::RecordArchiveFrames>, CodecError> {
-    const TERMINATOR_TAG: u8 = 0x11;
-
-    let Some(start) = header.record_stream_start(bytes) else {
-        return Ok(None);
-    };
-    let solved = start..header.solved_record_limit(bytes).unwrap_or(bytes.len());
-    let frame_span = |span: std::ops::Range<usize>| match cadmpeg_asm::sab::frame(
-        ctx, bytes, span.start, span.end, width,
-    ) {
-        Ok(records) => Ok(Some(records)),
-        Err(
-            error @ (cadmpeg_asm::stream_error::StreamFailure::Resource(_)
-            | cadmpeg_asm::stream_error::StreamFailure::Operation(_)),
-        ) => Err(error.into_codec_error(ctx, CodecError::malformed)),
-        Err(_) => Ok(None),
-    };
-    let framed = match active {
-        Some(span) if (span.start..span.limit) == solved && span.width == width => {
-            Some(span.records)
-        }
-        _ => frame_span(solved)?,
-    };
-    let Some(mut framed) = framed else {
-        return Ok(None);
-    };
-    let insert_only = insert_only_active_record_count(states);
-    let archived_count = archived_active_record_count(states)?;
-    let Some(active_count) = archived_count.or(insert_only) else {
-        return Ok(None);
-    };
-    let holds_active =
-        framed.len() == active_count || (archived_count.is_some() && framed.len() > active_count);
-    if !holds_active {
-        return Ok(None);
-    }
-    framed.truncate(active_count);
-    let estimated_archived = states.iter().map(|state| state.records.len()).sum();
-    let mut archived_frames = HashMap::with_capacity(estimated_archived);
-    for record in states
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter(|record| record.revision_id.is_some())
-    {
-        let Some(revision_id) = record.revision_id else {
-            return Ok(None);
-        };
-        let Some(offset) = usize::try_from(record.byte_offset).ok() else {
-            return Ok(None);
-        };
-        let Some(limit) = offset.checked_add(record.raw_bytes.len()) else {
-            return Ok(None);
-        };
-        if bytes.get(offset..limit) != Some(record.raw_bytes) {
-            return Ok(None);
-        }
-        let reused = preframed
-            .remove(&offset)
-            .filter(|rec| rec.len == record.raw_bytes.len() && rec.name == record.name)
-            .filter(|_| bytes.get(offset..limit).and_then(<[u8]>::last) == Some(&TERMINATOR_TAG));
-        let archived = if let Some(mut pre) = reused {
-            let mut admitted = 0_u64;
-            ctx.admit_entities(1, &mut admitted, "admit SAB native record")?;
-            pre.index = 0;
-            pre
-        } else {
-            let Some(mut records) = frame_span(offset..limit)? else {
-                return Ok(None);
-            };
-            if records.len() != 1 {
-                return Ok(None);
-            }
-            let Some(rec) = records.pop().filter(|rec| rec.name == record.name) else {
-                return Ok(None);
-            };
-            rec
-        };
-        if archived_frames.insert(revision_id, archived).is_some() {
-            return Ok(None);
-        }
-    }
-    if framed
-        .iter()
-        .enumerate()
-        .any(|(index, record)| record.index != index)
-    {
-        return Ok(None);
-    }
-    Ok(Some(cadmpeg_asm::history::RecordArchiveFrames {
-        active: framed,
-        archived: archived_frames,
-    }))
 }
 
 pub(crate) enum Framing {

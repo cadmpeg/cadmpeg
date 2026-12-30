@@ -3212,7 +3212,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | its eleven-byte indexed header, ten zero bytes |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | its eleven-byte indexed header, ten zero bytes |
-| 21 | 1 | `constant_one_byte` | `u8` | little | spec | byte value 1 at offset 21 |
+| 21 | 1 | `constant_one_byte` | `u8` | little | spec | byte value 0 or 1 at offset 21 |
 | 22 | 4 | `constant_one_word` | `u32` | little | spec | u32 value 1 at offset 22 |
 | 26 | 11 | `path_reference` | `bytes[11]` | little | spec | a marked reference to path record `N+1` at offset 26 |
 
@@ -3276,7 +3276,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 18 B
 
-Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero follow this fixed header.
+Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -13193,7 +13193,7 @@ Unstated regions:
 
 Spec §1.4 · layout: byte offsets · size: 2 B
 
-Offsets are relative to the byte after the complete three-property attribute block. The identity selector is 1.
+Offsets are relative to the byte after the complete attribute block, empty or with properties. The identity selector is 1.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`
@@ -13945,6 +13945,27 @@ Parsed by:
 | 89 | 16 | `upper_corner` | `f64[2]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
 | 105 | 4 | `ordinal` | `u32` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
 | 109 | 5 | `zero_run_5` | `bytes[5]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+
+## `component_mirror_item_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 39 B
+
+Offsets are relative to the item's indexed header. The offsets after the placement reference hold when it is the eleven-byte same-segment form.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The item stores its placement reference after the indexed header and ten zero bytes |
+| 21 | 11 | `placement` | `bytes[11]` | little | spec | The item stores its placement reference after the indexed header and ten zero bytes |
+| 32 | 2 | `zero_pair` | `bytes[2]` | little | spec | Two zero bytes, `u8 1`, a u32 step count · value `[0, 0]` |
+| 34 | 1 | `step_marker` | `u8` | little | spec | Two zero bytes, `u8 1`, a u32 step count · value `1` |
+| 35 | 4 | `step_count` | `u32` | little | spec | Two zero bytes, `u8 1`, a u32 step count |
+
+Unstated regions:
+
+- `11..21` (10 B): Ten zero bytes follow the indexed header.
 
 ## `derived_instance_prefix`
 

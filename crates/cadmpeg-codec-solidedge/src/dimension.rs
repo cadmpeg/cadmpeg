@@ -5,9 +5,9 @@ use cadmpeg_core::decode::{DecodeContext, View};
 
 use crate::counted_span;
 use crate::layout::{
-    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
-    dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
-    dimension_older_450, sketch_dim_header,
+    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_317, dimension_legacy_325,
+    dimension_older_348, dimension_older_358, dimension_older_402, dimension_older_410,
+    dimension_older_423, dimension_older_434, dimension_older_450, sketch_dim_header,
 };
 
 struct Form {
@@ -90,6 +90,20 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
                 target: dimension_older_358::TARGET,
                 target_repeat: dimension_older_358::TARGET_REPEAT,
                 value: dimension_older_358::VALUE,
+            },
+            263 | 341 | 348 => Form {
+                marker: dimension_older_348::MARKER,
+                marker_value: dimension_older_348::MARKER_VALUE,
+                target: dimension_older_348::TARGET,
+                target_repeat: dimension_older_348::TARGET_REPEAT,
+                value: dimension_older_348::VALUE,
+            },
+            317 => Form {
+                marker: dimension_legacy_317::MARKER,
+                marker_value: dimension_legacy_317::MARKER_VALUE,
+                target: dimension_legacy_317::TARGET,
+                target_repeat: dimension_legacy_317::TARGET_REPEAT,
+                value: dimension_legacy_317::VALUE,
             },
             325 | 332 => Form {
                 marker: dimension_legacy_325::MARKER,
@@ -251,3 +265,6 @@ fn parse_jdim_tail_strings(
     }
     at == end
 }
+
+#[cfg(test)]
+mod tests;

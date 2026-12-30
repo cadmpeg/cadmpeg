@@ -2720,6 +2720,65 @@ source = "spec"
 anchor = "| 221 | `f64` `1` |"
 
 [[record]]
+name = "assembly_reference_middle_tail"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
+section = "9.2"
+anchor = "The middle tail starts at offset 109."
+size = 225
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "§9.2 states no field before the state word."
+
+[[record.field]]
+name = "state"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "The middle tail starts at offset 109."
+
+[[record.gap]]
+offset = 20
+size = 89
+note = "§9.2 states no other field between the state word and the site identifier."
+
+[[record.field]]
+name = "site"
+offset = 109
+type = "u32"
+source = "spec"
+anchor = "The middle tail starts at offset 109."
+
+[[record.gap]]
+offset = 113
+size = 8
+note = "§9.2 states no field between the site identifier and the rotation."
+
+[[record.field]]
+name = "rotation"
+offset = 121
+type = "f64[9]"
+source = "spec"
+anchor = "The middle tail starts at offset 109."
+
+[[record.field]]
+name = "translation"
+offset = 193
+type = "f64[3]"
+source = "spec"
+anchor = "The middle tail starts at offset 109."
+
+[[record.field]]
+name = "unit"
+offset = 217
+type = "f64"
+value = 1.0
+source = "spec"
+anchor = "The middle tail starts at offset 109."
+
+[[record]]
 name = "assembly_reference_early_tail"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
@@ -3325,7 +3384,7 @@ name = "assembly_angular"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
 section = "9.8"
-anchor = "An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` is 54 bytes long."
+anchor = "The repeated-reference form is 54 bytes long."
 size = 54
 
 [[record.gap]]
@@ -3374,6 +3433,100 @@ offset = 50
 type = "u32"
 source = "spec"
 anchor = "| 50 | `u32` identifier of the `CLSID_JDim` object of the angle |"
+
+[[record]]
+name = "assembly_angular_three_picks"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+section = "9.8"
+anchor = "The three-pick form is 50 or 54 bytes long."
+size = 50
+note = "The 54-byte form appends the dimension identifier at offset 50."
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "§9.8 states no field before the first operand."
+
+[[record.field]]
+name = "operand_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first operand `CLSID_JAsmReference` object |"
+
+[[record.field]]
+name = "pick_first"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the first operand pick |"
+
+[[record.field]]
+name = "direction_first"
+offset = 16
+type = "u8"
+source = "spec"
+anchor = "| 16 | `u8` first control byte; value `2`, meaning unsettled |"
+value = 2
+
+[[record.field]]
+name = "zero"
+offset = 17
+type = "u32"
+source = "spec"
+anchor = "| 17 | `u32` word with value `0` |"
+value = 0
+
+[[record.field]]
+name = "operand_second"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "| 21 | `u32` identifier of the second operand `CLSID_JAsmReference` object |"
+
+[[record.field]]
+name = "pick_second"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "| 25 | `u32` identifier of the second operand pick |"
+
+[[record.field]]
+name = "direction_second"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "| 29 | `u8` second control byte; value `0x12`, meaning unsettled |"
+value = 18
+
+[[record.field]]
+name = "pick_third"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "| 30 | `u32` third pick identifier; role unsettled |"
+
+[[record.field]]
+name = "angle"
+offset = 34
+type = "f64"
+source = "spec"
+anchor = "| 34 | `f64` angle between the two picked entities, in radians |"
+
+[[record.field]]
+name = "state"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "| 42 | `u32` relation state |"
+
+[[record.field]]
+name = "flags"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "| 46 | `u32` flags |"
 
 [[record]]
 name = "file_moniker_extension"
@@ -3699,10 +3852,12 @@ type = "u8"
 source = "spec"
 anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
-[[record.gap]]
+[[record.field]]
+name = "state"
 offset = 26
-size = 4
-note = "No field is stated in this range."
+type = "u32"
+source = "spec"
+anchor = "The `u32` at offset 26 holds the"
 
 [[record.field]]
 name = "flags"
@@ -3714,7 +3869,7 @@ anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint
 [[record.gap]]
 offset = 34
 size = 28
-note = "No field is stated in this range."
+note = "No field is stated in this range. The 34-byte form ends before it."
 
 [[record]]
 name = "assembly_gear"
@@ -9666,6 +9821,100 @@ source = "spec"
 anchor = "The 358-byte dimension form"
 
 [[record]]
+name = "dimension_older_348"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 348-byte dimension form"
+size = 166
+
+[[record.gap]]
+offset = 0
+size = 100
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 100
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 104
+type = "u32"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.gap]]
+offset = 108
+size = 46
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 154
+type = "u32"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 158
+type = "f64"
+source = "spec"
+anchor = "The 348-byte dimension form"
+
+[[record]]
+name = "dimension_legacy_317"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 317-byte dimension form"
+size = 142
+
+[[record.gap]]
+offset = 0
+size = 92
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 92
+type = "u32"
+value = 1
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.field]]
+name = "target"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.gap]]
+offset = 100
+size = 30
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 130
+type = "u32"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record.field]]
+name = "value"
+offset = 134
+type = "f64"
+source = "spec"
+anchor = "The 317-byte dimension form"
+
+[[record]]
 name = "dimension_legacy_325"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
@@ -12057,3 +12306,172 @@ offset = 968
 type = "u32"
 source = "spec"
 anchor = "| 968 | `Double Value Object` bend allowance |"
+
+[[record]]
+name = "reference_plane_parent_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/reference_planes/parents.rs"
+section = "8.2"
+anchor = "The function-name position can vary."
+size = 268
+note = "Offsets are relative to the end of the counted construction function name."
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "kind"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "| 40 | identifier of a `Double Value Object`, the construction type |"
+
+[[record.gap]]
+offset = 44
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "first_parent"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | first parent |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "second_parent"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | second parent |"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "edge"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "| 124 | edge or third point |"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "measure"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "| 152 | distance or angle scalar, or curve-end scalar |"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "side"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "| 180 | identifier of a `Double Value Object`, the side |"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "edge_sense"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "| 208 | identifier of a `Double Value Object`, the edge sense |"
+
+[[record.gap]]
+offset = 212
+size = 52
+note = "Other operand data and slot headers."
+
+[[record.field]]
+name = "key_point"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "| 264 | key point |"
+
+[[record]]
+name = "assembly_ref_plane_prefix"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+section = "9.7"
+anchor = "A `JAsmRefPlane` pick starts with this prefix:"
+size = 16
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object header before the reference-plane fields."
+
+[[record.field]]
+name = "word"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | Reference-plane control word. |"
+
+[[record.field]]
+name = "name_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | UTF-16LE code-unit count of the plane name. |"
+
+[[record]]
+name = "assembly_ref_plane_frame"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+section = "9.7"
+anchor = "The frame starts immediately after the counted name:"
+size = 80
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "| 0 | Plane geometry header. |"
+value = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E]
+
+[[record.field]]
+name = "point"
+offset = 8
+type = "f64[3]"
+source = "spec"
+anchor = "| 8 | Point on the plane, in metres. |"
+
+[[record.field]]
+name = "normal"
+offset = 32
+type = "f64[3]"
+source = "spec"
+anchor = "| 32 | Unit plane normal. |"
+
+[[record.field]]
+name = "x_axis"
+offset = 56
+type = "f64[3]"
+source = "spec"
+anchor = "| 56 | Orthogonal unit local X-axis. |"

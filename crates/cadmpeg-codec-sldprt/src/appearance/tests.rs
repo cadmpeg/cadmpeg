@@ -69,6 +69,20 @@ fn appearance_from_nameless_block_keeps_source_owner() {
     assert_eq!(definitions[0].source_name.as_str(), "block@8");
 }
 
+#[test]
+fn appearance_definition_skips_non_empty_leading_cstring() {
+    let mut payload = b"moVisualProperties_c".to_vec();
+    payload.extend_from_slice(&[10, 20, 30, 0]);
+    payload.extend_from_slice(&0_u32.to_le_bytes());
+    payload.extend_from_slice(&0x00c0_c0c0_u32.to_le_bytes());
+    payload.extend_from_slice(&cstring("prefix"));
+    payload.extend_from_slice(&cstring("Brass"));
+    let definitions = definitions_of_block(&payload);
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].name, "Brass");
+    assert_eq!(definitions[0].packed_hex, "001e140a");
+}
+
 fn display_table(x: f32) -> Vec<u8> {
     face_table([x, 0.0, 0.0, x + 1.0, 0.0, x, 0.0, 1.0, x])
 }
@@ -533,7 +547,7 @@ fn conflicting_feature_appearances_are_retained_as_unresolved_evidence() {
     eligible.insert(crate::brep::feature_source::FeatureSourceId::try_from(36).unwrap());
     let resolved = super::resolve_display_appearances(
         &ctx,
-        &super::feature_assignments(&scan),
+        &super::feature_assignments(&ctx, &scan, &[]).unwrap(),
         section,
         &display_faces,
         &eligible,
@@ -556,4 +570,101 @@ fn appearance_utf16_name_decodes() {
     let length = payload.len();
     payload[length - 2..].copy_from_slice(&0x0800_u16.to_le_bytes());
     assert_eq!(definitions_of_block(&payload)[0].name, "ࠀ");
+}
+
+#[test]
+fn conflicting_inline_face_or_body_appearances_are_reported() {
+    use std::collections::BTreeSet;
+    let mut display_face = Vec::new();
+    display_class(&mut display_face, "uoTempFaceTessData_c");
+    display_face.extend(1_u32.to_le_bytes());
+    display_face.extend(1_u32.to_le_bytes());
+    display_face.extend(display_table(0.0));
+    display_face.extend(inline_display_appearance("Red", [255, 0, 0]));
+    display_face.extend(inline_display_appearance("Blue", [0, 0, 255]));
+    let mut display_body = Vec::new();
+    display_class(&mut display_body, "uoTempFaceTessData_c");
+    display_body.extend(1_u32.to_le_bytes());
+    display_body.extend(1_u32.to_le_bytes());
+    display_body.extend(display_table(0.0));
+    display_class(&mut display_body, "uoBodyPropInfo_c");
+    display_body.extend(inline_display_appearance("Red", [255, 0, 0]));
+    display_body.extend(inline_display_appearance("Blue", [0, 0, 255]));
+    for (owner, display) in [
+        ("uoTempFaceTessData_c", display_face),
+        ("uoBodyPropInfo_c", display_body),
+    ] {
+        let mut source = outer_header();
+        source.extend(make_block(0x41, "Contents/DisplayLists", &display));
+        let scan = crate::test_support::container::scan(&source);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &source,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let section = scan
+            .sections()
+            .find(|section| section.name() == Some("Contents/DisplayLists"))
+            .unwrap();
+        let faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
+        let resolved =
+            super::resolve_display_appearances(&ctx, &[], section, &faces, &BTreeSet::new())
+                .unwrap();
+        assert_eq!(resolved.unresolved.len(), 1, "{owner}");
+        assert_eq!(resolved.unresolved[0].owner_class, owner);
+    }
+}
+
+#[test]
+fn feature_assignments_skips_inactive_configuration_visual_states() {
+    let mut active_vs = Vec::new();
+    display_class(&mut active_vs, "visStateKeyData_c");
+    active_vs.extend(cstring("<Default>_Display"));
+    display_class(&mut active_vs, "moCompFeature_c");
+    active_vs.extend(feature_visual_record(36, 10, [255, 0, 0]));
+    let mut inactive_vs = Vec::new();
+    display_class(&mut inactive_vs, "visStateKeyData_c");
+    inactive_vs.extend(cstring("<Other>_Display"));
+    display_class(&mut inactive_vs, "moCompFeature_c");
+    inactive_vs.extend(feature_visual_record(36, 10, [0, 255, 0]));
+    let mut source = outer_header();
+    source.extend(make_block(0x41, "ThirdPtyStore/VisualStates", &active_vs));
+    source.extend(make_block(
+        0x42,
+        "ThirdPtyStore/VisualStates__ZLB",
+        &inactive_vs,
+    ));
+    let scan = crate::test_support::container::scan(&source);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &source,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let config =
+        |id: u32, name: &str, active: bool| crate::design_read::configurations::Configuration {
+            id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
+                "sldprt:model:configuration#{id}"
+            ))
+            .unwrap(),
+            ordinal: id,
+            active,
+            source_index: None,
+            name: Some(name.into()),
+            material: None,
+            properties: std::collections::BTreeMap::new(),
+            bodies: Some(
+                vec![cadmpeg_ir::ids::BodyId::mint(format!("sldprt:brep:body#{id}")).unwrap()]
+                    .try_into()
+                    .unwrap(),
+            ),
+            native_ref: None,
+        };
+    let configs = [config(1, "Default", true), config(2, "Other", false)];
+    let found = super::feature_assignments(&ctx, &scan, &configs).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].packed_hex, "000000ff");
 }

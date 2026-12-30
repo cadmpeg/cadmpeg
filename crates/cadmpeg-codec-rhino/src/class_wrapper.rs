@@ -12,7 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
 pub(crate) const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
+pub(crate) const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
 const CLASS_UUID: u32 = 0x0002_fffb;
 const CLASS_DATA: u32 = 0x0002_fffc;
 pub(crate) const CLASS_END: u32 = 0x8002_7fff;

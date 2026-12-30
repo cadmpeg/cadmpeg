@@ -293,3 +293,44 @@ fn unread_drafts_and_native_selections_each_have_one_note() {
     assert_eq!(selection.code, unread.code);
     assert_ne!(selection.message, unread.message);
 }
+
+#[test]
+fn draft_with_unresolved_faces_counts_native_loss() {
+    let fixture = Fixture::edges();
+    let source = fixture.source();
+    let node = Node::new(
+        &source.identity,
+        source.id(),
+        0,
+        None,
+        NodeKind::Feature(KIND.to_owned()),
+    )
+    .expect("node");
+    let (base, _) = fixture.read().expect("draft");
+    let Operation::Draft { pull, angle, .. } = base else {
+        panic!("draft")
+    };
+    for (unresolved, expected) in [(vec!["missing".to_owned()], 1), (Vec::new(), 0)] {
+        let operation = Operation::Draft {
+            faces: FaceRead::Historical {
+                faces: Vec::new(),
+                unresolved,
+                native: "native".to_owned(),
+            },
+            hold: DraftHold::Face {
+                native: "hold".to_owned(),
+            },
+            pull,
+            angle,
+        };
+        let operations = [(source.id(), operation)].into_iter().collect();
+        let losses = native_losses(Nodes {
+            nodes: std::slice::from_ref(&node),
+            operations: &operations,
+        });
+        assert_eq!(losses.len(), expected);
+        if let Some(loss) = losses.first() {
+            assert_eq!(loss.code.local_code(), "feature.face-draft-operands-native");
+        }
+    }
+}

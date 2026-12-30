@@ -140,11 +140,8 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
     let Some(user_fields) = parsed.user_fields.filter(|&uf| uf != 0) else {
         return Ok(None);
     };
-    let Some(description) = std::str::from_utf8(parsed.description).ok() else {
-        return Ok(None);
-    };
     if !matches!(
-        crate::stream::description_kind(description.as_bytes()),
+        crate::stream::description_kind(parsed.description),
         DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved
     ) {
         return Ok(None);
@@ -220,10 +217,7 @@ pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     let Some(parsed) = crate::stream::read(stream, crate::stream::TransmitForm::Transmit) else {
         return HeaderRead::NotPrimary;
     };
-    let Some(description) = std::str::from_utf8(parsed.description).ok() else {
-        return HeaderRead::NotPrimary;
-    };
-    let admitted = match crate::stream::description_kind(description.as_bytes()) {
+    let admitted = match crate::stream::description_kind(parsed.description) {
         DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved => {
             sequence == Sequence::Transmit
         }
@@ -684,7 +678,7 @@ fn step(
             let Some(count) = view.u8() else {
                 return Ok(Step::Stop(StopReason::InvalidDefinition));
             };
-            read_definition(view, header.version, kind, count)?
+            read_definition(view, header.version, kind, count)
         } else {
             super::base_plan(
                 header.version,

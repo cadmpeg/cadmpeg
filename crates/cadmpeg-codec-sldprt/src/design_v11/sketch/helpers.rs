@@ -7,6 +7,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::HolePositions;
@@ -14,11 +16,16 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchConstraint, SketchEntity,
     SketchRelation,
 };
-use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks};
+use cadmpeg_ir::design::options::BodyForm;
+use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+
+use super::relations::for_each_entity;
+use super::relations::for_each_entity_mut;
 
 use crate::design_read::sketches::{self, Helper, SketchGeometryDefinition as Geometry};
 use crate::loss::SldprtLossCode;
@@ -139,7 +146,7 @@ pub(super) fn built_lines(
                 {
                     return None;
                 }
-                renamed(relation, id, kept.id())
+                Some(renamed(relation, id, kept.id()))
             })
             .collect::<Option<Vec<_>>>();
         let Some(moved) = moved else {
@@ -164,26 +171,14 @@ fn renamed(
     relation: &SketchRelation<Planar>,
     from: &SketchEntityId,
     to: &SketchEntityId,
-) -> Option<SketchRelation<Planar>> {
-    fn rename(value: &mut serde_json::Value, from: &str, to: &str) {
-        match value {
-            serde_json::Value::String(text) if text == from => to.clone_into(text),
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    rename(item, from, to);
-                }
-            }
-            serde_json::Value::Object(fields) => {
-                for item in fields.values_mut() {
-                    rename(item, from, to);
-                }
-            }
-            _ => {}
+) -> SketchRelation<Planar> {
+    let mut updated = relation.clone();
+    for_each_entity_mut(&mut updated, |id| {
+        if id == from {
+            *id = to.clone();
         }
-    }
-    let mut value = cadmpeg_core::serde_erase::to_json_value(relation).ok()?;
-    rename(&mut value, from.as_str(), to.as_str());
-    cadmpeg_core::serde_erase::json::from_value(value).ok()
+    });
+    updated
 }
 
 const SOLVER_LINE: &str = ":solver-line:";
@@ -215,11 +210,10 @@ pub(super) fn sketch_helpers<'a>(
     let mut named = HashSet::new();
     let mut relations = Vec::new();
     for constraint in constraints {
-        let Ok(value) = cadmpeg_core::serde_erase::to_json_value(&constraint.relation) else {
-            return Helpers::default();
-        };
         let mut mentioned = HashSet::new();
-        strings(&value, &mut mentioned);
+        for_each_entity(&constraint.relation, |id| {
+            mentioned.insert(id.as_str().to_owned());
+        });
         if bare(&constraint.relation)
             && mentioned
                 .iter()
@@ -295,59 +289,60 @@ pub(in crate::design_v11) struct LeftOut {
     pub(in crate::design_v11) stated: Vec<SketchEntityId>,
 }
 
-pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -> LeftOut {
+pub(in crate::design_v11) fn leave_out(
+    ctx: &DecodeContext<'_>,
+    design: &mut Design,
+    helpers: &Helpers,
+) -> LeftOut {
     let mut left = LeftOut::default();
     if helpers.records.is_empty() {
         return left;
     }
     let candidates = helpers.relations.iter().collect::<HashSet<_>>();
-    let entities = std::mem::take(&mut design.sketch_entities);
-    let constraints = std::mem::take(&mut design.sketch_constraints);
-    let evaluations = std::mem::take(&mut design.evaluations);
-    let names = std::mem::take(&mut design.names);
-    let (bare, rest): (Vec<_>, Vec<_>) = constraints
-        .iter()
-        .partition(|constraint| candidates.contains(&constraint.id));
-    let rest = cadmpeg_core::serde_erase::to_json_value(&rest);
-    let value = cadmpeg_core::serde_erase::to_json_value(&*design);
-    let mentions = bare
-        .iter()
-        .map(|constraint| {
-            let value = cadmpeg_core::serde_erase::to_json_value(&constraint.relation).ok()?;
-            let mut mentioned = HashSet::new();
-            strings(&value, &mut mentioned);
-            Some((constraint.id.clone(), mentioned))
-        })
-        .collect::<Option<Vec<_>>>();
-    design.sketch_entities = entities;
-    design.sketch_constraints = constraints;
-    design.evaluations = evaluations;
-    design.names = names;
-    let (Ok(rest), Ok(value), Some(mentions)) = (rest, value, mentions) else {
-        return left;
-    };
     let mut named = HashSet::new();
-    strings(&rest, &mut named);
-    strings(&value, &mut named);
-    let mut whole = HashMap::<String, Vec<String>>::new();
-    let mut open = HashSet::new();
-    for feature in value
-        .get("features")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let operation = &feature["definition"]["operation"];
-        let Some(kind) = operation["kind"].as_str() else {
-            continue;
-        };
-        let mut picked = HashSet::new();
-        picked_sketches(operation, &mut picked);
-        if takes_open_curves(kind, operation) {
-            open.extend(picked.iter().cloned());
+    let mut mentions = Vec::new();
+    for constraint in &design.sketch_constraints {
+        let mut mentioned = HashSet::new();
+        for_each_entity(&constraint.relation, |id| {
+            mentioned.insert(id.as_str().to_owned());
+        });
+        if candidates.contains(&constraint.id) {
+            mentions.push((constraint.id.clone(), mentioned));
+        } else {
+            named.extend(mentioned);
         }
-        for sketch in picked {
-            whole.entry(sketch).or_default().push(kind.to_owned());
+    }
+    let mut whole = HashMap::<String, Vec<&'static str>>::new();
+    let mut open = HashSet::new();
+    for feature in &design.features {
+        let operation = &feature.definition.operation;
+        let kind = match operation {
+            FeatureOperation::Pattern(_) => Some("pattern"),
+            FeatureOperation::Sweep(_) => Some("sweep"),
+            FeatureOperation::SheetMetal(_) => Some("sheet_metal"),
+            FeatureOperation::Hole(_) => Some("hole"),
+            _ => None,
+        };
+        let mut visitor = Referenced {
+            entities: &mut named,
+            sketches: HashSet::new(),
+        };
+        if operation.walk(ctx, &mut visitor).is_err() {
+            return left;
+        }
+        let takes_open = matches!(
+            operation,
+            FeatureOperation::Rib(_) | FeatureOperation::Sweep(_) | FeatureOperation::SheetMetal(_)
+        ) || operation
+            .solid_output()
+            .is_some_and(|output| matches!(output.body, Some(BodyForm::Thin(_) | BodyForm::Sheet)));
+        if takes_open {
+            open.extend(visitor.sketches.iter().cloned());
+        }
+        if let Some(kind) = kind {
+            for sketch in visitor.sketches {
+                whole.entry(sketch).or_default().push(kind);
+            }
         }
     }
     let curves = helpers
@@ -657,68 +652,52 @@ fn keeps(kind: &str, point_type: u16) -> bool {
     }
 }
 
-fn takes_open_curves(kind: &str, operation: &serde_json::Value) -> bool {
-    matches!(kind, "rib" | "sweep" | "sheet_metal") || open_body(operation)
+struct Referenced<'a> {
+    entities: &'a mut HashSet<String>,
+    sketches: HashSet<String>,
 }
 
-fn open_body(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Array(items) => items.iter().any(open_body),
-        serde_json::Value::Object(fields) => {
-            fields.get("body").is_some_and(|body| {
-                matches!(
-                    body.get("kind").and_then(serde_json::Value::as_str),
-                    Some("thin" | "sheet")
-                )
-            }) || fields.values().any(open_body)
-        }
-        _ => false,
-    }
-}
-
-fn picked_sketches(value: &serde_json::Value, into: &mut HashSet<String>) {
-    match value {
-        serde_json::Value::Array(items) => {
-            for item in items {
-                picked_sketches(item, into);
+impl<'a> Visit<'a> for Referenced<'_> {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        let mut visit_pick = |pick: &'a Picked| match &pick.target {
+            PickTarget::Sketch(sketch) => {
+                self.sketches.insert(sketch.as_str().to_owned());
             }
-        }
-        serde_json::Value::Object(fields) => {
-            if let Some(serde_json::Value::Object(target)) = fields.get("target") {
-                if let (Some("sketch"), Some(serde_json::Value::String(sketch))) = (
-                    target.get("kind").and_then(serde_json::Value::as_str),
-                    target.get("value"),
-                ) {
-                    into.insert(sketch.clone());
+            PickTarget::SketchEntity(entity) => {
+                self.entities.insert(entity.as_str().to_owned());
+            }
+            PickTarget::SketchRegion { region, .. } => {
+                for use_ in region.outer.iter().chain(region.holes.iter().flatten()) {
+                    self.entities.insert(use_.entity.as_str().to_owned());
                 }
             }
-            for item in fields.values() {
-                picked_sketches(item, into);
-            }
+            _ => {}
+        };
+        match &selection.picks {
+            Picks::Named(members) => members.as_slice().iter().for_each(&mut visit_pick),
+            Picks::Rule { terms, .. } => terms
+                .iter()
+                .flat_map(|term| term.seeds.as_slice())
+                .for_each(&mut visit_pick),
+            Picks::Unread => {}
         }
-        _ => {}
-    }
-}
-
-fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
-    match value {
-        serde_json::Value::String(text) => {
-            into.insert(text.clone());
-        }
-        serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, into)),
-        serde_json::Value::Object(fields) => {
-            for (key, item) in fields {
-                into.insert(key.clone());
-                strings(item, into);
-            }
-        }
-        _ => {}
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{built_lines, leave_out, name_positions, repeats, sketch_helpers, Helpers};
+    use super::{built_lines, name_positions, repeats, sketch_helpers, Helpers};
+    fn leave_out(design: &mut Design, helpers: &Helpers) -> super::LeftOut {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        super::leave_out(&ctx, design, helpers)
+    }
     use crate::design_read::sketches::{
         self as read, Helper, SketchGeometry, SketchGeometryDefinition as Geometry,
     };
@@ -1415,5 +1394,23 @@ mod tests {
             .map(|entity| entity.id.clone())
             .collect::<Vec<_>>();
         assert_eq!(kept, [entity_id("helper-line")]);
+    }
+
+    #[test]
+    fn a_feature_name_matching_a_helper_id_does_not_keep_the_helper() {
+        let mut design = design_of(vec![point("helper-a", Vec::new())], Vec::new());
+        let mut feature = bare_feature(
+            mint::<FeatureId>("synthetic:test:feature#named"),
+            FeatureOperation::Sketch(sketch()),
+        );
+        feature.name = Some(entity_id("helper-a").as_str().to_owned());
+        design.features.push(feature);
+        let helpers = Helpers {
+            records: vec![entity_id("helper-a")],
+            ..Helpers::default()
+        };
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, vec![entity_id("helper-a")]);
+        assert!(design.sketch_entities.is_empty());
     }
 }

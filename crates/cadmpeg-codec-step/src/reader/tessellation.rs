@@ -442,15 +442,21 @@ pub(super) fn decode(
             if let Some(placement) =
                 distinct_placement(item_placements.get(&id).map_or(&[], Vec::as_slice))
             {
-                local_vertices = local_vertices
+                let Some(transformed) = local_vertices
                     .into_iter()
                     .map(|vertex| placement.apply_point(vertex.get()))
                     .collect::<Option<Vec<_>>>()
-                    .ok_or_else(|| {
-                        CodecError::malformed(format!(
+                else {
+                    exchange.lost().give_up_for(
+                        id,
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning.note(format!(
                             "{kind} #{id} placed tessellation vertex contains a non-finite coordinate"
-                        ))
-                    })?;
+                        )),
+                    );
+                    continue;
+                };
+                local_vertices = transformed;
                 if let Some(source_normals) = normals.take() {
                     match source_normals
                         .into_iter()

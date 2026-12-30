@@ -105,6 +105,7 @@ pub(crate) fn decode_source<'a>(
     let mut geometry_transferred = false;
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
+    let mut final_face_names = BTreeMap::new();
     let mut cached_history = None;
     let mut looks = None;
     let mut unread = Unread::nothing_read();
@@ -119,6 +120,7 @@ pub(crate) fn decode_source<'a>(
             unread.cache = outcome.unread;
             outputs = outcome.outputs;
             owners = outcome.components;
+            final_face_names = outcome.final_face_names;
             cached_history = outcome.history;
             looks = outcome.looks;
         }
@@ -150,10 +152,14 @@ pub(crate) fn decode_source<'a>(
             }
             losses.extend(looks);
             unread.document = history.unread;
+            if decodes_history {
+                crate::cache::name_final_faces(&mut ir, &final_face_names, &history.face_names);
+            }
             if let Some(cached) = cached_history.take() {
                 crate::cache::decode_evaluations(
                     ctx,
                     cached,
+                    &history.face_names,
                     &mut ir,
                     &mut annotations,
                     &mut losses,

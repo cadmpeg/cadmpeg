@@ -1346,9 +1346,7 @@ fn tolerance_targets(
         })]);
     }
     let named = aspects.exchange.records().get(target);
-    let is = |matches: fn(&str) -> bool| {
-        named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
-    };
+    let is = |matches: fn(&str) -> bool| named.is_some_and(|record| record.any_partial(matches));
     if is(is_dimension_name) {
         if !is(is_shape_aspect_name) {
             if annotations.get(target).is_some() {
@@ -1711,23 +1709,14 @@ fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {
 
 fn datum_system_parameter(record: &RawRecord) -> Option<&Value> {
     match record.simple_name() {
-        Some(name) if is_datum_referenced_tolerance_name(name) => record.parameter(4),
+        Some(name)
+            if pmi_words::tolerance_kind(name)
+                .is_some_and(|kind| pmi_words::tolerance_needs_datums(&kind)) =>
+        {
+            record.parameter(4)
+        }
         _ => named_parameter(record, "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE", 0),
     }
-}
-
-fn is_datum_referenced_tolerance_name(name: &str) -> bool {
-    matches!(
-        name,
-        "ANGULARITY_TOLERANCE"
-            | "CIRCULAR_RUNOUT_TOLERANCE"
-            | "COAXIALITY_TOLERANCE"
-            | "CONCENTRICITY_TOLERANCE"
-            | "PARALLELISM_TOLERANCE"
-            | "PERPENDICULARITY_TOLERANCE"
-            | "SYMMETRY_TOLERANCE"
-            | "TOTAL_RUNOUT_TOLERANCE"
-    )
 }
 
 fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
@@ -1892,10 +1881,10 @@ fn shape_aspect_parameter(record: &RawRecord, index: usize) -> Option<&Value> {
 }
 
 fn is_measure_record(record: &RawRecord) -> bool {
-    record.partials.iter().any(|partial| {
-        partial.name == "MEASURE_REPRESENTATION_ITEM"
-            || partial.name == "MEASURE_WITH_UNIT"
-            || partial.name.ends_with("_MEASURE_WITH_UNIT")
+    record.any_partial(|name| {
+        name == "MEASURE_REPRESENTATION_ITEM"
+            || name == "MEASURE_WITH_UNIT"
+            || name.ends_with("_MEASURE_WITH_UNIT")
     })
 }
 
@@ -1942,25 +1931,7 @@ fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> 
 }
 
 fn tolerance_kind(name: Option<&str>) -> Option<GeometricToleranceKind> {
-    use GeometricToleranceKind as Kind;
-    Some(match name? {
-        "STRAIGHTNESS_TOLERANCE" => Kind::Straightness,
-        "FLATNESS_TOLERANCE" => Kind::Flatness,
-        "ROUNDNESS_TOLERANCE" => Kind::Roundness,
-        "CYLINDRICITY_TOLERANCE" => Kind::Cylindricity,
-        "COAXIALITY_TOLERANCE" => Kind::Coaxiality,
-        "LINE_PROFILE_TOLERANCE" => Kind::LineProfile,
-        "SURFACE_PROFILE_TOLERANCE" => Kind::SurfaceProfile,
-        "ANGULARITY_TOLERANCE" => Kind::Angularity,
-        "PERPENDICULARITY_TOLERANCE" => Kind::Perpendicularity,
-        "PARALLELISM_TOLERANCE" => Kind::Parallelism,
-        "POSITION_TOLERANCE" => Kind::Position,
-        "CONCENTRICITY_TOLERANCE" => Kind::Concentricity,
-        "SYMMETRY_TOLERANCE" => Kind::Symmetry,
-        "CIRCULAR_RUNOUT_TOLERANCE" => Kind::CircularRunout,
-        "TOTAL_RUNOUT_TOLERANCE" => Kind::TotalRunout,
-        _ => return None,
-    })
+    pmi_words::tolerance_kind(name?)
 }
 
 fn tolerance_modifiers(
@@ -2060,23 +2031,14 @@ fn characteristic_values(
             continue;
         };
         let representation = first_matching(record_values(record), ctx, |id| {
-            exchange.records().get(id).is_some_and(|record| {
-                record
-                    .partials
-                    .iter()
-                    .any(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-            })
+            exchange
+                .records()
+                .get(id)
+                .is_some_and(|record| record.partial("SHAPE_DIMENSION_REPRESENTATION").is_some())
         })?;
         let representation_items = representation
             .and_then(|id| exchange.records().get(id))
-            .and_then(|record| {
-                record
-                    .partials
-                    .iter()
-                    .find(|partial| partial.name == "SHAPE_DIMENSION_REPRESENTATION")
-                    .and_then(|partial| partial.parameters.get(1))
-                    .and_then(ValueExt::list)
-            });
+            .and_then(super::representation::item_values);
         let parameters = representation_items
             .map_or(MeasureParameters::Record(record), MeasureParameters::Items);
         let mut modifiers = BTreeSet::new();
@@ -2284,21 +2246,14 @@ fn collect_measure_ids(
                     .find(|partial| partial.name == "DESCRIPTIVE_REPRESENTATION_ITEM")
                 {
                     let simple = record.simple_name().is_some();
-                    let name = if simple {
-                        partial.parameters.first()
-                    } else {
-                        named_parameter(record, "REPRESENTATION_ITEM", 0)
-                    };
-                    let name = name.and_then(|value| {
-                        decode_text(
-                            walk.exchange,
-                            value,
-                            walk.losses,
-                            *id,
-                            "dimension modifier role",
-                            StepLossCode::MetadataStringInvalid,
-                        )
-                    });
+                    let name = super::decode_metadata_name(
+                        walk.exchange,
+                        record,
+                        *id,
+                        &[],
+                        "dimension modifier role",
+                        walk.losses,
+                    );
                     if name
                         .as_deref()
                         .is_some_and(|name| name.eq_ignore_ascii_case("dimensional note"))
@@ -2377,29 +2332,14 @@ fn measure_item_name(
     exchange: &Exchange,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "REPRESENTATION_ITEM")
-        .and_then(|partial| partial.parameters.first())
-        .or_else(|| {
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "MEASURE_REPRESENTATION_ITEM")
-                .and_then(|partial| partial.parameters.first())
-        })
-        .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "measure item name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        })
-        .filter(|name| !name.is_empty())
+    super::decode_metadata_name(
+        exchange,
+        record,
+        id,
+        &["MEASURE_REPRESENTATION_ITEM"],
+        "measure item name",
+        losses,
+    )
 }
 
 fn measure_context<'a>(

@@ -8,9 +8,54 @@ use cadmpeg_ir::design::parameter::Deviations;
 use cadmpeg_ir::design::parameter::FitStandard;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
-use cadmpeg_ir::pmi::{DatumTargetForm, DimensionModifier, PmiQuantity, PmiValue};
+use cadmpeg_ir::pmi::{
+    DatumTargetForm, DimensionModifier, GeometricToleranceKind, PmiQuantity, PmiValue,
+};
 use cadmpeg_ir::products::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+
+/// AP242 geometric tolerance entity names, neutral kinds, and whether the
+/// entity is a subtype of `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE`.
+const TOLERANCES: &[(&str, GeometricToleranceKind, bool)] = {
+    use GeometricToleranceKind as K;
+    &[
+        ("STRAIGHTNESS_TOLERANCE", K::Straightness, false),
+        ("FLATNESS_TOLERANCE", K::Flatness, false),
+        ("ROUNDNESS_TOLERANCE", K::Roundness, false),
+        ("CYLINDRICITY_TOLERANCE", K::Cylindricity, false),
+        ("COAXIALITY_TOLERANCE", K::Coaxiality, true),
+        ("LINE_PROFILE_TOLERANCE", K::LineProfile, false),
+        ("SURFACE_PROFILE_TOLERANCE", K::SurfaceProfile, false),
+        ("ANGULARITY_TOLERANCE", K::Angularity, true),
+        ("PERPENDICULARITY_TOLERANCE", K::Perpendicularity, true),
+        ("PARALLELISM_TOLERANCE", K::Parallelism, true),
+        ("POSITION_TOLERANCE", K::Position, false),
+        ("CONCENTRICITY_TOLERANCE", K::Concentricity, true),
+        ("SYMMETRY_TOLERANCE", K::Symmetry, true),
+        ("CIRCULAR_RUNOUT_TOLERANCE", K::CircularRunout, true),
+        ("TOTAL_RUNOUT_TOLERANCE", K::TotalRunout, true),
+    ]
+};
+
+pub(crate) fn tolerance_kind(name: &str) -> Option<GeometricToleranceKind> {
+    TOLERANCES
+        .iter()
+        .find(|(entity, _, _)| *entity == name)
+        .map(|(_, kind, _)| kind.clone())
+}
+
+pub(crate) fn tolerance_entity(kind: &GeometricToleranceKind) -> Option<&'static str> {
+    TOLERANCES
+        .iter()
+        .find(|(_, candidate, _)| candidate == kind)
+        .map(|(entity, _, _)| *entity)
+}
+
+pub(crate) fn tolerance_needs_datums(kind: &GeometricToleranceKind) -> bool {
+    TOLERANCES
+        .iter()
+        .any(|(_, candidate, needs_datums)| candidate == kind && *needs_datums)
+}
 
 const TOLERANCE_MODIFIERS: &[(&str, ToleranceModifier)] = &[
     ("ANY_CROSS_SECTION", ToleranceModifier::AnyCrossSection),

@@ -321,9 +321,7 @@ impl SectionCurve {
     ) -> Result<Self, CodecError> {
         let millimetres = match length_scale_mm {
             Some(scale) => stored.geometry.scaled(scale).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "section geometry cannot be represented in millimeters".into(),
-                )
+                CodecError::malformed("section geometry cannot be represented in millimeters")
             })?,
             None => stored.geometry.clone(),
         };
@@ -357,9 +355,7 @@ impl SectionFrame {
         Ok(Self {
             origin: match length_scale_mm {
                 Some(scale) => origin.scaled(scale).ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "section origin cannot be represented in millimeters".into(),
-                    )
+                    CodecError::malformed("section origin cannot be represented in millimeters")
                 })?,
                 None => origin,
             },
@@ -571,7 +567,7 @@ mod tests {
     fn a_length_outside_the_millimetre_range_refuses_the_curve() {
         let line = SectionGeometry::line(Point2::new(f64::MAX, 0.0), Point2::new(2.0, 0.0))
             .expect("finite line");
-        assert!(matches!(read(line), Err(CodecError::NotImplemented(_))));
+        assert!(matches!(read(line), Err(CodecError::Malformed(_))));
     }
 
     #[test]
@@ -590,7 +586,7 @@ mod tests {
         assert_eq!(frame.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
         assert!(matches!(
             read(Point3::new(f64::MAX, 0.0, 0.0)),
-            Err(CodecError::NotImplemented(_))
+            Err(CodecError::Malformed(_))
         ));
     }
 }

@@ -26,7 +26,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
-use crate::attachment::map_mode_name;
+use crate::attachment::effective_map_mode_name;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
@@ -117,7 +117,9 @@ impl<'a> AttachedGeometry<'a> {
             evaluated: HashMap::new(),
         };
         for property in properties.iter().filter(|property| {
-            property.name == "MapMode" && map_mode_name(property) == Some(NORMAL_TO_EDGE)
+            property.name == "MapMode"
+                && effective_map_mode_name(|name| source.property(property.owner.as_str(), name))
+                    == Some(NORMAL_TO_EDGE)
         }) {
             let object = property.owner.as_str();
             let Some(fraction) = source

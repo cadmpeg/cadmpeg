@@ -174,7 +174,7 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
         _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
         _ if name.starts_with("source") => FeatureOperation::Stored {
-            bodies: None,
+            bodies: name.ends_with("empty").then(Vec::new),
             tessellations: Vec::new(),
             origin: crate::design_v11::derived_context::derived_origin(
                 crate::design_v11::derived_context::LinkSource::Document(

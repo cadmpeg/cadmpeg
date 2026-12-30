@@ -349,15 +349,8 @@ fn geometry_array_elements<'a>(
 ) -> Option<Vec<&'a ObjectRecord>> {
     let root = objects.child(None, root_name)?;
     let branch = objects.child(Some(root.offset), branch_name)?;
-    let mut arrays = objects
-        .children(Some(branch.offset), array_name)
-        .iter()
-        .filter(|array| array.payload.is_complete());
-    let array = arrays.next()?;
-    let elements = match arrays.next() {
-        Some(_) => None,
-        None => objects.elements(array),
-    };
+    let array = objects.sole_complete_child(Some(branch.offset), array_name)?;
+    let elements = objects.elements(array);
     if elements.is_none() {
         unread.push(array.offset);
     }

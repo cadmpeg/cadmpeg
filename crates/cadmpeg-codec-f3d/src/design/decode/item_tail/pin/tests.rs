@@ -21,18 +21,26 @@ fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
     let mut types = crate::metastream::RegisteredTypes::default();
-    for (ordinal, (type_guid, _, index, body)) in records.iter().enumerate() {
+    let mut type_rows = Vec::new();
+    for (ordinal, (type_guid, version, index, body)) in records.iter().enumerate() {
         let start = bytes.len();
         bytes.extend(tagged(256 + ordinal, body));
         frames.insert(*index, (start, bytes.len()));
         types.insert(*index, type_guid);
+        type_rows.push(crate::design::test_support::design_type(
+            type_guid,
+            None,
+            *version,
+            "Fusion",
+            vec![*index],
+        ));
     }
     let tails = ItemTails {
         bytes: &bytes,
         types: &types,
         frames,
     };
-    let keys = tails.pinned_path(PIN)?;
+    let keys = tails.pinned_path(PIN, &type_rows)?;
     Some(keys.iter().map(|key| key.as_str().to_owned()).collect())
 }
 
@@ -47,4 +55,26 @@ fn a_pin_names_its_occurrence_in_each_form() {
             }
         }
     }
+}
+
+#[test]
+fn a_pin_accepts_a_typed_wrapper_reference_and_checks_type_versions() {
+    let mut records = records(active(&[INNER]), Extension::Null, 3);
+    let wrapper = &mut records[3].3;
+    let at = wrapper.len() - 11;
+    let mut typed = vec![wrapper[at]];
+    typed.extend_from_slice(&wrapper[at + 1..at + 9]);
+    typed.extend_from_slice(&36_u32.to_le_bytes());
+    typed.extend_from_slice(TYPED_OCCURRENCE_PATH_TYPE_GUID.as_bytes());
+    typed.extend_from_slice(&[0, 0]);
+    wrapper.splice(at.., typed);
+    assert_eq!(read(&records).unwrap(), [INNER]);
+
+    let mut wrong_wrapper = records.clone();
+    wrong_wrapper[3].1 = 2;
+    assert_eq!(read(&wrong_wrapper), None);
+
+    let mut wrong_path = records;
+    wrong_path[2].1 = 3;
+    assert_eq!(read(&wrong_path), None);
 }

@@ -87,7 +87,7 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
                 | LINE_CIRCLE_CONSTRUCTION_FLAG
                 | USED_REGION_FLAG
         }
-        PmDcSketchEntityKind::Ellipse { .. } => {
+        PmDcSketchEntityKind::Ellipse { .. } | PmDcSketchEntityKind::MemberCurve { .. } => {
             PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG | REGION_CURVE_FLAG
         }
         PmDcSketchEntityKind::Spline { .. } => {

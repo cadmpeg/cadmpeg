@@ -49,14 +49,14 @@ pub(super) fn retain_unknown_stream_data(
     stream: &Stream,
     unknown: &mut UnknownRecord,
 ) -> Result<(), CodecError> {
-    if unknown.data().is_none() {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(stream.inflated.len()),
-            "retain NX unknown stream",
-        )?;
-        unknown.retain_data(stream.inflated.clone());
-    }
-    Ok(())
+    let mut retained = false;
+    cadmpeg_parasolid::xt::XtDecode::retain_stream_once(
+        ctx,
+        &mut retained,
+        &stream.inflated,
+        "retain NX unknown stream",
+        unknown,
+    )
 }
 
 pub(super) fn source_meta(
