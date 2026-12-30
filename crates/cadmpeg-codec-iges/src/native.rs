@@ -2340,7 +2340,9 @@ pub(crate) fn store(
         };
         (entity, entry_edges)
     };
-    let built = Schedule::default().map_chunks(directory, NATIVE_ITEM_CHUNK, build_entity);
+    let native_schedule =
+        Schedule::at_once(cadmpeg_core::parallelism()).when(directory.len() >= 1024);
+    let built = native_schedule.map_chunks(directory, NATIVE_ITEM_CHUNK, build_entity);
     let mut entities = Vec::with_capacity(directory.len());
     for (entity, entry_edges) in built {
         parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
@@ -2505,7 +2507,7 @@ pub(crate) fn store(
         ),
     };
     let mut display_attributes = Vec::with_capacity(directory.len());
-    display_attributes.extend(Schedule::default().map_chunks(
+    display_attributes.extend(native_schedule.map_chunks(
         directory,
         NATIVE_ITEM_CHUNK,
         build_display_attributes,
@@ -5244,7 +5246,7 @@ pub(crate) fn store(
             })
         })?;
     parameter_resolver.append_to(references);
-    let linked = Schedule::default().map_chunks(&entities, NATIVE_ITEM_CHUNK, |entity| {
+    let linked = native_schedule.map_chunks(&entities, NATIVE_ITEM_CHUNK, |entity| {
         let edges = references
             .get(&entity.directory_sequence)
             .cloned()
@@ -5329,18 +5331,45 @@ pub(crate) fn store(
         return Ok(result);
     }
     let namespace = ir.native.own_mut(token);
-    namespace.set_arena_from(ctx, "cards", cards)?;
-    let schedule = Schedule::default();
-    namespace.set_arena_forked(ctx, schedule, "entities", &entities, SERIALIZE_CHUNK)?;
+    let arena_schedule = Schedule::at_once(cadmpeg_core::parallelism());
+    if cards.len() > SERIALIZE_CHUNK {
+        namespace.set_arena_forked(ctx, arena_schedule, "cards", &cards, SERIALIZE_CHUNK)?;
+        drop(cards);
+    } else {
+        namespace.set_arena_from(ctx, "cards", cards)?;
+    }
+    namespace.set_arena_forked(ctx, native_schedule, "entities", &entities, SERIALIZE_CHUNK)?;
     drop(entities);
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
-    namespace.set_arena_from(ctx, "transformations", transforms)?;
-    namespace.set_arena_from(ctx, "copious_data", copious_data)?;
+    if transforms.len() > SERIALIZE_CHUNK {
+        namespace.set_arena_forked(
+            ctx,
+            arena_schedule,
+            "transformations",
+            &transforms,
+            SERIALIZE_CHUNK,
+        )?;
+        drop(transforms);
+    } else {
+        namespace.set_arena_from(ctx, "transformations", transforms)?;
+    }
+    if copious_data.len() > SERIALIZE_CHUNK {
+        namespace.set_arena_forked(
+            ctx,
+            arena_schedule,
+            "copious_data",
+            &copious_data,
+            SERIALIZE_CHUNK,
+        )?;
+        drop(copious_data);
+    } else {
+        namespace.set_arena_from(ctx, "copious_data", copious_data)?;
+    }
     namespace.set_arena_from(ctx, "colors", colors)?;
     namespace.set_arena_forked(
         ctx,
-        schedule,
+        native_schedule,
         "display_attributes",
         &display_attributes,
         SERIALIZE_CHUNK,
@@ -5374,18 +5403,62 @@ pub(crate) fn store(
     )?;
     namespace.set_arena_from(ctx, "attribute_table_instances", attribute_table_instances)?;
     namespace.set_arena_from(ctx, "product_properties", product_properties)?;
-    namespace.set_arena_from(ctx, "properties", properties)?;
+    if properties.len() > SERIALIZE_CHUNK {
+        namespace.set_arena_forked(
+            ctx,
+            arena_schedule,
+            "properties",
+            &properties,
+            SERIALIZE_CHUNK,
+        )?;
+        drop(properties);
+    } else {
+        namespace.set_arena_from(ctx, "properties", properties)?;
+    }
     namespace.set_arena_from(ctx, "units_data", units_data)?;
     namespace.set_arena_from(ctx, "views", views)?;
     namespace.set_arena_from(ctx, "view_visibility", view_visibility)?;
     namespace.set_arena_from(ctx, "segmented_visibility", segmented_visibility)?;
     namespace.set_arena_from(ctx, "drawings", drawings)?;
-    namespace.set_arena_from(ctx, "annotations", annotations)?;
+    if annotations.len() > SERIALIZE_CHUNK {
+        namespace.set_arena_forked(
+            ctx,
+            arena_schedule,
+            "annotations",
+            &annotations,
+            SERIALIZE_CHUNK,
+        )?;
+        drop(annotations);
+    } else {
+        namespace.set_arena_from(ctx, "annotations", annotations)?;
+    }
     namespace.set_arena_from(ctx, "fem_entities", fem_entities)?;
     if !boundary_vertex_sewing.is_empty() {
-        namespace.set_arena_from(ctx, "boundary_vertex_sewing", boundary_vertex_sewing)?;
+        if boundary_vertex_sewing.len() > SERIALIZE_CHUNK {
+            namespace.set_arena_forked(
+                ctx,
+                arena_schedule,
+                "boundary_vertex_sewing",
+                &boundary_vertex_sewing,
+                SERIALIZE_CHUNK,
+            )?;
+            drop(boundary_vertex_sewing);
+        } else {
+            namespace.set_arena_from(ctx, "boundary_vertex_sewing", boundary_vertex_sewing)?;
+        }
     }
-    namespace.set_arena_from(ctx, "product_occurrences", product_occurrences)?;
+    if product_occurrences.len() > SERIALIZE_CHUNK {
+        namespace.set_arena_forked(
+            ctx,
+            arena_schedule,
+            "product_occurrences",
+            &product_occurrences,
+            SERIALIZE_CHUNK,
+        )?;
+        drop(product_occurrences);
+    } else {
+        namespace.set_arena_from(ctx, "product_occurrences", product_occurrences)?;
+    }
     namespace.set_arena_from(
         ctx,
         "product_occurrence_expansion",

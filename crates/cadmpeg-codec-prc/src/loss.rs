@@ -10,12 +10,17 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum PrcLossCode {
     PdfStreamFilterUnsupported,
     PdfStreamUnreadable,
+    PdfUnsupportedPayload,
+    PdfLinkUnresolved,
+    PdfViewIncomplete,
     PdfScanCapped,
     SectionUnreadable,
     ModelFileMetadataUnreadable,
     GeometryPending,
     TessellationPending,
     ProductTreePending,
+    PmiSemanticsUnavailable,
+    OccurrenceAssociationUnresolved,
 }
 }
 
@@ -29,6 +34,17 @@ impl PrcLossCode {
             Self::PdfStreamUnreadable => {
                 ("pdf.stream-unreadable", LossTaxonomy::MissingGeometryStream)
             }
+            Self::PdfUnsupportedPayload => (
+                "pdf.unsupported-payload",
+                LossTaxonomy::UnsupportedObjectFamily,
+            ),
+            Self::PdfLinkUnresolved => {
+                ("pdf.link-unresolved", LossTaxonomy::ReferenceGraphNotClosed)
+            }
+            Self::PdfViewIncomplete => (
+                "pdf.view-incomplete",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
             Self::PdfScanCapped => ("pdf.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::SectionUnreadable => ("section.unreadable", LossTaxonomy::DecodeDiagnostic),
             Self::ModelFileMetadataUnreadable => (
@@ -46,6 +62,13 @@ impl PrcLossCode {
             Self::ProductTreePending => (
                 "tree.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::PmiSemanticsUnavailable => {
+                ("pmi.semantics-unavailable", LossTaxonomy::PmiOmitted)
+            }
+            Self::OccurrenceAssociationUnresolved => (
+                "association.occurrence-unresolved",
+                LossTaxonomy::SourceAssociationOmitted,
             ),
         }
     }

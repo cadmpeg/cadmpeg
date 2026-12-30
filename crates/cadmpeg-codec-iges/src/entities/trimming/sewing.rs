@@ -71,7 +71,7 @@ pub(super) enum SewnGroup<'entry> {
         body_id: BodyId,
         faces: Vec<&'entry DirectoryEntry>,
         draft: ModelDraft,
-        sheet_fallback: Option<Box<ModelDraft>>,
+        sheet_fallback: bool,
         derivations: Vec<BoundaryVertexDerivation>,
         dependencies: Vec<u32>,
         fallback_singles: Vec<StagedTrimmedFace<'entry>>,
@@ -1254,7 +1254,31 @@ fn match_and_merge_edges(
     }
     v_ids.clear();
 
-    for merge in &merges {
+    let deviations: Vec<Option<f64>> = ctx
+        .try_map_chunks(&merges, EDGE_SAMPLE_CHUNK, |fork_ctx, merge| {
+            let Some(ce_keep_id) = ws.coedge_by_edge.get(&merge.keep_edge) else {
+                return Ok::<_, CodecError>(None);
+            };
+            let Some(ce_drop_id) = ws.coedge_by_edge.get(&merge.drop_edge) else {
+                return Ok::<_, CodecError>(None);
+            };
+            measure_shared_edge_deviation(
+                ws,
+                &merge.keep_edge,
+                ce_keep_id,
+                ce_drop_id,
+                merge.opposite_dir,
+                carrier_index,
+                fork_ctx,
+            )
+            .map(Some)
+        })?
+        .collect();
+
+    for (merge, deviation) in merges.iter().zip(deviations) {
+        let Some(deviation) = deviation else {
+            continue;
+        };
         let Some(ce_keep_id) = ws.coedge_by_edge.get(&merge.keep_edge).cloned() else {
             continue;
         };
@@ -1276,14 +1300,6 @@ fn match_and_merge_edges(
             .get(&merge.drop_edge)
             .and_then(|e| e.tolerance)
             .map_or(0.0, PositiveLength::get);
-        let deviation = measure_shared_edge_deviation(
-            ws,
-            &merge.keep_edge,
-            &ce_keep_id,
-            &ce_drop_id,
-            carrier_index,
-            ctx,
-        )?;
         if let Some(keep_edge) = ws.edges.get_mut(&merge.keep_edge) {
             let cur_tol = keep_edge.tolerance.map_or(0.0, PositiveLength::get);
             let combined = cur_tol
@@ -1304,6 +1320,7 @@ fn measure_shared_edge_deviation(
     edge_id: &EdgeId,
     ce_a_id: &CoedgeId,
     ce_b_id: &CoedgeId,
+    flip_b: bool,
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<f64, CodecError> {
@@ -1333,7 +1350,7 @@ fn measure_shared_edge_deviation(
             }
         }
     }
-    for ce_id in [ce_a_id, ce_b_id] {
+    for (ce_id, flip) in [(ce_a_id, false), (ce_b_id, flip_b)] {
         let Some(ce) = ws.coedges.get(ce_id) else {
             continue;
         };
@@ -1346,7 +1363,8 @@ fn measure_shared_edge_deviation(
         let Some(carrier) = ws.face_carrier(carrier_index, face_idx) else {
             continue;
         };
-        let reversed = ce.sense == Sense::Reversed;
+        let sense = if flip { ce.sense.reversed() } else { ce.sense };
+        let reversed = sense == Sense::Reversed;
         let ends = [
             (ce.pcurves.first(), reversed),
             (ce.pcurves.last(), !reversed),
@@ -1497,17 +1515,7 @@ fn build_multi_group<'entry>(
         },
         ctx,
     )?;
-    let sheet_fallback = if is_solid {
-        Some(Box::new(assemble_component_draft(
-            ws,
-            component,
-            &anchor_stem,
-            BodyKind::Sheet,
-            ctx,
-        )?))
-    } else {
-        None
-    };
+    let sheet_fallback = is_solid;
 
     let mut faces = Vec::with_capacity(component.len());
     let mut derivations_by_vertex: BTreeMap<VertexId, BoundaryVertexDerivation> = BTreeMap::new();
@@ -1640,66 +1648,83 @@ fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
 /// The volume that the faces of `component`, a closed shell, enclose: positive
 /// where their loops run counterclockwise seen from outside. `None` where the
 /// faces state none.
+type FaceVolumeSample = (Vec<Vec<Point3>>, Option<Point3>);
+
 fn component_signed_volume(
     ws: &SewingWorkspace<'_>,
     component: &[usize],
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let mut volume = ShellVolume::default();
-    for &f_idx in component {
-        let mut loop_polylines = Vec::new();
-        let mut middles = Vec::new();
+    let face_data: Vec<Option<FaceVolumeSample>> = ctx
+        .try_map_chunks(component, EDGE_SAMPLE_CHUNK, |fork_ctx, &f_idx| {
+            let mut loop_polylines = Vec::new();
+            let mut middles = Vec::new();
 
-        for lp_id in &ws.face_slots[f_idx].loop_ids {
-            let Some(lp) = ws.loops.get(lp_id) else {
-                return Ok(None);
-            };
-            let LoopBoundary::Ring(ring) = &lp.boundary else {
-                return Ok(None);
-            };
-            let mut poly = Vec::new();
-            for ce_id in ring.coedges() {
-                let ce = &ws.coedges[ce_id];
-                let edge = &ws.edges[&ce.edge];
-                let Some(track) = ws.edge_track(carrier_index, edge, ce)? else {
+            for lp_id in &ws.face_slots[f_idx].loop_ids {
+                let Some(lp) = ws.loops.get(lp_id) else {
+                    return Ok::<_, CodecError>(None);
+                };
+                let LoopBoundary::Ring(ring) = &lp.boundary else {
                     return Ok(None);
                 };
-                for step in 0..EDGE_SAMPLES {
-                    let step = match ce.sense {
-                        Sense::Forward => step,
-                        Sense::Reversed => EDGE_SAMPLES - step,
-                    };
-                    let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
-                    let Some(pt) = track.point(ctx, track.parameter(fraction))? else {
+                let mut poly = Vec::new();
+                for ce_id in ring.coedges() {
+                    let ce = &ws.coedges[ce_id];
+                    let edge = &ws.edges[&ce.edge];
+                    let Some(track) = ws.edge_track(carrier_index, edge, ce)? else {
                         return Ok(None);
                     };
-                    poly.push(pt);
-                }
-                for pu in &ce.pcurves {
-                    if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
-                        if let Some([u0, u1]) = pc.range_of(pu) {
-                            let um = 0.5 * (u0 + u1);
-                            if let Some(uv) =
-                                finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pc.geometry, um),
-                                )?)?
-                            {
-                                middles.push(uv.get());
+                    for step in 0..EDGE_SAMPLES {
+                        let step = match ce.sense {
+                            Sense::Forward => step,
+                            Sense::Reversed => EDGE_SAMPLES - step,
+                        };
+                        let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
+                        let Some(pt) = track.point(fork_ctx, track.parameter(fraction))? else {
+                            return Ok(None);
+                        };
+                        poly.push(pt);
+                    }
+                    for pu in &ce.pcurves {
+                        if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
+                            if let Some([u0, u1]) = pc.range_of(pu) {
+                                let um = 0.5 * (u0 + u1);
+                                if let Some(uv) =
+                                    finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                                        cadmpeg_ir::eval::decode::pcurve_uv(
+                                            fork_ctx,
+                                            &pc.geometry,
+                                            um,
+                                        ),
+                                    )?)?
+                                {
+                                    middles.push(uv.get());
+                                }
                             }
                         }
                     }
                 }
+                loop_polylines.push(poly);
             }
-            loop_polylines.push(poly);
-        }
 
-        let inside = match mean_chart_point(&middles) {
-            Some(uv) => match ws.face_carrier(carrier_index, f_idx) {
-                Some(carrier) => carrier.point(ctx, [uv.u, uv.v])?.map(FinitePoint3::get),
-                None => None,
-            },
-            None => inside_curved_face(ws, f_idx, &loop_polylines, carrier_index, ctx)?,
+            let inside = match mean_chart_point(&middles) {
+                Some(uv) => match ws.face_carrier(carrier_index, f_idx) {
+                    Some(carrier) => carrier
+                        .point(fork_ctx, [uv.u, uv.v])?
+                        .map(FinitePoint3::get),
+                    None => None,
+                },
+                None => inside_curved_face(ws, f_idx, &loop_polylines, carrier_index, fork_ctx)?,
+            };
+            Ok(Some((loop_polylines, inside)))
+        })?
+        .collect();
+
+    let mut volume = ShellVolume::default();
+    for entry in face_data {
+        let Some((loop_polylines, inside)) = entry else {
+            return Ok(None);
         };
         if volume.add_face(&loop_polylines, inside).is_none() {
             return Ok(None);

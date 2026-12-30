@@ -590,16 +590,20 @@ fn fused_card_count(payload: &[u8]) -> Option<usize> {
         .then_some(count)
 }
 
-fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
-    let mut lines = Vec::new();
-    let mut start = 0_usize;
-    let mut terminated = false;
-    while let Some((line_payload, ending, rest)) = next_line(&source[start..]) {
+fn physical_lines_range<'a>(
+    source: &'a [u8],
+    chunk_start: usize,
+    chunk_end: usize,
+    mut terminated: bool,
+    lines: &mut Vec<UnframedLine<'a>>,
+) -> Result<(), CodecError> {
+    let mut start = chunk_start;
+    while let Some((line_payload, ending, rest)) = next_line(&source[start..chunk_end]) {
         let payload_width = line_payload.len();
         let payload_end = start
             .checked_add(payload_width)
             .ok_or_else(|| CodecError::Malformed("IGES line offset overflow".into()))?;
-        let next = source.len() - rest.len();
+        let next = chunk_end - rest.len();
         let cards = if payload_width > CARD_WIDTH && !terminated {
             let fixed_end = start
                 .checked_add(CARD_WIDTH)
@@ -665,6 +669,58 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
         }
         start = next;
     }
+    Ok(())
+}
+
+fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
+    const PARALLEL_THRESHOLD: usize = 1 << 20;
+    let workers = cadmpeg_core::parallelism();
+    if source.len() >= PARALLEL_THRESHOLD && workers > 1 {
+        let mut ranges = Vec::new();
+        let mut pos = 0_usize;
+        while pos < source.len() {
+            let target = if source.len() - pos <= PARALLEL_THRESHOLD {
+                source.len()
+            } else {
+                pos + PARALLEL_THRESHOLD
+            };
+            let end = if target >= source.len() {
+                source.len()
+            } else if let Some(rel) = memchr::memchr(b'\n', &source[target..]) {
+                target + rel + 1
+            } else {
+                source.len()
+            };
+            ranges.push((pos, end));
+            pos = end;
+        }
+        if ranges.len() > 1 {
+            let schedule = cadmpeg_core::parallelism::Schedule::at_once(workers);
+            let chunks = schedule.map(ranges.len(), |idx| {
+                let (chunk_start, chunk_end) = ranges[idx];
+                let mut chunk_lines =
+                    Vec::with_capacity((chunk_end - chunk_start) / CARD_WIDTH + 1);
+                physical_lines_range(source, chunk_start, chunk_end, false, &mut chunk_lines)
+                    .map(|()| chunk_lines)
+            });
+            let mut lines = Vec::with_capacity(source.len() / CARD_WIDTH + 1);
+            let mut terminated = false;
+            for ((chunk_start, chunk_end), chunk_res) in ranges.into_iter().zip(chunks) {
+                if terminated {
+                    physical_lines_range(source, chunk_start, chunk_end, true, &mut lines)?;
+                    continue;
+                }
+                let chunk_lines = chunk_res?;
+                terminated = chunk_lines
+                    .iter()
+                    .any(|line| line.section == Some(Section::Terminate));
+                lines.extend(chunk_lines);
+            }
+            return Ok(lines);
+        }
+    }
+    let mut lines = Vec::with_capacity(source.len() / CARD_WIDTH + 1);
+    physical_lines_range(source, 0, source.len(), false, &mut lines)?;
     Ok(lines)
 }
 
@@ -695,7 +751,7 @@ fn frame_sections<'a>(
     } else {
         None
     };
-    let mut scanned = Vec::new();
+    let mut scanned = Vec::with_capacity(lines.len());
 
     let mut section = None;
     let mut position = 1_usize;

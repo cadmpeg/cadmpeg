@@ -23,12 +23,24 @@ use crate::container::{self, insert_attribute, MAX_QIF_XML_BYTES};
 use crate::dialect;
 use crate::ids;
 use crate::loss::QifLossCode;
+use crate::model::{
+    QifCharacteristicRecord, QifDatumRecord, QifDocumentRecord, QifFeatureRecord, QifPlanRecord,
+    QifProductMetaRecord, QifResourceRecord, QifResultsRecord, QifRuleRecord, QifStatisticsRecord,
+    ARENA_CHARACTERISTICS, ARENA_DATUMS, ARENA_DOCUMENTS, ARENA_FEATURES, ARENA_PLANS,
+    ARENA_PRODUCT_META, ARENA_RESOURCES, ARENA_RESULTS, ARENA_RULES, ARENA_STATISTICS,
+};
+use crate::validate::{validate_offline, OfflineSchemaCatalog};
 use crate::xml::{
     self, ComponentTarget, QifDocument, QifPointCloud, QifProduct, QifSurfaceMesh, RawTransform,
     RootProductRef,
 };
+use cadmpeg_ir::native::NativeToken;
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let view = container::open(root)?;
     let bytes = view.window();
     let mut losses = Vec::new();
@@ -142,6 +154,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         &mut ir,
         &mut losses,
     );
+    store_native_exchange(ctx, token, &doc, &mut ir, &mut losses)?;
     emit_pending_losses(&doc, &mut losses);
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
@@ -157,6 +170,142 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         source_fidelity: SourceFidelity::for_root(root),
         body,
     })
+}
+
+fn store_native_exchange(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    doc: &QifDocument,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let exchange = &doc.exchange;
+    let ns = ir.native.own_mut(token);
+
+    let set_err = |arena: &str, err: cadmpeg_ir::native::NativeConvertError| {
+        CodecError::malformed(format!(
+            "failed to record QIF native arena `{arena}`: {err}"
+        ))
+    };
+
+    ns.set_arena(
+        ctx,
+        ARENA_DOCUMENTS,
+        &[QifDocumentRecord::from_context(exchange.context.clone())],
+    )
+    .map_err(|e| set_err(ARENA_DOCUMENTS, e))?;
+
+    if !exchange.product_meta.nodes.is_empty()
+        || !exchange.product_meta.components.is_empty()
+        || !exchange.product_meta.assembly_paths.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_PRODUCT_META,
+            &[QifProductMetaRecord::new(exchange.product_meta.clone())],
+        )
+        .map_err(|e| set_err(ARENA_PRODUCT_META, e))?;
+    }
+
+    if !exchange.datums.definitions.is_empty()
+        || !exchange.datums.targets.is_empty()
+        || !exchange.datums.reference_frames.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_DATUMS,
+            &[QifDatumRecord::new(exchange.datums.clone())],
+        )
+        .map_err(|e| set_err(ARENA_DATUMS, e))?;
+    }
+
+    if !exchange.features.definitions.is_empty()
+        || !exchange.features.nominals.is_empty()
+        || !exchange.features.items.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_FEATURES,
+            &[QifFeatureRecord::new(exchange.features.clone())],
+        )
+        .map_err(|e| set_err(ARENA_FEATURES, e))?;
+    }
+
+    if !exchange.characteristics.definitions.is_empty()
+        || !exchange.characteristics.nominals.is_empty()
+        || !exchange.characteristics.items.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_CHARACTERISTICS,
+            &[QifCharacteristicRecord::new(
+                exchange.characteristics.clone(),
+            )],
+        )
+        .map_err(|e| set_err(ARENA_CHARACTERISTICS, e))?;
+    }
+
+    if !exchange.resources.devices.is_empty()
+        || !exchange.resources.fixtures.is_empty()
+        || !exchange.resources.sensors.is_empty()
+        || !exchange.resources.rooms.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_RESOURCES,
+            &[QifResourceRecord::new(exchange.resources.clone())],
+        )
+        .map_err(|e| set_err(ARENA_RESOURCES, e))?;
+    }
+
+    if !exchange.rules.plan_creation_rules.is_empty() || !exchange.rules.refinement_rules.is_empty()
+    {
+        ns.set_arena(
+            ctx,
+            ARENA_RULES,
+            &[QifRuleRecord::new(exchange.rules.clone())],
+        )
+        .map_err(|e| set_err(ARENA_RULES, e))?;
+    }
+
+    if !exchange.plans.is_empty() {
+        let records: Vec<QifPlanRecord> = exchange
+            .plans
+            .iter()
+            .cloned()
+            .map(QifPlanRecord::new)
+            .collect();
+        ns.set_arena(ctx, ARENA_PLANS, &records)
+            .map_err(|e| set_err(ARENA_PLANS, e))?;
+    }
+
+    if !exchange.results.is_empty() {
+        let records: Vec<QifResultsRecord> = exchange
+            .results
+            .iter()
+            .cloned()
+            .map(QifResultsRecord::new)
+            .collect();
+        ns.set_arena(ctx, ARENA_RESULTS, &records)
+            .map_err(|e| set_err(ARENA_RESULTS, e))?;
+    }
+
+    if !exchange.statistics.is_empty() {
+        let records: Vec<QifStatisticsRecord> = exchange
+            .statistics
+            .iter()
+            .cloned()
+            .map(QifStatisticsRecord::new)
+            .collect();
+        ns.set_arena(ctx, ARENA_STATISTICS, &records)
+            .map_err(|e| set_err(ARENA_STATISTICS, e))?;
+    }
+
+    let report = validate_offline(exchange, &OfflineSchemaCatalog::default_qif3());
+    for diag in &report.diagnostics {
+        losses.push(diag.to_loss_note());
+    }
+    Ok(())
 }
 
 fn resolve_units(doc: &QifDocument, losses: &mut Vec<LossNote>) -> (f64, Option<UnitSystem>) {
