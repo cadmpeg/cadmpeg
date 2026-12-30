@@ -340,16 +340,11 @@ impl<'a> Planner<'a> {
     }
 
     fn ancestor_has_instance_bodies(&self, path: &[&Occurrence]) -> bool {
-        let Some((_, above)) = path.split_last() else {
-            return false;
-        };
-        self.top
-            .is_some_and(|root| !root.instance_bodies.is_empty())
-            || above.iter().any(|occurrence| {
-                self.definitions
-                    .get(&occurrence.prototype)
-                    .is_some_and(|def| !def.instance_bodies.is_empty())
+        self.top.is_some_and(|root| {
+            cadmpeg_ir::products::has_instance_bodies_on(root, path, |id| {
+                self.definitions.get(id).copied()
             })
+        })
     }
 
     fn child(

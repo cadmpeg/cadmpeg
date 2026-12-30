@@ -599,6 +599,7 @@ struct Writer<'ir, 'spool> {
     pending: std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     prepared: std::collections::VecDeque<brep_array::Prepared<'ir>>,
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
+    root_definition: Option<&'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     display: DisplayIndex<'ir>,
     placed: DisplayQueries<'ir>,
@@ -841,6 +842,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 (idx, positions(ir))
             }
         };
+        let root_definition = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root());
         let root_prim = root_prim(ir);
         Ok(Self {
             ir,
@@ -857,6 +863,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             placed: DisplayQueries::of(ir),
             group_bindings,
             definitions,
+            root_definition,
             occurrences,
             face_bindings: BTreeSet::new(),
             colored_faces: BTreeSet::new(),
@@ -971,12 +978,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
         allow_live_stream: bool,
     ) -> LayerOutcome {
-        let root_definition = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root());
+        let root_definition = self.root_definition;
         let root_prim = self.root_prim.take();
         let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {
             (Some(root), _) => vec![root],
@@ -1377,21 +1379,13 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         (effective, expand, path)
     }
 
-    fn root_definition(&self) -> Option<&'ir ProductDefinition> {
-        self.ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-    }
-
     fn effective_bodies(
         &self,
         definition: &ProductDefinition,
         path: &[&Occurrence],
     ) -> Vec<&'ir Body> {
         let bodies = self
-            .root_definition()
+            .root_definition
             .and_then(|root| {
                 cadmpeg_ir::products::instance_bodies(root, path, |id| {
                     self.definitions.get(id).copied()
@@ -1408,20 +1402,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     }
 
     fn has_instance_bodies_on(&self, path: &[&Occurrence]) -> bool {
-        let Some((_, above)) = path.split_last() else {
-            return false;
-        };
-        let owners = std::iter::once(self.root_definition()).chain(
-            above
-                .iter()
-                .map(|occurrence| self.definitions.get(&occurrence.prototype).copied()),
-        );
-        owners.enumerate().any(|(depth, owner)| {
-            owner.is_some_and(|owner| {
-                owner.instance_bodies.iter().any(|instance| {
-                    let ids = path[depth..].iter().map(|occurrence| &occurrence.id);
-                    instance.occurrence.past(ids).is_some()
-                })
+        self.root_definition.is_some_and(|root| {
+            cadmpeg_ir::products::has_instance_bodies_on(root, path, |id| {
+                self.definitions.get(id).copied()
             })
         })
     }
@@ -2997,26 +2980,16 @@ impl<'ir> Writer<'ir, '_> {
         };
         let mut written = curve_nurbs(curve, range.or_else(whole), ends)?;
         if range.is_none() && open && nurbs {
-            if let (Some((start, end)), Some(SolvedCurveGeometry::Nurbs(spline))) = (
-                ends,
-                curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
-            ) {
-                let query = cadmpeg_ir::index::StandardIndex;
-                let reach = edge
-                    .tolerance
-                    .map_or(crate::brep::DEFAULT_TOLERANCE, |tol| {
-                        tol.get().max(crate::brep::DEFAULT_TOLERANCE)
-                    });
-                let reach = [edge.start(), edge.end()]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| self.index.vertices(id.as_str(), query))
-                    .filter_map(|v| v.tolerance)
-                    .fold(reach, |acc, tol| acc.max(tol.get()));
-                let record = records::nurbs_curve_record(spline)?;
-                let nurbs = crate::brep::nurbs::Nurbs::from_record(&record)?;
-                let (_, start_sq) = nurbs.nearest_with_distance([start.x, start.y, start.z])?;
-                let (_, end_sq) = nurbs.nearest_with_distance([end.x, end.y, end.z])?;
+            if let Some((start, end)) = ends {
+                let reach = records::edge_reach(&self.index, edge, crate::brep::DEFAULT_TOLERANCE);
+                let placed = crate::brep::nurbs::Nurbs {
+                    degree: usize::from(written.degree),
+                    knots: written.knots.clone(),
+                    points: written.points.clone(),
+                    weights: written.weights.clone(),
+                };
+                let (_, start_sq) = placed.nearest_with_distance([start.x, start.y, start.z])?;
+                let (_, end_sq) = placed.nearest_with_distance([end.x, end.y, end.z])?;
                 if start_sq.sqrt() > reach || end_sq.sqrt() > reach {
                     return None;
                 }

@@ -1248,72 +1248,29 @@ impl HoistedFoot {
 
         let mut last = None;
         for step in 0..MAX_FOOT_STEPS {
-            let (base, point_offset, du, dv) = match *self {
+            let (base, rows) = match *self {
                 Self::Plane { .. } | Self::Cone { .. } => return None,
-                Self::Cylinder {
+                Self::Cylinder { base, radius, .. } => (
                     base,
-                    axis,
-                    reference,
-                    transverse,
-                    radius,
-                    ..
-                } => {
-                    let (sine, cosine) = u.sin_cos();
-                    (
-                        base,
-                        combine3(
-                            radius * cosine,
-                            reference,
-                            radius * sine,
-                            transverse,
-                            v,
-                            axis,
-                        ),
-                        combine2(-radius * sine, reference, radius * cosine, transverse),
-                        axis,
-                    )
-                }
-                Self::Sphere {
+                    cadmpeg_ir::eval::analytic_partials::cylinder(
+                        radius,
+                        u.sin_cos(),
+                        1.0,
+                        v,
+                        false,
+                    ),
+                ),
+                Self::Sphere { base, radius, .. } => (
                     base,
-                    axis,
-                    reference,
-                    transverse,
-                    radius,
-                    ..
-                } => {
-                    let (u_sine, u_cosine) = u.sin_cos();
-                    let (v_sine, v_cosine) = v.sin_cos();
-                    (
-                        base,
-                        combine3(
-                            radius * v_cosine * u_cosine,
-                            reference,
-                            radius * v_cosine * u_sine,
-                            transverse,
-                            radius * v_sine,
-                            axis,
-                        ),
-                        combine2(
-                            -radius * v_cosine * u_sine,
-                            reference,
-                            radius * v_cosine * u_cosine,
-                            transverse,
-                        ),
-                        combine3(
-                            -radius * v_sine * u_cosine,
-                            reference,
-                            -radius * v_sine * u_sine,
-                            transverse,
-                            radius * v_cosine,
-                            axis,
-                        ),
-                    )
-                }
+                    cadmpeg_ir::eval::analytic_partials::sphere(
+                        radius,
+                        u.sin_cos(),
+                        v.sin_cos(),
+                        false,
+                    ),
+                ),
                 Self::Torus {
                     base,
-                    axis,
-                    reference,
-                    transverse,
                     major,
                     minor,
                     reversed,
@@ -1324,31 +1281,45 @@ impl HoistedFoot {
                     } else {
                         (u, v, 1.0)
                     };
-                    let (u_sine, u_cosine) = tu.sin_cos();
-                    let (v_sine, v_cosine) = tv.sin_cos();
-                    let ring = minor * v_cosine + major;
                     (
                         base,
-                        combine3(
-                            ring * u_cosine,
-                            reference,
-                            ring * u_sine,
-                            transverse,
-                            minor * v_sine,
-                            axis,
-                        ),
-                        combine2(-ring * u_sine, reference, ring * u_cosine, transverse),
-                        combine3(
-                            -direction * minor * v_sine * u_cosine,
-                            reference,
-                            -direction * minor * v_sine * u_sine,
-                            transverse,
-                            direction * minor * v_cosine,
-                            axis,
+                        cadmpeg_ir::eval::analytic_partials::torus(
+                            major,
+                            minor,
+                            direction,
+                            tu.sin_cos(),
+                            tv.sin_cos(),
+                            false,
                         ),
                     )
                 }
             };
+            let (reference, transverse, axis) = match *self {
+                Self::Cylinder {
+                    reference,
+                    transverse,
+                    axis,
+                    ..
+                }
+                | Self::Sphere {
+                    reference,
+                    transverse,
+                    axis,
+                    ..
+                }
+                | Self::Torus {
+                    reference,
+                    transverse,
+                    axis,
+                    ..
+                } => (reference, transverse, axis),
+                Self::Plane { .. } | Self::Cone { .. } => return None,
+            };
+            let combine =
+                |lane: [f64; 3]| combine3(lane[0], reference, lane[1], transverse, lane[2], axis);
+            let point_offset = combine(rows.point);
+            let du = combine(rows.du);
+            let dv = combine(rows.dv);
             let at = Point3::new(
                 base.x + point_offset.x,
                 base.y + point_offset.y,

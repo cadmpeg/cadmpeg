@@ -84,20 +84,8 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
-fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
-    unit.scale(scale, brep.angle_scale)
-}
-
-fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
-    matches!(curve, (Catalog::Analytic, index)
-    if matches!(
-        brep.analytic_curves.get(index).map(|curve| curve.kind),
-        Some(CurveKind::Circle | CurveKind::Ellipse)
-    ))
-}
-
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
-    brep_scale::chart_units(brep, surface).map(|unit| unit_factor(brep, scale, unit))
+    brep_scale::chart_units(brep, surface).map(|unit| unit.scale(scale, brep.angle_scale))
 }
 
 fn curve_geometry(
@@ -551,7 +539,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         };
         let carrier = match record.curve {
             Some(curve) => {
-                let factor = unit_factor(brep, scale, brep_scale::curve_param_unit(brep, curve));
+                let factor =
+                    brep_scale::curve_param_unit(brep, curve).scale(scale, brep.angle_scale);
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
                     range = crate::brep::convert::first_turn(range);

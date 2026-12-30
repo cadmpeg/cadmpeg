@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! O(n log n) triangulation of simple polygons via y-monotone decomposition.
+//! Triangulation of simple polygons via y-monotone decomposition.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -38,8 +38,9 @@ fn push_ccw(points: &[Uv], out: &mut Vec<[usize; 3]>, a: usize, b: usize, c: usi
 }
 
 /// Triangulates a simple counterclockwise polygon `ring` (no consecutive
-/// duplicate points, `ring.len() >= 4`) in `O(n log n)` expected time. Returns
-/// `None` if decomposition does not yield `ring.len() - 2` triangles.
+/// duplicate points, `ring.len() >= 4`). Returns `None` if decomposition does
+/// not yield `ring.len() - 2` triangles. Worst-case time is `O(n^2)` because
+/// the active-edge list is scanned linearly on removal and shifted on insert.
 pub(super) fn triangulate_simple(points: &[Uv], ring: &[usize]) -> Option<Vec<[usize; 3]>> {
     let m = ring.len();
     if m < 4 {

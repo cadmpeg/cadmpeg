@@ -283,3 +283,86 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
         report.losses
     );
 }
+
+#[test]
+fn unranged_pcurve_on_reversed_coedge_is_accepted_in_either_direction() {
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let face = &ir.geometry.faces[0];
+    let surface_id = face.surface.clone();
+    let loop_id = face.loops.stated().next().expect("loop").clone();
+    let solved_surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|s| s.id == surface_id)
+        .expect("surface")
+        .geometry
+        .solved()
+        .expect("solved surface")
+        .clone();
+    let coedge_idx = ir
+        .geometry
+        .coedges
+        .iter()
+        .position(|c| c.owner_loop == loop_id)
+        .expect("coedge");
+    let edge_id = ir.geometry.coedges[coedge_idx].edge.clone();
+    let ends = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|e| e.id == edge_id)
+        .expect("edge")
+        .ends
+        .clone()
+        .expect("ends");
+    let point_of = |vid: &cadmpeg_ir::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        let p = ir.geometry.points.iter().find(|p| p.id == v.point).unwrap();
+        let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(
+            &solved_surface,
+            p.position().get(),
+        )
+        .expect("surface uv")
+        .get();
+        Point2::new(uv.u, uv.v)
+    };
+    let (uv_start, uv_end) = (point_of(&ends.start), point_of(&ends.end));
+    let reversed_pcurve = Pcurve {
+        id: PcurveId::mint("test:model:pcurve#reversed").expect("id"),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![uv_start, uv_end],
+                None,
+                false,
+            )
+            .expect("spline"),
+        },
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    let pcurve_id = reversed_pcurve.id.clone();
+    ir.geometry.pcurves.push(reversed_pcurve);
+    ir.geometry.coedges[coedge_idx].sense = Sense::Reversed;
+    ir.geometry.coedges[coedge_idx].pcurves = vec![PcurveUse::new(pcurve_id)];
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .expect("edge");
+    edge.carrier = EdgeCarrier::unbounded(None);
+
+    let (text, report) = crate::test_support::encode(&ir);
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportCurveRangeNotWritten.kind()),
+        "reversed unranged pcurve meeting both vertices must not be rejected: {:?}\n{text}",
+        report.losses
+    );
+}

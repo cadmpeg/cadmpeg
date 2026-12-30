@@ -311,6 +311,9 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
                 .collect()
         })
         .collect();
+    if faces.iter().map(Vec::len).sum::<usize>() != oriented.len() {
+        return Err("a trim hole has no holding outer loop".to_owned());
+    }
     Ok((faces, assumed))
 }
 

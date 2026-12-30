@@ -246,3 +246,50 @@ fn an_unranged_nurbs_edge_shifted_away_from_its_vertices_is_refused() {
     );
     assert!(reports(&ir, UsdLossCode::ExportCurveNotWritten));
 }
+
+#[test]
+fn an_unranged_placed_nurbs_edge_on_its_vertices_is_written() {
+    let base = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let shift = Transform::from_finite_rows([
+        [
+            cadmpeg_ir::scalar::FiniteReal::ONE,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+        ],
+        [
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ONE,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::new(100.0).expect("finite"),
+        ],
+        [
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+            cadmpeg_ir::scalar::FiniteReal::ONE,
+            cadmpeg_ir::scalar::FiniteReal::ZERO,
+        ],
+    ]);
+    let placed = SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(base), shift).expect("placement"),
+    );
+    let ir = wire_edge(
+        placed,
+        &[Point3::new(0.0, 100.0, 0.0), Point3::new(1.0, 100.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 100.0, 0.0]), "{points:?}");
+    assert!(
+        near(points[points.len() - 1], [1.0, 100.0, 0.0]),
+        "{points:?}"
+    );
+}

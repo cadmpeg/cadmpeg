@@ -2060,8 +2060,7 @@ impl PcurveGeometry {
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
-        let depth = std::cell::Cell::new(0_usize);
-        self.parameter_domain_step(Some(ctx), &depth)
+        self.parameter_domain_step(Some(ctx), 0)
     }
 
     /// As [`Self::parameter_domain`], using an independent recursion cap when
@@ -2069,35 +2068,34 @@ impl PcurveGeometry {
     pub fn parameter_domain_independent(
         &self,
     ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
-        let depth = std::cell::Cell::new(0_usize);
-        self.parameter_domain_step(None, &depth)
+        self.parameter_domain_step(None, 0)
     }
 
     fn parameter_domain_step(
         &self,
         ctx: Option<&DecodeContext<'_>>,
-        depth: &std::cell::Cell<usize>,
+        depth: usize,
     ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
         // resource-cap: MAX_DEPTH = 4
         const MAX_DEPTH: usize = 256;
         let _guard = match ctx {
             Some(ctx) => Some(ctx.enter_nested_limit("pcurve parameter domain nesting")?),
             None => {
-                if depth.get() >= MAX_DEPTH {
+                if depth >= MAX_DEPTH {
                     return Err(ResourceLimit::budget_exceeded(
                         cadmpeg_core::decode::ResourceDimension::RecursionDepth,
                         cadmpeg_core::decode::u64_from_index(MAX_DEPTH),
-                        cadmpeg_core::decode::u64_from_index(depth.get()),
+                        cadmpeg_core::decode::u64_from_index(depth),
                         1,
                         "pcurve parameter domain nesting",
                     ));
                 }
-                depth.set(depth.get().checked_add(1).unwrap_or(MAX_DEPTH));
                 None
             }
         };
+        let next = depth.saturating_add(1);
 
-        let result = Ok(match self {
+        Ok(match self {
             Self::Nurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots(),
@@ -2112,13 +2110,13 @@ impl PcurveGeometry {
                 let [start, end] = trimmed_pcurve.parameter_range().finite_endpoints();
                 match crate::scalar::IncreasingParameterInterval::between(start, end) {
                     Some(domain) => Some(domain),
-                    None => trimmed_pcurve.basis().parameter_domain_step(ctx, depth)?,
+                    None => trimmed_pcurve.basis().parameter_domain_step(ctx, next)?,
                 }
             }
             Self::Offset(offset_pcurve) => {
-                offset_pcurve.basis().parameter_domain_step(ctx, depth)?
+                offset_pcurve.basis().parameter_domain_step(ctx, next)?
             }
-            Self::Transformed(placed) => placed.basis().parameter_domain_step(ctx, depth)?,
+            Self::Transformed(placed) => placed.basis().parameter_domain_step(ctx, next)?,
             Self::Line(_)
             | Self::Circle(_)
             | Self::Ellipse(_)
@@ -2128,13 +2126,7 @@ impl PcurveGeometry {
             | Self::Hyperbolic(_)
             | Self::PolarHarmonic(_)
             | Self::SphericalGreatCircle(_) => None,
-        });
-        if ctx.is_none() {
-            if let Some(next) = depth.get().checked_sub(1) {
-                depth.set(next);
-            }
-        }
-        result
+        })
     }
 
     /// The explicit trim interval this carrier states, as stored.

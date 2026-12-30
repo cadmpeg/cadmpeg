@@ -11,9 +11,7 @@ use cadmpeg_ir::geometry::scaling::ParameterUnit;
 
 use super::{Brep, Catalog, CurveKind, Reference, SurfaceKind};
 
-pub(crate) use cadmpeg_ir::geometry::scaling::ParameterUnit as ParamUnit;
-
-pub(crate) fn curve_param_unit(brep: &Brep, curve: Reference) -> ParamUnit {
+pub(crate) fn curve_param_unit(brep: &Brep, curve: Reference) -> ParameterUnit {
     match curve {
         (Catalog::Analytic, index) => match brep.analytic_curves.get(index).map(|curve| curve.kind)
         {
@@ -25,7 +23,7 @@ pub(crate) fn curve_param_unit(brep: &Brep, curve: Reference) -> ParamUnit {
     }
 }
 
-pub(crate) fn chart_units(brep: &Brep, surface: Reference) -> [ParamUnit; 2] {
+pub(crate) fn chart_units(brep: &Brep, surface: Reference) -> [ParameterUnit; 2] {
     let (Catalog::Analytic, index) = surface else {
         return [ParameterUnit::Unitless, ParameterUnit::Unitless];
     };
@@ -45,7 +43,7 @@ pub(crate) fn chart_units(brep: &Brep, surface: Reference) -> [ParamUnit; 2] {
 }
 
 fn chart_lengths(brep: &Brep, surface: Reference) -> [bool; 2] {
-    chart_units(brep, surface).map(|unit| unit == ParamUnit::Length)
+    chart_units(brep, surface).map(|unit| unit == ParameterUnit::Length)
 }
 
 fn surface_length_params(kind: SurfaceKind) -> &'static [usize] {
@@ -93,7 +91,7 @@ impl Brep {
         for edge in &mut out.edges {
             if edge
                 .curve
-                .is_some_and(|curve| curve_param_unit(self, curve) == ParamUnit::Length)
+                .is_some_and(|curve| curve_param_unit(self, curve) == ParameterUnit::Length)
             {
                 divide_point(&mut edge.range, divisor);
             }
