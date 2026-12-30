@@ -19,7 +19,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
         let geometry = &self.input.ir.geometry;
         let pass = self.pass("measurement box allowance")?;
         let placements = self.body_placements()?;
-        let placement_of = |body: Option<&str>| placement_in(&placements, body);
 
         let mut needed_faces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut needed_edges: BTreeSet<&'ir str> = BTreeSet::new();
@@ -32,6 +31,31 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 needed_edges.extend(self.owners.face_edges(face));
             }
         }
+
+        let surfaces =
+            self.procedural_surfaces(&needed_faces, &needed_edges, std::iter::empty())?;
+        let sampled = self.sample_procedural(ctx, surfaces)?;
+        if !sampled.is_empty() {
+            let prepared = MeasureSession {
+                input: self.input,
+                options: self.options.clone(),
+                owners: self.owners.with_samples(&sampled),
+            };
+            return prepared.boxes_in(ctx, &pass, &placements, needed_faces, needed_edges);
+        }
+        self.boxes_in(ctx, &pass, &placements, needed_faces, needed_edges)
+    }
+
+    fn boxes_in(
+        &self,
+        ctx: &DecodeContext<'_>,
+        pass: &crate::budget::PassAllowance,
+        placements: &FastMap<&'ir str, crate::failure::Outcome<crate::cached_values::Placement>>,
+        needed_faces: BTreeSet<&'ir str>,
+        needed_edges: BTreeSet<&'ir str>,
+    ) -> Result<Vec<BodyBox>, ResourceLimit> {
+        let geometry = &self.input.ir.geometry;
+        let placement_of = |body: Option<&str>| placement_in(placements, body);
 
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
             fast_map_with_capacity(needed_edges.len());

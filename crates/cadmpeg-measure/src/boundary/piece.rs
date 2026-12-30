@@ -272,7 +272,11 @@ impl<'ir> Piece<'ir> {
             }
             count *= 2;
         }
-        Ok(self)
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationWorkExhausted,
+            None,
+            "the piece's parameter image could not be unwrapped within the sample cap",
+        ))
     }
 
     fn pcurve_uv(&self, raw: [f64; 2], t: f64) -> [f64; 2] {
