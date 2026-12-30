@@ -35,6 +35,7 @@ use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{MemberPart, WalkedEntity, WalkedSweepCurve};
 use crate::classification::FeatureClass;
+use crate::design_read::SweepPath;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
@@ -389,6 +390,16 @@ fn edge_path(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     Some(reader.selection(edges))
 }
 
+/// Whether `path` has picks, each with a name in the design.
+fn names_its_curves(path: &OrderedSelection) -> bool {
+    let Picks::Named(picks) = &path.picks else {
+        return false;
+    };
+    let picks = picks.as_slice();
+    let native = |pick: &Picked| matches!(pick.target, PickTarget::Native { .. });
+    !picks.is_empty() && !picks.iter().any(native)
+}
+
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
@@ -459,47 +470,45 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     let path_record = path;
-    let path = path.and_then(|path| {
-        use crate::design_read::SweepPath;
-        match context.sweep_paths.get(&reader.record.id) {
-            Some(SweepPath::Planar(ids)) => {
-                let picks = ids.iter().map(|id| {
-                    let id = context
-                        .merged
-                        .iter()
-                        .find(|(dropped, _)| dropped.id == *id)
-                        .map_or(id, |(_, kept)| kept);
-                    context
-                        .entities
-                        .iter()
-                        .any(|entity| entity.id == *id)
-                        .then(|| Picked::new(PickTarget::SketchEntity(id.clone())))
-                });
-                Some(named(picks).map(|picks| reader.selection(picks)))
-            }
-            Some(SweepPath::Spatial(ids)) => {
-                let picks = ids.iter().map(|id| {
-                    context
-                        .spatial
-                        .iter()
-                        .flat_map(|sketch| &sketch.entities)
-                        .any(|entity| entity.id == *id)
-                        .then(|| Picked::new(PickTarget::SpatialSketchEntity(id.clone())))
-                });
-                Some(named(picks).map(|picks| reader.selection(picks)))
-            }
-            Some(SweepPath::Unread) => Some(None),
-            Some(SweepPath::Direct) => reader.chain(path).map(Some),
-            None if stored.is_some()
-                && (reader.sketch_of(path).is_some()
-                    || context.spatial.iter().any(|sketch| {
-                        context.features.get(path) == Some(&sketch.sketch.owner)
-                    })) =>
-            {
-                Some(None)
-            }
-            None => reader.chain(path).map(Some),
+    let path = path.and_then(|path| match context.sweep_paths.get(&reader.record.id) {
+        Some(SweepPath::Planar(ids)) => {
+            let picks = ids.iter().map(|id| {
+                let id = context
+                    .merged
+                    .iter()
+                    .find(|(dropped, _)| dropped.id == *id)
+                    .map_or(id, |(_, kept)| kept);
+                context
+                    .entities
+                    .iter()
+                    .any(|entity| entity.id == *id)
+                    .then(|| Picked::new(PickTarget::SketchEntity(id.clone())))
+            });
+            Some(named(picks).map(|picks| reader.selection(picks)))
         }
+        Some(SweepPath::Spatial(ids)) => {
+            let picks = ids.iter().map(|id| {
+                context
+                    .spatial
+                    .iter()
+                    .flat_map(|sketch| &sketch.entities)
+                    .any(|entity| entity.id == *id)
+                    .then(|| Picked::new(PickTarget::SpatialSketchEntity(id.clone())))
+            });
+            Some(named(picks).map(|picks| reader.selection(picks)))
+        }
+        Some(SweepPath::Unread | SweepPath::Retained(_)) => Some(None),
+        Some(SweepPath::Direct) => reader.chain(path).map(Some),
+        None if stored.is_some()
+            && (reader.sketch_of(path).is_some()
+                || context
+                    .spatial
+                    .iter()
+                    .any(|sketch| context.features.get(path) == Some(&sketch.sketch.owner))) =>
+        {
+            Some(None)
+        }
+        None => reader.chain(path).map(Some),
     });
     let unsettled = walked_path.filter(|_| !matches!(path, Some(Some(_))));
     let curve = unsettled
@@ -536,6 +545,12 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     }
     .or_else(|| edge_path(&mut reader))
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
+    if let Some(SweepPath::Retained(clause)) = context.sweep_paths.get(&reader.record.id) {
+        if !names_its_curves(&path) {
+            let retained = (reader.feature.id.clone(), clause.clone());
+            reader.out.retained_paths.push(retained);
+        }
+    }
     let helix = if path_mismatch {
         None
     } else {

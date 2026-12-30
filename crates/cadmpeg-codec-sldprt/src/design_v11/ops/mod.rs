@@ -81,6 +81,8 @@ pub(super) struct Out {
     split_line_ways: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     sweep_paths: Vec<FeatureId>,
+    /// The sweeps that keep records of their path native, each with a clause that names them.
+    retained_paths: Vec<(FeatureId, String)>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     /// The surface features whose closing words or boxes are read.
@@ -457,6 +459,16 @@ impl Out {
                 NamedCount::of(features)
             )),
             );
+        }
+        for (place, (feature, clause)) in self.retained_paths.iter().enumerate() {
+            let earlier = self.retained_paths.iter().take(place);
+            if !earlier
+                .clone()
+                .any(|(other, held)| other == feature && held == clause)
+            {
+                let text = format!("{feature} retains {clause}.");
+                notes.push(SldprtLossCode::FeatureSweepPathRetained.note(text));
+            }
         }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
