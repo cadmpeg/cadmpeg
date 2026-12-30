@@ -572,6 +572,58 @@ fn an_end_without_a_selected_face_of_its_own_history_is_in_the_other_component()
 }
 
 #[test]
+fn an_end_keeps_its_own_history_where_it_selects_faces_or_a_stored_plane_agrees() {
+    let from_face = || TravelStart::Faces {
+        group: format!("{GROUP}0"),
+        offset: 0.0,
+    };
+    for (start, height, cap, selected, is_elsewhere) in [
+        (TravelStart::ProfilePlane, 3.0, 3.0, &[][..], false),
+        (TravelStart::ProfilePlane, 3.0, 5.0, &[], true),
+        (TravelStart::ProfilePlane, 0.0, 0.0, &[], true),
+        (TravelStart::ProfilePlane, 3.0, 5.0, &[600, 601], false),
+        (from_face(), 3.0, 3.0, &[], false),
+        (from_face(), 3.0, 5.0, &[], true),
+    ] {
+        let case = format!("{start:?} {height} {cap} {selected:?}");
+        let mut before = AsmHistoricalTopology::default();
+        add_plane(&mut before, 600, height);
+        let mut after = before.clone();
+        add_plane(&mut after, 501, cap);
+        let own = history("b", vec![state(2, after), state(1, before)]);
+        let mut operand = operand();
+        operand.recipe_references[0].candidate_faces =
+            vec![cadmpeg_f3d_native::ids::brep_face_id(600)];
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = selected.to_vec();
+        let end = TravelEnd::Faces {
+            group: GROUP.into(),
+            offset: Some(0.0),
+        };
+        let travel = ExtrudeTravel {
+            start,
+            ..travel(DesignExtrudeOperation::NewBody, TravelSides::One(end))
+        };
+        let limit = (travel, DesignExtrudeFaceRole::Termination);
+        let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
+        let faces = run_travel(
+            OWN,
+            std::slice::from_ref(&source),
+            &[other_component(), own],
+            &mut operand,
+            (limit, AUTHORED),
+            &Withdrawn::new(),
+        );
+        let read = faces
+            .iter()
+            .map(|(_, face)| (face.face.slot, face.by_own_name));
+        let expected = is_elsewhere.then_some((100, true));
+        assert_eq!(read.collect::<Vec<_>>(), Vec::from_iter(expected), "{case}");
+        assert_eq!(operand.resolved_face_slots, selected, "{case}");
+    }
+}
+
+#[test]
 fn a_two_sided_extrude_keeps_the_face_that_its_own_history_names() {
     let mut operand = operand();
     operand.recipe_references[0].candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(500)];

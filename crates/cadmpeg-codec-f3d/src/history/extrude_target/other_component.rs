@@ -202,7 +202,8 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
 /// The places of `inputs`, where the end of a one-sided Extrude is confirmed
 /// whose recipe names a face of the history of the Extrude, and also names a
 /// face of the other component with which a stored end cap agrees. An end whose
-/// operand selects no face in the history of the Extrude is in the other
+/// operand selects no face in the history of the Extrude, and whose recipe
+/// names no face there with which a stored plane agrees, is in the other
 /// component too, where its recipe names a face there. The operand of such an
 /// end keeps no face until [`bind`] gives back the copy of the target that the
 /// history of the Extrude can hold.
@@ -239,7 +240,10 @@ pub(crate) fn confirm(
             let read = (group, &*places, limit);
             let face = inputs.entered_face(extrusion, read, operand, &ordinals, &mut charged)?;
             let own = selected_slot(operand);
-            if face.is_some_and(|(_, agrees)| agrees || own.is_none()) {
+            let selects_none =
+                operand.resolved_face_slots.is_empty() && operand.resolved_active_face.is_none();
+            let unproven = || selects_none && !inputs.ends_at_named(extrusion, operand, limit);
+            if face.is_some_and(|(_, agrees)| agrees || unproven()) {
                 places.confirmed = Some(ConfirmedEnd {
                     own_copy: own.filter(|slot| inputs.ends_at_own(extrusion, *slot, limit)),
                 });
@@ -285,6 +289,52 @@ impl Inputs<'_> {
             let before = history.topology(&history.states()[state.previous])?;
             let target = end_plane(&before, slot, offset?)?;
             Some(self.ends_at(&self.caps(extrusion), target, offset?))
+        };
+        read().unwrap_or_default()
+    }
+
+    /// Whether a plane that `extrusion` makes or changes agrees, as its end,
+    /// with a face of the state before it that `operand` names in its own
+    /// component. The plane where the Extrude starts is none, where it reads.
+    fn ends_at_named(
+        &self,
+        extrusion: &Extrusion<'_>,
+        operand: &DesignFaceOperand,
+        limit: FaceLimit,
+    ) -> bool {
+        let read = || {
+            let FaceLimit::End(Some(offset)) = limit else {
+                return None;
+            };
+            let frame = profile_frame(&extrusion.profile, self.sketches)?;
+            let normal = frame.normal.get();
+            let sweep = normal.unit()?;
+            let height = extrusion.travel.start_height();
+            let start = height.map(|height| frame.origin.get().translated(normal, height));
+            let state =
+                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+            let history = &self.histories[state.history];
+            let current = &history.states()[state.state];
+            let previous = &history.states()[state.previous];
+            let (before, after) = history.topology(previous).zip(history.topology(current))?;
+            let tolerances = (self.linear_tolerance, self.angular_tolerance);
+            let caps = changed_faces(history, current, previous)?
+                .into_iter()
+                .filter_map(|slot| exact_plane(&after, slot))
+                .filter(|cap| {
+                    start.is_none_or(|start| crosses_travel(cap, start, sweep, tolerances))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut named = operand
+                .recipe_references
+                .iter()
+                .flat_map(effective_faces)
+                .filter_map(|face| stable_ref(face.as_str()));
+            Some(named.any(|slot| {
+                end_plane(&before, slot, offset)
+                    .is_some_and(|target| self.ends_at(&caps, target, offset))
+            }))
         };
         read().unwrap_or_default()
     }
