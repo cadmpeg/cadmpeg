@@ -208,9 +208,9 @@ fn next_hole(history: &crate::records::FeatureHistory, source: u32) -> Option<u3
         .min()
 }
 
-fn claimed_once<'a, H>(
-    pairs: Vec<(H, &'a crate::records::Feature)>,
-) -> Vec<(H, &'a crate::records::Feature)> {
+fn claimed_once<H>(
+    pairs: Vec<(H, &crate::records::Feature)>,
+) -> Vec<(H, &crate::records::Feature)> {
     let once =
         cadmpeg_core::decode::unique_keys(pairs.iter().map(|(_, profile)| profile.id.as_str()));
     pairs

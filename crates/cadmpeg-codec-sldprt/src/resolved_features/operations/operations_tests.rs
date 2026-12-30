@@ -316,6 +316,22 @@ fn trailer_lane(object_id: u32, trailer: &[u8]) -> (FeatureInputLane, FeatureInp
 
 #[test]
 fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect()
+    }
     let lane_with_code = |id: &str, code: u32| {
         let mut payload = vec![0; 40];
         payload[6..10].copy_from_slice(&code.to_le_bytes());
@@ -364,22 +380,6 @@ fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
     };
     let join = lane_with_code("join", 6);
     let other = lane_with_code("other", 9);
-    fn names(
-        lanes: &[FeatureInputLane],
-    ) -> Vec<(
-        &FeatureInputLane,
-        crate::resolved_features::scalars::FeatureObjectNames<'_>,
-    )> {
-        lanes
-            .iter()
-            .map(|lane| {
-                (
-                    lane,
-                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
-                )
-            })
-            .collect()
-    }
     assert_eq!(
         super::revolution_operation_of(&record, &names(std::slice::from_ref(&join)), Some(8)),
         Some(Stated::Join)
