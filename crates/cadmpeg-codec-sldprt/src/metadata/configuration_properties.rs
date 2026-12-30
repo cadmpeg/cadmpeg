@@ -94,6 +94,16 @@ pub(super) fn append(
                         refused => losses.push(refusal(owner, name, &refused)),
                     }
                 }
+                for pid in table.unnamed_pids() {
+                    losses.push(
+                        SldprtLossCode::MetadataConfigurationPropertyValueUnsupported.note(
+                            format!(
+                                "Configuration-property {} PID {pid} has no dictionary name.",
+                                owner.source_stream().as_str()
+                            ),
+                        ),
+                    );
+                }
             }
             Err(error @ CodecError::NotImplemented(_)) => losses.push(
                 SldprtLossCode::MetadataConfigurationPropertyCarrierUnsupported.note(format!(

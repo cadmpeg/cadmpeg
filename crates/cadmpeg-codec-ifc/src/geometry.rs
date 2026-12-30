@@ -6,11 +6,29 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
 
+use crate::brep::{
+    decode_advanced_brep, decode_surface_geometry, reference_surface_normal, BrepOutcome,
+};
+use crate::clipping::{clip_mesh_by_half_space, clip_mesh_by_polygonal_bounded_half_space};
+use crate::curves::{
+    decode_curve_2d, decode_curve_3d, decode_profile_2d, trim_directrix_3d, Profile2D,
+};
+pub(crate) use crate::geom_math::RawMesh;
+use crate::geom_math::{
+    axis2_placement_any, bridge_holes_2d, cartesian_point_3d, cross, direction_3d, dot,
+    ear_clip_2d, fallback_x_for_z, normalize, one_based_index, one_based_usize,
+    orthonormal_xy_from_z, project_polygon_to_2d, read_point_list_3d, read_vec3_list, scale,
+    signed_area_2d, sub, to_finite_point, to_finite_vector, Vec2, Vec3, CIRCLE_SEGMENTS,
+    MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
+};
 use crate::loss::IfcLossCode;
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -20,32 +38,15 @@ const MAX_PLACEMENT_DEPTH: usize = 64;
 // resource-cap: MAX_MAP_DEPTH = 1
 const MAX_MAP_DEPTH: usize = 16;
 
-const CIRCLE_SEGMENTS: u32 = 32;
+// resource-cap: MAX_BOOLEAN_DEPTH = 1
+const MAX_BOOLEAN_DEPTH: usize = 16;
 
 const MIN_AFFINE_DETERMINANT: f64 = 1e-18;
-const MIN_UNIT_VECTOR_LEN: f64 = 1e-12;
 const MIN_SCALE_FACTOR: f64 = 1e-15;
-const MIN_NORMAL_LEN: f64 = 1e-15;
-const MIN_EAR_CROSS_2D: f64 = 1e-12;
-const BARYCENTRIC_EDGE_TOLERANCE: f64 = 1e-12;
-const COINCIDENT_POINT_SQ_2D: f64 = 1e-18;
-
-// resource-cap: MAX_MESH_VERTICES = 4
-const MAX_MESH_VERTICES: usize = 2_000_000;
-
-// resource-cap: MAX_MESH_TRIANGLES = 4
-const MAX_MESH_TRIANGLES: usize = 4_000_000;
-
-pub(crate) type Vec3 = [f64; 3];
-pub(crate) type Vec2 = [f64; 2];
-
-/// Decoded triangle mesh payload before admission into `cadmpeg_ir::tessellation::Tessellation`.
-#[derive(Debug, Clone)]
-pub(crate) struct RawMesh {
-    pub(crate) vertices: Vec<FinitePoint3>,
-    pub(crate) triangles: Vec<[u32; 3]>,
-    pub(crate) normals: Option<Vec<FiniteVector3>>,
-}
+const MIN_REVOLVE_ANGLE_RAD: f64 = 1e-9;
+const FULL_REVOLVE_TOL_RAD: f64 = 1e-6;
+const MIN_INNER_RADIUS_MM: f64 = 1e-9;
+const COINCIDENT_POINT_SQ_3D: f64 = 1e-18;
 
 /// One decoded 3D representation item belonging to an `IFCSHAPEREPRESENTATION`.
 #[derive(Debug, Clone)]
@@ -53,6 +54,10 @@ pub(crate) enum DecodedItem {
     Mesh {
         item_id: u64,
         mesh: RawMesh,
+    },
+    Brep {
+        item_id: u64,
+        body_id: BodyId,
     },
     Mapped {
         item_id: u64,
@@ -208,78 +213,6 @@ pub(crate) fn affine_inverse(tf: Transform) -> Option<Transform> {
     ])
 }
 
-/// Decodes `IFCAXIS2PLACEMENT3D` or `IFCAXIS2PLACEMENT2D` into a CADIR `Transform`.
-pub(crate) fn axis2_placement_any(
-    graph: &EntityGraph,
-    id: u64,
-    length_to_mm: f64,
-) -> Option<Transform> {
-    let rec = graph.get(id)?;
-    match rec.type_name.as_str() {
-        "IFCAXIS2PLACEMENT3D" => axis2_placement_3d(graph, rec, length_to_mm),
-        "IFCAXIS2PLACEMENT2D" => {
-            let (origin, x_dir, y_dir) = axis2_placement_2d(graph, rec, length_to_mm);
-            Transform::affine([
-                [x_dir[0], y_dir[0], 0.0, origin[0]],
-                [x_dir[1], y_dir[1], 0.0, origin[1]],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-        }
-        _ => None,
-    }
-}
-
-/// Constructs a right-handed orthonormal frame from `IFCAXIS2PLACEMENT3D`
-/// per ISO 16739-1 (default `Z=(0,0,1)`, `X=(1,0,0)`).
-pub(crate) fn axis2_placement_3d(
-    graph: &EntityGraph,
-    rec: &EntityRecord,
-    length_to_mm: f64,
-) -> Option<Transform> {
-    let origin = rec
-        .ref_arg(0)
-        .and_then(|id| cartesian_point_3d(graph, id, length_to_mm))
-        .unwrap_or([0.0, 0.0, 0.0]);
-    let raw_z = rec
-        .ref_arg(1)
-        .and_then(|id| direction_3d(graph, id))
-        .unwrap_or([0.0, 0.0, 1.0]);
-    let z = normalize(raw_z).unwrap_or([0.0, 0.0, 1.0]);
-    let raw_x = rec
-        .ref_arg(2)
-        .and_then(|id| direction_3d(graph, id))
-        .unwrap_or_else(|| fallback_x_for_z(z));
-    let (x, y) = orthonormal_xy_from_z(z, raw_x);
-    Transform::affine([
-        [x[0], y[0], z[0], origin[0]],
-        [x[1], y[1], z[1], origin[1]],
-        [x[2], y[2], z[2], origin[2]],
-    ])
-}
-
-fn axis2_placement_2d(
-    graph: &EntityGraph,
-    rec: &EntityRecord,
-    length_to_mm: f64,
-) -> (Vec2, Vec2, Vec2) {
-    let origin = rec
-        .ref_arg(0)
-        .and_then(|id| cartesian_point_2d(graph, id, length_to_mm))
-        .unwrap_or([0.0, 0.0]);
-    let raw_x = rec
-        .ref_arg(1)
-        .and_then(|id| direction_2d(graph, id))
-        .unwrap_or([1.0, 0.0]);
-    let x_len = (raw_x[0] * raw_x[0] + raw_x[1] * raw_x[1]).sqrt();
-    let x = if x_len.is_finite() && x_len > MIN_UNIT_VECTOR_LEN {
-        [raw_x[0] / x_len, raw_x[1] / x_len]
-    } else {
-        [1.0, 0.0]
-    };
-    let y = [-x[1], x[0]];
-    (origin, x, y)
-}
-
 /// Decodes `IFCCARTESIANTRANSFORMATIONOPERATOR3D` and
 /// `IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM` into a CADIR `Transform`.
 pub(crate) fn cartesian_transformation_operator_3d(
@@ -341,27 +274,32 @@ pub(crate) fn cartesian_transformation_operator_3d(
 }
 
 /// Mutable state passed through recursive representation decoding.
-pub(crate) struct RepDecodeState<'a> {
+pub(crate) struct RepDecodeState<'a, 'ctx, 'arena> {
+    pub(crate) ctx: &'a DecodeContext<'ctx>,
+    pub(crate) ir: &'a mut CadIr,
+    pub(crate) owner_name: Option<&'a str>,
     pub(crate) graph: &'a EntityGraph,
     pub(crate) length_to_mm: f64,
+    pub(crate) angle_to_rad: f64,
     pub(crate) visiting_maps: BTreeSet<u64>,
     pub(crate) losses: &'a mut Vec<LossNote>,
     pub(crate) unsupported_counts: &'a mut BTreeMap<String, usize>,
+    pub(crate) _marker: std::marker::PhantomData<&'arena ()>,
 }
 
 /// Decodes all 3D geometry items attached to a product's `IFCPRODUCTDEFINITIONSHAPE`.
 pub(crate) fn decode_product_shape(
     shape_id: u64,
-    state: &mut RepDecodeState<'_>,
-) -> Vec<DecodedItem> {
+    state: &mut RepDecodeState<'_, '_, '_>,
+) -> Result<Vec<DecodedItem>, cadmpeg_core::CodecError> {
     let Some(shape) = state.graph.get(shape_id) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if shape.type_name != "IFCPRODUCTDEFINITIONSHAPE" {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let Some(rep_refs) = shape.list_arg(2) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut items = Vec::new();
     for rep_ref in rep_refs {
@@ -377,9 +315,9 @@ pub(crate) fn decode_product_shape(
         if !is_3d_representation(rep) {
             continue;
         }
-        decode_shape_representation(rep, 0, state, &mut items);
+        decode_shape_representation(rep, 0, state, &mut items)?;
     }
-    items
+    Ok(items)
 }
 
 /// Decodes all items of one `IFCSHAPEREPRESENTATION` (used directly for
@@ -387,17 +325,17 @@ pub(crate) fn decode_product_shape(
 pub(crate) fn decode_representation_items(
     rep_id: u64,
     depth: usize,
-    state: &mut RepDecodeState<'_>,
-) -> Vec<DecodedItem> {
+    state: &mut RepDecodeState<'_, '_, '_>,
+) -> Result<Vec<DecodedItem>, cadmpeg_core::CodecError> {
     let Some(rep) = state.graph.get(rep_id) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if rep.type_name != "IFCSHAPEREPRESENTATION" {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut items = Vec::new();
-    decode_shape_representation(rep, depth, state, &mut items);
-    items
+    decode_shape_representation(rep, depth, state, &mut items)?;
+    Ok(items)
 }
 
 fn is_3d_representation(rep: &EntityRecord) -> bool {
@@ -444,11 +382,11 @@ fn is_3d_representation(rep: &EntityRecord) -> bool {
 fn decode_shape_representation(
     rep: &EntityRecord,
     depth: usize,
-    state: &mut RepDecodeState<'_>,
+    state: &mut RepDecodeState<'_, '_, '_>,
     out: &mut Vec<DecodedItem>,
-) {
+) -> Result<(), cadmpeg_core::CodecError> {
     let Some(item_refs) = rep.list_arg(3) else {
-        return;
+        return Ok(());
     };
     for item_ref in item_refs {
         let Some(item_id) = item_ref.as_ref_id() else {
@@ -477,11 +415,6 @@ fn decode_shape_representation(
                 }
             }
             "IFCFACETEDBREP" | "IFCFACETEDBREPWITHVOIDS" => {
-                if item.type_name == "IFCFACETEDBREPWITHVOIDS" {
-                    state.losses.push(IfcLossCode::GeometryUnsupported.note(format!(
-                        "IFCFACETEDBREPWITHVOIDS #{item_id}: inner voids skipped; outer shell decoded"
-                    )));
-                }
                 match decode_faceted_brep(state.graph, item, state.length_to_mm) {
                     Ok(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
                     Err(msg) => state.losses.push(
@@ -490,12 +423,143 @@ fn decode_shape_representation(
                     ),
                 }
             }
+            "IFCSHELLBASEDSURFACEMODEL" | "IFCFACEBASEDSURFACEMODEL" => {
+                match decode_surface_model(state.graph, item, state.length_to_mm) {
+                    Ok(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    Err(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("{} #{item_id}: {msg}", item.type_name)),
+                    ),
+                }
+            }
             "IFCEXTRUDEDAREASOLID" => {
-                match decode_extruded_area_solid(state.graph, item, state.length_to_mm) {
+                match decode_extruded_area_solid(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
                     Ok(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
                     Err(msg) => state.losses.push(
                         IfcLossCode::GeometryInvalid
                             .note(format!("IFCEXTRUDEDAREASOLID #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            "IFCREVOLVEDAREASOLID" => {
+                match decode_revolved_area_solid(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
+                    Ok(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    Err(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCREVOLVEDAREASOLID #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            "IFCADVANCEDBREP" | "IFCADVANCEDBREPWITHVOIDS" => {
+                match decode_advanced_brep(
+                    state.ctx,
+                    state.ir,
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                    state.owner_name,
+                )? {
+                    BrepOutcome::Emitted(body_id) => {
+                        out.push(DecodedItem::Brep { item_id, body_id });
+                    }
+                    BrepOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("{} ({reason})", item.type_name))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    BrepOutcome::Invalid(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("{} #{item_id}: {msg}", item.type_name)),
+                    ),
+                }
+            }
+            "IFCFIXEDREFERENCESWEPTAREASOLID" => {
+                match decode_fixed_reference_swept_area_solid(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
+                    Ok(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    Err(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCFIXEDREFERENCESWEPTAREASOLID #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            "IFCSURFACECURVESWEPTAREASOLID" => {
+                match decode_surface_curve_swept_area_solid(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
+                    SolidOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    SolidOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("IFCSURFACECURVESWEPTAREASOLID ({reason})"))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    SolidOutcome::Invalid(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCSURFACECURVESWEPTAREASOLID #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            "IFCSWEPTDISKSOLID" => {
+                match decode_swept_disk_solid(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                ) {
+                    Ok(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    Err(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCSWEPTDISKSOLID #{item_id}: {msg}")),
+                    ),
+                }
+            }
+            "IFCBOOLEANCLIPPINGRESULT" => {
+                match decode_boolean_clipping_result(
+                    state.graph,
+                    item,
+                    state.length_to_mm,
+                    state.angle_to_rad,
+                    0,
+                ) {
+                    SolidOutcome::Mesh(mesh) => out.push(DecodedItem::Mesh { item_id, mesh }),
+                    SolidOutcome::Unsupported(reason) => {
+                        let entry = state
+                            .unsupported_counts
+                            .entry(format!("IFCBOOLEANCLIPPINGRESULT ({reason})"))
+                            .or_insert(0);
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
+                    }
+                    SolidOutcome::Invalid(msg) => state.losses.push(
+                        IfcLossCode::GeometryInvalid
+                            .note(format!("IFCBOOLEANCLIPPINGRESULT #{item_id}: {msg}")),
                     ),
                 }
             }
@@ -561,6 +625,7 @@ fn decode_shape_representation(
             }
         }
     }
+    Ok(())
 }
 
 /// Decodes `IFCTRIANGULATEDFACESET`.
@@ -716,21 +781,133 @@ fn decode_polygonal_face_set(
     })
 }
 
-/// Decodes `IFCFACETEDBREP` (or outer shell of `IFCFACETEDBREPWITHVOIDS`).
+/// Decodes `IFCFACETEDBREP` and `IFCFACETEDBREPWITHVOIDS` (outer + inward-facing void shells).
 fn decode_faceted_brep(
     graph: &EntityGraph,
     item: &EntityRecord,
     length_to_mm: f64,
 ) -> Result<RawMesh, &'static str> {
-    let shell_id = item.ref_arg(0).ok_or("missing Outer shell reference")?;
-    let shell = graph.get(shell_id).ok_or("shell entity not found")?;
-    if shell.type_name != "IFCCLOSEDSHELL" && shell.type_name != "IFCOPENSHELL" {
-        return Err("expected IFCCLOSEDSHELL or IFCOPENSHELL");
-    }
-    let face_refs = shell.list_arg(0).ok_or("shell missing CfsFaces list")?;
+    let outer_id = item.ref_arg(0).ok_or("missing Outer shell reference")?;
     let mut raw_pts: Vec<Vec3> = Vec::new();
     let mut pt_index: BTreeMap<u64, usize> = BTreeMap::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
+
+    append_shell_faces(
+        graph,
+        outer_id,
+        length_to_mm,
+        false,
+        &mut raw_pts,
+        &mut pt_index,
+        &mut triangles,
+    )?;
+
+    if item.type_name == "IFCFACETEDBREPWITHVOIDS" {
+        if let Some(void_refs) = item.list_arg(1) {
+            for void_ref in void_refs {
+                let Some(void_id) = void_ref.as_ref_id() else {
+                    continue;
+                };
+                let start_tri = triangles.len();
+                let mut void_pt_index: BTreeMap<u64, usize> = BTreeMap::new();
+                if append_shell_faces(
+                    graph,
+                    void_id,
+                    length_to_mm,
+                    false,
+                    &mut raw_pts,
+                    &mut void_pt_index,
+                    &mut triangles,
+                )
+                .is_ok()
+                {
+                    // Ensure void cavity triangles face inward (negative signed volume).
+                    let void_slice = &mut triangles[start_tri..];
+                    if signed_volume_of_triangles(&raw_pts, void_slice) > 0.0 {
+                        for tri in void_slice {
+                            tri.swap(1, 2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if triangles.is_empty() {
+        return Err("faceted brep produced no triangles");
+    }
+    let vertices = raw_pts
+        .into_iter()
+        .map(to_finite_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("non-finite vertex coordinate")?;
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+/// Decodes `IFCSHELLBASEDSURFACEMODEL` and `IFCFACEBASEDSURFACEMODEL`.
+fn decode_surface_model(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+) -> Result<RawMesh, &'static str> {
+    let shell_refs = item
+        .list_arg(0)
+        .ok_or("missing surface model shells list")?;
+    let mut raw_pts: Vec<Vec3> = Vec::new();
+    let mut pt_index: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+
+    for shell_ref in shell_refs {
+        let Some(shell_id) = shell_ref.as_ref_id() else {
+            continue;
+        };
+        append_shell_faces(
+            graph,
+            shell_id,
+            length_to_mm,
+            true,
+            &mut raw_pts,
+            &mut pt_index,
+            &mut triangles,
+        )?;
+    }
+
+    if triangles.is_empty() {
+        return Err("surface model produced no triangles");
+    }
+    let vertices = raw_pts
+        .into_iter()
+        .map(to_finite_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("non-finite vertex coordinate")?;
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+fn append_shell_faces(
+    graph: &EntityGraph,
+    shell_id: u64,
+    length_to_mm: f64,
+    allow_connected_face_set: bool,
+    raw_pts: &mut Vec<Vec3>,
+    pt_index: &mut BTreeMap<u64, usize>,
+    triangles: &mut Vec<[u32; 3]>,
+) -> Result<(), &'static str> {
+    let shell = graph.get(shell_id).ok_or("shell entity not found")?;
+    let valid = shell.type_name == "IFCCLOSEDSHELL"
+        || shell.type_name == "IFCOPENSHELL"
+        || (allow_connected_face_set && shell.type_name == "IFCCONNECTEDFACESET");
+    if !valid {
+        return Err("expected IFCCLOSEDSHELL, IFCOPENSHELL, or IFCCONNECTEDFACESET");
+    }
+    let face_refs = shell.list_arg(0).ok_or("shell missing CfsFaces list")?;
 
     for face_ref in face_refs {
         let Some(face_id) = face_ref.as_ref_id() else {
@@ -808,40 +985,285 @@ fn decode_faceted_brep(
         }
 
         if let Some(outer) = outer_loop {
-            triangulate_indexed_face(&raw_pts, &outer, &holes, &mut triangles)?;
+            triangulate_indexed_face(raw_pts, &outer, &holes, triangles)?;
             if triangles.len() > MAX_MESH_TRIANGLES {
                 return Err("triangle count exceeds cap");
             }
         }
     }
+    Ok(())
+}
 
-    if triangles.is_empty() {
-        return Err("faceted brep produced no triangles");
+fn signed_volume_of_triangles(pts: &[Vec3], tris: &[[u32; 3]]) -> f64 {
+    let mut sum = 0.0;
+    for tri in tris {
+        let (Ok(i0), Ok(i1), Ok(i2)) = (
+            usize::try_from(tri[0]),
+            usize::try_from(tri[1]),
+            usize::try_from(tri[2]),
+        ) else {
+            continue;
+        };
+        let (Some(&a), Some(&b), Some(&c)) = (pts.get(i0), pts.get(i1), pts.get(i2)) else {
+            continue;
+        };
+        sum += dot(a, cross(b, c));
     }
-    let vertices = raw_pts
+    sum / 6.0
+}
+
+enum SolidOutcome {
+    Mesh(RawMesh),
+    Unsupported(&'static str),
+    Invalid(&'static str),
+}
+
+fn decode_solid_operand(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+    angle_to_rad: f64,
+    depth: usize,
+) -> SolidOutcome {
+    match item.type_name.as_str() {
+        "IFCTRIANGULATEDFACESET" => match decode_triangulated_face_set(graph, item, length_to_mm) {
+            Ok(m) => SolidOutcome::Mesh(m),
+            Err(e) => SolidOutcome::Invalid(e),
+        },
+        "IFCPOLYGONALFACESET" => match decode_polygonal_face_set(graph, item, length_to_mm) {
+            Ok(m) => SolidOutcome::Mesh(m),
+            Err(e) => SolidOutcome::Invalid(e),
+        },
+        "IFCFACETEDBREP" | "IFCFACETEDBREPWITHVOIDS" => {
+            match decode_faceted_brep(graph, item, length_to_mm) {
+                Ok(m) => SolidOutcome::Mesh(m),
+                Err(e) => SolidOutcome::Invalid(e),
+            }
+        }
+        "IFCEXTRUDEDAREASOLID" => {
+            match decode_extruded_area_solid(graph, item, length_to_mm, angle_to_rad) {
+                Ok(m) => SolidOutcome::Mesh(m),
+                Err(e) => SolidOutcome::Invalid(e),
+            }
+        }
+        "IFCREVOLVEDAREASOLID" => {
+            match decode_revolved_area_solid(graph, item, length_to_mm, angle_to_rad) {
+                Ok(m) => SolidOutcome::Mesh(m),
+                Err(e) => SolidOutcome::Invalid(e),
+            }
+        }
+        "IFCSWEPTDISKSOLID" => {
+            match decode_swept_disk_solid(graph, item, length_to_mm, angle_to_rad) {
+                Ok(m) => SolidOutcome::Mesh(m),
+                Err(e) => SolidOutcome::Invalid(e),
+            }
+        }
+        "IFCFIXEDREFERENCESWEPTAREASOLID" => {
+            match decode_fixed_reference_swept_area_solid(graph, item, length_to_mm, angle_to_rad) {
+                Ok(m) => SolidOutcome::Mesh(m),
+                Err(e) => SolidOutcome::Invalid(e),
+            }
+        }
+        "IFCSURFACECURVESWEPTAREASOLID" => {
+            decode_surface_curve_swept_area_solid(graph, item, length_to_mm, angle_to_rad)
+        }
+        "IFCBOOLEANCLIPPINGRESULT" => {
+            decode_boolean_clipping_result(graph, item, length_to_mm, angle_to_rad, depth)
+        }
+        _ => SolidOutcome::Unsupported("unsupported boolean first operand"),
+    }
+}
+
+fn decode_boolean_clipping_result(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+    angle_to_rad: f64,
+    depth: usize,
+) -> SolidOutcome {
+    if depth >= MAX_BOOLEAN_DEPTH {
+        return SolidOutcome::Invalid("boolean clipping nesting exceeded limit");
+    }
+    let op = item.enum_arg(0).unwrap_or("");
+    if op != "DIFFERENCE" {
+        return SolidOutcome::Unsupported("non-DIFFERENCE boolean operator");
+    }
+    let Some(first_id) = item.ref_arg(1) else {
+        return SolidOutcome::Invalid("missing FirstOperand");
+    };
+    let Some(second_id) = item.ref_arg(2) else {
+        return SolidOutcome::Invalid("missing SecondOperand");
+    };
+    let Some(first_rec) = graph.get(first_id) else {
+        return SolidOutcome::Invalid("FirstOperand not found");
+    };
+    let Some(second_rec) = graph.get(second_id) else {
+        return SolidOutcome::Invalid("SecondOperand not found");
+    };
+    let is_bounded = second_rec.type_name == "IFCPOLYGONALBOUNDEDHALFSPACE";
+    if !is_bounded && second_rec.type_name != "IFCHALFSPACESOLID" {
+        return SolidOutcome::Unsupported("non-IFCHALFSPACESOLID clipping operand");
+    }
+    let Some(surface_id) = second_rec.ref_arg(0) else {
+        return SolidOutcome::Invalid("half-space missing BaseSurface");
+    };
+    let Some(surface_rec) = graph.get(surface_id) else {
+        return SolidOutcome::Invalid("BaseSurface not found");
+    };
+    if surface_rec.type_name != "IFCPLANE" {
+        return SolidOutcome::Unsupported("non-planar half-space BaseSurface");
+    }
+    let Some(pos_tf) = surface_rec
+        .ref_arg(0)
+        .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
+    else {
+        return SolidOutcome::Invalid("IFCPLANE missing valid Position");
+    };
+    let rows = pos_tf.rows();
+    let plane_pt = [rows[0][3], rows[1][3], rows[2][3]];
+    let Some(raw_n) = normalize([rows[0][2], rows[1][2], rows[2][2]]) else {
+        return SolidOutcome::Invalid("degenerate IFCPLANE normal");
+    };
+    // ISO 16739-1: AgreementFlag TRUE means BaseSurface normal points AWAY from
+    // half-space material, so DIFFERENCE keeps dot(p - plane_pt, +normal) >= 0.
+    // AgreementFlag FALSE means normal points INTO material, so keep -normal side.
+    let agreement = second_rec.bool_arg(1).unwrap_or(false);
+    let keep_normal = if agreement {
+        raw_n
+    } else {
+        [-raw_n[0], -raw_n[1], -raw_n[2]]
+    };
+
+    let Some(next_depth) = depth.checked_add(1) else {
+        return SolidOutcome::Invalid("boolean clipping nesting exceeded limit");
+    };
+    let base_mesh =
+        match decode_solid_operand(graph, first_rec, length_to_mm, angle_to_rad, next_depth) {
+            SolidOutcome::Mesh(m) => m,
+            other => return other,
+        };
+    if is_bounded {
+        let Some(prism_tf) = second_rec
+            .ref_arg(2)
+            .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
+        else {
+            return SolidOutcome::Invalid("IFCPOLYGONALBOUNDEDHALFSPACE missing Position");
+        };
+        let Some(boundary_id) = second_rec.ref_arg(3) else {
+            return SolidOutcome::Invalid("IFCPOLYGONALBOUNDEDHALFSPACE missing PolygonalBoundary");
+        };
+        let Some(boundary_rec) = graph.get(boundary_id) else {
+            return SolidOutcome::Invalid("PolygonalBoundary entity not found");
+        };
+        let poly_2d = match decode_curve_2d(graph, boundary_rec, length_to_mm, angle_to_rad, 0) {
+            Ok(p) => p,
+            Err(msg) => return SolidOutcome::Invalid(msg),
+        };
+        let pr = prism_tf.rows();
+        let prism_origin = [pr[0][3], pr[1][3], pr[2][3]];
+        let (Some(prism_x), Some(prism_y)) = (
+            normalize([pr[0][0], pr[1][0], pr[2][0]]),
+            normalize([pr[0][1], pr[1][1], pr[2][1]]),
+        ) else {
+            return SolidOutcome::Invalid("degenerate IFCPOLYGONALBOUNDEDHALFSPACE Position");
+        };
+        match clip_mesh_by_polygonal_bounded_half_space(
+            &base_mesh,
+            plane_pt,
+            keep_normal,
+            prism_origin,
+            prism_x,
+            prism_y,
+            &poly_2d,
+        ) {
+            Ok(clipped) => SolidOutcome::Mesh(clipped),
+            Err(msg) => SolidOutcome::Invalid(msg),
+        }
+    } else {
+        match clip_mesh_by_half_space(&base_mesh, plane_pt, keep_normal) {
+            Ok(clipped) => SolidOutcome::Mesh(clipped),
+            Err(msg) => SolidOutcome::Invalid(msg),
+        }
+    }
+}
+
+struct PreparedProfile {
+    all_pts: Vec<Vec2>,
+    outer: Vec<Vec2>,
+    voids: Vec<Vec<Vec2>>,
+    cap_tris: Vec<[usize; 3]>,
+}
+
+/// Normalizes a `Profile2D` so outer loop is CCW and all voids are CW.
+fn prepare_profile_mesh_data(mut profile: Profile2D) -> Result<PreparedProfile, &'static str> {
+    if profile.outer.len() < 3 {
+        return Err("profile has fewer than 3 vertices");
+    }
+    if signed_area_2d(&profile.outer) < 0.0 {
+        profile.outer.reverse();
+    }
+    let mut voids = Vec::new();
+    for mut v in profile.voids {
+        if v.len() < 3 {
+            continue;
+        }
+        if signed_area_2d(&v) > 0.0 {
+            v.reverse();
+        }
+        voids.push(v);
+    }
+
+    // Build combined vertex table: outer vertices first, then each void ring sequentially.
+    let mut all_pts: Vec<Vec2> = profile.outer.clone();
+    let outer_ids: Vec<usize> = (0..profile.outer.len()).collect();
+    let mut holes_for_bridge: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::with_capacity(voids.len());
+    for v in &voids {
+        let base = all_pts.len();
+        let mut h_ids = Vec::with_capacity(v.len());
+        for (i, &p) in v.iter().enumerate() {
+            all_pts.push(p);
+            h_ids.push(base.checked_add(i).ok_or("vertex index overflow")?);
+        }
+        holes_for_bridge.push((v.clone(), h_ids));
+    }
+
+    let (merged_2d, merged_ids) = if holes_for_bridge.is_empty() {
+        (profile.outer.clone(), outer_ids)
+    } else {
+        bridge_holes_2d(profile.outer.clone(), outer_ids, holes_for_bridge)
+    };
+    let raw_cap = ear_clip_2d(&merged_2d);
+    if raw_cap.is_empty() {
+        return Err("profile triangulation produced no triangles");
+    }
+    let cap_tris = raw_cap
         .into_iter()
-        .map(to_finite_point)
-        .collect::<Option<Vec<_>>>()
-        .ok_or("non-finite vertex coordinate")?;
-    Ok(RawMesh {
-        vertices,
-        triangles,
-        normals: None,
+        .map(|[a, b, c]| [merged_ids[a], merged_ids[b], merged_ids[c]])
+        .collect();
+    Ok(PreparedProfile {
+        all_pts,
+        outer: profile.outer,
+        voids,
+        cap_tris,
     })
 }
 
-/// Decodes `IFCEXTRUDEDAREASOLID` into a closed watertight triangle mesh.
+/// Decodes `IFCEXTRUDEDAREASOLID` (including hollow & voided profiles) into a closed triangle mesh.
 fn decode_extruded_area_solid(
     graph: &EntityGraph,
     item: &EntityRecord,
     length_to_mm: f64,
+    angle_to_rad: f64,
 ) -> Result<RawMesh, &'static str> {
     let profile_id = item.ref_arg(0).ok_or("missing SweptArea reference")?;
     let profile_rec = graph.get(profile_id).ok_or("profile entity not found")?;
-    let outer_2d = decode_profile_2d(graph, profile_rec, length_to_mm)?;
-    if outer_2d.len() < 3 {
-        return Err("extrusion profile has fewer than 3 vertices");
-    }
+    let profile = decode_profile_2d(graph, profile_rec, length_to_mm, angle_to_rad)?;
+    let PreparedProfile {
+        all_pts: all_2d,
+        outer: outer_ring,
+        voids: void_rings,
+        cap_tris,
+    } = prepare_profile_mesh_data(profile)?;
 
     let position = item
         .ref_arg(1)
@@ -858,16 +1280,7 @@ fn decode_extruded_area_solid(
         return Err("extrusion Depth must be finite and positive");
     }
 
-    let mut ring = outer_2d;
-    // Ensure positive signed area (CCW in profile XY plane).
-    if signed_area_2d(&ring) < 0.0 {
-        ring.reverse();
-    }
-    let cap_tris = ear_clip_2d(&ring);
-    if cap_tris.is_empty() {
-        return Err("extrusion profile triangulation produced no triangles");
-    }
-    let n = ring.len();
+    let n = all_2d.len();
     let total_verts = n.checked_mul(2).ok_or("vertex count overflow")?;
     if total_verts > MAX_MESH_VERTICES {
         return Err("vertex count exceeds cap");
@@ -876,14 +1289,14 @@ fn decode_extruded_area_solid(
     let mut vertices = Vec::with_capacity(total_verts);
     let offset = scale(dir, depth);
     // Bottom ring (indices 0..n)
-    for &[x, y] in &ring {
+    for &[x, y] in &all_2d {
         let wp = position
             .apply_point(Point3::new(x, y, 0.0))
             .ok_or("non-finite transformed bottom vertex")?;
         vertices.push(wp);
     }
     // Top ring (indices n..2n)
-    for &[x, y] in &ring {
+    for &[x, y] in &all_2d {
         let wp = position
             .apply_point(Point3::new(x + offset[0], y + offset[1], offset[2]))
             .ok_or("non-finite transformed top vertex")?;
@@ -892,7 +1305,7 @@ fn decode_extruded_area_solid(
 
     let flip = dir[2] < 0.0;
     let mut triangles = Vec::new();
-    // Caps
+    // Caps (already bridged with voids).
     for &[a, b, c] in &cap_tris {
         let a0 = u32::try_from(a).map_err(|_| "vertex index overflow")?;
         let b0 = u32::try_from(b).map_err(|_| "vertex index overflow")?;
@@ -911,26 +1324,41 @@ fn decode_extruded_area_solid(
             triangles.push([a1, b1, c1]);
         }
     }
-    // Side walls
-    for i in 0..n {
-        let next = i
-            .checked_add(1)
-            .ok_or("vertex index overflow")?
-            .checked_rem(n)
-            .ok_or("empty ring")?;
-        let b0 = u32::try_from(i).map_err(|_| "vertex index overflow")?;
-        let b1 = u32::try_from(next).map_err(|_| "vertex index overflow")?;
-        let t0 = u32::try_from(i.checked_add(n).ok_or("vertex index overflow")?)
-            .map_err(|_| "vertex index overflow")?;
-        let t1 = u32::try_from(next.checked_add(n).ok_or("vertex index overflow")?)
-            .map_err(|_| "vertex index overflow")?;
-        if flip {
-            triangles.push([b0, t1, b1]);
-            triangles.push([b0, t0, t1]);
-        } else {
-            triangles.push([b0, b1, t1]);
-            triangles.push([b0, t1, t0]);
+
+    // Side walls for outer CCW ring and every inner CW void ring.
+    // Because outer is CCW and void rings are CW, the exact same winding formula
+    // faces outward on the outer boundary and inward into every void cavity!
+    let mut cursor = 0usize;
+    let mut rings_len = vec![outer_ring.len()];
+    for v in &void_rings {
+        rings_len.push(v.len());
+    }
+    for ring_len in rings_len {
+        for i in 0..ring_len {
+            let next = i
+                .checked_add(1)
+                .ok_or("vertex index overflow")?
+                .checked_rem(ring_len)
+                .ok_or("empty ring")?;
+            let idx0 = cursor.checked_add(i).ok_or("vertex index overflow")?;
+            let idx1 = cursor.checked_add(next).ok_or("vertex index overflow")?;
+            let b0 = u32::try_from(idx0).map_err(|_| "vertex index overflow")?;
+            let b1 = u32::try_from(idx1).map_err(|_| "vertex index overflow")?;
+            let t0 = u32::try_from(idx0.checked_add(n).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let t1 = u32::try_from(idx1.checked_add(n).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            if flip {
+                triangles.push([b0, t1, b1]);
+                triangles.push([b0, t0, t1]);
+            } else {
+                triangles.push([b0, b1, t1]);
+                triangles.push([b0, t1, t0]);
+            }
         }
+        cursor = cursor
+            .checked_add(ring_len)
+            .ok_or("vertex index overflow")?;
     }
     if triangles.len() > MAX_MESH_TRIANGLES {
         return Err("triangle count exceeds cap");
@@ -942,131 +1370,512 @@ fn decode_extruded_area_solid(
     })
 }
 
-fn decode_profile_2d(
+/// Decodes `IFCREVOLVEDAREASOLID` (full 2π or partial revolution, including hollow profiles).
+fn decode_revolved_area_solid(
     graph: &EntityGraph,
-    profile: &EntityRecord,
+    item: &EntityRecord,
     length_to_mm: f64,
-) -> Result<Vec<Vec2>, &'static str> {
-    match profile.type_name.as_str() {
-        "IFCRECTANGLEPROFILEDEF" => {
-            let x_dim = profile.number_arg(3).ok_or("missing XDim")? * length_to_mm;
-            let y_dim = profile.number_arg(4).ok_or("missing YDim")? * length_to_mm;
-            if !x_dim.is_finite() || !y_dim.is_finite() || x_dim <= 0.0 || y_dim <= 0.0 {
-                return Err("rectangle dimensions must be finite and positive");
-            }
-            let hx = x_dim * 0.5;
-            let hy = y_dim * 0.5;
-            let pts = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
-            Ok(apply_profile_position_2d(
-                graph,
-                profile.ref_arg(2),
-                length_to_mm,
-                &pts,
-            ))
-        }
-        "IFCCIRCLEPROFILEDEF" | "IFCCIRCLEHOLLOWPROFILEDEF" => {
-            let radius = profile.number_arg(3).ok_or("missing Radius")? * length_to_mm;
-            if !radius.is_finite() || radius <= 0.0 {
-                return Err("circle radius must be finite and positive");
-            }
-            let mut pts = Vec::with_capacity(usize::try_from(CIRCLE_SEGMENTS).unwrap_or(32));
-            for i in 0..CIRCLE_SEGMENTS {
-                let angle = TAU * f64::from(i) / f64::from(CIRCLE_SEGMENTS);
-                pts.push([radius * angle.cos(), radius * angle.sin()]);
-            }
-            Ok(apply_profile_position_2d(
-                graph,
-                profile.ref_arg(2),
-                length_to_mm,
-                &pts,
-            ))
-        }
-        "IFCARBITRARYCLOSEDPROFILEDEF" | "IFCARBITRARYPROFILEDEFWITHVOIDS" => {
-            let curve_id = profile.ref_arg(2).ok_or("missing OuterCurve reference")?;
-            let curve = graph.get(curve_id).ok_or("OuterCurve entity not found")?;
-            let mut pts = decode_closed_curve_2d(graph, curve, length_to_mm)?;
-            strip_closing_duplicate_2d(&mut pts);
-            Ok(pts)
-        }
-        _ => Err("unsupported extrusion profile type"),
+    angle_to_rad: f64,
+) -> Result<RawMesh, &'static str> {
+    let profile_id = item.ref_arg(0).ok_or("missing SweptArea reference")?;
+    let profile_rec = graph.get(profile_id).ok_or("profile entity not found")?;
+    let profile = decode_profile_2d(graph, profile_rec, length_to_mm, angle_to_rad)?;
+    let PreparedProfile {
+        all_pts: all_2d,
+        outer: outer_ring,
+        voids: void_rings,
+        cap_tris,
+    } = prepare_profile_mesh_data(profile)?;
+
+    let position = item
+        .ref_arg(1)
+        .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
+        .unwrap_or_else(Transform::identity);
+    let axis_id = item.ref_arg(2).ok_or("missing Axis reference")?;
+    let axis_rec = graph.get(axis_id).ok_or("Axis entity not found")?;
+    if axis_rec.type_name != "IFCAXIS1PLACEMENT" {
+        return Err("expected IFCAXIS1PLACEMENT for Axis");
     }
-}
+    let axis_origin = axis_rec
+        .ref_arg(0)
+        .and_then(|id| cartesian_point_3d(graph, id, length_to_mm))
+        .unwrap_or([0.0, 0.0, 0.0]);
+    let raw_axis_dir = axis_rec
+        .ref_arg(1)
+        .and_then(|id| direction_3d(graph, id))
+        .unwrap_or([0.0, 0.0, 1.0]);
+    let axis_dir = normalize(raw_axis_dir).ok_or("degenerate revolution Axis direction")?;
 
-fn apply_profile_position_2d(
-    graph: &EntityGraph,
-    pos_ref: Option<u64>,
-    length_to_mm: f64,
-    pts: &[Vec2],
-) -> Vec<Vec2> {
-    let Some(pos_id) = pos_ref else {
-        return pts.to_vec();
-    };
-    let Some(pos_rec) = graph.get(pos_id) else {
-        return pts.to_vec();
-    };
-    let (origin, x, y) = axis2_placement_2d(graph, pos_rec, length_to_mm);
-    pts.iter()
-        .map(|&[px, py]| {
-            [
-                origin[0] + px * x[0] + py * y[0],
-                origin[1] + px * x[1] + py * y[1],
-            ]
-        })
-        .collect()
-}
-
-fn decode_closed_curve_2d(
-    graph: &EntityGraph,
-    curve: &EntityRecord,
-    length_to_mm: f64,
-) -> Result<Vec<Vec2>, &'static str> {
-    match curve.type_name.as_str() {
-        "IFCPOLYLINE" => {
-            let refs = curve.list_arg(0).ok_or("IFCPOLYLINE missing Points")?;
-            let mut pts = Vec::with_capacity(refs.len());
-            for r in refs {
-                let id = r
-                    .as_ref_id()
-                    .ok_or("IFCPOLYLINE point is not a reference")?;
-                let pt = cartesian_point_2d(graph, id, length_to_mm)
-                    .ok_or("IFCPOLYLINE references invalid point")?;
-                pts.push(pt);
-            }
-            Ok(pts)
+    let raw_angle = item.number_arg(3).ok_or("missing revolution Angle")?;
+    let signed_angle = raw_angle * angle_to_rad;
+    if !signed_angle.is_finite() || signed_angle.abs() < MIN_REVOLVE_ANGLE_RAD {
+        return Err("revolution Angle must be finite and non-zero");
+    }
+    let is_full = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD;
+    let total_angle = if is_full {
+        if signed_angle >= 0.0 {
+            TAU
+        } else {
+            -TAU
         }
-        "IFCINDEXEDPOLYCURVE" => {
-            let list_id = curve
-                .ref_arg(0)
-                .ok_or("IFCINDEXEDPOLYCURVE missing Points reference")?;
-            let list_pts = read_point_list_2d(graph, list_id, length_to_mm)?;
-            if let Some(segments) = curve.list_arg(1) {
-                let mut pts = Vec::new();
-                for seg in segments {
-                    let (name, inner) = seg.unwrap_typed();
-                    if name == "IFCLINEINDEX" {
-                        if let Some(idx_list) = inner.as_list() {
-                            for idx_val in idx_list {
-                                let idx = one_based_usize(idx_val, list_pts.len())?;
-                                let pt = list_pts[idx];
-                                if pts
-                                    .last()
-                                    .is_none_or(|prev: &Vec2| !points_close_2d(*prev, pt))
-                                {
-                                    pts.push(pt);
-                                }
-                            }
-                        }
-                    } else {
-                        return Err("unsupported IFCINDEXEDPOLYCURVE segment type");
-                    }
+    } else {
+        signed_angle
+    };
+    let steps_f = (total_angle.abs() / TAU * f64::from(CIRCLE_SEGMENTS)).ceil();
+    let max_steps = usize::try_from(CIRCLE_SEGMENTS).unwrap_or(32);
+    let steps = cadmpeg_core::convert::truncate_f64_to_usize(steps_f)
+        .unwrap_or(max_steps)
+        .clamp(3, max_steps);
+    let ring_count = if is_full {
+        steps
+    } else {
+        steps.checked_add(1).ok_or("ring count overflow")?
+    };
+
+    let n = all_2d.len();
+    let total_verts = n.checked_mul(ring_count).ok_or("vertex count overflow")?;
+    if total_verts > MAX_MESH_VERTICES {
+        return Err("vertex count exceeds cap");
+    }
+
+    // Generate rotated vertices in local Position frame, then transform to world.
+    let mut local_pts: Vec<Vec3> = Vec::with_capacity(total_verts);
+    let mut vertices: Vec<FinitePoint3> = Vec::with_capacity(total_verts);
+    for s in 0..ring_count {
+        let frac = cadmpeg_core::convert::f64_from_i64(i64::try_from(s).unwrap_or(0))
+            .unwrap_or(0.0)
+            / cadmpeg_core::convert::f64_from_i64(i64::try_from(steps).unwrap_or(1)).unwrap_or(1.0);
+        let theta = total_angle * frac;
+        let cos_t = theta.cos();
+        let sin_t = theta.sin();
+        for &[x, y] in &all_2d {
+            let p = [x, y, 0.0];
+            let r = sub(p, axis_origin);
+            let k_dot_r = dot(axis_dir, r);
+            let k_cross_r = cross(axis_dir, r);
+            let rot = [
+                axis_origin[0]
+                    + r[0] * cos_t
+                    + k_cross_r[0] * sin_t
+                    + axis_dir[0] * k_dot_r * (1.0 - cos_t),
+                axis_origin[1]
+                    + r[1] * cos_t
+                    + k_cross_r[1] * sin_t
+                    + axis_dir[1] * k_dot_r * (1.0 - cos_t),
+                axis_origin[2]
+                    + r[2] * cos_t
+                    + k_cross_r[2] * sin_t
+                    + axis_dir[2] * k_dot_r * (1.0 - cos_t),
+            ];
+            let wp = position
+                .apply_point(Point3::new(rot[0], rot[1], rot[2]))
+                .ok_or("non-finite revolved vertex")?;
+            local_pts.push(rot);
+            vertices.push(wp);
+        }
+    }
+
+    // Determine sweep direction relative to profile +Z using outer centroid velocity.
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for &[x, y] in &outer_ring {
+        cx += x;
+        cy += y;
+    }
+    let inv_len = 1.0
+        / cadmpeg_core::convert::f64_from_i64(i64::try_from(outer_ring.len()).unwrap_or(1))
+            .unwrap_or(1.0);
+    let centroid = [cx * inv_len, cy * inv_len, 0.0];
+    let vel = cross(axis_dir, sub(centroid, axis_origin));
+    let flip = (vel[2] * total_angle) < 0.0;
+
+    let mut triangles = Vec::new();
+    // Side walls between consecutive rings.
+    let mut ring_lens = vec![outer_ring.len()];
+    for v in &void_rings {
+        ring_lens.push(v.len());
+    }
+    let mut cursor = 0usize;
+    for ring_len in ring_lens {
+        for s in 0..steps {
+            let next_s = s
+                .checked_add(1)
+                .ok_or("ring index overflow")?
+                .checked_rem(ring_count)
+                .ok_or("empty ring")?;
+            let base0 = s.checked_mul(n).ok_or("vertex index overflow")?;
+            let base1 = next_s.checked_mul(n).ok_or("vertex index overflow")?;
+            for i in 0..ring_len {
+                let next_i = i
+                    .checked_add(1)
+                    .ok_or("vertex index overflow")?
+                    .checked_rem(ring_len)
+                    .ok_or("empty ring")?;
+                let idx0 = cursor.checked_add(i).ok_or("vertex index overflow")?;
+                let idx1 = cursor.checked_add(next_i).ok_or("vertex index overflow")?;
+                let b0u = base0.checked_add(idx0).ok_or("vertex index overflow")?;
+                let b1u = base0.checked_add(idx1).ok_or("vertex index overflow")?;
+                let t0u = base1.checked_add(idx0).ok_or("vertex index overflow")?;
+                let t1u = base1.checked_add(idx1).ok_or("vertex index overflow")?;
+                let deg0 = points_close_3d(local_pts[b0u], local_pts[t0u]);
+                let deg1 = points_close_3d(local_pts[b1u], local_pts[t1u]);
+                if deg0 && deg1 {
+                    continue;
                 }
-                Ok(pts)
-            } else {
-                Ok(list_pts)
+                let b0 = u32::try_from(b0u).map_err(|_| "vertex index overflow")?;
+                let b1 = u32::try_from(b1u).map_err(|_| "vertex index overflow")?;
+                let t0 = u32::try_from(t0u).map_err(|_| "vertex index overflow")?;
+                let t1 = u32::try_from(t1u).map_err(|_| "vertex index overflow")?;
+                if deg0 {
+                    if flip {
+                        triangles.push([b0, t1, b1]);
+                    } else {
+                        triangles.push([b0, b1, t1]);
+                    }
+                } else if deg1 {
+                    if flip {
+                        triangles.push([b0, t0, t1]);
+                    } else {
+                        triangles.push([b0, t1, t0]);
+                    }
+                } else if flip {
+                    triangles.push([b0, t1, b1]);
+                    triangles.push([b0, t0, t1]);
+                } else {
+                    triangles.push([b0, b1, t1]);
+                    triangles.push([b0, t1, t0]);
+                }
             }
         }
-        _ => Err("unsupported profile OuterCurve type"),
+        cursor = cursor
+            .checked_add(ring_len)
+            .ok_or("vertex index overflow")?;
     }
+
+    // Partial revolution start/end caps.
+    if !is_full {
+        let end_base = steps.checked_mul(n).ok_or("vertex index overflow")?;
+        for &[a, b, c] in &cap_tris {
+            let a0 = u32::try_from(a).map_err(|_| "vertex index overflow")?;
+            let b0 = u32::try_from(b).map_err(|_| "vertex index overflow")?;
+            let c0 = u32::try_from(c).map_err(|_| "vertex index overflow")?;
+            let a1 = u32::try_from(end_base.checked_add(a).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let b1 = u32::try_from(end_base.checked_add(b).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let c1 = u32::try_from(end_base.checked_add(c).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            if flip {
+                triangles.push([a0, b0, c0]);
+                triangles.push([a1, c1, b1]);
+            } else {
+                triangles.push([a0, c0, b0]);
+                triangles.push([a1, b1, c1]);
+            }
+        }
+    }
+
+    if triangles.is_empty() {
+        return Err("revolved solid produced no triangles");
+    }
+    if triangles.len() > MAX_MESH_TRIANGLES {
+        return Err("triangle count exceeds cap");
+    }
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+/// Decodes `IFCSWEPTDISKSOLID` using rotation-minimizing (Bishop) frames along the directrix.
+fn decode_swept_disk_solid(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+    angle_to_rad: f64,
+) -> Result<RawMesh, &'static str> {
+    let dir_id = item.ref_arg(0).ok_or("missing Directrix reference")?;
+    let dir_rec = graph.get(dir_id).ok_or("Directrix entity not found")?;
+    let raw_path = decode_curve_3d(graph, dir_rec, length_to_mm, angle_to_rad, 0)?;
+    let start_param = item.number_arg(3);
+    let end_param = item.number_arg(4);
+    let path = trim_directrix_3d(&raw_path, &dir_rec.type_name, start_param, end_param)?;
+    if path.len() < 2 {
+        return Err("swept disk directrix has fewer than 2 distinct points");
+    }
+
+    let radius = item.number_arg(1).ok_or("missing Radius")? * length_to_mm;
+    if !radius.is_finite() || radius <= 0.0 {
+        return Err("swept disk Radius must be finite and positive");
+    }
+    let inner_radius = match item.number_arg(2) {
+        Some(raw) => {
+            let r = raw * length_to_mm;
+            if !r.is_finite() || r < 0.0 {
+                return Err("swept disk InnerRadius must be finite and non-negative");
+            }
+            if r >= radius {
+                return Err("swept disk InnerRadius must be smaller than Radius");
+            }
+            (r > MIN_INNER_RADIUS_MM).then_some(r)
+        }
+        None => None,
+    };
+
+    // Build parallel-transport (Bishop) frames along the polyline.
+    let m = path.len();
+    let seg_count = m.checked_sub(1).ok_or("empty directrix")?;
+    let mut tangents: Vec<Vec3> = Vec::with_capacity(m);
+    for i in 0..m {
+        let t = if i == 0 {
+            normalize(sub(path[1], path[0]))
+        } else if i == seg_count {
+            let prev = i.checked_sub(1).ok_or("index overflow")?;
+            normalize(sub(path[i], path[prev]))
+        } else {
+            let prev = i.checked_sub(1).ok_or("index overflow")?;
+            let next = i.checked_add(1).ok_or("index overflow")?;
+            let t0 = normalize(sub(path[i], path[prev]));
+            let t1 = normalize(sub(path[next], path[i]));
+            match (t0, t1) {
+                (Some(a), Some(b)) => {
+                    normalize([a[0] + b[0], a[1] + b[1], a[2] + b[2]]).or(Some(a))
+                }
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }
+        }
+        .ok_or("degenerate directrix segment")?;
+        tangents.push(t);
+    }
+
+    let (init_n, _) = orthonormal_xy_from_z(tangents[0], fallback_x_for_z(tangents[0]));
+    let mut frames: Vec<(Vec3, Vec3, Vec3)> = Vec::with_capacity(m);
+    let mut cur_n = init_n;
+    for i in 0..m {
+        let t = tangents[i];
+        if i > 0 {
+            let prev_idx = i.checked_sub(1).ok_or("index overflow")?;
+            let prev_t = tangents[prev_idx];
+            cur_n = transport_normal(cur_n, prev_t, t);
+        }
+        let b = normalize(cross(t, cur_n)).ok_or("degenerate swept frame")?;
+        frames.push((t, cur_n, b));
+    }
+
+    let segs = usize::try_from(CIRCLE_SEGMENTS).unwrap_or(32);
+    let rings_per_station = if inner_radius.is_some() {
+        2usize
+    } else {
+        1usize
+    };
+    let verts_per_station = segs
+        .checked_mul(rings_per_station)
+        .ok_or("vertex count overflow")?;
+    let total_verts = m
+        .checked_mul(verts_per_station)
+        .and_then(|v| {
+            if inner_radius.is_some() {
+                Some(v)
+            } else {
+                v.checked_add(2)
+            }
+        })
+        .ok_or("vertex count overflow")?;
+    if total_verts > MAX_MESH_VERTICES {
+        return Err("vertex count exceeds cap");
+    }
+
+    let mut vertices: Vec<FinitePoint3> = Vec::with_capacity(total_verts);
+    for (i, &center) in path.iter().enumerate() {
+        let (_, n_ax, b_ax) = frames[i];
+        for s in 0..CIRCLE_SEGMENTS {
+            let a = TAU * f64::from(s) / f64::from(CIRCLE_SEGMENTS);
+            let ca = a.cos();
+            let sa = a.sin();
+            let p = [
+                center[0] + radius * (ca * n_ax[0] + sa * b_ax[0]),
+                center[1] + radius * (ca * n_ax[1] + sa * b_ax[1]),
+                center[2] + radius * (ca * n_ax[2] + sa * b_ax[2]),
+            ];
+            vertices.push(to_finite_point(p).ok_or("non-finite swept outer vertex")?);
+        }
+        if let Some(ir) = inner_radius {
+            for s in 0..CIRCLE_SEGMENTS {
+                let a = TAU * f64::from(s) / f64::from(CIRCLE_SEGMENTS);
+                let ca = a.cos();
+                let sa = a.sin();
+                let p = [
+                    center[0] + ir * (ca * n_ax[0] + sa * b_ax[0]),
+                    center[1] + ir * (ca * n_ax[1] + sa * b_ax[1]),
+                    center[2] + ir * (ca * n_ax[2] + sa * b_ax[2]),
+                ];
+                vertices.push(to_finite_point(p).ok_or("non-finite swept inner vertex")?);
+            }
+        }
+    }
+
+    let mut triangles = Vec::new();
+    // Outer wall & optional inner wall.
+    for i in 0..seg_count {
+        let next_i = i.checked_add(1).ok_or("index overflow")?;
+        let o0 = i.checked_mul(verts_per_station).ok_or("index overflow")?;
+        let o1 = next_i
+            .checked_mul(verts_per_station)
+            .ok_or("index overflow")?;
+        for s in 0..segs {
+            let ns = s
+                .checked_add(1)
+                .ok_or("index overflow")?
+                .checked_rem(segs)
+                .ok_or("empty ring")?;
+            let b0 = u32::try_from(o0.checked_add(s).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let b1 = u32::try_from(o0.checked_add(ns).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let t0 = u32::try_from(o1.checked_add(s).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let t1 = u32::try_from(o1.checked_add(ns).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            triangles.push([b0, b1, t1]);
+            triangles.push([b0, t1, t0]);
+
+            if inner_radius.is_some() {
+                let ib0 = u32::try_from(
+                    o0.checked_add(segs)
+                        .and_then(|v| v.checked_add(s))
+                        .ok_or("index overflow")?,
+                )
+                .map_err(|_| "vertex index overflow")?;
+                let ib1 = u32::try_from(
+                    o0.checked_add(segs)
+                        .and_then(|v| v.checked_add(ns))
+                        .ok_or("index overflow")?,
+                )
+                .map_err(|_| "vertex index overflow")?;
+                let it0 = u32::try_from(
+                    o1.checked_add(segs)
+                        .and_then(|v| v.checked_add(s))
+                        .ok_or("index overflow")?,
+                )
+                .map_err(|_| "vertex index overflow")?;
+                let it1 = u32::try_from(
+                    o1.checked_add(segs)
+                        .and_then(|v| v.checked_add(ns))
+                        .ok_or("index overflow")?,
+                )
+                .map_err(|_| "vertex index overflow")?;
+                triangles.push([ib0, it1, ib1]);
+                triangles.push([ib0, it0, it1]);
+            }
+        }
+    }
+
+    // Start & end caps.
+    let end_base = seg_count
+        .checked_mul(verts_per_station)
+        .ok_or("index overflow")?;
+    if inner_radius.is_some() {
+        for s in 0..segs {
+            let ns = s
+                .checked_add(1)
+                .ok_or("index overflow")?
+                .checked_rem(segs)
+                .ok_or("empty ring")?;
+            // Start annulus (-T_0)
+            let so0 = u32::try_from(s).map_err(|_| "vertex index overflow")?;
+            let so1 = u32::try_from(ns).map_err(|_| "vertex index overflow")?;
+            let si0 = u32::try_from(segs.checked_add(s).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let si1 = u32::try_from(segs.checked_add(ns).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            triangles.push([so0, si0, si1]);
+            triangles.push([so0, si1, so1]);
+            // End annulus (+T_{m-1})
+            let eo0 = u32::try_from(end_base.checked_add(s).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let eo1 = u32::try_from(end_base.checked_add(ns).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let ei0 = u32::try_from(
+                end_base
+                    .checked_add(segs)
+                    .and_then(|v| v.checked_add(s))
+                    .ok_or("index overflow")?,
+            )
+            .map_err(|_| "vertex index overflow")?;
+            let ei1 = u32::try_from(
+                end_base
+                    .checked_add(segs)
+                    .and_then(|v| v.checked_add(ns))
+                    .ok_or("index overflow")?,
+            )
+            .map_err(|_| "vertex index overflow")?;
+            triangles.push([eo0, eo1, ei1]);
+            triangles.push([eo0, ei1, ei0]);
+        }
+    } else {
+        let start_center = u32::try_from(vertices.len()).map_err(|_| "vertex index overflow")?;
+        vertices.push(to_finite_point(path[0]).ok_or("non-finite start cap center")?);
+        let end_center = u32::try_from(vertices.len()).map_err(|_| "vertex index overflow")?;
+        vertices.push(to_finite_point(path[seg_count]).ok_or("non-finite end cap center")?);
+        for s in 0..segs {
+            let ns = s
+                .checked_add(1)
+                .ok_or("index overflow")?
+                .checked_rem(segs)
+                .ok_or("empty ring")?;
+            let s0 = u32::try_from(s).map_err(|_| "vertex index overflow")?;
+            let s1 = u32::try_from(ns).map_err(|_| "vertex index overflow")?;
+            triangles.push([start_center, s1, s0]);
+
+            let e0 = u32::try_from(end_base.checked_add(s).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let e1 = u32::try_from(end_base.checked_add(ns).ok_or("index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            triangles.push([end_center, e0, e1]);
+        }
+    }
+
+    if triangles.len() > MAX_MESH_TRIANGLES {
+        return Err("triangle count exceeds cap");
+    }
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+fn transport_normal(n: Vec3, t0: Vec3, t1: Vec3) -> Vec3 {
+    let cos_a = dot(t0, t1).clamp(-1.0, 1.0);
+    let rot_n = if let Some(axis) = normalize(cross(t0, t1)) {
+        let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
+        let k_dot_n = dot(axis, n);
+        let k_cross_n = cross(axis, n);
+        [
+            n[0] * cos_a + k_cross_n[0] * sin_a + axis[0] * k_dot_n * (1.0 - cos_a),
+            n[1] * cos_a + k_cross_n[1] * sin_a + axis[1] * k_dot_n * (1.0 - cos_a),
+            n[2] * cos_a + k_cross_n[2] * sin_a + axis[2] * k_dot_n * (1.0 - cos_a),
+        ]
+    } else {
+        n
+    };
+    let proj = dot(rot_n, t1);
+    normalize([
+        rot_n[0] - proj * t1[0],
+        rot_n[1] - proj * t1[1],
+        rot_n[2] - proj * t1[2],
+    ])
+    .unwrap_or_else(|| orthonormal_xy_from_z(t1, fallback_x_for_z(t1)).0)
+}
+
+fn points_close_3d(a: Vec3, b: Vec3) -> bool {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    dx * dx + dy * dy + dz * dz <= COINCIDENT_POINT_SQ_3D
 }
 
 fn triangulate_indexed_face(
@@ -1171,416 +1980,302 @@ fn triangulate_indexed_face(
     Ok(())
 }
 
-/// Bridges CW hole rings into a CCW outer ring using rightmost-vertex visibility.
-fn bridge_holes_2d(
-    mut outer: Vec<Vec2>,
-    mut outer_ids: Vec<usize>,
-    mut holes: Vec<(Vec<Vec2>, Vec<usize>)>,
-) -> (Vec<Vec2>, Vec<usize>) {
-    holes.sort_by(|a, b| {
-        let max_a = a.0.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-        let max_b = b.0.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-        max_b.total_cmp(&max_a)
-    });
+/// Decodes `IFCFIXEDREFERENCESWEPTAREASOLID` (profile oriented by `FixedReference`
+/// orthogonalized against the directrix tangent).
+fn decode_fixed_reference_swept_area_solid(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+    angle_to_rad: f64,
+) -> Result<RawMesh, &'static str> {
+    let profile_id = item.ref_arg(0).ok_or("missing SweptArea reference")?;
+    let profile_rec = graph.get(profile_id).ok_or("profile entity not found")?;
+    let profile = decode_profile_2d(graph, profile_rec, length_to_mm, angle_to_rad)?;
+    let position = item
+        .ref_arg(1)
+        .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
+        .unwrap_or_else(Transform::identity);
+    let dir_id = item.ref_arg(2).ok_or("missing Directrix reference")?;
+    let dir_rec = graph.get(dir_id).ok_or("Directrix entity not found")?;
+    let raw_path = decode_curve_3d(graph, dir_rec, length_to_mm, angle_to_rad, 0)?;
+    let path = trim_directrix_3d(
+        &raw_path,
+        &dir_rec.type_name,
+        item.number_arg(3),
+        item.number_arg(4),
+    )?;
+    if path.len() < 2 {
+        return Err("directrix has fewer than 2 distinct points");
+    }
+    let fixed_id = item.ref_arg(5).ok_or("missing FixedReference direction")?;
+    let raw_ref = direction_3d(graph, fixed_id).ok_or("invalid FixedReference direction")?;
+    let fixed_ref = normalize(raw_ref).ok_or("degenerate FixedReference direction")?;
 
-    for (hole, hole_ids) in holes {
-        let Some((h_max_idx, _)) = hole
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1[0].total_cmp(&b.1[0]))
-        else {
-            continue;
-        };
-        let m = hole[h_max_idx];
-        // Find the nearest visible outer vertex at or to the right of `m`.
-        let bridge_idx = outer
-            .iter()
-            .enumerate()
-            .min_by(|(_, p1), (_, p2)| {
-                let d1 = dist_sq_2d(m, **p1);
-                let d2 = dist_sq_2d(m, **p2);
-                d1.total_cmp(&d2)
+    let tangents = compute_path_tangents(&path)?;
+    let mut frames = Vec::with_capacity(path.len());
+    let mut prev_x: Option<Vec3> = None;
+    for (i, &t) in tangents.iter().enumerate() {
+        let proj = dot(fixed_ref, t);
+        let cand_x = [
+            fixed_ref[0] - proj * t[0],
+            fixed_ref[1] - proj * t[1],
+            fixed_ref[2] - proj * t[2],
+        ];
+        let x_ax = normalize(cand_x)
+            .or_else(|| {
+                prev_x.and_then(|px| {
+                    let prev_t = i.checked_sub(1).map_or(t, |idx| tangents[idx]);
+                    let tr = transport_normal(px, prev_t, t);
+                    normalize(tr)
+                })
             })
-            .map(|(idx, _)| idx);
-        let Some(b_idx) = bridge_idx else {
-            continue;
-        };
-        let Some(insert_pos) = b_idx.checked_add(1) else {
-            continue;
-        };
-        let mut new_outer = Vec::with_capacity(
-            outer
-                .len()
-                .checked_add(hole.len())
-                .and_then(|v| v.checked_add(2))
-                .unwrap_or(outer.len()),
-        );
-        let mut new_ids = Vec::with_capacity(new_outer.capacity());
-        new_outer.extend_from_slice(&outer[..insert_pos]);
-        new_ids.extend_from_slice(&outer_ids[..insert_pos]);
-        for offset in 0..hole.len() {
-            let Some(idx) = h_max_idx
-                .checked_add(offset)
-                .and_then(|s| s.checked_rem(hole.len()))
-            else {
-                continue;
-            };
-            new_outer.push(hole[idx]);
-            new_ids.push(hole_ids[idx]);
-        }
-        new_outer.push(hole[h_max_idx]);
-        new_ids.push(hole_ids[h_max_idx]);
-        new_outer.push(outer[b_idx]);
-        new_ids.push(outer_ids[b_idx]);
-        new_outer.extend_from_slice(&outer[insert_pos..]);
-        new_ids.extend_from_slice(&outer_ids[insert_pos..]);
-        outer = new_outer;
-        outer_ids = new_ids;
+            .unwrap_or_else(|| orthonormal_xy_from_z(t, fallback_x_for_z(t)).0);
+        let y_ax = normalize(cross(t, x_ax)).ok_or("degenerate fixed-reference frame")?;
+        prev_x = Some(x_ax);
+        frames.push((x_ax, y_ax));
     }
-    (outer, outer_ids)
+
+    sweep_profile_along_frames(profile, position, &path, &frames)
 }
 
-/// Triangulates a simple CCW 2D polygon using ear-clipping with fan fallback.
-fn ear_clip_2d(pts: &[Vec2]) -> Vec<[usize; 3]> {
-    let n = pts.len();
-    if n < 3 {
-        return Vec::new();
-    }
-    if n == 3 {
-        return vec![[0, 1, 2]];
-    }
-    let mut indices: Vec<usize> = (0..n).collect();
-    let mut tris = Vec::new();
-    if let Some(cap) = n.checked_sub(2) {
-        tris.reserve(cap);
-    }
-    let mut guard = n.checked_mul(n).unwrap_or(n);
-
-    while indices.len() > 3 && guard > 0 {
-        let Some(next_guard) = guard.checked_sub(1) else {
-            break;
-        };
-        guard = next_guard;
-        let len = indices.len();
-        let mut clipped = false;
-        for pos in 0..len {
-            let prev_pos = pos
-                .checked_add(len)
-                .and_then(|v| v.checked_sub(1))
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let prev = indices[prev_pos];
-            let curr = indices[pos];
-            let next_pos = pos
-                .checked_add(1)
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let next = indices[next_pos];
-            let a = pts[prev];
-            let b = pts[curr];
-            let c = pts[next];
-            if cross_2d(a, b, c) <= MIN_EAR_CROSS_2D {
-                continue;
-            }
-            let any_inside = indices.iter().any(|&other| {
-                other != prev
-                    && other != curr
-                    && other != next
-                    && point_in_triangle_2d(pts[other], a, b, c)
-            });
-            if !any_inside {
-                tris.push([prev, curr, next]);
-                indices.remove(pos);
-                clipped = true;
-                break;
-            }
-        }
-        if !clipped {
-            break;
-        }
-    }
-    if indices.len() == 3 {
-        tris.push([indices[0], indices[1], indices[2]]);
-    } else if indices.len() > 3 {
-        // Fallback fan for nearly collinear/degenerate remaining ring.
-        let root = indices[0];
-        for pair in indices[1..].windows(2) {
-            tris.push([root, pair[0], pair[1]]);
-        }
-    }
-    tris
-}
-
-fn project_polygon_to_2d(pts: &[Vec3]) -> Option<(Vec<Vec2>, Vec3, Vec3, Vec3)> {
-    let origin = pts.first().copied()?;
-    let mut normal = [0.0, 0.0, 0.0];
-    let n = pts.len();
-    for i in 0..n {
-        let curr = pts[i];
-        let next = pts[i.checked_add(1)?.checked_rem(n)?];
-        normal[0] += (curr[1] - next[1]) * (curr[2] + next[2]);
-        normal[1] += (curr[2] - next[2]) * (curr[0] + next[0]);
-        normal[2] += (curr[0] - next[0]) * (curr[1] + next[1]);
-    }
-    let z = normalize(normal)?;
-    let (u, v) = orthonormal_xy_from_z(z, fallback_x_for_z(z));
-    let projected = pts
-        .iter()
-        .map(|&p| {
-            let rel = sub(p, origin);
-            [dot(rel, u), dot(rel, v)]
-        })
-        .collect();
-    Some((projected, origin, u, v))
-}
-
-fn read_point_list_3d(
+/// Decodes `IFCSURFACECURVESWEPTAREASOLID` (profile local Y oriented along
+/// `ReferenceSurface` normal, local Z along directrix tangent, local X = Y × Z).
+fn decode_surface_curve_swept_area_solid(
     graph: &EntityGraph,
-    id: u64,
+    item: &EntityRecord,
     length_to_mm: f64,
-) -> Result<Vec<Vec3>, &'static str> {
-    let rec = graph
-        .get(id)
-        .ok_or("IFCCARTESIANPOINTLIST3D entity not found")?;
-    if rec.type_name != "IFCCARTESIANPOINTLIST3D" {
-        return Err("expected IFCCARTESIANPOINTLIST3D");
+    angle_to_rad: f64,
+) -> SolidOutcome {
+    let Some(profile_id) = item.ref_arg(0) else {
+        return SolidOutcome::Invalid("missing SweptArea reference");
+    };
+    let Some(profile_rec) = graph.get(profile_id) else {
+        return SolidOutcome::Invalid("profile entity not found");
+    };
+    let profile = match decode_profile_2d(graph, profile_rec, length_to_mm, angle_to_rad) {
+        Ok(p) => p,
+        Err(e) => return SolidOutcome::Invalid(e),
+    };
+    let position = item
+        .ref_arg(1)
+        .and_then(|id| axis2_placement_any(graph, id, length_to_mm))
+        .unwrap_or_else(Transform::identity);
+    let Some(dir_id) = item.ref_arg(2) else {
+        return SolidOutcome::Invalid("missing Directrix reference");
+    };
+    let Some(dir_rec) = graph.get(dir_id) else {
+        return SolidOutcome::Invalid("Directrix entity not found");
+    };
+    let raw_path = match decode_curve_3d(graph, dir_rec, length_to_mm, angle_to_rad, 0) {
+        Ok(p) => p,
+        Err(e) => return SolidOutcome::Invalid(e),
+    };
+    let path = match trim_directrix_3d(
+        &raw_path,
+        &dir_rec.type_name,
+        item.number_arg(3),
+        item.number_arg(4),
+    ) {
+        Ok(p) => p,
+        Err(e) => return SolidOutcome::Invalid(e),
+    };
+    if path.len() < 2 {
+        return SolidOutcome::Invalid("directrix has fewer than 2 distinct points");
     }
-    let coord_list = rec
-        .list_arg(0)
-        .ok_or("IFCCARTESIANPOINTLIST3D missing CoordList")?;
-    if coord_list.len() > MAX_MESH_VERTICES {
-        return Err("point list exceeds vertex cap");
-    }
-    let mut pts = Vec::with_capacity(coord_list.len());
-    for entry in coord_list {
-        let v = read_vec3_list(entry).ok_or("malformed 3D point entry")?;
-        let scaled = scale(v, length_to_mm);
-        if !scaled[0].is_finite() || !scaled[1].is_finite() || !scaled[2].is_finite() {
-            return Err("non-finite scaled 3D point");
+    let Some(surf_id) = item.ref_arg(5) else {
+        return SolidOutcome::Invalid("missing ReferenceSurface reference");
+    };
+    let Some(surf_rec) = graph.get(surf_id) else {
+        return SolidOutcome::Invalid("ReferenceSurface entity not found");
+    };
+    let surface = match decode_surface_geometry(graph, surf_rec, length_to_mm, angle_to_rad) {
+        Ok(s) => s,
+        Err(crate::brep::StageErr::Unsupported(_)) => {
+            return SolidOutcome::Unsupported("unsupported ReferenceSurface type");
         }
-        pts.push(scaled);
+        Err(crate::brep::StageErr::Invalid(_)) => {
+            return SolidOutcome::Invalid("invalid ReferenceSurface geometry");
+        }
+    };
+
+    let tangents = match compute_path_tangents(&path) {
+        Ok(t) => t,
+        Err(e) => return SolidOutcome::Invalid(e),
+    };
+    let mut frames = Vec::with_capacity(path.len());
+    let mut prev_y: Option<Vec3> = None;
+    for (i, (&pt, &t)) in path.iter().zip(tangents.iter()).enumerate() {
+        let surf_n = reference_surface_normal(&surface, pt);
+        let y_ax = surf_n
+            .and_then(|n| {
+                let proj = dot(n, t);
+                normalize([n[0] - proj * t[0], n[1] - proj * t[1], n[2] - proj * t[2]])
+            })
+            .or_else(|| {
+                prev_y.and_then(|py| {
+                    let prev_t = i.checked_sub(1).map_or(t, |idx| tangents[idx]);
+                    normalize(transport_normal(py, prev_t, t))
+                })
+            })
+            .unwrap_or_else(|| orthonormal_xy_from_z(t, fallback_x_for_z(t)).1);
+        let Some(x_ax) = normalize(cross(y_ax, t)) else {
+            return SolidOutcome::Invalid("degenerate surface-curve frame");
+        };
+        prev_y = Some(y_ax);
+        frames.push((x_ax, y_ax));
     }
-    Ok(pts)
+
+    match sweep_profile_along_frames(profile, position, &path, &frames) {
+        Ok(m) => SolidOutcome::Mesh(m),
+        Err(e) => SolidOutcome::Invalid(e),
+    }
 }
 
-fn read_point_list_2d(
-    graph: &EntityGraph,
-    id: u64,
-    length_to_mm: f64,
-) -> Result<Vec<Vec2>, &'static str> {
-    let rec = graph
-        .get(id)
-        .ok_or("IFCCARTESIANPOINTLIST2D entity not found")?;
-    if rec.type_name != "IFCCARTESIANPOINTLIST2D" {
-        return Err("expected IFCCARTESIANPOINTLIST2D");
+fn compute_path_tangents(path: &[Vec3]) -> Result<Vec<Vec3>, &'static str> {
+    let m = path.len();
+    let seg_count = m.checked_sub(1).ok_or("empty directrix")?;
+    let mut tangents = Vec::with_capacity(m);
+    for i in 0..m {
+        let t = if i == 0 {
+            normalize(sub(path[1], path[0]))
+        } else if i == seg_count {
+            let prev = i.checked_sub(1).ok_or("index overflow")?;
+            normalize(sub(path[i], path[prev]))
+        } else {
+            let prev = i.checked_sub(1).ok_or("index overflow")?;
+            let next = i.checked_add(1).ok_or("index overflow")?;
+            let t0 = normalize(sub(path[i], path[prev]));
+            let t1 = normalize(sub(path[next], path[i]));
+            match (t0, t1) {
+                (Some(a), Some(b)) => {
+                    normalize([a[0] + b[0], a[1] + b[1], a[2] + b[2]]).or(Some(a))
+                }
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }
+        }
+        .ok_or("degenerate directrix segment")?;
+        tangents.push(t);
     }
-    let coord_list = rec
-        .list_arg(0)
-        .ok_or("IFCCARTESIANPOINTLIST2D missing CoordList")?;
-    let mut pts = Vec::with_capacity(coord_list.len());
-    for entry in coord_list {
-        let list = entry.as_list().ok_or("malformed 2D point entry")?;
-        let x = list
+    Ok(tangents)
+}
+
+fn sweep_profile_along_frames(
+    profile: Profile2D,
+    position: Transform,
+    path: &[Vec3],
+    frames: &[(Vec3, Vec3)],
+) -> Result<RawMesh, &'static str> {
+    let PreparedProfile {
+        all_pts: all_2d,
+        outer: outer_ring,
+        voids: void_rings,
+        cap_tris,
+    } = prepare_profile_mesh_data(profile)?;
+    let n = all_2d.len();
+    let is_closed = path.len() >= 3
+        && path
             .first()
-            .and_then(IfcValue::as_number)
-            .ok_or("missing X")?
-            * length_to_mm;
-        let y = list
-            .get(1)
-            .and_then(IfcValue::as_number)
-            .ok_or("missing Y")?
-            * length_to_mm;
-        if !x.is_finite() || !y.is_finite() {
-            return Err("non-finite scaled 2D point");
-        }
-        pts.push([x, y]);
-    }
-    Ok(pts)
-}
-
-fn cartesian_point_3d(graph: &EntityGraph, id: u64, length_to_mm: f64) -> Option<Vec3> {
-    let rec = graph.get(id)?;
-    if rec.type_name != "IFCCARTESIANPOINT" {
-        return None;
-    }
-    let coords = rec.list_arg(0)?;
-    let x = coords.first().and_then(IfcValue::as_number)? * length_to_mm;
-    let y = coords.get(1).and_then(IfcValue::as_number).unwrap_or(0.0) * length_to_mm;
-    let z = coords.get(2).and_then(IfcValue::as_number).unwrap_or(0.0) * length_to_mm;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
-}
-
-fn cartesian_point_2d(graph: &EntityGraph, id: u64, length_to_mm: f64) -> Option<Vec2> {
-    let rec = graph.get(id)?;
-    if rec.type_name != "IFCCARTESIANPOINT" {
-        return None;
-    }
-    let coords = rec.list_arg(0)?;
-    let x = coords.first().and_then(IfcValue::as_number)? * length_to_mm;
-    let y = coords.get(1).and_then(IfcValue::as_number).unwrap_or(0.0) * length_to_mm;
-    (x.is_finite() && y.is_finite()).then_some([x, y])
-}
-
-fn direction_3d(graph: &EntityGraph, id: u64) -> Option<Vec3> {
-    let rec = graph.get(id)?;
-    if rec.type_name != "IFCDIRECTION" {
-        return None;
-    }
-    let ratios = rec.list_arg(0)?;
-    let x = ratios.first().and_then(IfcValue::as_number)?;
-    let y = ratios.get(1).and_then(IfcValue::as_number).unwrap_or(0.0);
-    let z = ratios.get(2).and_then(IfcValue::as_number).unwrap_or(0.0);
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
-}
-
-fn direction_2d(graph: &EntityGraph, id: u64) -> Option<Vec2> {
-    let rec = graph.get(id)?;
-    if rec.type_name != "IFCDIRECTION" {
-        return None;
-    }
-    let ratios = rec.list_arg(0)?;
-    let x = ratios.first().and_then(IfcValue::as_number)?;
-    let y = ratios.get(1).and_then(IfcValue::as_number).unwrap_or(0.0);
-    (x.is_finite() && y.is_finite()).then_some([x, y])
-}
-
-fn read_vec3_list(val: &IfcValue) -> Option<Vec3> {
-    let list = val.as_list()?;
-    let x = list.first().and_then(IfcValue::as_number)?;
-    let y = list.get(1).and_then(IfcValue::as_number)?;
-    let z = list.get(2).and_then(IfcValue::as_number)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
-}
-
-fn one_based_usize(val: &IfcValue, len: usize) -> Result<usize, &'static str> {
-    let raw = val.as_int().ok_or("expected integer index")?;
-    if raw < 1 {
-        return Err("1-based index must be >= 1");
-    }
-    let zero = usize::try_from(raw)
-        .ok()
-        .and_then(|v| v.checked_sub(1))
-        .ok_or("index out of usize range")?;
-    if zero >= len {
-        return Err("1-based index out of bounds");
-    }
-    Ok(zero)
-}
-
-fn one_based_index(val: &IfcValue, len: usize) -> Result<u32, &'static str> {
-    let zero = one_based_usize(val, len)?;
-    u32::try_from(zero).map_err(|_| "vertex index exceeds u32")
-}
-
-fn to_finite_point(p: Vec3) -> Option<FinitePoint3> {
-    FinitePoint3::new(Point3::new(p[0], p[1], p[2]))
-}
-
-fn to_finite_vector(v: Vec3) -> Option<FiniteVector3> {
-    FiniteVector3::new(Vector3::new(v[0], v[1], v[2]))
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn scale(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn normalize(v: Vec3) -> Option<Vec3> {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if !len.is_finite() || len <= MIN_NORMAL_LEN {
-        return None;
-    }
-    let inv = 1.0 / len;
-    Some([v[0] * inv, v[1] * inv, v[2] * inv])
-}
-
-fn fallback_x_for_z(z: Vec3) -> Vec3 {
-    if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
+            .zip(path.last())
+            .is_some_and(|(&a, &b)| points_close_3d(a, b));
+    let station_count = if is_closed {
+        path.len().checked_sub(1).ok_or("empty closed path")?
     } else {
-        [0.0, 1.0, 0.0]
+        path.len()
+    };
+    let seg_count = if is_closed {
+        station_count
+    } else {
+        station_count.checked_sub(1).ok_or("empty path")?
+    };
+    let total_verts = n
+        .checked_mul(station_count)
+        .ok_or("vertex count overflow")?;
+    if total_verts > MAX_MESH_VERTICES {
+        return Err("vertex count exceeds cap");
     }
-}
 
-fn orthonormal_xy_from_z(z: Vec3, hint_x: Vec3) -> (Vec3, Vec3) {
-    let proj = dot(hint_x, z);
-    let ortho_x = [
-        hint_x[0] - proj * z[0],
-        hint_x[1] - proj * z[1],
-        hint_x[2] - proj * z[2],
-    ];
-    let x = normalize(ortho_x).unwrap_or_else(|| {
-        let fb = fallback_x_for_z(z);
-        let p = dot(fb, z);
-        normalize([fb[0] - p * z[0], fb[1] - p * z[1], fb[2] - p * z[2]]).unwrap_or([1.0, 0.0, 0.0])
-    });
-    let y = normalize(cross(z, x)).unwrap_or([0.0, 1.0, 0.0]);
-    (x, y)
-}
-
-fn signed_area_2d(pts: &[Vec2]) -> f64 {
-    let n = pts.len();
-    let mut sum = 0.0;
-    for i in 0..n {
-        let Some(next_i) = i.checked_add(1) else {
-            return 0.0;
-        };
-        let a = pts[i];
-        let Some(next_idx) = next_i.checked_rem(n) else {
-            return 0.0;
-        };
-        let b = pts[next_idx];
-        sum += a[0] * b[1] - b[0] * a[1];
+    let mut vertices = Vec::with_capacity(total_verts);
+    for s in 0..station_count {
+        let center = path[s];
+        let (x_ax, y_ax) = frames[s];
+        for &[px, py] in &all_2d {
+            let local = Point3::new(
+                center[0] + px * x_ax[0] + py * y_ax[0],
+                center[1] + px * x_ax[1] + py * y_ax[1],
+                center[2] + px * x_ax[2] + py * y_ax[2],
+            );
+            let wp = position
+                .apply_point(local)
+                .ok_or("non-finite swept vertex")?;
+            vertices.push(wp);
+        }
     }
-    0.5 * sum
-}
 
-fn cross_2d(a: Vec2, b: Vec2, c: Vec2) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-fn point_in_triangle_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let c1 = cross_2d(a, b, p);
-    let c2 = cross_2d(b, c, p);
-    let c3 = cross_2d(c, a, p);
-    c1 >= -BARYCENTRIC_EDGE_TOLERANCE
-        && c2 >= -BARYCENTRIC_EDGE_TOLERANCE
-        && c3 >= -BARYCENTRIC_EDGE_TOLERANCE
-}
-
-fn dist_sq_2d(a: Vec2, b: Vec2) -> f64 {
-    let dx = a[0] - b[0];
-    let dy = a[1] - b[1];
-    dx * dx + dy * dy
-}
-
-fn points_close_2d(a: Vec2, b: Vec2) -> bool {
-    dist_sq_2d(a, b) <= COINCIDENT_POINT_SQ_2D
-}
-
-fn strip_closing_duplicate_2d(pts: &mut Vec<Vec2>) {
-    while pts.len() > 3 {
-        if let (Some(&first), Some(&last)) = (pts.first(), pts.last()) {
-            if points_close_2d(first, last) {
-                pts.pop();
-                continue;
+    let mut triangles = Vec::new();
+    let mut ring_lens = vec![outer_ring.len()];
+    for v in &void_rings {
+        ring_lens.push(v.len());
+    }
+    let mut cursor = 0usize;
+    for ring_len in ring_lens {
+        for s in 0..seg_count {
+            let next_s = s
+                .checked_add(1)
+                .ok_or("station index overflow")?
+                .checked_rem(station_count)
+                .ok_or("empty station list")?;
+            let base0 = s.checked_mul(n).ok_or("vertex index overflow")?;
+            let base1 = next_s.checked_mul(n).ok_or("vertex index overflow")?;
+            for i in 0..ring_len {
+                let next_i = i
+                    .checked_add(1)
+                    .ok_or("vertex index overflow")?
+                    .checked_rem(ring_len)
+                    .ok_or("empty ring")?;
+                let idx0 = cursor.checked_add(i).ok_or("vertex index overflow")?;
+                let idx1 = cursor.checked_add(next_i).ok_or("vertex index overflow")?;
+                let b0 = u32::try_from(base0.checked_add(idx0).ok_or("vertex index overflow")?)
+                    .map_err(|_| "vertex index overflow")?;
+                let b1 = u32::try_from(base0.checked_add(idx1).ok_or("vertex index overflow")?)
+                    .map_err(|_| "vertex index overflow")?;
+                let t0 = u32::try_from(base1.checked_add(idx0).ok_or("vertex index overflow")?)
+                    .map_err(|_| "vertex index overflow")?;
+                let t1 = u32::try_from(base1.checked_add(idx1).ok_or("vertex index overflow")?)
+                    .map_err(|_| "vertex index overflow")?;
+                triangles.push([b0, b1, t1]);
+                triangles.push([b0, t1, t0]);
             }
         }
-        break;
+        cursor = cursor
+            .checked_add(ring_len)
+            .ok_or("vertex index overflow")?;
     }
+
+    if !is_closed {
+        let end_base = seg_count.checked_mul(n).ok_or("vertex index overflow")?;
+        for &[a, b, c] in &cap_tris {
+            let a0 = u32::try_from(a).map_err(|_| "vertex index overflow")?;
+            let b0 = u32::try_from(b).map_err(|_| "vertex index overflow")?;
+            let c0 = u32::try_from(c).map_err(|_| "vertex index overflow")?;
+            let a1 = u32::try_from(end_base.checked_add(a).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let b1 = u32::try_from(end_base.checked_add(b).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            let c1 = u32::try_from(end_base.checked_add(c).ok_or("vertex index overflow")?)
+                .map_err(|_| "vertex index overflow")?;
+            triangles.push([a0, c0, b0]);
+            triangles.push([a1, b1, c1]);
+        }
+    }
+
+    if triangles.len() > MAX_MESH_TRIANGLES {
+        return Err("triangle count exceeds cap");
+    }
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
 }

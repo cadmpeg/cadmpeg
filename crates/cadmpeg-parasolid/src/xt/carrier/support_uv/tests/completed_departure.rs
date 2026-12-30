@@ -442,3 +442,60 @@ fn restate_departures_counts_unmeasured_statement_under_exhausted_work_limit() {
     assert_eq!(unmeasured, 1);
     assert_eq!(ir.geometry.pcurves[0].metadata, expected_uncertified);
 }
+
+#[test]
+fn completed_pcurve_departure_samples_interior_nurbs_knot_breaks() {
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface, curve) = floor_and_line();
+        // Spike sits strictly between the first two 1/32 uniform fractions (0.0 and 0.3125).
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::new(
+                1,
+                vec![0.0, 0.0, 0.05, 0.15625, 0.25, 10.0, 10.0],
+                PcurveNurbsPoles::Polynomial {
+                    points: vec![
+                        Point2::new(0.0, 0.0),
+                        Point2::new(0.05, 0.0),
+                        Point2::new(0.15625, LANE_END_HEIGHT),
+                        Point2::new(0.25, 0.0),
+                        Point2::new(10.0, 0.0),
+                    ],
+                },
+                false,
+            )
+            .unwrap(),
+        };
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(ctx, 100_000);
+        let departure = completed_pcurve_departure(
+            &index,
+            (&curve, &surface),
+            &pcurve,
+            ([0.0, 10.0], false),
+            &budget,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            (departure - LANE_END_HEIGHT).abs() <= EPS_DISTANCE,
+            "expected spike departure {LANE_END_HEIGHT}, got {departure}"
+        );
+
+        let wrapped = PcurveGeometry::Offset(
+            cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(0.0, Box::new(pcurve)).unwrap(),
+        );
+        let wrapped_departure = completed_pcurve_departure(
+            &index,
+            (&curve, &surface),
+            &wrapped,
+            ([0.0, 10.0], true),
+            &budget,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            (wrapped_departure - LANE_END_HEIGHT).abs() <= EPS_DISTANCE,
+            "expected wrapped spike departure {LANE_END_HEIGHT}, got {wrapped_departure}"
+        );
+    });
+}

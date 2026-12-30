@@ -1422,7 +1422,11 @@ A bounded rotation-matrix cylinder stores four parameter bounds in the order
 `u0`, `v0`, `u1`, `v1`, followed by two XYZ envelope corners. Both parameter
 intervals have increasing finite bounds. The ten scalars use the signed
 first-coordinate lane and the compact rotation scalar forms in §4.1. They also
-admit the surface-row tiny-magnitude literals of §2.3. `18` is zero, and `e4`,
+admit the surface-row tiny-magnitude literals of §2.3. Alternatively, the ten
+envelope scalars, the `e3`-separated twelve-slot `local_sys`, and the trailing
+radius may use the §9.1 `frame_scalar` lattice (with `0d` denoting `0.25` and
+`e4..e6` repeat runs, requiring at least one grouped-lattice token `19..4a` in
+the envelope). `18` is zero, and `e4`,
 `e5`, and `e6` repeat the preceding scalar one, two, and three times.
 Repetition carries across the four parameter bounds and across the six corner
 coordinates; each group must be complete.
@@ -8633,11 +8637,12 @@ row or a dimensional row with a null `ref_id` or `ref_type` is a
 `pmi-attribute-row` part. The section record retains the bytes of both parts,
 so each part keeps only their length and digest.
 
-In the attribute real lane, the single-byte tokens `09`, `0a`, `0b`, `0c`,
-`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0, and `07`
-encodes 0.001.
-Tokens `00`, `01`, and `02` select a constant and replace its low one, two,
-or three IEEE bytes. Other real tokens follow the scalar grammar in §9.1.
+In the attribute real lane, the single-byte tokens `07`, `08`, `09`, `0a`,
+`0b`, `0c`, `0d`, `0e`, and `0f` encode 0.001, 0.003, 0.005, 0.01, 0.06, 0.1,
+0.25, 0.5, and 1.0.
+Tokens `00`, `01`, and `02` select a constant (including `12` for pi/2) and
+replace its low one, two, or three IEEE bytes. Other real tokens follow the
+scalar grammar in §9.1.
 
 The `BasFullData` or `FullMData` `annot_elems` array stores annotation-element
 identities. Each row has an `AE_Id`, `AE_Type`, `Annot_Id`, and `Annot_Type`.
@@ -8658,7 +8663,10 @@ tolerance-zone symbols.
 
 `PTC_GTOL_1_TOL_STRING` stores the first segment's displayed value. One leading
 `e8` is a font marker. A leading `⌀` states a cylindrical or circular zone;
-`S⌀` states a spherical zone. The decimal magnitude follows. The suffix symbols
+`S⌀` states a spherical zone. The decimal magnitude follows. An optional
+dual-unit bracket ` [<value>]` immediately after the magnitude is accepted when
+its value matches the primary magnitude converted between millimetres and inches
+within half of its displayed decimal unit. The suffix symbols
 `Ⓜ`, `Ⓛ`, `Ⓕ`, `Ⓣ`, and U+E002 state maximum material, least material, free
 state, tangent plane, and statistical tolerance. `Ⓟ<length>` states a projected
 zone. `Ⓤ<length>` states profile displacement. After a material symbol,
@@ -8687,8 +8695,17 @@ lengths read.
 
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
-`PTC_GTOL_TEXT_BELOW` is the formatted text below that frame. Its owner is
-the same `ref_id` and `ref_type` pair as the tolerance attributes.
+`PTC_GTOL_COMP_SHARE_DTM_REFS` is a logical attribute. Integer `0` leaves each
+composite segment with its own datum-reference labels; integer `1` or another
+attribute type charges `pmi.modifiers-unresolved`.
+`PTC_GTOL_UNITAREA_DISP_TYPE` is a text attribute. `DXD` is accepted as the
+default display format; any other text retains `creo:unit_area_display` and
+charges `pmi.modifiers-unresolved`, as does any other attribute type.
+`PTC_GTOL_TEXT_ON_LEFT`, `PTC_GTOL_TEXT_ON_RIGHT`, and `PTC_GTOL_TEXT_BELOW`
+are the formatted text placed to the left, right, and below that frame. Their
+owner is the same `ref_id` and `ref_type` pair as the tolerance attributes.
+They transfer as owner-linked presentation records with suffixes `:text-left`,
+`:text-right`, and `:text-below`.
 
 `Annot_Type` 8 identifies a dimension. Its neutral attributes include
 `PTC_DIM_TYPE`, `PTC_DIM_NOMINAL_VAL`, and `PTC_TOLERANCE_MODE`.
@@ -8827,15 +8844,23 @@ integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
 
-The `Notes` section owns the counted `notes` array. Its first populated row
-labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
+The `Notes` section owns the counted `notes` array. An empty `Sld_Notes`
+section without a `notes` field (`e0 00 Sld_Notes 00 e3 f1`) holds no note
+rows. A `notes` array section closes with `f2` or `f3` immediately before the
+section terminator `#\n` (or with the last `f3` otherwise). Its first populated
+row labels `dtl_named_item.dtl_item.name`, `type`, `attr_arr`, and
 `note_text.wrap_width`, `origin_line`, and `line_array`. Later rows replay
 these fields positionally. Each line has a counted `text_array`. Text type
 `12` stores literal characters, `10` a displayed dimension value, `2e` a
-displayed parameter value, `823` a tolerance frame, and `86` the line end.
+displayed parameter value, `81` a parameter-note text run followed by its
+`owner_id`, `823` a tolerance frame, `845` a
+geometric-characteristic symbol, and `86` the line end.
 Type `823` separates frame cells with U+0001, `|`, and U+0002. One leading
 `e8` is a font marker. Line boundaries supply line feeds. Text type `10`
-stores its `dim_array` slot after the text attributes. The trailing text
+stores its `dim_array` slot after the text attributes. Text elements that carry
+`txt_attrib` can also carry an inline `00 0c 98` or `00 0c 9a` height scalar
+immediately before `format_info`, and text elements without a height field can
+proceed directly to `format_info`. The trailing text
 format stores the vertical extents.
 
 An annotation element of type `44` selects its zero-based `notes` slot.
@@ -9099,8 +9124,18 @@ is not known (open item PP-4071). The decoder leaves such a result out and charg
 `name`, and integer `unit_type`. Kinds 0, 1, and 2 identify length, mass, and time.
 The first row labels its fields. Later rows use field references and field
 successors. `p_unit_info` follows the array. The unit name states the unit;
-the stored factor is not used. An unknown name charges
+the stored factor is not used. Recognized time unit names are `SECS` and `HOURS`.
+An unknown name charges
 `metadata.unit-unresolved`. No scale is selected from an unknown name.
+
+In legacy ASCII files whose `BasicText` section carries the `@Sld_BasicText`
+object tree instead of the binary field-linked stream, the decoder reads the
+same fields from the parsed persistence tree. In `assem_mass_prop_ptr`,
+`mass_prop_ptr`, and `p_calc_obj_mp`, a revision value of `-1` is the unset
+sentinel; any other revision or any nonzero measure states a calculated result.
+When `p_unit_info` is absent from a legacy ASCII `Sld_BasicText` record, a
+`unit_arr` with kinds `0` and `1` (length and mass) is complete and leaves the
+time unit unset.
 
 The reading of `init_dens = 1` as a set absolute density is an assumption. It
 requires `init_rel_dens = 0`, zero relative density, a positive finite density,

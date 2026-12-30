@@ -28,6 +28,7 @@ mod design_recipe;
 mod dialect;
 mod encodings;
 mod export;
+mod express_population;
 mod geometry;
 mod harness;
 #[cfg(test)]
@@ -42,6 +43,8 @@ mod manufacturing;
 mod native;
 mod options;
 mod parse;
+mod part26_hdf5;
+mod part28_xml;
 mod pmi_words;
 mod reader;
 mod stpx;
@@ -59,6 +62,12 @@ pub use options::{
     DesignRecipeExportPolicy, HarnessExportPolicy, KinematicsExportPolicy, LaminateExportPolicy,
     ManufacturingLinksExportPolicy, RegionShells, ShellRoles, StepWriteOptions,
     StepXmlWriteOptions,
+};
+pub use part26_hdf5::{
+    decode_part26_hdf5, write_part26_hdf5, Part26Hdf5Error, Part26Hdf5Limits, Part26Hdf5Profile,
+};
+pub use part28_xml::{
+    decode_part28_xml, write_part28_xml, Part28XmlError, Part28XmlLimits, Part28XmlProfile,
 };
 
 #[cfg(test)]

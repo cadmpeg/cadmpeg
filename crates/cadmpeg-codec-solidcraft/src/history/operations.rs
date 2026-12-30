@@ -61,7 +61,7 @@ use super::expr::{Kind, Scope};
 use super::make;
 use super::names;
 use super::sketch::{self, Frame, V3};
-use super::{RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
+use super::{pattern_keys, RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
 
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
 
@@ -74,6 +74,9 @@ pub(super) struct Inputs<'i> {
     pub(super) replays: &'i BTreeMap<u64, crate::seed_replay::SeedReplay>,
     /// The names of the bodies that the features so far make.
     pub(super) bodies: &'i super::bind::BodyNames,
+    pub(super) sketch_entities: &'i [cadmpeg_ir::design::ops::sketch::SketchEntity<
+        cadmpeg_ir::design::ops::sketch::Planar,
+    >],
     /// The count of the selections that are only native text.
     pub(super) unread: Cell<usize>,
     /// The fields of a typed operation that no native option holds.
@@ -755,9 +758,9 @@ impl Inputs<'_> {
     fn pattern(&self, record: &Value) -> Option<FeatureOperation> {
         let kind = record.get("pattern")?;
         let layout = match kind.get("type")?.as_str()? {
-            "rectangular" => self.rectangular(kind)?,
-            "circular" => self.circular(kind)?,
-            "path" => self.path(kind)?,
+            pattern_keys::RECTANGULAR => self.rectangular(kind)?,
+            pattern_keys::CIRCULAR => self.circular(kind)?,
+            pattern_keys::PATH => self.path(kind)?,
             _ => return None,
         };
         self.patterned(record, layout)
@@ -826,12 +829,13 @@ impl Inputs<'_> {
     }
 
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {
-        let origin = sketch::point(pattern.get("origin"), self.scope)?;
-        let mut axis = unit(sketch::numbers3(pattern.get("axis"))?)?;
-        let count = bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
-        let angle = pattern.get("angle")?;
+        let origin = sketch::point(pattern.get(pattern_keys::ORIGIN), self.scope)?;
+        let mut axis = unit(sketch::numbers3(pattern.get(pattern_keys::AXIS))?)?;
+        let count =
+            bind::count_dimension(self.scope, pattern.get(pattern_keys::COUNT)?, self.integers)?;
+        let angle = pattern.get(pattern_keys::ANGLE)?;
         let total = self.scope.eval_json(angle, Kind::Angle)?;
-        let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
+        let (left, sides) = match pattern.get(pattern_keys::ALIGNMENT).and_then(Value::as_str) {
             None | Some("right") => (false, RunSides::One),
             Some("left") => (true, RunSides::One),
             Some("center") => (
@@ -843,20 +847,24 @@ impl Inputs<'_> {
             ),
             Some(_) => return None,
         };
-        let reversed = pattern.get("reversed").and_then(Value::as_bool) == Some(true);
+        let reversed = pattern.get(pattern_keys::REVERSED).and_then(Value::as_bool) == Some(true);
         if (total < 0.0) != (left != reversed) {
             axis = axis.map(|component| -component);
         }
         let span = super::linked_angle(self.scope, angle, total.abs())?;
         let mut axis_construction = make::axis(origin, axis)?;
         let mut axis_extras = serde_json::Map::new();
+        let known = [
+            "type",
+            pattern_keys::ORIGIN,
+            pattern_keys::AXIS,
+            pattern_keys::COUNT,
+            pattern_keys::ANGLE,
+            pattern_keys::ALIGNMENT,
+            pattern_keys::REVERSED,
+        ];
         for (key, value) in pattern.as_object().into_iter().flatten() {
-            if value.is_null()
-                || matches!(
-                    key.as_str(),
-                    "type" | "origin" | "axis" | "count" | "angle" | "alignment" | "reversed"
-                )
-            {
+            if value.is_null() || known.contains(&key.as_str()) {
                 continue;
             }
             if key.starts_with("axis_") || key == "reference" {
@@ -911,7 +919,7 @@ impl Inputs<'_> {
         {
             return None;
         }
-        let count_expr = pattern.get("count")?;
+        let count_expr = pattern.get(pattern_keys::COUNT)?;
         let spacing_expr = pattern.get("spacing")?;
         length(self.scope, Some(spacing_expr))?;
         let distance = bind::signed_length(self.scope, spacing_expr)?;
@@ -941,10 +949,8 @@ impl Inputs<'_> {
         self.patterned(record, PatternLayout::Mirror(MirrorLayout::new(plane)))
     }
 
-    fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
-        let sketch = record.get("sketch")?.as_u64()?;
-        self.sketches.contains_key(&sketch).then_some(())?;
-        let selection = profile(record, sketch)?;
+    pub(super) fn decode_profile(&self, record: &Value, sketch: u64) -> Option<Selection<Ordered>> {
+        let selection = super::decode_profile(record, sketch, self.sketch_entities)?;
         if let Picks::Named(picks) = &selection.picks {
             let count = picks
                 .as_slice()
@@ -956,6 +962,12 @@ impl Inputs<'_> {
             }
         }
         Some(selection)
+    }
+
+    fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
+        let sketch = record.get("sketch")?.as_u64()?;
+        self.sketches.contains_key(&sketch).then_some(())?;
+        self.decode_profile(record, sketch)
     }
 
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {

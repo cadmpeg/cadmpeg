@@ -256,11 +256,12 @@ pub(super) fn rectangular(
     let distribution = stored.distribution();
     let compute_option = distribution.map(|d| d.compute_option.value);
     let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    let sides_stated = (0..2).all(|axis| !active[axis] || symmetric(stored, axis).is_some());
     if is_component_pattern {
         let mut native_options = NativeOptions::new();
         if let Some(option) = compute_option {
             insert_compute_option(&mut native_options, option);
-        } else {
+        } else if !sides_stated {
             source.unstated("the sides of the runs");
             source.unstated(COMPUTE_OPTION);
         }
@@ -296,7 +297,7 @@ pub(super) fn rectangular(
     if let Some(option) = compute_option {
         state_compute_option(option, &mut seeds, &mut options, source);
     }
-    if distribution.is_none() {
+    if distribution.is_none() && !sides_stated {
         source.unstated("the sides of the runs");
         source.unstated(COMPUTE_OPTION);
     }
@@ -357,6 +358,15 @@ fn keyed_instance(
     instance(stored, suppressed_instance_position(key)?)
 }
 
+pub(super) fn alternating(steps: i32) -> i32 {
+    if steps % 2 == 0 {
+        steps / 2
+    } else {
+        // The negative of `steps / 2 + 1`.
+        !(steps / 2)
+    }
+}
+
 fn instance(
     stored: &DesignRectangularPatternConstruction,
     position: [u32; 2],
@@ -370,10 +380,10 @@ fn instance(
             return Some(0);
         }
         let symmetric = symmetric(stored, axis)?;
-        Some(match (symmetric, position % 2) {
-            (false, _) => position,
-            (true, 0) => (position / 2).checked_neg()?,
-            (true, _) => (position / 2).checked_add(1_i32)?,
+        Some(if symmetric {
+            alternating(position).checked_neg()?
+        } else {
+            position
         })
     });
     Some(InstanceIndex(vec![index[0]?, index[1]?]))

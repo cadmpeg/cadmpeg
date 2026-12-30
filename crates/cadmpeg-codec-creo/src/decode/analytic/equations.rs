@@ -53,7 +53,57 @@ impl From<&CylinderSurface> for CylinderEquation {
     }
 }
 
+impl From<&crate::surface::PositionalCylinderFrame> for CylinderEquation {
+    fn from(frame: &crate::surface::PositionalCylinderFrame) -> Self {
+        Self {
+            origin: frame.frame().origin(),
+            axis: frame.frame().axis(),
+            ref_direction: frame.frame().ref_direction(),
+            radius: frame.radius().get(),
+        }
+    }
+}
+
 impl CylinderEquation {
+    /// Whether two stored cylinders have the same oriented frame, radius, and
+    /// axis line within `tolerance` (relative to coordinate and radius scale).
+    pub(in crate::decode) fn same_oriented_frame(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |a: [f64; 3], b: [f64; 3]| {
+            a.into_iter()
+                .zip(b)
+                .all(|(l, r)| (l - r).abs() <= tolerance * l.abs().max(r.abs()).max(1.0))
+        };
+        let (Some(axis), Some(other_axis)) =
+            (unit_direction(self.axis), unit_direction(other.axis))
+        else {
+            return false;
+        };
+        let (Some(ref_dir), Some(other_ref)) = (
+            unit_direction(self.ref_direction),
+            unit_direction(other.ref_direction),
+        ) else {
+            return false;
+        };
+        let scale = self
+            .origin
+            .into_iter()
+            .chain(other.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        let radius_scale = self.radius.abs().max(other.radius.abs()).max(1.0);
+        close((*axis.as_raw()).into(), (*other_axis.as_raw()).into())
+            && close((*ref_dir.as_raw()).into(), (*other_ref.as_raw()).into())
+            && (self.radius - other.radius).abs() <= tolerance * radius_scale
+            && parallel::lines(
+                (Point3::from(self.origin), axis),
+                (Point3::from(other.origin), other_axis),
+                tolerance,
+            )
+            .is_some_and(|(sense, distance)| {
+                sense == cadmpeg_ir::topology::Sense::Forward && distance <= tolerance * scale
+            })
+    }
+
     /// Whether two stored cylinders are one: their radii agree and their axes
     /// are one line.
     pub(in crate::decode) fn is_same(&self, other: &Self) -> bool {

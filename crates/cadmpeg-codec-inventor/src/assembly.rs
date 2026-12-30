@@ -64,7 +64,7 @@ const VISIBILITY_OFF_TYPE: [u8; 16] = [
     0x21, 0x23, 0xc2, 0x71, 0xd2, 0x11, 0x87, 0xa9, 0xa0, 0x00, 0x2e, 0xa9, 0x76, 0xd4, 0x56, 0xc9,
 ];
 pub(crate) const OCCURRENCE_GROUNDING_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d61);
-const COMPONENT_INSTANCE_TYPE: [u8; 16] = [
+pub(crate) const COMPONENT_INSTANCE_TYPE: [u8; 16] = [
     0xbc, 0x92, 0x27, 0x23, 0xb0, 0x44, 0x80, 0xc8, 0x2c, 0x6d, 0x52, 0x8f, 0xa1, 0x17, 0xde, 0x79,
 ];
 const COMPONENT_REFERENCE_TYPE: [u8; 16] = [
@@ -88,7 +88,7 @@ const fn stores_version_words(version: u8) -> bool {
 /// `AmRx` segment and placements without a graphics label.
 ///
 /// Version 0 is a segment without a registry join; it uses the current grammar.
-const fn stores_component_instances(version: u8) -> bool {
+pub(crate) const fn stores_component_instances(version: u8) -> bool {
     version != 0 && version <= LAST_COMPONENT_INSTANCE_MAJOR
 }
 
@@ -385,6 +385,35 @@ impl OccurrenceBuilder {
             unresolved_placements: self.unresolved,
             unbuilt_placements,
         }
+    }
+}
+
+pub(crate) fn project_assembly(
+    ctx: &DecodeContext<'_>,
+    ufrx: &crate::native::ufrx::UfrxRecord,
+    component_instances: &[ComponentInstanceRecord],
+    database_references: &[DatabaseReferenceRecord],
+    assembly_occurrences: &[AssemblyOccurrenceRecord],
+    assembly_placements: &[AssemblyPlacementRecord],
+    states: OccurrenceStates<'_>,
+) -> Result<AssemblyProjection, CodecError> {
+    if ufrx.occurrences().is_empty() && !component_instances.is_empty() {
+        project_component_instances(
+            ctx,
+            component_instances,
+            database_references,
+            assembly_placements,
+            states.groundings,
+        )
+    } else {
+        project_occurrences(
+            ctx,
+            ufrx.occurrences(),
+            ufrx.external_references(),
+            assembly_occurrences,
+            assembly_placements,
+            states,
+        )
     }
 }
 
