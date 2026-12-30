@@ -303,6 +303,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
         &super::ConversionPolicy {
             strictness: self::reject_errors(reject_errors),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            simulation: None,
             destination: DestinationPolicy::Stdout {
                 allow_binary: false,
             },
@@ -694,6 +695,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
         &super::ConversionPolicy {
             strictness: StrictnessFlags::default(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
+            simulation: None,
             destination: DestinationPolicy::File(
                 crate::application::artifact_store::FileDestination {
                     path: output.clone(),

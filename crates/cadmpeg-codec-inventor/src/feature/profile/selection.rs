@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whole circular sections and complete selected path wires.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -553,7 +555,10 @@ fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
         if closes(run, near3) {
             return false;
         }
-        let mut visited = Vec::with_capacity(run.len() + 1);
+        let Some(capacity) = run.len().checked_add(1) else {
+            return false;
+        };
+        let mut visited = Vec::with_capacity(capacity);
         if let Some(first) = run.first() {
             visited.push(first[0]);
         }

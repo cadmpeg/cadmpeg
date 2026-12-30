@@ -2,6 +2,8 @@
 //! Object record framing (`MS` size, R2010+ handle-stream size, `BS`/`BOT` type
 //! code, data/string/handle sub-streams, and common entity/object headers).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 
 use crate::bits::{BitError, BitReader, DwgColor, EedChunk};
@@ -247,7 +249,7 @@ pub(crate) fn frame_object_record<'a>(
     let total_bits = size.checked_mul(8).ok_or(BitError::LengthOverflow)?;
     let total_bits_u64 = u64::try_from(total_bits).map_err(|_| BitError::LengthOverflow)?;
 
-    let mut data = BitReader::new(raw_bytes, version, codepage);
+    let mut data = BitReader::new(raw_bytes, version, codepage)?;
     let type_code = data.read_object_type()?;
     let (type_name, is_entity) = resolve_type_info(type_code, classes, class_index);
 
@@ -590,30 +592,24 @@ pub(crate) fn open_string_stream(
     if end_bit == 0 {
         return Ok((false, None));
     }
-    let mut flag_r = BitReader::window(bytes, end_bit - 1, end_bit, version, codepage)?;
+    let flag_start = end_bit.checked_sub(1).ok_or(BitError::InvalidLength)?;
+    let mut flag_r = BitReader::window(bytes, flag_start, end_bit, version, codepage)?;
     if !flag_r.read_b()? {
         return Ok((false, None));
     }
-    if end_bit < 17 {
-        return Err(BitError::InvalidLength);
-    }
-    let mut pos = end_bit - 17;
-    let mut sz_r = BitReader::window(bytes, pos, end_bit - 1, version, codepage)?;
+    let mut pos = end_bit.checked_sub(17).ok_or(BitError::InvalidLength)?;
+    let mut sz_r = BitReader::window(bytes, pos, flag_start, version, codepage)?;
     let mut data_size = u32::from(sz_r.read_rs()?);
     if (data_size & 0x8000) != 0 {
-        if pos < 16 {
-            return Err(BitError::InvalidLength);
-        }
-        pos -= 16;
+        pos = pos.checked_sub(16).ok_or(BitError::InvalidLength)?;
         data_size &= 0x7FFF;
-        let mut hi_r = BitReader::window(bytes, pos, pos + 16, version, codepage)?;
+        let hi_end = pos.checked_add(16).ok_or(BitError::LengthOverflow)?;
+        let mut hi_r = BitReader::window(bytes, pos, hi_end, version, codepage)?;
         data_size |= u32::from(hi_r.read_rs()?) << 15;
     }
     let data_bits = index_from_u32(data_size);
-    if data_bits > pos {
-        return Err(BitError::InvalidLength);
-    }
-    Ok((true, Some((pos - data_bits, pos))))
+    let data_start = pos.checked_sub(data_bits).ok_or(BitError::InvalidLength)?;
+    Ok((true, Some((data_start, pos))))
 }
 
 /// Resolves a fixed or class-table object type code into `(name, is_entity)`.

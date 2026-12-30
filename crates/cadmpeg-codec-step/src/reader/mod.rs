@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-aware STEP-to-IR decoding entry point.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use crate::lost::{Lists, Lost};
@@ -256,7 +257,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             self.admitted_ir_entities = current_entities;
             return Ok(());
         }
-        let additional_entities = current_entities - self.admitted_ir_entities;
+        let additional_entities = current_entities.abs_diff(self.admitted_ir_entities);
         self.ctx.charge_entities(additional_entities, operation)?;
         self.admitted_ir_entities = current_entities;
         Ok(())
@@ -761,7 +762,7 @@ fn decode_exchange_mode(
             if session.typed_records.contains(id) {
                 continue;
             }
-            count_unknown_kind(&mut counts, record);
+            count_unknown_kind(&mut counts, record)?;
             let mut links = BTreeSet::new();
             for partial in &record.partials {
                 for value in &partial.parameters {
@@ -791,7 +792,7 @@ fn decode_exchange_mode(
             if session.typed_records.contains(id) {
                 continue;
             }
-            count_unknown_kind(&mut counts, record);
+            count_unknown_kind(&mut counts, record)?;
         }
     }
     let accounting = {
@@ -864,7 +865,7 @@ fn decode_exchange_mode(
             counts
                 .entry(String::from("SIGNATURE"))
                 .or_default()
-                .add(signature.start);
+                .add(signature.start)?;
             opaque.push(UnknownRecord::retained(
                 ids::signature(index),
                 u64_from_index(signature.start),
@@ -1414,7 +1415,7 @@ fn retain_unowned_carriers(
         .iter()
         .filter(|id| protected.contains(**id))
         .count();
-    let opaque_pcurves = unowned_pcurves.len() - protected_pcurves;
+    let opaque_pcurves = unowned_pcurves.len().abs_diff(protected_pcurves);
     losses.push(StepLossCode::DecodeWarning.note(format!(
         "unowned STEP carrier retention: opaque_pcurves={opaque_pcurves}, protected_pcurves={protected_pcurves}, deleted pcurves={deleted_pcurves}, points={deleted_points}, curves={deleted_curves}, surfaces={deleted_surfaces}, procedural_curves={deleted_procedural_curves}, procedural_surfaces={deleted_procedural_surfaces}"
     )));
@@ -1622,24 +1623,31 @@ struct OpaqueKind {
 }
 
 impl OpaqueKind {
-    fn add(&mut self, offset: usize) {
+    fn add(&mut self, offset: usize) -> Result<(), CodecError> {
         self.first = if self.count == 0 {
             offset
         } else {
             self.first.min(offset)
         };
-        self.count += 1;
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("opaque STEP record count overflows usize"))?;
+        Ok(())
     }
 }
 
-fn count_unknown_kind(counts: &mut BTreeMap<String, OpaqueKind>, record: &parse::RawRecord) {
+fn count_unknown_kind(
+    counts: &mut BTreeMap<String, OpaqueKind>,
+    record: &parse::RawRecord,
+) -> Result<(), CodecError> {
     let kind = record
         .partials
         .iter()
         .map(|partial| partial.name.as_str())
         .collect::<Vec<_>>()
         .join("+");
-    counts.entry(kind).or_default().add(record.span.start);
+    counts.entry(kind).or_default().add(record.span.start)
 }
 
 fn opaque_record_id(id: u64, record: &RawRecord) -> Result<UnknownId, CodecError> {
@@ -1765,8 +1773,8 @@ fn byte_accounting(
         .map(|record| record.span.clone())
         .collect::<Vec<_>>();
     record_spans.sort_unstable_by_key(|span| span.start);
-    let mut next_record = 0;
-    let mut cursor = 0;
+    let mut next_record: usize = 0;
+    let mut cursor: usize = 0;
     loop {
         let token = match lexer.next_token() {
             Ok(Some(token)) => token,
@@ -1794,7 +1802,9 @@ fn byte_accounting(
             .get(next_record)
             .is_some_and(|span| span.start < token.span.start)
         {
-            next_record += 1;
+            next_record = next_record
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP record index overflow"))?;
         }
         if let Some(span) = record_spans
             .get(next_record)
@@ -1803,7 +1813,9 @@ fn byte_accounting(
             claim_trivia(input, cursor..span.start, &mut classes, draft)?;
             lexer.seek(span.end);
             cursor = span.end;
-            next_record += 1;
+            next_record = next_record
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP record index overflow"))?;
             continue;
         }
         claim_range(
@@ -1857,15 +1869,20 @@ fn claim_trivia(
             return Ok(());
         };
         if classes.get(at) != Some(ByteClass::Unclassified) {
-            at += 1;
+            at = at
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP trivia offset overflow"))?;
         } else if byte.is_ascii_control() || byte == b' ' {
+            let next_at = at
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP trivia offset overflow"))?;
             claim_range(
                 classes,
-                &(at..at + 1),
+                &(at..next_at),
                 ByteClass::Structural,
                 format_args!("trivia byte at {at}"),
             )?;
-            at += 1;
+            at = next_at;
         } else if let Some(after_print_control) = (byte == b'\\')
             .then(|| cadmpeg_ir::part21::lex::print_control_end(input, at))
             .flatten()
@@ -1882,22 +1899,31 @@ fn claim_trivia(
                 format_args!("print control directive at byte {at}"),
             )?;
             at = after_print_control;
-        } else if input[at..end].starts_with(b"/*") || (draft && input[at..end].starts_with(b"!*"))
+        } else if input
+            .get(at..end)
+            .is_some_and(|rest| rest.starts_with(b"/*") || (draft && rest.starts_with(b"!*")))
         {
-            let close = if input[at] == b'/' { b"*/" } else { b"*!" };
-            let Some(relative_end) = input[at + 2..end]
-                .windows(2)
-                .position(|window| window == close)
+            let close = if byte == b'/' { b"*/" } else { b"*!" };
+            let body_start = at
+                .checked_add(2)
+                .ok_or_else(|| CodecError::malformed("STEP trivia comment offset overflow"))?;
+            let Some(relative_end) = input
+                .get(body_start..end)
+                .and_then(|rest| rest.windows(2).position(|window| window == close))
             else {
                 return Ok(());
             };
+            let comment_end = body_start
+                .checked_add(relative_end)
+                .and_then(|pos| pos.checked_add(2))
+                .ok_or_else(|| CodecError::malformed("STEP trivia comment end overflow"))?;
             claim_range(
                 classes,
-                &(at..at + relative_end + 4),
+                &(at..comment_end),
                 ByteClass::Structural,
                 format_args!("comment at byte {at}"),
             )?;
-            at += relative_end + 4;
+            at = comment_end;
         } else {
             return Ok(());
         }

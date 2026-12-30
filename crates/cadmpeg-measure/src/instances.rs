@@ -22,7 +22,7 @@ pub(crate) struct EnumerationFailure {
 pub(crate) fn enumerate_instances(
     ir: &CadIr,
 ) -> Result<Vec<PlacedInstance<'_>>, EnumerationFailure> {
-    placed_instances(ir, &mut |_, _| {}).map_err(|failure| EnumerationFailure {
+    placed_instances(ir, &mut |_| {}).map_err(|failure| EnumerationFailure {
         reason: match failure.refusal {
             PlacementRefusal::TooMany => UnavailableReason::EvaluationWorkExhausted,
             PlacementRefusal::Cycle => UnavailableReason::PlacementOccurrenceChainBroken,

@@ -1296,6 +1296,9 @@ impl<'a> Site<'_, 'a> {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef::new(home.clone()))),
                 };
+                if datum.is_none() && context.is_none() && connector.names_origin() {
+                    return Some(JointConnector::on_component(None, Anchor::Current, *frame));
+                }
                 (pick(target, context, native), Vec::new(), true)
             }
             (OperandContainer::Occurrence { .. }, None) => {

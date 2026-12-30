@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored point and names of an external key-point limit (§6.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

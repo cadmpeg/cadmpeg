@@ -48,9 +48,8 @@ use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_axis_entity,
-    is_construction_plane_entity, registers_one_component, sole_origin, OriginClassification,
-    OriginEntity, ORIGIN_POINT_TYPE_GUID,
+    registers_one_component, OriginClassification, OriginEntity, OriginSummaryIndex,
+    ORIGIN_POINT_TYPE_GUID,
 };
 use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
@@ -126,6 +125,7 @@ pub(super) struct Index<'a> {
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     body_recipes: HashMap<OperandKey<'a>, Option<&'a DesignBodyRecipeOperand>>,
     pub(super) design_types: &'a [SegmentType],
+    origin_summary: OriginSummaryIndex,
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
@@ -539,6 +539,26 @@ impl<'a> Index<'a> {
         for groups in fillet_radius_groups.values_mut() {
             groups.sort_by_key(|group| group.group_ordinal);
         }
+        let origin_summary = OriginSummaryIndex::new(&records.design_types);
+        let origin_streams = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| native_stream(&scope.id))
+            .collect::<BTreeSet<_>>();
+        let origins = origin_streams
+            .iter()
+            .map(|&stream| (stream, origin_summary.sole_origin(stream)))
+            .collect();
+        let component_origins = origin_streams
+            .iter()
+            .map(|&stream| {
+                (
+                    stream,
+                    origin_summary
+                        .component_origins(stream, &records.design_component_naming_spaces),
+                )
+            })
+            .collect();
         Self {
             body_tails: Vec::new(),
             assets,
@@ -546,6 +566,7 @@ impl<'a> Index<'a> {
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
+            origin_summary,
             body_recipes: unique_index(records.design_body_recipe_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
@@ -644,36 +665,8 @@ impl<'a> Index<'a> {
                     point,
                 ))
             })),
-            origins: {
-                let streams = records
-                    .design_parameter_scopes
-                    .iter()
-                    .filter_map(|scope| native_stream(&scope.id))
-                    .collect::<BTreeSet<_>>();
-                streams
-                    .into_iter()
-                    .map(|stream| (stream, sole_origin(&records.design_types, stream)))
-                    .collect()
-            },
-            component_origins: {
-                let mut map = HashMap::new();
-                for stream in records
-                    .design_parameter_scopes
-                    .iter()
-                    .filter_map(|scope| native_stream(&scope.id))
-                    .collect::<BTreeSet<_>>()
-                {
-                    map.insert(
-                        stream,
-                        component_origins(
-                            &records.design_types,
-                            stream,
-                            &records.design_component_naming_spaces,
-                        ),
-                    );
-                }
-                map
-            },
+            origins,
+            component_origins,
             root_component_uuids: records
                 .design_parameter_scopes
                 .iter()
@@ -2759,7 +2752,7 @@ impl<'a> Read<'a> {
                 .flatten()
         });
         matches!(
-            classify_origin_entity(self.index.design_types, stream, identity),
+            self.index.origin_summary.classify(stream, identity),
             OriginClassification::Origin(OriginEntity::Plane(_))
         ) && own.is_none()
     }
@@ -2968,9 +2961,11 @@ impl<'a> Read<'a> {
         stream: &str,
         identity: u64,
     ) -> Option<Picked> {
-        if classify_origin_entity(self.index.design_types, stream, identity)
-            != OriginClassification::NotOrigin
-            || !is_construction_plane_entity(self.index.design_types, stream, identity)
+        if self.index.origin_summary.classify(stream, identity) != OriginClassification::NotOrigin
+            || !self
+                .index
+                .origin_summary
+                .is_construction_plane(stream, identity)
         {
             return None;
         }
@@ -3029,11 +3024,13 @@ impl<'a> Read<'a> {
             return Some((principal(entity), *axes.get(axis)?));
         }
         let stream = native_stream(&scope.id)?;
-        let types = self.index.design_types;
-        if classify_origin_entity(types, stream, identity) != OriginClassification::NotOrigin {
+        if self.index.origin_summary.classify(stream, identity) != OriginClassification::NotOrigin {
             return None;
         }
-        let plane = is_construction_plane_entity(types, stream, identity)
+        let plane = self
+            .index
+            .origin_summary
+            .is_construction_plane(stream, identity)
             .then(|| self.work_plane_for_identity(scope, identity))
             .flatten();
         let datum = plane.or_else(|| self.work_axis(scope, identity))?;
@@ -3058,9 +3055,11 @@ impl<'a> Read<'a> {
         identity: u64,
     ) -> Option<&'a DesignParameterScope> {
         let stream = native_stream(&scope.id)?;
-        if classify_origin_entity(self.index.design_types, stream, identity)
-            != OriginClassification::NotOrigin
-            || !is_construction_axis_entity(self.index.design_types, stream, identity)
+        if self.index.origin_summary.classify(stream, identity) != OriginClassification::NotOrigin
+            || !self
+                .index
+                .origin_summary
+                .is_construction_axis(stream, identity)
         {
             return None;
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored rigid placements: a rotation, a translation in metres, and a unit
 //! word (`docs/formats/solidedge.md` §9.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::transform::Transform;
@@ -27,7 +28,11 @@ pub(crate) fn stored_matrix(
         return Err("the word after the translation is not 1".into());
     }
     // CADIR rows are the columns of the stored rotation (§9.2).
-    let rows = std::array::from_fn(|j| [r[j], r[3 + j], r[6 + j], t[j] * MM_PER_M]);
+    let rows = [
+        [r[0], r[3], r[6], t[0] * MM_PER_M],
+        [r[1], r[4], r[7], t[1] * MM_PER_M],
+        [r[2], r[5], r[8], t[2] * MM_PER_M],
+    ];
     Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
 }
 

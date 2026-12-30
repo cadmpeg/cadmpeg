@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attached contour flanges (§15.9). Lengths are metres in the record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -11,6 +12,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure, Thickness};
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
@@ -108,9 +110,12 @@ fn edges(reader: &mut Reader<'_, '_>, profile: u32) -> Result<(OrderedSelection,
     let run = edge_line(proxy.bytes).is_some_and(|line| {
         let parallel = (line.direction.dot(normal).abs() - 1.0).abs() <= EPS_PARALLEL;
         parallel
-            && [line.start, line.end()]
-                .iter()
-                .any(|point| (*point - origin).dot(normal).abs() <= EPS_ATTACHMENT)
+            && [line.start, line.end()].iter().any(|point| {
+                Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z)
+                    .dot(normal)
+                    .abs()
+                    <= EPS_ATTACHMENT
+            })
     });
     let mut picks = match selection.picks {
         Picks::Named(members) => members.into_vec(),

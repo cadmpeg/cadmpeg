@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The exact NURBS of a decoded curve, and the join of the segments of a
 //! compound curve into one NURBS.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
@@ -48,8 +49,9 @@ pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJo
             let mut segments = Vec::new();
             let mut warnings = Diagnostics::new();
             for (index, (start, child)) in children.iter().enumerate() {
-                let end = children
-                    .get(index + 1)
+                let end = index
+                    .checked_add(1)
+                    .and_then(|next| children.get(next))
                     .map_or(*end_parameter, |(next, _)| *next);
                 let target = [*start, end];
                 if target[0] >= target[1] {
@@ -91,10 +93,9 @@ pub(crate) fn remap_nurbs_domain(
 ) -> Result<NurbsCurve, GeometryError> {
     let degree =
         usize::try_from(curve.degree()).map_err(|_| error(offset, "curve degree is too large"))?;
-    let end_index = curve
-        .knots()
-        .len()
-        .checked_sub(degree + 1)
+    let end_index = degree
+        .checked_add(1)
+        .and_then(|offset_len| curve.knots().len().checked_sub(offset_len))
         .ok_or_else(|| error(offset, "curve knot vector is invalid"))?;
     let source = [
         *curve

@@ -11,6 +11,8 @@
 //! frame or datum owner takes the faces of the tolerance feature that lists
 //! it. A frame owner lists its frame rows, and each row is one tolerance.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod names;
 mod records;
 
@@ -338,6 +340,13 @@ struct Outcome {
 }
 
 impl Outcome {
+    fn add(slot: &mut usize, amount: usize) -> Result<(), CodecError> {
+        *slot = slot
+            .checked_add(amount)
+            .ok_or_else(|| CodecError::malformed("Inventor annotation count overflows"))?;
+        Ok(())
+    }
+
     fn refuse(
         &mut self,
         segment: &Segment<'_>,
@@ -688,20 +697,20 @@ fn dimension(
     let displayed_form = (stated.is_some() || kept.is_some()) && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
-        outcome.tolerance_unresolved += 1;
+        Outcome::add(&mut outcome.tolerance_unresolved, 1)?;
     }
-    let targets = targets(scope, &owner.intents, outcome);
-    outcome.dimensions += 1;
+    let targets = targets(scope, &owner.intents, outcome)?;
+    Outcome::add(&mut outcome.dimensions, 1)?;
     if value.hole_parameters_assumed {
-        outcome.hole_parameters_assumed += 1;
+        Outcome::add(&mut outcome.hole_parameters_assumed, 1)?;
     }
     let assumed_thread =
         |thread: &ThreadNote| !thread_verified(scope, value.nominal_parameter, thread);
     if matches!(&value.shown, Shown::Thread(thread) if assumed_thread(thread)) {
-        outcome.thread_diameters_assumed += 1;
+        Outcome::add(&mut outcome.thread_diameters_assumed, 1)?;
     }
     if matches!(&value.shown, Shown::Thread(thread) if thread.decimal_comma_assumed) {
-        outcome.thread_decimal_commas_assumed += 1;
+        Outcome::add(&mut outcome.thread_decimal_commas_assumed, 1)?;
     }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
@@ -826,23 +835,27 @@ fn row_id(segment: &Segment<'_>, key: &str) -> Result<PmiId, CodecError> {
         .map_err(|_| CodecError::malformed("invalid Inventor annotation identity"))
 }
 
-fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) -> Vec<PmiTarget> {
+fn targets(
+    scope: &Scope<'_, '_, '_>,
+    intents: &[u32],
+    outcome: &mut Outcome,
+) -> Result<Vec<PmiTarget>, CodecError> {
     let mut targets = Vec::new();
     for intent in intents {
         let failed = scope.joins.failed_intents.contains(intent);
         let resolved = intent_targets(scope, *intent);
         if failed || resolved.is_empty() {
-            outcome.unresolved_targets += 1;
+            Outcome::add(&mut outcome.unresolved_targets, 1)?;
         }
         for target in resolved {
             match target {
                 Some(target) if !targets.contains(&target) => targets.push(target),
                 Some(_) => {}
-                None => outcome.unresolved_targets += 1,
+                None => Outcome::add(&mut outcome.unresolved_targets, 1)?,
             }
         }
     }
-    targets
+    Ok(targets)
 }
 
 fn intent_targets(scope: &Scope<'_, '_, '_>, intent: u32) -> Vec<Option<PmiTarget>> {
@@ -961,18 +974,21 @@ fn owner_targets(
     owner: u32,
     intents: &[u32],
     outcome: &mut Outcome,
-) -> Vec<PmiTarget> {
+) -> Result<Vec<PmiTarget>, CodecError> {
     let mut intent_outcome = Outcome::default();
-    let found = targets(scope, intents, &mut intent_outcome);
+    let found = targets(scope, intents, &mut intent_outcome)?;
     if found.is_empty() {
         match scope.features.get(&owner) {
             Some(Some(feature)) => return feature_faces(scope, *feature, None, outcome),
-            Some(None) => outcome.unresolved_targets += 1,
+            Some(None) => Outcome::add(&mut outcome.unresolved_targets, 1)?,
             None => {}
         }
     }
-    outcome.unresolved_targets += intent_outcome.unresolved_targets;
-    found
+    Outcome::add(
+        &mut outcome.unresolved_targets,
+        intent_outcome.unresolved_targets,
+    )?;
+    Ok(found)
 }
 
 fn feature_faces(
@@ -980,7 +996,7 @@ fn feature_faces(
     feature: u32,
     parent: Option<u32>,
     outcome: &mut Outcome,
-) -> Vec<PmiTarget> {
+) -> Result<Vec<PmiTarget>, CodecError> {
     let Some(parsed) = scope.tolerance_features.get(&feature) else {
         outcome.refuse(
             scope.segment,
@@ -988,7 +1004,7 @@ fn feature_faces(
             "tolerance feature lists a member that is no tolerance feature",
             None,
         );
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some(parsed) = parsed
         .as_ref()
@@ -1000,7 +1016,7 @@ fn feature_faces(
             "tolerance feature is outside the established grammar or disagrees with its membership",
             None,
         );
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut faces = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1021,23 +1037,23 @@ fn feature_faces(
                                 }
                             }
                         }
-                        None => outcome.unresolved_targets += 1,
+                        None => Outcome::add(&mut outcome.unresolved_targets, 1)?,
                     }
                 }
             }
-            None => outcome.unresolved_targets += 1,
+            None => Outcome::add(&mut outcome.unresolved_targets, 1)?,
         }
     }
     if parent.is_none() {
         for member in &parsed.members {
-            for face in feature_faces(scope, *member, Some(feature), outcome) {
+            for face in feature_faces(scope, *member, Some(feature), outcome)? {
                 if novel(&face) {
                     faces.push(face);
                 }
             }
         }
     }
-    faces
+    Ok(faces)
 }
 
 fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget>> {
@@ -1187,7 +1203,7 @@ fn datums(
             );
             continue;
         };
-        let targets = owner_targets(scope, owner, intent.as_slice(), outcome);
+        let targets = owner_targets(scope, owner, intent.as_slice(), outcome)?;
         let identification = cadmpeg_core::text::NonBlankString::new(label);
         if let Some(existing) = annotations.iter_mut().find(|item| item.id == id) {
             if let PmiDefinition::Datum {
@@ -1416,49 +1432,60 @@ fn frame(
             read_row(ctx, scope, datum_ids, *row, &key, outcome)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let rows: Vec<_> = rows
-        .into_iter()
-        .flatten()
-        .filter(|row| {
-            let attached = owner.intent.is_some() || scope.features.contains_key(&owner_ordinal);
-            let native = row.all_over && attached;
-            outcome.frames_native += usize::from(native);
-            !native
-        })
-        .collect();
-    let mut attached = None;
-    let mut annotations = Vec::new();
-    for row in rows {
-        let targets = if row.all_over {
-            body_targets(scope, outcome)
+    let mut kept_rows = Vec::new();
+    for row in rows.into_iter().flatten() {
+        let attached = owner.intent.is_some() || scope.features.contains_key(&owner_ordinal);
+        if row.all_over && attached {
+            Outcome::add(&mut outcome.frames_native, 1)?;
         } else {
-            attached
-                .get_or_insert_with(|| {
-                    owner_targets(scope, owner_ordinal, owner.intent.as_slice(), outcome)
-                })
-                .clone()
+            kept_rows.push(row);
+        }
+    }
+    let mut attached: Option<Vec<PmiTarget>> = None;
+    let mut annotations = Vec::new();
+    for row in kept_rows {
+        let targets = if row.all_over {
+            body_targets(scope, outcome)?
+        } else {
+            match &attached {
+                Some(targets) => targets.clone(),
+                None => {
+                    let resolved =
+                        owner_targets(scope, owner_ordinal, owner.intent.as_slice(), outcome)?;
+                    attached.insert(resolved).clone()
+                }
+            }
         };
         let mut tolerance = row.tolerance;
         tolerance.name = name.map(str::to_owned);
         tolerance.targets = targets.into_iter().map(Into::into).collect();
-        outcome.datum_systems_unresolved += usize::from(tolerance.unstated.is_some());
-        outcome.frames += 1;
+        Outcome::add(
+            &mut outcome.datum_systems_unresolved,
+            usize::from(tolerance.unstated.is_some()),
+        )?;
+        Outcome::add(&mut outcome.frames, 1)?;
         annotations.extend(row.datum_system);
         annotations.push(tolerance);
     }
     Ok(annotations)
 }
 
-fn body_targets(scope: &Scope<'_, '_, '_>, outcome: &mut Outcome) -> Vec<PmiTarget> {
-    outcome.unresolved_targets += usize::from(scope.names.bodies.is_empty());
-    scope
+fn body_targets(
+    scope: &Scope<'_, '_, '_>,
+    outcome: &mut Outcome,
+) -> Result<Vec<PmiTarget>, CodecError> {
+    Outcome::add(
+        &mut outcome.unresolved_targets,
+        usize::from(scope.names.bodies.is_empty()),
+    )?;
+    Ok(scope
         .names
         .bodies
         .iter()
         .map(|body| PmiTarget::Body {
             body: (*body).clone(),
         })
-        .collect()
+        .collect())
 }
 
 struct RowTolerance {
@@ -1513,7 +1540,7 @@ fn read_row(
         (native, missing.is_empty(), kind, magnitude, zone)
     else {
         if native {
-            outcome.frames_native += 1;
+            Outcome::add(&mut outcome.frames_native, 1)?;
         } else {
             let mut dropped = vec![id];
             if references.is_some_and(|references| !references.is_empty()) {
@@ -1585,7 +1612,7 @@ fn leader(
         (!text.trim().is_empty()).then_some((owner, text))
     })();
     let Some((owner, text)) = parsed else {
-        outcome.leaders_native += 1;
+        Outcome::add(&mut outcome.leaders_native, 1)?;
         return Ok(None);
     };
     let mut semantics = Vec::new();
@@ -1598,9 +1625,9 @@ fn leader(
     let resolved_targets = if let Some(intent) = owner.intent.filter(|intent| {
         scope.joins.items.contains_key(intent) || scope.joins.failed_intents.contains(intent)
     }) {
-        owner_targets(scope, owner_ordinal, &[intent], outcome)
+        owner_targets(scope, owner_ordinal, &[intent], outcome)?
     } else if let Some(Some(feature)) = scope.features.get(&owner_ordinal) {
-        feature_faces(scope, *feature, None, outcome)
+        feature_faces(scope, *feature, None, outcome)?
     } else {
         Vec::new()
     };

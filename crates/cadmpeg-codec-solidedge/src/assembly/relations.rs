@@ -23,6 +23,7 @@
 //! read and a constant word with another value add `assembly.relation-unread`.
 //!
 //! Stored lengths are metres and the native record states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -177,13 +178,16 @@ fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
 
 const ASM_REF_PLANE_WORDS: [u32; 3] = [0x4101, 0x4001, 0x4000];
 const ASM_REF_PLANE_NAME_UNITS_MAX: usize = 256;
+const ASM_REF_PLANE_NAME_BYTES_MAX: usize = 2 * ASM_REF_PLANE_NAME_UNITS_MAX;
+const PLANAR_CONTROLS_START: usize = assembly_planar::PICK_SECOND + 4;
+const POINT_SHORT_LEN: usize = assembly_point::FLAGS + size_of::<u32>();
 
 fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     if bytes.len() < assembly_ref_plane_prefix::LEN {
         return None;
     }
     let (name, header_at) = crate::counted_span(bytes, assembly_ref_plane_prefix::NAME_COUNT, 2)?;
-    if name.len() > 2 * ASM_REF_PLANE_NAME_UNITS_MAX {
+    if name.len() > ASM_REF_PLANE_NAME_BYTES_MAX {
         return None;
     }
     let frame = bytes.get(header_at..header_at.checked_add(assembly_ref_plane_frame::LEN)?)?;
@@ -1034,9 +1038,7 @@ fn placement(
             "axial"
         };
         record.operands = pair(cluster, types, placements, bytes, false)?;
-        record.unread_controls = Some(NativeBytes::new(
-            bytes[assembly_planar::PICK_SECOND + 4..].to_vec(),
-        ));
+        record.unread_controls = Some(NativeBytes::new(bytes[PLANAR_CONTROLS_START..].to_vec()));
         return Ok(Relation {
             record,
             grounded: None,
@@ -1096,12 +1098,23 @@ fn placement(
             record.kind = kind;
             for &(references, picks, count) in groups {
                 for slot in 0..count {
+                    let offset = slot
+                        .checked_mul(4)
+                        .ok_or_else(|| "operand slot offset overflow".to_owned())?;
                     let picked = picks
-                        .map(|at| pick(cluster, types, word(bytes, at + slot * 4)?))
+                        .map(|at| {
+                            let pick_at = at
+                                .checked_add(offset)
+                                .ok_or_else(|| "pick slot offset overflow".to_owned())?;
+                            pick(cluster, types, word(bytes, pick_at)?)
+                        })
                         .transpose()?;
+                    let reference_at = references
+                        .checked_add(offset)
+                        .ok_or_else(|| "reference slot offset overflow".to_owned())?;
                     record.operands.push(operand_record(
                         placements,
-                        word(bytes, references + slot * 4)?,
+                        word(bytes, reference_at)?,
                         picked,
                     )?);
                 }
@@ -1120,7 +1133,7 @@ fn placement(
             }
         }
         POINT_CLASS => {
-            if bytes.len() != assembly_point::FLAGS + size_of::<u32>() {
+            if bytes.len() != POINT_SHORT_LEN {
                 check_len(bytes, assembly_point::LEN, "point relation")?;
             }
             record.kind = "point";
@@ -1347,10 +1360,16 @@ fn angular_repeated_references(bytes: &[u8]) -> bool {
     ]
     .into_iter()
     .all(|at| {
-        let reference = View::u32_le_at(bytes, at + assembly_angular_operand::REFERENCE);
-        reference.is_some()
-            && reference == View::u32_le_at(bytes, at + assembly_angular_operand::REFERENCE_AGAIN)
-            && matches!(bytes.get(at + assembly_angular_operand::TAG), Some(2 | 3))
+        let reference = at
+            .checked_add(assembly_angular_operand::REFERENCE)
+            .and_then(|pos| View::u32_le_at(bytes, pos));
+        let again = at
+            .checked_add(assembly_angular_operand::REFERENCE_AGAIN)
+            .and_then(|pos| View::u32_le_at(bytes, pos));
+        let tag = at
+            .checked_add(assembly_angular_operand::TAG)
+            .and_then(|pos| bytes.get(pos));
+        reference.is_some() && reference == again && matches!(tag, Some(2 | 3))
     })
 }
 
@@ -1362,12 +1381,16 @@ fn angular_group(
     at: usize,
     notes: &mut Vec<String>,
 ) -> Result<OperandRecord, String> {
-    let reference = word(bytes, at + assembly_angular_operand::REFERENCE)?;
-    let again = word(bytes, at + assembly_angular_operand::REFERENCE_AGAIN)?;
+    let offset = |delta: usize| {
+        at.checked_add(delta)
+            .ok_or_else(|| "angular operand offset overflow".to_owned())
+    };
+    let reference = word(bytes, offset(assembly_angular_operand::REFERENCE)?)?;
+    let again = word(bytes, offset(assembly_angular_operand::REFERENCE_AGAIN)?)?;
     if again != reference {
         return Err("an operand group names two different occurrences".into());
     }
-    let tag = bytes.get(at + assembly_angular_operand::TAG).copied();
+    let tag = bytes.get(offset(assembly_angular_operand::TAG)?).copied();
     if !matches!(tag, Some(2 | 3)) {
         return Err("an operand group lacks its tag byte".into());
     }
@@ -1376,7 +1399,7 @@ fn angular_group(
         types,
         placements,
         reference,
-        word(bytes, at + assembly_angular_operand::PICK)?,
+        word(bytes, offset(assembly_angular_operand::PICK)?)?,
         notes,
     )?;
     operand.reversed = Some(tag == Some(3));
@@ -1605,7 +1628,10 @@ pub(super) fn project(
             let reason = relation
                 .untyped_reason
                 .unwrap_or(UntypedReason::OtherKind(relation.record.kind));
-            *untyped.entry(reason).or_default() += 1;
+            let count = untyped.entry(reason).or_default();
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("untyped assembly relation count overflow"))?;
             continue;
         };
         if frames.contains_key(&reference) {

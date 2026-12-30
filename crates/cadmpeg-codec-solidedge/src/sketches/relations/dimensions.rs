@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch dimension constraints (`CLSID_JDim`, `docs/formats/solidedge.md` §5.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::View;
@@ -97,7 +99,9 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         let Some((rows, end)) = counted_span(bytes, base, width) else {
             continue;
         };
-        let count = rows.len() / width;
+        let Some(count) = rows.len().checked_div(width) else {
+            continue;
+        };
         if count == 0 || count > MAX_OPERANDS {
             continue;
         }
@@ -134,9 +138,13 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
                 break;
             };
             if rctx.sketch.curves.contains_key(&entity) {
-                in_sketch += 1;
+                in_sketch = in_sketch
+                    .checked_add(1)
+                    .ok_or("sketch dimension operand count overflows")?;
             } else if rctx.types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS) {
-                proxy_count += 1;
+                proxy_count = proxy_count
+                    .checked_add(1)
+                    .ok_or("sketch dimension operand count overflows")?;
             }
             if legacy && count == 2 {
                 if width != sketch_dim_operand::LEN {
@@ -194,7 +202,8 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
                 operands,
                 value,
                 reference_line: if legacy {
-                    View::u32_le_at(bytes, end + sketch_dim_after_operands::REFERENCE_LINE)
+                    end.checked_add(sketch_dim_after_operands::REFERENCE_LINE)
+                        .and_then(|at| View::u32_le_at(bytes, at))
                         .filter(|id| *id != 0)
                 } else {
                     None
@@ -241,7 +250,10 @@ pub(super) fn project_member(
             );
         }
         if dim.driving.is_none() {
-            rctx.out.assumed_dimensions += 1;
+            rctx.out.assumed_dimensions =
+                rctx.out.assumed_dimensions.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("assumed sketch dimension count overflows")
+                })?;
         }
     }
     Ok(Some(outcome))

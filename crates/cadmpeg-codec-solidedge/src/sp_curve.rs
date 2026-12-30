@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space carriers sampled from edge-owned or fin-owned `SP_CURVE` records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -284,7 +285,9 @@ fn departed_lane(
     let mut departed = curve.clone();
     departed
         .try_map_control_points(|index, point| {
-            let lanes = knots.get(index + 1..index + 1 + degree).ok_or(())?;
+            let start = index.checked_add(1).ok_or(())?;
+            let end = start.checked_add(degree).ok_or(())?;
+            let lanes = knots.get(start..end).ok_or(())?;
             let average = lanes.iter().sum::<f64>() / divisor;
             let departure = first + (last - first) * (average - low) / (high - low);
             let uv = point.get();
@@ -299,7 +302,7 @@ fn active_range(pcurve: &PcurveNurbs, range: Option<[f64; 2]>) -> Option<[f64; 2
     let knots = pcurve.knots();
     let degree = usize::try_from(pcurve.degree()).ok()?;
     let low = *knots.get(degree)?;
-    let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
+    let high = *knots.get(knots.len().checked_sub(degree.checked_add(1)?)?)?;
     let [low, high] = range.map_or([low, high], |[start, end]| [start.max(low), end.min(high)]);
     (low.is_finite() && high.is_finite() && low < high).then_some([low, high])
 }
@@ -354,9 +357,13 @@ fn sample_polyline(
         };
         surface_point(uv.get())
     };
-    let mut parameters = ctx.alloc_filled(seeds + 1, 0.0_f64, "sample tolerant edge parameters")?;
+    let Some(point_count) = seeds.checked_add(1) else {
+        return Ok(None);
+    };
+    let mut parameters =
+        ctx.alloc_filled(point_count, 0.0_f64, "sample tolerant edge parameters")?;
     let mut points = ctx.alloc_filled(
-        seeds + 1,
+        point_count,
         Point3::new(0.0, 0.0, 0.0),
         "sample tolerant edge points",
     )?;

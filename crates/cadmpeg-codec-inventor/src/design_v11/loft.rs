@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partial Loft definitions with source selections and parameter bindings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -84,7 +86,12 @@ pub(super) fn project(
                 else {
                     continue;
                 };
-                unread_sections += usize::from(!read);
+                unread_sections =
+                    unread_sections
+                        .checked_add(usize::from(!read))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Inventor loft unread section count overflow")
+                        })?;
                 sections.push(Section {
                     condition: condition.clone(),
                     ..Section::new(SectionForm::Profile(profile))
@@ -101,7 +108,9 @@ pub(super) fn project(
                 else {
                     continue;
                 };
-                read_rails += usize::from(read);
+                read_rails = read_rails.checked_add(usize::from(read)).ok_or_else(|| {
+                    CodecError::malformed("Inventor loft guide-rail count overflow")
+                })?;
                 guides.push(Guide::new(path));
             }
             if guides.len() != partial.rails.len() {
@@ -184,10 +193,14 @@ pub(super) fn project(
                 read_rails
             )));
             if read_rails != partial.rails.len() {
+                let unread_rails =
+                    partial.rails.len().checked_sub(read_rails).ok_or_else(|| {
+                        CodecError::malformed("Inventor loft guide-rail count overflow")
+                    })?;
                 losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
                 "Loft {} retains {} guide-rail selection(s) as unread paths; the rail effect on the lofted surface is unresolved.",
                 source.id(),
-                partial.rails.len() - read_rails
+                unread_rails
             )));
             }
             if partial.centerline.is_some() {
@@ -363,7 +376,7 @@ pub(super) fn loft_sections<'a>(
     for (index, member) in members.iter().enumerate() {
         let record = operands.record(*member)?;
         let condition = section_condition(&operands, record)?;
-        let interior = index != 0 && index + 1 != members.len();
+        let interior = index != 0 && index.checked_add(1)? != members.len();
         interior_condition_assumed |= interior && condition == 1;
         conditions.push(native_condition(condition, interior));
         sections.push(record);

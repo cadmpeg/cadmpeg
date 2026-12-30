@@ -3,9 +3,11 @@
 //! dimensions (`type 63`), and `Callout` plug-in objects (`type 86` + `47`/`48`)
 //! into CADIR PMI annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{utf16le, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, utf16le, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::document::CadIr;
@@ -68,9 +70,10 @@ impl FontTable {
         }
         let mut names = Vec::with_capacity(count);
         for i in 0..count {
-            let entry = 2 + i * FONT_ENTRY_STRIDE;
-            let name_bytes =
-                payload.get(entry + FONT_NAME_OFF..entry + FONT_NAME_OFF + FONT_NAME_LEN)?;
+            let entry = 2_usize.checked_add(i.checked_mul(FONT_ENTRY_STRIDE)?)?;
+            let name_start = entry.checked_add(FONT_NAME_OFF)?;
+            let name_end = name_start.checked_add(FONT_NAME_LEN)?;
+            let name_bytes = payload.get(name_start..name_end)?;
             let name = decode_utf16le_cstr_printable(name_bytes).unwrap_or_default();
             names.push(name);
         }
@@ -130,11 +133,18 @@ fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextP
     if cc == 0 {
         return TextParseResult::MissingCharacters;
     }
+    let (Some(x_off), Some(sin_off), Some(cos_off)) = (
+        tl.transform6.checked_add(8),
+        tl.transform6.checked_add(16),
+        tl.transform6.checked_add(24),
+    ) else {
+        return TextParseResult::Damaged;
+    };
     let (Some(y_mm), Some(x_mm), Some(sin_t), Some(cos_t)) = (
         View::f64_le_at(payload, tl.transform6),
-        View::f64_le_at(payload, tl.transform6 + 8),
-        View::f64_le_at(payload, tl.transform6 + 16),
-        View::f64_le_at(payload, tl.transform6 + 24),
+        View::f64_le_at(payload, x_off),
+        View::f64_le_at(payload, sin_off),
+        View::f64_le_at(payload, cos_off),
     ) else {
         return TextParseResult::Damaged;
     };
@@ -144,10 +154,14 @@ fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextP
     let (Some(&v_raw), Some(&h_raw)) = (payload.get(tl.v_align), payload.get(tl.h_align)) else {
         return TextParseResult::Damaged;
     };
+    let (Some(rc_off), Some(sc_off)) = (tl.line_count.checked_add(2), tl.line_count.checked_add(4))
+    else {
+        return TextParseResult::Damaged;
+    };
     let (Some(lc), Some(rc), Some(sc)) = (
         View::u16_le_at(payload, tl.line_count).map(usize::from),
-        View::u16_le_at(payload, tl.line_count + 2).map(usize::from),
-        View::u16_le_at(payload, tl.line_count + 4).map(usize::from),
+        View::u16_le_at(payload, rc_off).map(usize::from),
+        View::u16_le_at(payload, sc_off).map(usize::from),
     ) else {
         return TextParseResult::Damaged;
     };
@@ -194,12 +208,17 @@ fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextP
     let Some(char_start) = cc.checked_mul(2).and_then(|v| payload.len().checked_sub(v)) else {
         return TextParseResult::Damaged;
     };
-    let Some(raw_text) = utf16le(&payload[char_start..]) else {
+    let Some(raw_text) = payload.get(char_start..).and_then(utf16le) else {
         return TextParseResult::Damaged;
     };
     let text = raw_text.replace("\r\n", "\n").replace('\r', "\n");
 
-    let run0 = &payload[head..head + tl.run_size];
+    let Some(run0) = head
+        .checked_add(tl.run_size)
+        .and_then(|run_end| payload.get(head..run_end))
+    else {
+        return TextParseResult::Damaged;
+    };
     let font_idx = View::u16_le_at(run0, tl.run_font_off).map(usize::from);
     let font_family = font_idx.and_then(|i| fonts.get(i).map(str::to_owned));
     let size_pt = if tl.run_size_is_f64 {
@@ -310,14 +329,28 @@ pub(super) fn collect_dimension_texts(
                     if first_text.is_none() {
                         first_text = Some(cur);
                     }
-                    text_count += 1;
+                    let Some(next) = text_count.checked_add(1) else {
+                        return DimensionTexts {
+                            by_dim: cache,
+                            consumed,
+                            capped: true,
+                        };
+                    };
+                    text_count = next;
                     continue;
                 }
                 if let Some(&(sub_first, sub_count)) = cache.get(&cur) {
                     if first_text.is_none() {
                         first_text = sub_first;
                     }
-                    text_count += sub_count;
+                    let Some(next) = text_count.checked_add(sub_count) else {
+                        return DimensionTexts {
+                            by_dim: cache,
+                            consumed,
+                            capped: true,
+                        };
+                    };
+                    text_count = next;
                     continue;
                 }
             }
@@ -403,6 +436,13 @@ pub(super) fn emit_annotations(
     Ok(())
 }
 
+fn inc_flag(counter: &mut u64, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
+}
+
 fn emit_dimensions(
     env: &AnnEnv<'_, '_>,
     t_layout: Option<TextLayout>,
@@ -418,7 +458,10 @@ fn emit_dimensions(
             .iter()
             .filter(|rec| rec.rec_type() == kind::DIMENSION)
             .count();
-        flags.unmapped_layout += u64::try_from(count).unwrap_or(0);
+        flags.unmapped_layout = flags
+            .unmapped_layout
+            .checked_add(u64_from_index(count))
+            .ok_or_else(|| CodecError::Malformed("unmapped annotation counter overflow".into()))?;
         return Ok(BTreeSet::new());
     };
     let dim_indices: Vec<u32> = env
@@ -435,7 +478,10 @@ fn emit_dimensions(
         let (child_text_idx, text_count) =
             dim_texts.by_dim.get(&dim_idx).copied().unwrap_or((None, 0));
         if text_count > 1 {
-            flags.dim_extra_texts += u64::try_from(text_count - 1).unwrap_or(0);
+            flags.dim_extra_texts = flags
+                .dim_extra_texts
+                .checked_add(u64_from_index(text_count.abs_diff(1)))
+                .ok_or_else(|| CodecError::Malformed("extra dimension text overflow".into()))?;
         }
         let dim = DimEmit {
             dim_idx,
@@ -446,13 +492,13 @@ fn emit_dimensions(
         };
         match emit_dimension(env.ctx, env.tree, env.tables, env.drawings, &dim, ir)? {
             DimOutcome::Emitted { unparsed_angular } => {
-                flags.dim_partial += 1;
+                inc_flag(&mut flags.dim_partial, "dim_partial")?;
                 if unparsed_angular {
-                    flags.dim_unparsed_angular += 1;
+                    inc_flag(&mut flags.dim_unparsed_angular, "dim_unparsed_angular")?;
                 }
             }
             DimOutcome::UnsupportedKind => {
-                flags.dim_unsupported_kind += 1;
+                inc_flag(&mut flags.dim_unsupported_kind, "dim_unsupported_kind")?;
             }
             DimOutcome::Damaged => {
                 losses.push(VwxLossCode::RecordDamaged.note("skipped damaged dimension record"));
@@ -475,12 +521,16 @@ fn emit_texts(
             continue;
         }
         let Some(tl) = t_layout else {
-            flags.unmapped_layout += 1;
+            inc_flag(&mut flags.unmapped_layout, "unmapped_layout")?;
             continue;
         };
         match parse_text_record(rec.payload(), tl, fonts) {
-            TextParseResult::MissingCharacters => flags.missing_text += 1,
-            TextParseResult::Damaged => flags.damaged_text += 1,
+            TextParseResult::MissingCharacters => {
+                inc_flag(&mut flags.missing_text, "missing_text")?;
+            }
+            TextParseResult::Damaged => {
+                inc_flag(&mut flags.damaged_text, "damaged_text")?;
+            }
             TextParseResult::Ok(decoded) => {
                 let Some(id) = pmi_id("text", rec.index()) else {
                     continue;
@@ -504,10 +554,10 @@ fn emit_texts(
                 presentation.text_style =
                     build_text_style(decoded.font_family, decoded.size_pt, scale_factor);
                 if decoded.run_count > 1 {
-                    flags.multirun_text += 1;
+                    inc_flag(&mut flags.multirun_text, "multirun_text")?;
                 }
                 if decoded.approx_vertical_anchor {
-                    flags.approx_anchor += 1;
+                    inc_flag(&mut flags.approx_anchor, "approx_anchor")?;
                 }
                 let mut ann = annotation_shell(id, None, PmiDefinition::Presentation(presentation));
                 ann.native_ref =
@@ -604,7 +654,7 @@ fn emit_callouts(
                         (at, rot)
                     }
                     None => {
-                        flags.callout_bad_transform += 1;
+                        inc_flag(&mut flags.callout_bad_transform, "callout_bad_transform")?;
                         (None, None)
                     }
                 };
@@ -627,7 +677,7 @@ fn emit_callouts(
                 cadmpeg_ir::native::native_record_id(format!("vwx:rec#{}", rec.index()));
             env.ctx.charge_entities(1, "vwx.callout")?;
             ir.model.pmi.push(ann);
-            flags.callout_partial += 1;
+            inc_flag(&mut flags.callout_partial, "callout_partial")?;
             break;
         }
     }
@@ -751,11 +801,18 @@ fn emit_dimension(
     let Some(kind_code) = View::u16_le_at(pl, dl.kind) else {
         return Ok(DimOutcome::Damaged);
     };
+    let (Some(x1_off), Some(y2_off), Some(x2_off)) = (
+        dl.points.checked_add(8),
+        dl.points.checked_add(16),
+        dl.points.checked_add(24),
+    ) else {
+        return Ok(DimOutcome::Damaged);
+    };
     let (Some(y1), Some(x1), Some(y2), Some(x2)) = (
         View::f64_le_at(pl, dl.points),
-        View::f64_le_at(pl, dl.points + 8),
-        View::f64_le_at(pl, dl.points + 16),
-        View::f64_le_at(pl, dl.points + 24),
+        View::f64_le_at(pl, x1_off),
+        View::f64_le_at(pl, y2_off),
+        View::f64_le_at(pl, x2_off),
     ) else {
         return Ok(DimOutcome::Damaged);
     };
@@ -793,9 +850,14 @@ fn emit_dimension(
             unparsed_angular = true;
         }
     } else if matches!(kind_code, 0 | 1) {
+        let (Some(dir_y_off), Some(dir_x_off)) =
+            (dl.points.checked_add(40), dl.points.checked_add(48))
+        else {
+            return Ok(DimOutcome::Damaged);
+        };
         if let (Some(dir_y), Some(dir_x)) = (
-            View::f64_le_at(pl, dl.points + 40),
-            View::f64_le_at(pl, dl.points + 48),
+            View::f64_le_at(pl, dir_y_off),
+            View::f64_le_at(pl, dir_x_off),
         ) {
             if dir_x.is_finite() && dir_y.is_finite() {
                 let norm = f64::hypot(dir_x, dir_y);

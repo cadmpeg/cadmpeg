@@ -14,6 +14,8 @@
 //!   source slots near its end) perpendicular to the sketch
 //!   plane whose stored origin projects onto the sketch frame origin `(0, 0)`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve};
@@ -138,7 +140,9 @@ fn header_offset(bytes: &[u8]) -> Option<usize> {
 
 /// The kind and tag bytes of the proxy header at `at`, for any read variant.
 fn proxy_header(bytes: &[u8], at: usize) -> Option<ProxyHeader> {
-    let &[MARKER_VALUE, kind, variant, tag, layout] = bytes.get(at..at + HEADER_BYTES)? else {
+    let &[MARKER_VALUE, kind, variant, tag, layout] =
+        bytes.get(at..at.checked_add(HEADER_BYTES)?)?
+    else {
         return None;
     };
     is_read_variant(variant).then_some([kind, tag, layout])
@@ -152,7 +156,7 @@ fn slotted_source_id(bytes: &[u8], expected_header: ProxyHeader) -> Option<(usiz
     SOURCE_SLOT_FROM_END.iter().find_map(|&from_end| {
         let slot = bytes.len().checked_sub(from_end)?;
         let first = typed_one_slot(bytes, slot)?;
-        let second = typed_one_slot(bytes, slot + SOURCE_SLOT_STRIDE)?;
+        let second = typed_one_slot(bytes, slot.checked_add(SOURCE_SLOT_STRIDE)?)?;
         (first != 0 && first == second).then_some((hdr_off, first))
     })
 }
@@ -221,7 +225,7 @@ fn projects_to_sketch_origin(frame: &FrameValue, world_point_mm: Vector3) -> boo
 
 fn csys_origin_mm(bytes: &[u8]) -> Option<Vector3> {
     let base = bytes.len().checked_sub(CSYS_TRANSFORM_FROM_END)?;
-    let stored = placement(bytes, base, base + 72, base + 96).ok()?;
+    let stored = placement(bytes, base, base.checked_add(72)?, base.checked_add(96)?).ok()?;
     Some(stored.translation().get())
 }
 
@@ -257,7 +261,7 @@ pub(super) fn resolve_origin_point(
     }
     if selector == SEL_CSYS_AXIS_START && header == CSYS_AXIS_PROXY_HEADER {
         let (off, csys_id) = slotted_source_id(bytes, CSYS_AXIS_PROXY_HEADER)?;
-        if View::u32_le_at(bytes, off + HEADER_BYTES) != Some(csys_id) {
+        if View::u32_le_at(bytes, off.checked_add(HEADER_BYTES)?) != Some(csys_id) {
             return None;
         }
         let csys = cluster.object_of_class(types, csys_id, CSYS_CLASS)?;
@@ -313,19 +317,20 @@ enum MarkerHit {
 }
 
 fn find_marker_after(bytes: &[u8], marker: &[u8]) -> MarkerHit {
-    let mut hits = bytes
-        .windows(marker.len())
-        .enumerate()
-        .filter(|(_, window)| *window == marker)
-        .map(|(at, _)| at + marker.len());
-    let Some(first) = hits.next() else {
-        return MarkerHit::None;
-    };
-    if hits.next().is_some() {
-        MarkerHit::Multiple
-    } else {
-        MarkerHit::One(first)
+    let mut found = None;
+    for (at, window) in bytes.windows(marker.len()).enumerate() {
+        if window != marker {
+            continue;
+        }
+        let Some(after) = at.checked_add(marker.len()) else {
+            return MarkerHit::Multiple;
+        };
+        if found.is_some() {
+            return MarkerHit::Multiple;
+        }
+        found = Some(after);
     }
+    found.map_or(MarkerHit::None, MarkerHit::One)
 }
 
 enum ProjectedCurve2d {
