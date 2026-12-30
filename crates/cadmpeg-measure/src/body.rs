@@ -8,6 +8,7 @@ use crate::FastMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Face, Sense, Shell};
 
@@ -454,11 +455,19 @@ fn directions_around<'ir>(
     let mut axes = None;
     uses.iter()
         .map(|&(face, sense)| {
-            let carrier =
-                Carrier::resolve(owners.surface(face.surface.as_str())?, curve.body).ok()?;
+            let surface = owners.surface(face.surface.as_str())?;
+            // Resolving any other carrier reads all of its control points.
+            if !is_analytic(surface) {
+                return None;
+            }
+            let carrier = Carrier::resolve(surface, curve.body).ok()?;
             let chart = carrier.chart().ok()?;
             let [u, v] = chart.closed_invert(point)?;
             let partials = chart.closed_partials(u, v)?;
+            // An edge off the surface says nothing about its normal there.
+            if partials.point.vector_from(point).norm() > edge.tau {
+                return None;
+            }
             let normal = partials.du.cross(partials.dv).unit()?;
             if normal.dot(tangent).abs() > TANGENT_WITNESS_ANGLE {
                 return None;
@@ -477,11 +486,25 @@ fn directions_around<'ir>(
         .collect()
 }
 
+fn is_analytic(surface: &Surface) -> bool {
+    matches!(
+        surface.geometry.solved(),
+        Some(
+            SolvedSurfaceGeometry::Plane(_)
+                | SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)
+        )
+    )
+}
+
 /// The closure of a shell: every edge its coedges use, except degenerate
 /// edges, is used by as many of them in each sense, and no face's region
 /// reaches a natural domain edge. Around an edge with several uses in each
 /// sense, along which a solid touches itself, material and empty space
-/// alternate.
+/// alternate. Parts of a shell that overlap away from such an edge are not
+/// looked for.
 pub(crate) fn closure<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,

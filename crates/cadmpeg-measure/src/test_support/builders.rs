@@ -1164,6 +1164,126 @@ fn add_cuboid(
     }
 }
 
+/// The prisms over counterclockwise polygons, from `z = 0` to `z = 1`, in one
+/// shell; equal corners share a vertex and equal lines an edge. The planes of
+/// the faces with sense `Reversed` point into the material.
+pub(crate) fn prisms_in_one_shell(polygons: &[&[[f64; 2]]], sense: Sense) -> CadIr {
+    let mut builder = Builder::new();
+    let mut shared = Shared::default();
+    let outward = |[x, y, z]: [f64; 3]| match sense {
+        Sense::Forward => [x, y, z],
+        Sense::Reversed => [-x, -y, -z],
+    };
+    for polygon in polygons {
+        let next = |index: usize| (index + 1) % polygon.len();
+        let mut at = |builder: &mut Builder, z: f64| -> Vec<VertexId> {
+            polygon
+                .iter()
+                .map(|[x, y]| shared.vertex(builder, [*x, *y, z]))
+                .collect()
+        };
+        let low = at(&mut builder, 0.0);
+        let high = at(&mut builder, 1.0);
+        let mut lines =
+            |builder: &mut Builder, from: &[VertexId], to: &dyn Fn(usize) -> VertexId| {
+                from.iter()
+                    .enumerate()
+                    .map(|(index, start)| shared.line(builder, start, &to(index)))
+                    .collect::<Vec<EdgeId>>()
+            };
+        let low_edges = lines(&mut builder, &low, &|index| low[next(index)].clone());
+        let high_edges = lines(&mut builder, &high, &|index| high[next(index)].clone());
+        let upright = lines(&mut builder, &low, &|index| high[index].clone());
+        let x_axis = [1.0, 0.0, 0.0];
+        let floor = builder.plane([0.0; 3], outward([0.0, 0.0, -1.0]), x_axis);
+        let ring = low_edges
+            .iter()
+            .rev()
+            .map(|edge| (edge.clone(), Sense::Reversed))
+            .collect();
+        builder.face(&floor, sense, &[ring], true);
+        let roof = builder.plane([0.0, 0.0, 1.0], outward([0.0, 0.0, 1.0]), x_axis);
+        let ring = high_edges
+            .iter()
+            .map(|edge| (edge.clone(), Sense::Forward))
+            .collect();
+        builder.face(&roof, sense, &[ring], true);
+        for (index, &[x, y]) in polygon.iter().enumerate() {
+            let [to_x, to_y] = polygon[next(index)];
+            let length = (to_x - x).hypot(to_y - y);
+            let along = [(to_x - x) / length, (to_y - y) / length, 0.0];
+            let side = builder.plane([x, y, 0.0], outward([along[1], -along[0], 0.0]), along);
+            let ring = vec![
+                (low_edges[index].clone(), Sense::Forward),
+                (upright[next(index)].clone(), Sense::Forward),
+                (high_edges[index].clone(), Sense::Reversed),
+                (upright[index].clone(), Sense::Reversed),
+            ];
+            builder.face(&side, sense, &[ring], true);
+        }
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+/// The disk of radius 1 from `z = 0` to `z = 1`, and the ring from radius 1 to
+/// radius 2 from `z = 1` to `z = 2`, in one shell. They touch along the circle
+/// of radius 1 at `z = 1`, one edge that four faces use.
+pub(crate) fn disk_and_ring_sharing_a_circle() -> CadIr {
+    let mut builder = Builder::new();
+    let z_axis = [0.0, 0.0, 1.0];
+    let x_axis = [1.0, 0.0, 0.0];
+    let circle = |builder: &mut Builder, radius: f64, z: f64| {
+        let vertex = builder.vertex([radius, 0.0, z]);
+        let edge = builder.circle([0.0, 0.0, z], z_axis, x_axis, radius, &vertex);
+        (vertex, edge)
+    };
+    let foot = circle(&mut builder, 1.0, 0.0);
+    let shared = circle(&mut builder, 1.0, 1.0);
+    let bore = circle(&mut builder, 1.0, 2.0);
+    let rim_low = circle(&mut builder, 2.0, 1.0);
+    let rim_high = circle(&mut builder, 2.0, 2.0);
+    for (low, high, radius, sense) in [
+        (&foot, &shared, 1.0, Sense::Forward),
+        (&shared, &bore, 1.0, Sense::Reversed),
+        (&rim_low, &rim_high, 2.0, Sense::Forward),
+    ] {
+        let side = builder.cylinder(Frame::z_up([0.0; 3]), radius);
+        let seam = builder.line(&low.0, &high.0);
+        let mut ring = vec![
+            (low.1.clone(), Sense::Forward),
+            (seam.clone(), Sense::Forward),
+            (high.1.clone(), Sense::Reversed),
+            (seam, Sense::Reversed),
+        ];
+        if sense == Sense::Reversed {
+            ring.reverse();
+            for (_, sense) in &mut ring {
+                *sense = opposite(*sense);
+            }
+        }
+        builder.face(&side, sense, &[ring], true);
+    }
+    for (z, sense, outer, inner) in [
+        (0.0, Sense::Reversed, &foot, None),
+        (1.0, Sense::Forward, &shared, None),
+        (1.0, Sense::Reversed, &rim_low, Some(&shared)),
+        (2.0, Sense::Forward, &rim_high, Some(&bore)),
+    ] {
+        let plane = builder.plane([0.0, 0.0, z], z_axis, x_axis);
+        let mut rings = vec![vec![(outer.1.clone(), sense)]];
+        rings.extend(inner.map(|inner| vec![(inner.1.clone(), opposite(sense))]));
+        builder.face(&plane, sense, &rings, true);
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+const fn opposite(sense: Sense) -> Sense {
+    match sense {
+        Sense::Forward => Sense::Reversed,
+        Sense::Reversed => Sense::Forward,
+    }
+}
+
 pub(crate) fn prism(sides: usize) -> CadIr {
     let mut builder = Builder::new();
     let step = std::f64::consts::TAU / f64::from(u32::try_from(sides).expect("side count"));

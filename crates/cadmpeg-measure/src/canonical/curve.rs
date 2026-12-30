@@ -436,7 +436,9 @@ impl<'ir> CurveChart<'ir> {
                 Ok((self.point(eval, t)?, self.tangent(eval, t)?))
             }
             CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
-            _ => Err(self.unsupported(UnavailableReason::LengthDerivativeUnavailable)),
+            CurveShape::Line { .. } | CurveShape::Conic { .. } | CurveShape::Degenerate { .. } => {
+                Err(self.unsupported(UnavailableReason::LengthDerivativeUnavailable))
+            }
         }
     }
 

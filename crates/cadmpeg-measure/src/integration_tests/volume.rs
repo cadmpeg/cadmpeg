@@ -13,7 +13,8 @@ use crate::report::BodyMeasures;
 use crate::select::Selection;
 use crate::test_support::builders::{
     assert_measured, cuboid_stated_twice_with_split_edges, cuboids_in_one_shell,
-    cuboids_sharing_an_edge, measure, plate_with_hole, Builder, TEST_ABSOLUTE_FLOOR,
+    cuboids_sharing_an_edge, disk_and_ring_sharing_a_circle, measure, plate_with_hole,
+    prisms_in_one_shell, Builder, TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading};
 
@@ -208,6 +209,97 @@ fn a_box_stated_twice_in_another_way_stays_open() {
 fn boxes_that_overlap_from_a_shared_edge_on_stay_open() {
     let boxes = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]), ([0.0; 3], [0.5, 1.0, 1.0])]);
     assert_open(&boxes, 4);
+}
+
+fn assert_closed(ir: &CadIr, volume: f64) {
+    let report = measure(ir, &Selection::default());
+    let body = only_body(&report);
+    assert!(*body.shells()[0].closed());
+    assert_measured(body.volume().as_ref().expect("volume"), volume, volume);
+}
+
+/// A right-angled corner at the origin, and a narrow wedge inside it that
+/// shares no direction with it.
+const CORNER: [[f64; 2]; 3] = [[0.0, 0.0], [4.0, 0.0], [0.0, 4.0]];
+const WEDGE_INSIDE: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 0.5], [0.5, 1.0]];
+const WEDGE_OPPOSITE: [[f64; 2]; 3] = [[0.0, 0.0], [-1.0, -0.5], [-0.5, -1.0]];
+
+#[test]
+fn a_wedge_inside_another_at_a_shared_edge_stays_open() {
+    // The four faces leave the edge in four directions. The senses of their
+    // coedges do not alternate.
+    for sense in [Sense::Forward, Sense::Reversed] {
+        assert_open(&prisms_in_one_shell(&[&CORNER, &WEDGE_INSIDE], sense), 1);
+    }
+}
+
+#[test]
+fn wedges_beside_each_other_at_a_shared_edge_are_closed() {
+    for sense in [Sense::Forward, Sense::Reversed] {
+        // The corner has the area 8, the wedge 0.375.
+        assert_closed(
+            &prisms_in_one_shell(&[&CORNER, &WEDGE_OPPOSITE], sense),
+            8.375,
+        );
+        // Three triangles of the area 0.5 that point away from one edge.
+        let three: [&[[f64; 2]]; 3] = [
+            &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            &[[0.0, 0.0], [-1.0, 1.0], [-1.0, 0.0]],
+            &[[0.0, 0.0], [-1.0, -1.0], [0.0, -1.0]],
+        ];
+        assert_closed(&prisms_in_one_shell(&three, sense), 1.5);
+    }
+}
+
+#[test]
+fn solids_that_touch_along_a_circle_are_closed() {
+    // The disk has the volume pi, the ring 3 pi.
+    assert_closed(
+        &disk_and_ring_sharing_a_circle(),
+        4.0 * std::f64::consts::PI,
+    );
+}
+
+#[test]
+fn an_edge_that_its_surfaces_do_not_order_stays_open() {
+    let touching = prisms_in_one_shell(&[&CORNER, &WEDGE_OPPOSITE], Sense::Forward);
+    // The third face is the side y = 0 of the corner, at the shared edge.
+    let side = touching.geometry.faces[2].surface.clone();
+    let mut builder = Builder::new();
+    builder.nurbs(
+        (1, vec![0.0, 0.0, 1.0, 1.0]),
+        (1, vec![0.0, 0.0, 1.0, 1.0]),
+        &[
+            vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 0.0, 1.0], 1.0)],
+            vec![([4.0, 0.0, 0.0], 1.0), ([4.0, 0.0, 1.0], 1.0)],
+        ],
+    );
+    let patch = builder.finish(BodyKind::Sheet).geometry.surfaces[0]
+        .geometry
+        .clone();
+    // The same plane away from the edge, which then does not lie on it.
+    let away = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            cadmpeg_ir::math::Point3::new(0.0, -0.5, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    for geometry in [patch, away] {
+        let mut ir = touching.clone();
+        let surface = ir
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id == side)
+            .expect("the side's surface");
+        surface.geometry = geometry;
+        let report = measure(&ir, &Selection::default());
+        let shell = &only_body(&report).shells()[0];
+        assert!(!*shell.closed());
+        assert_eq!(*shell.open_edge_count(), 1);
+    }
 }
 
 fn assert_open(ir: &CadIr, open_edges: usize) {
