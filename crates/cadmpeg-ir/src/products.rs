@@ -258,8 +258,8 @@ impl ProductDefinition {
     #[must_use]
     pub fn component_key(&self) -> Option<&str> {
         self.is_component_file()
-            .then(|| self.id.key_str())
-            .filter(|_| self.id.as_str().contains('#'))
+            .then(|| self.id.as_str().split_once('#').map(|(_, key)| key))
+            .flatten()
     }
 
     /// The bodies that this definition lists: its own, then those of its

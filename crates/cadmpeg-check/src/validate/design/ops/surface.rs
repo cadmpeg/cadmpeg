@@ -14,7 +14,6 @@ use cadmpeg_ir::design::ops::surface::{
 use cadmpeg_ir::design::options::{BooleanOp, SectionCondition, Solidify};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::rule_name;
 
 use cadmpeg_ir::queries::design::DesignRecords;
 
@@ -93,30 +92,26 @@ pub(super) fn check_knit(
 }
 
 pub(super) fn check_unsew(site: Site<'_, '_>, unsew: &Unsew, findings: &mut Vec<Finding>) {
-    picks::check_nonempty(
-        site,
-        &unsew.edges,
-        &(
-            Check::Design,
-            rule_name!("design.unsew-edges-picks-no-edge"),
-        )
-            .1,
-        "Unsew.edges picks no edge",
-        findings,
-    );
-    picks::check_class(
-        site,
-        &unsew.edges,
-        picks::is_edge,
-        &(
-            Check::Design,
-            rule_name!("design.unsew-edges-picks-not-edge"),
-        )
-            .1,
-        format_args!("Unsew.edges picks"),
-        ", not an edge",
-        findings,
-    );
+    if picks::is_empty(&unsew.edges) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.unsew-edges-picks-no-edge",
+                "Unsew.edges picks no edge"
+            ),
+        );
+    }
+    if let Some(class) = picks::refused(&unsew.edges, picks::is_edge) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.unsew-edges-picks-not-edge",
+                "Unsew.edges picks {class}, not an edge"
+            ),
+        );
+    }
 }
 
 fn check_up_to(
@@ -125,19 +120,17 @@ fn check_up_to(
     selection: &SetSelection,
     findings: &mut Vec<Finding>,
 ) {
-    picks::check_class(
-        site,
-        selection,
-        |class| picks::is_point(class) || picks::is_plane(class),
-        &(
-            Check::Design,
-            rule_name!("design.selects-selects-points-faces-planes"),
-        )
-            .1,
-        format_args!("{field} selects"),
-        "; it selects points, faces, or planes",
-        findings,
-    );
+    let allowed = |class| picks::is_point(class) || picks::is_plane(class);
+    if let Some(class) = picks::refused(selection, allowed) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.selects-selects-points-faces-planes",
+                "{field} selects {class}; it selects points, faces, or planes"
+            ),
+        );
+    }
 }
 
 pub(super) fn check_extend(

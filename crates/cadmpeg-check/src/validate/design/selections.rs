@@ -332,12 +332,14 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
 
 fn picks_curve(pick: &Picked) -> bool {
     match &pick.target {
-        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) => true,
         PickTarget::Entity(name) => {
             let kinds = name.kinds();
             kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
         }
-        _ => false,
+        target => matches!(
+            super::ops::picks::target_class(target),
+            super::ops::picks::Class::SketchEntity | super::ops::picks::Class::SpatialSketchEntity
+        ),
     }
 }
 

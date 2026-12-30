@@ -246,7 +246,7 @@ impl Capture {
 impl StructVisitor for ProcessVisitor {
     type Token = Capture;
 
-    fn enter(&mut self, name: &'static str, _: &[String]) -> Action<Self::Token> {
+    fn enter(&mut self, name: &'static str) -> Action<Self::Token> {
         match Capture::of(name) {
             Some(token) => Action::Capture {
                 token,

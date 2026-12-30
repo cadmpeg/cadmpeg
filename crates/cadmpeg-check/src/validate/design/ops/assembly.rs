@@ -28,8 +28,7 @@ use cadmpeg_ir::design::selection::{
     SelectionRule, SetSelection, StepRef,
 };
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::rule_name;
+use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
@@ -494,19 +493,17 @@ fn check_component_seeds(
     seeds: &cadmpeg_ir::design::selection::OrderedSelection,
     findings: &mut Vec<Finding>,
 ) {
-    picks::check_class(
-        site,
-        seeds,
-        |class| class == Class::Component,
-        &(
-            Check::Design,
-            rule_name!("design.picks-picks-only-component-targets"),
-        )
-            .1,
-        format_args!("{field} picks"),
-        "; it picks only Component targets",
-        findings,
-    );
+    let allowed = |class| class == Class::Component;
+    if let Some(class) = picks::refused(seeds, allowed) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.picks-picks-only-component-targets",
+                "{field} picks {class}; it picks only Component targets"
+            ),
+        );
+    }
 }
 
 pub(super) fn check_component_pattern(
@@ -822,9 +819,10 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
     }
     if selections
         .iter()
-        .any(|selection| matches!(&selection.picks, Picks::Named(members) if members.as_slice().is_empty()))
+        .any(|selection| picks::named(selection).is_some_and(<[_]>::is_empty))
     {
-        record(cadmpeg_ir::rule!("design.assembly-participant-selection-named-no-pick", 
+        record(cadmpeg_ir::rule!(
+            "design.assembly-participant-selection-named-no-pick",
             "an assembly participant selection is Named with no pick"
         ));
     }

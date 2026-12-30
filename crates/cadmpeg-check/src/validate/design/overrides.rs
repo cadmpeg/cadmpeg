@@ -152,7 +152,7 @@ struct DimensionVisitor {
 impl StructVisitor for DimensionVisitor {
     type Token = DimensionKind;
 
-    fn enter(&mut self, name: &'static str, _: &[String]) -> Action<Self::Token> {
+    fn enter(&mut self, name: &'static str) -> Action<Self::Token> {
         let token = match name {
             "TopoName" | "Picked" => return Action::SkipSubtree,
             "Dimension:length" => DimensionKind::Length,

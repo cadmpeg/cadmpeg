@@ -23,6 +23,7 @@ use std::f64::consts::PI;
 
 use super::super::frames::{self, held_by, relative, Placement};
 use super::super::matching::StateTopology;
+use super::super::ops::picks;
 use super::super::warning;
 use super::dimension_value;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
@@ -32,7 +33,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::{Bound, Dimension};
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, PrincipalEntity};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -322,11 +323,8 @@ impl Reader<'_, '_> {
         match input.reference.as_ref()? {
             InputReference::Built(built) => Some(vec![self.built(built)?]),
             InputReference::Picks(selection) => {
-                let Picks::Named(picks) = &selection.picks else {
-                    return None;
-                };
+                let picks = picks::named(selection)?;
                 picks
-                    .as_slice()
                     .iter()
                     .map(|pick| match &pick.target {
                         PickTarget::Principal {
@@ -387,12 +385,11 @@ impl Reader<'_, '_> {
         let topology = self
             .current
             .get_or_init(|| StateTopology::of_geometry(&self.index.ir.geometry));
-        let (locus, bodies) = match entity {
+        let (locus, id) = match entity {
             EntityRef::Vertex(id) => {
                 let vertex = topology.vertices.get(id.as_str())?;
                 let at = topology.points.get(vertex.point.as_str())?;
-                let locus = Locus::Point(point(at.position()));
-                (locus, topology.vertex_bodies(id.as_str()))
+                (Locus::Point(point(at.position())), id.as_str())
             }
             EntityRef::Edge(id) => {
                 let curve = topology.edges.get(id.as_str())?.curve()?;
@@ -405,7 +402,7 @@ impl Reader<'_, '_> {
                     }
                     _ => return None,
                 };
-                (locus, topology.edge_bodies(id.as_str()))
+                (locus, id.as_str())
             }
             EntityRef::Face(id) => {
                 let face = topology.faces.get(id.as_str())?;
@@ -424,11 +421,11 @@ impl Reader<'_, '_> {
                     }
                     _ => return None,
                 };
-                let body = topology.face_body(id.as_str()).map(|body| body.id.as_str());
-                (locus, body.into_iter().collect())
+                (locus, id.as_str())
             }
             _ => return None,
         };
+        let bodies = topology.entity_bodies(id).unwrap_or_default();
         let held = held_by(
             bodies
                 .iter()

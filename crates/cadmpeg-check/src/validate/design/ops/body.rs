@@ -27,8 +27,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     OrderedSelection, PickContext, PickDomain, PickTarget, Picked,
 };
-use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::rule_name;
+use cadmpeg_ir::report::check::Finding;
 
 use super::super::names::{
     check_pattern_index, layout_coordinates, literal_count, stated_count, IndexFault,
@@ -124,45 +123,43 @@ pub(super) fn check_pattern(
     findings: &mut Vec<Finding>,
 ) {
     match &pattern.seeds {
-        PatternSeeds::Features { features, .. } => picks::check_class(
-            site,
-            features,
-            |class| class == Class::FeatureResult,
-            &(
-                Check::Design,
-                rule_name!("design.features-seed-picks-picks-feature-results"),
-            )
-                .1,
-            format_args!("a Features seed picks"),
-            "; it picks feature results",
-            findings,
-        ),
-        PatternSeeds::Faces(faces) => picks::check_class(
-            site,
-            faces,
-            picks::is_face,
-            &(
-                Check::Design,
-                rule_name!("design.faces-seed-picks-not-face"),
-            )
-                .1,
-            format_args!("a Faces seed picks"),
-            ", not a face",
-            findings,
-        ),
-        PatternSeeds::Bodies { bodies, .. } => picks::check_class(
-            site,
-            bodies,
-            picks::is_body,
-            &(
-                Check::Design,
-                rule_name!("design.bodies-seed-picks-not-body"),
-            )
-                .1,
-            format_args!("a Bodies seed picks"),
-            ", not a body",
-            findings,
-        ),
+        PatternSeeds::Features { features, .. } => {
+            let allowed = |class| class == Class::FeatureResult;
+            if let Some(class) = picks::refused(features, allowed) {
+                error(
+                    findings,
+                    site.entity,
+                    cadmpeg_ir::rule!(
+                        "design.features-seed-picks-picks-feature-results",
+                        "a Features seed picks {class}; it picks feature results"
+                    ),
+                );
+            }
+        }
+        PatternSeeds::Faces(faces) => {
+            if let Some(class) = picks::refused(faces, picks::is_face) {
+                error(
+                    findings,
+                    site.entity,
+                    cadmpeg_ir::rule!(
+                        "design.faces-seed-picks-not-face",
+                        "a Faces seed picks {class}, not a face"
+                    ),
+                );
+            }
+        }
+        PatternSeeds::Bodies { bodies, .. } => {
+            if let Some(class) = picks::refused(bodies, picks::is_body) {
+                error(
+                    findings,
+                    site.entity,
+                    cadmpeg_ir::rule!(
+                        "design.bodies-seed-picks-not-body",
+                        "a Bodies seed picks {class}, not a body"
+                    ),
+                );
+            }
+        }
     }
     let seeds = seed_features(index, &pattern.seeds);
     let seeds = seeds.as_deref();
@@ -979,13 +976,13 @@ pub(super) fn check_combine(site: Site<'_, '_>, combine: &Combine, findings: &mu
             ),
         );
     }
-    picks::check_nonempty(
-        site,
-        &combine.tools,
-        &(Check::Design, rule_name!("design.combine-tools-empty")).1,
-        "Combine.tools is empty",
-        findings,
-    );
+    if picks::is_empty(&combine.tools) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!("design.combine-tools-empty", "Combine.tools is empty"),
+        );
+    }
     if let Some(target) = &combine.target {
         if picks::share_pick(target, &combine.tools) {
             error(
@@ -1034,19 +1031,18 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
         } => {
             let allowed = |class| picks::is_body(class) || picks::is_face(class);
             match targets {
-                Some(targets) => picks::check_class(
-                    site,
-                    targets,
-                    allowed,
-                    &(
-                        Check::Design,
-                        rule_name!("design.bytools-targets-picks-picks-bodies-faces"),
-                    )
-                        .1,
-                    format_args!("ByTools.targets picks"),
-                    "; it picks bodies or faces",
-                    findings,
-                ),
+                Some(targets) => {
+                    if let Some(class) = picks::refused(targets, allowed) {
+                        error(
+                            findings,
+                            site.entity,
+                            cadmpeg_ir::rule!(
+                                "design.bytools-targets-picks-picks-bodies-faces",
+                                "ByTools.targets picks {class}; it picks bodies or faces"
+                            ),
+                        );
+                    }
+                }
                 None if !site.assembly => error(
                     findings,
                     site.entity,
@@ -1252,19 +1248,16 @@ pub(super) fn check_reverse_bodies(
     reverse: &ReverseBodies,
     findings: &mut Vec<Finding>,
 ) {
-    picks::check_class(
-        site,
-        &reverse.bodies,
-        picks::is_body,
-        &(
-            Check::Design,
-            rule_name!("design.reversebodies-bodies-picks-picks-bodies"),
-        )
-            .1,
-        format_args!("ReverseBodies.bodies picks"),
-        "; it picks bodies",
-        findings,
-    );
+    if let Some(class) = picks::refused(&reverse.bodies, picks::is_body) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.reversebodies-bodies-picks-picks-bodies",
+                "ReverseBodies.bodies picks {class}; it picks bodies"
+            ),
+        );
+    }
 }
 
 pub(super) fn check_transform_bodies(
@@ -1272,19 +1265,17 @@ pub(super) fn check_transform_bodies(
     transform: &TransformBodies,
     findings: &mut Vec<Finding>,
 ) {
-    picks::check_class(
-        site,
-        &transform.bodies,
-        |class| picks::is_body(class) || class == Class::Component,
-        &(
-            Check::Design,
-            rule_name!("design.transformbodies-bodies-picks-picks-bodies-components"),
-        )
-            .1,
-        format_args!("TransformBodies.bodies picks"),
-        "; it picks bodies or components",
-        findings,
-    );
+    let allowed = |class| picks::is_body(class) || class == Class::Component;
+    if let Some(class) = picks::refused(&transform.bodies, allowed) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.transformbodies-bodies-picks-picks-bodies-components",
+                "TransformBodies.bodies picks {class}; it picks bodies or components"
+            ),
+        );
+    }
     check_transformation(site, &transform.transformation, findings);
     if let Some(TransformMode::Copy { count, divisions }) = &transform.mode {
         site.bound(findings, |values| {
@@ -1373,19 +1364,16 @@ fn check_transformation(
 }
 
 pub(super) fn check_flex(site: Site<'_, '_>, flex: &Flex, findings: &mut Vec<Finding>) {
-    picks::check_class(
-        site,
-        &flex.bodies,
-        picks::is_body,
-        &(
-            Check::Design,
-            rule_name!("design.flex-bodies-picks-not-body"),
-        )
-            .1,
-        format_args!("Flex.bodies picks"),
-        ", not a body",
-        findings,
-    );
+    if let Some(class) = picks::refused(&flex.bodies, picks::is_body) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.flex-bodies-picks-not-body",
+                "Flex.bodies picks {class}, not a body"
+            ),
+        );
+    }
 }
 
 fn check_faces(
@@ -1394,15 +1382,13 @@ fn check_faces(
     faces: &cadmpeg_ir::design::selection::SetSelection,
     findings: &mut Vec<Finding>,
 ) {
-    picks::check_class(
-        site,
-        faces,
-        picks::is_face,
-        &(Check::Design, rule_name!("design.picks-not-face")).1,
-        format_args!("{field} picks"),
-        ", not a face",
-        findings,
-    );
+    if let Some(class) = picks::refused(faces, picks::is_face) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!("design.picks-not-face", "{field} picks {class}, not a face"),
+        );
+    }
 }
 
 pub(super) fn check_move_faces(site: Site<'_, '_>, faces: &MoveFaces, findings: &mut Vec<Finding>) {
@@ -1424,17 +1410,16 @@ pub(super) fn check_replace_faces(
     findings: &mut Vec<Finding>,
 ) {
     check_faces(site, "ReplaceFaces.faces", &faces.faces, findings);
-    picks::check_nonempty(
-        site,
-        &faces.replacement,
-        &(
-            Check::Design,
-            rule_name!("design.replacefaces-replacement-empty"),
-        )
-            .1,
-        "ReplaceFaces.replacement is empty",
-        findings,
-    );
+    if picks::is_empty(&faces.replacement) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.replacefaces-replacement-empty",
+                "ReplaceFaces.replacement is empty"
+            ),
+        );
+    }
     if picks::share_pick(&faces.faces, &faces.replacement) {
         error(
             findings,
@@ -1460,17 +1445,15 @@ pub(super) fn check_graft(site: Site<'_, '_>, graft: &Graft, findings: &mut Vec<
             ),
         );
     }
-    picks::check_class(
-        site,
-        &graft.sheet,
-        |class| picks::is_body(class) || picks::is_face(class),
-        &(
-            Check::Design,
-            rule_name!("design.graft-sheet-picks-picks-sheet-bodies"),
-        )
-            .1,
-        format_args!("Graft.sheet picks"),
-        "; it picks sheet bodies or faces",
-        findings,
-    );
+    let allowed = |class| picks::is_body(class) || picks::is_face(class);
+    if let Some(class) = picks::refused(&graft.sheet, allowed) {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::rule!(
+                "design.graft-sheet-picks-picks-sheet-bodies",
+                "Graft.sheet picks {class}; it picks sheet bodies or faces"
+            ),
+        );
+    }
 }

@@ -217,21 +217,40 @@ fn straight(curve: Curve<'_>, tolerance: f64) -> Option<bool> {
 }
 
 fn straight_piece(piece: &BoundedCurve, tolerance: f64) -> Option<bool> {
-    match &piece.carrier {
-        InlineCurve::Line(_) => Some(true),
-        InlineCurve::Circle(_)
-        | InlineCurve::Ellipse(_)
-        | InlineCurve::Parabola(_)
-        | InlineCurve::Hyperbola(_) => Some(false),
-        InlineCurve::Nurbs(nurbs) => {
-            let points: Vec<Point3> = nurbs
-                .control_points()
-                .into_iter()
-                .map(FinitePoint3::get)
-                .collect();
-            collinear_points(&points, tolerance)
+    let mut carrier = &piece.carrier;
+    let mut transform: Option<cadmpeg_ir::transform::Transform> = None;
+    loop {
+        match carrier {
+            InlineCurve::Line(_) => return Some(true),
+            InlineCurve::Circle(_)
+            | InlineCurve::Ellipse(_)
+            | InlineCurve::Parabola(_)
+            | InlineCurve::Hyperbola(_) => return Some(false),
+            InlineCurve::Nurbs(nurbs) => {
+                let points: Vec<Point3> = nurbs
+                    .control_points()
+                    .into_iter()
+                    .map(|point| match transform {
+                        Some(transform) => {
+                            transform.apply_point(point.get()).map(FinitePoint3::get)
+                        }
+                        None => Some(point.get()),
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                return collinear_points(&points, tolerance);
+            }
+            InlineCurve::Transformed {
+                basis,
+                transform: inner,
+            } => {
+                transform = Some(match transform {
+                    Some(outer) => outer.compose(*inner).ok()?,
+                    None => *inner,
+                });
+                carrier = basis;
+            }
+            InlineCurve::Polyline(_) => return None,
         }
-        InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => None,
     }
 }
 

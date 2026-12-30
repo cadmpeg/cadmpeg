@@ -133,46 +133,6 @@ pub(in crate::validate) fn refused<O: MemberOrder>(
         .find(|&class| class != Class::Unknown && !allowed(class))
 }
 
-pub(super) fn check_class<O: MemberOrder>(
-    site: super::Site<'_, '_>,
-    selection: &Selection<O>,
-    allowed: impl Fn(Class) -> bool,
-    rule: &cadmpeg_ir::report::check::RuleName,
-    prefix: fmt::Arguments<'_>,
-    suffix: &str,
-    findings: &mut Vec<cadmpeg_ir::report::check::Finding>,
-) {
-    if let Some(class) = refused(selection, allowed) {
-        super::error(
-            findings,
-            site.entity,
-            cadmpeg_ir::report::check::Ruled {
-                rule,
-                message: format_args!("{prefix} {class}{suffix}"),
-            },
-        );
-    }
-}
-
-pub(super) fn check_nonempty<O: MemberOrder>(
-    site: super::Site<'_, '_>,
-    selection: &Selection<O>,
-    rule: &cadmpeg_ir::report::check::RuleName,
-    message: &str,
-    findings: &mut Vec<cadmpeg_ir::report::check::Finding>,
-) {
-    if is_empty(selection) {
-        super::error(
-            findings,
-            site.entity,
-            cadmpeg_ir::report::check::Ruled {
-                rule,
-                message: format_args!("{message}"),
-            },
-        );
-    }
-}
-
 pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
     first: &Selection<A>,
     second: &Selection<B>,

@@ -20,7 +20,7 @@ pub(in crate::validate) enum Action<T> {
 pub(in crate::validate) trait StructVisitor {
     type Token;
 
-    fn enter(&mut self, name: &'static str, path: &[String]) -> Action<Self::Token>;
+    fn enter(&mut self, name: &'static str) -> Action<Self::Token>;
     fn finish(&mut self, token: Self::Token, path: Vec<String>, object: Map<String, Value>);
 }
 
@@ -282,8 +282,7 @@ impl<V: StructVisitor> Reader<'_, V> {
             self.structs.push(Role::Skipped);
             return;
         }
-        let path = self.path();
-        let role = match self.visitor.enter(name, &path) {
+        let role = match self.visitor.enter(name) {
             Action::Enter => Role::Entered,
             Action::SkipSubtree => {
                 self.unentered += 1;
@@ -299,7 +298,7 @@ impl<V: StructVisitor> Reader<'_, V> {
                 }
                 Role::Captured {
                     token,
-                    path,
+                    path: self.path(),
                     start: self.text.len(),
                     skipped: skip_children,
                 }

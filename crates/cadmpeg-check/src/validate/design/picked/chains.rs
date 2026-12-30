@@ -28,6 +28,7 @@ use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, Selection, 
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::EdgeCarrier;
 
+use super::super::fit::{collinear_points, curve_is_straight};
 use super::super::matching::StateTopology;
 use super::super::ops::picks::{class, is_point_or_plane, Class};
 use super::apart::{apart, curve_distance, placed_position};
@@ -162,23 +163,6 @@ fn one_vertex<'a>(
     })
 }
 
-fn collinear_points(points: &[Point3], tolerance: f64) -> Option<bool> {
-    let (&first, rest) = points.split_first()?;
-    let far = rest
-        .iter()
-        .copied()
-        .max_by(|a, b| first.distance(*a).total_cmp(&first.distance(*b)))?;
-    if first.distance(far) <= tolerance {
-        return None;
-    }
-    let direction = far.vector_from(first).unit()?;
-    Some(
-        points
-            .iter()
-            .all(|point| point.vector_from(first).cross(direction).norm() <= tolerance),
-    )
-}
-
 fn on_line(topology: &StateTopology<'_>, edge: &str, tolerance: f64) -> Option<bool> {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         &topology.edges.get(edge)?.carrier
@@ -186,18 +170,7 @@ fn on_line(topology: &StateTopology<'_>, edge: &str, tolerance: f64) -> Option<b
         return None;
     };
     let geometry = topology.curves.get(curve.as_str())?.geometry.solved()?;
-    let flat = geometry.flattened();
-    match flat.as_deref().unwrap_or(geometry) {
-        cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs) => {
-            let points: Vec<Point3> = nurbs
-                .control_points()
-                .into_iter()
-                .map(cadmpeg_ir::scalar::FinitePoint3::get)
-                .collect();
-            collinear_points(&points, tolerance)
-        }
-        other => other.stated_line(),
-    }
+    curve_is_straight(geometry, tolerance)
 }
 
 fn support(condition: &SectionCondition) -> Option<&SetSelection> {
@@ -426,7 +399,7 @@ impl<'a> Probe<'_, 'a> {
                 "CornerRound::Round occurs with a profile that picks curve {curve}, which is no line segment"
             ));
         }
-        let curved =
+        let curved: BTreeSet<_> =
             self.collect_across_states(profile, true, false, |_, topology, groups, curved| {
                 for edge in edges_from(topology, groups).into_iter().flatten() {
                     if on_line(topology, edge, self.linear) == Some(false) {
@@ -550,7 +523,7 @@ impl<'a> Probe<'_, 'a> {
     /// or wire edges (§6.6). An edge that no face loop of the state uses, a
     /// wire edge among them, is not judged.
     fn natural<O: MemberOrder>(&mut self, selection: &'a Selection<O>) {
-        let loose =
+        let loose: BTreeSet<_> =
             self.collect_across_states(selection, true, true, |_, topology, groups, loose| {
                 let Some(picked) = edges_from(topology, groups) else {
                     return;

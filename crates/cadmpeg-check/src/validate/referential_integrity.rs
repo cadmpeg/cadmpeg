@@ -25,8 +25,24 @@ fn design_identities(
     cadmpeg_ir::document::every_arena_registry!(collect)
 }
 
+const MISSING_REFERENCE_RULES: &[&str] = &[
+    "drawings.asset-unresolved",
+    "physics.references-missing",
+    "point_clouds.references-missing-product-definition",
+    "products.representation-names-no-body-definition",
+    "products.representation-names-no-feature-definition-scope",
+    "products.representation-names-no-occurrence-definition",
+    "referential_integrity.unresolved-typed-reference",
+    "saved_views.references-missing-product-definition",
+    "topology.references-missing",
+];
+
 fn is_referential_finding(finding: &Finding) -> bool {
     finding.check == Check::ReferentialIntegrity
+        && finding.severity == Severity::Error
+        && MISSING_REFERENCE_RULES
+            .binary_search(&finding.rule.as_str())
+            .is_ok()
 }
 
 pub(super) fn check_typed_references(

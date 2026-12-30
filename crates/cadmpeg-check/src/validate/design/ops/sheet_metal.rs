@@ -14,8 +14,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::design::options::{ProfileRef, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, SetSelection};
-use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::rule_name;
+use cadmpeg_ir::report::check::Finding;
 
 use super::super::sheets::named_rule;
 use super::options;
@@ -804,19 +803,16 @@ fn check_open_edge(
 
 fn check_bends(site: Site<'_, '_>, bends: Option<&BendSet>, findings: &mut Vec<Finding>) {
     if let Some(BendSet::Selected(selection)) = bends {
-        picks::check_class(
-            site,
-            selection,
-            picks::is_face,
-            &(
-                Check::Design,
-                rule_name!("design.bendset-selected-selects-not-bend-face"),
-            )
-                .1,
-            format_args!("BendSet::Selected selects"),
-            ", not a bend face",
-            findings,
-        );
+        if let Some(class) = picks::refused(selection, picks::is_face) {
+            error(
+                findings,
+                site.entity,
+                cadmpeg_ir::rule!(
+                    "design.bendset-selected-selects-not-bend-face",
+                    "BendSet::Selected selects {class}, not a bend face"
+                ),
+            );
+        }
     }
 }
 

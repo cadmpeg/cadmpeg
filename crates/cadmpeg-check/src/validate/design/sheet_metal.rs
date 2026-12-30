@@ -4,10 +4,11 @@
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget};
 use cadmpeg_ir::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
+use super::ops::picks;
 
 pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
     for (holder, _, definition) in index.records.ir.design.feature_definitions() {
@@ -113,7 +114,7 @@ fn reference<'a>(
 }
 
 fn selection(holder: &str, value: &OrderedSelection, findings: &mut Vec<Finding>) {
-    if !matches!(&value.picks, Picks::Named(items) if !items.as_slice().is_empty()) {
+    if !picks::named(value).is_some_and(|items| !items.is_empty()) {
         super::error(
             findings,
             holder,
@@ -137,8 +138,8 @@ fn attachment_selection(holder: &str, value: &OrderedSelection, findings: &mut V
             ),
         );
     }
-    if let Picks::Named(items) = &value.picks {
-        for pick in items.as_slice() {
+    if let Some(items) = picks::named(value) {
+        for pick in items {
             let edge = match &pick.target {
                 PickTarget::Entity(name) => name.kinds().contains(&NameKind::Edge),
                 PickTarget::Native { .. } => pick.native.is_some(),
