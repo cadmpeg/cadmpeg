@@ -5262,7 +5262,7 @@ fn annotation_offset_dimension_definition(
         }
         result
     };
-    let parameter = offset_parameter(&parameter_id, distance.abs(), expected)?;
+    let parameter = offset_parameter(parameter_id, distance.abs(), expected)?;
     let CurveOffset { pairs, distance } =
         offset_of_pairs([[*source, *result]], |_, _| Some(distance))?;
     Some(Definition::Offset {

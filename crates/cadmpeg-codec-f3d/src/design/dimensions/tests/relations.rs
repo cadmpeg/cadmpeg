@@ -1135,8 +1135,8 @@ fn single_curve_annotation_projects_parameterized_offset() {
     )
     .unwrap();
     let entities = [source, result];
-    let constraints =
-        project_dimension_constraints(&crate::design::dimensions::DimensionConstraintInputs {
+    let constraints = project_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
             placements: std::slice::from_ref(&placement),
             parameters: std::slice::from_ref(&stale),
             owners: std::slice::from_ref(&owner),
@@ -1149,7 +1149,9 @@ fn single_curve_annotation_projects_parameterized_offset() {
             points: &[],
             curves: &[source_curve, result_curve],
             entities: &entities,
-        });
+        },
+        &[],
+    );
     assert!(
         constraints.iter().any(|constraint| matches!(
             &constraint.definition,
