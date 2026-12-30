@@ -353,7 +353,8 @@ fn a_principal_branch_pcurve_bounds_a_cylinder_band() {
 #[test]
 fn a_polar_harmonic_pcurve_that_cannot_unwrap_is_unavailable() {
     let mut builder = Builder::new();
-    let start = builder.vertex([1.0, 0.0, 0.0]);
+    let u0 = (1.0e-9_f64).atan2(1.3);
+    let start = builder.vertex([u0.cos(), u0.sin(), 0.0]);
     let edge = builder.bare_edge(&start, &start);
     let surface = builder.cylinder(Frame::z_up([0.0; 3]), 1.0);
     builder.face(
@@ -366,7 +367,7 @@ fn a_polar_harmonic_pcurve_that_cannot_unwrap_is_unavailable() {
     let pcurve_id = cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#jump").expect("id");
     let geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
         cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
-            cadmpeg_ir::math::Point2::new(0.0, 1.0e-6),
+            cadmpeg_ir::math::Point2::new(0.3, 1.0e-9),
             cadmpeg_ir::math::Point2::new(1.0, 0.0),
             cadmpeg_ir::math::Point2::new(0.0, 0.0),
             0.0,

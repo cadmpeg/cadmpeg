@@ -354,8 +354,8 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
 }
 
 #[test]
-fn body_boxes_approximates_an_uncached_procedural_blend_face() {
-    let ir = nurbs_floor_fillet();
+fn body_boxes_approximates_an_uncached_procedural_surface() {
+    let ir = ruled_cube();
     let report = measure(&ir, &Selection::default());
     let full = report.bodies()[0].bbox().measured().expect("full pass box");
     let boxes = crate::body_boxes(&ir).expect("body_boxes");

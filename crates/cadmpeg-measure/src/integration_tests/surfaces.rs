@@ -167,21 +167,21 @@ fn a_shared_surface_with_identity_and_non_finite_placement_is_order_independent(
         ir.geometry
             .regions
             .push(Region::new(region_b, failing_body.clone(), vec![shell_b]));
-        let big = Transform::affine([
-            [1.0e200, 0.0, 0.0, 0.0],
-            [0.0, 1.0e200, 0.0, 0.0],
-            [0.0, 0.0, 1.0e200, 0.0],
+        let shift_pos = Transform::affine([
+            [1.0, 0.0, 0.0, 1.0e308],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
         ])
         .unwrap();
-        let inv = Transform::affine([
-            [1.0e-200, 0.0, 0.0, 0.0],
-            [0.0, 1.0e-200, 0.0, 0.0],
-            [0.0, 0.0, 1.0e-200, 0.0],
+        let shift_neg = Transform::affine([
+            [1.0, 0.0, 0.0, -1.0e308],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
         ])
         .unwrap();
-        ir.geometry.bodies[0].transform = Some(inv);
+        ir.geometry.bodies[0].transform = Some(shift_neg);
         ir.geometry.bodies.push(Body {
-            transform: Some(big),
+            transform: Some(shift_pos),
             ..Body::new(failing_body.clone(), BodyKind::Sheet)
         });
 
@@ -190,9 +190,11 @@ fn a_shared_surface_with_identity_and_non_finite_placement_is_order_independent(
         def.kind = Some(ProductDefinitionKind::Part);
         def.bodies = vec![identity_body, failing_body];
         let occ_id = OccurrenceId::mint("test:model:occurrence#inst").unwrap();
-        ir.model
-            .occurrences
-            .push(Occurrence::new(occ_id.clone(), def_id.clone(), Some(big)));
+        ir.model.occurrences.push(Occurrence::new(
+            occ_id.clone(),
+            def_id.clone(),
+            Some(shift_pos),
+        ));
         let root_id = ProductDefinitionId::mint("test:model:product-definition#root").unwrap();
         let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
         root.occurrences.push(occ_id.clone());
