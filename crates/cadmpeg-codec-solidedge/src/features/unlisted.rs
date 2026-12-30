@@ -88,7 +88,7 @@ fn smart_pattern_candidates(
     let smart = smart_pattern_operands(group)?;
     let results = smart.results?;
     let mut parts = BTreeMap::new();
-    for &id in &results {
+    for id in results.iter().copied().collect::<BTreeSet<u32>>() {
         for part_id in smart_pattern_result_parts(cluster, types, id, smart.seeds.len())? {
             let part = cluster.object_of_class(types, part_id, PART_CLASS)?;
             parts.insert(part.id, predecessor(&part)?);

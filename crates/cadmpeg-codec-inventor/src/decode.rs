@@ -2033,6 +2033,9 @@ fn decode_container<'a>(
                 .loss(),
             );
         }
+        losses.extend(family_member_unlinked_loss(
+            crate::native::ufrx::FamilyMembers::of(external_references).unlinked(),
+        ));
         let occurrence_table =
             matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
@@ -3429,6 +3432,14 @@ fn occurrence_without_reference_loss(unreferenced: usize) -> Option<LossNote> {
     InventorLossCode::AssemblyOccurrenceWithoutReference.counted(unreferenced, |unreferenced| {
         format!(
             "Retained {unreferenced} assembly occurrence(s) that name no external reference in native records."
+        )
+    })
+}
+
+fn family_member_unlinked_loss(unlinked: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyFamilyMemberUnlinked.counted(unlinked, |unlinked| {
+        format!(
+            "Retained {unlinked} external reference(s) with an unclear family link in native records: a family member whose value names no single reference that can be its factory, or a reference whose factory flag does not agree with the members that name it. A member without a factory counts for no reference."
         )
     })
 }

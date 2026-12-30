@@ -831,3 +831,41 @@ fn vertex_and_key_point_require_one_record() {
     assert!(super::vertex_point(&stated_one_two_present).is_none());
     assert!(super::key_point(&stated_one_two_present).is_none());
 }
+
+mod shared_records {
+    use super::super::*;
+
+    #[test]
+    fn indexed_edge_picks_keep_order_and_merge_both_zeros() {
+        let line = |x: f64| {
+            let mut bytes = vec![0; GEOMETRY_CLASS_BYTES + LINE_LENGTH + REAL];
+            bytes[GEOMETRY_CLASS_BYTES - GEOMETRY_TAIL.len()..GEOMETRY_CLASS_BYTES]
+                .copy_from_slice(&GEOMETRY_TAIL);
+            let at = GEOMETRY_CLASS_BYTES;
+            bytes[at] = GEOMETRY_LINE;
+            for (offset, value) in [(LINE_START, x), (LINE_DIRECTION, 1.0), (LINE_LENGTH, 0.01)] {
+                bytes[at + offset..at + offset + REAL].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes
+        };
+        let records = [line(0.0), line(0.02), line(-0.0)].concat();
+        let bytes = crate::test_support::topology_proxy(6, 1, 3, &records);
+        let object = Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        let (selection, complete) =
+            edge_selection::<cadmpeg_ir::design::selection::Ordered>(&object);
+        assert!(complete);
+        let Picks::Named(picks) = selection.picks else {
+            panic!("named edge picks");
+        };
+        assert_eq!(picks.as_slice().len(), 2);
+        for (pick, x) in picks.as_slice().iter().zip([0.0, 20.0]) {
+            let start = pick.witness.as_ref().unwrap().endpoints.unwrap()[0].get();
+            assert_eq!(start.x, x);
+        }
+    }
+}
