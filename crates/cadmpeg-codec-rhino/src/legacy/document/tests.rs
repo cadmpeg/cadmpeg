@@ -575,3 +575,29 @@ fn v1_layer_and_spotlight_drop_only_bad_child_and_keep_siblings() {
         result.report().losses
     );
 }
+
+#[test]
+fn v1_layer_reference_uses_last_child_and_reports_duplicate_resolved() {
+    let body = [
+        chunk(LAYER_REFERENCE, &1_i32.to_le_bytes()),
+        chunk(LAYER_REFERENCE, &2_i32.to_le_bytes()),
+    ]
+    .concat();
+    let object = parent(
+        super::super::TCODE_RH_POINT,
+        &[vec![0_u8; 24], body].concat(),
+    );
+    let parsed = crate::chunks::chunk_at(&object, 0, object.len(), ArchiveVersion::V1, false)
+        .expect("object chunk");
+    let mut losses = Vec::new();
+    let layer = super::layer_reference(&object, &parsed, &mut losses)
+        .expect("layer reference")
+        .expect("present layer reference");
+    assert_eq!(layer, 2, "last layer reference child must win");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()),
+        "expected DuplicateRecordResolved for duplicate layer reference: {losses:?}"
+    );
+}

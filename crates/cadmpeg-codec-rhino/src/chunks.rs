@@ -450,7 +450,7 @@ bounded_readers!(
     (f64, f64_le, f64, 8),
 );
 
-fn checked_count_bytes(
+pub(crate) fn checked_count_bytes(
     count: i32,
     element_size: usize,
     remaining: usize,
@@ -704,10 +704,8 @@ pub(crate) fn long_chunk_at(
     message: impl Into<String>,
 ) -> Result<Chunk, FramingError> {
     let chunk = chunk_at(bytes, offset, end, archive, false)?;
-    let wrong = chunk.typecode != typecode || chunk.short();
-    if wrong {
-        return Err(FramingError::structural(chunk.header_start, message));
-    }
+    require_long(&chunk, typecode)
+        .map_err(|_| FramingError::structural(chunk.header_start, message))?;
     Ok(chunk)
 }
 
@@ -764,6 +762,18 @@ pub(crate) fn open_long_chunk(
     let chunk = long_chunk_at(bytes, offset, end, archive, typecode, message)?;
     let reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
     Ok((chunk, reader))
+}
+
+pub(crate) fn open_versioned_chunk(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
+    let chunk = chunk_at(bytes, offset, end, archive, false)?;
+    let mut reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
+    let version = (reader.i32()?, reader.i32()?);
+    Ok((chunk, reader, version))
 }
 
 pub(crate) fn open_versioned_anonymous(

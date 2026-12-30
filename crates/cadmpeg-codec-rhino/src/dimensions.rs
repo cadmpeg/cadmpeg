@@ -494,14 +494,7 @@ fn legacy_annotation_fields(
         "scaled dimension plane is invalid",
         "scaled dimension plane is invalid",
     )?;
-    let point_count_offset = annotation.position();
-    let point_count = annotation.i32()?;
-    let point_count = usize::try_from(point_count)
-        .ok()
-        .filter(|count| *count <= 1 << 16 && *count <= annotation.remaining() / 16)
-        .ok_or_else(|| {
-            FramingError::structural(point_count_offset, "invalid legacy annotation point count")
-        })?;
+    let point_count = annotation.checked_count(16, 1 << 16)?;
     let mut points = Vec::new();
     for _ in 0..point_count {
         let offset = annotation.position();
@@ -1033,9 +1026,10 @@ fn decode_v2(
     } else if class == V2_RADIAL {
         V2Family::Radial
     } else if class == V2_ANGULAR {
+        let angle_offset = reader.position();
         let angle = reader.f64()?;
         let radius_offset = reader.position();
-        V2Family::angular(angle, reader.f64()?, scale, range.start, radius_offset)?
+        V2Family::angular(angle, reader.f64()?, scale, angle_offset, radius_offset)?
     } else {
         return Err(FramingError::unsupported(
             range.start,
@@ -1747,6 +1741,34 @@ pub(crate) mod tests {
     #[test]
     fn v2_angular_reader_enforces_source_upper_bound() {
         assert_v2_angular_refused(V2_REALLY_BIG_NUMBER.next_up(), 9.5);
+    }
+
+    #[test]
+    fn v2_angular_nan_angle_anchors_error_at_angle_field() {
+        let bytes = v2_payload(
+            3,
+            &[[1.0, 0.0], [0.0, 1.0]],
+            "angle",
+            "default",
+            false,
+            Some((f64::NAN, 9.5)),
+        );
+        let error = test_decode(
+            &bytes,
+            V2_ANGULAR,
+            0..bytes.len(),
+            MillimeterScale::IDENTITY,
+            ArchiveVersion::V4,
+        )
+        .expect_err("NaN V2 angular angle");
+        let expected_offset = bytes.len() - 16;
+        assert!(
+            matches!(
+                error,
+                crate::chunks::FramingError::Structural { offset, .. } if offset == expected_offset
+            ),
+            "expected offset {expected_offset}, got {error:?}"
+        );
     }
 
     #[test]

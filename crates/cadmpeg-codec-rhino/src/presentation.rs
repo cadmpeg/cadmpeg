@@ -1130,17 +1130,14 @@ fn read_user_string_records(
     };
     let mut warnings = Diagnostics::new();
     let parsed = parse_user_string_list(ctx, data, payload_range, archive, &mut warnings);
-    let Some(entries) = kept(parsed, |error| {
+    let entries = kept(parsed, |error| {
         push_presentation_loss(
             losses,
             RhinoLossCode::ObjectDecodeDiagnostic,
             format_args!("{label} at offset {source_offset} could not be transferred: {error}"),
         );
         Ok(())
-    })?
-    else {
-        return Ok(Vec::new());
-    };
+    })?;
     for warning in warnings {
         push_presentation_loss(
             losses,
@@ -1148,6 +1145,9 @@ fn read_user_string_records(
             format_args!("{label} at offset {source_offset}: {}", warning.message),
         );
     }
+    let Some(entries) = entries else {
+        return Ok(Vec::new());
+    };
     Ok(user_string_records(entries))
 }
 
@@ -1381,8 +1381,8 @@ fn component(
         ));
     }
     require_long(&chunk, chunk.typecode)?;
-    let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (value.i32()?, value.i32()?);
+    let (chunk, mut value, version) =
+        crate::chunks::open_versioned_chunk(data, reader.position(), reader.end(), archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             value.position(),
@@ -2364,9 +2364,8 @@ fn parse_material(
                 "legacy material outer version is unsupported",
             ));
         }
-        let chunk = chunk_at(data, outer.position(), outer.end(), archive, false)?;
-        let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-        let version = (reader.i32()?, reader.i32()?);
+        let (chunk, mut reader, version) =
+            crate::chunks::open_versioned_chunk(data, outer.position(), outer.end(), archive)?;
         if version.0 != 1 || version.1 < 0 {
             return Err(FramingError::unsupported(
                 reader.position(),
@@ -2874,15 +2873,12 @@ fn parse_hatch_pattern(
         let mut lines = Vec::new();
         let mut line_ranges = Vec::new();
         for _ in 0..count {
-            let line = chunk_at(
+            let (line, mut payload, version) = crate::chunks::open_versioned_chunk(
                 data,
                 line_reader.position(),
                 line_reader.end(),
                 archive,
-                false,
             )?;
-            let mut payload = BoundedReader::new(data, line.body().start, line.body().end)?;
-            let version = (payload.i32()?, payload.i32()?);
             if version.0 != 1 || version.1 < 0 {
                 return Err(FramingError::unsupported(
                     payload.position(),

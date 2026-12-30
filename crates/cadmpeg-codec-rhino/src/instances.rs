@@ -371,11 +371,12 @@ fn unit_detail<'a>(
 ) -> Result<UnitDetail, FramingError> {
     let (_chunk, mut payload) = anonymous(data, reader, archive, "unit detail", warnings)?;
     let unit = payload.u32()?;
+    let meters_offset = payload.position();
     let meters_per_unit = payload.f64()?;
     let custom_name = utf16_retained(ctx, &mut payload, "Rhino instance unit name")?;
     payload.skip_remaining()?;
     UnitDetail::new(unit, meters_per_unit, custom_name)
-        .map_err(|message| FramingError::structural(payload.position(), message))
+        .map_err(|message| FramingError::structural(meters_offset, message))
 }
 
 fn model_component(

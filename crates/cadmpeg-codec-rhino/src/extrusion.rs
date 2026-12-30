@@ -753,9 +753,19 @@ fn read_mesh_cache(
     warnings: &mut Diagnostics,
 ) -> Result<Vec<crate::mesh::DecodedMesh>, GeometryError> {
     let archive = format.archive;
-    let cache = anonymous_chunk(reader, archive, "extrusion mesh cache")?;
-    let mut cache_reader = BoundedReader::new(data, cache.body().start, cache.body().end)?;
-    require_anonymous_version(&mut cache_reader, 1, 0, "extrusion mesh cache")?;
+    let (cache, mut cache_reader, (cache_major, cache_minor)) = open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        "extrusion mesh cache",
+    )?;
+    if cache_major != 1 || cache_minor < 0 {
+        return Err(GeometryError::unsupported(
+            cache.body().start,
+            "unsupported extrusion mesh cache version",
+        ));
+    }
     let mut meshes = Vec::new();
     let mut cache_children = Vec::new();
     let mut index = 0_usize;
@@ -770,10 +780,20 @@ fn read_mesh_cache(
                         return Err(error(marker_offset, "invalid mesh-cache item marker"));
                     }
                 }
-                let item = anonymous_chunk(&mut cache_reader, archive, "mesh-cache item")?;
+                let (item, mut item_reader, (item_major, item_minor)) = open_versioned_anonymous(
+                    data,
+                    cache_reader.position(),
+                    cache_reader.end(),
+                    archive,
+                    "mesh-cache item",
+                )?;
                 cache_children.push(item.range());
-                let mut item_reader = BoundedReader::new(data, item.body().start, item.body().end)?;
-                require_anonymous_version(&mut item_reader, 1, 0, "mesh-cache item")?;
+                if item_major != 1 || item_minor < 0 {
+                    return Err(GeometryError::unsupported(
+                        item.body().start,
+                        "unsupported mesh-cache item version",
+                    ));
+                }
                 item_reader.skip(16)?;
                 let wrapper_start = item_reader.position();
                 let wrapper = chunk_at(data, wrapper_start, item_reader.end(), archive, false)?;
@@ -930,24 +950,6 @@ fn anonymous_chunk(
         archive,
         format!("expected anonymous {name} chunk"),
     )?)
-}
-
-fn require_anonymous_version(
-    reader: &mut BoundedReader<'_>,
-    major: i32,
-    minor: i32,
-    name: &str,
-) -> Result<(), GeometryError> {
-    let offset = reader.position();
-    let actual_major = reader.i32()?;
-    let actual_minor = reader.i32()?;
-    if actual_major != major || actual_minor < minor {
-        return Err(GeometryError::unsupported(
-            offset,
-            format!("unsupported {name} version"),
-        ));
-    }
-    Ok(())
 }
 
 fn require_unit(value: Vector3, offset: usize, name: &str) -> Result<(), GeometryError> {

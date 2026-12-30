@@ -804,7 +804,7 @@ fn read_level(
         edges,
         faces,
     };
-    finish_chunk(parent, &chunk, reader, warnings)?;
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
     Ok(level)
 }
 
@@ -888,14 +888,8 @@ fn read_edge(
         _ => return Err(malformed(tag_offset, "invalid SubD edge tag")),
     };
     let face_count = usize::from(reader.u16()?);
-    let coeff_offset = reader.position();
-    let coefficients = [reader.f64()?, reader.f64()?];
-    let [Some(first), Some(second)] = coefficients.map(FiniteReal::new) else {
-        return Err(malformed(
-            coeff_offset,
-            "SubD edge sector coefficient is not finite",
-        ));
-    };
+    let [first, second] =
+        crate::wire::read_finite_array::<2, FiniteReal>(reader, "SubD edge sector coefficient")?;
     let sector_coefficients = Some([first, second]);
     let start_offset = reader.position();
     let start = validate_sharpness(reader.f64()?, start_offset)?;
@@ -1752,6 +1746,7 @@ fn read_symmetry(
         0,
     )?;
     let mut stored = StoredSymmetry::Other;
+    let mut dropped: Option<SubdError> = None;
     match symmetry_type {
         SubdSymmetryType::Reflect => {
             let equation = crate::wire::read_finite_array::<4, FiniteReal>(
@@ -1762,8 +1757,12 @@ fn read_symmetry(
             stored = StoredSymmetry::Reflection(equation);
         }
         SubdSymmetryType::Rotate { new_prototype } => {
-            read_finite_values(&mut transform, 6, "SubD rotation axis")?;
-            if inner_version >= 2 && !new_prototype {
+            if let Err(error) = read_finite_values(&mut transform, 6, "SubD rotation axis") {
+                if matches!(error, SubdError::Resource(_)) {
+                    return Err(error);
+                }
+                dropped = Some(error);
+            } else if inner_version >= 2 && !new_prototype {
                 let skip_bytes =
                     4_usize
                         .checked_mul(std::mem::size_of::<f64>())
@@ -1774,17 +1773,37 @@ fn read_symmetry(
             }
         }
         SubdSymmetryType::ReflectAndRotate => {
-            read_finite_values(&mut transform, 4, "SubD reflection plane")?;
-            read_finite_values(&mut transform, 6, "SubD rotation axis")?;
+            let parsed = read_finite_values(&mut transform, 4, "SubD reflection plane")
+                .and_then(|()| read_finite_values(&mut transform, 6, "SubD rotation axis"));
+            if let Err(error) = parsed {
+                if matches!(error, SubdError::Resource(_)) {
+                    return Err(error);
+                }
+                dropped = Some(error);
+            }
         }
         SubdSymmetryType::Transform => {
-            read_finite_values(&mut transform, 16, "SubD symmetry transform")?;
-            if inner_version >= 2 {
-                read_finite_values(&mut transform, 4, "SubD symmetry plane")?;
+            let parsed = read_finite_values(&mut transform, 16, "SubD symmetry transform")
+                .and_then(|()| {
+                    if inner_version >= 2 {
+                        read_finite_values(&mut transform, 4, "SubD symmetry plane")
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Err(error) = parsed {
+                if matches!(error, SubdError::Resource(_)) {
+                    return Err(error);
+                }
+                dropped = Some(error);
             }
         }
     }
+    if dropped.is_some() {
+        transform.skip_remaining()?;
+    }
     finish_anonymous_direct_chunk(&mut reader, &inner, &transform, &[], "SubD", warnings)?;
+    let mut children = vec![inner.range()];
     if version >= 2 {
         let coordinate_system = reader.u8()?;
         if coordinate_system > 2 {
@@ -1797,10 +1816,14 @@ fn read_symmetry(
         reader.u64()?;
     }
     if version >= 4 {
-        read_sha1(&mut reader, archive, warnings)?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
+        children.push(read_sha1(&mut reader, archive, warnings)?);
     }
-    finish_chunk(parent, &chunk, reader, warnings)?;
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &children, "SubD", warnings)?;
+    if let Some(error) = dropped {
+        warnings.optional(Err::<(), _>(error), None, "SubD symmetry record dropped")?;
+        return Ok(StoredSymmetry::Absent);
+    }
     Ok(stored)
 }
 
@@ -1816,24 +1839,26 @@ fn read_subd_hash(
         "SubD topology-hash",
         1,
     )?;
+    let mut children = Vec::new();
     if !reader.bool()? {
         reader.u8()?;
         reader.u32()?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
         reader.u32()?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
         reader.u32()?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
     }
-    finish_chunk(parent, &chunk, reader, warnings)
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &children, "SubD", warnings)?;
+    Ok(())
 }
 
 fn read_sha1(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    read_versioned_chunk(
+) -> Result<Range<usize>, SubdError> {
+    let ((), range) = read_versioned_chunk(
         parent,
         archive,
         "SHA-1 hash",
@@ -1845,7 +1870,7 @@ fn read_sha1(
             Ok(())
         },
     )?;
-    Ok(())
+    Ok(range)
 }
 
 fn expect_zero(reader: &mut BoundedReader<'_>, label: &str) -> Result<(), SubdError> {
@@ -1906,17 +1931,6 @@ fn consume_anonymous(
         format!("expected bounded anonymous {label} chunk"),
     )
     .map_err(framing_as_subd)?;
-    Ok(())
-}
-
-fn finish_chunk(
-    parent: &mut BoundedReader<'_>,
-    chunk: &crate::chunks::Chunk,
-    child: BoundedReader<'_>,
-    warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    warn_unread_bytes(&child, "SubD", warnings);
-    parent.advance_past(chunk)?;
     Ok(())
 }
 

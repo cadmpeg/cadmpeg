@@ -670,6 +670,83 @@ fn subd_with_nonfinite_mapping_tag_keeps_cage_and_warns() {
 }
 
 #[test]
+fn subd_level_crc_mismatch_warns_without_refusing_cage() {
+    let fixture = Fixture {
+        archive: ArchiveVersion::V7,
+        minor: 2,
+        ..Fixture::default()
+    };
+    let bytes = payload(fixture);
+    // Flip a byte inside the level chunk body after CRC computation so its CRC fails.
+    // Find the first 0x4000_8000 chunk after the outer SubDimple header (level 0).
+    let mut mutated = bytes.clone();
+    let outer = crate::chunks::chunk_at(&bytes, 0, bytes.len(), fixture.archive, false)
+        .expect("outer subd chunk");
+    let mut r = crate::chunks::BoundedReader::new(&bytes, outer.body().start, outer.body().end)
+        .expect("outer reader");
+    r.skip(8).expect("version");
+    let mut found = None;
+    while r.remaining() >= 12 {
+        let pos = r.position();
+        if let Ok(chunk) = crate::chunks::chunk_at(&bytes, pos, r.end(), fixture.archive, false) {
+            if chunk.typecode == 0x4000_8000 {
+                let mut inner =
+                    crate::chunks::BoundedReader::new(&bytes, chunk.body().start, chunk.body().end)
+                        .expect("inner");
+                if inner.i32().ok() == Some(1) {
+                    found = Some(chunk);
+                    break;
+                }
+            }
+            if r.advance_past(&chunk).is_err() {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    let level = found.expect("level chunk");
+    assert!(
+        level.body().end < level.next_offset(),
+        "expected V7 SubD level chunk to carry a checksum"
+    );
+    let crc_byte = level.next_offset() - 1;
+    mutated[crc_byte] ^= 1;
+    let decoded = decode(
+        &mutated,
+        0..mutated.len(),
+        fixture.archive,
+        options(None, MillimeterScale::IDENTITY),
+    )
+    .expect("level CRC mismatch must warn, not refuse")
+    .expect("SubD surface");
+    assert!(
+        decoded
+            .warnings
+            .iter()
+            .any(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)),
+        "expected IntegrityFailure warning for level CRC mismatch: {:?}",
+        decoded.warnings
+    );
+}
+
+#[test]
+fn subd_nonfinite_other_symmetry_keeps_cage_and_warns() {
+    for (symmetry_type, len) in [(2_u8, 6_usize), (3, 10), (4, 16)] {
+        let mut values = vec![0.0_f64; len];
+        values[len - 1] = f64::NAN;
+        let decoded = with_symmetry(
+            &symmetry_of(symmetry_type, &values),
+            MillimeterScale::IDENTITY,
+        );
+        assert!(
+            !decoded.warnings.is_empty(),
+            "symmetry type {symmetry_type} with NaN must emit drop warning"
+        );
+    }
+}
+
+#[test]
 fn preserves_directed_reversed_face_edge_use() {
     let surface = decode_surface(
         Fixture {

@@ -344,9 +344,7 @@ fn geometry_error(error: crate::geometry_error::GeometryError) -> CodecError {
 }
 
 fn v1_f64(reader: &mut BoundedReader<'_>, label: &str) -> Result<FiniteReal, CodecError> {
-    let value = reader.f64().map_err(|error| malformed(&error))?;
-    FiniteReal::new(value)
-        .ok_or_else(|| CodecError::malformed(format_args!("V1 {label} is not finite")))
+    crate::wire::read_finite(reader, label).map_err(|error| malformed(&error))
 }
 
 fn v1_count(
@@ -664,11 +662,11 @@ fn count_v1_omission(omitted: &mut BTreeMap<u32, usize>, typecode: u32) -> Resul
     Ok(())
 }
 
-fn child_with_type(
+fn children_with_type(
     data: &[u8],
     range: std::ops::Range<usize>,
     typecode: u32,
-) -> Result<Option<crate::chunks::Chunk>, CodecError> {
+) -> Result<(Option<crate::chunks::Chunk>, usize), CodecError> {
     let mut offset = range.start;
     let available = data
         .len()
@@ -687,15 +685,28 @@ fn child_with_type(
     } else {
         data.len()
     };
+    let mut last = None;
+    let mut count = 0_usize;
     while offset < range.end {
         let chunk = chunk_at(data, offset, end, ArchiveVersion::V1, false)
             .map_err(|error| malformed(&error))?;
         if chunk.typecode == typecode {
-            return Ok(Some(chunk));
+            last = Some(chunk.clone());
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("V1 child count overflow"))?;
         }
         offset = chunk.next_offset();
     }
-    Ok(None)
+    Ok((last, count))
+}
+
+fn child_with_type(
+    data: &[u8],
+    range: std::ops::Range<usize>,
+    typecode: u32,
+) -> Result<Option<crate::chunks::Chunk>, CodecError> {
+    Ok(children_with_type(data, range, typecode)?.0)
 }
 
 fn legacy_spline(
@@ -2580,6 +2591,11 @@ pub(crate) fn decode_v1(
         let first_body = ir.geometry.bodies.len();
         let first_mesh = ir.model.tessellations.len();
         if chunk.typecode == TCODE_UNIT_AND_TOLERANCES && !chunk.short() {
+            if has_unit_record {
+                unit_losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+                    "V1 document has multiple unit records; record at offset {offset} wins"
+                )));
+            }
             has_unit_record = true;
             match v1_units(data, &chunk) {
                 Ok((unit, [linear, angular])) => {
@@ -2861,7 +2877,7 @@ pub(crate) fn decode_v1(
             }))
             .collect::<Vec<_>>();
         if !items.is_empty() {
-            match document::layer_reference(data, &chunk) {
+            match document::layer_reference(data, &chunk, &mut unit_losses) {
                 Ok(Some(layer)) => items_on_layer.entry(layer).or_default().extend(items),
                 Ok(None) => {}
                 Err(error) => records
@@ -4451,5 +4467,32 @@ mod tests {
     fn brep_version_projection_emits_the_documented_keys_in_order() {
         let json = json::to_string(&BrepVersionField(3)).expect("brep version serialize");
         assert_eq!(json, "{\"wire_version\":3,\"version\":3}");
+    }
+
+    #[test]
+    fn v1_duplicate_unit_records_take_last_and_report_duplicate_resolved() {
+        let first = unit_record(1, 2); // millimetres
+        let second = unit_record(1, 4); // metres (scale 1000)
+        let points = archive(&[[1.0, 2.0, 3.0]]);
+        let header_len = archive(&[]).len();
+        let data = [
+            &points[..header_len],
+            &first,
+            &second,
+            &points[header_len..],
+        ]
+        .concat();
+        let result = sealed_v1(&data, "a V1 file with duplicate unit records");
+        let point = result.ir().geometry.points[0].point.get();
+        assert_eq!(point.x, 1000.0, "last unit record (metres) must win");
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == RhinoLossCode::DuplicateRecordResolved.kind()),
+            "expected DuplicateRecordResolved for duplicate unit records: {:?}",
+            result.report().losses
+        );
     }
 }

@@ -1121,3 +1121,54 @@ fn earth_anchor_unset_zero_cutoff_applies_at_writer_version_boundary() {
     assert_eq!(new_attrs["earth_anchor"]["longitude"], 0.0);
     assert_eq!(new_attrs["earth_anchor"]["elevation"], 0.0);
 }
+
+#[test]
+fn embedded_section_style_rejects_negative_minor_version() {
+    let body = [1_i32.to_le_bytes(), (-1_i32).to_le_bytes()].concat();
+    let chunk = crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, 0x4000_8000, &body);
+    let mut reader = crate::chunks::BoundedReader::new(&chunk, 0, chunk.len()).expect("reader");
+    let mut warnings = crate::loss::Diagnostics::new();
+    let error = crate::settings::parse_direct_section_style(
+        &chunk,
+        &mut reader,
+        ArchiveVersion::V8,
+        &mut warnings,
+    )
+    .expect_err("minor -1 must be refused");
+    assert!(
+        matches!(error, crate::chunks::FramingError::Unsupported { .. }),
+        "expected Unsupported error, got {error:?}"
+    );
+}
+
+#[test]
+fn rendering_channel_nan_transform_anchors_error_at_transform_field() {
+    let mut body = Vec::new();
+    body.extend_from_slice(&1_i32.to_le_bytes());
+    body.extend_from_slice(&1_i32.to_le_bytes());
+    body.extend_from_slice(&1_i32.to_le_bytes()); // mapping_channel_id
+    body.extend_from_slice(&[0_u8; 16]); // mapping uuid
+    let transform_in_body = body.len();
+    for i in 0..16 {
+        let value = if i == 15 { f64::NAN } else { 0.0 };
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    let chunk = crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, 0x4000_8000, &body);
+    let expected_offset = 12 + transform_in_body;
+    let mut reader = crate::chunks::BoundedReader::new(&chunk, 0, chunk.len()).expect("reader");
+    let mut warnings = crate::loss::Diagnostics::new();
+    let error = crate::settings::read_rendering_channel(
+        &chunk,
+        &mut reader,
+        ArchiveVersion::V8,
+        &mut warnings,
+    )
+    .expect_err("NaN transform must fail");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset, .. } if offset == expected_offset
+        ),
+        "expected offset {expected_offset}, got {error:?}"
+    );
+}

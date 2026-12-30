@@ -964,16 +964,16 @@ fn read_poles(
     let mut weights = if rational { Some(Vec::new()) } else { None };
     for _ in 0..count {
         let pole_offset = reader.position();
-        let x = reader.f64()?;
-        let y = reader.f64()?;
-        let z = if dimension == 3 { reader.f64()? } else { 0.0 };
+        let [x, y] = crate::wire::read_finite_array::<2, FiniteReal>(reader, "NURBS pole")?;
+        let z = if dimension == 3 {
+            crate::wire::read_finite(reader, "NURBS pole")?
+        } else {
+            FiniteReal::ZERO
+        };
         let weight = weights
             .as_mut()
             .map(|target| reader.f64().map(|weight| (target, weight)))
             .transpose()?;
-        let [Some(x), Some(y), Some(z)] = [x, y, z].map(FiniteReal::new) else {
-            return Err(error(pole_offset, "NURBS pole is not finite"));
-        };
         let weight = if let Some((target, weight)) = weight {
             let Some(weight) = NonZeroReal::new(weight) else {
                 return Err(error(reader.position(), "NURBS weight is invalid"));

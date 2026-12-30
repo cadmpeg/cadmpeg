@@ -122,6 +122,17 @@ pub(crate) fn read_finite(
     finite(offset, value, label)
 }
 
+pub(crate) fn read_finite_view(
+    view: &mut cadmpeg_core::decode::View<'_>,
+    label: &str,
+) -> Result<FiniteReal, FramingError> {
+    let offset = view.position();
+    let value = view
+        .req_f64_le()
+        .map_err(|_| FramingError::structural(offset, format!("{label} truncated")))?;
+    finite(offset, value, label)
+}
+
 pub(crate) trait FiniteWireScalar: Sized + Copy {
     const ZERO: Self;
     fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError>;

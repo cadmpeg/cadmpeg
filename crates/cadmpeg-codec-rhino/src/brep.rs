@@ -1836,19 +1836,34 @@ fn read_mesh_slot_loop<'a>(
     ),
     children: &mut Vec<Range<usize>>,
     warnings: &mut Diagnostics,
-) -> Result<Vec<Option<RawBrepMesh>>, GeometryError> {
+) -> Result<(Vec<Option<RawBrepMesh>>, bool), GeometryError> {
     let bytes = reader.backing_bytes();
     let mut slots = ctx.alloc_filled(face_count, None, label)?;
+    let mut degraded = false;
     for slot in &mut slots {
-        if read_present(reader)? {
+        let step = (|| -> Result<Option<RawBrepMesh>, GeometryError> {
+            if !read_present(reader)? {
+                return Ok(None);
+            }
             let start = reader.position();
             let object = chunk_at(bytes, start, reader.end(), archive, false)?;
             children.push(object.range());
             reader.advance_past(&object)?;
-            *slot = read_mesh_slot(bytes, &object, archive, label, warnings)?;
+            read_mesh_slot(bytes, &object, archive, label, warnings)
+        })();
+        match warnings.optional(
+            step,
+            crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
+            format_args!("{label} degraded"),
+        )? {
+            Some(mesh) => *slot = mesh,
+            None => {
+                degraded = true;
+                break;
+            }
         }
     }
-    Ok(slots)
+    Ok((slots, degraded))
 }
 
 fn read_legacy_mesh_sides(
@@ -1859,7 +1874,7 @@ fn read_legacy_mesh_sides(
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> {
     let start = reader.position();
-    let parsed = read_mesh_slot_loop(
+    let (slots, degraded) = read_mesh_slot_loop(
         ctx,
         reader,
         archive,
@@ -1867,17 +1882,11 @@ fn read_legacy_mesh_sides(
         ("legacy Brep mesh cache slot", |r| Ok(r.u8()? != 0)),
         &mut Vec::new(),
         warnings,
-    );
-    if let Some(slots) = warnings.optional(
-        parsed,
-        crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
-        "legacy Brep mesh cache degraded",
-    )? {
-        return Ok((slots, start..reader.position()));
+    )?;
+    if degraded {
+        reader.skip_remaining()?;
     }
-    reader.skip_remaining()?;
-    let degraded = ctx.alloc_filled(face_count, None, "Rhino legacy Brep degraded mesh slots")?;
-    Ok((degraded, start..reader.position()))
+    Ok((slots, start..reader.position()))
 }
 
 pub(crate) fn supported_class(uuid: Uuid) -> bool {
@@ -2275,30 +2284,22 @@ fn read_mesh_sides(
 ) -> Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> {
     let chunk = anonymous_chunk(reader, archive)?;
     let mut child = body_reader(bytes, &chunk)?;
-    let parsed: Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> = (|| {
-        let mut children = Vec::new();
-        let slots = read_mesh_slot_loop(
-            ctx,
-            &mut child,
-            archive,
-            face_count,
-            ("Brep mesh cache slot", BoundedReader::bool),
-            &mut children,
-            warnings,
-        )?;
+    let mut children = Vec::new();
+    let (slots, degraded) = read_mesh_slot_loop(
+        ctx,
+        &mut child,
+        archive,
+        face_count,
+        ("Brep mesh cache slot", BoundedReader::bool),
+        &mut children,
+        warnings,
+    )?;
+    if degraded {
+        reader.advance_past(&chunk)?;
+    } else {
         finish_anonymous_direct_chunk(reader, &chunk, &child, &children, "Brep", warnings)?;
-        Ok((slots, chunk.range()))
-    })();
-    if let Some(result) = warnings.optional(
-        parsed,
-        crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
-        "Brep mesh cache degraded",
-    )? {
-        return Ok(result);
     }
-    let degraded = ctx.alloc_filled(face_count, None, "Rhino Brep degraded mesh slots")?;
-    reader.advance_past(&chunk)?;
-    Ok((degraded, chunk.range()))
+    Ok((slots, chunk.range()))
 }
 
 fn read_regions(
@@ -2504,9 +2505,20 @@ fn region_array<'a>(
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
 ) -> Result<(Chunk, BoundedReader<'a>, usize), GeometryError> {
-    let chunk = anonymous_chunk(reader, archive)?;
-    let mut child = body_reader(bytes, &chunk)?;
-    let count = anonymous_array_start(&mut child)?;
+    let (chunk, mut child, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        bytes,
+        reader.position(),
+        reader.end(),
+        archive,
+        "expected bounded anonymous Brep chunk",
+    )?;
+    if major != 1 || minor < 0 {
+        return Err(GeometryError::unsupported(
+            chunk.body().start,
+            "unsupported region array version",
+        ));
+    }
+    let count = count(&mut child, MAX_BREP_ITEMS)?;
     Ok((chunk, child, count))
 }
 
@@ -2519,11 +2531,9 @@ fn region_element(
 ) -> Result<(Range<usize>, Range<usize>), GeometryError> {
     let start = reader.position();
     if archive.value() < 60 {
-        let chunk = crate::chunks::chunk_at(bytes, start, reader.end(), archive, false)?;
+        let (chunk, child, (major, minor)) =
+            crate::chunks::open_versioned_chunk(bytes, start, reader.end(), archive)?;
         reader.advance_past(&chunk)?;
-        let mut child = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
-        let major = child.i32()?;
-        let minor = child.i32()?;
         if major != 1 || minor < 0 {
             return Err(GeometryError::unsupported(
                 start,
@@ -2718,19 +2728,6 @@ fn raw_array_start(
     Ok(reader.checked_count(minimum_record_bytes, MAX_BREP_ITEMS)?)
 }
 
-fn anonymous_array_start(reader: &mut BoundedReader<'_>) -> Result<usize, GeometryError> {
-    let version_offset = reader.position();
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            version_offset,
-            "unsupported region array version",
-        ));
-    }
-    count(reader, MAX_BREP_ITEMS)
-}
-
 fn indexes(reader: &mut BoundedReader<'_>) -> Result<Vec<i32>, GeometryError> {
     let count = count(reader, MAX_BREP_ITEMS)?;
     let mut result = Vec::new();
@@ -2877,11 +2874,12 @@ fn finite_tolerances(values: [f64; 2], label: &str) -> Result<[BrepTolerance; 2]
 }
 
 fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, GeometryError> {
-    let point_offset = reader.position();
-    let point = [reader.f64()?, reader.f64()?, reader.f64()?];
-    FiniteVector::new(point)
-        .map(Point3)
-        .ok_or_else(|| error(point_offset, "Brep point is not finite"))
+    let values =
+        crate::wire::read_finite_array::<3, cadmpeg_ir::scalar::FiniteReal>(reader, "Brep point")?
+            .map(cadmpeg_ir::scalar::FiniteReal::get);
+    Ok(Point3(
+        FiniteVector::new(values).unwrap_or(FiniteVector::ZERO),
+    ))
 }
 
 fn supported_mesh(uuid: Uuid) -> bool {
@@ -3659,6 +3657,46 @@ mod tests {
             .expect("degraded cache");
         assert!(slots[0].is_none());
         assert!(!warnings.is_empty());
+        assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn mesh_side_wrapper_keeps_good_first_slot_when_later_slot_fails() {
+        let presence = [1_u8, 1_u8];
+        let good = mesh_class_wrapper_with_userdata();
+        let mut bad_length = vec![0x00, 0x00, 0x00, 0x40];
+        bad_length.extend_from_slice(&999_u64.to_le_bytes());
+        let bytes = anonymous_mixed(&presence, &[&good, &bad_length]);
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let (slots, _) = cadmpeg_core::decode::with_test_context(
+            &bytes,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            |ctx| {
+                read_mesh_sides(
+                    ctx,
+                    &bytes,
+                    &mut reader,
+                    ArchiveVersion::V5,
+                    2,
+                    &mut warnings,
+                )
+            },
+        )
+        .expect("degraded cache should keep good slot");
+        assert_eq!(slots.len(), 2);
+        assert!(
+            slots[0].is_some(),
+            "good first slot must be kept: {warnings:?}"
+        );
+        assert!(slots[1].is_none(), "failed second slot must be empty");
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code
+                    == Some(crate::loss::RhinoLossCode::BrepMeshCacheDegraded)),
+            "expected BrepMeshCacheDegraded warning: {warnings:?}"
+        );
         assert_eq!(reader.remaining(), 0);
     }
 

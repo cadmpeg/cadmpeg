@@ -1437,38 +1437,29 @@ fn parse_units_reader_checked(
     ))
 }
 
-fn anonymous_payload<'a>(
+fn versioned_anonymous_payload<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     label: &str,
     warnings: &mut Diagnostics,
-) -> Result<(BoundedReader<'a>, Range<usize>), FramingError> {
-    let (chunk, payload) = crate::chunks::open_long_chunk(
+) -> Result<(BoundedReader<'a>, Range<usize>, (i32, i32)), FramingError> {
+    let (chunk, payload, version) = crate::chunks::open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         format!("{label} must be a long anonymous chunk"),
     )?;
     warn_checksum(data, &chunk, &[], label, warnings)?;
     reader.advance_past(&chunk)?;
-    Ok((payload, chunk.range()))
-}
-
-fn anonymous_version(
-    reader: &mut BoundedReader<'_>,
-    label: &str,
-) -> Result<(i32, i32), FramingError> {
-    let version = (reader.i32()?, reader.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
-            reader.position(),
+            payload.position(),
             format!("{label} version is unsupported"),
         ));
     }
-    Ok(version)
+    Ok((payload, chunk.range(), version))
 }
 
 fn non_nil_uuid(id: Uuid) -> Option<Uuid> {
@@ -1495,9 +1486,13 @@ fn parse_plugin_list(
             let count = reader.checked_count(1, MAX_ARRAY_ITEMS)?;
             let mut plugins = Vec::with_capacity(count);
             for _ in 0..count {
-                let (mut payload, range) =
-                    anonymous_payload(data, reader, archive, "plugin reference", warnings)?;
-                let ref_version = anonymous_version(&mut payload, "plugin reference")?;
+                let (mut payload, range, ref_version) = versioned_anonymous_payload(
+                    data,
+                    reader,
+                    archive,
+                    "plugin reference",
+                    warnings,
+                )?;
                 let id = uuid(&mut payload)?;
                 let plugin_type = payload.i32()?;
                 let name = utf16_retained(ctx, &mut payload, "Rhino plugin name")?;
@@ -1586,8 +1581,8 @@ fn parse_earth_anchor<'a>(
     writer_version: Option<i64>,
     warnings: &mut Diagnostics,
 ) -> Result<(Option<EarthAnchor>, bool), FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, "earth anchor", warnings)?;
-    let version = anonymous_version(&mut payload, "earth anchor")?;
+    let (mut payload, _, version) =
+        versioned_anonymous_payload(data, reader, archive, "earth anchor", warnings)?;
     let latitude = payload.f64()?;
     let longitude = payload.f64()?;
     let elevation = payload.f64()?;
@@ -1680,8 +1675,8 @@ fn parse_io_settings<'a>(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(IoSettings, bool), FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, "IO settings", warnings)?;
-    let version = anonymous_version(&mut payload, "IO settings")?;
+    let (mut payload, _, version) =
+        versioned_anonymous_payload(data, reader, archive, "IO settings", warnings)?;
     let save_texture_bitmaps = payload.bool()?;
     let linked_idef_update_policy = payload.i32()?;
     let untyped_suffix = version.1 > 0 || payload.remaining() > 0;
@@ -1702,9 +1697,9 @@ fn parse_subd_display_parameters<'a>(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(SubDDisplayParameters, bool), FramingError> {
-    let (mut payload, _) =
-        anonymous_payload(data, reader, archive, "SubD display parameters", warnings)?;
-    let version = anonymous_version(&mut payload, "SubD display parameters")?.1;
+    let (mut payload, _, version) =
+        versioned_anonymous_payload(data, reader, archive, "SubD display parameters", warnings)?;
+    let version = version.1;
     let display_density = payload.i32()?.cast_unsigned();
     let mesh_location = payload.i32()?.cast_unsigned();
     let display_density_is_absolute = if version >= 2 {
@@ -1862,15 +1857,13 @@ fn parse_settings_attributes(
             let current_linetype_index = reader.i32()?;
             let current_linetype_source = reader.i32()?;
             let page_units = if version.1 >= 1 {
-                let (mut payload, _) = anonymous_payload(
+                let (mut payload, _, wrapper_version) = versioned_anonymous_payload(
                     data,
                     reader,
                     archive,
                     "settings-attributes page units",
                     warnings,
                 )?;
-                let wrapper_version =
-                    anonymous_version(&mut payload, "settings-attributes page-units wrapper")?;
                 let (units, suffix) =
                     parse_units_reader_checked(ctx, &mut payload, true, Some(warnings))?;
                 untyped_suffix |= wrapper_version.1 > 0 || suffix;
@@ -2035,12 +2028,19 @@ pub(crate) struct RenderingChannel {
     pub(crate) object_transform: Option<[[f64; 4]; 4]>,
 }
 
-fn rendering_chunk(
-    reader: &BoundedReader<'_>,
+fn rendering_chunk<'a>(
+    data: &'a [u8],
+    reader: &BoundedReader<'a>,
     archive: ArchiveVersion,
     label: &str,
-) -> Result<crate::chunks::Chunk, FramingError> {
-    crate::chunks::anonymous_chunk(reader, archive, format!("{label} must be anonymous"))
+) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
+    crate::chunks::open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        format!("{label} must be anonymous"),
+    )
 }
 
 fn rendering_count(reader: &mut BoundedReader<'_>) -> Result<usize, FramingError> {
@@ -2062,30 +2062,22 @@ pub(crate) fn read_rendering_channel(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, RenderingChannel), FramingError> {
-    let chunk = rendering_chunk(reader, archive, "rendering mapping channel")?;
+    let (chunk, mut payload, (major, minor)) =
+        rendering_chunk(data, reader, archive, "rendering mapping channel")?;
     rendering_checksum(checksum_note(data, &chunk, &[])?, warnings);
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major_offset = payload.position();
-    if payload.i32()? != 1 {
+    if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
-            major_offset,
-            "unsupported rendering mapping channel version",
-        ));
-    }
-    let minor_offset = payload.position();
-    let minor = payload.i32()?;
-    if minor < 0 {
-        return Err(FramingError::unsupported(
-            minor_offset,
+            chunk.body().start,
             "unsupported rendering mapping channel version",
         ));
     }
     let mapping_channel_id = payload.i32()?;
     let mapping = uuid(&mut payload)?;
     let object_transform = if minor >= 1 {
+        let flat = crate::wire::read_finite_array::<16, FiniteReal>(&mut payload, "transform")?;
         let mut rows = [[0.0; 4]; 4];
-        for value in rows.iter_mut().flatten() {
-            *value = payload.f64()?;
+        for (slot, value) in rows.iter_mut().flatten().zip(flat) {
+            *slot = value.get();
         }
         Some(rows)
     } else {
@@ -2111,10 +2103,8 @@ pub(crate) fn parse_rendering_attributes(
     warnings: &mut Diagnostics,
 ) -> Result<RenderingAttributes, FramingError> {
     let start = reader.position();
-    let chunk = rendering_chunk(reader, archive, "rendering attributes")?;
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = payload.i32()?;
-    let minor = payload.i32()?;
+    let (chunk, mut payload, (major, minor)) =
+        rendering_chunk(data, reader, archive, "rendering attributes")?;
     let object = matches!(kind, RenderingAttributesKind::Object);
     if major != 1 || minor < 0 || (object && minor < 1) {
         return Err(FramingError::unsupported(
@@ -2126,11 +2116,8 @@ pub(crate) fn parse_rendering_attributes(
     let mut non_finite = None;
     let mut children = Vec::new();
     for _ in 0..rendering_count(&mut payload)? {
-        let material = rendering_chunk(&payload, archive, "rendering material reference")?;
-        let mut material_payload =
-            BoundedReader::new(data, material.body().start, material.body().end)?;
-        let material_major = material_payload.i32()?;
-        let material_minor = material_payload.i32()?;
+        let (material, mut material_payload, (material_major, material_minor)) =
+            rendering_chunk(data, &payload, archive, "rendering material reference")?;
         if material_major != 1 || material_minor < 0 {
             return Err(FramingError::unsupported(
                 material_payload.position(),
@@ -2141,18 +2128,8 @@ pub(crate) fn parse_rendering_attributes(
         let front = uuid(&mut material_payload)?;
         let mut obsolete_mappings = Vec::new();
         for _ in 0..rendering_count(&mut material_payload)? {
-            let offset = material_payload.position();
-            let (range, channel) =
+            let (range, _channel) =
                 read_rendering_channel(data, &mut material_payload, archive, warnings)?;
-            if channel
-                .object_transform
-                .is_some_and(|rows| !rows.as_flattened().iter().all(|value| value.is_finite()))
-            {
-                return Err(FramingError::structural(
-                    offset,
-                    "transform contains a nonfinite value",
-                ));
-            }
             obsolete_mappings.push(range);
         }
         let back_face = if material_minor >= 1 {
@@ -2405,7 +2382,7 @@ pub(crate) fn parse_direct_section_style<'a>(
 ) -> Result<EmbeddedDescriptor, FramingError> {
     let (chunk, mut payload, version) =
         begin_direct_object(data, reader, archive, "embedded section style")?;
-    if version.0 != 1 {
+    if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             payload.position(),
             "unsupported embedded section-style version",

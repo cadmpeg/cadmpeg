@@ -7,14 +7,13 @@ use std::ops::Range;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
-use crate::chunks::{long_chunk_at, ArchiveVersion};
+use crate::chunks::{open_versioned_anonymous, ArchiveVersion};
 use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
-const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_DIMENSION = 2
 const MAX_DIMENSION: usize = 10_000;
 // resource-cap: MAX_CONTROL_POINTS = 2
@@ -38,12 +37,6 @@ pub(crate) struct Cage {
 fn req_i32(view: &mut View<'_>) -> Result<i32, GeometryError> {
     let offset = view.position();
     view.req_i32_le()
-        .map_err(|_| GeometryError::malformed(offset, "NURBS cage record truncated"))
-}
-
-fn req_f64(view: &mut View<'_>) -> Result<f64, GeometryError> {
-    let offset = view.position();
-    view.req_f64_le()
         .map_err(|_| GeometryError::malformed(offset, "NURBS cage record truncated"))
 }
 
@@ -84,24 +77,14 @@ pub(crate) fn decode_at(
     archive: ArchiveVersion,
 ) -> Result<(Cage, usize), GeometryError> {
     let data = expand.data();
-    let chunk = long_chunk_at(
-        data,
-        offset,
-        end,
-        archive,
-        ANONYMOUS,
-        "invalid NURBS cage framing",
-    )?;
-
+    let (chunk, reader, (major, minor)) =
+        open_versioned_anonymous(data, offset, end, archive, "invalid NURBS cage framing")?;
     let mut body = expand
         .root()
-        .child(chunk.body().start, chunk.body().end)
+        .child(reader.position(), chunk.body().end)
         .ok_or_else(|| {
             GeometryError::malformed(chunk.body().start, "NURBS cage body out of range")
         })?;
-
-    let major = req_i32(&mut body)?;
-    let minor = req_i32(&mut body)?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: chunk.body().start,
@@ -177,13 +160,7 @@ pub(crate) fn decode_at(
         let mut previous: Option<FiniteReal> = None;
         for _ in 0..knot_count {
             let knot_offset = body.position();
-            let knot = req_f64(&mut body)?;
-            let Some(knot) = FiniteReal::new(knot) else {
-                return Err(GeometryError::malformed(
-                    knot_offset,
-                    "invalid NURBS cage knot",
-                ));
-            };
+            let knot = crate::wire::read_finite_view(&mut body, "NURBS cage knot")?;
             if previous.is_some_and(|last| knot.get() < last.get()) {
                 return Err(GeometryError::malformed(
                     knot_offset,
@@ -238,14 +215,7 @@ pub(crate) fn decode_at(
             })?;
         let mut stored = ExactVec::<FiniteReal>::new(tuple_bound);
         for _ in 0..dimension {
-            let value_offset = body.position();
-            let value = req_f64(&mut body)?;
-            let Some(value) = FiniteReal::new(value) else {
-                return Err(GeometryError::malformed(
-                    value_offset,
-                    "nonfinite NURBS cage control value",
-                ));
-            };
+            let value = crate::wire::read_finite_view(&mut body, "NURBS cage control value")?;
             stored.push(value).map_err(|error| {
                 GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
             })?;
@@ -255,13 +225,7 @@ pub(crate) fn decode_at(
         })?;
         let weight = if let Some(weights) = &mut weights {
             let weight_offset = body.position();
-            let weight = req_f64(&mut body)?;
-            let Some(weight) = FiniteReal::new(weight) else {
-                return Err(GeometryError::malformed(
-                    weight_offset,
-                    "nonfinite NURBS cage control value",
-                ));
-            };
+            let weight = crate::wire::read_finite_view(&mut body, "NURBS cage control value")?;
             let weight = NonZeroReal::try_from(weight)
                 .map_err(|_| GeometryError::malformed(weight_offset, "zero NURBS cage weight"))?;
             weights.push(weight);

@@ -138,16 +138,11 @@ pub(crate) fn decode(
     body.skip(plane_len)
         .ok_or_else(|| GeometryError::malformed(plane_start, "hatch plane overruns body"))?;
     let scale_offset = body.position();
-    let pattern_scale = FiniteReal::new(body.req_f64_le()?).ok_or_else(|| {
-        GeometryError::malformed(scale_offset, "hatch pattern scale is not finite")
-    })?;
+    let pattern_scale = crate::wire::read_finite_view(&mut body, "hatch pattern scale")?;
     let pattern_scale = PositiveReal::from_finite(pattern_scale).ok_or_else(|| {
         GeometryError::malformed(scale_offset, "hatch pattern scale is not positive")
     })?;
-    let rotation_offset = body.position();
-    let pattern_rotation = FiniteReal::new(body.req_f64_le()?).ok_or_else(|| {
-        GeometryError::malformed(rotation_offset, "hatch pattern rotation is not finite")
-    })?;
+    let pattern_rotation = crate::wire::read_finite_view(&mut body, "hatch pattern rotation")?;
     let pattern_index = body.req_i32_le()?;
 
     let count_offset = body.position();
@@ -436,7 +431,7 @@ pub(crate) mod tests {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    fn plane_bytes() -> Vec<u8> {
+    pub(crate) fn plane_bytes() -> Vec<u8> {
         [
             10.0, 20.0, 30.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -30.0,
         ]

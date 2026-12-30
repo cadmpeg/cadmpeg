@@ -1078,6 +1078,13 @@ impl<'a> DecodeContext<'a> {
         let Some(native) = self.built_native(source_order, "hatch", native)? else {
             return Ok(());
         };
+        for (index, hatch_loop) in hatch.loops.iter().enumerate() {
+            hatch_loop.curve.append_warnings(
+                self.expand.ctx(),
+                &mut hatch.warnings,
+                Some(format_args!("hatch loop {index}")),
+            )?;
+        }
         let hatch_loops = hatch.loops;
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {

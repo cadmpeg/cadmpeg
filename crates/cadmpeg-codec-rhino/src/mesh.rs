@@ -1136,24 +1136,18 @@ fn read_sidecar_chunk<T>(
     warnings: &mut Diagnostics,
     read: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, GeometryError>,
 ) -> Result<Option<T>, GeometryError> {
-    let chunk = chunk_at(
+    let (chunk, mut child, (major, minor)) = crate::chunks::open_versioned_chunk(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
-        false,
     )?;
     crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, &[], label, warnings)?;
-    let mut child =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
     reader.advance_past(&chunk)?;
     let parsed = (|| {
-        let version_offset = child.position();
-        let major = child.i32()?;
-        let minor = child.i32()?;
         if major != 1 || minor < 0 {
             return Err(GeometryError::unsupported(
-                version_offset,
+                chunk.body().start,
                 "unsupported version",
             ));
         }
@@ -1229,23 +1223,17 @@ fn read_double_chunk<'a>(
     vertex_count: usize,
     document_budget: &mut MeshBudget,
 ) -> Result<DoubleVertexChunk<'a>, GeometryError> {
-    let chunk = chunk_at(
+    let (chunk, mut child, (major, minor)) = crate::chunks::open_versioned_chunk(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
-        false,
     )?;
-    let mut child =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
     let mut nested_buffer = None;
     let parsed = (|| {
-        let version_offset = child.position();
-        let major = child.i32()?;
-        let minor = child.i32()?;
         if major != 1 || minor < 0 {
             return Err(GeometryError::unsupported(
-                version_offset,
+                chunk.body().start,
                 "unsupported double-vertex version",
             ));
         }
@@ -1554,9 +1542,11 @@ pub(crate) fn channel(
 
 fn interval(reader: &mut BoundedReader<'_>) -> Result<(), FramingError> {
     let offset = reader.position();
-    let lo = reader.f64()?;
-    let hi = reader.f64()?;
-    if !lo.is_finite() || !hi.is_finite() || lo > hi {
+    let [lo, hi] = crate::wire::read_finite_array::<2, cadmpeg_ir::scalar::FiniteReal>(
+        reader,
+        "mesh interval",
+    )?;
+    if lo.get() > hi.get() {
         return Err(FramingError::Structural {
             offset,
             message: "invalid mesh interval".to_string(),

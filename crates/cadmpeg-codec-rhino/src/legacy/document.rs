@@ -250,7 +250,11 @@ pub(super) fn decode(
 }
 
 /// The index of the layer that the object record `chunk` names.
-pub(super) fn layer_reference(data: &[u8], chunk: &Chunk) -> Result<Option<i64>, CodecError> {
+pub(super) fn layer_reference(
+    data: &[u8],
+    chunk: &Chunk,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<i64>, CodecError> {
     let range = chunk.body();
     let prefix = if chunk.typecode == super::TCODE_RH_POINT {
         POINT_BYTES
@@ -266,9 +270,14 @@ pub(super) fn layer_reference(data: &[u8], chunk: &Chunk) -> Result<Option<i64>,
             "V1 point record is shorter than its coordinates",
         ));
     }
-    super::child_with_type(data, start..range.end, LAYER_REFERENCE)?
-        .map(|child| value(&child))
-        .transpose()
+    let (child, count) = super::children_with_type(data, start..range.end, LAYER_REFERENCE)?;
+    if count > 1 {
+        losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+            "V1 object at offset {} has {count} layer-reference children; last wins",
+            chunk.header_start
+        )));
+    }
+    child.map(|child| value(&child)).transpose()
 }
 
 /// One presentation layer for each layer of `records`, with the items that
