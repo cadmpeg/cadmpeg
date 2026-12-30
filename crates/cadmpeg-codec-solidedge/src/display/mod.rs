@@ -854,9 +854,9 @@ fn build_appearance(
         unread.push("transparency".to_owned());
     }
     let scalars = [
-        ("shininess".to_owned(), style.scalars[0]),
-        ("reflectivity".to_owned(), style.scalars[2]),
-        ("refraction".to_owned(), style.scalars[3]),
+        ("shininess".to_owned(), f64::from(style.scalars[0])),
+        ("reflectivity".to_owned(), f64::from(style.scalars[2])),
+        ("refraction".to_owned(), f64::from(style.scalars[3])),
     ];
     let channels = [
         ("ambient", style.colors[0]),

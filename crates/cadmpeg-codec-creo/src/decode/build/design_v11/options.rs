@@ -163,7 +163,7 @@ fn generated(generated: &GeneratedEntity) -> NativeOption {
 mod tests {
     use super::*;
     use crate::decode::feature_record::RowParameter;
-    use cadmpeg_ir::ids::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
 
     #[test]
     fn parameter_colliding_with_parents_merges_into_a_list_without_error() {

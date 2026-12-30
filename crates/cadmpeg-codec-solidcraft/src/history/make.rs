@@ -328,7 +328,7 @@ mod tests {
         let bodies = super::super::bind::BodyNames::default();
         assert_eq!(
             body_targets(&json!({"targets": ["*"]}), &bodies),
-            Targets::unread(Anchor::Input)
+            Targets::unread(super::Anchor::Input)
         );
         assert_eq!(bodies.take_unread(), 0);
         let Targets::Selected(selection) = body_targets(&json!({"targets": 42}), &bodies) else {

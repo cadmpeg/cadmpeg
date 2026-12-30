@@ -312,8 +312,8 @@ fn lofted_cutout_uses_cut_boolean_and_reports_assumed_loss() {
 fn loft_accepts_edge_proxy_at_either_section_and_refuses_empty_proxy() {
     for index in [0, 1] {
         let result = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, true)));
-        let loft = loft(&result);
-        assert_eq!(loft.sections.len(), 2);
+        let ok_loft = loft(&result);
+        assert_eq!(ok_loft.sections.len(), 2);
         assert!(codes(&result).contains(
             &crate::loss::SolidEdgeLossCode::FeatureLoftProxySectionAssumed
                 .note("")
