@@ -285,6 +285,9 @@ pub fn sphere_pole_cap(
 /// bound the whole period, whatever their sides.
 #[must_use]
 pub fn ring_band(heights: [f64; 2], above: [Option<bool>; 2], period: f64, slack: f64) -> RingBand {
+    if !heights[0].is_finite() || !heights[1].is_finite() || !period.is_finite() || period <= 0.0 {
+        return RingBand::Undecided;
+    }
     let lower = match above {
         [Some(first), Some(second)] if first == second => return RingBand::SameSide,
         [Some(first), _] => usize::from(!first),

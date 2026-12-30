@@ -1634,10 +1634,12 @@ fn prepare_write(
             written_pieces.push(piece);
         }
         let scope_pieces = &written_pieces[first_written..];
+        if !scope_pieces.is_empty() {
+            held.extend(scope.held.iter().map(String::as_str));
+        }
         push_scope_losses(scope, scope_pieces, &scope_findings, &ranges, &mut losses);
     }
     for piece in &written_pieces {
-        held.extend(piece.held.iter().map(String::as_str));
         written_carriers.extend(
             piece
                 .curves

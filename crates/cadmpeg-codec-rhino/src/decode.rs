@@ -4156,13 +4156,15 @@ pub(crate) fn admit_brep_draft(
 const PCURVE_MISS_RULE: &str = "geometry_consistency.pcurve-mapped-through-face-surface-misses";
 const PCURVE_AGAINST_RULE: &str = "geometry_consistency.pcurve-interval-runs-against-coedge";
 
+type DroppedPcurves = (
+    Vec<(String, Vec<String>, String)>,
+    std::collections::BTreeSet<String>,
+);
+
 fn drop_failing_coedge_pcurves(
     geometry: &mut cadmpeg_ir::brep::Topology,
     report: &cadmpeg_ir::report::check::ValidationReport,
-) -> Option<(
-    Vec<(String, Vec<String>, String)>,
-    std::collections::BTreeSet<String>,
-)> {
+) -> Option<DroppedPcurves> {
     let coedge_ids: std::collections::HashSet<&str> = geometry
         .coedges
         .iter()

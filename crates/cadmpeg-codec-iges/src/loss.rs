@@ -590,6 +590,7 @@ mod tests {
                 "writer.wire-body-unjoined",
                 "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
+                "writer.torus-band-assumed",
                 "writer.pcurve-omitted",
                 "writer.pcurve-direction-assumed",
                 "writer.unowned-topology-omitted",

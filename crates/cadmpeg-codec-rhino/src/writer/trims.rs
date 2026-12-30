@@ -276,6 +276,7 @@ pub(super) struct RecomputeTarget<'a, 'b> {
     pub(super) need_uv: bool,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct PlaneFrame {
     pub(super) origin: Point3,
     pub(super) normal: cadmpeg_ir::math::Vector3,
@@ -374,7 +375,7 @@ pub(super) fn recompute_plane_trim(
                 }
             }
             let Ok(pcurve_nurbs) = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
+                projected.degree(),
                 projected.knots().to_vec(),
                 projected
                     .pole_rows()

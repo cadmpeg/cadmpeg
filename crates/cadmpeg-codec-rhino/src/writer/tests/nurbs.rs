@@ -369,26 +369,15 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
         .iter()
         .map(|loss| format!("{}: {}", loss.code, loss.message))
         .collect::<Vec<_>>();
-    assert!(
-        decoded.ir().geometry.bodies.is_empty(),
-        "inconsistent Brep must not commit as a body"
-    );
-    assert!(!decoded.ir().geometry.curves.is_empty());
-    assert!(!decoded.ir().geometry.surfaces.is_empty());
-    assert!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::RhinoLossCode::TopologyBrepFallback.kind()),
-        "{:?}",
-        decoded.report().losses
+    assert_eq!(
+        decoded.ir().geometry.bodies.len(),
+        1,
+        "writer regenerates mismatched plane pcurve cleanly: {losses:?}"
     );
     assert!(
-        losses
+        !losses
             .iter()
-            .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("misses edge curve")),
+            .any(|loss| loss.starts_with("export/record.invalid")),
         "{losses:?}"
     );
 }
