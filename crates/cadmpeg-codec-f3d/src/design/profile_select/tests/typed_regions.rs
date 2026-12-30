@@ -6,6 +6,7 @@ use crate::design::scope_members::Operands;
 mod absent_curves;
 mod compact_binding;
 mod compact_exterior;
+mod construction_rings;
 mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
@@ -503,6 +504,33 @@ fn bind_changed_region(
     bool,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let shapes = (shapes, &[][..]);
+    bind_changed_sketch(
+        work,
+        shapes,
+        profile,
+        states,
+        scope,
+        linear_tolerance,
+        change,
+    )
+}
+
+/// As [`bind_changed_region`], where the curves `construction` are construction
+/// geometry.
+fn bind_changed_sketch(
+    work: &ProfileGeometryWork,
+    (shapes, construction): (&[(u64, SketchGeometry)], &[u64]),
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    linear_tolerance: f64,
+    change: impl FnOnce(&mut crate::design::extrusions::Extrusion<'_>),
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design::profile_select::{
         bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
         SketchCurveSelectionResolution,
@@ -518,11 +546,13 @@ fn bind_changed_region(
     let entities = shapes
         .iter()
         .map(|(id, geometry)| {
-            SketchEntity::new(
+            let mut entity = SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, *id, 0),
                 sketch_id.clone(),
                 geometry.clone(),
-            )
+            );
+            entity.construction = construction.contains(id);
+            entity
         })
         .collect::<Vec<_>>();
     let sketches = [Sketch {

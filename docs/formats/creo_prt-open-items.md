@@ -717,13 +717,22 @@ prototype fields?
 
 **Known.** Named surface-prototype scalar fields retain their bounded payload
 opaque when a slot starts with a byte that the field's scalar lane does not
-define (`geometry.surface-prototype-field-retained`). Undefined lead bytes
-include `0x4f`, `0x53`, and `0x58` in `fillet_srf.end_tangts`; `0x1b` and
-`0x3b` in `torus.local_sys`; `0x18`, `0x19`, and `0x32` in
-`plane.local_sys`; and `0x00` in `splsrf.v_params`. Lead byte `0x52` in named
-`local_sys` bodies is the seven-byte positive dictionary form with high bytes
-`0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]` at
-slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
+define (`geometry.surface-prototype-field-retained`). Twelve-slot `local_sys`
+bodies and six-slot `end_tangts` bodies that use the §9.1 `frame_scalar`
+grouped lattice (`0x19..=0x4a`, `0x4b..=0xdf`, `0xa4`, `0x0f`/`0x10`/`0x18`,
+and `0xe4..=0xe6` repeat runs) are now decoded when they consume the declared
+slots (and, for `local_sys`, form a strictly right-handed orthonormal upper
+3×3 matrix). That covers `0x19`, `0x1b`, `0x32`, `0x3b`, `0x4a`, and `0x4f`,
+`0x53`, `0x58` when un-truncated; `splsrf` `u_params`/`v_params` now also
+accept `0x18` before a positive DICT opener (`0x5b..=0xa3`),
+`0x00 <constant_tag> <low_byte>` constant overrides (including `0x12` = π/2),
+and trailing `f1 f7 <nonzero_ref>` block closes. Remaining open cases include
+`envlp` fields carrying undefined lead bytes (such as `0x0d` and `0xd7`, or
+`0xe3` mantissa bytes inside unbounded `envlp` payloads) and `end_tangts`
+payloads truncated before the sixth complete scalar slot. Lead byte `0x52` in
+named `local_sys` bodies is the seven-byte positive dictionary form with high
+bytes `0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]`
+at slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
 
 **Need.** Controlled saves that produce each lead byte in the named field with
 an independently known tangent, frame entry, or knot value, compared byte for
