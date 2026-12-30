@@ -14,6 +14,7 @@ mod dressup;
 mod extrude;
 mod flex;
 mod hole;
+mod mold;
 mod offset_witness;
 pub(super) mod outside;
 mod pattern;
@@ -64,6 +65,7 @@ pub(super) struct Out {
     /// The structural members.
     members: Vec<FeatureId>,
     weld_beads: Vec<FeatureId>,
+    molds: Vec<FeatureId>,
     gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
@@ -746,6 +748,15 @@ impl Out {
             notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
                 "{} gussets keep the dimensions of their shape as native options: {}",
                 self.gussets.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.molds.is_empty() {
+            let features = self.molds.iter();
+            notes.push(SldprtLossCode::DesignMoldOperandNative.note(format!(
+                "{} mold features keep the operands that CADIR has no form for as native options; \
+                 the loops of a shut-off surface stand in one boundary: {}",
+                self.molds.len(),
                 NamedCount::of(features),
             )));
         }

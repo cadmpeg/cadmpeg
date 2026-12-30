@@ -7962,6 +7962,12 @@ pub(crate) fn owner_objects(r: &mut Reader<'_>) -> Res<V> {
 const LOOP_LINK_EDGES: u16 = 4096;
 const LOOP_LINK_GAP: usize = 128;
 
+/// The place after the zero bytes that follow an edge of a shut-off loop at `at`.
+pub(crate) fn after_loop_edge(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let next = at.checked_add(r.zero_run(at, LOOP_LINK_GAP))?;
+    (!r.zeros(next, 1)).then_some(next)
+}
+
 /// `moldLoopLink_c`: a little-endian u16 count and that many `moCompEdge_c` objects (the loop's
 /// edges), each followed by zero bytes, then a little-endian u32.
 pub(crate) fn loop_link(r: &mut Reader<'_>) -> Res<V> {
@@ -7972,12 +7978,8 @@ pub(crate) fn loop_link(r: &mut Reader<'_>) -> Res<V> {
     let mut edges = Vec::new();
     for _ in 0..n {
         edges.push(V::from(r.ptr(Some(&["moCompEdge_c"]))?));
-        let Some(z) = (0..=LOOP_LINK_GAP)
-            .find(|&z| r.zeros(r.p, z) && r.p.checked_add(z).is_some_and(|p| !r.zeros(p, 1)))
-        else {
-            return Err(bad(format!("loop link edge tail at +{}", r.p)));
-        };
-        r.skip(z);
+        r.p = after_loop_edge(r, r.p)
+            .ok_or_else(|| bad(format!("loop link edge tail at +{}", r.p)))?;
     }
     let word = r.u32()?;
     Ok(V::map([("edges", V::List(edges)), ("word", V::from(word))]))

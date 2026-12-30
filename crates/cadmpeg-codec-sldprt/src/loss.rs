@@ -530,6 +530,8 @@ pub(crate) enum SldprtLossCode {
     DesignMemberLayoutNative,
     /// A weld bead keeps its face sets, sizes and side words as native options.
     DesignWeldBeadNative,
+    /// A mold feature keeps the operands that CADIR has no form for as native options.
+    DesignMoldOperandNative,
     /// A gusset keeps the dimensions of its shape as native options.
     DesignGussetShapeNative,
 
@@ -1107,6 +1109,7 @@ impl SldprtLossCode {
             Self::DesignDeformationNative => "design.deformation-native",
             Self::DesignMemberLayoutNative => "design.member-layout-native",
             Self::DesignWeldBeadNative => "design.weld-bead-native",
+            Self::DesignMoldOperandNative => "design.mold-operand-native",
             Self::DesignGussetShapeNative => "design.gusset-shape-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
@@ -1545,6 +1548,7 @@ impl SldprtLossCode {
             | Self::DesignDeformationNative
             | Self::DesignMemberLayoutNative
             | Self::DesignWeldBeadNative
+            | Self::DesignMoldOperandNative
             | Self::DesignGussetShapeNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
@@ -1840,6 +1844,7 @@ impl SldprtLossCode {
             | Self::DesignDeformationNative
             | Self::DesignMemberLayoutNative
             | Self::DesignWeldBeadNative
+            | Self::DesignMoldOperandNative
             | Self::DesignGussetShapeNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
@@ -2583,6 +2588,7 @@ mod tests {
                 "design.deformation-native",
                 "design.member-layout-native",
                 "design.weld-bead-native",
+                "design.mold-operand-native",
                 "design.gusset-shape-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
