@@ -422,7 +422,8 @@ fn map_two_chart_endpoint_sets(
             ctx,
             scan,
             pcurve,
-            model_surfaces.surfaces,
+            model_surfaces,
+            unresolved,
             source_carriers,
             None,
         )?
@@ -1516,7 +1517,13 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let chart_paths = crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let unresolved = crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind();
+    let open = cadmpeg_ir::report::loss::subjects(losses, &unresolved);
+    let mut settled = BTreeSet::new();
     for curve_id in chart_paths.curve_ids() {
+        if !open.contains(&curve_id.to_string()) {
+            continue;
+        }
         let Some(curve_pos) = model_curves.unique(curve_id) else {
             continue;
         };
@@ -1565,13 +1572,10 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
             }
         }
         if checked && all_agree {
-            cadmpeg_ir::report::loss::withdraw(
-                losses,
-                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
-                curve_id,
-            );
+            settled.insert(curve_id.to_string());
         }
     }
+    cadmpeg_ir::report::loss::withdraw_all(losses, &unresolved, &settled);
     Ok(())
 }
 
@@ -1651,6 +1655,8 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<BTreeSet<CurveId>, cadmpeg_core::CodecError> {
+    let unresolved_plane_charts = unresolved_plane_chart_ids(scan, source_carriers);
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     for pcurve in &scan.curves.two_chart_pcurves {
         if scan
             .curves
@@ -1661,14 +1667,14 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 ctx,
                 scan,
                 pcurve,
-                &ir.geometry.surfaces,
+                &model_surfaces,
+                &unresolved_plane_charts,
                 source_carriers,
                 Some(losses),
             )?;
         }
     }
     let reconciled_endpoints = pcurve_edge_endpoints(ctx, scan, ir, source_carriers)?;
-    let unresolved_plane_charts = unresolved_plane_chart_ids(scan, source_carriers);
     let ignored_surface_ids = topology_ignored_surface_ids_from(&unresolved_plane_charts, scan);
     let mut candidates = BTreeMap::<u32, Vec<PathCarrier>>::new();
     let mut evaluable_path_counts = BTreeMap::<u32, usize>::new();

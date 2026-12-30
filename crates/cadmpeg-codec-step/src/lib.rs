@@ -34,6 +34,7 @@ mod harness;
 mod harness_xml;
 mod ids;
 mod kinematics;
+mod laminate;
 mod locally_refined;
 mod loss;
 mod lost;
@@ -55,7 +56,7 @@ pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{
     AdditiveManufacturingExportPolicy, Ap242XmlSchemaVersion, ConfigurationControlExportPolicy,
-    DesignRecipeExportPolicy, HarnessExportPolicy, KinematicsExportPolicy,
+    DesignRecipeExportPolicy, HarnessExportPolicy, KinematicsExportPolicy, LaminateExportPolicy,
     ManufacturingLinksExportPolicy, RegionShells, ShellRoles, StepWriteOptions,
     StepXmlWriteOptions,
 };

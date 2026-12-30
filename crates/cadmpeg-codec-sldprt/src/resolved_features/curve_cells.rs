@@ -30,7 +30,7 @@ pub(super) fn shorter_head_locus(payload: &[u8], offset: usize) -> Option<Locus>
 pub(super) fn locus_at(payload: &[u8], at: usize) -> Option<Locus> {
     match payload.get(at..)?.first_chunk()? {
         [0x04, 0x00, 0x02, 0x00] => Some(Locus::Profile),
-        [0x05, 0x00, 0x01, 0x00] => Some(Locus::Geometry),
+        [0x05 | 0x06, 0x00, 0x01, 0x00] => Some(Locus::Geometry),
         _ => None,
     }
 }
