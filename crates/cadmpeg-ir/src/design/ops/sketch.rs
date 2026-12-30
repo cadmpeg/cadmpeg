@@ -634,6 +634,30 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
+impl PlanarCurve {
+    /// Whether this curve is bounded (not a point, infinite line, or full
+    /// conic).
+    #[must_use]
+    pub const fn is_bounded(&self) -> bool {
+        match self {
+            Self::Line { .. }
+            | Self::Arc { .. }
+            | Self::Ellipse { range: Some(_), .. }
+            | Self::Parabola { range: Some(_), .. }
+            | Self::Hyperbola { range: Some(_), .. }
+            | Self::Nurbs(_) => true,
+            Self::Spatial(SpatialCurve::Bounded(curve)) => curve.range.is_some(),
+            Self::Point(_)
+            | Self::InfiniteLine { .. }
+            | Self::Circle { .. }
+            | Self::Ellipse { range: None, .. }
+            | Self::Parabola { range: None, .. }
+            | Self::Hyperbola { range: None, .. }
+            | Self::Spatial(SpatialCurve::Point(_)) => false,
+        }
+    }
+}
+
 /// The axes of an ellipse. Its point at the parameter `t` is the center plus
 /// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
 /// times `sin t` along that direction turned a quarter counterclockwise.

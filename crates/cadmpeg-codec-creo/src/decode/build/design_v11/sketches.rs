@@ -714,15 +714,7 @@ impl SketchPlaces<Planar> for Points {
 
     fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
         if let Some(curve) = self.curves.get(entity).and_then(Option::as_ref) {
-            return Some(matches!(
-                curve,
-                PlanarCurve::Line { .. }
-                    | PlanarCurve::Arc { .. }
-                    | PlanarCurve::Ellipse { range: Some(_), .. }
-                    | PlanarCurve::Parabola { range: Some(_), .. }
-                    | PlanarCurve::Hyperbola { range: Some(_), .. }
-                    | PlanarCurve::Nurbs(_)
-            ));
+            return Some(curve.is_bounded());
         }
         match self.unread.get(entity)?.as_str() {
             "arc" => Some(true),

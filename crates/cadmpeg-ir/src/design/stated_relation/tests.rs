@@ -7,24 +7,34 @@ fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("test:design:entity#{key}")).expect("entity")
 }
 
+struct SketchEntry {
+    id: SketchEntityId,
+    class: Option<EntityClass>,
+    bounded: Option<bool>,
+    positions: Vec<[f64; 2]>,
+}
+
 #[derive(Default)]
-struct Sketch(
-    Vec<(
-        SketchEntityId,
-        Option<EntityClass>,
-        Option<bool>,
-        Vec<[f64; 2]>,
-    )>,
-);
+struct Sketch(Vec<SketchEntry>);
 
 impl Sketch {
     fn with(mut self, key: &str, class: Option<EntityClass>, positions: &[[f64; 2]]) -> Self {
-        self.0.push((entity(key), class, None, positions.to_vec()));
+        self.0.push(SketchEntry {
+            id: entity(key),
+            class,
+            bounded: None,
+            positions: positions.to_vec(),
+        });
         self
     }
 
     fn with_bounded(mut self, key: &str, class: Option<EntityClass>, bounded: bool) -> Self {
-        self.0.push((entity(key), class, Some(bounded), Vec::new()));
+        self.0.push(SketchEntry {
+            id: entity(key),
+            class,
+            bounded: Some(bounded),
+            positions: Vec::new(),
+        });
         self
     }
 }
@@ -42,21 +52,21 @@ impl SketchPlaces<Planar> for Sketch {
     }
 
     fn position(&mut self, (entity, point): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
-        let (.., positions) = self.0.iter().find(|(id, ..)| id == entity)?;
+        let entry = self.0.iter().find(|entry| &entry.id == entity)?;
         let index = match point {
             None | Some(CurvePoint::Start) => 0,
             Some(CurvePoint::Center) => 1,
             Some(CurvePoint::End) => 2,
         };
-        positions.get(index).copied()
+        entry.positions.get(index).copied()
     }
 
     fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
-        self.0.iter().find(|(id, ..)| id == entity)?.1
+        self.0.iter().find(|entry| &entry.id == entity)?.class
     }
 
     fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
-        self.0.iter().find(|(id, ..)| id == entity)?.2
+        self.0.iter().find(|entry| &entry.id == entity)?.bounded
     }
 }
 
