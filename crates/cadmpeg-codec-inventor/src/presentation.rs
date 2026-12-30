@@ -1558,6 +1558,35 @@ mod tests {
     }
 
     #[test]
+    fn a_default_style_with_a_bad_alpha_keeps_its_colour() {
+        let arena = DecodeArena::new();
+        let default_bytes = default_style_fixture();
+        let style_bytes = rendering_style_fixture_with("", &color_suffix([0.2, 0.4, 0.6, 1.2]));
+        let inventory = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let body = mint::<BodyId>("inventor:test:body#1");
+
+        let projection = project_default_bindings(&ctx, &inventory, &[], &[body])
+            .expect("default binding projection");
+
+        assert_eq!(projection.unresolved_default, None);
+        let [appearance] = projection.appearances.as_slice() else {
+            panic!("one fallback appearance must be projected");
+        };
+        assert_eq!(
+            appearance.base_color,
+            Color::new(
+                f64::from(0.2_f32),
+                f64::from(0.4_f32),
+                f64::from(0.6_f32),
+                1.0
+            )
+        );
+    }
+
+    #[test]
     fn default_binding_without_readable_style_colors_stays_unresolved() {
         let arena = DecodeArena::new();
         let default_bytes = default_style_fixture();

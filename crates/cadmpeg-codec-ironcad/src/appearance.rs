@@ -1037,6 +1037,24 @@ mod tests {
     }
 
     #[test]
+    fn a_paint_with_a_bad_transparency_keeps_its_colour() {
+        let mut record = DATA_RECORD_MARKER.to_vec();
+        record.extend_from_slice(&16_u32.to_le_bytes());
+        record.extend_from_slice(&smartpaint([0.9, 0.8, 0.7], 1.2, 150.0, 1.5));
+        let part = [
+            node(&[node(&[node(&[])]), data_record([0.1, 0.2, 0.3])]),
+            record,
+        ]
+        .concat();
+        let root = node(&[part, node(&[])]);
+        let payload = [root, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat();
+        let paints = parse_part_paints(&payload).expect("the tree reads");
+        assert_eq!(paints.len(), 1);
+        assert!((paints[0].color.r.get() - 0.9).abs() < 1e-12);
+        assert!((paints[0].color.a.get() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn part_result_smartpaint_colors_extract_in_order_skipping_feature_records() {
         let part0 = [
             node(&[node(&[node(&[])]), data_record([0.1, 0.2, 0.3])]),
