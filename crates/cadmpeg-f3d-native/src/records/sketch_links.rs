@@ -2,7 +2,7 @@
 //! Links from a design record to a sketch curve, and the persistent design-link table.
 
 use cadmpeg_ir::attributes::AttributeTarget;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 cadmpeg_core::named_optional_field!(deserialize_sense, SketchLinkSense, "sense");

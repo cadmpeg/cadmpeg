@@ -5,7 +5,7 @@ use super::identity::{Located, RecordedValue};
 use super::references::DesignClassTag;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::scalar::FiniteReal;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 
 cadmpeg_core::named_optional_field!(

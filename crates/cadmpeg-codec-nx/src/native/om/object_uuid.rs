@@ -4,7 +4,7 @@
 use crate::container::Container;
 use cadmpeg_core::nonempty::NonEmpty;
 use cadmpeg_core::CodecError;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Canonical UUID text spanning one or more contiguous bounded OM records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

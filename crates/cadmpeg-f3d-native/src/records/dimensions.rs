@@ -19,7 +19,7 @@ use super::sketch_relations::{
     SketchConstraintKind,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
