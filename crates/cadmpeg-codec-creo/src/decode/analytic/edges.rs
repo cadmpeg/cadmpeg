@@ -833,7 +833,12 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
         let n = frame.frame().axis();
         let u = frame.frame().ref_direction();
         let v = <[f64; 3]>::from(Vector3::from(n).cross(Vector3::from(u)));
-        ((dot(n, axis).abs() - 1.0).abs() <= tolerances.angle_eps).then_some(())?;
+        let sine = if tolerances.angle_eps >= std::f64::consts::FRAC_PI_2 {
+            1.0
+        } else {
+            tolerances.angle_eps.sin()
+        };
+        (Vector3::from(n).cross(Vector3::from(axis)).norm() <= sine).then_some(())?;
         let radius = frame.radius().get();
         let scale = points
             .into_iter()

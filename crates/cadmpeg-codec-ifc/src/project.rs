@@ -17,13 +17,19 @@ use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, AttributeId, OccurrenceId, ProductDefinitionId,
-    TessellationId,
+    AppearanceBindingId, AppearanceId, AttributeId, BodyId, MassPropertiesId, OccurrenceId,
+    PhysicalMaterialId, ProductDefinitionId, TessellationId,
 };
 use cadmpeg_ir::part21::strings::DirectText;
+use cadmpeg_ir::physics::material_data::{
+    ElasticModel, MaterialAxes, MaterialConditions, MaterialData, MaterialProperty, MaterialValue,
+};
+use cadmpeg_ir::physics::{
+    MassProperties, PhysicalMaterial, PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3,
+};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
@@ -53,12 +59,34 @@ struct StyleInfo {
 
 #[derive(Debug, Clone, Default)]
 struct MaterialInfo {
+    primary_ifc_id: Option<u64>,
     name: Option<String>,
     category: Option<String>,
     layers: Vec<String>,
     constituents: Vec<String>,
     profiles: Vec<String>,
     style: Option<StyleInfo>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MaterialPropsInfo {
+    density_kg_m3: Option<f64>,
+    young_modulus_pa: Option<f64>,
+    poisson_ratio: Option<f64>,
+    shear_modulus_pa: Option<f64>,
+    thermal_conductivity_w_mk: Option<f64>,
+    specific_heat_j_kgk: Option<f64>,
+}
+
+impl MaterialPropsInfo {
+    fn is_empty(&self) -> bool {
+        self.density_kg_m3.is_none()
+            && self.young_modulus_pa.is_none()
+            && self.poisson_ratio.is_none()
+            && self.shear_modulus_pa.is_none()
+            && self.thermal_conductivity_w_mk.is_none()
+            && self.specific_heat_j_kgk.is_none()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -125,9 +153,10 @@ pub(crate) fn project_to_ir(
         }
     }
 
-    // 4. Index styles, material styles, types, property sets, materials, and void/fill links.
+    // 4. Index styles, material styles, material properties, types, property sets, materials, and void/fill links.
     let style_by_geom_item = index_styled_items(graph, direct, losses);
     let material_style_by_mat = index_material_styles(graph, &style_by_geom_item, direct, losses);
+    let material_props_by_mat = index_material_properties(graph, project_id, direct, losses);
     let (types_by_obj, psets_by_obj, material_by_obj) = index_semantic_relations(graph, losses);
     let void_fill = index_void_fill_relations(graph);
 
@@ -156,6 +185,7 @@ pub(crate) fn project_to_ir(
     }
 
     let mut emitted_appearances: BTreeMap<u64, AppearanceId> = BTreeMap::new();
+    let mut emitted_phys_mats: BTreeMap<u64, PhysicalMaterialId> = BTreeMap::new();
     let mut mapped_defs: BTreeMap<u64, ProductDefinition> = BTreeMap::new();
     let mut unsupported_geom: BTreeMap<String, usize> = BTreeMap::new();
     let mut emitted_occ_ids: BTreeSet<OccurrenceId> = BTreeSet::new();
@@ -223,17 +253,53 @@ pub(crate) fn project_to_ir(
             losses,
         )?;
 
+        // Project IFCMATERIALPROPERTIES -> PhysicalMaterial + MassProperties binding.
+        if let Some(mat_info) = &resolved_material {
+            if let Some(mat_ifc_id) = mat_info.primary_ifc_id {
+                if let Some(mprops) = material_props_by_mat.get(&mat_ifc_id) {
+                    if !mprops.is_empty() {
+                        let phys_id = ensure_physical_material(
+                            &mut ir,
+                            &mut emitted_phys_mats,
+                            mat_ifc_id,
+                            mat_info.name.as_deref(),
+                            mprops,
+                        )?;
+                        let mp_id = MassPropertiesId::mint(format!(
+                            "ifc:model:mass_properties#mp-{id}-{mat_ifc_id}"
+                        ))
+                        .map_err(|e| CodecError::malformed(format_args!("mass_props id: {e}")))?;
+                        let mut mp = MassProperties::new(
+                            mp_id,
+                            PhysicsTarget::Definition {
+                                definition: def_id.clone(),
+                            }
+                            .into(),
+                        );
+                        mp.material = Some(phys_id);
+                        ctx.charge_entities(1, "IFC mass properties")?;
+                        ir.model.mass_properties.push(mp);
+                    }
+                }
+            }
+        }
+
         // Decode product geometry items.
         if let Some(shape_id) = product_shape_ref(rec) {
+            let owner_name = def.source_name.clone();
             let mut rep_state = RepDecodeState {
+                ctx,
+                ir: &mut ir,
+                owner_name: owner_name.as_deref(),
                 graph,
                 length_to_mm: unit_factors.length_to_mm,
                 angle_to_rad: unit_factors.angle_to_rad,
                 visiting_maps: BTreeSet::new(),
                 losses,
                 unsupported_counts: &mut unsupported_geom,
+                _marker: std::marker::PhantomData,
             };
-            let decoded_items = decode_product_shape(shape_id, &mut rep_state);
+            let decoded_items = decode_product_shape(shape_id, &mut rep_state)?;
             for item in decoded_items {
                 match item {
                     DecodedItem::Mesh { item_id, mesh } => {
@@ -260,6 +326,23 @@ pub(crate) fn project_to_ir(
                                 &mut bound_targets,
                                 &format!("bind-tess-{id}-{item_id}"),
                                 tess_id,
+                                &style_info,
+                            )?;
+                        }
+                    }
+                    DecodedItem::Brep { item_id, body_id } => {
+                        def.bodies.push(body_id.clone());
+                        let style = style_by_geom_item
+                            .get(&item_id)
+                            .cloned()
+                            .or_else(|| fallback_style.clone());
+                        if let Some(style_info) = style {
+                            emit_body_binding(
+                                &mut ir,
+                                &mut emitted_appearances,
+                                &mut bound_targets,
+                                &format!("bind-body-{id}-{item_id}"),
+                                body_id,
                                 &style_info,
                             )?;
                         }
@@ -334,15 +417,20 @@ pub(crate) fn project_to_ir(
             if let Some(rep_id) = map_rec.ref_arg(1) {
                 let mut visiting_maps = BTreeSet::new();
                 visiting_maps.insert(map_id);
+                let map_name = map_def.source_name.clone();
                 let mut rep_state = RepDecodeState {
+                    ctx,
+                    ir: &mut ir,
+                    owner_name: map_name.as_deref(),
                     graph,
                     length_to_mm: unit_factors.length_to_mm,
                     angle_to_rad: unit_factors.angle_to_rad,
                     visiting_maps,
                     losses,
                     unsupported_counts: &mut unsupported_geom,
+                    _marker: std::marker::PhantomData,
                 };
-                let items = decode_representation_items(rep_id, depth, &mut rep_state);
+                let items = decode_representation_items(rep_id, depth, &mut rep_state)?;
                 for item in items {
                     match item {
                         DecodedItem::Mesh { item_id, mesh } => {
@@ -365,6 +453,19 @@ pub(crate) fn project_to_ir(
                                     &mut bound_targets,
                                     &format!("bind-maptess-{map_id}-{item_id}"),
                                     tess_id,
+                                    style_info,
+                                )?;
+                            }
+                        }
+                        DecodedItem::Brep { item_id, body_id } => {
+                            map_def.bodies.push(body_id.clone());
+                            if let Some(style_info) = style_by_geom_item.get(&item_id) {
+                                emit_body_binding(
+                                    &mut ir,
+                                    &mut emitted_appearances,
+                                    &mut bound_targets,
+                                    &format!("bind-mapbody-{map_id}-{item_id}"),
+                                    body_id,
                                     style_info,
                                 )?;
                             }
@@ -732,6 +833,342 @@ fn ensure_appearance(
     Ok(id)
 }
 
+fn emit_body_binding(
+    ir: &mut CadIr,
+    emitted: &mut BTreeMap<u64, AppearanceId>,
+    bound_targets: &mut BTreeSet<String>,
+    key: &str,
+    body_id: BodyId,
+    style: &StyleInfo,
+) -> Result<(), CodecError> {
+    if !bound_targets.insert(body_id.as_str().to_owned()) {
+        return Ok(());
+    }
+    let app_id = ensure_appearance(ir, emitted, style)?;
+    let bind_id = AppearanceBindingId::mint(format!("ifc:model:appearance_binding#{key}"))
+        .map_err(|e| CodecError::malformed(format_args!("binding id: {e}")))?;
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
+        bind_id,
+        AppearanceTarget::Body(body_id),
+        app_id,
+    ));
+    Ok(())
+}
+
+fn ensure_physical_material(
+    ir: &mut CadIr,
+    emitted: &mut BTreeMap<u64, PhysicalMaterialId>,
+    mat_ifc_id: u64,
+    name: Option<&str>,
+    props: &MaterialPropsInfo,
+) -> Result<PhysicalMaterialId, CodecError> {
+    if let Some(existing) = emitted.get(&mat_ifc_id) {
+        return Ok(existing.clone());
+    }
+    let id = PhysicalMaterialId::mint(format!("ifc:model:physical_material#mat-{mat_ifc_id}"))
+        .map_err(|e| CodecError::malformed(format_args!("physical material id: {e}")))?;
+    let density = props
+        .density_kg_m3
+        .and_then(|d| PositiveReal::new(d * KG_PER_M3_TO_KG_PER_MM3));
+
+    let mut data_props = Vec::new();
+    if let Some(d) = density {
+        data_props.push(MaterialProperty::new(
+            MaterialValue::Density { density: d },
+            MaterialConditions::default(),
+        ));
+    }
+    if let (Some(e_val), Some(nu_val)) = (props.young_modulus_pa, props.poisson_ratio) {
+        if let (Some(young_modulus), Some(poisson_ratio)) =
+            (PositiveReal::new(e_val), FiniteReal::new(nu_val))
+        {
+            data_props.push(MaterialProperty::new(
+                MaterialValue::Elasticity {
+                    model: ElasticModel::Isotropic {
+                        young_modulus,
+                        poisson_ratio,
+                    },
+                },
+                MaterialConditions::default(),
+            ));
+        }
+    } else if let Some(e_val) = props.young_modulus_pa {
+        if let Some(pressure) = PositiveReal::new(e_val) {
+            data_props.push(MaterialProperty::new(
+                MaterialValue::TensileModulus { pressure },
+                MaterialConditions::default(),
+            ));
+        }
+    }
+    if let Some(g_val) = props.shear_modulus_pa {
+        if let Some(pressure) = PositiveReal::new(g_val) {
+            data_props.push(MaterialProperty::new(
+                MaterialValue::ShearModulus { pressure },
+                MaterialConditions::default(),
+            ));
+        }
+    }
+    if let Some(k_val) = props.thermal_conductivity_w_mk {
+        if let Some(k) = PositiveReal::new(k_val) {
+            data_props.push(MaterialProperty::new(
+                MaterialValue::ThermalConductivity {
+                    axes: MaterialAxes::Principal,
+                    conductivity: [k, k, k],
+                },
+                MaterialConditions::default(),
+            ));
+        }
+    }
+    if let Some(cp_val) = props.specific_heat_j_kgk {
+        if let Some(heat) = PositiveReal::new(cp_val) {
+            data_props.push(MaterialProperty::new(
+                MaterialValue::SpecificHeat { heat },
+                MaterialConditions::default(),
+            ));
+        }
+    }
+
+    let data = (!data_props.is_empty()).then(|| {
+        Box::new(MaterialData {
+            properties: data_props,
+            ..MaterialData::default()
+        })
+    });
+
+    ir.model.physical_materials.push(PhysicalMaterial {
+        name: name.map(str::to_owned),
+        density,
+        data,
+        ..PhysicalMaterial::new(id.clone())
+    });
+    emitted.insert(mat_ifc_id, id.clone());
+    Ok(id)
+}
+
+fn index_material_properties(
+    graph: &EntityGraph,
+    project_id: Option<u64>,
+    direct: DirectText,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<u64, MaterialPropsInfo> {
+    // Check IFCUNITASSIGNMENT for explicit IFCDERIVEDUNIT scale factors for
+    // mass density, modulus of elasticity, thermal conductivity, and specific heat.
+    let (default_density_scale, default_pressure_scale) =
+        resolve_derived_material_scales(graph, project_id, direct);
+
+    let mut out: BTreeMap<u64, MaterialPropsInfo> = BTreeMap::new();
+    for &mp_id in graph.ids_of_type("IFCMATERIALPROPERTIES") {
+        let Some(mp) = graph.get(mp_id) else {
+            continue;
+        };
+        // IFC4 IFCMATERIALPROPERTIES(Name, Description, Properties, Material)
+        let Some(prop_refs) = mp.list_arg(2) else {
+            continue;
+        };
+        let Some(mat_id) = mp.ref_arg(3) else {
+            continue;
+        };
+        let entry = out.entry(mat_id).or_default();
+        for pref in prop_refs {
+            let Some(pid) = pref.as_ref_id() else {
+                continue;
+            };
+            let Some(prop) = graph.get(pid) else {
+                continue;
+            };
+            if prop.type_name != "IFCPROPERTYSINGLEVALUE" {
+                continue;
+            }
+            let Some(prop_name) = prop.string_arg(0, direct, losses) else {
+                continue;
+            };
+            let Some(nominal) = prop.arg(2) else {
+                continue;
+            };
+            let Some(raw_num) = nominal.as_number() else {
+                continue;
+            };
+            if !raw_num.is_finite() {
+                continue;
+            }
+            let unit_ref = prop.ref_arg(3);
+            let key = prop_name.to_ascii_lowercase().replace(['_', ' '], "");
+            match key.as_str() {
+                "massdensity" | "density" => {
+                    let scale = unit_ref
+                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
+                        .unwrap_or(default_density_scale);
+                    let val = raw_num * scale;
+                    if val.is_finite() && val > 0.0 {
+                        entry.density_kg_m3 = Some(val);
+                    }
+                }
+                "youngmodulus" | "youngsmodulus" | "elasticmodulus" => {
+                    let scale = unit_ref
+                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
+                        .unwrap_or(default_pressure_scale);
+                    let val = raw_num * scale;
+                    if val.is_finite() && val > 0.0 {
+                        entry.young_modulus_pa = Some(val);
+                    }
+                }
+                "poissonratio" | "poissonsratio" => {
+                    entry.poisson_ratio = Some(raw_num);
+                }
+                "shearmodulus" => {
+                    let scale = unit_ref
+                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
+                        .unwrap_or(default_pressure_scale);
+                    let val = raw_num * scale;
+                    if val.is_finite() && val > 0.0 {
+                        entry.shear_modulus_pa = Some(val);
+                    }
+                }
+                "thermalconductivity" => {
+                    let scale = unit_ref
+                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
+                        .unwrap_or(1.0);
+                    let val = raw_num * scale;
+                    if val.is_finite() && val > 0.0 {
+                        entry.thermal_conductivity_w_mk = Some(val);
+                    }
+                }
+                "specificheatcapacity" | "specificheat" => {
+                    let scale = unit_ref
+                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
+                        .unwrap_or(1.0);
+                    let val = raw_num * scale;
+                    if val.is_finite() && val > 0.0 {
+                        entry.specific_heat_j_kgk = Some(val);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+fn resolve_derived_material_scales(
+    graph: &EntityGraph,
+    project_id: Option<u64>,
+    direct: DirectText,
+) -> (f64, f64) {
+    let mut density_scale = 1.0;
+    let mut pressure_scale = 1.0;
+    let assignment_id = project_id
+        .and_then(|id| graph.get(id))
+        .and_then(|rec| rec.ref_arg(8))
+        .or_else(|| graph.ids_of_type("IFCUNITASSIGNMENT").first().copied());
+    let Some(assignment_id) = assignment_id else {
+        return (density_scale, pressure_scale);
+    };
+    let Some(assignment) = graph.get(assignment_id) else {
+        return (density_scale, pressure_scale);
+    };
+    let Some(unit_refs) = assignment.list_arg(0) else {
+        return (density_scale, pressure_scale);
+    };
+    for uval in unit_refs {
+        let Some(uid) = uval.as_ref_id() else {
+            continue;
+        };
+        let Some(urec) = graph.get(uid) else {
+            continue;
+        };
+        if urec.type_name == "IFCDERIVEDUNIT" {
+            match urec.enum_arg(1) {
+                Some("MASSDENSITYUNIT") => {
+                    if let Some(s) = derived_unit_to_si_scale(graph, uid, direct) {
+                        density_scale = s;
+                    }
+                }
+                Some("MODULUSOFELASTICITYUNIT" | "PRESSUREUNIT") => {
+                    if let Some(s) = derived_unit_to_si_scale(graph, uid, direct) {
+                        pressure_scale = s;
+                    }
+                }
+                _ => {}
+            }
+        } else if urec.type_name == "IFCSIUNIT" && urec.enum_arg(1) == Some("PRESSUREUNIT") {
+            if let Some(s) = pressure_si_unit_to_pa(urec) {
+                pressure_scale = s;
+            }
+        }
+    }
+    (density_scale, pressure_scale)
+}
+
+const MM_TO_M: f64 = 1e-3;
+const MM2_TO_M2: f64 = 1e-6;
+const MM3_TO_M3: f64 = 1e-9;
+
+fn derived_unit_to_si_scale(graph: &EntityGraph, unit_id: u64, direct: DirectText) -> Option<f64> {
+    let rec = graph.get(unit_id)?;
+    if rec.type_name == "IFCSIUNIT" {
+        return if rec.enum_arg(1) == Some("PRESSUREUNIT") {
+            pressure_si_unit_to_pa(rec)
+        } else {
+            None
+        };
+    }
+    if rec.type_name != "IFCDERIVEDUNIT" {
+        return None;
+    }
+    let elems = rec.list_arg(0)?;
+    let mut factor = 1.0;
+    for elem_val in elems {
+        let elem_id = elem_val.as_ref_id()?;
+        let elem = graph.get(elem_id)?;
+        if elem.type_name != "IFCDERIVEDUNITELEMENT" {
+            return None;
+        }
+        let base_id = elem.ref_arg(0)?;
+        let exp = elem.arg(1).and_then(IfcValue::as_int)?;
+        let base_scale = if let Some((utype, f, _)) =
+            units::resolve_single_unit(graph, base_id, direct)
+        {
+            match utype.as_str() {
+                // Convert CADIR mm/kg/s factors to pure SI m/kg/s factors.
+                "LENGTHUNIT" => f * MM_TO_M,
+                "AREAUNIT" => f * MM2_TO_M2,
+                "VOLUMEUNIT" => f * MM3_TO_M3,
+                "MASSUNIT" | "TIMEUNIT" => f,
+                _ => return None,
+            }
+        } else {
+            let base_rec = graph.get(base_id)?;
+            if base_rec.type_name == "IFCSIUNIT" && base_rec.enum_arg(1) == Some("PRESSUREUNIT") {
+                pressure_si_unit_to_pa(base_rec)?
+            } else {
+                return None;
+            }
+        };
+        let exp_i32 = i32::try_from(exp).ok()?;
+        let pow = base_scale.powi(exp_i32);
+        if !pow.is_finite() || pow <= 0.0 {
+            return None;
+        }
+        factor *= pow;
+    }
+    (factor.is_finite() && factor > 0.0).then_some(factor)
+}
+
+fn pressure_si_unit_to_pa(rec: &EntityRecord) -> Option<f64> {
+    if rec.enum_arg(3) != Some("PASCAL") {
+        return None;
+    }
+    let scale = match rec.enum_arg(2) {
+        None => 1.0,
+        Some("KILO") => 1e3,
+        Some("MEGA") => 1e6,
+        Some("GIGA") => 1e9,
+        Some("MILLI") => 1e-3,
+        _ => return None,
+    };
+    Some(scale)
+}
+
 fn emit_tess_binding(
     ir: &mut CadIr,
     emitted: &mut BTreeMap<u64, AppearanceId>,
@@ -1075,6 +1512,7 @@ fn decode_material_info(
     };
     match rec.type_name.as_str() {
         "IFCMATERIAL" => {
+            info.primary_ifc_id = Some(mat_id);
             info.name = rec.string_arg(0, direct, losses);
             info.category = rec.string_arg(2, direct, losses);
             Some(info)
@@ -1101,8 +1539,11 @@ fn decode_material_info(
                     if layer.type_name != "IFCMATERIALLAYER" {
                         continue;
                     }
-                    let mat_name = layer
-                        .ref_arg(0)
+                    let mat_ref = layer.ref_arg(0);
+                    if info.primary_ifc_id.is_none() {
+                        info.primary_ifc_id = mat_ref;
+                    }
+                    let mat_name = mat_ref
                         .and_then(|mid| graph.get(mid))
                         .and_then(|m| m.string_arg(0, direct, losses));
                     if info.style.is_none() {
@@ -1135,8 +1576,11 @@ fn decode_material_info(
                         continue;
                     }
                     let cname = c.string_arg(0, direct, losses);
-                    let mname = c
-                        .ref_arg(2)
+                    let mref = c.ref_arg(2);
+                    if info.primary_ifc_id.is_none() {
+                        info.primary_ifc_id = mref;
+                    }
+                    let mname = mref
                         .and_then(|mid| graph.get(mid))
                         .and_then(|m| m.string_arg(0, direct, losses));
                     if info.style.is_none() {
@@ -1160,6 +1604,9 @@ fn decode_material_info(
                     let Some(mid) = mref.as_ref_id() else {
                         continue;
                     };
+                    if info.primary_ifc_id.is_none() {
+                        info.primary_ifc_id = Some(mid);
+                    }
                     if info.style.is_none() {
                         info.style = material_style_by_mat.get(&mid).cloned();
                     }
@@ -1191,6 +1638,7 @@ fn decode_material_info(
                         pid,
                         material_style_by_mat,
                         &mut info.style,
+                        &mut info.primary_ifc_id,
                         direct,
                         losses,
                     ) {
@@ -1207,6 +1655,7 @@ fn decode_material_info(
                 mat_id,
                 material_style_by_mat,
                 &mut info.style,
+                &mut info.primary_ifc_id,
                 direct,
                 losses,
             ) {
@@ -1228,6 +1677,7 @@ fn format_material_profile(
     prof_id: u64,
     material_style_by_mat: &BTreeMap<u64, StyleInfo>,
     style_slot: &mut Option<StyleInfo>,
+    primary_slot: &mut Option<u64>,
     direct: DirectText,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
@@ -1237,6 +1687,9 @@ fn format_material_profile(
     }
     let mp_name = mp.string_arg(0, direct, losses);
     let mat_name = mp.ref_arg(2).and_then(|mid| {
+        if primary_slot.is_none() {
+            *primary_slot = Some(mid);
+        }
         if style_slot.is_none() {
             *style_slot = material_style_by_mat.get(&mid).cloned();
         }

@@ -620,6 +620,11 @@ pub(crate) fn decode_curve_3d(
             }
             Ok(pts)
         }
+        "IFCBSPLINECURVEWITHKNOTS" | "IFCRATIONALBSPLINECURVEWITHKNOTS" => {
+            let nurbs = crate::brep::decode_ifc_nurbs_curve(graph, curve, length_to_mm)
+                .map_err(|_| "invalid NURBS 3D curve")?;
+            crate::brep::sample_nurbs_curve_3d(&nurbs)
+        }
         _ => Err("unsupported 3D curve type"),
     }
 }

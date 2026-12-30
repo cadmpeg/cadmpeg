@@ -18,11 +18,11 @@ use crate::layout::{
     pm_dc_pattern_suppression_pair as suppression_pair,
     pm_dc_pattern_suppression_prefix as suppression,
 };
+use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
 use crate::pmdc::{content_header, state_content_header};
 use crate::reader::Cursor;
 use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
-use crate::sketch::spatial::WORK_AXIS_TYPE;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
