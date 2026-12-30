@@ -150,13 +150,6 @@ impl SolvedSurfaceGeometry {
         carrier_unplaced(self)
     }
 
-    /// The carrier under every placement of this one, together with those
-    /// placements outermost first.
-    #[must_use]
-    pub fn unplaced_with_placements(&self) -> (&Self, Vec<Transform>) {
-        carrier_unplaced_with_placements(self)
-    }
-
     /// This carrier with its placements applied, as [`placed_surface`]
     /// applies them.
     #[must_use]

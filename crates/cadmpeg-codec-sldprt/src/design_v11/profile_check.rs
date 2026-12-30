@@ -96,24 +96,19 @@ pub(crate) fn curves<'a>(
         let arranged = ArrangedEntity::from(entity);
         match arranged.role() {
             EntityRole::Construction | EntityRole::Point => {}
-            EntityRole::NonCurve => {
-                if matches!(
-                    &entity.definition,
-                    EntityDefinition::Defined { form, .. }
-                        if matches!(form.as_ref(), EntityForm::BlockInstance(_))
-                ) {
+            role @ (EntityRole::NonCurve | EntityRole::Curve) => {
+                if role == EntityRole::NonCurve
+                    && matches!(
+                        &entity.definition,
+                        EntityDefinition::Defined { form, .. }
+                            if matches!(form.as_ref(), EntityForm::BlockInstance(_))
+                    )
+                {
                     if represented_instances.contains(&entity.id) {
                         continue;
                     }
                     return Err(Unchecked::BlockInstance);
                 }
-                let curve = entity
-                    .definition
-                    .solved_curve()
-                    .ok_or(Unchecked::Unplaced)?;
-                curves.insert(&entity.id, curve);
-            }
-            EntityRole::Curve => {
                 let curve = entity
                     .definition
                     .solved_curve()
