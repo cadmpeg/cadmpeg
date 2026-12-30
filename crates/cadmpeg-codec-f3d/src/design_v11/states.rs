@@ -170,8 +170,8 @@ use super::stored::consumed as stored_consumed;
 use consumed::{ConsumedTimeline, PlannedWants, RankedWant};
 use memo::{
     estimate_walk_bytes, estimate_walk_bytes_with_trace_estimate, ChangeRef,
-    CompletedSpeculativeWalk, DeferredDelta, DeferredItem, DeferredScopeProjection, DeferredStep,
-    EvaluationHeader, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, PendingOutcome,
+    CompletedSpeculativeWalk, DeferredChange, DeferredDelta, DeferredItem, DeferredScopeProjection,
+    DeferredStep, EvaluationHeader, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, PendingOutcome,
     ScopeReplayKey, SpeculativeOutcome, StoredChange, StoredSourceMeta, StoredTargetMeta,
     StoredWalk, StoredWalkSteps, WalkArena, WalkId, WorkAccounting, COMMIT_REPLAY_HEADROOM,
     MAX_MANDATORY_CANDIDATE_BYTES,
@@ -3300,8 +3300,8 @@ fn earlier_states_deferred<'a>(
             for item in items {
                 match item {
                     DeferredItem::Stepped(step) => {
-                        for &change_ref in &step.delta.changes {
-                            if let Some(delta) = arena.delta_ref(change_ref) {
+                        for change in &step.delta.changes {
+                            if let Some(delta) = change.delta_ref(arena) {
                                 for removed in &delta.removed {
                                     if let RecordRef::Body(body) = removed {
                                         held.remove(body);
@@ -3309,8 +3309,8 @@ fn earlier_states_deferred<'a>(
                                 }
                             }
                         }
-                        for &change_ref in &step.delta.changes {
-                            if let Some(delta) = arena.delta_ref(change_ref) {
+                        for change in &step.delta.changes {
+                            if let Some(delta) = change.delta_ref(arena) {
                                 let inserted = delta
                                     .records
                                     .bodies
@@ -5799,6 +5799,7 @@ struct EarlierStatesQuery<'a> {
 
 trait EmitBackend {
     type Step;
+    type Change;
     type Carry;
 
     fn begin_step(&self) -> Self::Step;
@@ -5821,7 +5822,17 @@ trait EmitBackend {
 
     fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)>;
 
-    fn commit_range(&mut self, at: usize, range: std::ops::Range<usize>, step: &mut Self::Step);
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change>;
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, global: &Topology) -> Option<Self::Change>;
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    );
 
     fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool;
 
@@ -5844,8 +5855,7 @@ trait EmitBackend {
 }
 
 struct DeferredStepState {
-    change_refs: Vec<ChangeRef>,
-    folded: bool,
+    changes: Vec<DeferredChange>,
     owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
     names: BTreeMap<EntityRef, Option<NameEntry>>,
     source_refs: Vec<TargetRef>,
@@ -5907,12 +5917,12 @@ impl<'a, 'c> DeferredEmit<'a, 'c> {
 
 impl EmitBackend for DeferredEmit<'_, '_> {
     type Step = DeferredStepState;
+    type Change = DeferredChange;
     type Carry = FastMap<String, UnknownId>;
 
     fn begin_step(&self) -> Self::Step {
         DeferredStepState {
-            change_refs: Vec::new(),
-            folded: false,
+            changes: Vec::new(),
             owners: BTreeMap::new(),
             names: BTreeMap::new(),
             source_refs: Vec::new(),
@@ -5967,37 +5977,57 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         &self.consumed[at]
     }
 
-    fn commit_range(&mut self, at: usize, range: std::ops::Range<usize>, step: &mut Self::Step) {
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change> {
         let walk_id = self.walk_ids[at];
-        let Some(Ok(steps)) = self.arena.get(walk_id).map(|w| &w.outcome) else {
-            return;
-        };
-        if range.len() > 1 {
-            step.folded = true;
-        }
-        let last = range.end - 1;
-        for change in range {
-            if let Some(StoredChange::Stepped { delta, .. }) = steps.changes.get(change) {
-                let change_ref = ChangeRef {
+        let steps = self.arena.get(walk_id)?.outcome.as_ref().ok()?;
+        match steps.changes.get(change)? {
+            StoredChange::Stepped { delta: Some(_), .. } => {
+                Some(DeferredChange::Arena(ChangeRef {
                     walk: walk_id,
                     change,
-                };
-                if delta.is_some() {
-                    step.change_refs.push(change_ref);
-                }
-                let tref = TargetRef::Change(change_ref);
-                if target_meta(self.arena, &self.empty_target, tref)
-                    .source
-                    .is_some()
-                {
-                    step.source_refs.push(tref);
-                }
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, global: &Topology) -> Option<Self::Change> {
+        match changes.len() {
+            0 => None,
+            1 => changes.into_iter().next(),
+            _ => {
+                let folded = fold_compact_deltas(
+                    changes
+                        .iter()
+                        .filter_map(|change| change.delta_ref(self.arena).map(Arc::as_ref)),
+                    global,
+                );
+                Some(DeferredChange::Folded(Arc::new(folded)))
             }
         }
-        self.previous[at] = TargetRef::Change(ChangeRef {
-            walk: walk_id,
-            change: last,
+    }
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    ) {
+        if let Some(change) = change {
+            step.changes.push(change);
+        }
+        let tref = TargetRef::Change(ChangeRef {
+            walk: self.walk_ids[at],
+            change: target_index,
         });
+        if target_meta(self.arena, &self.empty_target, tref)
+            .source
+            .is_some()
+        {
+            step.source_refs.push(tref);
+        }
+        self.previous[at] = tref;
     }
 
     fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
@@ -6024,13 +6054,13 @@ impl EmitBackend for DeferredEmit<'_, '_> {
                     .as_ref()
             })
             .collect::<Vec<_>>();
-        reader.carry_deferred(self.arena, &step.change_refs, &sources, carrying)
+        reader.carry_deferred(self.arena, &step.changes, &sources, carrying)
     }
 
     fn entity_count(&self, step: &Self::Step) -> u64 {
         let mut record_count = 1_usize;
-        for &change_ref in &step.change_refs {
-            if let Some(delta) = self.arena.delta_ref(change_ref) {
+        for change in &step.changes {
+            if let Some(delta) = change.delta_ref(self.arena) {
                 record_count += delta.records.len() + delta.removed.len();
             }
         }
@@ -6056,7 +6086,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         if !fin.current.names().is_empty() {
             let holds = |id: &str| self.holds_name(fin.unstepped, id);
             reader.names_deferred(
-                (self.arena, &step.change_refs, fin.global),
+                (self.arena, &step.changes, fin.global),
                 (&mut step.names, fin.named),
                 fin.current_names,
                 fin.unheld_names,
@@ -6065,7 +6095,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             );
         }
         reader.notes_deferred(
-            (self.arena, &step.change_refs, fin.global),
+            (self.arena, &step.changes, fin.global),
             &rewrites,
             fin.current.current(),
             &sources,
@@ -6075,8 +6105,8 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             .iter()
             .map(|source| source.projected_ends)
             .sum::<usize>();
-        for &change_ref in &step.change_refs {
-            if let Some(delta) = self.arena.delta_ref(change_ref) {
+        for change in &step.changes {
+            if let Some(delta) = change.delta_ref(self.arena) {
                 self.stated_bodies_out.extend(
                     delta
                         .records
@@ -6106,8 +6136,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
                 first,
                 rest: headers_iter.collect(),
                 delta: DeferredDelta {
-                    changes: step.change_refs,
-                    folded: step.folded,
+                    changes: step.changes,
                     owners: step.owners,
                     names: step.names,
                     unknown_rewrites: rewrites,
@@ -6172,6 +6201,7 @@ impl<'a, 'c> EagerEmit<'a, 'c> {
 
 impl EmitBackend for EagerEmit<'_, '_> {
     type Step = EagerStepState;
+    type Change = StateDelta;
     type Carry = ();
 
     fn begin_step(&self) -> Self::Step {
@@ -6222,21 +6252,38 @@ impl EmitBackend for EagerEmit<'_, '_> {
         &self.consumed[at]
     }
 
-    fn commit_range(&mut self, at: usize, range: std::ops::Range<usize>, step: &mut Self::Step) {
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change> {
+        let Ok(steps) = &mut self.changes[at] else {
+            return None;
+        };
+        match steps.get_mut(change).and_then(Option::as_mut) {
+            Some(Change::Stepped(delta, _)) => Some(std::mem::take(&mut **delta)),
+            _ => None,
+        }
+    }
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, _global: &Topology) -> Option<Self::Change> {
+        match changes.len() {
+            0 => None,
+            1 => changes.into_iter().next(),
+            _ => Some(fold_deltas(changes)),
+        }
+    }
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    ) {
+        if let Some(mut delta) = change {
+            merge(&mut step.delta, &mut delta);
+        }
         let Ok(steps) = &mut self.changes[at] else {
             return;
         };
-        let mut deltas = Vec::with_capacity(range.len());
-        let mut last_target = None;
-        for slot in &mut steps[range] {
-            if let Some(Change::Stepped(change, next)) = slot.take() {
-                deltas.push(*change);
-                last_target = Some(next);
-            }
-        }
-        let mut folded = fold_deltas(deltas);
-        merge(&mut step.delta, &mut folded);
-        if let Some(next) = last_target {
+        if let Some(Change::Stepped(_, next)) = steps.get_mut(target_index).and_then(Option::take) {
             if next.source.is_some() {
                 step.source_indices.push(at);
             }
@@ -6533,7 +6580,19 @@ impl Reader<'_, '_> {
                     }
                 }
                 emitted_cursor[at] = range.end;
-                backend.commit_range(at, range, &mut step);
+                let last = range.end - 1;
+                let change = if range.len() == 1 {
+                    backend.take_change(at, range.start)
+                } else {
+                    let mut raw = Vec::with_capacity(range.len());
+                    for idx in range {
+                        if let Some(change) = backend.take_change(at, idx) {
+                            raw.push(change);
+                        }
+                    }
+                    backend.fold_changes(raw, &carrying.ir.geometry)
+                };
+                backend.commit_target(at, last, change, &mut step);
             }
             let held = carrying.carried.len();
             let carry_result = match backend.carry_step(self, &mut step, &mut carrying)? {
@@ -6733,15 +6792,15 @@ impl Reader<'_, '_> {
 
     fn notes_deferred(
         &mut self,
-        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
+        (arena, changes, global_geometry): (&WalkArena, &[DeferredChange], &Topology),
         rewrites: &FastMap<String, UnknownId>,
         current: &Current<'_>,
         sources: &[&StoredSourceMeta],
         evaluation: &EvaluationId,
     ) -> Result<(), CodecError> {
         let mut helices = HashSet::<&str>::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
+        for change in changes {
+            if let Some(delta) = change.delta_ref(arena) {
                 for edit in &delta.records.procedural_curves {
                     let curve = edit.resolve(&global_geometry.procedural_curves);
                     if matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)) {
@@ -6752,8 +6811,8 @@ impl Reader<'_, '_> {
         }
         if !helices.is_empty() {
             let mut has_stated_helix = false;
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     if !current
                         .stated_compact(&delta.records, global_geometry, &helices)
                         .is_empty()
@@ -6785,8 +6844,8 @@ impl Reader<'_, '_> {
         }
         let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     for id in current.stated_compact(&delta.records, global_geometry, &noted) {
                         stated_ids.insert(id.to_owned());
                     }
@@ -6797,8 +6856,8 @@ impl Reader<'_, '_> {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.clone()))
                 .collect();
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     let mut cloned = delta.records.to_topology(global_geometry);
                     rewrite_unknown_references(&mut cloned, &lookup)?;
                     for id in stated(&cloned, current, &noted) {
@@ -6821,7 +6880,7 @@ impl Reader<'_, '_> {
     fn carry_deferred(
         &self,
         arena: &WalkArena,
-        change_refs: &[ChangeRef],
+        changes: &[DeferredChange],
         sources: &[&StoredSourceMeta],
         carrying: &mut Carrying<'_, '_>,
     ) -> Result<Result<FastMap<String, UnknownId>, String>, CodecError> {
@@ -6836,7 +6895,7 @@ impl Reader<'_, '_> {
         let refs = collect_deferred_refs(
             self.ctx,
             arena,
-            change_refs,
+            changes,
             sources.len(),
             &carrying.ir.geometry,
             &held,
@@ -6883,7 +6942,7 @@ impl Reader<'_, '_> {
 
     fn names_deferred(
         &mut self,
-        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
+        (arena, changes, global_geometry): (&WalkArena, &[DeferredChange], &Topology),
         (names_delta, named): (
             &mut BTreeMap<EntityRef, Option<NameEntry>>,
             &mut BTreeSet<EntityRef>,
@@ -6898,8 +6957,8 @@ impl Reader<'_, '_> {
         }
         let mut changed = Vec::new();
         let mut removed = Vec::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
+        for change in changes {
+            if let Some(delta) = change.delta_ref(arena) {
                 (&delta.records, global_geometry).for_each_id(|id| changed.push(id));
                 removed.extend(delta.removed.iter().map(RecordRef::id));
             }
@@ -7362,14 +7421,14 @@ struct CarryPlan {
 fn collect_deferred_refs(
     ctx: &DecodeContext<'_>,
     arena: &WalkArena,
-    change_refs: &[ChangeRef],
+    changes: &[DeferredChange],
     source_count: usize,
     global_geometry: &Topology,
     held: &FastMap<&str, &UnknownRecord>,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut refs = BTreeSet::new();
-    for &change_ref in change_refs {
-        if let Some(delta) = arena.delta_ref(change_ref) {
+    for change in changes {
+        if let Some(delta) = change.delta_ref(arena) {
             if source_count == 1 {
                 if let Some(cached) = &delta.referenced {
                     refs.extend(cached.iter().cloned());
@@ -7531,44 +7590,91 @@ fn targets(
     (out, items)
 }
 
+fn fold_arena<T>(
+    out: &mut Vec<T>,
+    mut next: Vec<T>,
+    removed_ids: &FastSet<&str>,
+    id: impl Fn(&T) -> &str,
+) {
+    if !removed_ids.is_empty() {
+        out.retain(|item| !removed_ids.contains(id(item)));
+    }
+    if !next.is_empty() {
+        if !out.is_empty() {
+            let written: FastSet<&str> = next.iter().map(&id).collect();
+            out.retain(|item| !written.contains(id(item)));
+        }
+        if out.is_empty() {
+            *out = std::mem::take(&mut next);
+        } else {
+            out.append(&mut next);
+        }
+    }
+}
+
+fn extend_removed(out: &mut Vec<RecordRef>, next: Vec<RecordRef>) {
+    if next.is_empty() {
+        return;
+    }
+    if out.is_empty() {
+        *out = next;
+        return;
+    }
+    let mut seen: FastSet<String> = out.iter().map(|r| r.id().to_owned()).collect();
+    for rem in next {
+        if seen.insert(rem.id().to_owned()) {
+            out.push(rem);
+        }
+    }
+}
+
 fn fold_deltas(deltas: impl IntoIterator<Item = StateDelta>) -> StateDelta {
     let mut iter = deltas.into_iter();
     let Some(mut out) = iter.next() else {
         return StateDelta::default();
     };
-    let Some(second) = iter.next() else {
-        return out;
-    };
-    for next in std::iter::once(second).chain(iter) {
+    for next in iter {
         let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
         macro_rules! overlay {
             ($($field:ident $arm:ident),*) => {$(
-                if !removed_ids.is_empty() {
-                    out.records
-                        .$field
-                        .retain(|item| !removed_ids.contains(item.record_identity()));
-                }
-                let written: FastSet<&str> = next
-                    .records
-                    .$field
-                    .iter()
-                    .map(|item| item.record_identity())
-                    .collect();
-                if !written.is_empty() {
-                    out.records
-                        .$field
-                        .retain(|item| !written.contains(item.record_identity()));
-                }
-                out.records.$field.extend(next.records.$field);
+                fold_arena(
+                    &mut out.records.$field,
+                    next.records.$field,
+                    &removed_ids,
+                    |item| item.record_identity(),
+                );
             )*};
         }
         topology_arenas!(overlay);
-        let mut seen: FastSet<String> = out.removed.iter().map(|r| r.id().to_owned()).collect();
-        for rem in next.removed {
-            if seen.insert(rem.id().to_owned()) {
-                out.removed.push(rem);
-            }
+        extend_removed(&mut out.removed, next.removed);
+    }
+    out
+}
+
+fn fold_compact_deltas<'a>(
+    deltas: impl IntoIterator<Item = &'a CompactChangeDelta>,
+    global: &Topology,
+) -> CompactChangeDelta {
+    let mut iter = deltas.into_iter();
+    let Some(first) = iter.next() else {
+        return CompactChangeDelta::default();
+    };
+    let mut out = first.clone();
+    out.referenced = None;
+    for next in iter {
+        let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
+        macro_rules! overlay {
+            ($($field:ident $arm:ident),*) => {$(
+                fold_arena(
+                    &mut out.records.$field,
+                    next.records.$field.clone(),
+                    &removed_ids,
+                    |edit| edit.resolve(&global.$field).record_identity(),
+                );
+            )*};
         }
+        topology_arenas!(overlay);
+        extend_removed(&mut out.removed, next.removed.clone());
     }
     out
 }

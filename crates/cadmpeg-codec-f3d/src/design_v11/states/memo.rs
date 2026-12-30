@@ -729,10 +729,30 @@ pub(crate) struct EvaluationHeader {
     pub(crate) native_ref: Option<Identity>,
 }
 
+/// One net history change inside [`DeferredDelta`]: an uncopied arena slot in
+/// the usual single-step case, or a per-history folded delta when sibling
+/// failures caused a history to skip intermediate steps.
+#[derive(Clone)]
+pub(crate) enum DeferredChange {
+    Arena(ChangeRef),
+    Folded(Arc<CompactChangeDelta>),
+}
+
+impl DeferredChange {
+    pub(crate) fn delta_ref<'a>(
+        &'a self,
+        arena: &'a WalkArena,
+    ) -> Option<&'a Arc<CompactChangeDelta>> {
+        match self {
+            Self::Arena(change_ref) => arena.delta_ref(*change_ref),
+            Self::Folded(delta) => Some(delta),
+        }
+    }
+}
+
 /// Deferred delta referencing [`WalkArena`] changes instead of cloning `Topology`.
 pub(crate) struct DeferredDelta {
-    pub(crate) changes: Vec<ChangeRef>,
-    pub(crate) folded: bool,
+    pub(crate) changes: Vec<DeferredChange>,
     pub(crate) owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
     pub(crate) names: BTreeMap<EntityRef, Option<NameEntry>>,
     pub(crate) unknown_rewrites: FastMap<String, UnknownId>,
@@ -788,7 +808,9 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    roots.insert(change.walk);
+                    if let DeferredChange::Arena(change) = change {
+                        roots.insert(change.walk);
+                    }
                 }
             }
         }
@@ -800,14 +822,16 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    let needed = match change.change.checked_add(1) {
-                        Some(next) => next,
-                        None => usize::MAX,
-                    };
-                    max_used
-                        .entry(change.walk)
-                        .and_modify(|cur| *cur = (*cur).max(needed))
-                        .or_insert(needed);
+                    if let DeferredChange::Arena(change) = change {
+                        let needed = match change.change.checked_add(1) {
+                            Some(next) => next,
+                            None => usize::MAX,
+                        };
+                        max_used
+                            .entry(change.walk)
+                            .and_modify(|cur| *cur = (*cur).max(needed))
+                            .or_insert(needed);
+                    }
                 }
             }
         }
@@ -839,6 +863,19 @@ impl DeferredScopeProjection {
             add_usize(&mut total, unknown.id().as_str().len());
             add_usize(&mut total, unknown.data().map_or(0, <[u8]>::len));
         }
+        for item in &self.items {
+            if let DeferredItem::Stepped(step) = item {
+                for change in &step.delta.changes {
+                    if let DeferredChange::Folded(delta) = change {
+                        let bytes = match usize::try_from(estimate_delta_bytes(delta)) {
+                            Ok(bytes) => bytes,
+                            Err(_) => usize::MAX,
+                        };
+                        add_usize(&mut total, bytes);
+                    }
+                }
+            }
+        }
         for loss in &self.losses {
             add_usize(&mut total, std::mem::size_of::<LossNote>());
             add_usize(&mut total, loss.message.len());
@@ -861,7 +898,6 @@ impl DeferredScopeProjection {
                 first: EvaluationHeader,
                 rest: Vec<EvaluationHeader>,
                 deltas: Vec<Arc<CompactChangeDelta>>,
-                folded: bool,
                 owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
                 names: BTreeMap<EntityRef, Option<NameEntry>>,
                 unknown_rewrites: FastMap<String, UnknownId>,
@@ -879,8 +915,14 @@ impl DeferredScopeProjection {
             match item {
                 DeferredItem::Stepped(step) => {
                     let mut deltas = Vec::with_capacity(step.delta.changes.len());
-                    for change_ref in step.delta.changes {
-                        if let Some(arc) = arena.take_change_delta(change_ref) {
+                    for change in step.delta.changes {
+                        let arc = match change {
+                            DeferredChange::Arena(change_ref) => {
+                                arena.take_change_delta(change_ref)
+                            }
+                            DeferredChange::Folded(delta) => Some(delta),
+                        };
+                        if let Some(arc) = arc {
                             deltas.push(arc);
                         }
                     }
@@ -888,7 +930,6 @@ impl DeferredScopeProjection {
                         first: step.first,
                         rest: step.rest,
                         deltas,
-                        folded: step.delta.folded,
                         owners: step.delta.owners,
                         names: step.delta.names,
                         unknown_rewrites: step.delta.unknown_rewrites,
@@ -909,33 +950,21 @@ impl DeferredScopeProjection {
                         first,
                         rest,
                         deltas,
-                        folded,
                         owners,
                         names,
                         unknown_rewrites,
                     } => {
-                        let materialize_one =
-                            |arc: Arc<CompactChangeDelta>, out: &mut StateDelta| {
-                                match Arc::try_unwrap(arc) {
-                                    Ok(owned) => owned.materialize_into(global_geometry, out),
-                                    Err(shared) => {
-                                        shared.as_ref().clone_into_delta(global_geometry, out);
-                                    }
+                        let mut delta = StateDelta::default();
+                        for arc in deltas {
+                            match Arc::try_unwrap(arc) {
+                                Ok(owned) => owned.materialize_into(global_geometry, &mut delta),
+                                Err(shared) => {
+                                    shared
+                                        .as_ref()
+                                        .clone_into_delta(global_geometry, &mut delta);
                                 }
-                            };
-                        let mut delta = if folded {
-                            super::fold_deltas(deltas.into_iter().map(|arc| {
-                                let mut part = StateDelta::default();
-                                materialize_one(arc, &mut part);
-                                part
-                            }))
-                        } else {
-                            let mut delta = StateDelta::default();
-                            for arc in deltas {
-                                materialize_one(arc, &mut delta);
                             }
-                            delta
-                        };
+                        }
                         delta.owners = owners;
                         delta.names = names;
                         if !unknown_rewrites.is_empty() {
