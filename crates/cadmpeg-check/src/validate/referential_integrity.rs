@@ -628,6 +628,40 @@ mod tests {
     }
 
     #[test]
+    fn non_missing_referential_finding_does_not_suppress_unresolved_typed_reference() {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let owner = "test:model:region#owner";
+        let missing = "test:model:shell#missing";
+        ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
+            owner.try_into().unwrap(),
+            "test:model:body#owner".try_into().unwrap(),
+            vec![missing.try_into().unwrap()],
+        ));
+        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        crate::validate::record_finding(
+            &mut findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.entity-schema-cannot-state-typed-references",
+                "entity schema cannot state its typed references: {missing}"
+            ),
+        );
+        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        assert!(
+            findings.iter().any(|finding| {
+                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.entity.as_deref() == Some(owner)
+                    && finding.message == format!("unresolved typed reference {missing}")
+            }),
+            "dangling reference was suppressed by unrelated Check::ReferentialIntegrity error: {findings:?}"
+        );
+    }
+
+    #[test]
     fn a_message_names_an_identity_between_punctuation() {
         use crate::validate::message_names;
         let id = "test:model:face#1";
