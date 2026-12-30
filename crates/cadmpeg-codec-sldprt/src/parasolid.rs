@@ -463,7 +463,7 @@ impl ZlibFrame {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.uncompressed_size == 0 || self.member.is_empty()
+        self.uncompressed_size == 0 && self.member.is_empty()
     }
 
     /// The offset after the member, where the next frame starts.
