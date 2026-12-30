@@ -669,13 +669,8 @@ fn tag_kinds_with_declarations<'a>(
         let last = high_position.unwrap_or(order.len());
         let classes = order.get(first..last).unwrap_or_default();
         if !tags.is_empty() && tags.len() == classes.len() {
-            let assigned =
-                super::parameter_classes::only_assignments(tags.len(), classes.len(), |_, _| true);
-            for (tag, declaration) in tags.into_iter().zip(assigned) {
-                if let Some(kind) = declaration
-                    .and_then(|d| classes.get(d))
-                    .and_then(|c| class_kind(c))
-                {
+            for (tag, class) in tags.into_iter().zip(classes) {
+                if let Some(kind) = class_kind(class) {
                     kinds.insert(HandleTag::Class(tag), kind);
                 }
             }

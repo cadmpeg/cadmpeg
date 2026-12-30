@@ -326,7 +326,6 @@ fn hole_profile_from_position_source<'a>(
         (source, hole_source)
     };
     let mut bounded = None;
-    let mut bounded_ambiguous = false;
     for candidate in &history.features {
         if !candidate
             .source_value()
@@ -337,15 +336,12 @@ fn hole_profile_from_position_source<'a>(
             continue;
         }
         if bounded.is_some() {
-            bounded_ambiguous = true;
-            break;
+            return None;
         }
         bounded = Some(candidate);
     }
     if let Some(profile) = bounded {
-        if !bounded_ambiguous {
-            return Some((profile, 2));
-        }
+        return Some((profile, 2));
     }
     let position = unique_position()?;
     let adjacent_ordinals = [
@@ -353,7 +349,6 @@ fn hole_profile_from_position_source<'a>(
         position.source_ordinal().checked_add(1),
     ];
     let mut first = None;
-    let mut ordinal_ambiguous = false;
     for candidate in &history.features {
         if !adjacent_ordinals.contains(&Some(candidate.source_ordinal()))
             || candidate.id == position.id
@@ -363,14 +358,11 @@ fn hole_profile_from_position_source<'a>(
             continue;
         }
         if first.is_some() {
-            ordinal_ambiguous = true;
-            break;
+            return None;
         }
         first = Some(candidate);
     }
-    first
-        .filter(|_| !ordinal_ambiguous)
-        .map(|profile| (profile, 1))
+    first.map(|profile| (profile, 1))
 }
 
 /// Profiles that follow a hole's position sketch. A profile whose identity is
@@ -517,6 +509,8 @@ fn inherited_thread_diameters(
             by_id.entry(feature.id.as_str()).or_insert(feature);
         }
         let by_source = history.features_by_source();
+        let mut profiles = HashMap::new();
+        let mut families = HashMap::new();
         for selection in lanes.iter().flat_map(|lane| &lane.surface_selections) {
             let Some(thread) = by_id
                 .get(selection.feature_ref.as_str())
@@ -531,8 +525,16 @@ fn inherited_thread_diameters(
                 .filter_map(|producer| by_id.get(producer.as_str()).copied());
             match unique_thread_major_diameter(
                 holes,
-                |hole| drawn_profile_of_hole(hole, &by_source, &history.features),
-                |hole| hole_data(&objects, hole).family.value(),
+                |hole| {
+                    *profiles.entry(hole.id.as_str()).or_insert_with(|| {
+                        drawn_profile_of_hole(hole, &by_source, &history.features)
+                    })
+                },
+                |hole| {
+                    *families
+                        .entry(hole.id.as_str())
+                        .or_insert_with(|| hole_data(&objects, hole).family.value())
+                },
             ) {
                 ThreadMajor::None => {}
                 ThreadMajor::Disagree => {
@@ -680,23 +682,8 @@ fn drawn_profile_of_hole<'a>(
 }
 
 #[cfg(test)]
-fn threaded_hole_major_diameter(
-    hole: &crate::records::Feature,
-    features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
-    history_features: &[crate::records::Feature],
-    family: impl FnOnce() -> Option<catalog::Family>,
-) -> Option<f64> {
-    let (_, major) = thread_major_diameter(
-        hole,
-        drawn_profile_of_hole(hole, features_by_source, history_features).as_ref(),
-        family,
-    )?;
-    Some(major.get())
-}
-
-#[cfg(test)]
 mod thread_diameter_tests {
-    use super::threaded_hole_major_diameter;
+    use super::{drawn_profile_of_hole, thread_major_diameter};
     use crate::records::Feature;
     use std::collections::HashMap;
 
@@ -709,8 +696,10 @@ mod thread_diameter_tests {
                 "ThreadDepth": "10mm", "DrillPointAngle": "118deg"}
         }))
         .unwrap();
-        let diameter =
-            |hole: &Feature| threaded_hole_major_diameter(hole, &HashMap::new(), &[], || None);
+        let diameter = |hole: &Feature| {
+            let profile = drawn_profile_of_hole(hole, &HashMap::new(), &[]);
+            thread_major_diameter(hole, profile.as_ref(), || None).map(|(_, major)| major.get())
+        };
         assert_eq!(diameter(&hole), Some(6.0));
         hole.parameters
             .insert(cadmpeg_core::nonblank_literal!("Diameter"), "6mm".into());

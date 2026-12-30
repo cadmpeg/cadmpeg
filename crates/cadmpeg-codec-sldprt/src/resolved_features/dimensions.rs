@@ -1625,10 +1625,8 @@ pub(crate) fn project_marker_dimensioned_circles(
                 })
                 .collect::<Vec<_>>();
             roster.sort_unstable_by(|(left, _), (right, _)| {
-                left.offset()
-                    .cmp(&right.offset())
-                    .then_with(|| left.ordinal().cmp(&right.ordinal()))
-                    .then_with(|| left.id().cmp(right.id()))
+                super::endpoints::marker_position_key(left)
+                    .cmp(&super::endpoints::marker_position_key(right))
             });
             if let Some(center_index) = roster
                 .len()

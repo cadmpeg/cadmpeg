@@ -99,16 +99,10 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
                     .and_then(|id| features_by_id.get(id).copied())
                     .zip(name)
                     .is_some_and(|(feature, name)| {
-                        crate::resolved_features::parameters::LaneScalars::keeps_value_only(
+                        lane_scalars.keeps_value_only(
                             scalar,
                             feature,
                             name.value.as_str(),
-                            lane_scalars.unit(scalar.id.as_str()).or_else(|| {
-                                crate::resolved_features::parameters::scalar_unit_from_feature_parameter(
-                                    feature,
-                                    name.value.as_str(),
-                                )
-                            }),
                             is_count,
                         )
                     });

@@ -2848,13 +2848,13 @@ fn extended_terminal_wide_repeated_circle_record(payload: &[u8], offset: usize) 
                 .is_some_and(|at| class_declaration_at(payload, at)))
 }
 
+pub(super) fn marker_position_key(marker: &SketchInputEntity) -> (u64, u32, &str) {
+    (marker.offset(), marker.ordinal(), marker.id())
+}
+
 pub(super) fn sort_markers_by_position(markers: &mut [&SketchInputEntity]) {
-    markers.sort_unstable_by(|left, right| {
-        left.offset()
-            .cmp(&right.offset())
-            .then_with(|| left.ordinal().cmp(&right.ordinal()))
-            .then_with(|| left.id().cmp(right.id()))
-    });
+    markers
+        .sort_unstable_by(|left, right| marker_position_key(left).cmp(&marker_position_key(right)));
 }
 
 /// The markers of `feature` that `keep` accepts, in stored order.

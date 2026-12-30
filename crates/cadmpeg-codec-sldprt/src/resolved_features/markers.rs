@@ -1750,19 +1750,13 @@ pub(crate) fn marker_coordinates(payload: &[u8], offset: usize) -> Option<Finite
             ),
             (Some(0 | 1), Some(Locus::Profile)) | (Some(0), Some(Locus::Geometry))
         );
-        if !coordinate_kind
-            || marker_profile_curve_role(payload, offset) != Some(1)
-            || slice_at(payload, offset, 42, 44) != Some(&[0x1e, 0x00])
-        {
+        if !coordinate_kind || marker_profile_curve_role(payload, offset) != Some(1) {
             return None;
         }
-        return finite_coordinate_pair(payload, offset.checked_add(44)?);
+        return tagged_point_pair_at(payload, offset, 42);
     }
     if packed_legacy_marker_body(payload, offset) {
-        if slice_at(payload, offset, 48, 50) != Some(&[0x1e, 0x00]) {
-            return None;
-        }
-        return finite_coordinate_pair(payload, offset.checked_add(50)?);
+        return tagged_point_pair_at(payload, offset, 48);
     }
     if slice_at(payload, offset, 5, 17)? != GEOMETRY_PREFIX {
         return None;
@@ -1782,9 +1776,6 @@ pub(crate) fn marker_coordinates(payload: &[u8], offset: usize) -> Option<Finite
     }
     if let Some(coordinates) = legacy_declared_handle_coordinates(payload, offset) {
         return Some(coordinates);
-    }
-    if let Some([center, _, _]) = inline_arc_coordinates(payload, offset) {
-        return Some(center);
     }
     if let Some(coordinates) = shifted_geometry_locus_coordinates(payload, offset) {
         return Some(coordinates);
@@ -2233,12 +2224,7 @@ pub(super) fn compact_legacy_code_two_profile_point_coordinates(
             code_two::SELECTOR,
             code_two::COORDINATE_TAG,
         ) != Some(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        || slice_at(
-            payload,
-            offset,
-            code_two::COORDINATE_TAG,
-            code_two::COORDINATE_FIRST,
-        ) != Some(&[0x1e, 0x00])
+        || !tagged_point_tag_at(payload, offset, code_two::COORDINATE_TAG)
         || slice_at(
             payload,
             offset,
@@ -2301,7 +2287,7 @@ pub(super) fn geometry_point_tail(
     let Some(at) = offset.checked_add(tag) else {
         return false;
     };
-    slice_at(payload, at, 0, 2) == Some(&[0x1e, 0x00])
+    tagged_point_tag_at(payload, offset, tag)
         && u32_at(payload, at, 18).is_some_and(state)
         && slice_at(payload, at, 22, 28) == Some(&between)
         && slice_at(payload, at, 28, 32) == Some(&(-2i32).to_le_bytes())
@@ -3053,11 +3039,7 @@ fn compact_legacy_profile_vertex(payload: &[u8], offset: usize) -> bool {
 fn packed_legacy_profile_vertex(payload: &[u8], offset: usize) -> bool {
     packed_legacy_marker_body(payload, offset)
         && marker_profile_curve_role(payload, offset) == Some(1)
-        && slice_at(payload, offset, 48, 50) == Some(&[0x1e, 0x00])
-        && offset
-            .checked_add(50)
-            .and_then(|at| finite_coordinate_pair(payload, at))
-            .is_some()
+        && tagged_point_pair_at(payload, offset, 48).is_some()
 }
 
 pub(crate) fn marker_object_index(payload: &[u8], offset: usize) -> Option<u32> {

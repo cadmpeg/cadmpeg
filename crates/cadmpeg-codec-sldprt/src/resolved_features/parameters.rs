@@ -208,11 +208,21 @@ impl<'l, 'f> LaneScalars<'l, 'f> {
         })
     }
 
+    pub(crate) fn resolved_unit(
+        &self,
+        scalar_id: &str,
+        feature: &crate::records::Feature,
+        name: &str,
+    ) -> Option<ScalarUnit> {
+        self.unit(scalar_id)
+            .or_else(|| scalar_unit_from_feature_parameter(feature, name))
+    }
+
     pub(crate) fn keeps_value_only(
+        &self,
         scalar: &FeatureInputScalar,
         feature: &crate::records::Feature,
         name: &str,
-        unit: Option<ScalarUnit>,
         is_count: bool,
     ) -> bool {
         if is_count {
@@ -221,7 +231,7 @@ impl<'l, 'f> LaneScalars<'l, 'f> {
         let Some(thin_unit) = thin_revolve_scalar_unit(feature, name) else {
             return false;
         };
-        if let Some(unit) = unit {
+        if let Some(unit) = self.resolved_unit(scalar.id.as_str(), feature, name) {
             return unit == thin_unit;
         }
         match scalar.archive_class {
@@ -355,20 +365,11 @@ pub(crate) fn enrich_parameters<'a>(
                         ScalarUnit::Count
                     } else {
                         lane_scalars
-                            .unit(scalar.id.as_str())
-                            .or_else(|| scalar_unit_from_feature_parameter(feature, name))
+                            .resolved_unit(scalar.id.as_str(), feature, name)
                             .unwrap_or(ScalarUnit::Native)
                     };
                     if value_only
-                        && !LaneScalars::keeps_value_only(
-                            scalar,
-                            feature,
-                            name,
-                            lane_scalars
-                                .unit(scalar.id.as_str())
-                                .or_else(|| scalar_unit_from_feature_parameter(feature, name)),
-                            count.is_some(),
-                        )
+                        && !lane_scalars.keeps_value_only(scalar, feature, name, count.is_some())
                     {
                         let previously_recovered = self_contained
                             && matches!(
