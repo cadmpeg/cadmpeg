@@ -588,7 +588,7 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
     );
 }
 
-fn revolve_with_axis(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+fn revolve_with_axis(mut edit: impl FnMut(&mut Value)) -> Vec<u8> {
     changed_fixture(&fixture("revolve"), |response| {
         let sketch = response["features"][0]["featureId"]
             .as_str()
