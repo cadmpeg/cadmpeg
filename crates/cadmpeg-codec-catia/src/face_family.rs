@@ -82,6 +82,8 @@ pub(crate) struct FaceFamilies {
     copied: HashSet<FaceId>,
     /// The population that states each standard body.
     bodies: HashMap<BodyId, u32>,
+    /// The `cgm_allocation_end` linking each E5 body to its `3DRep` span.
+    e5_allocations: HashMap<BodyId, u32>,
     pub(crate) population_starts: Vec<usize>,
 }
 
@@ -110,6 +112,14 @@ impl FaceFamilies {
 
     pub(crate) fn body_population(&self, id: &BodyId) -> Option<usize> {
         usize::try_from(*self.bodies.get(id)?).ok()
+    }
+
+    pub(crate) fn record_e5_allocation(&mut self, id: BodyId, allocation_end: u32) {
+        self.e5_allocations.insert(id, allocation_end);
+    }
+
+    pub(crate) fn e5_allocation(&self, id: &BodyId) -> Option<u32> {
+        self.e5_allocations.get(id).copied()
     }
 
     pub(crate) fn record_copied(&mut self, id: FaceId) {
