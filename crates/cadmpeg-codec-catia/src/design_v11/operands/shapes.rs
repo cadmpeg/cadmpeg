@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::selection::{Continuity, Propagation};
 use cadmpeg_ir::scalar::Length;
 
-use super::{Domain, Reader, TurnEnd, Value, OPERAND_CLASSES};
+use super::{Domain, Reader, TurnEnd, OPERAND_CLASSES};
 use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
