@@ -5,8 +5,7 @@ use super::{
     boundary_curve, e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep,
     equivalent_e5_curve_carriers, finite_pair, fixture_carrier, fixture_pcurve_on_surface,
     jet_pcurve, positive, quintic_jet_pcurve, rational_pcurve_arc, CurveGeometry, PcurveGeometry,
-    PcurveNurbs, Point2, Point3, SolvedCurveGeometry, SurfaceGeometry, Vector3,
-    EPS_E5_DECODE_EXACT_GEOMETRY,
+    PcurveNurbs, Point2, Point3, SolvedCurveGeometry, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
 };
 use crate::families::e5::graph::{E5Pcurve, E5PcurveKind};
 use crate::test_support::test_geometry::{
