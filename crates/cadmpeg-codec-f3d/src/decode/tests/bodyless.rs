@@ -99,6 +99,7 @@ fn a_design_without_a_body_source_has_a_final_empty_body_set() {
         model_body_maps_explicitly_empty: false,
         has_appearance: false,
         decoded_appearances: 0,
+        material_losses: Vec::new(),
         mesh_projection: super::super::MeshProjection {
             count: 0,
             unjoined: 0,
