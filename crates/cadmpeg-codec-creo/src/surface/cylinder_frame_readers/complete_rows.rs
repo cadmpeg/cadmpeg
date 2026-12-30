@@ -117,7 +117,7 @@ impl Envelope {
     fn agrees(&self, frame: PositionalCylinderFrame) -> bool {
         let [lower, upper] = self.angular;
         let span = upper - lower;
-        if !super::super::angular_interval_valid(self.angular) {
+        if span <= 0.0 || span > std::f64::consts::TAU + EPS_ANGULAR_LIMITS {
             return false;
         }
         let [first, second] = self.corners;

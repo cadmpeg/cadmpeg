@@ -457,53 +457,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     let tail = body.get(cursor..)?;
     (tail.is_empty() || psb::is_entity_reference(tail)).then_some(())?;
 
-    let parameter_span = (second_parameter - first_parameter).abs();
-    let mut spans =
-        std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
-    let scale = corners
-        .iter()
-        .flatten()
-        .filter_map(|value| *value)
-        .chain([first_parameter, second_parameter])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-    let close =
-        |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let axis_index = crate::uniqueness::exactly_one(
-        (0..3).filter(|axis| spans[*axis].is_some_and(|span| close(span.abs(), parameter_span))),
-    )?;
-    let [first_radial, second_radial] = match axis_index {
-        0 => [1, 2],
-        1 => [0, 2],
-        2 => [0, 1],
-        _ => return None,
-    };
-    match (spans[first_radial], spans[second_radial]) {
-        (Some(first), Some(second)) => close(first.abs(), second.abs()).then_some(())?,
-        (Some(known), None) => spans[second_radial] = Some(known),
-        (None, Some(known)) => spans[first_radial] = Some(known),
-        (None, None) => return None,
-    }
-    for radial_axis in [first_radial, second_radial] {
-        match corners.map(|corner| corner[radial_axis]) {
-            [None, Some(second)] => corners[0][radial_axis] = Some(second - spans[radial_axis]?),
-            [Some(first), None] => corners[1][radial_axis] = Some(first + spans[radial_axis]?),
-            [Some(_), Some(_)] => {}
-            [None, None] => return None,
-        }
-    }
-    let complete_corner = |[x, y, z]: [Option<f64>; 3]| Some([x?, y?, z?]);
-    let corners = [complete_corner(corners[0])?, complete_corner(corners[1])?];
-    let radius = f64::midpoint(spans[first_radial]?.abs(), spans[second_radial]?.abs());
-    (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-
-    let (first_axial, second_axial, axis_sign) = axial_origin_and_sign(
-        corners,
-        axis_index,
-        [first_parameter, second_parameter],
-        close,
-    )?;
+    let interval = CornerInterval::solve(corners, [first_parameter, second_parameter])?;
     let transverse_maxima = match [first_selector, second_selector] {
         [0x12, 0x11] => [true, true],
         [0x11, 0x14] => [true, false],
@@ -511,16 +465,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
         [0x13, 0x12] => [false, true],
         _ => return None,
     };
-    cylinder_frame_from_corner_extrema(
-        corners,
-        (
-            axis_index,
-            axis_sign,
-            f64::midpoint(first_axial, second_axial),
-        ),
-        ([first_radial, second_radial], transverse_maxima),
-        (radius, parameter_span),
-    )
+    interval.frame(transverse_maxima)
 }
 
 fn axial_origin_and_sign(
@@ -547,26 +492,102 @@ fn axial_origin_and_sign(
     )
 }
 
-fn cylinder_frame_from_corner_extrema(
+/// An axis-aligned cylinder from a parameter span and two box corners, before a
+/// layout selects the extrema of its transverse origin.
+struct CornerInterval {
     corners: [[f64; 3]; 2],
-    (axis_index, axis_sign, axial_origin): (usize, f64, f64),
-    (radial_axes, radial_maxima): ([usize; 2], [bool; 2]),
-    (radius, parameter_span): (f64, f64),
-) -> Option<PositionalCylinderFrame> {
-    let mut origin = [0.0; 3];
-    origin[axis_index] = axial_origin;
-    for (radial_axis, take_maximum) in radial_axes.into_iter().zip(radial_maxima) {
-        origin[radial_axis] = if take_maximum {
-            corners[0][radial_axis].max(corners[1][radial_axis])
-        } else {
-            corners[0][radial_axis].min(corners[1][radial_axis])
+    axis_index: usize,
+    axis_sign: f64,
+    axial_origin: f64,
+    radial_axes: [usize; 2],
+    radius: f64,
+    parameter_span: f64,
+}
+
+impl CornerInterval {
+    /// A radial coordinate that is absent from one corner follows from the span
+    /// of the other radial axis.
+    fn solve(mut corners: [[Option<f64>; 3]; 2], parameters: [f64; 2]) -> Option<Self> {
+        let parameter_span = (parameters[1] - parameters[0]).abs();
+        let mut spans =
+            std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
+        let scale = corners
+            .iter()
+            .flatten()
+            .filter_map(|value| *value)
+            .chain(parameters)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
+        let close =
+            |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
+        let axis_index =
+            crate::uniqueness::exactly_one((0..3).filter(|axis| {
+                spans[*axis].is_some_and(|span| close(span.abs(), parameter_span))
+            }))?;
+        let radial_axes = match axis_index {
+            0 => [1, 2],
+            1 => [0, 2],
+            2 => [0, 1],
+            _ => return None,
         };
+        let [first_radial, second_radial] = radial_axes;
+        match (spans[first_radial], spans[second_radial]) {
+            (Some(first), Some(second)) => close(first.abs(), second.abs()).then_some(())?,
+            (Some(known), None) => spans[second_radial] = Some(known),
+            (None, Some(known)) => spans[first_radial] = Some(known),
+            (None, None) => return None,
+        }
+        for radial_axis in radial_axes {
+            match corners.map(|corner| corner[radial_axis]) {
+                [None, Some(second)] => {
+                    corners[0][radial_axis] = Some(second - spans[radial_axis]?);
+                }
+                [Some(first), None] => corners[1][radial_axis] = Some(first + spans[radial_axis]?),
+                [Some(_), Some(_)] => {}
+                [None, None] => return None,
+            }
+        }
+        let complete_corner = |[x, y, z]: [Option<f64>; 3]| Some([x?, y?, z?]);
+        let corners = [complete_corner(corners[0])?, complete_corner(corners[1])?];
+        let radius = f64::midpoint(spans[first_radial]?.abs(), spans[second_radial]?.abs());
+        (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
+        let (first_axial, second_axial, axis_sign) =
+            axial_origin_and_sign(corners, axis_index, parameters, close)?;
+        Some(Self {
+            corners,
+            axis_index,
+            axis_sign,
+            axial_origin: f64::midpoint(first_axial, second_axial),
+            radial_axes,
+            radius,
+            parameter_span,
+        })
     }
-    let mut axis = [0.0; 3];
-    axis[axis_index] = axis_sign;
-    let mut ref_direction = [0.0; 3];
-    ref_direction[radial_axes[0]] = 1.0;
-    PositionalCylinderFrame::new(origin, axis, ref_direction, radius, Some(parameter_span))
+
+    fn frame(&self, radial_maxima: [bool; 2]) -> Option<PositionalCylinderFrame> {
+        let corners = self.corners;
+        let mut origin = [0.0; 3];
+        origin[self.axis_index] = self.axial_origin;
+        for (radial_axis, take_maximum) in self.radial_axes.into_iter().zip(radial_maxima) {
+            origin[radial_axis] = if take_maximum {
+                corners[0][radial_axis].max(corners[1][radial_axis])
+            } else {
+                corners[0][radial_axis].min(corners[1][radial_axis])
+            };
+        }
+        let mut axis = [0.0; 3];
+        axis[self.axis_index] = self.axis_sign;
+        let mut ref_direction = [0.0; 3];
+        ref_direction[self.radial_axes[0]] = 1.0;
+        PositionalCylinderFrame::new(
+            origin,
+            axis,
+            ref_direction,
+            self.radius,
+            Some(self.parameter_span),
+        )
+    }
 }
 
 pub(super) fn decode_type24_axial_interval_corner_candidates(
@@ -598,51 +619,15 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
     }
     (cursor == body.len()).then_some(())?;
 
-    let parameter_span = (second_parameter - first_parameter).abs();
-    let spans = std::array::from_fn::<_, 3, _>(|axis| corners[1][axis] - corners[0][axis]);
-    let scale = corners
-        .iter()
-        .flatten()
-        .chain([first_parameter, second_parameter].iter())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-    let close =
-        |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let axis_index = crate::uniqueness::exactly_one(
-        (0..3).filter(|axis| close(spans[*axis].abs(), parameter_span)),
-    )?;
-    let radial_axes = match axis_index {
-        0 => [1, 2],
-        1 => [0, 2],
-        2 => [0, 1],
-        _ => return None,
-    };
-    let [first_radial, second_radial] = radial_axes;
-    close(spans[first_radial].abs(), spans[second_radial].abs()).then_some(())?;
-    let radius = f64::midpoint(spans[first_radial].abs(), spans[second_radial].abs());
-    (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-
-    let (first_axial, second_axial, axis_sign) = axial_origin_and_sign(
-        corners,
-        axis_index,
+    let interval = CornerInterval::solve(
+        corners.map(|corner| corner.map(Some)),
         [first_parameter, second_parameter],
-        close,
     )?;
-    let axial_origin = f64::midpoint(first_axial, second_axial);
-    let frame = |radial_maxima: [bool; 2]| {
-        cylinder_frame_from_corner_extrema(
-            corners,
-            (axis_index, axis_sign, axial_origin),
-            (radial_axes, radial_maxima),
-            (radius, parameter_span),
-        )
-    };
     Some([
-        frame([true, true])?,
-        frame([true, false])?,
-        frame([false, false])?,
-        frame([false, true])?,
+        interval.frame([true, true])?,
+        interval.frame([true, false])?,
+        interval.frame([false, false])?,
+        interval.frame([false, true])?,
     ])
 }
 
