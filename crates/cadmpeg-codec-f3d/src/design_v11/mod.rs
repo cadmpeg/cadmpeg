@@ -1085,6 +1085,7 @@ pub(crate) fn project(
                         bound_move_faces: &bound_move_faces,
                     },
                     head_consumed: &projection.head_consumed,
+                    head_working: &projection.head_working,
                     placed_sources: &placed_sources,
                 },
                 &ctx.policy().limits,
