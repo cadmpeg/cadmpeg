@@ -56,6 +56,8 @@ pub(super) struct Foreign {
 pub(super) struct Out {
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
+    /// The sketches of the circular patterns whose center handle names no point at the center.
+    pattern_centers: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -667,6 +669,18 @@ impl Out {
                 self.fill_patterns.len(),
                 NamedCount::of(features),
             )));
+        }
+        if !self.pattern_centers.is_empty() {
+            let features = self.pattern_centers.iter();
+            notes.push(
+                SldprtLossCode::DesignSketchPatternCenterAssumed.note(format!(
+                "{} circular patterns of sketches name no center point that stands where their \
+                 copies turn about; each is assumed to turn about the point of its sketch, or its \
+                 origin, that stands there: {}",
+                self.pattern_centers.len(),
+                NamedCount::of(features),
+            )),
+            );
         }
         if !self.deformations.is_empty() {
             let features = self.deformations.iter();

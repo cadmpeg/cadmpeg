@@ -6,10 +6,9 @@
 //! `UGS::SKETCH_new_sketch`, planar sketch `Line`/`ARC`/`POINT` entities, and
 //! `DatumAxis`/`DatumPlane` records).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
@@ -162,131 +161,38 @@ fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
 /// Object offsets are relative to `section_start + 15` (immediately following
 /// the 15-byte `OM` prefix).
 #[derive(Debug)]
-pub(crate) struct ModelObjectTable<'a> {
-    section: &'a [u8],
-    section_file_offset: u64,
-    offsets: Vec<u32>,
-    object_ids: Vec<u32>,
-    by_oid: BTreeMap<u32, usize>,
-}
-
-fn find_monotone_object_table(
-    section: &[u8],
-    max_off_u32: u32,
-    min_tail: usize,
-    allow_exact_count: bool,
-) -> Option<(usize, usize, usize, usize)> {
-    let mut best: Option<(usize, usize, usize, usize)> = None;
-    let mut at = 16;
-    while at + min_tail <= section.len() {
-        let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
-            break;
-        };
-        let zero_pos = at + rel;
-        let offs_start = zero_pos + 4;
-        let Some(first) = View::u32_le_at(section, offs_start) else {
-            break;
-        };
-        let Some(second) = View::u32_le_at(section, offs_start + 4) else {
-            break;
-        };
-        if first > 0 && first <= second && second <= max_off_u32 {
-            let mut cursor = offs_start;
-            let mut prev = first;
-            let mut run = 0usize;
-            while let Some(value) = View::u32_le_at(section, cursor) {
-                if value >= prev && value <= max_off_u32 {
-                    prev = value;
-                    run += 1;
-                    cursor += 4;
-                } else {
-                    break;
-                }
-            }
-            if run >= 2 {
-                if let Some(count_u32) = View::u32_le_at(section, cursor) {
-                    let count = cadmpeg_core::decode::index_from_u32(count_u32);
-                    let ids_start = cursor + 4;
-                    let ids_end = count
-                        .checked_mul(4)
-                        .and_then(|bytes| ids_start.checked_add(bytes));
-                    let run_ok =
-                        run == count + 1 || run == count + 2 || (allow_exact_count && run == count);
-                    if count >= 1 && run_ok && ids_end.is_some_and(|end| end <= section.len()) {
-                        if best.is_none_or(|(best_count, ..)| count > best_count) {
-                            best = Some((count, offs_start, run, ids_start));
-                        }
-                        at = ids_end.unwrap_or(section.len());
-                        continue;
-                    }
-                }
-            }
-            at = offs_start;
-        } else {
-            at = zero_pos + 1;
-        }
-    }
-    best
-}
+pub(crate) struct ModelObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
 impl<'a> ModelObjectTable<'a> {
     /// Locates the largest valid monotone object-offset and object-ID table
     /// inside a framed OM section.
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
-        let section = span.bytes;
-        let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
-        let max_off_u32 = u32::try_from(max_off).ok()?;
-        let (count, offs_start, run, ids_start) =
-            find_monotone_object_table(section, max_off_u32, 16, false)?;
-        let mut offsets = Vec::with_capacity(run);
-        for index in 0..run {
-            offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
-        }
-        let mut object_ids = Vec::with_capacity(count);
-        let mut by_oid = BTreeMap::new();
-        for index in 0..count {
-            let oid = View::u32_le_at(section, ids_start + index * 4)?;
-            object_ids.push(oid);
-            by_oid.entry(oid).or_insert(index);
-        }
-        Some(Self {
-            section,
-            section_file_offset: span.file_offset,
-            offsets,
-            object_ids,
-            by_oid,
-        })
+        super::index_table::FixedObjectTable::parse(
+            span.bytes,
+            span.file_offset,
+            OM_OBJECT_BASE_OFFSET,
+            16,
+            false,
+        )
+        .map(Self)
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.object_ids.len()
+        self.0.len()
     }
 
     /// Returns the object byte slice and its absolute file offset.
     pub(crate) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
-        if index >= self.object_ids.len() {
-            return None;
-        }
-        let start = OM_OBJECT_BASE_OFFSET.checked_add(cadmpeg_core::decode::index_from_u32(
-            *self.offsets.get(index)?,
-        ))?;
-        let end = OM_OBJECT_BASE_OFFSET.checked_add(cadmpeg_core::decode::index_from_u32(
-            *self.offsets.get(index + 1)?,
-        ))?;
-        let bytes = self.section.get(start..end)?;
-        let file_offset = self
-            .section_file_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(start))?;
-        Some((bytes, file_offset))
+        self.0.object(index)
     }
 
     pub(crate) fn object_id(&self, index: usize) -> Option<u32> {
-        self.object_ids.get(index).copied()
+        self.0.object_id(index)
     }
 
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
-        self.by_oid.get(&oid).copied()
+        self.0.index_by_oid(oid)
     }
 }
 
@@ -296,52 +202,28 @@ impl<'a> ModelObjectTable<'a> {
 /// offset) and shift object starts by one byte relative to `model` sections
 /// (`section_start + 14`).
 #[derive(Debug)]
-pub(crate) struct ExpressionObjectTable<'a> {
-    section: &'a [u8],
-    offsets: Vec<u32>,
-    by_oid: BTreeMap<u32, usize>,
-}
+pub(crate) struct ExpressionObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
 impl<'a> ExpressionObjectTable<'a> {
     /// Parses an `expressions` OM section when it declares `UGS::EXP_expression`.
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
-        let section = span.bytes;
-        find(section, b"UGS::EXP_expression")?;
-        let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
-        let max_off_u32 = u32::try_from(max_off).ok()?;
-        let (count, offs_start, run, ids_start) =
-            find_monotone_object_table(section, max_off_u32, 12, true)?;
-        let mut offsets = Vec::with_capacity(run.max(count + 1));
-        for index in 0..run {
-            offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
-        }
-        if run == count {
-            offsets.push(max_off_u32);
-        }
-        let mut by_oid = BTreeMap::new();
-        for index in 0..count {
-            let oid = View::u32_le_at(section, ids_start + index * 4)?;
-            by_oid.entry(oid).or_insert(index);
-        }
-        Some(Self {
-            section,
-            offsets,
-            by_oid,
-        })
+        find(span.bytes, b"UGS::EXP_expression")?;
+        super::index_table::FixedObjectTable::parse(
+            span.bytes,
+            span.file_offset,
+            EXPRESSION_OBJECT_BASE_OFFSET,
+            12,
+            true,
+        )
+        .map(Self)
     }
 
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
-        self.by_oid.get(&oid).copied()
+        self.0.index_by_oid(oid)
     }
 
     fn object_bytes(&self, index: usize) -> Option<&'a [u8]> {
-        let start = EXPRESSION_OBJECT_BASE_OFFSET.checked_add(
-            cadmpeg_core::decode::index_from_u32(*self.offsets.get(index)?),
-        )?;
-        let end = OM_OBJECT_BASE_OFFSET.checked_add(cadmpeg_core::decode::index_from_u32(
-            *self.offsets.get(index + 1)?,
-        ))?;
-        self.section.get(start..end)
+        self.0.object(index).map(|(bytes, _)| bytes)
     }
 
     /// Reads the ASCII expression name (`04 <len> <name> 00`) from an expression

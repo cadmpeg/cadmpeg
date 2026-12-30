@@ -3,6 +3,7 @@ use super::*;
 use crate::carchive::reader::{WalkedOffset, WalkedRow};
 use crate::test_support::records::feature_lane;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
@@ -396,6 +397,49 @@ mod projection {
         ));
     }
 
+    /// The definition of the tangency row of the fixture with flag `0`, code `code` and the lines
+    /// `cells`, or its own operands where there are none.
+    fn recoded(
+        fixture: &mut Fixture,
+        code: u32,
+        cells: Option<[u16; 2]>,
+    ) -> SketchConstraintDefinitionInput {
+        let [_, tangent, ..] = fixture.rows;
+        let mut payload = fixture.lane.native_payload.to_vec();
+        payload[tangent..tangent + 4].copy_from_slice(&code.to_le_bytes());
+        payload[tangent + 6..tangent + 8].copy_from_slice(&[0, 0]);
+        for (cell, slot) in cells.into_iter().flatten().enumerate() {
+            let at = tangent + 14 + 12 * cell;
+            payload[at..at + 2].copy_from_slice(&LINE_TAG.to_le_bytes());
+            payload[at + 2..at + 4].copy_from_slice(&slot.to_le_bytes());
+        }
+        fixture.lane.native_payload = payload.into();
+        let mut constraints = Vec::new();
+        project(fixture, &mut constraints);
+        by_row(&constraints, tangent).definition.kind().clone()
+    }
+
+    /// `docs/formats/sldprt.md`, "relation rows": code `62` is a tangency, and code `56` joins two
+    /// pieces of one carrier.
+    #[test]
+    fn a_tangency_at_an_end_and_two_pieces_of_a_line_are_typed() {
+        use SketchConstraintDefinitionInput as Def;
+        let mut fixture = fixture();
+        let tangent = recoded(&mut fixture, EQUAL_TANGENT, None);
+        assert!(matches!(tangent, Def::Tangent { .. }), "{tangent:?}");
+        let corner = recoded(&mut fixture, INTERSECTION, Some([0, 1]));
+        assert!(matches!(corner, Def::Native { .. }), "{corner:?}");
+        let mut lines = fixture.entities.iter_mut();
+        let second = lines.find(|entity| entity.id().as_str().ends_with(":l1"));
+        let line = SketchGeometryDefinition::Line {
+            start: Point2::new(5.0, 0.0),
+            end: Point2::new(20.0, 0.0),
+        };
+        second.unwrap().geometry = SketchGeometry::try_from(line).unwrap();
+        let pieces = recoded(&mut fixture, INTERSECTION, Some([0, 1]));
+        assert!(matches!(pieces, Def::Collinear { .. }), "{pieces:?}");
+    }
+
     #[test]
     fn a_row_names_a_curve_record_without_a_marker() {
         let mut fixture = fixture();
@@ -518,4 +562,53 @@ fn an_offset_is_sized_by_the_dimension_that_the_sketch_applies() {
     let (other, own) = (offset("D1", false), offset("D2", true));
     assert_eq!(sized(&[other.clone(), own]), Some("D2".to_owned()));
     assert_eq!(sized(&[other]), None);
+}
+
+#[test]
+fn a_point_can_halve_an_arc() {
+    let operand = |kind, name: &str| {
+        let entity = mint::<SketchEntityId>(&format!("synthetic:test:id#{name}"));
+        Resolved {
+            kind: Some(kind),
+            tag: HandleTag::Declared(String::new()),
+            slot: 0,
+            record: None,
+            marker: None,
+            locus: Some(SketchLocus::Entity(entity.clone())),
+            entity: Some(entity),
+        }
+    };
+    let midpoint = Some(SketchConstraintDefinitionInput::Midpoint {
+        point: SketchLocus::Entity(mint("synthetic:test:id#point")),
+        entity: mint("synthetic:test:id#curve"),
+    });
+    for kind in [ArrayKind::Line, ArrayKind::Arc] {
+        let operands = [operand(ArrayKind::Point, "point"), operand(kind, "curve")];
+        assert_eq!(typed_definition(12, &operands), midpoint);
+        let [point, curve] = operands;
+        assert_eq!(typed_definition(12, &[curve, point]), midpoint);
+    }
+}
+
+/// The class map of a lane holds no wide class tag, and the walk reads the class of its object.
+#[test]
+fn a_wide_handle_tag_takes_the_class_that_the_walk_reads() {
+    let mut payload = Vec::new();
+    push_fields(&mut payload, "u32:32 u32:2");
+    let cells = payload.len();
+    push_fields(&mut payload, "u16:32767 u32:2147523631 u16:4 i32:-1 u32:0");
+    let row = WalkedRow {
+        at: 0,
+        cells,
+        place: None,
+        applied: true,
+        index: 0,
+        operands: vec![("sgSplineHandle".to_owned(), Some(4))],
+    };
+    let row = RelationRow::walked(&payload, &row, &[]).unwrap();
+    let [operand] = &row.operands[..] else {
+        panic!("one operand");
+    };
+    let kind = operand_kind(operand, &HashMap::new(), None);
+    assert_eq!((kind, operand.slot), (Some(ArrayKind::Spline), 4));
 }

@@ -1820,12 +1820,25 @@ fn decode_container<'a>(
             losses.push(loss);
         }
         losses.extend(crate::feature::thicken_operand_losses(read));
-        let partial_shells = projected_operations
+        let (full_shells, native_face_shells) = projected_operations
             .values()
             .filter(|operation| matches!(operation, Operation::Shell { .. }))
-            .count();
-        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(partial_shells, |partial_shells| format!(
-                "Transferred {partial_shells} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
+            .fold((0_usize, 0_usize), |(full, native), operation| {
+                if operation
+                    .all_faces()
+                    .into_iter()
+                    .any(crate::feature::face_selection::has_native_face)
+                {
+                    (full, native + 1)
+                } else {
+                    (full + 1, native)
+                }
+            });
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(full_shells, |count| format!(
+                "Transferred {count} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
+            )));
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(native_face_shells, |count| format!(
+                "Transferred {count} Inventor shell operation(s) with wall thickness and direction where read; unresolved removed-face or override selections and corner and intersection controls remain native."
             )));
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),

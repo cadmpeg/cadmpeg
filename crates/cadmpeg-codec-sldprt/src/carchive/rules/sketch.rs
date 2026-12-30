@@ -1405,7 +1405,10 @@ fn dimension_groups(reader: &mut Reader<'_>, walked: &mut WalkedSketch) -> Res<u
                 .is_some_and(|index| !reader.known.contains_key(&index));
             if !unknown && !isdim(reader, reader.p)? {
                 if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
-                    walked.rows.push(core(reader, gi)?);
+                    walked.rows.push(WalkedRow {
+                        place: Some((gi, usize::from(i))),
+                        ..core(reader, gi)?
+                    });
                     ndims += 1;
                     continue;
                 }
@@ -1631,8 +1634,10 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.expect_bytes(&[0, 0], "polygon u16 0")?;
     let form = WalkedForm::Polygon {
         ordinal,
+        sides: instances,
         circle,
         center,
+        at,
     };
     let count = None;
     Ok((gi, Rel::Group(WalkedEntry { id, count, form })))
@@ -7636,6 +7641,7 @@ pub(crate) fn slot(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     let sid = r.u32()?;
     let blk = r.p;
+    r.slots.push(blk);
     let len = SLOT_BLOCKS
         .into_iter()
         .find(|&len| r.tagged_class_at(blk + len).is_some())

@@ -1,0 +1,710 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Dictionaries, extension dictionaries, `XRECORD` payloads, `DICTIONARYVAR`,
+//! `APPID`, extended entity data (`EED`), reactors, header variables, and
+//! document/custom properties.
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::{NativeField, NativeRecord, NativeToken};
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::bits::BitError;
+use crate::dialect::DwgVersion;
+use crate::entities::notes::{eed_items, EedItem};
+use crate::ids::ObjectKey;
+use crate::model::{AppIdEntry, DwgDatabase, ObjectPayload, XRecordData};
+use crate::record::RecordStreams;
+
+use super::blocks::push_attr;
+use super::{
+    charge_native_records, read_common_table_flags, DocumentProperties, HandleTargets,
+    MAX_NATIVE_STRUCTURE_RECORDS, MAX_RESBUF_BYTES,
+};
+
+/// Decoded resbuf entry extracted from `XRECORD` or `EED` byte streams.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ResbufValue {
+    Text(String),
+    Int16(i16),
+    Int32(i32),
+    Float(f64),
+    Point3([f64; 3]),
+    HandleHex(String),
+    BinaryHex(String),
+}
+
+/// Parses an `APPID` table record (`0x43`) with the verified
+/// `COMMON_TABLE_FLAGS` field order and version split.
+pub(crate) fn parse_appid(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
+    let common = read_common_table_flags(rec)?;
+    let _unknown = rec.data.read_rc()?;
+    Ok(ObjectPayload::AppId(Box::new(AppIdEntry {
+        key: Some(ObjectKey::Handle(rec.common.handle())),
+        name: common.name,
+    })))
+}
+
+/// Parses an `XRECORD` object (`0x4F`), preserving raw resbuf bytes and all
+/// trailing object-ID handles (stopping when fewer than 8 padding bits remain).
+pub(crate) fn parse_xrecord(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload, BitError> {
+    let data_bytes = usize::try_from(rec.data.read_bl()?).map_err(|_| BitError::InvalidLength)?;
+    if data_bytes > MAX_RESBUF_BYTES || data_bytes > rec.raw_bytes.len() {
+        return Err(BitError::InvalidLength);
+    }
+    let raw_bytes = rec.data.read_bytes(data_bytes)?;
+    let cloning = if rec.version.is_at_least_r2000() {
+        Some(rec.data.read_bs()?)
+    } else {
+        None
+    };
+    let mut objid_handles = Vec::new();
+    while rec.handles.remaining() >= 8 {
+        objid_handles.push(rec.read_handle()?);
+    }
+    Ok(ObjectPayload::XRecord(Box::new(XRecordData {
+        raw_bytes,
+        cloning,
+        objid_handles,
+    })))
+}
+
+/// Decodes a compact `EED` (extended entity data) byte payload using the
+/// shared annotation EED parser. Returns `None` if empty or malformed.
+pub(crate) fn decode_eed_bytes(
+    bytes: &[u8],
+    version: DwgVersion,
+    codepage: u16,
+) -> Option<Vec<ResbufValue>> {
+    let items = eed_items(bytes, version, codepage);
+    if items.is_empty() {
+        return None;
+    }
+    let out = items
+        .into_iter()
+        .map(|item| match item {
+            EedItem::String(s) => ResbufValue::Text(s),
+            EedItem::Control(v) => ResbufValue::Text(if v == 0 {
+                "{".to_owned()
+            } else {
+                "}".to_owned()
+            }),
+            EedItem::Handle(h) => ResbufValue::HandleHex(format!("{h:016x}")),
+            EedItem::Real(v) => ResbufValue::Float(v),
+            EedItem::Point(p) => ResbufValue::Point3(p),
+            EedItem::Int16(v) => ResbufValue::Int16(v),
+            EedItem::Int32(v) => ResbufValue::Int32(v),
+            EedItem::Binary(b) => {
+                ResbufValue::BinaryHex(NativeBytes::new(b.as_slice()).to_string())
+            }
+        })
+        .collect();
+    Some(out)
+}
+
+fn resolve_attr_target(handle: u64, targets: &HandleTargets) -> Option<AttributeTarget> {
+    if let Some(def) = targets.definitions.get(&handle) {
+        return Some(AttributeTarget::ProductDefinition(def.clone()));
+    }
+    if let Some(occs) = targets.occurrences.get(&handle) {
+        if let Some(first) = occs.first() {
+            return Some(AttributeTarget::Occurrence(first.clone()));
+        }
+    }
+    if let Some(bodies) = targets.bodies.get(&handle) {
+        if let Some(first) = bodies.first() {
+            return Some(AttributeTarget::Body(first.clone()));
+        }
+    }
+    if let Some(d) = targets.drawings.get(&handle) {
+        return Some(AttributeTarget::Drawing(d.clone()));
+    }
+    if let Some(p) = targets.pmi.get(&handle) {
+        return Some(AttributeTarget::Pmi(p.clone()));
+    }
+    if let Some(t) = targets.tessellations.get(&handle) {
+        return Some(AttributeTarget::Tessellation(t.clone()));
+    }
+    if let Some(l) = targets.layers.get(&handle) {
+        let arena = cadmpeg_core::text::NonBlankString::new("presentation_layers")?;
+        return Some(AttributeTarget::Record {
+            arena,
+            id: Identity::from(l.clone()),
+        });
+    }
+    None
+}
+
+/// Maps header variables, document/custom properties, dictionaries, extension
+/// dictionaries, `XRECORD`s, `DICTIONARYVAR` native records, and reactors into
+/// `ir`. EED and `DICTIONARYVAR` attribute binding run after annotations via
+/// [`bind_eed_and_dictvars`].
+pub(crate) fn map_header_dicts_and_extras(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    db: &DwgDatabase,
+    doc_props: &DocumentProperties,
+    _targets: &HandleTargets,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let mut attrs_out: Vec<SourceAttribute> = Vec::new();
+    let doc_key = ObjectKey::Handle(0);
+
+    // Header variables relevant to consumers of the model.
+    let h = &db.header;
+    let (units, _, _, _) = db.resolved_units();
+    push_attr(
+        ctx,
+        &mut attrs_out,
+        doc_key,
+        AttributeTarget::Document,
+        "dwg.header.units",
+        vec![
+            Some(AttributeValue::String(units.label().to_owned())),
+            h.insunits.map(|v| AttributeValue::Integer(i64::from(v))),
+            h.measurement.map(|v| AttributeValue::Integer(i64::from(v))),
+        ],
+    )?;
+    if let (Some(lu), Some(lp)) = (h.lunits, h.luprec) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.linear_format",
+            vec![
+                Some(AttributeValue::Integer(i64::from(lu))),
+                Some(AttributeValue::Integer(i64::from(lp))),
+            ],
+        )?;
+    }
+    if let (Some(au), Some(ap)) = (h.aunits, h.auprec) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.angular_format",
+            vec![
+                Some(AttributeValue::Integer(i64::from(au))),
+                Some(AttributeValue::Integer(i64::from(ap))),
+            ],
+        )?;
+    }
+    if let (Some(lo), Some(hi)) = (h.extmin, h.extmax) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.extents",
+            vec![AttributeValue::vector(lo), AttributeValue::vector(hi)],
+        )?;
+    }
+    if let (Some(lo), Some(hi)) = (h.limmin, h.limmax) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.limits",
+            vec![AttributeValue::vector(lo), AttributeValue::vector(hi)],
+        )?;
+    }
+    if let (Some(lo), Some(hi)) = (h.pextmin, h.pextmax) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.paper_extents",
+            vec![AttributeValue::vector(lo), AttributeValue::vector(hi)],
+        )?;
+    }
+    if let (Some(lo), Some(hi)) = (h.plimmin, h.plimmax) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.paper_limits",
+            vec![AttributeValue::vector(lo), AttributeValue::vector(hi)],
+        )?;
+    }
+    if let (Some(org), Some(xdir), Some(ydir)) = (h.ucsorg, h.ucsxdir, h.ucsydir) {
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            "dwg.header.ucs",
+            vec![
+                AttributeValue::vector(org),
+                AttributeValue::vector(xdir),
+                AttributeValue::vector(ydir),
+            ],
+        )?;
+    }
+    for (name, val) in [
+        (
+            "dwg.header.ltscale",
+            h.ltscale.and_then(AttributeValue::float),
+        ),
+        (
+            "dwg.header.celtscale",
+            h.celtscale.and_then(AttributeValue::float),
+        ),
+        (
+            "dwg.header.tilemode",
+            h.tilemode.map(AttributeValue::Boolean),
+        ),
+        (
+            "dwg.header.lwdisplay",
+            h.lwdisplay.map(AttributeValue::Boolean),
+        ),
+        (
+            "dwg.header.elevation",
+            h.elevation.and_then(AttributeValue::float),
+        ),
+        (
+            "dwg.header.pelevation",
+            h.pelevation.and_then(AttributeValue::float),
+        ),
+        (
+            "dwg.header.psvpscale",
+            h.psvpscale.and_then(AttributeValue::float),
+        ),
+        (
+            "dwg.header.clayer",
+            h.clayer
+                .and_then(|lh| db.resolve_handle(lh))
+                .and_then(|rec| match &rec.payload {
+                    ObjectPayload::Layer(layer) => Some(AttributeValue::String(layer.name.clone())),
+                    _ => None,
+                }),
+        ),
+        (
+            "dwg.header.pdmode",
+            h.pdmode.map(|v| AttributeValue::Integer(i64::from(v))),
+        ),
+        (
+            "dwg.header.pdsize",
+            h.pdsize.and_then(AttributeValue::float),
+        ),
+        (
+            "dwg.header.insbase",
+            h.insbase.and_then(AttributeValue::vector),
+        ),
+        (
+            "dwg.header.pinsbase",
+            h.pinsbase.and_then(AttributeValue::vector),
+        ),
+        (
+            "dwg.header.hyperlink_base",
+            h.hyperlink_base.clone().map(AttributeValue::String),
+        ),
+        (
+            "dwg.header.fingerprint_guid",
+            h.fingerprint_guid.clone().map(AttributeValue::String),
+        ),
+        (
+            "dwg.header.version_guid",
+            h.version_guid.clone().map(AttributeValue::String),
+        ),
+        (
+            "dwg.header.project_name",
+            h.project_name.clone().map(AttributeValue::String),
+        ),
+    ] {
+        if let Some(v) = val {
+            push_attr(
+                ctx,
+                &mut attrs_out,
+                doc_key,
+                AttributeTarget::Document,
+                name,
+                vec![Some(v)],
+            )?;
+        }
+    }
+
+    // Document SummaryInfo and custom properties.
+    for (name, val) in [
+        ("dwg.summary.title", &doc_props.title),
+        ("dwg.summary.subject", &doc_props.subject),
+        ("dwg.summary.author", &doc_props.author),
+        ("dwg.summary.keywords", &doc_props.keywords),
+        ("dwg.summary.comments", &doc_props.comments),
+        ("dwg.summary.last_saved_by", &doc_props.last_saved_by),
+        ("dwg.summary.revision_number", &doc_props.revision_number),
+        ("dwg.summary.hyperlink_base", &doc_props.hyperlink_base),
+    ] {
+        if let Some(s) = val {
+            push_attr(
+                ctx,
+                &mut attrs_out,
+                doc_key,
+                AttributeTarget::Document,
+                name,
+                vec![Some(AttributeValue::String(s.clone()))],
+            )?;
+        }
+    }
+    for (k, v) in &doc_props.custom_properties {
+        let name = format!("dwg.custom.{k}");
+        push_attr(
+            ctx,
+            &mut attrs_out,
+            doc_key,
+            AttributeTarget::Document,
+            &name,
+            vec![Some(AttributeValue::String(v.clone()))],
+        )?;
+    }
+
+    // Build APPID lookup for EED attribution.
+    let mut appid_names: BTreeMap<u64, &str> = BTreeMap::new();
+    for &idx in &db.appids {
+        let rec = &db.objects[idx.index()];
+        if let ObjectPayload::AppId(a) = &rec.payload {
+            appid_names.insert(rec.handle, a.name.as_str());
+        }
+    }
+
+    // Dictionaries, extension dictionaries, DICTIONARYVAR, XRECORD, and reactors.
+    let mut dict_records: Vec<NativeRecord> = Vec::new();
+    let mut xrec_records: Vec<NativeRecord> = Vec::new();
+    let mut reactor_records: Vec<NativeRecord> = Vec::new();
+    let mut capped_meta_records = 0_usize;
+
+    for rec in &db.objects {
+        match &rec.payload {
+            ObjectPayload::Dictionary(dict) => {
+                if dict_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
+                    if let Some(nid) = super::native_identity("dict", rec.key) {
+                        let pairs = dict
+                            .entries
+                            .iter()
+                            .map(|(k, h)| format!("{k}=0x{h:x}"))
+                            .collect::<Vec<_>>();
+                        let mut fields = vec![
+                            (
+                                "owner_handle".to_owned(),
+                                NativeField::Text(format!(
+                                    "0x{:x}",
+                                    rec.common.owner().unwrap_or(0)
+                                )),
+                            ),
+                            (
+                                "hard_owner".to_owned(),
+                                NativeField::Text(dict.is_hard_owner.to_string()),
+                            ),
+                            (
+                                "cloning".to_owned(),
+                                NativeField::Text(dict.cloning.to_string()),
+                            ),
+                            ("entries".to_owned(), NativeField::TextList(pairs)),
+                        ];
+                        if let Some(def) = dict.default_handle {
+                            fields.push((
+                                "default_handle".to_owned(),
+                                NativeField::Text(format!("0x{def:x}")),
+                            ));
+                        }
+                        dict_records.push(NativeRecord::from_identity(nid, fields));
+                    }
+                } else {
+                    capped_meta_records = capped_meta_records
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
+                }
+            }
+            ObjectPayload::DictionaryVar { schema, value } => {
+                if dict_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
+                    if let Some(nid) = super::native_identity("dictvar", rec.key) {
+                        dict_records.push(NativeRecord::from_identity(
+                            nid,
+                            [
+                                (
+                                    "kind".to_owned(),
+                                    NativeField::Text("dictionary_var".to_owned()),
+                                ),
+                                ("schema".to_owned(), NativeField::Text(schema.to_string())),
+                                ("value".to_owned(), NativeField::Text(value.clone())),
+                            ],
+                        ));
+                    }
+                } else {
+                    capped_meta_records = capped_meta_records
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
+                }
+            }
+            _ => {}
+        }
+
+        if let ObjectPayload::XRecord(xr) = &rec.payload {
+            if xrec_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
+                if let Some(nid) = super::native_identity("xrecord", rec.key) {
+                    let hex_payload = NativeBytes::new(xr.raw_bytes.as_slice()).to_string();
+                    let handles = xr
+                        .objid_handles
+                        .iter()
+                        .map(|h| format!("0x{h:x}"))
+                        .collect::<Vec<_>>();
+                    xrec_records.push(NativeRecord::from_identity(
+                        nid,
+                        [
+                            (
+                                "owner_handle".to_owned(),
+                                NativeField::Text(format!(
+                                    "0x{:x}",
+                                    rec.common.owner().unwrap_or(0)
+                                )),
+                            ),
+                            ("data_hex".to_owned(), NativeField::Text(hex_payload)),
+                            ("object_ids".to_owned(), NativeField::TextList(handles)),
+                        ],
+                    ));
+                }
+            } else {
+                capped_meta_records = capped_meta_records
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
+            }
+        }
+
+        // Preserve reactors and extension dictionary links.
+        let reactors = rec.common.reactors();
+        let xdic = rec.common.xdic();
+        if !reactors.is_empty() || xdic.is_some() {
+            if reactor_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
+                if let Some(nid) = super::native_identity("links", rec.key) {
+                    let rlist = reactors
+                        .iter()
+                        .map(|h| format!("0x{h:x}"))
+                        .collect::<Vec<_>>();
+                    let mut fields = vec![(
+                        "object_handle".to_owned(),
+                        NativeField::Text(format!("0x{:x}", rec.handle)),
+                    )];
+                    if let Some(xd) = xdic {
+                        fields.push((
+                            "xdic_handle".to_owned(),
+                            NativeField::Text(format!("0x{xd:x}")),
+                        ));
+                    }
+                    if !rlist.is_empty() {
+                        fields.push(("reactors".to_owned(), NativeField::TextList(rlist)));
+                    }
+                    reactor_records.push(NativeRecord::from_identity(nid, fields));
+                }
+            } else {
+                capped_meta_records = capped_meta_records
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
+            }
+        }
+    }
+
+    if capped_meta_records > 0 {
+        losses.push(crate::loss::DwgLossCode::BodyScanCapped.note(format!(
+            "{capped_meta_records} native dictionary/xrecord/link record(s) exceeded MAX_NATIVE_STRUCTURE_RECORDS ({MAX_NATIVE_STRUCTURE_RECORDS})"
+        )));
+    }
+
+    ir.model.attributes.extend(attrs_out);
+    if !dict_records.is_empty() {
+        charge_native_records(ctx, &dict_records, "dwg dictionary records")?;
+        ir.native
+            .own_mut(token)
+            .set_arena_records("dictionaries", dict_records)
+            .map_err(|e| {
+                CodecError::Malformed(format!("failed to store dictionary records: {e}"))
+            })?;
+    }
+    if !xrec_records.is_empty() {
+        charge_native_records(ctx, &xrec_records, "dwg XRECORD records")?;
+        ir.native
+            .own_mut(token)
+            .set_arena_records("xrecords", xrec_records)
+            .map_err(|e| CodecError::Malformed(format!("failed to store XRECORD records: {e}")))?;
+    }
+    if !reactor_records.is_empty() {
+        charge_native_records(ctx, &reactor_records, "dwg object link records")?;
+        ir.native
+            .own_mut(token)
+            .set_arena_records("object_links", reactor_records)
+            .map_err(|e| {
+                CodecError::Malformed(format!("failed to store object link records: {e}"))
+            })?;
+    }
+    Ok(())
+}
+
+/// Binds `EED` and `DICTIONARYVAR` attributes to emitted neutral targets
+/// including PMI annotations (run after `entities::notes::emit_notes`), and
+/// retains remaining `EED` chunks in `ir.native["dwg"].eed`.
+pub(crate) fn bind_eed_and_dictvars(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    db: &DwgDatabase,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let mut targets = HandleTargets::default();
+    super::index_existing_ir_targets(db, ir, &mut targets);
+    for def in &ir.model.product_definitions {
+        if let Some(h) = super::parse_handle_from_id(def.id.as_str()) {
+            targets.definitions.insert(h, def.id.clone());
+        } else if let Some(mh) = db.header.block_record_mspace.filter(|&h| h != 0) {
+            if def.id == crate::ids::root_definition_id() {
+                targets.definitions.insert(mh, def.id.clone());
+            }
+        }
+    }
+    for &idx in &db.layers {
+        let rec = &db.objects[idx.index()];
+        targets
+            .layers
+            .insert(rec.handle, crate::ids::layer_id(rec.key));
+    }
+    for occ in &ir.model.occurrences {
+        if let Some(h) = super::parse_handle_from_id(occ.id.as_str()) {
+            targets
+                .occurrences
+                .entry(h)
+                .or_default()
+                .push(occ.id.clone());
+        }
+    }
+    for drw in &ir.model.drawings {
+        if let Some(h) = super::parse_handle_from_id(drw.id.as_str()) {
+            targets.drawings.insert(h, drw.id.clone());
+        }
+    }
+
+    let mut appid_names: BTreeMap<u64, &str> = BTreeMap::new();
+    for &idx in &db.appids {
+        let rec = &db.objects[idx.index()];
+        if let ObjectPayload::AppId(a) = &rec.payload {
+            appid_names.insert(rec.handle, a.name.as_str());
+        }
+    }
+
+    let mut attrs_out: Vec<SourceAttribute> = Vec::new();
+    let mut eed_records: Vec<NativeRecord> = Vec::new();
+    let mut capped_eed = 0_usize;
+    for rec in &db.objects {
+        if let ObjectPayload::DictionaryVar { schema, value } = &rec.payload {
+            let owner_h = rec.common.owner().unwrap_or(0);
+            if !value.is_empty() {
+                if let Some(target) = resolve_attr_target(owner_h, &targets) {
+                    let key_name = format!("dwg.dictvar.h{:x}", rec.handle);
+                    push_attr(
+                        ctx,
+                        &mut attrs_out,
+                        rec.key,
+                        target,
+                        &key_name,
+                        vec![
+                            Some(AttributeValue::Integer(i64::from(*schema))),
+                            Some(AttributeValue::String(value.clone())),
+                        ],
+                    )?;
+                }
+            }
+        }
+        let eed = match &rec.common {
+            crate::record::CommonData::Entity(e) => &e.eed,
+            crate::record::CommonData::Object(o) => &o.eed,
+        };
+        if !eed.is_empty() {
+            let target = resolve_attr_target(rec.handle, &targets);
+            for (ei, chunk) in eed.iter().enumerate() {
+                let app_h = chunk.app_handle.resolve(rec.handle);
+                let app_name = appid_names.get(&app_h).copied().unwrap_or("UNKNOWN_APP");
+                if let (Some(tgt), Some(ver)) = (target.clone(), db.version) {
+                    if let Some(decoded) = decode_eed_bytes(&chunk.bytes, ver, db.codepage) {
+                        if decoded.len() == 1 {
+                            let attr_val = match &decoded[0] {
+                                ResbufValue::Text(s) => Some(AttributeValue::String(s.clone())),
+                                ResbufValue::Int16(v) => {
+                                    Some(AttributeValue::Integer(i64::from(*v)))
+                                }
+                                ResbufValue::Int32(v) => {
+                                    Some(AttributeValue::Integer(i64::from(*v)))
+                                }
+                                ResbufValue::Float(v) => AttributeValue::float(*v),
+                                ResbufValue::Point3(p) => AttributeValue::vector(*p),
+                                ResbufValue::HandleHex(h) => {
+                                    Some(AttributeValue::Reference(format!("0x{h}")))
+                                }
+                                ResbufValue::BinaryHex(_) => None,
+                            };
+                            if let Some(av) = attr_val {
+                                let name = format!("dwg.eed.{app_name}");
+                                push_attr(
+                                    ctx,
+                                    &mut attrs_out,
+                                    rec.key,
+                                    tgt,
+                                    &name,
+                                    vec![Some(av)],
+                                )?;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if eed_records.len() < MAX_NATIVE_STRUCTURE_RECORDS {
+                    let kind = format!("eed-{ei}");
+                    if let Some(nid) = super::native_identity(&kind, rec.key) {
+                        eed_records.push(NativeRecord::from_identity(
+                            nid,
+                            [
+                                (
+                                    "object_handle".to_owned(),
+                                    NativeField::Text(format!("0x{:x}", rec.handle)),
+                                ),
+                                ("app".to_owned(), NativeField::Text(app_name.to_owned())),
+                                (
+                                    "data_hex".to_owned(),
+                                    NativeField::Text(
+                                        NativeBytes::new(chunk.bytes.as_slice()).to_string(),
+                                    ),
+                                ),
+                            ],
+                        ));
+                    }
+                } else {
+                    capped_eed = capped_eed
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::Malformed("capped counter overflow".into()))?;
+                }
+            }
+        }
+    }
+
+    if capped_eed > 0 {
+        losses.push(crate::loss::DwgLossCode::BodyScanCapped.note(format!(
+            "{capped_eed} native EED record(s) exceeded MAX_NATIVE_STRUCTURE_RECORDS ({MAX_NATIVE_STRUCTURE_RECORDS})"
+        )));
+    }
+    ir.model.attributes.extend(attrs_out);
+    super::sort_neutral_arenas(ir);
+    if !eed_records.is_empty() {
+        charge_native_records(ctx, &eed_records, "dwg EED records")?;
+        ir.native
+            .own_mut(token)
+            .set_arena_records("eed", eed_records)
+            .map_err(|e| CodecError::Malformed(format!("failed to store EED records: {e}")))?;
+    }
+    Ok(())
+}

@@ -658,6 +658,20 @@ fn a_swept_scale_states_no_assumption_where_it_is_the_radius_of_the_section() {
 }
 
 #[test]
+fn a_swept_surface_with_missing_section_reports_profile_unresolved() {
+    let mut stream = swept_surface_topology_partition_stream();
+    let swept = record_offset(&stream, 67, 12);
+    // Point section reference to an absent curve identity (99).
+    stream[swept + 19..swept + 21].copy_from_slice(&99_u16.to_be_bytes());
+    let result = decode_prt(prt_with_partition(&stream));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::NxLossCode::CarrierSurfaceProfileUnresolved.kind()));
+}
+
+#[test]
 fn decode_binds_blend_ball_centre_spine() {
     let stream = blend_surface_with_intersection_spine();
     let result = decode_prt(prt_with_partition(&stream));

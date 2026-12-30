@@ -73,7 +73,7 @@ const WORD: usize = 4;
 const POLE: usize = 3 * REAL;
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeLine {
     pub(crate) start: Vector3,
     pub(crate) direction: Vector3,

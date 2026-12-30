@@ -11,6 +11,18 @@ const UNUSED_REGISTRY_SENTINEL: () = ();
 /// Registry-owned format namespace.
 pub(crate) const FORMAT: &str = "dwg";
 
+/// Registry-owned dialect id `dwg:ac1.40`.
+pub(crate) const DWG_AC1_40: DialectId = cadmpeg_core::dialect_id!("dwg:ac1.40");
+/// Registry-owned dialect id `dwg:ac2.10`.
+pub(crate) const DWG_AC2_10: DialectId = cadmpeg_core::dialect_id!("dwg:ac2.10");
+/// Registry-owned dialect id `dwg:ac1003`.
+pub(crate) const DWG_AC1003: DialectId = cadmpeg_core::dialect_id!("dwg:ac1003");
+/// Registry-owned dialect id `dwg:ac1004`.
+pub(crate) const DWG_AC1004: DialectId = cadmpeg_core::dialect_id!("dwg:ac1004");
+/// Registry-owned dialect id `dwg:ac1006`.
+pub(crate) const DWG_AC1006: DialectId = cadmpeg_core::dialect_id!("dwg:ac1006");
+/// Registry-owned dialect id `dwg:ac1009`.
+pub(crate) const DWG_AC1009: DialectId = cadmpeg_core::dialect_id!("dwg:ac1009");
 /// Registry-owned dialect id `dwg:ac1012`.
 pub(crate) const DWG_AC1012: DialectId = cadmpeg_core::dialect_id!("dwg:ac1012");
 /// Registry-owned dialect id `dwg:ac1014`.

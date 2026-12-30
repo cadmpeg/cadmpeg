@@ -252,6 +252,69 @@ impl<'a> GeometryWorkBudget<'a> {
         self.blend_frame_cache.borrow_mut().absorb(fork);
     }
 
+    pub(super) fn admit_fork<T>(
+        &self,
+        fork: Option<cadmpeg_core::decode::Forked<T>>,
+        min_remaining: usize,
+        frames: impl FnOnce(&T) -> &super::blend::BlendSurfaceFrameCache,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        fork.filter(|fork| {
+            !self.exhausted()
+                && self.remaining() >= min_remaining
+                && check(&fork.value)
+                && self.admits_blend_frame_fork(frames(&fork.value))
+                && self.ctx.commit_fork(fork)
+        })
+        .map(|fork| fork.value)
+    }
+
+    pub(super) fn take_side_fork<T>(
+        &self,
+        fork: Option<
+            cadmpeg_core::decode::Forked<(T, usize, super::blend::BlendSurfaceFrameCache)>,
+        >,
+        min_remaining: usize,
+        side_budget: &WorkBudget,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        let (value, side_work, frames) = self.admit_fork(
+            fork,
+            min_remaining,
+            |(_, _, frames)| frames,
+            |(value, side_work, _)| side_budget.remaining() >= *side_work && check(value),
+        )?;
+        if side_work > 0 {
+            let charged = side_budget.charge_by(side_work);
+            debug_assert!(charged);
+        }
+        self.absorb_blend_frame_fork(frames);
+        Some(value)
+    }
+
+    pub(super) fn accept_fork<T>(
+        &self,
+        fork: Option<
+            cadmpeg_core::decode::Forked<(T, usize, super::blend::BlendSurfaceFrameCache)>,
+        >,
+        min_remaining: usize,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        let min_remaining = fork
+            .as_ref()
+            .map_or(min_remaining, |fork| min_remaining.max(fork.value.1));
+        let (value, work, frames) = self.admit_fork(
+            fork,
+            min_remaining,
+            |(_, _, frames)| frames,
+            |(v, _, _)| check(v),
+        )?;
+        let charged = self.consume_work(work).is_ok();
+        debug_assert!(charged);
+        self.absorb_blend_frame_fork(frames);
+        Some(value)
+    }
+
     pub(super) fn consume_work(&self, work: usize) -> Result<(), BudgetExhausted> {
         let spent = WorkBudget::new(work);
         spent.exhaust();

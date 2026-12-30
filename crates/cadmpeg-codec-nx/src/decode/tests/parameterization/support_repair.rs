@@ -34,8 +34,8 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
                         .try_map_control_points(|pole_index, point| {
                             if pole_index == 1 {
                                 cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(
-                                    cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
-                                    cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+                                    cadmpeg_parasolid::records::fields::NULL_REAL,
+                                    cadmpeg_parasolid::records::fields::NULL_REAL,
                                 ))
                                 .ok_or(())
                             } else {

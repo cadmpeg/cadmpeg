@@ -36,17 +36,35 @@ impl Q155 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
-        let scalar =
-            Self::from_raw(raw).ok_or("signed Q1.55 raw_values must form a valid signed atom")?;
-        if scalar.value() != value {
-            return Err("values must match signed Q1.55 raw_values");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::from_raw(raw),
+            |s| s.value() == value,
+            "signed Q1.55 raw_values must form a valid signed atom",
+            "values must match signed Q1.55 raw_values",
+        )
+    }
+}
+
+pub(crate) trait Fixed7Scalar: Copy {
+    fn raw(self) -> [u8; 7];
+    fn value(self) -> f64;
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str>;
+}
+
+impl Fixed7Scalar for Q155 {
+    fn raw(self) -> [u8; 7] {
+        self.raw()
+    }
+    fn value(self) -> f64 {
+        self.value()
+    }
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
+        Self::from_wire(value, raw)
     }
 }
 
 pub(crate) mod pair_wire {
-    use super::Q155;
+    use super::Fixed7Scalar;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -55,22 +73,22 @@ pub(crate) mod pair_wire {
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
     }
 
-    pub(crate) fn serialize<S: Serializer>(
-        values: &[Q155; 2],
+    pub(crate) fn serialize<T: Fixed7Scalar, S: Serializer>(
+        values: &[T; 2],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         Wire {
-            values: values.map(Q155::value),
-            raw_values: (values.map(Q155::raw)).map(Into::into),
+            values: values.map(T::value),
+            raw_values: values.map(T::raw).map(Into::into),
         }
         .serialize(serializer)
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, T: Fixed7Scalar, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<[Q155; 2], D::Error> {
+    ) -> Result<[T; 2], D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        let [a, b] = std::array::from_fn(|i| Q155::from_wire(wire.values[i], *wire.raw_values[i]));
+        let [a, b] = std::array::from_fn(|i| T::from_wire(wire.values[i], *wire.raw_values[i]));
         Ok([
             a.map_err(serde::de::Error::custom)?,
             b.map_err(serde::de::Error::custom)?,
