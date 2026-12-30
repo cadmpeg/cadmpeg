@@ -25,7 +25,7 @@ use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
 use crate::slots::{
     has_slot_header, is, named, profile_side, single_side,
     ScalarSlot::{Double, Measure},
-    SIDE_BOTH,
+    SIDE_BOTH, SLOT_HEADER_LEN,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -169,9 +169,6 @@ fn read_direction(
     };
     Ok((side, limit))
 }
-
-/// The length of the header in front of a slot identifier.
-const SLOT_HEADER_LEN: usize = 8;
 
 /// The limit of the second direction, which runs opposite to `side`. `None`
 /// where the surface stores one direction. Other data lies at these offsets in
