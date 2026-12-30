@@ -320,7 +320,7 @@ pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
             }
             cids.push(cid);
         }
-        entries.push((name, cids));
+        entries.push((name.to_owned(), cids));
         at = name_end;
     }
     (at == bytes.len()).then_some(entries)
