@@ -466,7 +466,7 @@ fn departure(
 struct Departure {
     error: f64,
     measured_on_supports: bool,
-    midpoint: Option<(Point3, Vector3)>,
+    midpoint: Option<(Point3, Option<Vector3>)>,
     midpoint_seed: Option<[Option<Point2>; 2]>,
 }
 
