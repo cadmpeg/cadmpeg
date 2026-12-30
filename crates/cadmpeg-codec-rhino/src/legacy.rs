@@ -662,29 +662,33 @@ fn count_v1_omission(omitted: &mut BTreeMap<u32, usize>, typecode: u32) -> Resul
     Ok(())
 }
 
+/// Where the last child chunk of a V1 record may end: the shared checksum
+/// after the record belongs to that child.
+fn child_chunks_end(data: &[u8], end: usize) -> Result<usize, CodecError> {
+    let available = data
+        .len()
+        .checked_sub(end)
+        .ok_or(FramingError::OutOfBounds {
+            offset: end,
+            end,
+            bound: data.len(),
+        })
+        .map_err(|error| malformed(&error))?;
+    if available >= SHARED_CRC16_LEN {
+        end.checked_add(SHARED_CRC16_LEN)
+            .ok_or_else(|| CodecError::malformed("V1 child chunk end offset overflow"))
+    } else {
+        Ok(data.len())
+    }
+}
+
 fn child_with_type(
     data: &[u8],
     range: std::ops::Range<usize>,
     typecode: u32,
 ) -> Result<Option<crate::chunks::Chunk>, CodecError> {
     let mut offset = range.start;
-    let available = data
-        .len()
-        .checked_sub(range.end)
-        .ok_or(FramingError::OutOfBounds {
-            offset: range.start,
-            end: range.end,
-            bound: data.len(),
-        })
-        .map_err(|error| malformed(&error))?;
-    let end = if available >= SHARED_CRC16_LEN {
-        range
-            .end
-            .checked_add(SHARED_CRC16_LEN)
-            .ok_or_else(|| CodecError::malformed("V1 child chunk end offset overflow"))?
-    } else {
-        data.len()
-    };
+    let end = child_chunks_end(data, range.end)?;
     while offset < range.end {
         let chunk = chunk_at(data, offset, end, ArchiveVersion::V1, false)
             .map_err(|error| malformed(&error))?;

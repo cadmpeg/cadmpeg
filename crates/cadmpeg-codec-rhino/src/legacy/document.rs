@@ -271,18 +271,7 @@ pub(super) fn layer_reference(
         ));
     }
     let mut offset = start;
-    let available = data
-        .len()
-        .checked_sub(range.end)
-        .ok_or_else(|| CodecError::malformed("V1 layer-reference range out of bounds"))?;
-    let end = if available >= super::SHARED_CRC16_LEN {
-        range
-            .end
-            .checked_add(super::SHARED_CRC16_LEN)
-            .ok_or_else(|| CodecError::malformed("V1 child chunk end offset overflow"))?
-    } else {
-        data.len()
-    };
+    let end = super::child_chunks_end(data, range.end)?;
     let mut last = None;
     let mut count = 0_usize;
     while offset < range.end {

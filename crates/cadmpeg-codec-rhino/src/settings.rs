@@ -2057,7 +2057,7 @@ fn rendering_checksum(note: Option<String>, warnings: &mut Diagnostics) {
     }
 }
 
-fn read_rendering_channel_with_offset(
+pub(crate) fn read_rendering_channel(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
@@ -2097,17 +2097,6 @@ fn read_rendering_channel_with_offset(
     ))
 }
 
-#[cfg(test)]
-pub(crate) fn read_rendering_channel(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<(Range<usize>, RenderingChannel), FramingError> {
-    let (range, channel, _) = read_rendering_channel_with_offset(data, reader, archive, warnings)?;
-    Ok((range, channel))
-}
-
 pub(crate) fn parse_rendering_attributes(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -2143,7 +2132,7 @@ pub(crate) fn parse_rendering_attributes(
         for _ in 0..rendering_count(&mut material_payload)? {
             let offset = material_payload.position();
             let (range, channel, transform_offset) =
-                read_rendering_channel_with_offset(data, &mut material_payload, archive, warnings)?;
+                read_rendering_channel(data, &mut material_payload, archive, warnings)?;
             if channel
                 .object_transform
                 .is_some_and(|rows| !rows.as_flattened().iter().all(|value| value.is_finite()))
@@ -2191,12 +2180,8 @@ pub(crate) fn parse_rendering_attributes(
             let mut channel_ranges = Vec::new();
             for _ in 0..rendering_count(&mut mapping_payload)? {
                 let offset = mapping_payload.position();
-                let (range, channel, transform_offset) = read_rendering_channel_with_offset(
-                    data,
-                    &mut mapping_payload,
-                    archive,
-                    warnings,
-                )?;
+                let (range, channel, transform_offset) =
+                    read_rendering_channel(data, &mut mapping_payload, archive, warnings)?;
                 if channel
                     .object_transform
                     .is_some_and(|rows| !rows.as_flattened().iter().all(|value| value.is_finite()))
