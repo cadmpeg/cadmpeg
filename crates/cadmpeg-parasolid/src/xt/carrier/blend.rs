@@ -4036,7 +4036,7 @@ fn spine_contact_point_with_index_and_budget_and_options(
     } = spine_contact_location;
 
     (|| -> Option<Result<Point3, cadmpeg_core::decode::ResourceLimit>> {
-        (depth < 32).then_some(())?;
+        (depth < MAX_BLEND_EVALUATION_DEPTH).then_some(())?;
         if let Some(pcurve) = match spine_contact_pcurve_with_index(
             index,
             support,
@@ -4109,7 +4109,7 @@ fn spine_contact_point_from_offset_side_with_index_and_budget(
     } = spine_contact_location;
 
     (|| -> Option<Result<Point3, cadmpeg_core::decode::ResourceLimit>> {
-        (depth < 32).then_some(())?;
+        (depth < MAX_BLEND_EVALUATION_DEPTH).then_some(())?;
         let tolerance = index.ir().tolerances.linear.get();
         if !radius.is_finite() || radius <= 0.0 {
             return None;
