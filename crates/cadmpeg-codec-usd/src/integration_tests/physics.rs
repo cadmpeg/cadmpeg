@@ -1800,3 +1800,167 @@ def PhysicsJoint "Gen" (
         "{losses:#?}"
     );
 }
+
+#[test]
+fn finite_physics_values_that_overflow_after_scaling_are_reported() {
+    let rack = r#"#usda 1.0
+(
+    metersPerUnit = 1e-6
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def Xform "C"
+{
+}
+def PhysicsRevoluteJoint "H"
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+}
+def PhysicsPrismaticJoint "P"
+{
+    rel physics:body0 = </B>
+    rel physics:body1 = </C>
+}
+def PhysxPhysicsRackAndPinionJoint "R"
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </C>
+    rel physics:hinge = </H>
+    rel physics:prismatic = </P>
+    double physics:ratio = 1e307
+}
+"#;
+    let decoded = decode(rack);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("physics:ratio")
+        }),
+        "missing physics:ratio overflow loss: {losses:#?}"
+    );
+
+    let body = r#"#usda 1.0
+(
+    metersPerUnit = 1
+    kilogramsPerUnit = 1000
+)
+def PhysicsScene "S"
+{
+    double physics:gravityMagnitude = 1e306
+}
+def Material "M" (
+    prepend apiSchemas = ["PhysicsMaterialAPI"]
+)
+{
+    double physics:density = 1e306
+}
+def Xform "A" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+)
+{
+    double3 physics:velocity = (1e306, 0, 0)
+    double physics:mass = 1e306
+    double physics:density = 1e306
+    double3 physics:centerOfMass = (1e306, 0, 0)
+    double3 physics:diagonalInertia = (1e306, 1, 1)
+    rel material:binding:physics = </M>
+}
+"#;
+    let decoded = decode(body);
+    let losses = &decoded.report().losses;
+    for name in [
+        "physics:gravityMagnitude",
+        "physics:velocity",
+        "physics:mass",
+        "physics:density",
+        "physics:centerOfMass",
+        "physics:diagonalInertia",
+        "/M.physics:density",
+    ] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::UsdLossCode::PhysicsPropertyNotTransferred.kind()
+                    && loss.message.contains(name)
+            }),
+            "missing overflow loss for {name}: {losses:#?}"
+        );
+    }
+}
+
+#[test]
+fn partially_unmapped_body_and_coupling_relationships_are_rejected_as_unreadable() {
+    let referenced = r#"#usda 1.0
+def Xform "Sub"
+{
+    def Xform "A" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "B" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def PhysicsRevoluteJoint "H1"
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+    }
+    def PhysicsFixedJoint "Split"
+    {
+        rel physics:body0 = [</Sub/A>, </Other/B>]
+        rel physics:body1 = </Sub/B>
+    }
+    def PhysxPhysicsGearJoint "Gear"
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+        rel physics:hinge0 = </Sub/H1>
+        rel physics:hinge1 = </Other/H2>
+        float physics:gearRatio = 2
+    }
+}
+"#;
+    let root = r#"#usda 1.0
+def Xform "Placed" (
+    references = @./sub.usda@</Sub>
+)
+{
+}
+"#;
+    let files = crate::test_support::Files(vec![("sub.usda", referenced.as_bytes())]);
+    let decoded = crate::test_support::decode_with(root, &files);
+    let split_id = crate::ids::joint("/Placed/Split");
+    let gear_id = crate::ids::joint("/Placed/Gear");
+    assert!(
+        !decoded
+            .ir()
+            .model
+            .joints
+            .iter()
+            .any(|joint| joint.id == split_id),
+        "Split joint should be rejected"
+    );
+    let given_up = &decoded.report().losses;
+    assert!(
+        decoded
+            .ir()
+            .unknown
+            .given_up
+            .iter()
+            .any(|record| record.entity == split_id.as_str()
+                && record.cause == cadmpeg_ir::unknown::part::Cause::Unreadable),
+        "Split should be Unreadable: {:?} / {given_up:#?}",
+        decoded.ir().unknown.given_up
+    );
+    assert!(
+        decoded
+            .ir()
+            .unknown
+            .given_up
+            .iter()
+            .any(|record| record.entity == gear_id.as_str()
+                && record.cause == cadmpeg_ir::unknown::part::Cause::Unreadable),
+        "Gear should be Unreadable: {:?} / {given_up:#?}",
+        decoded.ir().unknown.given_up
+    );
+}
