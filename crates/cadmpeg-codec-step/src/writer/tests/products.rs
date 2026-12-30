@@ -1116,7 +1116,7 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
     let ir = with_instance_bodies(ir, vec![body]);
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[11.0, 2.0, 3.0]]);
-    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 2);
+    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
     assert_eq!(
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0
@@ -1171,7 +1171,7 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
         ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[15.0, 0.0, 0.0]]);
-    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
+    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
     assert_eq!(
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0

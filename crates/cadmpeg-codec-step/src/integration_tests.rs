@@ -11,6 +11,7 @@ mod configuration_control;
 mod context_uncertainties;
 mod control_counts;
 mod csg_solids;
+mod current_product;
 mod declared_measures;
 mod design_recipes;
 mod general_tolerance;

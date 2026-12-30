@@ -360,7 +360,9 @@ impl CadIr {
                     .iter()
                     .find_map(|entry| entry.visible)
                     .or(record.visible),
-                representation: self.shown_of(prototype, &levels.arrangements, &statements, record),
+                representation: self
+                    .shown_of(prototype, &levels.arrangements, &statements, record)
+                    .cloned(),
                 transform: entries
                     .iter()
                     .find_map(|entry| entry.transform)
@@ -390,13 +392,13 @@ impl CadIr {
     /// place of does not apply (§8.1). An arrangement states its own over
     /// every configuration, so where the part changes it applies as far as
     /// the part in force has that representation.
-    fn shown_of(
-        &self,
+    pub(super) fn shown_of<'a>(
+        &'a self,
         prototype: &ProductDefinitionId,
-        arrangements: &[&Arrangement],
-        statements: &[(&OccurrenceOverride, &ProductDefinitionId)],
-        record: &Occurrence,
-    ) -> Option<RepresentationRef> {
+        arrangements: &[&'a Arrangement],
+        statements: &[(&'a OccurrenceOverride, &ProductDefinitionId)],
+        record: &'a Occurrence,
+    ) -> Option<&'a RepresentationRef> {
         let has = |shown: &RepresentationRef| match shown {
             RepresentationRef::Full => true,
             RepresentationRef::Named(name) => self
@@ -420,7 +422,6 @@ impl CadIr {
                     .filter(|(_, part)| *part == prototype)
                     .find_map(|(shown, _)| shown)
             })
-            .cloned()
     }
 
     /// The resolved nested overrides of `record`. Where a configuration
