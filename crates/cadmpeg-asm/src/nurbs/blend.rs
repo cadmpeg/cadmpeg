@@ -494,6 +494,32 @@ fn blend_head(
     }))
 }
 
+pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
+    let (start, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    if cur.take_long().is_some() {
+        read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
+        read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
+        let curve_pos = start + cur.pos();
+        read_rolling_ball_curve(&mut cur, SupportCaches::Skip)?.ok()?;
+        return Some(curve_pos);
+    }
+    let head_start = cur.pos();
+    if let Some((_, curve_pos)) = compact_rolling_ball_head_pos(&mut cur) {
+        return Some(start + curve_pos);
+    }
+    if name == "sss_blend_spl_sur" || name == "sssblndsur" {
+        return None;
+    }
+    cur.set_pos(head_start);
+    read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
+    read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
+    let curve_pos = start + cur.pos();
+    take_bounded_base_curve(&mut cur)?;
+    Some(curve_pos)
+}
+
 pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRollingBallThirdSide> {
     let EmbeddedG2Side {
         label,
@@ -565,7 +591,7 @@ fn variable_blend_value(
         "fixed_width" => VariableBlendValuePayload::FixedWidth {
             discriminator,
             parameters: [cur.take_f64()?, cur.take_f64()?],
-            width: cur.take_f64()?,
+            width: cur.take_f64()? * LEN_TO_MM,
         },
         "two_ends" => VariableBlendValuePayload::TwoEnds {
             discriminator,
@@ -1280,6 +1306,10 @@ struct CompactRollingBallHead {
 }
 
 fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead> {
+    compact_rolling_ball_head_pos(cur).map(|(head, _)| head)
+}
+
+fn compact_rolling_ball_head_pos(cur: &mut Cur<'_>) -> Option<(CompactRollingBallHead, usize)> {
     let mut supports = [None, None];
     let mut support_count = 0usize;
     while matches!(cur.peek(), Some(Token::Str(label)) if label == "blend_support_surface") {
@@ -1300,12 +1330,16 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
         supports[support_count] = Some(surface);
         support_count += 1;
     }
+    let curve_pos = cur.pos();
     let spine = cur.take_curve_block()?;
-    Some(CompactRollingBallHead {
-        supports,
-        spine,
-        offsets: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
-    })
+    Some((
+        CompactRollingBallHead {
+            supports,
+            spine,
+            offsets: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
+        },
+        curve_pos,
+    ))
 }
 
 pub(super) fn unstamped_rb_blend_spl_sur(
@@ -1452,6 +1486,35 @@ mod variable_blend_value_tests {
         };
         assert_eq!(refusal.dimension, ResourceDimension::RecursionDepth);
         assert_eq!(refusal.operation, "decode ASM variable blend value");
+    }
+
+    #[test]
+    fn fixed_width_scales_width_to_millimetres() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::geometry::variable_blends::VariableBlendValuePayload;
+
+        let tokens = [
+            Token::Str("fixed_width".into()),
+            Token::Enum(0),
+            Token::True,
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(2.0),
+        ];
+        let mut cur = Cur::at(&tokens, 0);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("empty test input fits input limit");
+        let value = variable_blend_value(&ctx, &mut cur, 0)
+            .expect("fixed_width parses")
+            .expect("within limits");
+        match value.payload {
+            VariableBlendValuePayload::FixedWidth { width, .. } => {
+                assert_eq!(width, 20.0);
+            }
+            other => panic!("expected FixedWidth, got {other:?}"),
+        }
     }
 }
 

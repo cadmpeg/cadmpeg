@@ -2244,22 +2244,24 @@ fn omitted_native_records(namespace: &cadmpeg_ir::NativeNamespace) -> Vec<String
 }
 
 fn brep_bbox(model: &WritableModel<'_>) -> product::BBox {
-    let mut bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
-    for edge in &model.edges {
-        if let WritableEdgeCurve::Nurbs(nurbs) = edge.curve {
-            for point in nurbs.control_points() {
-                bbox.include_point(point.get());
-            }
-        }
-    }
-    for surface in &model.surfaces {
-        if let WritableFaceSurface::Nurbs { surface: nurbs, .. } = surface {
-            for point in nurbs.poles() {
-                bbox.include_point(point.get());
-            }
-        }
-    }
-    bbox
+    let vertices = model.vertices.iter().map(|vertex| vertex.point);
+    let curves = model.edges.iter().filter_map(|edge| match edge.curve {
+        WritableEdgeCurve::Nurbs(nurbs) => Some(nurbs.control_points()),
+        WritableEdgeCurve::Line(_) => None,
+    });
+    let surfaces = model.surfaces.iter().filter_map(|surface| match surface {
+        WritableFaceSurface::Nurbs { surface: nurbs, .. } => Some(nurbs.poles()),
+        WritableFaceSurface::Plane { .. } => None,
+    });
+    product::BBox::from_points(
+        vertices
+            .chain(curves.flatten().map(cadmpeg_ir::scalar::FinitePoint3::get))
+            .chain(
+                surfaces
+                    .flatten()
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get),
+            ),
+    )
 }
 
 fn brep_payload(

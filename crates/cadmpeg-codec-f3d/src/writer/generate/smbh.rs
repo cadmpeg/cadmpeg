@@ -1651,6 +1651,94 @@ mod tests {
         assert_eq!(written.ir().geometry.faces[0].sense, sense);
     }
 
+    #[test]
+    fn two_attribute_id_groups_on_face_and_edge_survive_round_trip() {
+        use crate::test_support::native_fixture::f3d_native_mut;
+        use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+        use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+        use cadmpeg_ir::attributes::AttributeTarget;
+
+        let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
+            &synthetic_geometry_smbh(),
+        ));
+        let (mut target, _, _) = decoded.into_parts();
+        target.source = None;
+        let face = target.geometry.faces[0].id.clone();
+        let edge = target.geometry.edges[0].id.clone();
+        {
+            let mut native = f3d_native_mut(&mut target);
+            native.persistent_subentity_tags.extend([
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#900:0".into(),
+                    target: AttributeTarget::Face(face.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("100"),
+                    token_integer: 100,
+                    discriminator: 0,
+                    design_references: vec![1],
+                    ordinal: 0,
+                },
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#901:0".into(),
+                    target: AttributeTarget::Face(face.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("101"),
+                    token_integer: 101,
+                    discriminator: 0,
+                    design_references: vec![2],
+                    ordinal: 0,
+                },
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#902:0".into(),
+                    target: AttributeTarget::Edge(edge.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("200"),
+                    token_integer: 200,
+                    discriminator: 0,
+                    design_references: vec![3],
+                    ordinal: 0,
+                },
+                PersistentSubentityTag {
+                    id: "f3d:brep:persistent-subentity-tag#903:0".into(),
+                    target: AttributeTarget::Edge(edge.clone()),
+                    selector: 0,
+                    token: cadmpeg_core::nonblank_literal!("201"),
+                    token_integer: 201,
+                    discriminator: 0,
+                    design_references: vec![4],
+                    ordinal: 0,
+                },
+            ]);
+        }
+        let mut output = Vec::new();
+        write_new(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &target,
+            MissingStateForm::GeometryTrue,
+            &mut output,
+        )
+        .expect("two tag attribute groups per face and edge write");
+        let written = crate::F3dCodec
+            .decode(&mut Cursor::new(&output), &DecodeOptions::default())
+            .expect("written file decodes");
+        let native = crate::test_support::native_fixture::f3d_native(written.ir());
+        let face_groups: std::collections::BTreeSet<&str> = native
+            .persistent_subentity_tags
+            .iter()
+            .filter(|tag| matches!(&tag.target, AttributeTarget::Face(_)))
+            .map(PersistentSubentityTag::attribute_id)
+            .collect();
+        let edge_groups: std::collections::BTreeSet<&str> = native
+            .persistent_subentity_tags
+            .iter()
+            .filter(|tag| matches!(&tag.target, AttributeTarget::Edge(_)))
+            .map(PersistentSubentityTag::attribute_id)
+            .collect();
+        assert_eq!(face_groups.len(), 2, "{face_groups:#?}");
+        assert_eq!(edge_groups.len(), 2, "{edge_groups:#?}");
+    }
+
     fn decoded_wire(bytes: &[u8]) -> cadmpeg_ir::CadIr {
         let decoded = crate::F3dCodec
             .decode(

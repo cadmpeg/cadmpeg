@@ -4,11 +4,13 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
 use super::frame::frame_end;
 
+use crate::layout::reference_dimension_prefix as ref_dim_prefix;
+
 const REF_DIM_LABEL_LEAD: usize = 20;
 
 const REF_DIM_LABEL_REACH: usize = 512;
 
-const REF_DIM_FRAME_FLAG: usize = 16;
+const REF_DIM_FRAME_FLAG: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
 
 const REF_DIM_TAIL: usize = 11;
 
@@ -98,7 +100,7 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         };
         Some(tail_at + second + REF_DIM_TAIL)
     };
-    let ends_at_object = |len: &usize| objat(r, r.p + len);
+    let ends_at_object = |len: &usize| r.p + len == r.len() || objat(r, r.p + len);
     // The frame flag stands after sixteen or seventeen bytes.
     let near = body_len(REF_DIM_FRAME_FLAG);
     let len = if near.as_ref().is_some_and(ends_at_object) || !r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
@@ -121,4 +123,33 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         ("type", V::from(ty)),
         ("body", V::Bytes(body)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refdim;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn refdim_reads_16_and_17_zero_prefix_at_end_of_stream() {
+        for (zeros, ver) in [(16_usize, 17_000_u32), (17_usize, 19_000_u32)] {
+            let mut bytes = Vec::new();
+            for word in [2_u32, 10, 20] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            bytes.extend(vec![0_u8; zeros]);
+            bytes.push(0); // frame_flag = 0 -> 3 f64 + scale 1.0
+            for value in [1.0_f64, 2.0, 3.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0, 1]); // direction flag = 1
+            for value in [0.0_f64, 0.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0, 1]);
+            bytes.extend_from_slice(&[0; 9]); // 11-byte tail
+            let end = read_with(&bytes, Some(ver), |r| refdim(r).map(|_| r.p));
+            assert_eq!(end, Ok(bytes.len()), "zeros={zeros} ver={ver}");
+        }
+    }
 }

@@ -140,19 +140,35 @@ pub(crate) const MATE_SELECTION_KIND_MAX: u32 = 8;
 const BODY_WORDS_END: usize = 10;
 const SELECTION_BODY_GAP: usize = 40;
 
-/// A selected edge or face that writes a compressed body after its marker:
-/// values, the body, eight `ff` bytes, six zero bytes, seven f64, a
-/// little-endian u32 flag (`0` or `1`) and the direction (u16 `0`, or u16 `1`
-/// and three f64).
-fn bodied_selection(
-    r: &mut Reader<'_>,
-    entry: super::super::reader::Ptr,
+struct MateSelectionHead {
+    entry: Ptr,
     id: u32,
     frames: Vec<V>,
     words: Vec<V>,
     marker: u32,
-    gap: usize,
-) -> Res<V> {
+}
+
+impl MateSelectionHead {
+    fn into_value(self, extra: impl IntoIterator<Item = (&'static str, V)>) -> V {
+        let mut map = V::map([
+            ("entry", V::from(self.entry)),
+            ("id", V::from(self.id)),
+            ("frames", V::List(self.frames)),
+            ("words", V::List(self.words)),
+            ("marker", V::from(self.marker)),
+        ]);
+        for (key, value) in extra {
+            map.set(key, value);
+        }
+        map
+    }
+}
+
+/// A selected edge or face that writes a compressed body after its marker:
+/// values, the body, eight `ff` bytes, six zero bytes, seven f64, a
+/// little-endian u32 flag (`0` or `1`) and the direction (u16 `0`, or u16 `1`
+/// and three f64).
+fn bodied_selection(r: &mut Reader<'_>, mut head: MateSelectionHead, gap: usize) -> Res<V> {
     let lead = r.slice(r.p, gap).to_vec();
     r.skip(gap);
     super::sketch::blob(r)?;
@@ -162,15 +178,8 @@ fn bodied_selection(
     {
         // u16 `0` and two little-endian u32 before the mate's tail.
         r.skip(2);
-        let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
-        return Ok(V::map([
-            ("entry", V::from(entry)),
-            ("id", V::from(id)),
-            ("frames", V::List(frames)),
-            ("words", V::List(words)),
-            ("marker", V::from(marker)),
-            ("lead", V::Bytes(lead)),
-        ]));
+        head.words = vec![V::from(r.u32()?), V::from(r.u32()?)];
+        return Ok(head.into_value([("lead", V::Bytes(lead))]));
     }
     r.expect_bytes(&[0xff; 8], "mate selection body ff")?;
     r.expect_zeros(6, "mate selection body zero bytes")?;
@@ -191,12 +200,7 @@ fn bodied_selection(
             direction.push(V::from(r.f64()?));
         }
     }
-    Ok(V::map([
-        ("entry", V::from(entry)),
-        ("id", V::from(id)),
-        ("frames", V::List(frames)),
-        ("words", V::List(words)),
-        ("marker", V::from(marker)),
+    Ok(head.into_value([
         ("lead", V::Bytes(lead)),
         ("geometry", V::List(geometry)),
         ("flag", V::from(flag)),
@@ -281,8 +285,15 @@ pub(crate) fn mateselection(
         }
         0
     };
+    let head = MateSelectionHead {
+        entry,
+        id,
+        frames,
+        words,
+        marker,
+    };
     if class == "moLineRef_w" {
-        return line_selection(r, entry, id, frames, words, marker);
+        return line_selection(r, head);
     }
     if class == "moEndPointRef_w" && r.zeros(r.p + 32, 4) && super::feature::objat(r, r.p + 36) {
         // The point (three f64), an f64 and u32 `0`.
@@ -292,12 +303,7 @@ pub(crate) fn mateselection(
         }
         let parameter = r.f64()?;
         r.skip(4);
-        return Ok(V::map([
-            ("entry", V::from(entry)),
-            ("id", V::from(id)),
-            ("frames", V::List(frames)),
-            ("words", V::List(words)),
-            ("marker", V::from(marker)),
+        return Ok(head.into_value([
             ("geometry", V::List(point)),
             ("parameter", V::from(parameter)),
         ]));
@@ -307,21 +313,14 @@ pub(crate) fn mateselection(
         for _ in 0..3 {
             point.push(V::from(r.f64()?));
         }
-        return Ok(V::map([
-            ("entry", V::from(entry)),
-            ("id", V::from(id)),
-            ("frames", V::List(frames)),
-            ("words", V::List(words)),
-            ("marker", V::from(marker)),
-            ("geometry", V::List(point)),
-        ]));
+        return Ok(head.into_value([("geometry", V::List(point))]));
     }
     if !matches!(class, "moPlaneRef_w" | "moConeRef_w") {
         if let Some(gap) = (0..=SELECTION_BODY_GAP).find(|&k| {
             super::feature::isblob(r, r.p + k).unwrap_or(false)
                 && r.eq(r.p + k + 10, &super::feature::BLOB_MARK)
         }) {
-            return bodied_selection(r, entry, id, frames, words, marker, gap);
+            return bodied_selection(r, head, gap);
         }
     }
     let mut range = Vec::new();
@@ -395,12 +394,7 @@ pub(crate) fn mateselection(
             direction.push(V::from(r.f64()?));
         }
     }
-    Ok(V::map([
-        ("entry", V::from(entry)),
-        ("id", V::from(id)),
-        ("frames", V::List(frames)),
-        ("words", V::List(words)),
-        ("marker", V::from(marker)),
+    Ok(head.into_value([
         ("range", V::List(range)),
         ("geometry", V::List(geometry)),
         ("direction", V::List(direction)),
@@ -410,14 +404,7 @@ pub(crate) fn mateselection(
 /// The rest of a selected line after its marker: a parameter range (two
 /// f64), the line (a point and a direction, six f64), and a zero byte, or 21
 /// zero bytes, u16 `1`, six zero bytes and a direction (three f64).
-fn line_selection(
-    r: &mut Reader<'_>,
-    entry: super::super::reader::Ptr,
-    id: u32,
-    frames: Vec<V>,
-    words: Vec<V>,
-    marker: u32,
-) -> Res<V> {
+fn line_selection(r: &mut Reader<'_>, head: MateSelectionHead) -> Res<V> {
     let mut range = Vec::new();
     for _ in 0..2 {
         range.push(V::from(r.f64()?));
@@ -433,15 +420,7 @@ fn line_selection(
                 && super::feature::isclass(r, r.p + 9, &["moMateAnalysisData_c"])?))
     {
         r.skip(1);
-        return Ok(V::map([
-            ("entry", V::from(entry)),
-            ("id", V::from(id)),
-            ("frames", V::List(frames)),
-            ("words", V::List(words)),
-            ("marker", V::from(marker)),
-            ("range", V::List(range)),
-            ("geometry", V::List(geometry)),
-        ]));
+        return Ok(head.into_value([("range", V::List(range)), ("geometry", V::List(geometry))]));
     }
     let block = 8 * LINE_SELECTION_FRAME_VALUES;
     let transform = 2 + 8 * 3;
@@ -458,12 +437,7 @@ fn line_selection(
         let tail = r.f64()?;
         r.expect_bytes(&[0, 1, 0, 0, 0], "line selection transform tail")?;
         let word = r.u32()?;
-        return Ok(V::map([
-            ("entry", V::from(entry)),
-            ("id", V::from(id)),
-            ("frames", V::List(frames)),
-            ("words", V::List(words)),
-            ("marker", V::from(marker)),
+        return Ok(head.into_value([
             ("range", V::List(range)),
             ("geometry", V::List(geometry)),
             ("frame", V::List(frame)),
@@ -489,12 +463,7 @@ fn line_selection(
             direction.push(V::from(r.f64()?));
         }
     }
-    Ok(V::map([
-        ("entry", V::from(entry)),
-        ("id", V::from(id)),
-        ("frames", V::List(frames)),
-        ("words", V::List(words)),
-        ("marker", V::from(marker)),
+    Ok(head.into_value([
         ("range", V::List(range)),
         ("geometry", V::List(geometry)),
         ("direction", V::List(direction)),
@@ -848,44 +817,33 @@ fn assembly_extfeature(r: &mut Reader<'_>, path: Ptr, title: Ptr, ts: u32, inst:
     ]))
 }
 
-pub(crate) fn segmentbackup(r: &mut Reader<'_>) -> Res<V> {
+fn backup_head(r: &mut Reader<'_>) -> Res<Vec<V>> {
     let first = r.ptr(None)?;
     let second = r.ptr(None)?;
     let value = r.f64()?;
-    Ok(V::List(vec![
-        V::from(first),
-        V::from(second),
-        V::from(value),
-    ]))
+    Ok(vec![V::from(first), V::from(second), V::from(value)])
+}
+
+pub(crate) fn segmentbackup(r: &mut Reader<'_>) -> Res<V> {
+    backup_head(r).map(V::List)
 }
 
 /// `moArcBackedUpData_c`: two points, an f64, a u32, a point and an f64 (or a further point).
 pub(crate) fn arcbackup(reader: &mut Reader<'_>) -> Res<V> {
-    let first = reader.ptr(None)?;
-    let second = reader.ptr(None)?;
-    let x_value = reader.f64()?;
-    let found = reader.u32()?;
-    let class = reader.ptr(None)?;
-    let y_value = if super::feature::objat(reader, reader.p) {
+    let mut out = backup_head(reader)?;
+    out.push(V::from(reader.u32()?));
+    out.push(V::from(reader.ptr(None)?));
+    out.push(if super::feature::objat(reader, reader.p) {
         // A further point in place of the closing f64.
         V::from(reader.ptr(None)?)
     } else {
         V::from(reader.f64()?)
-    };
-    Ok(V::List(vec![
-        V::from(first),
-        V::from(second),
-        V::from(x_value),
-        V::from(found),
-        V::from(class),
-        y_value,
-    ]))
+    });
+    Ok(V::List(out))
 }
 
 pub(crate) fn ellipsebackup(r: &mut Reader<'_>) -> Res<V> {
-    let a = r.ptr(None)?;
-    let b = r.ptr(None)?;
-    let x = r.f64()?;
+    let mut out = backup_head(r)?;
     if r.u32()? != 1 {
         return Err(bad("ellipse backup u32 1"));
     }
@@ -893,41 +851,20 @@ pub(crate) fn ellipsebackup(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..5 {
         pts.push(r.ptr(None)?);
     }
-    Ok(V::List(vec![
-        V::from(a),
-        V::from(b),
-        V::from(x),
-        V::from(pts),
-    ]))
+    out.push(V::from(pts));
+    Ok(V::List(out))
 }
 
 /// `moParabolaBackedUpData_c`: two points, an f64, two points, a u32 and
 /// two f64.
 pub(crate) fn parabolabackup(r: &mut Reader<'_>) -> Res<V> {
-    let first = r.ptr(None)?;
-    let second = r.ptr(None)?;
-    let value = r.f64()?;
-    let third = r.ptr(None)?;
-    let fourth = r.ptr(None)?;
+    let mut out = backup_head(r)?;
+    out.push(V::from(r.ptr(None)?));
+    out.push(V::from(r.ptr(None)?));
     r.u32()?;
-    let start = r.f64()?;
-    let end = r.f64()?;
-    Ok(V::List(vec![
-        V::from(first),
-        V::from(second),
-        V::from(value),
-        V::from(third),
-        V::from(fourth),
-        V::from(start),
-        V::from(end),
-    ]))
-}
-
-pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
-    let a = r.ptr(None)?;
-    let b = r.ptr(None)?;
-    let x = r.f64()?;
-    Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
+    out.push(V::from(r.f64()?));
+    out.push(V::from(r.f64()?));
+    Ok(V::List(out))
 }
 
 pub(crate) const IN_PLACE_HEAD: usize = 24;

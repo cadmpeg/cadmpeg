@@ -101,17 +101,17 @@ fn unreadable_curve_geometry_keeps_its_identity_and_sibling_geometry() {
 /// The 133-byte head of a sketch curve record: its indexed header and its two
 /// curve identity properties.
 pub(super) fn curve_record_head(class_tag: &str, record_index: u32, primary_id: u64) -> Vec<u8> {
-    use crate::test_support::lp_ascii;
+    use cadmpeg_test_support::bytes::push_lp;
 
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, class_tag);
+    push_lp(&mut bytes, class_tag);
     bytes.extend_from_slice(&record_index.to_le_bytes());
     bytes.extend_from_slice(&[0; 9]);
     bytes.push(1);
     bytes.extend_from_slice(&2u32.to_le_bytes());
     for (name, value) in [("crv_primary_id", primary_id), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        push_lp(&mut bytes, name);
+        push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes
@@ -766,10 +766,10 @@ fn decode_ellipse_record_in(
     Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
-    use crate::test_support::lp_ascii;
+    use cadmpeg_test_support::bytes::push_lp;
 
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
+    push_lp(&mut bytes, "256");
     bytes.extend_from_slice(&9u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 9]);
     bytes.push(1);
@@ -780,8 +780,8 @@ fn decode_ellipse_record_in(
         .collect::<Vec<_>>();
     bytes.extend_from_slice(&u32::try_from(properties.len()).unwrap().to_le_bytes());
     for (name, value) in properties {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        push_lp(&mut bytes, name);
+        push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     if form == EllipseForm::Referenced {

@@ -22,6 +22,9 @@ pub(crate) const RS_CODEWORD_LEN: usize = 255;
 /// Reed-Solomon data bytes per block for R2007 system pages (`RS(255, 239)`).
 pub(crate) const RS_SYSTEM_DATA_LEN: usize = 239;
 
+/// Reed-Solomon data bytes per block for R2007 data pages (`RS(255, 251)`).
+pub(crate) const RS_DATA_LEN: usize = 251;
+
 /// Outcome of bounded system-page decompression.
 #[derive(Debug)]
 pub(crate) enum ExpandOutcome<'a> {
@@ -121,6 +124,40 @@ pub(crate) fn decompress_r2007_fixed(
     }
 }
 
+/// Decompresses an R2004 data page payload into `out`, bounded by `max_len`.
+pub(crate) fn decompress_r2004_page(
+    src: &[u8],
+    max_len: usize,
+    out: &mut Vec<u8>,
+    work: &WorkBudget,
+) -> Result<(), String> {
+    out.clear();
+    match decompress_r2004_into(View::over_retained(src), max_len, out, work) {
+        DecompressStep::Ok => Ok(()),
+        DecompressStep::Unreadable(reason) => Err(reason),
+        DecompressStep::WorkCapped => {
+            Err("R2004 data page decompression reached work bound".to_owned())
+        }
+    }
+}
+
+/// Decompresses an R2007 data page payload into `out`, bounded by `max_len`.
+pub(crate) fn decompress_r2007_page(
+    src: &[u8],
+    max_len: usize,
+    out: &mut Vec<u8>,
+    work: &WorkBudget,
+) -> Result<(), String> {
+    out.clear();
+    match decompress_r2007_into(View::over_retained(src), max_len, out, work) {
+        DecompressStep::Ok => Ok(()),
+        DecompressStep::Unreadable(reason) => Err(reason),
+        DecompressStep::WorkCapped => {
+            Err("R2007 data page decompression reached work bound".to_owned())
+        }
+    }
+}
+
 /// Deinterleaves `block_count` systematic Reed-Solomon `(255, data_len)`
 /// interleaved codewords from `src` into contiguous data bytes.
 ///
@@ -135,7 +172,8 @@ pub(crate) fn rs_deinterleave(src: &[u8], block_count: usize, data_len: usize) -
         return None;
     }
     let total_out = block_count.checked_mul(data_len)?;
-    let mut out = Vec::with_capacity(total_out);
+    let mut out = Vec::new();
+    out.try_reserve_exact(total_out).ok()?;
     for block in 0..block_count {
         for sym in 0..data_len {
             let idx = sym.checked_mul(block_count)?.checked_add(block)?;

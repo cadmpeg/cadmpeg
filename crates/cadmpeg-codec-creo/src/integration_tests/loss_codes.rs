@@ -196,9 +196,35 @@ fn tolerances(result: &EditableDecodeResult) -> Vec<&cadmpeg_ir::pmi::GeometricT
 fn a_composite_tolerance_states_each_assumption_it_makes() {
     let result = tolerance_part(&composite_rows());
     assert_eq!(tolerances(&result).len(), 2);
+    let first = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42")
+        .expect("first segment");
+    let second = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == "creo:annotation:pmi#3:42:segment2")
+        .expect("second segment");
+    let cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+        composite_of,
+        zones,
+        ..
+    } = &second.definition
+    else {
+        panic!("second segment")
+    };
+    assert_eq!(composite_of.as_ref(), Some(&first.id));
+    assert_eq!(
+        zones.first().map(|zone| &zone.form),
+        Some(&cadmpeg_ir::pmi::zones::ToleranceZoneForm::CylindricalOrCircular)
+    );
     for code in [
         CreoLossCode::PmiAssociationsUnresolved,
-        CreoLossCode::PmiModifiersUnresolved,
         CreoLossCode::PmiLengthUnitAssumed,
         CreoLossCode::PmiTextMagnitudeInferred,
         CreoLossCode::PmiDatumIdentityInferred,
@@ -206,6 +232,7 @@ fn a_composite_tolerance_states_each_assumption_it_makes() {
         assert_eq!(charged(&result, code), 1, "{code:?}");
     }
     for code in [
+        CreoLossCode::PmiModifiersUnresolved,
         CreoLossCode::PmiFirstAttributeAssumed,
         CreoLossCode::PmiDatumLabelUnresolved,
         CreoLossCode::PmiToleranceTargetInferred,
@@ -222,6 +249,22 @@ fn a_tolerance_without_modifiers_reports_no_unread_modifier() {
     ]);
     assert_eq!(tolerances(&result).len(), 1);
     assert_eq!(charged(&result, CreoLossCode::PmiModifiersUnresolved), 0);
+}
+
+#[test]
+fn displayed_lengths_charge_their_unit_assumption_only_when_transferred() {
+    for (text, expected) in [("1.5Ⓟ2", 1), ("1.5", 0), ("0.1Ⓟ2", 0)] {
+        let result = tolerance_part(&[
+            tolerance_type_row("POSITION"),
+            PRIMARY_TOLERANCE_ROW.to_vec(),
+            text_row("PTC_GTOL_1_TOL_STRING", text.as_bytes()),
+        ]);
+        assert_eq!(
+            charged(&result, CreoLossCode::PmiTextLengthUnitAssumed),
+            expected,
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -273,4 +316,23 @@ fn a_segment_with_one_unread_datum_label_has_no_datum_system_and_is_marked() {
         .collect();
     let marked = Some(cadmpeg_ir::topology::Unstated::Members);
     assert_eq!(marks, [(false, marked), (false, None)]);
+}
+
+#[test]
+fn the_tangent_plane_display_assumption_requires_both_conflicting_fields() {
+    for (text, logical, assumed) in [("1.5Ⓣ", 0, true), ("1.5Ⓣ", 1, false), ("1.5", 0, false)] {
+        let mut row = b"\xe3PTC_GTOL_TANGENT_PLANE\0\xe2\x35".to_vec();
+        row.push(logical);
+        row.extend_from_slice(b"\x2a\x03\xe1\xe1\x00");
+        let result = tolerance_part(&[
+            tolerance_type_row("SURFACE"),
+            PRIMARY_TOLERANCE_ROW.to_vec(),
+            text_row("PTC_GTOL_1_TOL_STRING", text.as_bytes()),
+            row,
+        ]);
+        assert_eq!(
+            charged(&result, CreoLossCode::PmiTangentPlaneDisplayAssumed),
+            usize::from(assumed)
+        );
+    }
 }

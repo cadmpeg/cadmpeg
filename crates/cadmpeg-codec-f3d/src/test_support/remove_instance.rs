@@ -3,8 +3,9 @@
 
 use crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE;
 use crate::design::decode::scopes::position::OPERATION_BASE_TYPE_GUID;
-use crate::test_support::{indexed_header, local_reference, lp_ascii, lp_utf16};
+use crate::test_support::{indexed_header, local_reference, lp_utf16};
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use cadmpeg_test_support::bytes::push_lp;
 
 /// Class tag of a `RemoveInstance` record.
 pub(crate) const REMOVE_TAG: [u8; 3] = *b"256";
@@ -21,7 +22,7 @@ pub(crate) const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C
 pub(crate) fn typed_reference(target: u64, guid: &str) -> Vec<u8> {
     let mut out = vec![1];
     out.extend(target.to_le_bytes());
-    lp_ascii(&mut out, guid);
+    push_lp(&mut out, guid);
     out.extend([0; 2]);
     out
 }

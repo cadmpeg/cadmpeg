@@ -499,7 +499,15 @@ where
         };
         if curve_rec.class() == 0x16 {
             let raw = payload(self.bytes, curve_rec)?;
-            return Some((space_spline(raw)?.ok()?.nurbs, false));
+            let spline = space_spline(raw)?.ok()?;
+            if spline.inferred_degree.is_some() {
+                if let Some(offset) = (self.physical)(curve_rec.byte_offset()) {
+                    state
+                        .refusal
+                        .push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+                }
+            }
+            return Some((spline.nurbs, false));
         }
         if curve_rec.class() == 0x15 {
             let curve = extrusion::uncompressed_3d_jet(payload(self.bytes, curve_rec)?)?;
@@ -966,6 +974,11 @@ where
         refusal: &mut LaneRefusals,
     ) -> Option<(PcurveGeometry, [f64; 2])> {
         let spline = ChartSpline::read(payload(self.bytes, record)?)?;
+        if spline.inferred_degree.is_some() {
+            if let Some(offset) = (self.physical)(record.byte_offset()) {
+                refusal.push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+            }
+        }
         if spline.terminal_inferred {
             refusal.push_pcurve_terminal_reading((self.physical)(record.byte_offset())?, 2);
         }

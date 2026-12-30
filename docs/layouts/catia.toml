@@ -6090,7 +6090,7 @@ name = "kind"
 offset = 32
 type = "bytes[2]"
 source = "spec"
-anchor = "`kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`"
+anchor = "`kind` (`bytes[2]`) at `+32`: `FF 03`, `FF FF`, or `09 00`"
 
 [[record.field]]
 name = "vis_byte"

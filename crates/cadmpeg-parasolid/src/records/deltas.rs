@@ -239,9 +239,6 @@ fn header(source: &[u8]) -> HeaderRead {
     let maximum = parsed
         .maximum
         .unwrap_or_else(|| base::maximum(BaseVersion::V13006));
-    if maximum < 4 || user_fields != 0 {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    }
     match TransmitState::new(
         description.to_owned(),
         schema.value().to_owned(),
@@ -268,7 +265,7 @@ fn first_definition(
         let Some(count) = view.u8() else {
             return Ok(None);
         };
-        read_definition(view, BaseVersion::V13006, kind, count)?
+        read_definition(view, BaseVersion::V13006, kind, count)
     } else {
         super::base_plan(BaseVersion::V13006, None, kind)?
     };
@@ -737,7 +734,6 @@ pub(crate) mod census;
 pub mod node;
 pub mod partition_prefix;
 pub mod pmark_state;
-pub(crate) mod record_kind;
 pub mod section;
 pub mod transmit_state;
 

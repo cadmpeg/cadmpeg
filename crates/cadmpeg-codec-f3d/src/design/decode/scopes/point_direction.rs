@@ -93,7 +93,7 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) reference_type_at: usize,
     pub(super) tangent_point_data: Option<DesignHoleTangentPoint>,
     pub(super) input_count: Option<Located<u32>>,
-    pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
+    pub(in crate::design::decode) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
     pub(in crate::design::decode) inputs_complete: bool,
     frame_references: Option<[Option<u32>; 2]>,
 }
@@ -332,6 +332,51 @@ pub(super) fn point_direction_input_loss(
             scope.id,
         ))
     })
+}
+
+/// Resolve a uniquely indexed, complete, single-local-input point-direction
+/// carrier whose type row satisfies `accepts(type_guid, version)`.
+pub(in crate::design::decode) fn indexed_single_input_carrier<'a>(
+    ctx: &DecodeContext<'_>,
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+    carrier: u32,
+    accepts: impl FnOnce(&str, u32) -> bool,
+) -> Result<Option<(PointDirectionCarrier<'a>, u32, u32)>, CodecError> {
+    let Some((guid, version)) = types.get(u64::from(carrier)) else {
+        return Ok(None);
+    };
+    if !accepts(guid, version) {
+        return Ok(None);
+    }
+    let mut frames = records.frames(carrier);
+    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
+        return Ok(None);
+    };
+    let Some(decoded) = point_direction_carrier_at(
+        ctx,
+        bytes,
+        start,
+        PointDirectionBoundary::Indexed(end),
+        carrier,
+        version,
+    )?
+    else {
+        return Ok(None);
+    };
+    let [input] = decoded.inputs.as_slice() else {
+        return Ok(None);
+    };
+    let Some(target) = input
+        .value
+        .local()
+        .filter(|_| decoded.inputs_complete)
+        .and_then(|(target, _)| u32::try_from(target).ok())
+    else {
+        return Ok(None);
+    };
+    Ok(Some((decoded, version, target)))
 }
 
 pub(in crate::design::decode) fn point_direction_carrier_at<'a>(

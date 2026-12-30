@@ -65,7 +65,7 @@ pub(crate) fn bounded_rotation_envelope(
         slot = next;
         cursor = end;
     }
-    (super::revolution::angular_interval_valid([values[0], values[2]]) && values[3] > values[1])
+    (super::angular_interval_valid([values[0], values[2]]) && values[3] > values[1])
         .then_some(())?;
     scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, |offset, prev| {
         scalar::decode_stateful_scalar_run(
@@ -90,7 +90,7 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    (super::revolution::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
+    (super::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
         .then_some(())?;
     let [.., origin] = local_system_lanes(slots.get());
     let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
@@ -209,6 +209,7 @@ pub(super) fn compact_rotation_cylinder_body(
         withheld_cone_origin_start: None,
         matrix_frame: true,
         rotation_frame: false,
+        ruled: None,
         carrier: frame
             .frame()
             .map(|frame| super::InlineSurfaceCarrier::Cylinder {
