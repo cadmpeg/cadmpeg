@@ -5,7 +5,7 @@
 //!
 //! Stored lengths are metres; the design states millimetres.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -678,6 +678,7 @@ pub(crate) fn curve_path(
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
+    let mut seen: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let records: Vec<usize> = geometry_records(proxy.bytes).collect();
     let count_matches = stated_records(proxy.bytes) == Some(records.len());
     let monikers = framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::Edge);
@@ -692,7 +693,10 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {
                         value: NativeNameValue::Bytes(Base64Bytes(bytes.to_vec())),
                     });
                 let pick = native_pick(native, Some(witness));
-                if !picks.contains(&pick) {
+                let key = format!("{pick:?}").replace("-0.0", "0.0");
+                let bucket = seen.entry(key).or_default();
+                if !bucket.iter().any(|&at| picks.get(at) == Some(&pick)) {
+                    bucket.push(picks.len());
                     picks.push(pick);
                 }
             }
