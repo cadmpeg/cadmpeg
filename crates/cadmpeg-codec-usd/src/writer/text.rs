@@ -533,17 +533,15 @@ impl Emitter {
             if index < last {
                 line.push(',');
             }
-            self.raw_line(&line);
+            if !self.skipping {
+                self.raw_line(&line);
+            }
         }
         self.outdent();
         self.line(&format!("]{tail}"));
     }
 
     pub(crate) fn texts(&mut self, head: &str, items: &[String], tail: &str) {
-        if items.iter().any(|item| item.contains(PAST_RANGE_VALUE)) {
-            self.line(&format!("{head} = {PAST_RANGE_VALUE}{tail}"));
-            return;
-        }
         if items.len() <= VALUES_PER_LINE {
             let mut line = format!("{head} = [");
             for (at, value) in items.iter().enumerate() {
@@ -1382,7 +1380,7 @@ mod sentinel_tests {
         );
         emitter.texts(
             "custom uniform string[] names",
-            &["a".to_owned(), "b\"c".to_owned()],
+            &["a".to_owned(), "b\"c".to_owned(), "\u{2}ctrl".to_owned()],
             "",
         );
         let mut expected = Emitter::default();
@@ -1399,11 +1397,22 @@ mod sentinel_tests {
             .map(i64::to_string)
             .collect();
         expected.array("custom uniform int64[] nums", &int_strs, "");
-        let text_strs: Vec<String> = ["a", "b\"c"].iter().map(|s| quoted(s)).collect();
+        let text_strs: Vec<String> = ["a", "b\"c", "\u{2}ctrl"]
+            .iter()
+            .map(|s| quoted(s))
+            .collect();
         expected.array("custom uniform string[] names", &text_strs, "");
         assert!(emitter.left_out.has_physx_placeholders);
         assert_eq!(emitter.text, expected.text);
         assert_eq!(emitter.left_out.values, expected.left_out.values);
+
+        let many: Vec<i64> = (0..25).collect();
+        let mut skipping = Emitter {
+            skipping: true,
+            ..Default::default()
+        };
+        skipping.integers("custom uniform int64[] many", &many, "");
+        assert!(skipping.text.is_empty());
 
         let mut pt_emitter = Emitter::default();
         pt_emitter.name_next("BadPrim");

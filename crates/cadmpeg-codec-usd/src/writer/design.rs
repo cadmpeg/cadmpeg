@@ -811,66 +811,80 @@ fn serialize_design_parallel(
     design: &cadmpeg_ir::document::Design,
     workers: usize,
 ) -> Result<Value, String> {
+    let cadmpeg_ir::document::Design {
+        sketch_entities,
+        sketch_constraints,
+        features,
+        parameters,
+        sketches,
+        containers,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        spatial_sketches,
+        names,
+        scopes,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
+    } = design;
     let mut map = Map::new();
     let results: Vec<(&'static str, Result<Value, String>)> =
         Schedule::at_once(workers).map(10, |idx| match idx {
             0 => (
                 "sketch_entities",
-                serialize_slice_parallel(&design.sketch_entities, workers),
+                serialize_slice_parallel(sketch_entities, workers),
             ),
             1 => (
                 "sketch_constraints",
-                serialize_slice_parallel(&design.sketch_constraints, workers),
+                serialize_slice_parallel(sketch_constraints, workers),
             ),
-            2 => (
-                "features",
-                serialize_slice_parallel(&design.features, workers),
-            ),
-            3 => (
-                "parameters",
-                serialize_slice_parallel(&design.parameters, workers),
-            ),
-            4 => (
-                "sketches",
-                serialize_slice_parallel(&design.sketches, workers),
-            ),
-            5 => (
-                "containers",
-                serialize_slice_parallel(&design.containers, workers),
-            ),
+            2 => ("features", serialize_slice_parallel(features, workers)),
+            3 => ("parameters", serialize_slice_parallel(parameters, workers)),
+            4 => ("sketches", serialize_slice_parallel(sketches, workers)),
+            5 => ("containers", serialize_slice_parallel(containers, workers)),
             6 => (
                 "spatial_sketch_entities",
-                serialize_slice_parallel(&design.spatial_sketch_entities, workers),
+                serialize_slice_parallel(spatial_sketch_entities, workers),
             ),
             7 => (
                 "spatial_sketch_constraints",
-                serialize_slice_parallel(&design.spatial_sketch_constraints, workers),
+                serialize_slice_parallel(spatial_sketch_constraints, workers),
             ),
             8 => (
                 "spatial_sketches",
-                serialize_slice_parallel(&design.spatial_sketches, workers),
+                serialize_slice_parallel(spatial_sketches, workers),
             ),
-            _ => ("names", to_value(&design.names).map_err(|e| e.to_string())),
+            _ => ("names", to_value(names).map_err(|e| e.to_string())),
         });
     for (key, value) in results {
         let value = value?;
         map.insert(key.to_owned(), value);
     }
     for (key, value) in [
-        ("scopes", to_value(&design.scopes)),
-        ("spreadsheets", to_value(&design.spreadsheets)),
-        ("sheet_metal_rules", to_value(&design.sheet_metal_rules)),
-        ("programs", to_value(&design.programs)),
-        ("configurations", to_value(&design.configurations)),
-        ("arrangements", to_value(&design.arrangements)),
-        ("publications", to_value(&design.publications)),
-        ("evaluations", to_value(&design.evaluations)),
-        ("welds", to_value(&design.welds)),
-        ("cable_routes", to_value(&design.cable_routes)),
-        ("motion_studies", to_value(&design.motion_studies)),
-        ("motion_traces", to_value(&design.motion_traces)),
-        ("contact_sets", to_value(&design.contact_sets)),
-        ("configuration_rules", to_value(&design.configuration_rules)),
+        ("scopes", to_value(scopes)),
+        ("spreadsheets", to_value(spreadsheets)),
+        ("sheet_metal_rules", to_value(sheet_metal_rules)),
+        ("programs", to_value(programs)),
+        ("configurations", to_value(configurations)),
+        ("arrangements", to_value(arrangements)),
+        ("publications", to_value(publications)),
+        ("evaluations", to_value(evaluations)),
+        ("welds", to_value(welds)),
+        ("cable_routes", to_value(cable_routes)),
+        ("motion_studies", to_value(motion_studies)),
+        ("motion_traces", to_value(motion_traces)),
+        ("contact_sets", to_value(contact_sets)),
+        ("configuration_rules", to_value(configuration_rules)),
     ] {
         map.insert(key.to_owned(), value.map_err(|e| e.to_string())?);
     }

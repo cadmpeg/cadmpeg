@@ -442,8 +442,8 @@ impl Walk {
                     .iter()
                     .map(|arena| {
                         let (home, field) = (arena.home().as_str(), arena.key());
-                        let topology = Schema::cadir()
-                            .and_then(|schema| schema.reaches(home, field, restate::TOPOLOGY));
+                        let topology =
+                            Schema::cadir().and_then(|schema| schema.reaches_topology(home, field));
                         let walk = match topology {
                             Some(false) => Self::Typed,
                             Some(true) => Self::Json,

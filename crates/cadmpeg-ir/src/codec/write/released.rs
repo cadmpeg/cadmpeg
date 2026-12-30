@@ -290,6 +290,9 @@ impl Serializer for &mut StringCollector {
     fn serialize_i64(self, _: i64) -> Result<(), VisitError> {
         Ok(())
     }
+    fn serialize_i128(self, _: i128) -> Result<(), VisitError> {
+        Ok(())
+    }
     fn serialize_u8(self, _: u8) -> Result<(), VisitError> {
         Ok(())
     }
@@ -300,6 +303,9 @@ impl Serializer for &mut StringCollector {
         Ok(())
     }
     fn serialize_u64(self, _: u64) -> Result<(), VisitError> {
+        Ok(())
+    }
+    fn serialize_u128(self, _: u128) -> Result<(), VisitError> {
         Ok(())
     }
     fn serialize_f32(self, _: f32) -> Result<(), VisitError> {
@@ -671,5 +677,12 @@ mod tests {
         );
         assert_eq!(fast_rel_m.marked, full_rel_m.marked);
         assert_eq!(kept_fast, kept_full);
+    }
+
+    #[test]
+    fn string_collector_handles_wide_integers() {
+        let mut collector = StringCollector::new();
+        collector.visit(&(i128::MIN, u128::MAX, "after_wide_int"));
+        assert!(collector.strings.contains("after_wide_int"));
     }
 }

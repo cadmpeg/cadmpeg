@@ -479,17 +479,14 @@ impl Schema {
         found
     }
 
-    pub(crate) fn reaches(&self, home: &str, field: &str, definition: &str) -> Option<bool> {
+    pub(crate) fn reaches_topology(&self, home: &str, field: &str) -> Option<bool> {
         if !self.holds(home, field) {
             return None;
         }
-        if definition == TOPOLOGY {
-            return Some(
-                self.reaches_topology
-                    .contains(&(home.to_owned(), field.to_owned())),
-            );
-        }
-        Some(false)
+        Some(
+            self.reaches_topology
+                .contains(&(home.to_owned(), field.to_owned())),
+        )
     }
 
     /// Each name of an id that `lookup` finds in `record`, a record of the
@@ -1170,18 +1167,15 @@ mod schema_tests {
                 );
                 if let Some(items) = field_val.get("items") {
                     assert_eq!(
-                        schema.reaches(home_name, field_name, TOPOLOGY),
+                        schema.reaches_topology(home_name, field_name),
                         Some(raw_reaches(defs, items, TOPOLOGY)),
-                        "reaches(TOPOLOGY) mismatch for {home_name}.{field_name}"
+                        "reaches_topology mismatch for {home_name}.{field_name}"
                     );
                 }
             }
         }
         assert!(!schema.holds("design", "nonexistent_arena"));
-        assert_eq!(
-            schema.reaches("design", "nonexistent_arena", TOPOLOGY),
-            None
-        );
+        assert_eq!(schema.reaches_topology("design", "nonexistent_arena"), None);
         assert!(schema
             .nodes
             .iter()
