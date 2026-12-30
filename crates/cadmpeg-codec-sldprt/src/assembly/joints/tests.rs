@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::selection::{
     OrderedSelection, PickContext, PickTarget, Picked, Picks, StepRef,
 };
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -452,18 +452,52 @@ fn a_picked_face_states_its_surface() {
         panic!("a sphere");
     };
     assert!((sphere.radius().get() - 3.0).abs() < EPS);
-    let cone = tangent("cone", &[0.015, 0.0, 0.004, 0.0, 0.0, 1.0, 0.002, 0.5]);
-    assert_eq!(witness(&cone), None);
 }
 
 #[test]
-fn a_tangent_mate_relates_a_line_by_itself() {
+fn the_cones_of_a_countersink_state_one_apex() {
+    let apex = |origin: f64, radius: f64| {
+        let cone = [
+            0.58,
+            origin,
+            0.05,
+            0.0,
+            -1.0,
+            0.0,
+            radius,
+            std::f64::consts::FRAC_PI_4,
+        ];
+        let joints = tangent("cone", &cone);
+        let (_, joint) = only(&joints);
+        let witness = pick(&joint.connectors[1]).witness.clone();
+        let Some(InlineSurface::Cone(cone)) = witness.expect("a witness").surface else {
+            panic!("a cone");
+        };
+        let along = -cone.radius().get() / cone.half_angle().get().tan();
+        cone.origin()
+            .get()
+            .translated(*cone.frame().axis().as_raw(), along)
+    };
+    // At 45 degrees, a cone that starts 3 mm further is 3 mm wider.
+    assert!(apex(0.001, 0.002).distance(apex(0.004, 0.005)) < 1e-6);
+}
+
+#[test]
+fn a_picked_edge_states_its_curve() {
     let line = tangent("line", &[0.015, 0.0, 0.004, 0.0, 0.0, 1.0]);
-    let (_, joint) = only(&line);
-    assert!(matches!(
-        joint.connectors,
-        [JointConnector::Plane(_), JointConnector::Axis(_)]
-    ));
+    let circle = tangent("circle", &[0.015, 0.0, 0.004, 0.0, 0.0, 1.0, 0.002]);
+    let [line, circle] = [&line, &circle].map(|joints| {
+        let (_, joint) = only(joints);
+        let [JointConnector::Plane(_), edge @ JointConnector::Entity(_)] = &joint.connectors else {
+            panic!("a plane and an entity: {:#?}", joint.connectors);
+        };
+        pick(edge).witness.clone().expect("a witness").curves
+    });
+    assert!(matches!(line.as_slice(), [InlineCurve::Line(_)]));
+    let [InlineCurve::Circle(circle)] = circle.as_slice() else {
+        panic!("a circle: {circle:#?}");
+    };
+    assert!((circle.radius().get() - 2.0).abs() < EPS);
 }
 
 #[test]

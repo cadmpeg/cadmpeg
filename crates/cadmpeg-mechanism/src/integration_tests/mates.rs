@@ -4,12 +4,13 @@
 
 use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue, Relation};
 use cadmpeg_ir::design::ops::shared::AxisLimits;
-use cadmpeg_ir::design::selection::{PickContext, Witness};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
+use cadmpeg_ir::design::selection::{PickContext, Picks, Witness};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
-    Angle, Length, NonZeroLength, OrthonormalFrame3, PositiveLength, UnitVector3,
+    Angle, Length, NonNegativeLength, NonZeroLength, OrthonormalFrame3, PositiveLength,
+    PositiveReal, UnitVector3,
 };
 
 use super::*;
@@ -28,12 +29,17 @@ enum Shape {
     Point(Triple),
     /// A cylinder face about an axis, which the mate relates itself.
     Round(Triple, Triple),
+    /// The axis of a cylinder face.
+    Bore(Triple, Triple),
     /// A sphere face about a point, which the mate relates itself.
     Globe(Triple),
     /// A face about an axis whose surface the source does not state.
     Vague(Triple, Triple),
+    /// The axis of a cone of 45 degrees with its apex at a point, whose face
+    /// starts this far from the apex.
+    Cone(Triple, f64),
 }
-use Shape::{Axis, Globe, Plane, Point, Round, Vague};
+use Shape::{Axis, Bore, Cone, Globe, Plane, Point, Round, Vague};
 
 fn point(at: Triple) -> Point3 {
     Point3::new(at[0], at[1], at[2])
@@ -56,26 +62,35 @@ fn connector(ir: &CadIr, key: &str, shape: Shape) -> JointConnector {
     let context =
         (!key.is_empty()).then(|| PickContext::Occurrence([occurrence(key)].into_iter().collect()));
     let (origin, direction) = match shape {
-        Plane(at, along) | Axis(at, along) | Round(at, along) | Vague(at, along) => {
-            (at, Some(way(along)))
-        }
+        Plane(at, along)
+        | Axis(at, along)
+        | Round(at, along)
+        | Bore(at, along)
+        | Vague(at, along) => (at, Some(way(along))),
         Point(at) | Globe(at) => (at, None),
+        Cone([x, y, z], from) => ([x, y, z + from], Some(way(Z))),
     };
     let framed =
         |axis: UnitVector3| OrthonormalFrame3::from_units(axis, axis.derived_reference()).unwrap();
-    let surface = match (shape, direction) {
-        (Round(..), Some(axis)) => Some(InlineSurface::Cylinder(CylinderSurface::new(
-            at(origin),
-            framed(axis),
-            PositiveLength::new(2.0).unwrap(),
-        ))),
-        (Globe(_), _) => Some(InlineSurface::Sphere(SphereSurface::new(
-            at(origin),
-            framed(UnitVector3::Z_AXIS),
-            NonZeroLength::new(2.0).unwrap(),
-        ))),
-        _ => None,
-    };
+    let surface =
+        match (shape, direction) {
+            (Round(..) | Bore(..), Some(axis)) => Some(InlineSurface::Cylinder(
+                CylinderSurface::new(at(origin), framed(axis), PositiveLength::new(2.0).unwrap()),
+            )),
+            (Cone(_, radius), Some(axis)) => Some(InlineSurface::Cone(ConeSurface::new(
+                at(origin),
+                framed(axis),
+                NonNegativeLength::new(radius).unwrap(),
+                PositiveReal::ONE,
+                Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+            ))),
+            (Globe(_), _) => Some(InlineSurface::Sphere(SphereSurface::new(
+                at(origin),
+                framed(UnitVector3::Z_AXIS),
+                NonZeroLength::new(2.0).unwrap(),
+            ))),
+            _ => None,
+        };
     let pick = Picked {
         context,
         witness: Some(Witness {
@@ -98,7 +113,7 @@ fn connector(ir: &CadIr, key: &str, shape: Shape) -> JointConnector {
             };
             JointConnector::Plane(Construction::on_pick(on, pick, Some(plane)))
         }
-        (Axis(..), Some(direction)) => {
+        (Axis(..) | Bore(..) | Cone(..), Some(direction)) => {
             let axis = AxisValue { origin, direction };
             JointConnector::Axis(Construction::on_pick(on, pick, Some(axis)))
         }
@@ -127,6 +142,16 @@ fn distance(value: Option<f64>) -> JointKind {
     JointKind::Distance {
         distance: value.map(|value| Dimension::Literal(Length::new(value).unwrap())),
         limits: None,
+    }
+}
+
+fn tangent() -> JointKind {
+    JointKind::Tangent { contact: None }
+}
+
+fn insert(offset: Option<f64>) -> JointKind {
+    JointKind::Insert {
+        offset: offset.map(|offset| Dimension::Literal(Length::new(offset).unwrap())),
     }
 }
 
@@ -259,10 +284,15 @@ fn a_pin_with_a_seat_is_a_hinge() {
 
 #[test]
 fn an_insert_is_a_hinge() {
-    let kind = JointKind::Insert { offset: None };
-    let joint = sole(&[(kind, Axis(PIN, Z), Axis(PIN, DOWN))]);
-    assert_eq!(joint.motion, JointMotion::Revolute { axis: FrameAxis::Z });
-    assert!(on_line(&joint.frame, PIN, Z));
+    let above = [PIN[0], PIN[1], PIN[2] + 4.0];
+    for mate in [
+        (insert(None), Axis(PIN, Z), Axis(PIN, DOWN)),
+        (insert(Some(4.0)), Axis(PIN, Z), Axis(above, DOWN)),
+    ] {
+        let joint = sole(&[mate]);
+        assert_eq!(joint.motion, JointMotion::Revolute { axis: FrameAxis::Z });
+        assert!(on_line(&joint.frame, PIN, Z));
+    }
 }
 
 #[test]
@@ -368,11 +398,10 @@ fn a_pin_between_two_walls_is_a_pin_in_a_slot_of_the_part_with_the_walls() {
 
 #[test]
 fn a_round_face_on_a_plane_with_two_ends_held_slides_along_the_plane() {
-    let tangent = JointKind::Tangent { contact: None };
-    let floor = Plane([0.0, 0.0, -2.0], Z);
+    let floor = Plane([0.0, 0.0, 1.0], Z);
     let end = Plane(PIN, X);
     let joint = sole(&[
-        (tangent, floor, Round(PIN, X)),
+        (tangent(), floor, Round(PIN, X)),
         (coincident(), end, end),
         (JointKind::Parallel, Plane(PIN, Y), Plane(PIN, Y)),
     ]);
@@ -510,6 +539,16 @@ fn a_mate_that_does_not_hold_where_the_components_are_is_reported() {
         (distance(Some(4.0)), Point(PIN), Point(above)),
         (offset, Plane(PIN, Z), Plane(above, Z)),
         (angle(30.0), Plane(PIN, X), Plane(PIN, Y)),
+        // A cylinder of radius 2 with its axis 5 above the plane, and 8 beside
+        // another one.
+        (tangent(), Plane([0.0, 0.0, -2.0], Z), Round(PIN, X)),
+        (tangent(), Round(PIN, X), Round([20.0, 13.0, 3.0], X)),
+        // A pin that starts 5 above the hole.
+        (insert(Some(4.0)), Axis(PIN, Z), Axis(above, Z)),
+        (insert(Some(-5.0)), Axis(PIN, Z), Axis(above, Z)),
+        // Cones with their apexes 5 apart, and a cone on an edge.
+        (coincident(), Cone(PIN, 1.0), Cone(above, 1.0)),
+        (coincident(), Cone(PIN, 1.0), Axis(PIN, Z)),
     ] {
         let expected = ["mechanism/joint.without-motion"];
         assert_eq!(none(&[(kind, first, second)]), expected);
@@ -560,10 +599,9 @@ fn a_range_from_an_element_that_touches_holds_nothing_together() {
 
 #[test]
 fn a_picked_face_without_a_stated_surface_is_reported() {
-    let tangent = JointKind::Tangent { contact: None };
-    let floor = Plane([0.0, 0.0, -2.0], Z);
+    let floor = Plane([0.0, 0.0, 1.0], Z);
     assert_eq!(
-        none(&[(tangent, floor, Vague(PIN, X))]),
+        none(&[(tangent(), floor, Vague(PIN, X))]),
         ["mechanism/joint.without-motion"]
     );
 }
@@ -618,4 +656,74 @@ fn two_pins_that_are_close_together_on_a_large_part_are_no_hinge() {
         none(&[floor, first, second]),
         ["mechanism/mates.without-joint"; 3][..1]
     );
+}
+
+#[test]
+fn a_cone_in_a_cone_turns_and_does_not_slide() {
+    let joint = sole(&[(coincident(), Cone(PIN, 1.0), Cone(PIN, 3.0))]);
+    assert_eq!(joint.motion, JointMotion::Revolute { axis: FrameAxis::Z });
+    assert!(on_line(&joint.frame, PIN, Z));
+    let joint = sole(&[(concentric(), Cone(PIN, 1.0), Cone(PIN, 3.0))]);
+    let motion = JointMotion::Cylindrical { axis: FrameAxis::Z };
+    assert_eq!(joint.motion, motion);
+}
+
+#[test]
+fn a_distance_to_a_round_face_is_that_of_its_axis_or_of_a_side() {
+    // The axis is 10 above the plane, and the radius is 2.
+    let floor = Plane([0.0, 0.0, -7.0], Z);
+    for (value, holds) in [(8.0, true), (10.0, true), (12.0, true), (9.0, false)] {
+        let mut ir = pair();
+        let height = distance(Some(value));
+        mate(
+            &mut ir,
+            "height",
+            height,
+            [("a", floor), ("b", Bore(PIN, X))],
+        );
+        let losses = codes(&complete(&mut ir, Some(1000.0)));
+        let unread = losses.contains(&"mechanism/joint.without-motion".to_owned());
+        assert_eq!(unread, !holds, "{value}: {losses:?}");
+    }
+}
+
+/// The reports on a tab of `b` at `at` between a wall of `a` at y = 2 and one
+/// of `other` at y = 8.
+fn width(other: &str, at: f64) -> Vec<String> {
+    let mut ir = assembly(&[
+        ("", "a", "cube", translation(0.0, 0.0, 0.0)),
+        ("", "b", "spare", translation(20.0, 0.0, 0.0)),
+        ("", "c", "spare", translation(40.0, 0.0, 0.0)),
+    ]);
+    let walls = [("a", 2.0), (other, 8.0)];
+    let walls = walls.map(|(on, y)| connector(&ir, on, Plane([PIN[0], y, PIN[2]], Y)));
+    let first = connector(&ir, "a", Round([PIN[0], 2.0, PIN[2]], Y));
+    let tab = connector(&ir, "b", Round([PIN[0], at, PIN[2]], Z));
+    let kind = JointKind::Width {
+        pair: Box::new(walls),
+        mode: None,
+    };
+    let joint = Box::new(Joint::new([first, tab], kind));
+    relate(&mut ir, "", "width", FeatureOperation::Joint(joint));
+    let (kind, base, top) = seat();
+    mate(&mut ir, "seat", kind, [("a", base), ("b", top)]);
+    codes(&complete(&mut ir, Some(1000.0)))
+}
+
+#[test]
+fn a_tab_that_is_not_midway_or_between_walls_of_two_components_is_reported() {
+    let unread = ["mechanism/joint.without-motion"];
+    assert!(width("a", 5.0).is_empty());
+    assert_eq!(width("a", 5.4), unread);
+    assert_eq!(width("c", 5.0), unread);
+}
+
+#[test]
+fn a_mate_that_names_no_component_is_reported() {
+    let mut ir = pair();
+    let unread = || JointConnector::Entity(OrderedSelection::new(Anchor::Current, Picks::Unread));
+    let joint = Box::new(Joint::new([unread(), unread()], coincident()));
+    relate(&mut ir, "", "lost", FeatureOperation::Joint(joint));
+    let losses = complete(&mut ir, Some(1000.0));
+    assert_eq!(codes(&losses), ["mechanism/joint.without-motion"]);
 }

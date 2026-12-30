@@ -234,20 +234,29 @@ fn a_joint_outside_an_articulation_is_one_prim_that_states_its_free_axes() {
     assert!(!text.contains("CadmpegJointLinkAPI"), "{text}");
 }
 
+/// The number of joints in `ir`, and whether a component stands for the link.
+fn parts(ir: &CadIr) -> (usize, bool) {
+    let joints = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)));
+    let mut placed = ir.model.occurrences.iter();
+    let link = placed.any(|placed| placed.id.as_str().ends_with("Joint_Link"));
+    (joints.count(), link)
+}
+
 #[test]
-fn a_joint_to_a_link_that_leads_nowhere_is_reported() {
+fn a_link_with_one_joint_is_a_body() {
     let (text, _) = encode(&document(&source(&CYLINDRICAL, "")));
-    let turn = prim(&text, "PhysicsRevoluteJoint", "Joint_1").to_owned();
-    let cut = turn.trim_end().trim_end_matches('}').trim_end();
-    let text = text.replacen(cut, "", 1);
-    let read = decode(&text);
-    let losses = &read.report().losses;
-    assert!(
-        losses
-            .iter()
-            .any(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code)),
-        "{losses:#?}"
+    assert_eq!(parts(decode(&text).ir()), (1, false));
+    let cut = text.replacen(
+        "def PhysicsRevoluteJoint \"Joint_1\"",
+        "over \"Joint_1\"",
+        1,
     );
+    assert_ne!(cut, text);
+    assert_eq!(parts(decode(&cut).ir()), (1, true));
 }
 
 #[test]
@@ -309,7 +318,12 @@ fn a_chain_that_states_more_than_one_joint_does_is_read_as_its_parts() {
     let slide = ("PhysicsPrismaticJoint", "Joint");
     let turn = ("PhysicsRevoluteJoint", "Joint_1");
     let axis = "uniform token physics:axis";
+    let slid = "float state:linear:physics:position = 0.005";
+    let turned = "float state:angular:physics:position = 30";
     for ((kind, name), at, line) in [
+        (slide, slid, "float state:linear:physics:position = 0.007"),
+        (turn, turned, "float state:angular:physics:position = 10"),
+        (link, "(0, 0, 0.005, 1))", "(0, 0.001, 0.005, 1))"),
         (
             link,
             "float physics:mass",
@@ -333,20 +347,14 @@ fn a_chain_that_states_more_than_one_joint_does_is_read_as_its_parts() {
         ),
     ] {
         let stated = prim(&text, kind, name);
-        let edited = stated.replacen(at, &format!("{line}\n{at}"), 1);
+        // A state or a place is another one, and any other line is added.
+        let edited = if line.contains("position") || line.starts_with('(') {
+            stated.replacen(at, line, 1)
+        } else {
+            stated.replacen(at, &format!("{line}\n{at}"), 1)
+        };
         assert_ne!(edited, stated);
         let read = decode(&text.replacen(stated, &edited, 1));
-        let read = read.ir();
-        let joints =
-            read.design.features.iter().filter(|feature| {
-                matches!(feature.definition.operation, FeatureOperation::Joint(_))
-            });
-        assert_eq!(joints.count(), 2, "{line}");
-        let link = read
-            .model
-            .occurrences
-            .iter()
-            .any(|placed| placed.id.as_str().ends_with("Joint_Link"));
-        assert!(link, "{line}");
+        assert_eq!(parts(read.ir()), (2, true), "{line}");
     }
 }

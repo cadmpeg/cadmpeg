@@ -377,10 +377,7 @@ impl Relations {
                             relations.group([first, second]);
                         }
                         (_, [true, true]) if moves => {}
-                        ([Some(Some(_)), _] | [_, Some(Some(_))], _) => {
-                            relations.mates.push(feature.id.clone());
-                        }
-                        _ => {}
+                        _ => relations.mates.push(feature.id.clone()),
                     }
                 }
                 FeatureOperation::RigidGroup(group) => {

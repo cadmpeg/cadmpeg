@@ -260,7 +260,6 @@ pub(crate) fn left(equations: &[Equation]) -> Freedom {
         .collect();
     let space = Space {
         equations,
-        points: &points,
         center,
         extent,
     };
@@ -269,7 +268,6 @@ pub(crate) fn left(equations: &[Equation]) -> Freedom {
 
 struct Space<'a> {
     equations: &'a [Equation],
-    points: &'a [Point3],
     center: Point3,
     extent: f64,
 }
@@ -337,8 +335,17 @@ impl Space<'_> {
                 }
                 // To the first order, a slide and a turn about any axis that is
                 // beside the pin across the slot are the same motion. The pin
-                // is at a point of the relations.
-                self.points.iter().find_map(|point| {
+                // is at a point of the relation that most holds the parts
+                // across the slot, which no turn about another axis keeps.
+                let across = |equation: &Equation| {
+                    let row = equation.row(self.center, self.extent);
+                    row.map_or(0.0, |row| row.along.dot(sideways).abs())
+                };
+                let holds = self
+                    .equations
+                    .iter()
+                    .max_by(|first, second| across(first).total_cmp(&across(second)))?;
+                holds.points().into_iter().flatten().find_map(|point| {
                     let shift = point.vector_from(on_axis).dot(sideways);
                     let motion = JointMotion::PinSlot {
                         axis: FrameAxis::Z,

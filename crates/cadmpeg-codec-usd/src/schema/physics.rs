@@ -22,6 +22,10 @@ pub(crate) const LINK_INERTIA: f64 = 1e-4;
 pub(crate) const FILTERED_PAIRS_API: &str = "PhysicsFilteredPairsAPI";
 pub(crate) const FILTERED_PAIRS: &str = "physics:filteredPairs";
 
+/// A joint coordinate that is smaller is zero, in degrees or millimetres: a
+/// source states placements with six digits.
+pub(crate) const STILL: f64 = 1e-3;
+
 /// The joint prim types (spec §16.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointType {

@@ -49,7 +49,7 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 | Two planes, and another pair of faces parallel | Planar, with a turn from 0 to 0 |
 | Two pairs of planes | Slider along both |
 | Two axes together | Cylindrical |
-| Two axes and two planes across them, or an insert | Revolute |
+| Two axes and two planes across them, an insert, or a cone seated in a cone | Revolute |
 | Two axes with a locked rotation, two pairs of axes, or two axes and an angle or parallel faces along them | Slider along the axis |
 | Two points together, or a sphere in a sphere | Ball |
 | A pin between two walls, and a plane across the pin | Pin slot |
@@ -59,11 +59,11 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 - A pair of parts that a motion joint of the source connects keeps that joint alone.
 - The first side of the joint is the one nearer to a grounded part.
 - Parts that nothing moves apart count as one: grounded parts and the world, rigid groups, and parts that their mates hold in all directions. A part whose mates are on two of them has one joint.
-- A mate counts only where it holds in the document, within 0.001 mm and 0.0001 radians. This includes the stated distance between two planes or points, the offset of two faces, and the angle between two directions.
+- A mate counts only where it holds in the document, within 0.001 mm and 0.0001 radians. This includes a stated distance, offset, or angle, faces that are tangent, and a tab in the middle between two walls. A distance to a round face counts from its axis or from either side. It is not compared where the source does not state the radius.
 - A joint counts only where finite steps of its motion keep each mate. A roller on another roller, for example, moves as no joint does.
 - An angle of 0 or 180 degrees holds two directions parallel.
 - A distance or an angle without a value, or with limits, holds no distance and no angle. The planes and lines of such a distance stay parallel.
-- These mates are not read: a slot, a path, a symmetry, a relation of a native kind, a tangent face that the source does not state as a plane, a cylinder, or a sphere (CATIA states none), and a mate whose geometry the source file does not state.
+- These mates are not read: a slot, a path, a symmetry, a relation of a native kind, a tangent face that the source does not state as a plane, a cylinder, or a sphere (CATIA states none), a cone on a face that is no cone, walls of two components with a tab between them, and a mate whose geometry the source file does not state.
 
 ## Joint trees
 

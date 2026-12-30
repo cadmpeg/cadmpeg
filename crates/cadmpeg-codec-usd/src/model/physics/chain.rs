@@ -9,19 +9,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::ops::shared::DriveAxis;
+use cadmpeg_ir::queries::joint_sides::ROTATION_TOLERANCE;
+use cadmpeg_ir::transform::Transform;
 
-use super::PendingJoint;
-use crate::joint::{instance, source_axis};
+use super::{joint_frame, PendingJoint};
+use crate::joint::{instance, slid, source_axis};
 use crate::schema::physics::{
     joint, mass, JointData, JointType, Limit, FILTERED_PAIRS, FILTERED_PAIRS_API, LINK_API,
-    LINK_INERTIA, LINK_MASS,
+    LINK_INERTIA, LINK_MASS, STILL,
 };
 use crate::schema::physx::{applied, split};
-use crate::schema::Issues;
+use crate::schema::xform::local_transform;
+use crate::schema::{real, Issues};
 use crate::stage::{Prim, Stage};
 
-/// The largest part by which the mass of a link, a number of single precision,
-/// is off [`LINK_MASS`].
+/// The largest part by which a number of single precision is off its value.
 const SINGLE_PRECISION: f64 = 1e-6;
 
 /// The chains of a stage that are one joint each.
@@ -87,7 +89,8 @@ impl Chains {
                 row.push((prim, data));
                 next = end(data, 1);
             }
-            if let Some(joint) = whole(&row) {
+            let joint = whole(&row).filter(|_| stands(stage, &row, scale) == Some(true));
+            if let Some(joint) = joint {
                 chains.links.append(&mut held);
                 let paths = row.iter().map(|(prim, _)| prim.path.clone()).collect();
                 chains.rows.push((paths, joint));
@@ -251,6 +254,74 @@ fn whole(chain: &[(&Prim<'_>, &JointData)]) -> Option<JointData> {
         drives,
         ..(*first).clone()
     })
+}
+
+/// Whether each joint of `chain` is at its stated position where the bodies
+/// and the links stand. One joint states no other start than the place of its
+/// two bodies. `None` where a body has no rigid place.
+fn stands(stage: &Stage<'_>, chain: &[(&Prim<'_>, &JointData)], scale: f64) -> Option<bool> {
+    let place = |data: &JointData, side: usize| {
+        let body = match &data.bodies.as_ref()?[side] {
+            Some(body) => world(stage, body)?,
+            None => Transform::identity(),
+        };
+        let frame = Transform::from(joint_frame(data, side)?);
+        let (place, _) = body.compose(frame).ok()?.scaled_rigid(ROTATION_TOLERANCE)?;
+        Some(Transform::from(place))
+    };
+    let mut links = chain.len();
+    for (prim, data) in chain {
+        links = links.checked_sub(1)?;
+        let freedom = freedom(prim, data)?;
+        let [first, second] = [place(data, 0)?, place(data, 1)?];
+        let apart = first.try_inverse_affine().ok()?.compose(second).ok()?;
+        let at = freedom.coordinate(&apart);
+        let sole = if freedom.is_rotation() {
+            "angular"
+        } else {
+            "linear"
+        };
+        let state = format!("state:{sole}:physics:position");
+        let stated = real(prim, &state, &mut Issues::default()).unwrap_or(0.0);
+        let off = if freedom.is_rotation() {
+            let off = (at.to_degrees() - stated).rem_euclid(360.0);
+            off.min(360.0 - off)
+        } else {
+            (at - stated).abs() * scale
+        };
+        // The writer leaves out a position below `STILL`.
+        if off > 2.0 * STILL + stated.abs() * scale.max(1.0) * SINGLE_PRECISION {
+            return Some(false);
+        }
+        // A link is on the axis of its joint. The second body of the chain is
+        // where the source places it.
+        if links > 0 {
+            let DriveAxis::Translation { axis } = freedom else {
+                return Some(false);
+            };
+            let far = first.translation().get().norm() + second.translation().get().norm();
+            let near = STILL / scale + far * SINGLE_PRECISION;
+            if !apart.agrees_with(slid(axis, at)?, near, ROTATION_TOLERANCE) {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+/// The place of the prim at `path` in the coordinates of the stage.
+fn world(stage: &Stage<'_>, path: &str) -> Option<Transform> {
+    let mut world = Transform::identity();
+    let mut path = path;
+    while !path.is_empty() {
+        let local = local_transform(stage.find(path)?, &mut Issues::default()).ok()?;
+        world = local.matrix.compose(world).ok()?;
+        if local.resets_stack {
+            break;
+        }
+        path = path.rsplit_once('/')?.0;
+    }
+    Some(world)
 }
 
 /// The paths of the prims that name a body in [`FILTERED_PAIRS`] to which no

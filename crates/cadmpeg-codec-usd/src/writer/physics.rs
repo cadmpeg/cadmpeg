@@ -38,6 +38,7 @@ use cadmpeg_ir::CadIr;
 
 use super::text::{api_schemas, float, floats, quoted, unsigned_zero, Names};
 use super::Writer;
+use crate::schema::physics::STILL;
 use chain::Chain;
 use coupling::Couplings;
 
@@ -154,10 +155,6 @@ struct Attached {
     /// The scale of each component where it stands.
     scales: [f64; 2],
 }
-
-/// A joint coordinate that is smaller is zero, in degrees or millimetres: a
-/// source states placements with six digits.
-const STILL: f64 = 1e-3;
 
 /// `frame`, in the coordinates of a component that stands at `scale`, moved by
 /// `step`, whose lengths are those of the document.

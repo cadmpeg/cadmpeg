@@ -8,5 +8,5 @@
 
 ### Changed
 
-- SolidWorks: a line, and a plane that a curved face touches, are constructions in the connectors of a tangent mate. The witness of a mated plane, cylinder, or sphere states its surface.
+- SolidWorks: a plane that another entity touches is a plane connector of the tangent mate. The witness of a mated plane, cylinder, cone, or sphere states its surface, and that of a line or a circle its curve.
 - USD: a cylindrical, planar or pin-slot joint of an articulation is a chain of prismatic and revolute joints with a light link between them, because PhysX and Newton held its parts still. A `PhysicsJoint` outside an articulation states its free axes, which Newton locked before.

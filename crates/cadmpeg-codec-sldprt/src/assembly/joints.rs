@@ -26,15 +26,18 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface,
+};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::queries::joint_sides::ROTATION_TOLERANCE;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::{
-    Angle, FinitePoint3, Length, NonZeroLength, OrthonormalFrame3, PositiveLength, UnitVector3,
+    Angle, FinitePoint3, Length, NonNegativeLength, NonZeroLength, OrthonormalFrame3,
+    PositiveLength, PositiveReal, UnitVector3,
 };
 use cadmpeg_ir::transform::Transform;
 
@@ -242,8 +245,11 @@ struct Operand<'t> {
     kind: EntityKind,
     origin: Option<[f64; 3]>,
     axis: Option<[f64; 3]>,
-    /// The radius of a cylinder or a sphere, in millimetres.
+    /// The radius of a cylinder, a circle, a sphere, or a cone at its origin,
+    /// in millimetres.
     radius: Option<f64>,
+    /// The half angle in radians of a cone that narrows along its axis.
+    half_angle: Option<f64>,
     lost: bool,
 }
 
@@ -288,10 +294,11 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
         EntityKind::Other => (None, None),
     };
     let radius = match kind {
-        EntityKind::Cylinder => geometry.get(6),
+        EntityKind::Cylinder | EntityKind::Circle | EntityKind::Cone => geometry.get(6),
         EntityKind::Sphere => geometry.get(3),
         _ => None,
     };
+    let half_angle = (kind == EntityKind::Cone).then(|| geometry.get(7).copied());
     let name = value
         .get("identity")
         .as_str()
@@ -306,8 +313,13 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
         origin: origin.map(|point| point.map(|value| value * NATIVE_TO_IR)),
         axis,
         radius: radius.map(|radius| radius * NATIVE_TO_IR),
+        half_angle: half_angle.flatten(),
         lost,
     }
+}
+
+fn framed(axis: UnitVector3) -> Option<OrthonormalFrame3> {
+    OrthonormalFrame3::from_units(axis, ReferenceRule::SLDPRT_MATE.direction(axis))
 }
 
 fn normalised(vector: [f64; 3]) -> Option<[f64; 3]> {
@@ -334,17 +346,31 @@ impl Operand<'_> {
         UnitVector3::normalized(self.local()?.apply_vector(Vector3::new(x, y, z))?.get())
     }
 
-    /// The surface of a plane, a cylinder, or a sphere in the coordinates of
-    /// the component.
+    /// The radius in the coordinates of the component.
+    fn local_radius(&self) -> Option<f64> {
+        let (_, scale) = self.local()?.scaled_rigid(ROTATION_TOLERANCE)?;
+        Some(self.radius? * scale.get())
+    }
+
+    /// The line or the circle in the coordinates of the component.
+    fn local_curve(&self) -> Option<InlineCurve> {
+        let origin = self.local_point()?;
+        let axis = self.local_direction()?;
+        Some(match self.kind {
+            EntityKind::Line => InlineCurve::Line(LineCurve::new(origin, axis)),
+            EntityKind::Circle => InlineCurve::Circle(CircleCurve::new(
+                origin,
+                framed(axis)?,
+                PositiveLength::new(self.local_radius()?)?,
+            )),
+            _ => return None,
+        })
+    }
+
+    /// The surface of a plane, a cylinder, a cone, or a sphere in the
+    /// coordinates of the component.
     fn local_surface(&self) -> Option<InlineSurface> {
         let origin = self.local_point()?;
-        let framed = |axis: UnitVector3| {
-            OrthonormalFrame3::from_units(axis, ReferenceRule::SLDPRT_MATE.direction(axis))
-        };
-        let radius = || {
-            let (_, scale) = self.local()?.scaled_rigid(ROTATION_TOLERANCE)?;
-            Some(self.radius? * scale.get())
-        };
         Some(match self.kind {
             EntityKind::Plane => {
                 InlineSurface::Plane(PlaneSurface::new(origin, framed(self.local_direction()?)?))
@@ -352,12 +378,19 @@ impl Operand<'_> {
             EntityKind::Cylinder => InlineSurface::Cylinder(CylinderSurface::new(
                 origin,
                 framed(self.local_direction()?)?,
-                PositiveLength::new(radius()?)?,
+                PositiveLength::new(self.local_radius()?)?,
+            )),
+            EntityKind::Cone => InlineSurface::Cone(ConeSurface::new(
+                origin,
+                framed(self.local_direction()?)?,
+                NonNegativeLength::new(self.local_radius()?)?,
+                PositiveReal::ONE,
+                Angle::new(-self.half_angle?)?,
             )),
             EntityKind::Sphere => InlineSurface::Sphere(SphereSurface::new(
                 origin,
                 framed(UnitVector3::Z_AXIS)?,
-                NonZeroLength::new(radius()?)?,
+                NonZeroLength::new(self.local_radius()?)?,
             )),
             _ => return None,
         })
@@ -367,6 +400,7 @@ impl Operand<'_> {
         let witness = Witness {
             point: self.local_point(),
             direction: self.local_direction(),
+            curves: self.local_curve().into_iter().collect(),
             surface: self.local_surface(),
             ..Witness::default()
         };
@@ -547,15 +581,13 @@ impl Form {
 
     /// Whether a connector on an entity of `kind` relates the picked entity
     /// itself (§6.7, Connectors): every connector of a rigid joint, each
-    /// entity of a tangent joint but a line and a plane that a curved one
-    /// touches, and an entity of a concentric joint that has no axis. `planar` states that
+    /// entity of a tangent joint but a plane that another entity touches, and an
+    /// entity of a concentric joint that has no axis. `planar` states that
     /// every entity of the joint is a plane.
     fn entity(&self, kind: EntityKind, planar: bool) -> bool {
         match self {
             Self::Pairwise(Pairwise::Rigid) => true,
-            Self::Pairwise(Pairwise::Tangent) => {
-                planar || !matches!(kind, EntityKind::Plane | EntityKind::Line)
-            }
+            Self::Pairwise(Pairwise::Tangent) => planar || kind != EntityKind::Plane,
             Self::Pairwise(Pairwise::Concentric) => !kind.axial(),
             _ => false,
         }

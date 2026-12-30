@@ -21,7 +21,7 @@ use super::super::physx::{joint_placeholder, placeholder};
 use super::super::text::{api_schemas, float, Names};
 use super::super::{display_name, Placement, Writer};
 use super::{joint_type, GenericAxisBounds};
-use crate::joint::instance;
+use crate::joint::{instance, slid};
 use crate::schema::physics::{FILTERED_PAIRS, LINK_API, LINK_INERTIA, LINK_MASS};
 
 /// Whether `joint` slides and has one more freedom, and states no property that
@@ -36,18 +36,6 @@ fn needs_chain(joint: &Joint) -> bool {
         JointMotion::Cylindrical { .. } | JointMotion::Planar { .. } | JointMotion::PinSlot { .. }
     ) && joint_type(joint) == Some("PhysicsJoint")
         && !joint.native_options.keys().any(|key| native(key.as_str()))
-}
-
-/// The step of a frame that slides by `length` millimetres along `axis`.
-fn slid(axis: FrameAxis, length: f64) -> Option<Transform> {
-    let mut rows = Transform::identity().affine_rows();
-    let row = match axis {
-        FrameAxis::X => 0,
-        FrameAxis::Y => 1,
-        FrameAxis::Z => 2,
-    };
-    rows[row][3] = length;
-    Transform::affine(rows)
 }
 
 /// The joints of `trees` that are written as chains: those of an articulation

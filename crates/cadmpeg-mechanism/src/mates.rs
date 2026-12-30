@@ -9,16 +9,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue, InputReference, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset, WidthMode,
 };
-use cadmpeg_ir::design::selection::{Anchor, Picked, Picks};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Witness};
 use cadmpeg_ir::disjoint_set::{root, union_to_least};
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -47,6 +47,28 @@ enum Element {
     Line(Point3, UnitVector3),
     Plane(Point3, UnitVector3),
     Direction(UnitVector3),
+}
+
+/// What an [`Element`] stands for, in millimetres and radians.
+#[derive(Debug, Clone, Copy)]
+enum Face {
+    /// The element itself.
+    Bare,
+    /// A circle, a cylinder, or a sphere of this radius about the element.
+    Round(f64),
+    Cone {
+        apex: Point3,
+        half_angle: f64,
+    },
+    /// A face that the source does not state.
+    Unstated,
+}
+
+/// A side of a mate.
+#[derive(Debug, Clone, Copy)]
+struct Side {
+    element: Element,
+    face: Face,
 }
 
 /// What a mate holds.
@@ -118,13 +140,29 @@ pub(crate) fn solve(ir: &CadIr, assembly: &mut Assembly) -> Solved {
         }) else {
             continue;
         };
+        let place = |connector: &JointConnector| {
+            let placement = sides.coordinates(owner, connector.component_path())?;
+            Side::all_of(connector, &placement)
+        };
+        // A connector without a component is on the definition that owns the
+        // joint only where it says what it relates there.
+        let lost = |connector: &JointConnector| {
+            connector.component_path().is_none() && place(connector).is_none()
+        };
+        // Walls of two components hold the tab between them, not to one.
+        let parted = match &joint.kind {
+            JointKind::Width { pair, .. } => pair
+                .iter()
+                .any(|wall| sides.attached(owner, wall.component_path()) != attached[0]),
+            _ => false,
+        };
+        if parted || joint.connectors.iter().any(lost) {
+            solved.unread.push(feature.id.clone());
+            continue;
+        }
         if first == second {
             continue;
         }
-        let place = |connector: &JointConnector| {
-            let placement = sides.coordinates(owner, connector.component_path())?;
-            Element::all_of(connector, &placement)
-        };
         let Some(hold) = Hold::of(joint, place) else {
             solved.unread.push(feature.id.clone());
             continue;
@@ -315,51 +353,169 @@ fn between(freed: &Freed, ends: [Option<&Part>; 2]) -> Result<Feature, Vec<Occur
     })
 }
 
-impl Element {
-    /// The elements of `connector`, whose component `placement` places: one, or
-    /// that of each pick of a connector on entities.
+impl Side {
+    /// The sides that `connector` states, whose component `placement` places:
+    /// one, or that of each pick of a connector on entities.
     fn all_of(connector: &JointConnector, placement: &Transform) -> Option<Vec<Self>> {
-        let one = match connector {
+        let (element, face) = match connector {
             JointConnector::Frame(_) => {
                 let (_, frame) = connector.component_frame()?;
-                let axis = frame.linear_columns()[2];
-                Self::Direction(UnitVector3::normalized(axis.get())?)
+                let axis = UnitVector3::normalized(frame.linear_columns()[2].get())?;
+                (Element::Direction(axis), Face::Bare)
             }
             JointConnector::Plane(plane) => {
                 let plane = plane.resolved.as_ref()?;
-                Self::Plane(plane.origin.get(), plane.normal)
+                let plane = Element::Plane(plane.origin.get(), plane.normal);
+                (plane, Face::Bare)
             }
             JointConnector::Axis(axis) => {
+                let face = picked(&axis.inputs).map_or(Face::Unstated, Face::witnessed);
                 let axis = axis.resolved.as_ref()?;
-                Self::Line(axis.origin.get(), axis.direction)
+                (Element::Line(axis.origin.get(), axis.direction), face)
             }
-            JointConnector::Direction(direction) => Self::Direction(*direction.resolved.as_ref()?),
-            JointConnector::Point(point) => Self::Point(point.resolved.as_ref()?.get()),
+            JointConnector::Direction(direction) => {
+                let direction = *direction.resolved.as_ref()?;
+                (Element::Direction(direction), Face::Bare)
+            }
+            JointConnector::Point(point) => {
+                let centered = |input: &ConstructionInput| {
+                    let role = input.role.as_ref();
+                    role.is_some_and(|role| role.relation == Relation::Center)
+                };
+                let face = if point.inputs.iter().any(centered) {
+                    picked(&point.inputs).map_or(Face::Unstated, Face::witnessed)
+                } else {
+                    Face::Bare
+                };
+                (Element::Point(point.resolved.as_ref()?.get()), face)
+            }
             JointConnector::Entity(selection) => {
                 // A witness without a component says not where it is.
                 connector.component_path()?;
                 let Picks::Named(picks) = &selection.picks else {
                     return None;
                 };
+                let picks = picks.as_slice();
+                if picks
+                    .windows(2)
+                    .any(|pair| pair[0].context != pair[1].context)
+                {
+                    return None;
+                }
                 return picks
-                    .as_slice()
                     .iter()
-                    .map(|pick| Self::witnessed(pick)?.placed(placement))
+                    .map(|pick| {
+                        let witness = pick.witness.as_ref()?;
+                        let element = Element::witnessed(witness)?;
+                        let face = Face::witnessed(witness);
+                        Self { element, face }.placed(placement)
+                    })
                     .collect();
             }
         };
-        Some(vec![one.placed(placement)?])
+        Some(vec![Self { element, face }.placed(placement)?])
     }
 
-    /// The element that relates the face of `pick` as the face itself: its
-    /// plane, its axis, or its center. A witness that states no such surface
-    /// can be a cone, whose axis is at no constant distance.
-    fn witnessed(pick: &Picked) -> Option<Self> {
-        Some(match pick.witness.as_ref()?.surface.as_ref()? {
+    fn placed(self, placement: &Transform) -> Option<Self> {
+        let scale = placement.scaled_rigid(ROTATION_TOLERANCE);
+        let scale = scale.map(|(_, scale)| scale.get());
+        let face = match (self.face, scale) {
+            (Face::Bare, _) => Face::Bare,
+            (Face::Round(radius), Some(scale)) => Face::Round(radius * scale),
+            (Face::Cone { apex, half_angle }, Some(_)) => Face::Cone {
+                apex: placement.apply_point(apex)?.get(),
+                half_angle,
+            },
+            (_, _) => Face::Unstated,
+        };
+        let element = self.element.placed(placement)?;
+        Some(Self { element, face })
+    }
+
+    /// Whether the two sides are `distance` apart, each counted from its
+    /// element with its radius times one of `senses`. `None` where a side does
+    /// not state its radius.
+    fn are_apart(self, other: Self, distance: f64, senses: &[f64]) -> Option<bool> {
+        let radius = |face| match face {
+            Face::Bare => Some(0.0),
+            Face::Round(radius) => Some(radius),
+            Face::Cone { .. } | Face::Unstated => None,
+        };
+        let [first, second] = [radius(self.face)?, radius(other.face)?];
+        let gap = gap(self.element, other.element);
+        Some(senses.iter().any(|one| {
+            senses.iter().any(|two| {
+                let apart = (gap + one * first + two * second).abs();
+                (apart - distance.abs()).abs() <= TOUCHING
+            })
+        }))
+    }
+
+    /// Whether the two sides are at a stated `distance`. Sources measure from
+    /// a round face to its axis, to its near side, or to its far side. One that
+    /// states no radius is not compared.
+    fn measured(self, other: Self, distance: f64) -> Option<()> {
+        let apart = self.are_apart(other, distance, &[0.0, 1.0, -1.0]);
+        apart.unwrap_or(true).then_some(())
+    }
+}
+
+/// The witness of the one pick of a construction.
+fn picked(inputs: &[ConstructionInput]) -> Option<&Witness> {
+    let [input] = inputs else {
+        return None;
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        return None;
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    match picks.as_slice() {
+        [pick] => pick.witness.as_ref(),
+        _ => None,
+    }
+}
+
+impl Face {
+    fn witnessed(witness: &Witness) -> Self {
+        match (&witness.surface, witness.curves.as_slice()) {
+            (Some(InlineSurface::Plane(_)), _) | (None, [InlineCurve::Line(_)]) => Self::Bare,
+            (Some(InlineSurface::Cylinder(cylinder)), _) => Self::Round(cylinder.radius().get()),
+            (Some(InlineSurface::Sphere(sphere)), _) => Self::Round(sphere.radius().get().abs()),
+            (None, [InlineCurve::Circle(circle)]) => Self::Round(circle.radius().get()),
+            (Some(InlineSurface::Cone(cone)), _) => {
+                let half_angle = cone.half_angle().get();
+                let (sin, cos) = half_angle.portable_sin_cos();
+                let along = -cone.radius().get() * cos / sin;
+                let axis = *cone.frame().axis().as_raw();
+                Self::Cone {
+                    apex: cone.origin().get().translated(axis, along),
+                    half_angle: half_angle.abs(),
+                }
+            }
+            _ => Self::Unstated,
+        }
+    }
+}
+
+impl Element {
+    /// The plane, the axis, or the center of the entity that `witness` shows.
+    fn witnessed(witness: &Witness) -> Option<Self> {
+        let Some(surface) = &witness.surface else {
+            return match witness.curves.as_slice() {
+                [InlineCurve::Line(line)] => {
+                    Some(Self::Line(line.origin().get(), line.direction()))
+                }
+                _ => None,
+            };
+        };
+        Some(match surface {
             InlineSurface::Plane(plane) => Self::Plane(plane.origin().get(), *plane.frame().axis()),
             InlineSurface::Cylinder(cylinder) => {
                 Self::Line(cylinder.origin().get(), *cylinder.frame().axis())
             }
+            InlineSurface::Cone(cone) => Self::Line(cone.origin().get(), *cone.frame().axis()),
             InlineSurface::Sphere(sphere) => Self::Point(sphere.center().get()),
             _ => return None,
         })
@@ -392,7 +548,7 @@ impl Hold {
     /// What `joint` holds, with the elements that `place` gives for a
     /// connector. `None` where an element is not read, no equation states the
     /// relation, or it does not hold where the document places the elements.
-    fn of(joint: &Joint, place: impl Fn(&JointConnector) -> Option<Vec<Element>>) -> Option<Self> {
+    fn of(joint: &Joint, place: impl Fn(&JointConnector) -> Option<Vec<Side>>) -> Option<Self> {
         let picked = matches!(
             joint.kind,
             JointKind::Tangent { .. } | JointKind::Concentric { .. }
@@ -410,29 +566,41 @@ impl Hold {
         let mut hold = Self::default();
         if let JointKind::Width { pair, mode } = &joint.kind {
             hold.open = !matches!(mode, None | Some(WidthMode::Centered));
-            hold.between([one(&pair[0])?, one(&pair[1])?], &place(second)?)?;
+            let pair = [one(&pair[0])?.element, one(&pair[1])?.element];
+            hold.between(pair, &place(second)?)?;
             return Some(hold);
         }
-        let [first, second] = [one(first)?, one(second)?];
+        let sides = [one(first)?, one(second)?];
+        let [first, second] = sides.map(|side| side.element);
         match &joint.kind {
             JointKind::Coincident { offset } => {
                 if let Some(Dimension::Literal(offset)) = offset {
-                    measured(first, second, offset.get())?;
+                    sides[0].measured(sides[1], offset.get())?;
                 }
                 hold.together(first, second, offset.is_none())?;
+                hold.seated(sides)?;
             }
             JointKind::Concentric { lock_rotation } => {
                 hold.together(first, second, true)?;
-                let locked = matches!(lock_rotation, Some(Dimension::Literal(true)));
-                if let (true, Some(axis)) = (locked, first.direction()) {
-                    hold.equations.push(Equation::Angle(axis.derived_basis()));
+                match (lock_rotation, first.direction()) {
+                    (None | Some(Dimension::Literal(false)), _) | (_, None) => {}
+                    (Some(Dimension::Literal(true)), Some(axis)) => {
+                        hold.equations.push(Equation::Angle(axis.derived_basis()));
+                    }
+                    (Some(_), Some(_)) => hold.open = true,
                 }
             }
-            JointKind::Insert { .. } => {
+            JointKind::Insert { offset } => {
                 hold.together(first, second, true)?;
-                let (Element::Line(_, normal), Element::Line(point, _)) = (first, second) else {
+                let (Element::Line(from, normal), Element::Line(point, _)) = (first, second) else {
                     return None;
                 };
+                if let Some(Dimension::Literal(offset)) = offset {
+                    let apart = point.vector_from(from).dot(*normal.as_raw());
+                    if (apart - offset.get()).abs() > TOUCHING {
+                        return None;
+                    }
+                }
                 hold.equations.push(Equation::InPlane {
                     point,
                     on: 1,
@@ -442,11 +610,16 @@ impl Hold {
             JointKind::Distance { distance, limits } => {
                 hold.open = distance.is_none() || limits.is_some();
                 if let (Some(Dimension::Literal(distance)), None) = (distance, limits) {
-                    measured(first, second, distance.get())?;
+                    sides[0].measured(sides[1], distance.get())?;
                 }
                 hold.apart(first, second)?;
             }
-            JointKind::Tangent { .. } => hold.apart(first, second)?,
+            JointKind::Tangent { .. } => {
+                if !sides[0].are_apart(sides[1], 0.0, &[1.0, -1.0])? {
+                    return None;
+                }
+                hold.apart(first, second)?;
+            }
             JointKind::PointOnAxis { distance } => {
                 hold.open = distance.is_none();
                 hold.apart(first, second)?;
@@ -480,7 +653,7 @@ impl Hold {
 
     /// Holds two directions parallel, where they are.
     fn parallel(&mut self, [first, second]: [UnitVector3; 2]) -> Option<()> {
-        if first.as_raw().cross(*second.as_raw()).norm() > PARALLEL {
+        if !are_parallel([first, second]) {
             return None;
         }
         let across = first.derived_basis();
@@ -592,22 +765,57 @@ impl Hold {
         Some(())
     }
 
-    /// Holds the elements of `tab` in the middle between two planes.
-    fn between(&mut self, pair: [Element; 2], tab: &[Element]) -> Option<()> {
-        let [Element::Plane(_, normal), Element::Plane(_, other)] = pair else {
-            return None;
+    /// Seats a cone in a cone, which stops a slide along their axis. `None`
+    /// where the cones are not one, and for a cone on another face.
+    fn seated(&mut self, sides: [Side; 2]) -> Option<()> {
+        let [(first, half), (second, other)] = match sides.map(|side| side.face) {
+            [Face::Cone { apex, half_angle }, Face::Cone {
+                apex: second,
+                half_angle: other,
+            }] => [(apex, half_angle), (second, other)],
+            [Face::Cone { .. }, _] | [_, Face::Cone { .. }] => return None,
+            _ => return Some(()),
         };
-        if normal.as_raw().cross(*other.as_raw()).norm() > PARALLEL {
+        if first.distance(second) > TOUCHING || (half - other).abs() > PARALLEL {
             return None;
         }
-        let tab = *tab.first()?;
-        let (Element::Plane(point, _) | Element::Line(point, _)) = tab else {
+        self.equations.push(Equation::InPlane {
+            point: second,
+            on: 1,
+            normal: sides[0].element.direction()?,
+        });
+        Some(())
+    }
+
+    /// Holds the sides of `tab` in the middle between two planes.
+    fn between(&mut self, pair: [Element; 2], tab: &[Side]) -> Option<()> {
+        let [Element::Plane(wall, normal), Element::Plane(opposite, other)] = pair else {
             return None;
         };
-        self.along(pair[0], tab)?;
+        if !are_parallel([normal, other]) {
+            return None;
+        }
+        // How far a point is from the first wall.
+        let across = |at: Point3| at.vector_from(wall).dot(*normal.as_raw());
+        let mut middle = 0.0;
+        let mut count = 0.0;
+        let mut on_tab = None;
+        for side in tab {
+            let (Element::Plane(at, _) | Element::Line(at, _)) = side.element else {
+                return None;
+            };
+            self.along(pair[0], side.element)?;
+            count += 1.0;
+            middle += (across(at) - middle) / count;
+            on_tab.get_or_insert(at);
+        }
+        let on_tab = on_tab?;
         if !self.open {
+            if (middle - across(opposite) / 2.0).abs() > TOUCHING {
+                return None;
+            }
             self.equations.push(Equation::InPlane {
-                point,
+                point: on_tab.translated(*normal.as_raw(), middle - across(on_tab)),
                 on: 1,
                 normal,
             });
@@ -616,16 +824,8 @@ impl Hold {
     }
 }
 
-/// Whether two elements that a source measures between in one way are at
-/// `distance`. A distance from a face about an axis can count its radius.
-fn measured(first: Element, second: Element, distance: f64) -> Option<()> {
-    use Element::{Plane, Point};
-    match (first, second) {
-        (Plane(..) | Point(_), Plane(..) | Point(_)) => {
-            ((distance.abs() - gap(first, second)).abs() <= TOUCHING).then_some(())
-        }
-        _ => Some(()),
-    }
+fn are_parallel([first, second]: [UnitVector3; 2]) -> bool {
+    first.as_raw().cross(*second.as_raw()).norm() <= PARALLEL
 }
 
 /// Whether two directions are at `angle`. Sources count the angle in either

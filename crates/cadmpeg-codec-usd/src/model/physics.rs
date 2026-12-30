@@ -97,10 +97,7 @@ impl JointRejection {
 
 impl super::Builder<'_, '_, '_, '_> {
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
-        let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
-        let [x, y, z] = data.positions[side];
-        let position = FiniteVector3::new(Vector3::new(x, y, z))?;
-        self.transform(rotation.with_translation(position).into())
+        self.transform(joint_frame(data, side)?.into())
     }
 
     /// which has no occurrences.
@@ -825,6 +822,14 @@ impl super::Builder<'_, '_, '_, '_> {
         });
         Some(id)
     }
+}
+
+/// The frame of a side of a joint in its body, in scene units.
+fn joint_frame(data: &JointData, side: usize) -> Option<ProperRigidTransform> {
+    let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
+    let [x, y, z] = data.positions[side];
+    let position = FiniteVector3::new(Vector3::new(x, y, z))?;
+    Some(rotation.with_translation(position))
 }
 
 fn physical_material<'s, 'l>(stage: &'s Stage<'l>, path: &str) -> Option<&'s Prim<'l>> {
