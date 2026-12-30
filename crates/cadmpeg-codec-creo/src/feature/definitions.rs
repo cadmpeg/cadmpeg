@@ -4443,8 +4443,9 @@ fn relation_triple(payload: &[u8], cursor: &mut usize) -> Option<FeatureRelation
     let offset = *cursor;
     let mut read = || {
         let before = *cursor;
+        let is_null = payload.get(before) == Some(&0xf6);
         let value = next_solver_int(payload, cursor);
-        (*cursor > before).then_some(value)
+        ((value.is_some() || is_null) && *cursor > before).then_some(value)
     };
     Some(FeatureRelationTriple {
         relation_id: read()?,
