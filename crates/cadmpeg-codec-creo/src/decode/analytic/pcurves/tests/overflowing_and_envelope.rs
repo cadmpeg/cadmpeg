@@ -433,14 +433,14 @@ fn cylinder_frame_rejects_normal_tilted_by_sqrt_angle_eps() {
     ));
     let points = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
     let tolerances = crate::decode::analytic::edges::CylinderIntervalTolerances {
-        position_scale: 1.0e-9,
+        position_scale: 1.0e-3,
         angle_eps: 1.0e-9,
     };
     assert!(
         crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
             &mut geometry,
             points,
-            [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 4.0]])],
+            [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [-1.0, 4.0]])],
             tolerances,
         )
         .is_none(),

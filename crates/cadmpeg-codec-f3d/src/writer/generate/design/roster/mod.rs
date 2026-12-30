@@ -207,10 +207,7 @@ impl<'a> ItemRecords<'a> {
         &self,
         component: u32,
         profile: u32,
-    ) -> (
-        Vec<super::base_feature::Dependency>,
-        Vec<super::base_feature::Dependency>,
-    ) {
+    ) -> Vec<super::base_feature::Dependency> {
         self.topology().dependencies(component, profile)
     }
 

@@ -1111,8 +1111,7 @@ impl Writer<'_> {
                     ));
                 }
                 TimelineItem::Geometry(item) => {
-                    let (item_inputs, _) = item.records.dependencies(component, item.profile);
-                    inputs.extend(item_inputs);
+                    inputs.extend(item.records.dependencies(component, item.profile));
                 }
             }
         }

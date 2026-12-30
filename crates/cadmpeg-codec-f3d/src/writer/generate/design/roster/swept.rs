@@ -101,11 +101,7 @@ impl SweptTopology {
         members
     }
 
-    pub(super) fn dependencies(
-        &self,
-        component: u32,
-        profile: u32,
-    ) -> (Vec<Dependency>, Vec<Dependency>) {
+    pub(super) fn dependencies(&self, component: u32, profile: u32) -> Vec<Dependency> {
         let mut inputs = vec![(
             self.scope,
             vec![(component, COMPONENT_EDGE), (self.start, EDGE)],
@@ -122,26 +118,7 @@ impl SweptTopology {
                 .chain(self.param_owners.iter().map(|&p| (p, EDGE)))
                 .collect(),
         ));
-        let order = [profile]
-            .into_iter()
-            .chain(self.selections.iter().map(|&(g, _)| g))
-            .chain([self.start])
-            .chain(self.selections.iter().map(|&(_, s)| s))
-            .chain(self.param_owners.iter().copied());
-        let dependents = order
-            .filter_map(|target| {
-                let edges: Vec<_> = inputs
-                    .iter()
-                    .flat_map(|(src, tgts)| {
-                        tgts.iter()
-                            .filter(move |&&(to, _)| to == target)
-                            .map(move |&(_, kind)| (*src, kind))
-                    })
-                    .collect();
-                (!edges.is_empty()).then_some((target, edges))
-            })
-            .collect();
-        (inputs, dependents)
+        inputs
     }
 }
 

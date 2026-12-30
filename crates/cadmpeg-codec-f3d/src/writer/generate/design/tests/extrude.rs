@@ -1317,7 +1317,11 @@ fn state_at_marker_uses_active_configuration_for_trailing_stateless_features() {
         members, rollback, ..
     }) = ir.design.containers.first_mut()
     {
-        members.push(Member::Feature(second_id.clone()));
+        let after_pos = members
+            .iter()
+            .position(|member| matches!(member, Member::Feature(id) if *id == after_id))
+            .expect("after feature in timeline");
+        members.insert(after_pos, Member::Feature(second_id.clone()));
         *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
             Member::Feature(after_id),
         ));

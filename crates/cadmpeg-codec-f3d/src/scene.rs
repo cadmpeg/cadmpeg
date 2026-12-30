@@ -108,7 +108,7 @@ fn row(
     }
     SceneTransform::try_from(matrix).map_err(RowError::Grammar)?;
     for matrix_row in &mut matrix[..3] {
-        matrix_row[3] *= 10.0;
+        matrix_row[3] *= crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
     }
     let transform = SceneTransform(matrix);
     if fixed.req_take(prefix::PATH_MARKERS_VALUE.len())? != prefix::PATH_MARKERS_VALUE
