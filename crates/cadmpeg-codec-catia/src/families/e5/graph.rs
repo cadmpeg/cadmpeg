@@ -1598,6 +1598,7 @@ fn parse_nurbs_pcurve(
             if let Some(refusal) = refusal {
                 crate::nurbs::note_refusal::<()>(
                     Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                        field: "e5 0xaa pcurve weights".to_owned(),
                         index,
                         weight: weight.get(),
                     }),

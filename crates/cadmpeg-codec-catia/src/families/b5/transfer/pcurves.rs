@@ -516,7 +516,7 @@ pub(super) fn parameterized_lift(
             }
             B5Surface::Revolution { .. } => {
                 Ok(super::super::graph::surface_point(surface, profiles, uv)
-                    .map(|point| point.coordinates().into()))
+                    .map(|point| point.coordinates().map(FiniteReal::get)))
             }
             _ => Ok(analytic_point(surface, uv)),
         }
