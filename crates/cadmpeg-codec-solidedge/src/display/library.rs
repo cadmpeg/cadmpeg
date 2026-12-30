@@ -121,7 +121,7 @@ fn parse_record(
     let key = read_u32(bytes, field_at(start, hdr::KEY)?)?;
     let (name, mut p) = crate::counted_span(bytes, field_at(start, hdr::NAME_UNITS)?, 2)
         .ok_or_else(|| format!("truncated style name at {end}"))?;
-    let name = decode_utf16le_trimmed(name, bad_utf16);
+    let name = decode_utf16le_trimmed(name, bad_utf16)?;
 
     // 16 opaque bytes, five RGBA colour vectors (80 bytes), four scalars (16 bytes), one u32.
     let fixed_end = p
@@ -296,7 +296,7 @@ fn image_path(
         .and_then(|(path, end)| Some((path, end.checked_add(tail)?)))
         .filter(|&(_, end)| end <= bytes.len())
         .ok_or_else(|| format!("truncated image slot at {at}"))?;
-    images.push(decode_utf16le_trimmed(path, bad_utf16));
+    images.push(decode_utf16le_trimmed(path, bad_utf16)?);
     Ok(end)
 }
 
@@ -306,12 +306,14 @@ fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {
         .ok_or_else(|| format!("truncated counted block at {at}"))
 }
 
-fn decode_utf16le_trimmed(bytes: &[u8], bad_utf16: &mut usize) -> String {
+fn decode_utf16le_trimmed(bytes: &[u8], bad_utf16: &mut usize) -> Result<String, String> {
     let (text, replaced) = utf16le_checked(bytes);
     if replaced {
-        *bad_utf16 += 1;
+        *bad_utf16 = bad_utf16
+            .checked_add(1)
+            .ok_or("malformed text count overflow")?;
     }
-    text.trim_end_matches('\0').trim().to_owned()
+    Ok(text.trim_end_matches('\0').trim().to_owned())
 }
 
 #[cfg(test)]
