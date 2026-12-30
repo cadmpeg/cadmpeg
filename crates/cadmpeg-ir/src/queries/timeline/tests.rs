@@ -176,7 +176,7 @@ fn history_and_normalize_states_keep_first_container_of_repeated_id() {
     let history = crate::queries::history::History::new(&design);
     let listed = history.members(container("dup").as_str());
     assert_eq!(
-        listed.map(|(_, members)| members.to_vec()),
+        listed.map(|(_, members)| members.clone()),
         Some(vec![member("first")])
     );
     let states = crate::normalize::states::States::new(&design);

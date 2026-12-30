@@ -137,7 +137,7 @@ fn a_stale_current_state_is_not_planned_as_current() {
     ir.design.scopes[0].current[0].status = cadmpeg_ir::design::evaluation::EvaluationStatus::Stale;
     assert_boss_left_out_because(
         &ir,
-        "the design does not state body synthetic:test:body#cube as the state after it",
+        "the design does not state body synthetic:cube:body#0 as the state after it",
     );
 }
 
