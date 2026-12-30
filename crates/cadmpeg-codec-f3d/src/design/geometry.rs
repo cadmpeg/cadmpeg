@@ -4274,6 +4274,8 @@ fn sketch_arrangement_faces_with_nodes(
 #[derive(Clone, Copy)]
 struct Departure {
     angle: f64,
+    /// Where the edge ends.
+    end: Point2,
     /// `None` where the angle is that of a chord.
     bend: Option<Bend>,
 }
@@ -4292,15 +4294,22 @@ fn arrangement_departure(
     } else {
         (*polyline.first()?, *polyline.get(1)?)
     };
+    let end = if reverse {
+        *polyline.first()?
+    } else {
+        *polyline.last()?
+    };
     let chord = (to.u - from.u, to.v - from.v);
     let chord_departure = Departure {
         angle: chord.1.atan2(chord.0),
+        end,
         bend: None,
     };
     let entity = entities.get(edge.entity)?;
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(Departure {
             angle: chord_departure.angle,
+            end,
             bend: Some(Bend::Curvature(0.0)),
         }),
         SketchGeometry::Curve(
@@ -4318,6 +4327,7 @@ fn arrangement_departure(
             let curvature = 1.0 / radius.get();
             Some(Departure {
                 angle: v.atan2(u),
+                end,
                 bend: Some(Bend::Curvature(if turns_left {
                     curvature
                 } else {
@@ -4333,6 +4343,7 @@ fn arrangement_departure(
             Some(
                 departure.map_or(chord_departure, |(angle, bend)| Departure {
                     angle,
+                    end,
                     bend: Some(bend),
                 }),
             )
@@ -4344,13 +4355,14 @@ fn arrangement_departure(
 /// Order `order`, indices into `departures`, counterclockwise around their
 /// node, and return whether that order is certain. A departure's key is its
 /// angle, plus half the turn of an exact curvature over `tolerance`, where it
-/// leaves the node's ball. The cyclic order starts after the widest gap
-/// between keys, so no group straddles the start. Neighbours whose keys or
-/// tangent angles are equal form a group, and groups order by increasing
-/// signed curvature. Two departures need no order. The order is not certain
-/// when a departure along a polyline chord meets more than one other edge, or
-/// when two departures of a group cannot be told apart. Those order by their
-/// indices.
+/// leaves the node's ball. The cyclic order starts after the widest gap between
+/// keys, so no group straddles the start. Neighbours whose keys or tangent
+/// angles are equal form a group, as do neighbours that [`bends_back`] names,
+/// and groups order by increasing signed curvature. Two departures need no
+/// order. The order is not certain when a departure along a polyline chord
+/// meets more than one other edge, when two departures of a group cannot be
+/// told apart, or when curvature exchanges two departures of a group that are
+/// not neighbours by this rule. Those order by their indices.
 fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f64) -> bool {
     let key = |index: usize| {
         let departure = departures[index];
@@ -4392,18 +4404,49 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
         right.0 - left.0 <= ARRANGEMENT_TANGENT_TOLERANCE
             || (right.1 - left.1).abs() <= ARRANGEMENT_TANGENT_TOLERANCE
     };
+    let members = order
+        .iter()
+        .copied()
+        .zip(keys)
+        .collect::<Vec<(usize, (f64, f64))>>();
+    let one_group = |left: (usize, (f64, f64)), right: (usize, (f64, f64))| {
+        let turn = right.1 .1 - left.1 .1;
+        tied(left.1, right.1)
+            || bends_back(departures[left.0], departures[right.0], turn, tolerance)
+    };
     let mut start = 0;
     while start < count {
         let mut end = start + 1;
-        while end < count && tied(keys[end - 1], keys[end]) {
+        while end < count && one_group(members[end - 1], members[end]) {
             end += 1;
         }
         if end - start > 1 {
+            let group = &members[start..end];
             certain &= order_by_curvature(&mut order[start..end], departures);
+            certain &= group.iter().enumerate().all(|(position, left)| {
+                group[position + 1..].iter().all(|right| {
+                    let place = |member: usize| order.iter().position(|index| *index == member);
+                    place(left.0) < place(right.0) || one_group(*left, *right)
+                })
+            });
         }
         start = end;
     }
     certain
+}
+
+/// Whether `right`, which departs `turn` counterclockwise of `left`, comes back
+/// across it before the two are `tolerance` apart. Two edges with one end
+/// enclose a face there and keep the order of their tangents.
+fn bends_back(left: Departure, right: Departure, turn: f64, tolerance: f64) -> bool {
+    let (Some(Bend::Curvature(left_curvature)), Some(Bend::Curvature(right_curvature))) =
+        (left.bend, right.bend)
+    else {
+        return false;
+    };
+    turn > 0.0
+        && turn * turn <= 2.0 * (left_curvature - right_curvature) * tolerance
+        && point_distance(left.end, right.end) > tolerance
 }
 
 fn order_by_curvature(group: &mut [usize], departures: &[Departure]) -> bool {
@@ -6489,6 +6532,7 @@ fn half_edge_departure(
     let edge = half_edge / 2;
     let reversed = !half_edge.is_multiple_of(2);
     let [start, end] = edges[edge].1;
+    let far = if reversed { start } else { end };
     match &edges[edge].0.geometry {
         SketchGeometry::Curve(PlanarCurve::Arc {
             radius,
@@ -6505,6 +6549,7 @@ fn half_edge_departure(
             let turn = if counterclockwise { 1.0 } else { -1.0 };
             Departure {
                 angle: (turn * at.cos()).atan2(-turn * at.sin()),
+                end: far,
                 bend: Some(Bend::Curvature(turn / radius.get())),
             }
         }
@@ -6524,6 +6569,7 @@ fn half_edge_departure(
             let [axis_u, axis_v] = major.get();
             Departure {
                 angle: (x * axis_v + y * axis_u).portable_atan2(x * axis_u - y * axis_v),
+                end: far,
                 bend: Some(Bend::Curvature(turn * along * across / speed.powi(3))),
             }
         }
@@ -6531,6 +6577,7 @@ fn half_edge_departure(
             let (from, to) = if reversed { (end, start) } else { (start, end) };
             Departure {
                 angle: (to.v - from.v).atan2(to.u - from.u),
+                end: far,
                 bend: Some(Bend::Curvature(0.0)),
             }
         }

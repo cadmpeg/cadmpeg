@@ -664,6 +664,7 @@ fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
 
     let departure = |angle: f64, bend: Bend| Departure {
         angle,
+        end: Point2::new(1.0, 0.0),
         bend: Some(bend),
     };
     let ordered = |departures: &[Departure]| {
@@ -687,6 +688,7 @@ fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
     assert_eq!(ordered(&[left_sign, tight, far]), None, "equal signs");
     let chord = Departure {
         angle: 0.5,
+        end: Point2::new(1.0, 0.0),
         bend: None,
     };
     assert!(ordered(&[chord, wide]).is_some(), "two edges need no order");
@@ -708,6 +710,116 @@ fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
         ]),
         Some(vec![1, 0, 2])
     );
+}
+
+#[test]
+fn a_departure_that_bends_back_within_the_tolerance_orders_by_curvature() {
+    use super::super::{order_departures, Bend, Departure};
+
+    let departure = |angle: f64, curvature: f64, end: (f64, f64)| Departure {
+        angle,
+        end: Point2::new(end.0, end.1),
+        bend: Some(Bend::Curvature(curvature)),
+    };
+    let far = departure(2.0, 0.0, (-1.0, 2.0));
+    let arc = departure(0.0, 4.0, (0.2, 0.3));
+    for (name, line, expected) in [
+        ("within", departure(5.0e-4, 0.0, (3.0, 0.0)), [1, 0, 2]),
+        ("beyond", departure(5.0e-3, 0.0, (3.0, 0.0)), [0, 1, 2]),
+        ("one end", departure(5.0e-4, 0.0, (0.2, 0.3)), [0, 1, 2]),
+        ("apart", departure(5.0e-4, 9.0, (3.0, 0.0)), [0, 1, 2]),
+    ] {
+        let mut order = [0, 1, 2];
+        assert!(
+            order_departures(&mut order, &[arc, line, far], PROFILE_PROGRAM_TOLERANCE),
+            "{name}"
+        );
+        assert_eq!(order, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_group_of_departures_that_no_single_order_fits_is_not_certain() {
+    use super::super::{order_departures, Bend, Departure};
+
+    let departure = |angle: f64, curvature: f64, end: (f64, f64)| Departure {
+        angle,
+        end: Point2::new(end.0, end.1),
+        bend: Some(Bend::Curvature(curvature)),
+    };
+    let arc = departure(0.0, 4.0, (0.2, 0.3));
+    let line = departure(8.0e-4, 0.0, (3.0, 0.0));
+    let beside = departure(8.0e-4, 3.9, (0.4, 0.3));
+    let far = departure(2.0, 0.0, (-1.0, 2.0));
+    let is_certain = |departures: &[Departure]| {
+        let mut order = (0..departures.len()).collect::<Vec<_>>();
+        order_departures(&mut order, departures, PROFILE_PROGRAM_TOLERANCE)
+    };
+    assert!(is_certain(&[arc, line, far]));
+    assert!(is_certain(&[line, beside, far]));
+    assert!(!is_certain(&[arc, line, beside, far]));
+}
+
+#[test]
+fn an_arc_that_ends_past_its_touch_on_a_line_divides_the_box() {
+    for overshoot in [6.0e-5, 4.0e-4] {
+        divides_the_box(overshoot);
+    }
+}
+
+fn divides_the_box(overshoot: f64) {
+    let id = SketchId::mint("synthetic:test:id#overshot-touch").unwrap();
+    let mut entities = rectangle(&id, "box", (0.0, 0.0), (4.0, 10.0));
+    let center = Point2::new(3.0 - 2.0e-9, 6.0);
+    let start = -1.25_f64;
+    let arc = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#overshot-arc").unwrap(),
+        id.clone(),
+        SketchGeometry::arc(
+            center,
+            Length::new(1.0).unwrap(),
+            Angle::new(start).unwrap(),
+            Angle::new(overshoot).unwrap(),
+        )
+        .unwrap(),
+    );
+    let brace = line_entity(
+        &id,
+        "brace",
+        (0.0, 0.0),
+        (center.u + start.cos(), center.v + start.sin()),
+    );
+    let sides = entities.clone();
+    entities.extend([arc.clone(), brace.clone()]);
+    let sketch = sketch_with_loops(id, &[&sides]);
+    let faces = crate::test_support::with_decode_context(|ctx| {
+        super::super::curve_arrangement_faces(
+            &sketch,
+            &entities,
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+            true,
+        )
+    })
+    .unwrap()
+    .expect("the arrangement");
+    let mut rings = faces
+        .iter()
+        .map(|face| {
+            let mut curves = face.ring.curves().cloned().collect::<Vec<_>>();
+            curves.sort_unstable();
+            curves
+        })
+        .collect::<Vec<_>>();
+    rings.sort_unstable();
+    let [bottom, right, top, left] = [0, 1, 2, 3].map(|side| &sides[side]);
+    let mut expected = [
+        sorted_ids(&[bottom, right, &arc, &brace]),
+        sorted_ids(&[left, right, top, &arc, &brace]),
+    ];
+    expected.sort_unstable();
+    assert_eq!(rings, expected, "{overshoot}");
 }
 
 #[test]
