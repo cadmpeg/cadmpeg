@@ -476,17 +476,3 @@ fn oversized_arithmetic_packet_emits_arithmetic_lane_bounded_loss() {
     ));
     assert!(has_loss(&decoded, JtLossCode::GeometryShapeLodUndecoded));
 }
-
-#[test]
-fn a_child_listed_twice_gives_one_tessellation() {
-    let decoded = decode_bytes(&crate::test_support::jt9_mesh_document(&[2, 2]));
-    let mut ids: Vec<_> = decoded
-        .ir()
-        .model
-        .tessellations
-        .iter()
-        .map(|tessellation| tessellation.id.clone())
-        .collect();
-    ids.sort();
-    assert_eq!(ids.len(), 1, "{ids:?}");
-}

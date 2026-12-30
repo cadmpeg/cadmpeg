@@ -514,7 +514,7 @@ fn a_container_decode_reports_no_content_loss() {
 
 #[test]
 fn an_unknown_structure_signature_is_residual_and_charged() {
-    let bytes = stored_archive(&[("model.pvs", b"PV-PVS9999 body"), ("model.ol", OL_09)]);
+    let bytes = stored_archive(&[("model.pvs", b"PV-PVSxxxx body"), ("model.ol", OL_09)]);
 
     let summary = inspect(&bytes);
     let primary = summary.dialects().unwrap().primary();

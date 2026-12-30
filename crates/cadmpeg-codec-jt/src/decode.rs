@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::dialect::{Admission, DialectLayers};
@@ -762,11 +762,8 @@ impl SceneWalkContext<'_, '_> {
             return Ok(());
         }
 
-        let mut walked = HashSet::new();
         for &child in &node.children {
-            if walked.insert(child) {
-                self.walk(child, state.clone(), false, visiting)?;
-            }
+            self.walk(child, state.clone(), false, visiting)?;
         }
 
         visiting.remove(&object_id);

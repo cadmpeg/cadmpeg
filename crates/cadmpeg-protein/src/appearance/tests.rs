@@ -84,9 +84,7 @@ fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord 
 #[test]
 fn stated_mapping_values_are_marked_inferred() {
     let record = float_record("UnifiedBitmapSchema", "WAngle", 90.0);
-    let super::TextureAssetResult::Usable {
-        texture: texture, ..
-    } = super::texture_asset(&record).unwrap()
+    let super::TextureAssetResult::Usable { texture, .. } = super::texture_asset(&record).unwrap()
     else {
         panic!("texture is usable");
     };
