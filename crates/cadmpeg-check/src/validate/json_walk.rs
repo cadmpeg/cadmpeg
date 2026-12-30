@@ -25,7 +25,8 @@ pub(super) trait WalkHook {
         start: usize,
     ) -> bool;
     /// Called when a struct ends, with the buffered text slice if captured.
-    fn end(&mut self, text: &[u8]);
+    /// Returns whether the ending struct was captured.
+    fn end(&mut self, text: &[u8]) -> bool;
 }
 
 pub(super) fn walk_json<T: Serialize + ?Sized>(
@@ -230,8 +231,7 @@ impl<'h, H: WalkHook> Reader<'h, H> {
     }
 
     fn end(&mut self) {
-        self.hook.end(&self.text);
-        if self.captures > 0 {
+        if self.hook.end(&self.text) {
             if let Some(next) = self.captures.checked_sub(1_usize) {
                 self.captures = next;
             }

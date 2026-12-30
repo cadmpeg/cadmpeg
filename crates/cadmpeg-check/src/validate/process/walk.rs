@@ -254,13 +254,14 @@ impl WalkHook for Collector {
         captured
     }
 
-    fn end(&mut self, text: &[u8]) {
+    fn end(&mut self, text: &[u8]) -> bool {
         let Some(Some(open)) = self.structs.pop() else {
-            return;
+            return false;
         };
         if let Some(Value::Object(members)) = parse_value(&text[open.start..]) {
             open.capture.finish(open.at, members, &mut self.found);
         }
+        true
     }
 }
 

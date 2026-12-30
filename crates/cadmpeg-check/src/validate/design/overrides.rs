@@ -168,7 +168,7 @@ impl WalkHook for Collector {
         captured
     }
 
-    fn end(&mut self, text: &[u8]) {
+    fn end(&mut self, text: &[u8]) -> bool {
         match self.structs.pop() {
             Some(Role::Dimension { place, from }) => {
                 if let Some(next) = self.unentered.checked_sub(1_usize) {
@@ -177,13 +177,15 @@ impl WalkHook for Collector {
                 if let Some(found) = dimension(&text[from..]) {
                     self.found.insert(place, found);
                 }
+                true
             }
             Some(Role::Unentered) => {
                 if let Some(next) = self.unentered.checked_sub(1_usize) {
                     self.unentered = next;
                 }
+                true
             }
-            Some(Role::Entered) | None => {}
+            Some(Role::Entered) | None => false,
         }
     }
 }
