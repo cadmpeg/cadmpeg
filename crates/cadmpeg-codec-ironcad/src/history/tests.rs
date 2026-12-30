@@ -1119,3 +1119,23 @@ fn linked_copy_of_loft_without_known_sense_stays_native() {
     assert!(ir.design.evaluations.is_empty());
     assert!(matches!(operation(&ir, 1), FeatureOperation::Native { .. }));
 }
+
+#[test]
+fn a_construction_circle_of_no_radius_costs_only_that_curve() {
+    let mut shape = block();
+    let Shape::Sweep {
+        swept: Some(swept), ..
+    } = &mut shape
+    else {
+        panic!("a sweep");
+    };
+    swept.profile.curves.push(Curve::Circle {
+        center: [1.0, 1.0],
+        radius: 0.0,
+        construction: true,
+    });
+    let (ir, held) = history(vec![boxed(1, shape, 0.0)]);
+    assert!(held.is_some());
+    assert!(matches!(operation(&ir, 0), FeatureOperation::Extrude(_)));
+    assert_eq!(ir.design.sketch_entities.len(), 4);
+}
