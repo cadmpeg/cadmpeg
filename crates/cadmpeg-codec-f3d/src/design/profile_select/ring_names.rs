@@ -194,8 +194,8 @@ fn stored_regions(
         return None;
     };
     let mut regions = Vec::new();
-    for member in member_selections(group, selection.paths.profile_curves) {
-        for group in &member?.groups {
+    for member in member_selections(group, selection.paths.profile_curves)? {
+        for group in &member.groups {
             regions.push(StoredRegion::of_selection(group)?);
         }
     }
@@ -327,8 +327,7 @@ fn group_names(
     };
     let mut owner = None;
     let mut names = FastSet::default();
-    for member in member_selections(group, selection.paths.profile_curves) {
-        let member = member?;
+    for member in member_selections(group, selection.paths.profile_curves)? {
         let member_owner = member.owner_text.parse::<u32>().ok()?;
         if *owner.get_or_insert(member_owner) != member_owner {
             return None;

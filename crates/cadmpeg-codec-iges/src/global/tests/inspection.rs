@@ -15,14 +15,19 @@ fn inspect_reports_the_resolution_losses_it_charges_as_typed_losses() {
     let summary = crate::test_support::inspect_default(&point_file_with_global(global.as_bytes()));
 
     assert!(summary.notes.contains(&"iges_version=4.0".into()));
-    assert!(summary
-        .losses
-        .iter()
-        .all(|loss| loss.code != crate::loss::IgesLossCode::SourceDialectUnverified.kind()));
-    assert!(summary
-        .losses
-        .iter()
-        .any(|loss| { loss.code == crate::loss::IgesLossCode::LineWeightScaleUnavailable.kind() }));
+    assert_eq!(
+        crate::test_support::loss_count(
+            &summary.losses,
+            crate::loss::IgesLossCode::SourceDialectUnverified
+        ),
+        0
+    );
+    assert!(
+        crate::test_support::loss_count(
+            &summary.losses,
+            crate::loss::IgesLossCode::LineWeightScaleUnavailable
+        ) > 0
+    );
 }
 
 #[test]

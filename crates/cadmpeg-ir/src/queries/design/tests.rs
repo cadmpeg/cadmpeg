@@ -9,6 +9,15 @@ use crate::products::{Occurrence, ProductDefinition, Storage};
 use crate::provenance::ExternalDocument;
 use crate::test_support::design::{document, id};
 
+fn file_source() -> crate::provenance::SourceMeta {
+    crate::provenance::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("rhino:archive-80"),
+        )),
+        std::collections::BTreeMap::new(),
+    )
+}
+
 #[test]
 fn a_file_spans_its_unplaced_embedded_definitions_by_file_key() {
     let mut ir = document();
@@ -31,6 +40,17 @@ fn a_file_spans_its_unplaced_embedded_definitions_by_file_key() {
         BTreeSet::from([
             "test:design:definition#part",
             "test:design:definition#unplaced",
+        ])
+    );
+
+    ir.model.product_definitions[0].storage = Storage::File {
+        document: ExternalDocument::document_id("part"),
+        source: Some(file_source()),
+    };
+    assert_eq!(
+        *DesignRecords::new(&ir).spanned_definitions("test:design:definition#part"),
+        BTreeSet::from([
+            "test:design:definition#part",
             "test:part@stream:definition#local",
         ])
     );
@@ -192,4 +212,31 @@ fn a_scope_leaves_the_bodies_of_its_span_that_it_does_not_place() {
 
     ir.design.scopes[0].current.clear();
     assert!(ir.unplaced_bodies_of_scopes()[0].contains(&body));
+}
+
+#[test]
+fn a_root_file_does_not_span_a_component_files_embedded_definition_with_same_key() {
+    let mut ir = document();
+    ir.model.product_definitions[0].id = "test:a:definition#1".try_into().unwrap();
+    ir.model.product_definitions[0].storage = Storage::File {
+        document: ExternalDocument::document_id("root"),
+        source: None,
+    };
+    ir.design.scopes[0].definition = "test:a:definition#1".try_into().unwrap();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        "test:b:definition#1".try_into().unwrap(),
+        Storage::File {
+            document: ExternalDocument::document_id("comp"),
+            source: Some(file_source()),
+        },
+    ));
+    ir.model.product_definitions.push(ProductDefinition::new(
+        "test:1@b:definition#e".try_into().unwrap(),
+        Storage::Embedded,
+    ));
+    let spanned = DesignRecords::new(&ir).spanned_definitions("test:a:definition#1");
+    assert!(
+        !spanned.contains("test:1@b:definition#e"),
+        "root falsely spanned component embedded definition: {spanned:?}"
+    );
 }

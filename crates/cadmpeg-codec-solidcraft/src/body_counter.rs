@@ -49,6 +49,7 @@ impl<Id> BodyCounter<Id> {
         }
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn last(&self) -> u64 {
         self.last

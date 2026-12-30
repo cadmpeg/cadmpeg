@@ -252,12 +252,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             );
         }
 
-        if doc.has_acis() {
-            losses.push(DxfLossCode::AcisPending.note(format!(
-                "DXF contains {} ACIS entity/entities (inline SAT {} bytes, ACDSDATA SAB {} payload(s) / {} bytes); ACIS/ASM body decoding is pending",
-                doc.acis_entity_count, doc.acis_sat_bytes, doc.acds_sab_count, doc.acds_sab_bytes
-            )));
-        }
         if doc.has_unsupported_entities() {
             let summary = doc
                 .unsupported_entity_counts

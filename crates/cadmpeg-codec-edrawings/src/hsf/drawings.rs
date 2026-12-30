@@ -460,15 +460,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         Ok(id)
     }
 
-    fn alloc_asset(&mut self) -> Result<AssetId, CodecError> {
-        let id = AssetId::compose(
-            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
-            self.next_asset,
-        );
-        bump(&mut self.next_asset, "drawing asset index overflow")?;
-        Ok(id)
-    }
-
     fn record_layer_visibility(&mut self, name: &str, seg_id: SegmentId) -> Result<(), CodecError> {
         let Some(segment) = self.tree.segment(seg_id) else {
             return Ok(());
@@ -544,8 +535,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         let Some(seg) = self.tree.segment(seg_3d) else {
             return Ok(Model3dInfo::default());
         };
-        let (matrix, extra) = first_segment_matrix(self.tree, seg)
-            .ok_or_else(|| CodecError::malformed("extra view matrix count overflow"))?;
+        let (matrix, extra) = first_segment_matrix(self.tree, seg)?;
         bump_by(
             &mut self.extra_view_matrices,
             extra,
@@ -605,6 +595,24 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
         let mut child_styles: BTreeMap<SegmentId, StyleState> = BTreeMap::new();
         let mut active_reopen: Vec<(u32, SegmentId)> = Vec::new();
+        if !is_2d_root || apply_root_matrix {
+            let (matrix, extra) = first_segment_matrix(self.tree, segment)?;
+            bump_by(
+                &mut self.extra_view_matrices,
+                extra,
+                "extra view matrix count overflow",
+            )?;
+            if let Some(m) = matrix {
+                if let Some(local) = Affine2D::from_hsf(&m) {
+                    if !style.transform_overflowed {
+                        match local.then(style.transform) {
+                            Some(composed) => style.transform = composed,
+                            None => style.transform_overflowed = true,
+                        }
+                    }
+                }
+            }
+        }
         let version = self.tree.grammar.version();
 
         for record in &segment.records {
@@ -630,20 +638,7 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 continue;
             }
             match record.kind {
-                RecordKind::ModellingMatrix(span) => {
-                    if !is_2d_root || apply_root_matrix {
-                        if let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) {
-                            if let Some(local) = Affine2D::from_hsf(&m) {
-                                if !style.transform_overflowed {
-                                    match local.then(style.transform) {
-                                        Some(composed) => style.transform = composed,
-                                        None => style.transform_overflowed = true,
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                RecordKind::ModellingMatrix(_) => {}
                 RecordKind::Slot {
                     id, closed_segment, ..
                 } => {
@@ -976,27 +971,17 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
     }
 
     fn decode_image_asset(&mut self, image: &Image<'_>) -> Result<Option<AssetId>, CodecError> {
-        if image.compression != 2 {
-            return Ok(None);
-        }
-        let Some(media) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
+        let id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
+            self.next_asset,
+        );
+        let Some((asset, _)) =
+            super::images::image_asset(self.ctx, RETAIN_DRAWING, id.clone(), image, None)?
         else {
             return Ok(None);
         };
-        if image.data.is_empty() {
-            return Ok(None);
-        }
-        let id = self.alloc_asset()?;
-        let name = latin1(image.name);
-        self.assets.extend(Asset::embed(
-            self.ctx,
-            RETAIN_DRAWING,
-            id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media),
-            image.data,
-        )?);
+        bump(&mut self.next_asset, "drawing asset index overflow")?;
+        self.assets.push(asset);
         Ok(Some(id))
     }
 
@@ -1207,8 +1192,7 @@ fn view_2d_placement(
     let Some(segment) = seg_2d.and_then(|id| tree.segment(id)) else {
         return Ok((ViewPlacement::Absent, 0));
     };
-    let (matrix, extra) = first_segment_matrix(tree, segment)
-        .ok_or_else(|| CodecError::malformed("extra view matrix count overflow"))?;
+    let (matrix, extra) = first_segment_matrix(tree, segment)?;
     let Some(matrix) = matrix else {
         return Ok((ViewPlacement::Absent, extra));
     };
@@ -1667,8 +1651,8 @@ pub(super) fn emit<'a>(
 
     if collector.assumed_encoding > 0 {
         losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
-            "{} narrow drawing option strings contain non-ASCII bytes without a stated code page; \
-             Latin-1 decoding was assumed",
+            "{} drawing option strings contain non-ASCII bytes without a stated code page or \
+             malformed UTF-16LE; Latin-1 or lossy UTF-16 decoding was assumed",
             collector.assumed_encoding
         )));
     }

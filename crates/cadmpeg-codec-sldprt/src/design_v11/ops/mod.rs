@@ -141,6 +141,8 @@ pub(super) struct Out {
     flex_trims: Vec<FeatureId>,
     /// The thickens whose side and merge follow from their words.
     thicken_words: Vec<FeatureId>,
+    /// The domes with no option byte set.
+    plain_domes: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -371,6 +373,14 @@ impl Out {
                     NamedCount::of(&self.fillet_distances),
                 )),
             );
+        }
+        if !self.plain_domes.is_empty() {
+            notes.push(SldprtLossCode::DesignDomeFormAssumed.note(format!(
+                "{} domes set none of the option bytes that close their object: {}. Assumed: a \
+                 convex cap of the default form.",
+                self.plain_domes.len(),
+                NamedCount::of(&self.plain_domes),
+            )));
         }
         for feature in &self.planar_boundaries {
             notes.push(

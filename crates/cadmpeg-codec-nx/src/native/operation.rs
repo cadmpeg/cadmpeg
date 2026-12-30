@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
-use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonNegativeLength, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 
 use super::features::FeatureBooleanKind;
@@ -23,7 +23,9 @@ use crate::om::feature_constructions::{
     ResolvedThicken,
 };
 use crate::om::operation_state::OperationState;
-use crate::om::sketch_constraints::{ResolvedConstraintKind, ResolvedConstraintOperand};
+use crate::om::sketch_constraints::{
+    DistanceDirection, ResolvedConstraintKind, ResolvedConstraintOperand, SketchVertexRole,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Operation {
@@ -526,6 +528,8 @@ pub(crate) enum SketchConstraintOperand {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintKind {
+    Coincident(SketchConstraintOperand, SketchConstraintOperand),
+    Concentric(SketchEntityId, SketchEntityId),
     Horizontal(SketchEntityId),
     Vertical(SketchEntityId),
     Parallel(SketchEntityId, SketchEntityId),
@@ -533,7 +537,17 @@ pub(crate) enum SketchConstraintKind {
     Collinear(SketchEntityId, SketchEntityId),
     Tangent(SketchEntityId, SketchEntityId),
     Equal(SketchEntityId, SketchEntityId),
+    EqualDistance {
+        first: [SketchConstraintOperand; 2],
+        second: [SketchConstraintOperand; 2],
+    },
     Fixed(SketchEntityId),
+    Distance {
+        a: SketchConstraintOperand,
+        b: SketchConstraintOperand,
+        along: DistanceDirection,
+        value: NonNegativeLength,
+    },
     Radial {
         entity: SketchEntityId,
         diameter: bool,
@@ -557,9 +571,13 @@ impl SketchConstraintOperand {
     pub(crate) fn resolve(
         operand: ResolvedConstraintOperand,
         by_oid: &BTreeMap<u32, SketchEntityId>,
+        by_vertex_oid: &BTreeMap<u32, SketchEntityId>,
     ) -> Option<Self> {
         match operand {
             ResolvedConstraintOperand::Entity(oid) => by_oid.get(&oid).cloned().map(Self::Entity),
+            ResolvedConstraintOperand::Vertex(oid) => {
+                by_vertex_oid.get(&oid).cloned().map(Self::Entity)
+            }
             ResolvedConstraintOperand::FrameXAxis => Some(Self::FrameXAxis),
             ResolvedConstraintOperand::FrameYAxis => Some(Self::FrameYAxis),
         }
@@ -570,8 +588,16 @@ impl SketchConstraintKind {
     pub(crate) fn resolve(
         kind: &ResolvedConstraintKind,
         by_oid: &BTreeMap<u32, SketchEntityId>,
+        by_vertex_oid: &BTreeMap<u32, SketchEntityId>,
     ) -> Option<Self> {
         Some(match kind {
+            ResolvedConstraintKind::Coincident(a, b) => Self::Coincident(
+                SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
+                SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
+            ),
+            ResolvedConstraintKind::Concentric(a, b) => {
+                Self::Concentric(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
+            }
             ResolvedConstraintKind::Horizontal(oid) => Self::Horizontal(by_oid.get(oid)?.clone()),
             ResolvedConstraintKind::Vertical(oid) => Self::Vertical(by_oid.get(oid)?.clone()),
             ResolvedConstraintKind::Parallel(a, b) => {
@@ -589,7 +615,28 @@ impl SketchConstraintKind {
             ResolvedConstraintKind::Equal(a, b) => {
                 Self::Equal(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
             }
-            ResolvedConstraintKind::Fixed(oid) => Self::Fixed(by_oid.get(oid)?.clone()),
+            ResolvedConstraintKind::EqualDistance { first, second } => Self::EqualDistance {
+                first: [
+                    SketchConstraintOperand::resolve(first[0], by_oid, by_vertex_oid)?,
+                    SketchConstraintOperand::resolve(first[1], by_oid, by_vertex_oid)?,
+                ],
+                second: [
+                    SketchConstraintOperand::resolve(second[0], by_oid, by_vertex_oid)?,
+                    SketchConstraintOperand::resolve(second[1], by_oid, by_vertex_oid)?,
+                ],
+            },
+            ResolvedConstraintKind::Fixed(op) => {
+                match SketchConstraintOperand::resolve(*op, by_oid, by_vertex_oid)? {
+                    SketchConstraintOperand::Entity(id) => Self::Fixed(id),
+                    _ => return None,
+                }
+            }
+            ResolvedConstraintKind::Distance { a, b, along, value } => Self::Distance {
+                a: SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
+                b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
+                along: *along,
+                value: *value,
+            },
             ResolvedConstraintKind::Radial {
                 object_id,
                 diameter,
@@ -600,8 +647,8 @@ impl SketchConstraintKind {
                 value: *value,
             },
             ResolvedConstraintKind::Angle { a, b, value } => Self::Angle {
-                a: SketchConstraintOperand::resolve(*a, by_oid)?,
-                b: SketchConstraintOperand::resolve(*b, by_oid)?,
+                a: SketchConstraintOperand::resolve(*a, by_oid, by_vertex_oid)?,
+                b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
                 value: *value,
             },
         })
@@ -624,6 +671,7 @@ impl SketchRecord {
 pub(crate) struct SketchEntityRecord {
     pub(crate) id: SketchEntityId,
     pub(crate) content: SketchEntityContent,
+    pub(crate) roles: Vec<(SketchEntityId, SketchVertexRole)>,
     pub(crate) native_ref: Option<String>,
     pub(crate) source_offset: u64,
 }
