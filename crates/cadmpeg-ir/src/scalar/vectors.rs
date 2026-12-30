@@ -1106,8 +1106,11 @@ macro_rules! checked_feature_geometry {
 
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let value = $raw::deserialize(deserializer)?;
-                Self::try_from(value).map_err(serde::de::Error::custom)
+                cadmpeg_core::absent_key::deserialize_validated::<_, $raw, _>(
+                    deserializer,
+                    Self::new,
+                    $error,
+                )
             }
         }
 

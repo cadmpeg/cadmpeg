@@ -1123,3 +1123,36 @@ fn export_holds_source_and_reports_edit_dropped_when_xml_drops_control_chars() {
         .expect("UTF-8 Document.xml");
     assert!(document.contains(r#"value="old""#), "{document}");
 }
+
+#[test]
+fn patch_document_refuses_overlapping_property_spans() {
+    let source = r#"<Property name="A" type="App::PropertyString"><String value="x"/></Property>"#;
+    let property = |id: &str, name: &str| PropertyRecord {
+        id: id.into(),
+        owner: "test:object#owner".into(),
+        name: name.into(),
+        type_name: "App::PropertyString".into(),
+        family: crate::native::PropertyFamily::Scalar,
+        status: None,
+        body: crate::native::PropertyBody::Transient,
+        order: 0,
+        xml: crate::native::RetainedXml::from_text(source.to_owned(), 0).unwrap(),
+    };
+    let properties = vec![property("p1", "A"), property("p2", "A")];
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let error = match crate::writer::patch_document(
+        &ctx,
+        source,
+        &properties,
+        &std::collections::BTreeSet::new(),
+    ) {
+        Ok(_) => panic!("overlapping property spans must fail"),
+        Err(error) => error,
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("overlapping or invalid property edit"),
+        "{error}"
+    );
+}
