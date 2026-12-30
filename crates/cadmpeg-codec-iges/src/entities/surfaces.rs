@@ -191,7 +191,7 @@ fn push_procedural_surface(
 
 fn attach_extrusion(
     ir: &mut CadIr,
-    procedural_admission: &mut cadmpeg_ir::geometry::legacy_cache::ProceduralSurfaceAdmission,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     ctx: &DecodeContext<'_>,
     surface_id: &SurfaceId,
     procedural_id: ProceduralSurfaceId,
@@ -1905,7 +1905,7 @@ pub(super) fn project(
             let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
             attach_extrusion(
                 ir,
-                procedural_admission,
+                &mut procedural_admission,
                 ctx,
                 &surface_id,
                 procedural_id,
@@ -2017,7 +2017,7 @@ pub(super) fn project(
         };
         attach_extrusion(
             ir,
-            procedural_admission,
+            &mut procedural_admission,
             ctx,
             &surface_id,
             crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),

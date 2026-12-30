@@ -457,6 +457,6 @@ fn decode_radius_dimension_center_leader_requires_form_4_in_v5() {
     assert_eq!(fields["leaders"][0], "iges:annotation#D3");
     assert!(
         fields["leaders"][1].is_null(),
-        "expected non-form-4 center leader to be rejected in V5, got: {fields:#}"
+        "expected non-form-4 center leader to be rejected in V5, got: {fields:#?}"
     );
 }

@@ -3,7 +3,7 @@
 
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{
-    points_coincide, source_object, DeclaredInterval, WireProjectionInput, WireProjectionOutcome,
+    points_coincide, DeclaredInterval, WireProjectionInput, WireProjectionOutcome,
 };
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis},
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
