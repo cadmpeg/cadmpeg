@@ -275,6 +275,7 @@ pub(crate) fn write_stpx_package(
                 region_shells: Vec::new(),
                 refuse_lossy_local_splines: opts.refuse_lossy_local_splines,
                 manufacturing_links_policy: opts.manufacturing_links_policy,
+                design_recipe_policy: opts.design_recipe_policy,
                 add_periodic_seams: opts.add_periodic_seams,
                 xml: opts.xml.clone(),
             };

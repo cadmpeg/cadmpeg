@@ -1188,3 +1188,70 @@ pub(super) fn check_task_method_graph_constraints(
         }
     }
 }
+
+/// Edition-scoped standalone validation for authored design recipes kept
+/// separate from evaluated/baked shapes (`#5801`).
+pub(super) fn check_design_recipe_separation(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "design_recipe_separation";
+    if !edition.supports_design_recipes() {
+        out.emit(
+            rule,
+            "PROCEDURAL_SHAPE_REPRESENTATION",
+            RuleOutcome::Unsupported,
+            format!("design recipes are not defined in {}", edition.label()),
+        );
+        return;
+    }
+    let decoded = crate::reader::design_recipe::decode(input, exchange, 1.0);
+    if decoded.recipes.is_empty() {
+        out.emit(
+            rule,
+            "PROCEDURAL_SHAPE_REPRESENTATION",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no design-recipe instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for recipe in &decoded.recipes {
+        if recipe.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("DESIGN_RECIPE({}:{})", recipe.part_scope, recipe.recipe_key),
+                RuleOutcome::Pass,
+                format!(
+                    "rev={}, {} param(s), {} expr(s), {} constraint(s), {} op(s), {} evaluated shape(s), {} PMI link(s) pass {}",
+                    recipe.revision,
+                    recipe.parameters.len(),
+                    recipe.expressions.len(),
+                    recipe.constraints.len(),
+                    recipe.operations.len(),
+                    recipe.evaluated_shapes.len(),
+                    recipe.pmi_attachments.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &recipe.diagnostics {
+                let target = if diag.affected.is_empty() {
+                    recipe.recipe_key.clone()
+                } else {
+                    diag.affected.join(",")
+                };
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, target),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}

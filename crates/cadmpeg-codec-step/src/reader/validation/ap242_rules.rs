@@ -100,6 +100,10 @@ impl Ap242Edition {
         matches!(self, Self::E4)
     }
 
+    pub(crate) const fn supports_design_recipes(self) -> bool {
+        matches!(self, Self::E1 | Self::E2 | Self::E3 | Self::E4)
+    }
+
     pub(crate) const fn writer_status_note(self) -> &'static str {
         match self {
             Self::E1 | Self::E2 | Self::E3 => "supported writer target",
@@ -448,6 +452,24 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "E4-only usable task-method graph; keeps legal LOOPING_ELEMENT distinct from precedence cycles and reports missing EXIT_LOOP or TASK_METHOD_VERSION links.",
     },
+    RuleDescriptor {
+        id: "design_recipe_separation",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "PROCEDURAL_SHAPE_REPRESENTATION",
+            "PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE",
+            "EXPLICIT_CONSTRAINT",
+            "VARIATIONAL_CURRENT_REPRESENTATION_RELATIONSHIP",
+        ],
+        dependencies: &[
+            "MEASURE_REPRESENTATION_ITEM",
+            "DESCRIPTIVE_REPRESENTATION_ITEM",
+            "SHAPE_ASPECT",
+            "PRODUCT_DEFINITION_SHAPE",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates separation of authored design recipes from evaluated shapes, constraint roles, sequence order, inert unsupported expressions, stale pairings, missing operation refs, and broken PMI attachments.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -709,6 +731,7 @@ fn validate_exchange(
     edition_checks::check_locally_refined_splines(exchange, edition, &mut emitter);
     edition_checks::check_manufacturing_operation_links(input, exchange, edition, &mut emitter);
     edition_checks::check_task_method_graph_constraints(input, exchange, edition, &mut emitter);
+    edition_checks::check_design_recipe_separation(input, exchange, edition, &mut emitter);
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);
