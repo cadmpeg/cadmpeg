@@ -927,15 +927,10 @@ fn project_feature<'s>(
     let marked = !unstated.is_empty();
     if marked || !unread.is_empty() {
         incomplete = true;
-        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state {}.",
-            feature.id,
-            unread
-                .into_iter()
-                .chain(unstated.iter().map(AsRef::as_ref))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
+        losses.push(super::omitted_operands_loss(
+            &feature.id,
+            unread.into_iter().chain(unstated.iter().map(AsRef::as_ref)),
+        ));
     }
     let update = if let Some(mut operation) = operation {
         if scope.enters_empty_state() {
