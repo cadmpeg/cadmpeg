@@ -29,7 +29,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
 use cadmpeg_ir::products::Occurrence;
-use cadmpeg_ir::queries::joint_sides::JointSides;
+use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::queries::joint_trees::joint_trees;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
@@ -41,8 +41,6 @@ use coupling::Couplings;
 
 pub(super) const PHYSICS: &str = "Physics";
 const MESH_COLLISION: &str = "PhysicsMeshCollisionAPI";
-/// The rounding of a frame that a source states with six digits.
-const ROTATION_TOLERANCE: f64 = 1e-5;
 
 fn density_scale(length: f64) -> f64 {
     length.powi(3)
@@ -402,6 +400,10 @@ impl Plan {
             let Some(pair) = resolved.of(feature, joint) else {
                 continue;
             };
+            let place = |id: &OccurrenceId| resolved.placement(Some(id));
+            if joint.meeting(place).is_none() {
+                continue;
+            }
             let sides = Attached {
                 apart: resolved.apart(&pair),
                 scales: pair.map(|side| {

@@ -32,7 +32,7 @@ use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, PhysicsScene, PhysicsTarget, RigidBody,
 };
 use cadmpeg_ir::queries::followers::{applied_coupling, coupled};
-use cadmpeg_ir::queries::joint_sides::JointSides;
+use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees, JointTree};
 use cadmpeg_ir::queries::placed::EnumerationFailure;
 use cadmpeg_ir::report::loss::LossNote;
@@ -416,12 +416,8 @@ fn between(first: Option<&Part>, second: &Part) -> Option<Transform> {
             .ok()?,
         None => second.placement,
     };
-    frame.scaled_rigid(RIGID_TOLERANCE).map(|_| frame)
+    frame.scaled_rigid(ROTATION_TOLERANCE).map(|_| frame)
 }
-
-/// The largest deviation from a rotation in a placement that a source states
-/// with six digits.
-const RIGID_TOLERANCE: f64 = 1e-5;
 
 fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     if !ir.model.articulations.is_empty() {

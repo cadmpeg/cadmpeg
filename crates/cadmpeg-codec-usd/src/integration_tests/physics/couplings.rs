@@ -4,6 +4,7 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{
     Coupling, DriveAxis, DriveMode, JointDrive, JointKind, JointMotion,
 };
@@ -225,8 +226,9 @@ fn a_slide_that_leads_a_turn_is_the_prismatic_joint_of_the_rack() {
     assert!((coefficients[1] + 250.0).abs() < 1e-9, "{coefficients:?}");
 }
 
-#[test]
-fn two_slides_couple_by_a_mimic_alone() {
+/// A slide `Track` that follows a slide `HingeL` at three times its travel, plus
+/// 10 mm.
+fn two_slides() -> CadIr {
     let mut ir = coupled(linear([ALONG, ALONG], 3.0, 10.0), "/World/Slides");
     let JointKind::Motion {
         motion,
@@ -242,6 +244,12 @@ fn two_slides_couple_by_a_mimic_alone() {
     drives.clear();
     let turns = crate::ids::joint_feature("/World/Turns");
     ir.design.features.retain(|feature| feature.id != turns);
+    ir
+}
+
+#[test]
+fn two_slides_couple_by_a_mimic_alone() {
+    let ir = two_slides();
     let (text, report) = encode(&ir);
     assert!(!text.contains("\"Slides"), "{text}");
     let track = prim(&text, "Track");
@@ -256,6 +264,32 @@ fn two_slides_couple_by_a_mimic_alone() {
         "{:#?}",
         report.losses
     );
+}
+
+#[test]
+fn a_mimic_that_physx_does_not_read_is_reported() {
+    let mut ir = two_slides();
+    let JointKind::Motion { limits, .. } = &mut joint_feature(&mut ir, "/World/Track").kind else {
+        panic!("a motion");
+    };
+    limits.clear();
+    let losses = joint_losses(&ir);
+    assert!(losses[0].starts_with("1 joints have"), "{losses:?}");
+}
+
+#[test]
+fn a_coupling_of_a_joint_that_is_not_written_is_not_written() {
+    let mut ir = decode(COUPLED).ir().clone();
+    let JointKind::Motion { offset, .. } = &mut joint_feature(&mut ir, "/World/Track").kind else {
+        panic!("a motion");
+    };
+    let held = ParameterId::mint("test:design:parameter#held").unwrap();
+    offset.x = Some(Dimension::Parameter(held));
+    let (text, _) = encode(&ir);
+    assert!(!text.contains("RackAndPinion"), "{text}");
+    assert!(!text.contains("MjcTendon"), "{text}");
+    let losses = joint_losses(&ir);
+    assert!(losses[0].starts_with("2 joints have"), "{losses:?}");
 }
 
 #[test]

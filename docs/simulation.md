@@ -55,7 +55,7 @@ An assembly without a grounded component falls. Ground a component in the CAD sy
 
 - A leader follows nothing. Joints that couplings connect in a row all follow one joint: the one with a drive, or else the first.
 - A coupling keeps the coordinates that its joints have where the document places their components. A linear relation states its own offset.
-- A cam, a coupling without a ratio, and a coupling that closes a loop of couplings give no follower.
+- These couplings give no follower: a cam, a coupling without a ratio or with a ratio that a parameter holds, a coupling that names no joints, and one that closes a loop of couplings.
 
 [USD §16.4](formats/usd.md) states what PhysX and Newton read.
 

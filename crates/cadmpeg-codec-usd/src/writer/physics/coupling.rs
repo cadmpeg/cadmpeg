@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{Coupling, DriveAxis, JointKind};
+use cadmpeg_ir::design::ops::shared::{AxisLimits, Coupling, DriveAxis, JointKind};
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::portable::Portable;
@@ -59,7 +59,7 @@ pub(super) struct Couplings {
     /// The mimic schemas that the source does not state.
     pub(super) mimics: Vec<SolverSettings>,
     tendons: Vec<Tendon>,
-    /// The couplings that `mimics` hold.
+    /// The couplings without a prim that `mimics` hold in both engines.
     held: BTreeSet<FeatureId>,
     /// The coordinate, in radians or millimetres, that is the zero of the prim
     /// of a joint that follows.
@@ -111,6 +111,8 @@ impl Couplings {
         attached: impl Fn(&FeatureId) -> bool,
         together: impl Fn(&FeatureId, &FeatureId) -> bool,
     ) {
+        self.prims
+            .retain(|_, prim| prim.members.iter().all(&attached));
         let found = followers(ir, |end| {
             attached(&end.feature.id) && moves(end.feature, end.freedom)
         });
@@ -153,7 +155,7 @@ impl Couplings {
                 && together(own, leader);
             if let Some(mimic) = mimics.then(|| mimic(&follower)).flatten() {
                 self.mimics.push(mimic);
-                if slides {
+                if slides && bounded(&ends[0]) {
                     self.held.insert(follower.coupling.id.clone());
                 }
                 continue;
@@ -287,6 +289,27 @@ fn prim(
         kind,
         members,
         ratio: finite_float(ratio)?,
+    })
+}
+
+/// Whether the limits of a joint are finite, without which `PhysX` reads no
+/// mimic.
+fn bounded(end: &Coordinate<'_>) -> bool {
+    let JointKind::Motion { limits, .. } = &end.joint.kind else {
+        return false;
+    };
+    limits.iter().any(|limits| match limits {
+        AxisLimits::Translation {
+            axis,
+            limits: Some(bounds),
+            ..
+        } => {
+            let literal = |bound| matches!(bound, &Some(Dimension::Literal(_)));
+            end.freedom == (DriveAxis::Translation { axis: *axis })
+                && literal(&bounds.min)
+                && literal(&bounds.max)
+        }
+        _ => false,
     })
 }
 

@@ -418,26 +418,33 @@ impl AxisLimits {
 /// The rounding of an angle that a placement gives, in turns.
 const TURN_ROUNDING: f64 = 1e-6;
 
-/// `angle`, or the angle one full `turn` from it, whichever is the nearest to
-/// the range between the bounds `low` and `high`. An angle that a rounded
-/// placement puts just outside a bound is at the bound.
+/// `angle` with the whole turns, each of `turn`, that put it nearest to the
+/// range between the bounds `low` and `high`, and the fewest of them. An angle
+/// that a rounded placement puts just outside a bound is at the bound.
 #[must_use]
 pub fn turn_within(angle: f64, [low, high]: [Option<f64>; 2], turn: f64) -> f64 {
     let rounding = turn * TURN_ROUNDING;
+    let below = low.map_or(0.0, |low| low - angle - rounding);
+    let above = high.map_or(0.0, |high| angle - high - rounding);
+    // The turns that bring the angle past the bound that it misses.
+    let past = if below > 0.0 {
+        (below / turn).ceil()
+    } else if above > 0.0 {
+        -(above / turn).ceil()
+    } else {
+        return angle;
+    };
     let outside = |angle: f64| {
         let below = low.map_or(0.0, |low| low - angle);
-        let above = high.map_or(0.0, |high| angle - high);
-        (below.max(above) - rounding).max(0.0)
+        below.max(high.map_or(0.0, |high| angle - high)).max(0.0)
     };
-    [angle + turn, angle - turn]
-        .into_iter()
-        .fold(angle, |nearest, turned| {
-            if outside(turned) < outside(nearest) {
-                turned
-            } else {
-                nearest
-            }
-        })
+    let before = angle + (past - past.signum()) * turn;
+    let past = angle + past * turn;
+    if outside(past) < outside(before) {
+        past
+    } else {
+        before
+    }
 }
 
 impl Coupling {

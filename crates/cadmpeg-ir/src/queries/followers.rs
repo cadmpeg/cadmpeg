@@ -134,7 +134,7 @@ pub fn coordinates<'ir>(
 /// couplings between coordinates that are `usable`. A coupling between two
 /// coordinates that other couplings connect already gives none. A coupling
 /// that states no offset keeps the coordinates that its joints have where the
-/// document places their components.
+/// document places their components, or zero where it does not place them.
 #[must_use]
 pub fn followers(ir: &CadIr, usable: impl Fn(&Coordinate<'_>) -> bool) -> Vec<Follower<'_>> {
     let mut found = Vec::new();
@@ -228,7 +228,8 @@ fn relation<'ir>(
             let turns = ends.map(|end| end.freedom.is_rotation());
             stated + placed.map_or(0.0, |placed| whole_turns(placed - stated, rate, turns))
         }
-        _ => placed?,
+        // A joint without a place starts at zero.
+        _ => placed.unwrap_or(0.0),
     };
     Some(Relation {
         coupling: feature,
@@ -245,6 +246,9 @@ fn relation<'ir>(
 fn whole_turns(gap: f64, rate: f64, turn: [bool; 2]) -> f64 {
     let first = if turn == [true, false] {
         let turns = (-gap / (rate * TAU)).round();
+        if !turns.is_finite() {
+            return 0.0;
+        }
         turns..=turns
     } else if turn[0] {
         -MOST_TURNS..=MOST_TURNS

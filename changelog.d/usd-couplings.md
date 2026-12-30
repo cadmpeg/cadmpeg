@@ -1,6 +1,6 @@
 ### Added
 
-- USD: belts, screws, and the motion links of Fusion couple their joints in PhysX and in Newton. Before, only a gear and a rack and pinion were written, and only for PhysX.
+- USD: a belt, a screw, or a linear relation that names its joints, such as a motion link of Fusion, couples them in PhysX and in Newton. Before, only a gear and a rack and pinion were written, and only for PhysX.
 - CADIR: `queries::followers` states the couplings of a document as joint coordinates that follow others.
 
 ### Fixed

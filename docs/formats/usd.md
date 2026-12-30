@@ -1227,11 +1227,11 @@ CADIR decision: a coupling is written once for each engine, because no form work
 | --- | --- | --- |
 | two rotations: a gear, a belt, a linear relation | `PhysxPhysicsGearJoint` | `NewtonMimicAPI` on the joint that follows, or a prim `MjcTendon` (§16.9) |
 | a rotation and a translation: a rack and pinion, a screw, a linear relation | `PhysxPhysicsRackAndPinionJoint` | a prim `MjcTendon` |
-| two translations: a linear relation | `NewtonMimicAPI` on the joint that follows | the same |
+| two translations: a linear relation | `NewtonMimicAPI` on the joint that follows, where that joint has two limits | `NewtonMimicAPI`, or a prim `MjcTendon` |
 
 Each joint that follows names a leader that follows no other joint, because Newton refuses a chain. Couplings that connect joints in a row thus name one leader: a joint with a drive, or else the first joint. A tendon takes the place of a mimic where Newton refuses the mimic: where the two joints are in different articulations, or where a mimic schema of the source makes a chain. A joint for which the source states a mimic schema keeps that one.
 
-A coupling is not written, and is reported, where its source names no joints, where it is a cam or states no ratio, and where one of its joints is not a revolute or a prismatic joint in USD.
+A coupling is not written, and is reported, where its source names no joints, where it is a cam or states no ratio, and where one of its joints is not a revolute or a prismatic joint in USD. A relation of two translations that only Newton holds is written and is reported, too.
 
 The gear prim and the rack-and-pinion prim hold positions without an offset: both joints are at zero together. A joint that follows is thus written with its zero at the place that it has where its leader is at zero. Its first frame is moved there, and its limits, its drive targets, and its stated coordinate count from there. The bodies stand where the document places them. A joint for which the source states a coordinate, and a joint that a mimic schema of the source names as its leader, keep their zero. Their offset is in the tendon, because PhysX reads a mimic, too, and a mimic with an offset opposes the gear prim.
 

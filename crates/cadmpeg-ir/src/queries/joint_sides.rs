@@ -28,7 +28,7 @@ use crate::transform::Transform;
 
 /// The largest deviation from a rotation in a placement that a source states
 /// with six digits.
-const ROTATION_TOLERANCE: f64 = 1e-5;
+pub const ROTATION_TOLERANCE: f64 = 1e-5;
 
 /// What a path from the definition that owns a joint reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

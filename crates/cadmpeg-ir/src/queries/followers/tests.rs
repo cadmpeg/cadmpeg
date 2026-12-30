@@ -254,6 +254,8 @@ fn a_linear_relation_takes_the_turns_that_a_placement_does_not_state() {
     // No number of turns puts the slide there.
     let apart = relation([about, along], 8.0 / TAU, -4.0, ["a", "nut"]);
     assert!(near(apart, -4.0), "{apart}");
+    // A relation without a rate holds the slide at its offset.
+    assert!(near(relation([about, along], 0.0, 1.0, ["a", "nut"]), 1.0));
 }
 
 #[test]
