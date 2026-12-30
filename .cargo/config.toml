@@ -16,3 +16,6 @@ test-workspace = "test -q --workspace --lib --bins --tests --no-fail-fast"
 # whole terminal scope rather than the offending process. Cargo has no separate
 # knob for link parallelism, so the compile fan-out is capped instead.
 jobs = 6
+
+[env]
+JEMALLOC_SYS_WITH_MALLOC_CONF = "background_thread:true,metadata_thp:auto,dirty_decay_ms:2500,muzzy_decay_ms:5000"

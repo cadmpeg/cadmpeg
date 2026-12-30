@@ -533,7 +533,7 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
-const HEAVY_OPEN_RAW_BYTES_CAP: u64 = 128 << 20;
+const HEAVY_OPEN_RAW_BYTES_CAP: u64 = 64 << 20;
 
 fn open_heavy_concurrency_cap(workers: usize) -> usize {
     if workers <= 1 {
@@ -559,8 +559,8 @@ fn decode_histories(
         }
     }
     const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
-    const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
-    const WAVE_LIMIT: usize = 32;
+    const NORMAL_INFLIGHT: u64 = 16 * 1024 * 1024;
+    const WAVE_LIMIT: usize = 8;
     let snapshots = bindings
         .iter()
         .filter(|binding| binding.history_only && binding.pair_count() == 1)
@@ -578,123 +578,28 @@ fn decode_histories(
         None => 0,
     };
     let heavy_concurrent = open_heavy_concurrency_cap(workers);
-    let mut held = std::collections::BTreeMap::<
-        usize,
-        cadmpeg_core::decode::Forked<(Histories, usize, u64)>,
-    >::new();
     let mut committed = 0_usize;
-    'waves: while committed < end {
-        if let Some(fork) = held.remove(&committed) {
-            let (_, work, retained) = &fork.value;
-            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
-                held.clear();
-                break;
-            }
-            budget.work = budget
-                .work
-                .checked_sub(*work)
-                .ok_or_else(|| CodecError::malformed("F3D history work budget underflow"))?;
-            budget.retained = budget
-                .retained
-                .checked_sub(*retained)
-                .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
-            let (run, _, _) = fork.value;
-            histories.decoded.extend(run.decoded);
-            histories.given_up.extend(run.given_up);
-            histories.archive_keys.extend(run.archive_keys);
-            committed = committed
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
-            continue;
-        }
-        let max_end = committed
-            .checked_add(WAVE_LIMIT)
-            .map_or(end, |next| next.min(end));
-        let wave_span = max_end
-            .checked_sub(committed)
-            .ok_or_else(|| CodecError::malformed("F3D history wave span underflow"))?;
-        let mut batch = Vec::with_capacity(WAVE_LIMIT.min(wave_span));
-        let mut heavy_in_wave = held
-            .keys()
-            .filter(|&&idx| breps[idx].uncompressed_len >= HEAVY_HISTORY_BYTES)
-            .count();
-        let mut heavy_raw_bytes = Some(0_u64);
-        let mut held_normal_bytes = Some(0_u64);
-        for &idx in held.keys() {
-            let len = breps[idx].uncompressed_len;
-            if len >= HEAVY_HISTORY_BYTES {
-                heavy_raw_bytes = heavy_raw_bytes.and_then(|sum| sum.checked_add(len));
-            } else {
-                held_normal_bytes = held_normal_bytes.and_then(|sum| sum.checked_add(len));
-            }
-        }
-        let mut wave_heavy_count = 0_usize;
-        for (idx, brep) in breps.iter().enumerate().take(max_end).skip(committed) {
-            if batch
-                .len()
-                .checked_add(held.len())
-                .is_none_or(|len| len >= WAVE_LIMIT)
-            {
-                break;
-            }
-            if held.contains_key(&idx) {
-                continue;
-            }
-            let len = brep.uncompressed_len;
-            if len >= HEAVY_HISTORY_BYTES {
-                let next_raw = heavy_raw_bytes.and_then(|sum| sum.checked_add(len));
-                if !batch.is_empty()
-                    && (heavy_in_wave >= heavy_concurrent
-                        || (heavy_in_wave > 0
-                            && next_raw.is_none_or(|raw| raw > HEAVY_OPEN_RAW_BYTES_CAP)))
-                {
-                    continue;
-                }
-                heavy_raw_bytes = next_raw;
-                heavy_in_wave = heavy_in_wave
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("F3D heavy history count overflow"))?;
-                wave_heavy_count = wave_heavy_count
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("F3D heavy history count overflow"))?;
-            } else {
-                let next_normal = held_normal_bytes.and_then(|sum| sum.checked_add(len));
-                if !batch.is_empty() && next_normal.is_none_or(|bytes| bytes > NORMAL_INFLIGHT) {
-                    continue;
-                }
-                held_normal_bytes = next_normal;
-            }
-            batch.push(idx);
-        }
-        if batch.len() == 1 || workers <= 1 {
-            histories.read(
-                ctx,
-                scan,
-                &breps[committed..=committed],
-                &mut budget,
-                &snapshots,
-                workers,
-            )?;
-            committed = committed
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
-            continue;
-        }
-        let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
-        let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
-        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
-        let retained_pool = AtomicU64::new(budget.retained);
+    if workers > 1 && end > 1 {
+        let wave = &breps[..end];
+        let initial_work = budget.work;
+        let initial_retained = budget.retained;
+        let work_pool = Arc::new(AtomicWorkPool::new(initial_work, workers.min(end)));
+        let retained_pool = AtomicU64::new(initial_retained);
         let active_outer = AtomicUsize::new(0);
         let started_outer = AtomicUsize::new(0);
-        let mut schedule = ForkOptions {
+        let schedule = ForkOptions {
             workers,
             max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
-        .with_heavy_weight(HEAVY_HISTORY_BYTES);
-        schedule.max_heavy_concurrent = heavy_concurrent;
-        let runs = ctx.fork_each_with(
+        .with_heavy_weight(HEAVY_HISTORY_BYTES)
+        .with_concurrent_heavy()
+        .with_max_heavy_concurrent(heavy_concurrent.min(2))
+        .with_max_heavy_weight(HEAVY_OPEN_RAW_BYTES_CAP)
+        .with_max_inflight_items(WAVE_LIMIT);
+        let mut budget_err: Option<CodecError> = None;
+        ctx.fork_stream_with(
             schedule,
-            &wave,
+            wave,
             |brep| brep.uncompressed_len,
             |local, brep| {
                 let prev_started = started_outer.fetch_add(1, Relaxed);
@@ -702,15 +607,15 @@ fn decode_histories(
                 let _guard = OuterGuard(&active_outer);
                 let started = prev_started.checked_add(1)?;
                 let active = prev_active.checked_add(1)?;
-                let remaining = wave.len().checked_sub(started.min(wave.len()))?;
-                let work = WorkBudget::drawing_from(&work_pool, budget.work);
-                let mut retained = budget.retained;
+                let remaining = end.checked_sub(started.min(end))?;
+                let work = WorkBudget::drawing_from(&work_pool, initial_work);
+                let mut retained = initial_retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
                     let effective_active = if remaining == 0 {
                         active
                     } else {
-                        active.max(active_heavy)
+                        active.max(heavy_concurrent.min(2))
                     };
                     workers.checked_div(effective_active)?.clamp(1, workers)
                 } else if active < workers && remaining < workers {
@@ -739,38 +644,48 @@ fn decode_histories(
                 {
                     return None;
                 }
-                Some((run, work.consumed(), budget.retained.checked_sub(retained)?))
+                Some((
+                    run,
+                    work.consumed(),
+                    initial_retained.checked_sub(retained)?,
+                ))
+            },
+            |idx, fork_opt| {
+                let Some(fork) = fork_opt else {
+                    return false;
+                };
+                let (_, work, retained) = &fork.value;
+                if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+                    return false;
+                }
+                let Some(next_work) = budget.work.checked_sub(*work) else {
+                    budget_err = Some(CodecError::malformed("F3D history work budget underflow"));
+                    return false;
+                };
+                let Some(next_retained) = budget.retained.checked_sub(*retained) else {
+                    budget_err = Some(CodecError::malformed(
+                        "F3D history retained budget underflow",
+                    ));
+                    return false;
+                };
+                let Some(next_committed) = idx.checked_add(1) else {
+                    budget_err = Some(CodecError::malformed(
+                        "F3D history committed index overflow",
+                    ));
+                    return false;
+                };
+                budget.work = next_work;
+                budget.retained = next_retained;
+                let (run, _, _) = fork.value;
+                histories.decoded.extend(run.decoded);
+                histories.given_up.extend(run.given_up);
+                histories.archive_keys.extend(run.archive_keys);
+                committed = next_committed;
+                true
             },
         );
-        let batch_complete = runs.len() == batch.len();
-        for (pos, fork) in runs.into_iter().enumerate() {
-            held.insert(batch[pos], fork);
-        }
-        while let Some(fork) = held.remove(&committed) {
-            let (_, work, retained) = &fork.value;
-            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
-                held.clear();
-                break 'waves;
-            }
-            budget.work = budget
-                .work
-                .checked_sub(*work)
-                .ok_or_else(|| CodecError::malformed("F3D history work budget underflow"))?;
-            budget.retained = budget
-                .retained
-                .checked_sub(*retained)
-                .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
-            let (run, _, _) = fork.value;
-            histories.decoded.extend(run.decoded);
-            histories.given_up.extend(run.given_up);
-            histories.archive_keys.extend(run.archive_keys);
-            committed = committed
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
-        }
-        if !batch_complete {
-            held.clear();
-            break;
+        if let Some(err) = budget_err {
+            return Err(err);
         }
     }
     histories.read(
@@ -3199,40 +3114,92 @@ fn extend_related_design_records(
                     }),
             ),
     );
-    append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
-    let construction_headers =
-        crate::design::decode::operands::face_sources::indexed_operand_headers(
-            &design.design_record_headers,
-        );
-    crate::design::decode::operands::construction_groups::bind_construction_operand_trailing_records(
-        scan,
-        &mut design.design_construction_operand_groups,
-        &construction_headers,
-        &mut profile_losses,
-    )?;
-    crate::design::decode::operands::construction_groups::bind_construction_operand_paths(
-        scan,
-        &mut design.design_construction_operand_groups,
-        &construction_headers,
-        &mut profile_losses,
-    )?;
-    let (identities, untyped_tracking_paths) =
-        crate::design::decode::operands::construction_groups::decode_construction_operand_identities(
+    let untyped_tracking_paths = {
+        let missing_construction = indices
+            .iter()
+            .filter(|(stream, record_index)| {
+                !design.design_record_headers.iter().any(|h| {
+                    cadmpeg_f3d_native::ids::native_stream(&h.id) == Some(stream.as_str())
+                        && h.record_index == *record_index
+                })
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if !missing_construction.is_empty() {
+            append_related_record_headers(
+                scan,
+                &mut design.design_record_headers,
+                &missing_construction,
+            )?;
+        }
+        let construction_headers =
+            crate::design::decode::operands::face_sources::indexed_operand_headers(
+                &design.design_record_headers,
+            );
+        crate::design::decode::operands::construction_groups::bind_construction_operand_trailing_records(
             scan,
-            &design.design_construction_operand_groups,
+            &mut design.design_construction_operand_groups,
             &construction_headers,
+            &mut profile_losses,
         )?;
-    drop(construction_headers);
-    design.design_construction_operand_identities = identities;
-    let indices = collect_related_indices(
-        crate::design::decode::operands::entity_selections::tracking_path_record_indices(
-            &design.design_construction_operand_identities,
-        ),
-    );
-    append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
-    let identity_headers = crate::design::decode::operands::face_sources::indexed_operand_headers(
-        &design.design_record_headers,
-    );
+        crate::design::decode::operands::construction_groups::bind_construction_operand_paths(
+            scan,
+            &mut design.design_construction_operand_groups,
+            &construction_headers,
+            &mut profile_losses,
+        )?;
+        let (identities, untyped_tracking_paths) =
+            crate::design::decode::operands::construction_groups::decode_construction_operand_identities(
+                scan,
+                &design.design_construction_operand_groups,
+                &construction_headers,
+            )?;
+        let next_indices = collect_related_indices(
+            crate::design::decode::operands::entity_selections::tracking_path_record_indices(
+                &identities,
+            ),
+        );
+        let missing_identity = next_indices
+            .iter()
+            .filter(|(stream, record_index)| {
+                !construction_headers.contains_key(&(stream.as_str(), *record_index))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if missing_identity.is_empty() {
+            design.design_edge_identity_operands =
+                crate::design::decode::operands::edge_operands::decode_edge_identity_operands(
+                    scan,
+                    &design.design_parameter_scopes,
+                    &design.design_construction_operand_groups,
+                    &construction_headers,
+                    &mut profile_losses,
+                )?;
+            drop(construction_headers);
+        } else {
+            drop(construction_headers);
+            append_related_record_headers(
+                scan,
+                &mut design.design_record_headers,
+                &missing_identity,
+            )?;
+            let identity_headers =
+                crate::design::decode::operands::face_sources::indexed_operand_headers(
+                    &design.design_record_headers,
+                );
+            design.design_edge_identity_operands =
+                crate::design::decode::operands::edge_operands::decode_edge_identity_operands(
+                    scan,
+                    &design.design_parameter_scopes,
+                    &design.design_construction_operand_groups,
+                    &identity_headers,
+                    &mut profile_losses,
+                )?;
+            drop(identity_headers);
+        }
+        design.design_construction_operand_identities = identities;
+        untyped_tracking_paths
+    };
     let scopes = design
         .design_parameter_scopes
         .iter()
@@ -3256,15 +3223,6 @@ fn extend_related_design_records(
             ))
         })
         .collect::<std::collections::HashSet<_>>();
-    design.design_edge_identity_operands =
-        crate::design::decode::operands::edge_operands::decode_edge_identity_operands(
-            scan,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &identity_headers,
-            &mut profile_losses,
-        )?;
-    drop(identity_headers);
     let identity_member_groups = design
         .design_edge_identity_operands
         .iter()
@@ -3848,25 +3806,66 @@ fn extend_related_design_records(
     profile_losses.extend(post_swept.vertex_losses?);
     profile_losses.extend(post_swept.mirror_losses);
     post_swept.datum_inputs?;
-    profile_losses.extend(
-        crate::history::selection::bind_edge_identity_bounded_face_rules(
-            &mut design.design_edge_identity_operands,
-            &design.design_face_operands,
-        ),
-    );
     profile_losses.extend(placement_losses);
     post_swept.sketch_derivations?;
-    let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
-    let mut stream_lengths = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
-        stream_lengths.insert(stream, bytes.len());
-    }
+    let (given_up, stream_lengths) = if cadmpeg_core::parallelism() > 1 {
+        let edge_identities = &mut design.design_edge_identity_operands;
+        let face_operands = &design.design_face_operands;
+        let (bounded_losses, stream_lengths_res, given_up_res) =
+            cadmpeg_f3d_native::scoped::scope(|scope| {
+                let h_lengths = scope.spawn(move || -> Result<_, CodecError> {
+                    let mut stream_lengths =
+                        cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+                    for entry in scan
+                        .entries
+                        .iter()
+                        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+                    {
+                        let bytes = scan.entry_bytes(&entry.name)?;
+                        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
+                        stream_lengths.insert(stream, bytes.len());
+                    }
+                    Ok(stream_lengths)
+                });
+                let h_bounded = scope.spawn(move || {
+                    crate::history::selection::bind_edge_identity_bounded_face_rules(
+                        edge_identities,
+                        face_operands,
+                    )
+                });
+                let given_up_res =
+                    crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up);
+                (
+                    h_bounded.join().unwrap_or_default(),
+                    h_lengths.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed("stream length scan failed"))
+                    }),
+                    given_up_res,
+                )
+            });
+        profile_losses.extend(bounded_losses);
+        (given_up_res?, stream_lengths_res?)
+    } else {
+        profile_losses.extend(
+            crate::history::selection::bind_edge_identity_bounded_face_rules(
+                &mut design.design_edge_identity_operands,
+                &design.design_face_operands,
+            ),
+        );
+        let given_up =
+            crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
+        let mut stream_lengths = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+        for entry in scan
+            .entries
+            .iter()
+            .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+        {
+            let bytes = scan.entry_bytes(&entry.name)?;
+            let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
+            stream_lengths.insert(stream, bytes.len());
+        }
+        (given_up, stream_lengths)
+    };
     let companion_inputs = crate::design::decode::parameters::ParameterCompanionInputs {
         parameters: &prereqs.design_parameters,
         owners: &prereqs.design_parameter_owners,

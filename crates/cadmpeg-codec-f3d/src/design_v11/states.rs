@@ -104,7 +104,7 @@ use std::hash::BuildHasher;
 
 use cadmpeg_asm::history::{ExecutionAuthority, MemoryLedger, MemoryReservation};
 use cadmpeg_core::decode::{
-    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, ForkOptions, Forked,
+    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, ForkOptions,
     WorkBudget,
 };
 use cadmpeg_core::parallelism::Schedule;
@@ -4985,7 +4985,7 @@ impl<'r> Reader<'r, '_> {
         config: &mut ReadsConfig<'_>,
     ) -> Result<Vec<WalkId>, ReadAbort> {
         const WINDOW: u64 = 64 << 20;
-        const NORMAL_WINDOW: u64 = 16 << 20;
+        const NORMAL_WINDOW: u64 = 8 << 20;
         const HEAVY_BYTES: usize = 4 << 20;
         const SPECULATIVE_LEDGER_BYTES: u64 = 256 << 20;
         const PASS1_TIER2_TRIM_BYTES: u64 = 192 << 20;
@@ -5225,18 +5225,23 @@ impl<'r> Reader<'r, '_> {
             .map(|&i| histories[i].blob.len())
             .max()
             .unwrap_or(0);
-        let (heavy_concurrent, heavy_wave_cap) =
+        let (heavy_concurrent, _heavy_wave_cap) =
             heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
+        let stream_heavy_concurrent = heavy_concurrent.min(2);
         #[cfg(test)]
         if remaining_heavy.len() >= 2 {
-            MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
+            MAX_HEAVY_CONCURRENT_SEEN.fetch_max(stream_heavy_concurrent, Relaxed);
         }
-        let mut options = ForkOptions {
+        let step = workers.clamp(1, 8);
+        let options = ForkOptions {
             workers: workers.max(1),
             max_inflight_weight: Some(NORMAL_WINDOW),
         }
-        .with_heavy_weight(u64_from_index(HEAVY_BYTES));
-        options.max_heavy_concurrent = heavy_concurrent;
+        .with_heavy_weight(u64_from_index(HEAVY_BYTES))
+        .with_concurrent_heavy()
+        .with_max_heavy_concurrent(stream_heavy_concurrent)
+        .with_max_heavy_weight(HEAVY_WAVE_RAW_BYTES_CAP)
+        .with_max_inflight_items(step);
         let active_pool = crate::archive_pool::active_pool();
         if config.authority == ExecutionAuthority::GlobalCoordinator {
             if let Some((pool, _)) = &active_pool {
@@ -5255,122 +5260,8 @@ impl<'r> Reader<'r, '_> {
             config.ledger.clone()
         };
 
-        let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
-        let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut wave_aborted_by_refusal = false;
         let mut serial_oversized = false;
-        let mut first_wave = true;
-        let step = workers
-            .max(1)
-            .checked_mul(2)
-            .map_or(32_usize, |n| n.clamp(16, 32));
-
-        let speculate_batch = |batch: &[usize],
-                               reach_val: usize,
-                               work_rem: usize,
-                               rev_rem: usize,
-                               spec_ledger: &MemoryLedger|
-         -> (Vec<(usize, Forked<SpeculativeOutcome>)>, bool) {
-            #[cfg(test)]
-            WAVE_LAUNCHES.fetch_add(1, Relaxed);
-
-            let batch_heavy_count = batch
-                .iter()
-                .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
-                .count();
-            let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let shared = AtomicUsize::new(reach_val);
-            let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
-            let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
-            let forks = self.ctx.fork_each_with(
-                options,
-                batch,
-                |&index| u64_from_index(histories[index].blob.len()),
-                |local, &index| {
-                    crate::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
-                        active_outer.fetch_add(1, Relaxed);
-                        let _guard = OuterGuard(&active_outer);
-                        let local_reader = stored_states::StateReader::with_budget(
-                            ir.tolerances,
-                            WorkBudget::drawing_from(&state_pool, work_rem),
-                        );
-                        let local_revision =
-                            Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
-                        let active = active_outer.load(Relaxed).max(1);
-                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
-                        let item_workers = if is_heavy_item {
-                            dynamic_heavy_inner_workers(outer_workers, active.max(active_heavy))
-                        } else if active < outer_workers && batch.len() < outer_workers {
-                            outer_workers
-                                .checked_div(active)
-                                .map_or(1_usize, |n| n.clamp(1, 4))
-                        } else {
-                            1
-                        };
-                        let attempt = read(
-                            local,
-                            &local_reader,
-                            &local_revision,
-                            index,
-                            Reach(shared.load(Relaxed)),
-                            Some(&shared),
-                            item_workers,
-                        )
-                        .ok()?;
-                        if local.resource_refusal().is_some()
-                            || local_reader.work.exhausted()
-                            || local_revision.exhausted()
-                        {
-                            return None;
-                        }
-                        let stored_walk = attempt.walk;
-                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
-                            &stored_walk,
-                            SPECULATIVE_TRACE_PAD_BYTES,
-                        );
-                        let reservation = match spec_ledger.try_reserve(est_bytes) {
-                            Some(res) => res,
-                            None => {
-                                let retried = if decoupled_spec_ledger {
-                                    None
-                                } else {
-                                    if let Some((pool, _)) = &active_pool {
-                                        pool.evict_unpinned_to_fit(est_bytes);
-                                    }
-                                    spec_ledger.try_reserve(est_bytes)
-                                };
-                                match retried {
-                                    Some(res) => res,
-                                    None => {
-                                        drop(stored_walk);
-                                        #[cfg(test)]
-                                        SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
-                                        return Some(SpeculativeOutcome::ReservationDenied);
-                                    }
-                                }
-                            }
-                        };
-                        if !attempt.cancelled {
-                            shared.fetch_min(attempt.stop, Relaxed);
-                        }
-                        Some(SpeculativeOutcome::Complete(Box::new(
-                            CompletedSpeculativeWalk {
-                                walk: stored_walk,
-                                items: attempt.items,
-                                stop: attempt.stop,
-                                state_work: local_reader.work.consumed(),
-                                rev_work: local_revision.consumed(),
-                                cancelled: attempt.cancelled,
-                                reservation,
-                            },
-                        )))
-                    })
-                },
-            );
-            let complete = forks.len() == batch.len();
-            let paired = batch.iter().copied().zip(forks).collect();
-            (paired, complete)
-        };
 
         // Shared post-commit helper (single debit on PendingDebit, zero double-debit on AlreadyDebited).
         let commit_post = |reader: &stored_states::StateReader,
@@ -5404,308 +5295,88 @@ impl<'r> Reader<'r, '_> {
             }
         };
 
-        // Step 2 + Step 3 loop: commit strictly in 0..histories.len() order, launching
-        // speculative waves on remaining misses as needed.
-        while out.len() < histories.len() {
-            let index = out.len();
-            let (key, live_items, _projected) = build_key(index, reach);
-
-            // 1. Live Memo Hit (OMITS `items == live_items` check!).
-            if let Some(memo_walk_id) = memo.get(&key) {
-                if let Some(stored) = arena.get(memo_walk_id) {
-                    let state_work = stored.state_work_used;
-                    let rev_work = stored.rev_work_used;
-                    if state_work <= reader.work.remaining()
-                        && rev_work <= revision_work.remaining()
-                        && self.ctx.accept_trace(&stored.trace)
-                    {
-                        let stop = recompute_stop(&stored.outcome, &live_items, index);
-                        held_normal.remove(&index);
-                        held_heavy.remove(&index);
-                        remaining_normal.remove(&index);
-                        remaining_heavy.remove(&index);
-                        memo.record_hit();
-                        commit_post(
-                            &reader,
-                            &revision_work,
-                            &mut reach,
-                            WorkAccounting::PendingDebit {
-                                state: state_work,
-                                revision: rev_work,
-                            },
-                            stop,
-                            memo_walk_id,
-                            key,
-                            false,
-                            config.memo_enabled,
-                            arena,
-                            memo,
-                        );
-                        out.push(memo_walk_id);
-                        continue;
-                    }
+        let reserve_committed = |config: &mut ReadsConfig<'_>,
+                                 headroom: &mut MemoryReservation,
+                                 arena: &mut WalkArena,
+                                 memo: &mut HistoryWalkMemo,
+                                 out: &[WalkId],
+                                 needed_bytes: u64,
+                                 allow_oversized_latch: bool,
+                                 serial_oversized: &mut bool|
+         -> Result<MemoryReservation, ReadAbort> {
+            loop {
+                if let Some(res) = config.ledger.try_reserve(needed_bytes) {
+                    return Ok(res);
                 }
-            }
-
-            // 2. Check if a speculative fork is already held for `index`.
-            let held_fork = held_normal
-                .remove(&index)
-                .or_else(|| held_heavy.remove(&index));
-            if let Some(fork) = held_fork {
-                remaining_normal.remove(&index);
-                remaining_heavy.remove(&index);
-                match &fork.value {
-                    SpeculativeOutcome::ReservationDenied => {
-                        // Do NOT commit discarded fork's trace!
-                        drop(fork);
-                    }
-                    SpeculativeOutcome::Complete(completed) => {
-                        let work_ok = completed.state_work <= reader.work.remaining()
-                            && completed.rev_work <= revision_work.remaining();
-                        if !completed.cancelled && completed.items == live_items && work_ok {
-                            match self.ctx.commit_fork_with_trace(fork) {
-                                Some((SpeculativeOutcome::Complete(completed), trace)) => {
-                                    let CompletedSpeculativeWalk {
-                                        walk,
-                                        stop,
-                                        state_work,
-                                        rev_work,
-                                        reservation: spec_reservation,
-                                        ..
-                                    } = *completed;
-                                    let actual_bytes = estimate_walk_bytes(&walk, &trace);
-                                    drop(spec_reservation);
-                                    let reservation = loop {
-                                        if let Some(res) = config.ledger.try_reserve(actual_bytes) {
-                                            break res;
-                                        }
-                                        if let Some((pool, _)) = &active_pool {
-                                            if pool.evict_unpinned_to_fit(actual_bytes) > 0 {
-                                                if let Some(res) =
-                                                    config.ledger.try_reserve(actual_bytes)
-                                                {
-                                                    break res;
-                                                }
-                                            }
-                                        }
-                                        if headroom.bytes() > 0 {
-                                            headroom.shrink(0);
-                                            if let Some(res) =
-                                                config.ledger.try_reserve(actual_bytes)
-                                            {
-                                                break res;
-                                            }
-                                        }
-                                        let current_out: FastSet<WalkId> =
-                                            out.iter().copied().collect();
-                                        let mut protected = current_out.clone();
-                                        if !config.pass1_spilled {
-                                            protected
-                                                .extend(config.protected_roots.iter().copied());
-                                        }
-                                        if memo.evict_unrooted(&protected, arena) > 0 {
-                                            continue;
-                                        }
-                                        match config.authority {
-                                            ExecutionAuthority::SpeculativeWorker => {
-                                                return Err(ReadAbort::ReservationDenied);
-                                            }
-                                            ExecutionAuthority::GlobalCoordinator => {
-                                                if (config.on_pressure)(arena, memo, &current_out) {
-                                                    config.pass1_spilled = true;
-                                                    if let Some(res) =
-                                                        config.ledger.try_reserve(actual_bytes)
-                                                    {
-                                                        break res;
-                                                    }
-                                                }
-                                                break config
-                                                    .ledger
-                                                    .reserve_mandatory(actual_bytes);
-                                            }
-                                        }
-                                    };
-                                    let cacheable = !trace.is_refused()
-                                        && self.ctx.resource_refusal().is_none();
-                                    let walk_id = arena.insert(StoredWalk {
-                                        outcome: walk,
-                                        state_work_used: state_work,
-                                        rev_work_used: rev_work,
-                                        trace,
-                                        reservation,
-                                    })?;
-                                    memo.record_miss();
-                                    commit_post(
-                                        &reader,
-                                        &revision_work,
-                                        &mut reach,
-                                        WorkAccounting::PendingDebit {
-                                            state: state_work,
-                                            revision: rev_work,
-                                        },
-                                        Some(stop),
-                                        walk_id,
-                                        key,
-                                        cacheable,
-                                        config.memo_enabled,
-                                        arena,
-                                        memo,
-                                    );
-                                    out.push(walk_id);
-                                    continue;
-                                }
-                                Some((SpeculativeOutcome::ReservationDenied, _)) => {}
-                                None => {
-                                    wave_aborted_by_refusal = true;
-                                }
-                            }
-                        } else {
-                            if !work_ok {
-                                wave_aborted_by_refusal = true;
-                            }
-                            drop(fork);
+                if let Some((pool, _)) = &active_pool {
+                    if pool.evict_unpinned_to_fit(needed_bytes) > 0 {
+                        if let Some(res) = config.ledger.try_reserve(needed_bytes) {
+                            return Ok(res);
                         }
                     }
                 }
-            } else {
-                // Recover from a transient single-history pressure spike once
-                // in-flight speculative bytes drop back below half the speculative budget.
-                if serial_oversized
-                    && spec_budget
-                        .checked_div(2)
-                        .is_some_and(|half| speculative_ledger.live_bytes() <= half)
-                {
-                    serial_oversized = false;
-                }
-                // Not held: launch a bounded speculative wave that commits in strict
-                // `0..histories.len()` order while prefetching up to `heavy_wave_cap`
-                // heaviest remaining histories alongside normal histories.
-                let mut pending_misses = usize::MAX;
-                if let Some(sum) = remaining_normal.len().checked_add(remaining_heavy.len()) {
-                    pending_misses = sum;
-                }
-                let in_pending =
-                    remaining_normal.contains(&index) || remaining_heavy.contains(&index);
-                if in_pending
-                    && !serial_oversized
-                    && !wave_aborted_by_refusal
-                    && workers > 1
-                    && pending_misses > 1
-                {
-                    if headroom_target > 0 && headroom.bytes() < headroom_target {
-                        // discarded-value: best-effort headroom reservation before speculative wave; falls back under pressure.
-                        let _ = headroom.resize(headroom_target);
+                if headroom.bytes() > 0 {
+                    headroom.shrink(0);
+                    if let Some(res) = config.ledger.try_reserve(needed_bytes) {
+                        return Ok(res);
                     }
-                    let wave_cap = if first_wave {
-                        first_wave = false;
-                        workers
-                    } else {
-                        step
-                    };
-                    let mut batch = Vec::with_capacity(wave_cap.min(pending_misses));
-                    let mut heavy_in_wave = held_heavy.len();
-                    let mut normal_in_flight = held_normal.len();
-                    let mut heavy_raw_bytes: u64 = held_heavy
-                        .keys()
-                        .map(|&i| u64_from_index(histories[i].blob.len()))
-                        .sum();
-                    if remaining_heavy.contains(&index) {
-                        let blob_bytes = u64_from_index(histories[index].blob.len());
-                        if let (Some(next_raw), Some(next_heavy)) = (
-                            heavy_raw_bytes.checked_add(blob_bytes),
-                            heavy_in_wave.checked_add(1),
-                        ) {
-                            if heavy_in_wave < heavy_wave_cap
-                                && (heavy_in_wave == 0 || next_raw <= HEAVY_WAVE_RAW_BYTES_CAP)
+                }
+                let current_out: FastSet<WalkId> = out.iter().copied().collect();
+                let mut protected = current_out.clone();
+                if !config.pass1_spilled {
+                    protected.extend(config.protected_roots.iter().copied());
+                }
+                if memo.evict_unrooted(&protected, arena) > 0 {
+                    continue;
+                }
+                match config.authority {
+                    ExecutionAuthority::SpeculativeWorker => {
+                        return Err(ReadAbort::ReservationDenied);
+                    }
+                    ExecutionAuthority::GlobalCoordinator => {
+                        if (config.on_pressure)(arena, memo, &current_out) {
+                            config.pass1_spilled = true;
+                            if let Some(res) = config.ledger.try_reserve(needed_bytes) {
+                                return Ok(res);
+                            }
+                        }
+                        let reservation = config.ledger.reserve_mandatory(needed_bytes);
+                        if allow_oversized_latch {
+                            let mut spec_three_quarters = spec_budget;
+                            if let Some(limit) = spec_budget
+                                .checked_div(4)
+                                .and_then(|quarter| quarter.checked_mul(3))
                             {
-                                batch.push(index);
-                                heavy_in_wave = next_heavy;
-                                heavy_raw_bytes = next_raw;
+                                spec_three_quarters = limit;
+                            }
+                            if config.ledger.budget_bytes() != u64::MAX
+                                && (needed_bytes > spec_three_quarters
+                                    || speculative_ledger.live_bytes() > spec_three_quarters)
+                            {
+                                *serial_oversized = true;
                             }
                         }
-                    } else if remaining_normal.contains(&index) {
-                        if let Some(next_normal) = normal_in_flight.checked_add(1) {
-                            batch.push(index);
-                            normal_in_flight = next_normal;
-                        }
+                        return Ok(reservation);
                     }
-                    if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
-                        let mut heavy_candidates: Vec<usize> = remaining_heavy
-                            .iter()
-                            .copied()
-                            .filter(|&i| i != index)
-                            .collect();
-                        heavy_candidates.sort_unstable_by_key(|&i| {
-                            (std::cmp::Reverse(histories[i].blob.len()), i)
-                        });
-                        for candidate in heavy_candidates {
-                            if batch.len() >= wave_cap || heavy_in_wave >= heavy_wave_cap {
-                                break;
-                            }
-                            let blob_bytes = u64_from_index(histories[candidate].blob.len());
-                            let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) else {
-                                continue;
-                            };
-                            if heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP {
-                                continue;
-                            }
-                            if let Some(next_heavy) = heavy_in_wave.checked_add(1) {
-                                batch.push(candidate);
-                                heavy_in_wave = next_heavy;
-                                heavy_raw_bytes = next_raw;
-                            }
-                        }
-                    }
-                    for &candidate in &remaining_normal {
-                        if batch.len() >= wave_cap
-                            || (normal_in_flight >= wave_cap && batch.len() >= 2)
-                        {
-                            break;
-                        }
-                        if candidate != index {
-                            if let Some(next_normal) = normal_in_flight.checked_add(1) {
-                                batch.push(candidate);
-                                normal_in_flight = next_normal;
-                            }
-                        }
-                    }
-                    if batch.len() > 1 && batch.contains(&index) {
-                        batch.sort_unstable();
-                        for &i in &batch {
-                            remaining_normal.remove(&i);
-                            remaining_heavy.remove(&i);
-                        }
-                        let (forks, complete) = speculate_batch(
-                            &batch,
-                            reach.0,
-                            reader.work.remaining(),
-                            revision_work.remaining(),
-                            &speculative_ledger,
-                        );
-                        for (idx, fork) in forks {
-                            if histories[idx].blob.len() >= HEAVY_BYTES {
-                                held_heavy.insert(idx, fork);
-                            } else {
-                                held_normal.insert(idx, fork);
-                            }
-                        }
-                        if !complete {
-                            wave_aborted_by_refusal = true;
-                        }
-                        continue;
-                    }
-                    // Single-item batch falls through to serial replay.
                 }
-                remaining_normal.remove(&index);
-                remaining_heavy.remove(&index);
             }
+        };
 
-            // 3. Single-index serial replay (`ReservationDenied`, cancelled, 1T,
-            //    single-history scope, or rejected fork) inside `record_trace` -> AlreadyDebited!
+        let run_serial_index = |index: usize,
+                                key: HistoryWalkKey,
+                                config: &mut ReadsConfig<'_>,
+                                headroom: &mut MemoryReservation,
+                                arena: &mut WalkArena,
+                                memo: &mut HistoryWalkMemo,
+                                out: &mut Vec<WalkId>,
+                                reach: &mut Reach,
+                                wave_aborted_by_refusal: bool,
+                                serial_oversized: &mut bool|
+         -> Result<(), ReadAbort> {
             let is_heavy = histories[index].blob.len() >= HEAVY_BYTES;
             let fallback_workers = if is_heavy {
                 self.workers
-            } else if serial_oversized {
+            } else if *serial_oversized {
                 1
             } else if workers <= 1 || wave_aborted_by_refusal {
                 self.workers
@@ -5736,87 +5407,16 @@ impl<'r> Reader<'r, '_> {
             })?;
             let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
-
-            // Reserve ledger bytes with pool trim and deterministic later-fork eviction ladder.
-            let reservation = loop {
-                if let Some(res) = config.ledger.try_reserve(needed_bytes) {
-                    break res;
-                }
-                if let Some((pool, _)) = &active_pool {
-                    if pool.evict_unpinned_to_fit(needed_bytes) > 0 {
-                        if let Some(res) = config.ledger.try_reserve(needed_bytes) {
-                            break res;
-                        }
-                    }
-                }
-                if headroom.bytes() > 0 {
-                    headroom.shrink(0);
-                    if let Some(res) = config.ledger.try_reserve(needed_bytes) {
-                        break res;
-                    }
-                }
-                if config.ledger.budget_bytes() < SPECULATIVE_LEDGER_BYTES
-                    || spec_budget
-                        .checked_div(2)
-                        .is_some_and(|half| speculative_ledger.live_bytes() > half)
-                {
-                    if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
-                        drop(evicted_fork);
-                        #[cfg(test)]
-                        LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
-                        if evicted_idx > index && evicted_idx < parallel {
-                            remaining_normal.insert(evicted_idx);
-                        }
-                        continue;
-                    }
-                    if let Some((evicted_idx, evicted_fork)) = held_heavy.pop_last() {
-                        drop(evicted_fork);
-                        #[cfg(test)]
-                        LATER_FORK_EVICTIONS.fetch_add(1, Relaxed);
-                        if evicted_idx > index && evicted_idx < parallel {
-                            remaining_heavy.insert(evicted_idx);
-                        }
-                        continue;
-                    }
-                }
-                let current_out: FastSet<WalkId> = out.iter().copied().collect();
-                let mut protected = current_out.clone();
-                if !config.pass1_spilled {
-                    protected.extend(config.protected_roots.iter().copied());
-                }
-                if memo.evict_unrooted(&protected, arena) > 0 {
-                    continue;
-                }
-                match config.authority {
-                    ExecutionAuthority::SpeculativeWorker => {
-                        return Err(ReadAbort::ReservationDenied);
-                    }
-                    ExecutionAuthority::GlobalCoordinator => {
-                        if (config.on_pressure)(arena, memo, &current_out) {
-                            config.pass1_spilled = true;
-                            if let Some(res) = config.ledger.try_reserve(needed_bytes) {
-                                break res;
-                            }
-                        }
-                        let reservation = config.ledger.reserve_mandatory(needed_bytes);
-                        let mut spec_three_quarters = spec_budget;
-                        if let Some(limit) = spec_budget
-                            .checked_div(4)
-                            .and_then(|quarter| quarter.checked_mul(3))
-                        {
-                            spec_three_quarters = limit;
-                        }
-                        if config.ledger.budget_bytes() != u64::MAX
-                            && (needed_bytes > spec_three_quarters
-                                || speculative_ledger.live_bytes() > spec_three_quarters)
-                        {
-                            serial_oversized = true;
-                        }
-                        break reservation;
-                    }
-                }
-            };
-
+            let reservation = reserve_committed(
+                config,
+                headroom,
+                arena,
+                memo,
+                out,
+                needed_bytes,
+                true,
+                serial_oversized,
+            )?;
             let exhausted = reader.work.exhausted() || revision_work.exhausted();
             let had_unrecorded_rejection = self.ctx.resource_refusal().is_some()
                 || matches!(
@@ -5838,7 +5438,7 @@ impl<'r> Reader<'r, '_> {
             commit_post(
                 &reader,
                 &revision_work,
-                &mut reach,
+                reach,
                 WorkAccounting::AlreadyDebited {
                     state: state_used,
                     revision: rev_used,
@@ -5852,6 +5452,367 @@ impl<'r> Reader<'r, '_> {
                 memo,
             );
             out.push(walk_id);
+            Ok(())
+        };
+
+        let try_memo_hit = |index: usize,
+                            key: &HistoryWalkKey,
+                            live_items: &[usize],
+                            config: &ReadsConfig<'_>,
+                            arena: &WalkArena,
+                            memo: &mut HistoryWalkMemo,
+                            out: &mut Vec<WalkId>,
+                            reach: &mut Reach|
+         -> bool {
+            let Some(memo_walk_id) = memo.get(key) else {
+                return false;
+            };
+            let Some(stored) = arena.get(memo_walk_id) else {
+                return false;
+            };
+            let state_work = stored.state_work_used;
+            let rev_work = stored.rev_work_used;
+            if state_work <= reader.work.remaining()
+                && rev_work <= revision_work.remaining()
+                && self.ctx.accept_trace(&stored.trace)
+            {
+                let stop = recompute_stop(&stored.outcome, live_items, index);
+                memo.record_hit();
+                commit_post(
+                    &reader,
+                    &revision_work,
+                    reach,
+                    WorkAccounting::PendingDebit {
+                        state: state_work,
+                        revision: rev_work,
+                    },
+                    stop,
+                    memo_walk_id,
+                    key.clone(),
+                    false,
+                    config.memo_enabled,
+                    arena,
+                    memo,
+                );
+                out.push(memo_walk_id);
+                return true;
+            }
+            false
+        };
+
+        let mut miss_indices: Vec<usize> = remaining_heavy
+            .iter()
+            .chain(remaining_normal.iter())
+            .copied()
+            .collect();
+        miss_indices.sort_unstable();
+
+        // Barrier-free streaming fan-out across all initial parallel misses,
+        // committing strictly in 0..histories.len() order as each history arrives.
+        if workers > 1 && miss_indices.len() > 1 {
+            #[cfg(test)]
+            WAVE_LAUNCHES.fetch_add(1, Relaxed);
+
+            let active_heavy = stream_heavy_concurrent.min(remaining_heavy.len()).max(1);
+            let shared = AtomicUsize::new(reach.0);
+            let work_rem = reader.work.remaining();
+            let rev_rem = revision_work.remaining();
+            let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
+            let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
+            let total_misses = miss_indices.len();
+            let mut abort: Option<ReadAbort> = None;
+            let mut stop_stream = false;
+
+            self.ctx.fork_stream_with(
+                options,
+                &miss_indices,
+                |&index| u64_from_index(histories[index].blob.len()),
+                |local, &index| {
+                    crate::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
+                        let local_reader = stored_states::StateReader::with_budget(
+                            ir.tolerances,
+                            WorkBudget::drawing_from(&state_pool, work_rem),
+                        );
+                        let local_revision =
+                            Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
+                        let active = active_outer.load(Relaxed).max(1);
+                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
+                        let item_workers = if is_heavy_item {
+                            dynamic_heavy_inner_workers(outer_workers, active.max(active_heavy))
+                        } else if active < outer_workers && total_misses < outer_workers {
+                            outer_workers
+                                .checked_div(active)
+                                .map_or(1_usize, |n| n.clamp(1, 4))
+                        } else {
+                            1
+                        };
+                        let attempt = read(
+                            local,
+                            &local_reader,
+                            &local_revision,
+                            index,
+                            Reach(shared.load(Relaxed)),
+                            Some(&shared),
+                            item_workers,
+                        )
+                        .ok()?;
+                        if local.resource_refusal().is_some()
+                            || local_reader.work.exhausted()
+                            || local_revision.exhausted()
+                        {
+                            return None;
+                        }
+                        let stored_walk = attempt.walk;
+                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
+                            &stored_walk,
+                            SPECULATIVE_TRACE_PAD_BYTES,
+                        );
+                        let reservation = match speculative_ledger.try_reserve(est_bytes) {
+                            Some(res) => res,
+                            None => {
+                                let retried = if decoupled_spec_ledger {
+                                    None
+                                } else {
+                                    if let Some((pool, _)) = &active_pool {
+                                        pool.evict_unpinned_to_fit(est_bytes);
+                                    }
+                                    speculative_ledger.try_reserve(est_bytes)
+                                };
+                                match retried {
+                                    Some(res) => res,
+                                    None => {
+                                        drop(stored_walk);
+                                        #[cfg(test)]
+                                        SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
+                                        return Some(SpeculativeOutcome::ReservationDenied);
+                                    }
+                                }
+                            }
+                        };
+                        if !attempt.cancelled {
+                            shared.fetch_min(attempt.stop, Relaxed);
+                        }
+                        Some(SpeculativeOutcome::Complete(Box::new(
+                            CompletedSpeculativeWalk {
+                                walk: stored_walk,
+                                items: attempt.items,
+                                stop: attempt.stop,
+                                state_work: local_reader.work.consumed(),
+                                rev_work: local_revision.consumed(),
+                                cancelled: attempt.cancelled,
+                                reservation,
+                            },
+                        )))
+                    })
+                },
+                |pos, fork_opt| {
+                    if stop_stream || abort.is_some() {
+                        return false;
+                    }
+                    let target_index = miss_indices[pos];
+                    while out.len() < target_index {
+                        let index = out.len();
+                        let (key, live_items, _projected) = build_key(index, reach);
+                        if try_memo_hit(
+                            index,
+                            &key,
+                            &live_items,
+                            config,
+                            arena,
+                            memo,
+                            &mut out,
+                            &mut reach,
+                        ) {
+                            continue;
+                        }
+                        if let Err(err) = run_serial_index(
+                            index,
+                            key,
+                            config,
+                            &mut headroom,
+                            arena,
+                            memo,
+                            &mut out,
+                            &mut reach,
+                            wave_aborted_by_refusal,
+                            &mut serial_oversized,
+                        ) {
+                            abort = Some(err);
+                            return false;
+                        }
+                    }
+                    if out.len() != target_index {
+                        return true;
+                    }
+                    let index = target_index;
+                    let (key, live_items, _projected) = build_key(index, reach);
+                    if try_memo_hit(
+                        index,
+                        &key,
+                        &live_items,
+                        config,
+                        arena,
+                        memo,
+                        &mut out,
+                        &mut reach,
+                    ) {
+                        drop(fork_opt);
+                        return true;
+                    }
+                    if let Some(fork) = fork_opt {
+                        match &fork.value {
+                            SpeculativeOutcome::ReservationDenied => {
+                                drop(fork);
+                            }
+                            SpeculativeOutcome::Complete(completed) => {
+                                let work_ok = completed.state_work <= reader.work.remaining()
+                                    && completed.rev_work <= revision_work.remaining();
+                                if !completed.cancelled && completed.items == live_items && work_ok
+                                {
+                                    match self.ctx.commit_fork_with_trace(fork) {
+                                        Some((SpeculativeOutcome::Complete(completed), trace)) => {
+                                            let CompletedSpeculativeWalk {
+                                                walk,
+                                                stop,
+                                                state_work,
+                                                rev_work,
+                                                reservation: spec_reservation,
+                                                ..
+                                            } = *completed;
+                                            let actual_bytes = estimate_walk_bytes(&walk, &trace);
+                                            // Release speculative reservation immediately upon arrival.
+                                            drop(spec_reservation);
+                                            let reservation = match reserve_committed(
+                                                config,
+                                                &mut headroom,
+                                                arena,
+                                                memo,
+                                                &out,
+                                                actual_bytes,
+                                                false,
+                                                &mut serial_oversized,
+                                            ) {
+                                                Ok(res) => res,
+                                                Err(err) => {
+                                                    abort = Some(err);
+                                                    return false;
+                                                }
+                                            };
+                                            let cacheable = !trace.is_refused()
+                                                && self.ctx.resource_refusal().is_none();
+                                            let walk_id = match arena.insert(StoredWalk {
+                                                outcome: walk,
+                                                state_work_used: state_work,
+                                                rev_work_used: rev_work,
+                                                trace,
+                                                reservation,
+                                            }) {
+                                                Ok(id) => id,
+                                                Err(err) => {
+                                                    abort = Some(err.into());
+                                                    return false;
+                                                }
+                                            };
+                                            memo.record_miss();
+                                            commit_post(
+                                                &reader,
+                                                &revision_work,
+                                                &mut reach,
+                                                WorkAccounting::PendingDebit {
+                                                    state: state_work,
+                                                    revision: rev_work,
+                                                },
+                                                Some(stop),
+                                                walk_id,
+                                                key,
+                                                cacheable,
+                                                config.memo_enabled,
+                                                arena,
+                                                memo,
+                                            );
+                                            out.push(walk_id);
+                                            return true;
+                                        }
+                                        Some((SpeculativeOutcome::ReservationDenied, _)) => {}
+                                        None => {
+                                            wave_aborted_by_refusal = true;
+                                            stop_stream = true;
+                                        }
+                                    }
+                                } else {
+                                    if !work_ok {
+                                        wave_aborted_by_refusal = true;
+                                        stop_stream = true;
+                                    }
+                                    drop(fork);
+                                }
+                            }
+                        }
+                    } else {
+                        wave_aborted_by_refusal = true;
+                        stop_stream = true;
+                    }
+                    if let Err(err) = run_serial_index(
+                        index,
+                        key,
+                        config,
+                        &mut headroom,
+                        arena,
+                        memo,
+                        &mut out,
+                        &mut reach,
+                        wave_aborted_by_refusal,
+                        &mut serial_oversized,
+                    ) {
+                        abort = Some(err);
+                        return false;
+                    }
+                    if serial_oversized
+                        && spec_budget
+                            .checked_div(2)
+                            .is_some_and(|half| speculative_ledger.live_bytes() <= half)
+                    {
+                        serial_oversized = false;
+                    }
+                    !stop_stream
+                },
+            );
+            if let Some(err) = abort {
+                return Err(err);
+            }
+        }
+
+        // Trailing in-order pass for memo hits, single-history scopes, 1T, or
+        // items remaining after a refusal/cancellation.
+        while out.len() < histories.len() {
+            let index = out.len();
+            let (key, live_items, _projected) = build_key(index, reach);
+            if try_memo_hit(
+                index,
+                &key,
+                &live_items,
+                config,
+                arena,
+                memo,
+                &mut out,
+                &mut reach,
+            ) {
+                continue;
+            }
+            run_serial_index(
+                index,
+                key,
+                config,
+                &mut headroom,
+                arena,
+                memo,
+                &mut out,
+                &mut reach,
+                wave_aborted_by_refusal,
+                &mut serial_oversized,
+            )?;
         }
         Ok(out)
     }

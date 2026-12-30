@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, Annotations};
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -77,7 +78,7 @@ pub(crate) fn annotate(
                 .iter()
                 .map(|record| record.id.as_str()),
         )
-        .collect::<BTreeSet<_>>();
+        .collect::<FastSet<_>>();
     let omitted = annotations
         .provenance
         .iter()
@@ -89,7 +90,7 @@ pub(crate) fn annotate(
         })
         .map(|(key, _)| key.owner().to_owned())
         .filter(|id| !stated.contains(id.as_str()))
-        .collect::<BTreeSet<_>>();
+        .collect::<FastSet<_>>();
     annotations.retain_entities(|id| !omitted.contains(id));
     let mut moved = Vec::new();
     for entity in &ir.design.sketch_entities {
@@ -178,8 +179,8 @@ pub(super) fn selected(
 ) -> Result<Selected, CodecError> {
     let mut walk = Walk {
         members: BTreeMap::new(),
-        stated: BTreeSet::new(),
-        named: BTreeSet::new(),
+        stated: FastSet::default(),
+        named: FastSet::default(),
         native: BTreeSet::new(),
         marks: Vec::new(),
     };
@@ -205,8 +206,8 @@ pub(super) fn selected(
 
 struct Walk<'a> {
     members: BTreeMap<String, (u32, &'a DesignGroupSelection)>,
-    stated: BTreeSet<u32>,
-    named: BTreeSet<u32>,
+    stated: FastSet<u32>,
+    named: FastSet<u32>,
     native: BTreeSet<String>,
     marks: Vec<(String, Exactness)>,
 }

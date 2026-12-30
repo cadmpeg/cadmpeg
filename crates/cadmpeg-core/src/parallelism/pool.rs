@@ -37,18 +37,12 @@ use super::WORKER_STACK_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
 type Panic = Box<dyn Any + Send>;
 
-const IDLE_EXIT: Duration = Duration::from_millis(50);
-
-#[cfg(not(target_arch = "wasm32"))]
-const WARM_CORE_EXTRA_IDLE: Duration = Duration::from_millis(150);
-
-#[cfg(not(target_arch = "wasm32"))]
-const WARM_CORE_WORKERS: usize = 4;
+const IDLE_CLEANUP: Duration = Duration::from_millis(250);
+const IDLE_EXIT: Duration = Duration::from_secs(5);
 
 #[cfg(not(target_arch = "wasm32"))]
 struct ManagedPool {
     rayon: ThreadPool,
-    size: usize,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -69,6 +63,7 @@ struct Shared {
     live: Arc<AtomicUsize>,
     active: AtomicUsize,
     free_workers: AtomicUsize,
+    idle_cleanup: Duration,
     idle_exit: Duration,
 }
 
@@ -176,12 +171,23 @@ impl WorkerPool {
                 1 => 0,
                 threads => threads,
             };
-            WorkerPool::new(threads, IDLE_EXIT)
+            WorkerPool::with_idle_timings(threads, IDLE_CLEANUP, IDLE_EXIT)
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn new(threads: usize, idle_exit: Duration) -> Self {
+        let idle_cleanup = idle_exit.checked_div(2).unwrap_or(idle_exit);
+        Self::with_idle_timings(threads, idle_cleanup, idle_exit)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_idle_timings(
+        threads: usize,
+        idle_cleanup: Duration,
+        idle_exit: Duration,
+    ) -> Self {
+        let idle_cleanup = idle_cleanup.min(idle_exit);
         Self {
             shared: Arc::new(Shared {
                 inner: Mutex::default(),
@@ -189,6 +195,7 @@ impl WorkerPool {
                 live: Arc::new(AtomicUsize::new(0)),
                 active: AtomicUsize::new(0),
                 free_workers: AtomicUsize::new(threads),
+                idle_cleanup,
                 idle_exit,
             }),
             threads,
@@ -197,6 +204,15 @@ impl WorkerPool {
 
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn new(_threads: usize, _idle_exit: Duration) -> Self {
+        Self { threads: 0 }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn with_idle_timings(
+        _threads: usize,
+        _idle_cleanup: Duration,
+        _idle_exit: Duration,
+    ) -> Self {
         Self { threads: 0 }
     }
 
@@ -245,10 +261,7 @@ impl WorkerPool {
         else {
             return None;
         };
-        let managed = Arc::new(ManagedPool {
-            rayon,
-            size: self.threads,
-        });
+        let managed = Arc::new(ManagedPool { rayon });
         self.shared.active.fetch_add(1, Ordering::AcqRel);
         inner.idle_since = None;
         bump_generation(&mut inner.generation);
@@ -322,6 +335,127 @@ impl WorkerPool {
         let _threads = self.threads;
         caller()
     }
+
+    /// Runs `consumer` on the calling thread while allowing it to spawn
+    /// persistent helper tasks running `task` on demand. Each helper holds
+    /// one permit until it returns, releasing it immediately when idle so
+    /// nested forks can reuse the worker thread. `on_exit` runs on every
+    /// spawned helper exit path, including reentrancy skip and unwind.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn stream<R>(
+        &self,
+        max_helpers: usize,
+        task: &(dyn Fn(ReleasePermitGuard<'_>) + Sync),
+        on_exit: &(dyn Fn() + Sync),
+        consumer: impl FnOnce(&dyn Fn(usize) -> usize) -> R,
+    ) -> R {
+        struct ExitGuard<'a> {
+            permit: Option<ReleasePermit<'a>>,
+            on_exit: &'a (dyn Fn() + Sync),
+        }
+        impl Drop for ExitGuard<'_> {
+            fn drop(&mut self) {
+                drop(self.permit.take());
+                (self.on_exit)();
+            }
+        }
+        let max_helpers = max_helpers.min(self.threads);
+        if max_helpers == 0 {
+            return consumer(&|_| 0);
+        }
+        let Some(pool) = self.acquire_pool() else {
+            return consumer(&|_| 0);
+        };
+        let active = ActiveGuard(&self.shared);
+        let call = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
+        let mut calls = ACTIVE_CALLS.with_borrow(Clone::clone);
+        calls.push(call);
+        let calls_ref = calls.as_slice();
+        let helper_panic: Mutex<Option<Panic>> = Mutex::new(None);
+        let helper_panic_ref = &helper_panic;
+        let free = &self.shared.free_workers;
+        let result = pool.rayon.in_place_scope(|scope| {
+            let spawn_more = |want: usize| -> usize {
+                let want = want.min(max_helpers);
+                if want == 0 {
+                    return 0;
+                }
+                let granted = reserve_helpers(free, want);
+                if granted == 0 {
+                    return 0;
+                }
+                let mut permits = ReleasePermits {
+                    free,
+                    remaining: granted,
+                };
+                for _ in 0..granted {
+                    let permit = permits.take_one();
+                    scope.spawn(move |_| {
+                        let mut exit = ExitGuard {
+                            permit: Some(permit),
+                            on_exit,
+                        };
+                        let reentered = calls_ref.last().is_some_and(|call| {
+                            ACTIVE_CALLS.with_borrow(|active| active.contains(call))
+                        });
+                        if reentered {
+                            return;
+                        }
+                        let _entered = Entered::new(calls_ref);
+                        let permit = exit.permit.take();
+                        let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                            run_as_own_task(|| task(ReleasePermitGuard(permit)));
+                        }));
+                        if let Err(panic) = outcome {
+                            lock(helper_panic_ref).get_or_insert(panic);
+                        }
+                    });
+                }
+                granted
+            };
+            let _entered = Entered::new(&[call]);
+            consumer(&spawn_more)
+        });
+        drop(active);
+        let panic = helper_panic
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(panic) = panic {
+            std::panic::resume_unwind(panic);
+        }
+        result
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn stream<R>(
+        &self,
+        _max_helpers: usize,
+        _task: &(dyn Fn(ReleasePermitGuard<'_>) + Sync),
+        _on_exit: &(dyn Fn() + Sync),
+        consumer: impl FnOnce(&dyn Fn(usize) -> usize) -> R,
+    ) -> R {
+        let _threads = self.threads;
+        consumer(&|_| 0)
+    }
+}
+
+/// Drops a worker pool permit as soon as a stream helper stops claiming work.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ReleasePermitGuard<'a>(Option<ReleasePermit<'a>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ReleasePermitGuard<'_> {
+    pub(crate) fn release(&mut self) {
+        drop(self.0.take());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct ReleasePermitGuard<'a>(std::marker::PhantomData<&'a ()>);
+
+#[cfg(target_arch = "wasm32")]
+impl ReleasePermitGuard<'_> {
+    pub(crate) fn release(&mut self) {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -483,11 +617,10 @@ fn watch_idle(shared: &Shared) {
         let wait_for = if cleaned {
             shared
                 .idle_exit
-                .checked_mul(3)
-                .unwrap_or(shared.idle_exit)
-                .min(WARM_CORE_EXTRA_IDLE)
+                .checked_sub(shared.idle_cleanup)
+                .unwrap_or(Duration::ZERO)
         } else {
-            shared.idle_exit
+            shared.idle_cleanup
         };
         let target = *deadline.get_or_insert_with(|| {
             let since = inner.idle_since.unwrap_or_else(Instant::now);
@@ -516,18 +649,6 @@ fn watch_idle(shared: &Shared) {
         }
         deadline = None;
         if cleaned {
-            let dropped = inner.pool.take();
-            inner.watchdog_running = false;
-            inner.watchdog_waiting = false;
-            drop(inner);
-            drop(dropped);
-            return;
-        }
-        let oversized = inner
-            .pool
-            .as_ref()
-            .is_some_and(|pool| pool.size > WARM_CORE_WORKERS);
-        if oversized {
             let dropped = inner.pool.take();
             inner.watchdog_running = false;
             inner.watchdog_waiting = false;

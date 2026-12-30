@@ -174,7 +174,7 @@ thiserror.workspace = true
 
 # Replaces glibc's allocator; see `ALLOCATOR` in `src/main.rs`.
 [target.'cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))'.dependencies]
-tikv-jemallocator.workspace = true
+tikv-jemallocator = { workspace = true, features = ["background_threads"] }
 
 [target.'cfg(unix)'.dependencies]
 sigpipe.workspace = true

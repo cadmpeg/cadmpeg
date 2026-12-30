@@ -2315,7 +2315,6 @@ impl<'a> F3dDecodeSession<'a> {
             material_assets,
             decode_digest,
         } = match pending {
-            Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
             _ => decode_beside(self.ctx, self.scan, mode)?,
         };
@@ -3247,9 +3246,44 @@ pub(crate) fn finish_standalone(
             pre_compact,
         )
     })?;
-    drop(histories);
-    drop(history_pool);
-    decoded.clear_projection_inputs();
+    let dropped_scope_histories = std::mem::take(&mut decoded.scope_histories);
+    let dropped_parameters = std::mem::take(&mut decoded.parameters);
+    let dropped_history_owners = std::mem::take(&mut decoded.history_owners);
+    let dropped_sketches = std::mem::take(&mut decoded.sketches);
+    let dropped_tail_nodes = std::mem::take(&mut decoded.tail_nodes);
+    let dropped_records = std::mem::take(&mut decoded.records);
+    let dropped_joints = std::mem::take(&mut decoded.joints);
+    if cadmpeg_core::parallelism() > 1 {
+        cadmpeg_f3d_native::scoped::scope(|scope| {
+            let h1 = scope.spawn(|| {
+                drop(histories);
+                drop(history_pool);
+            });
+            let h2 = scope.spawn(|| {
+                drop(dropped_scope_histories);
+                drop(dropped_history_owners);
+                drop(dropped_parameters);
+            });
+            drop(dropped_records);
+            drop(dropped_sketches);
+            drop(dropped_tail_nodes);
+            drop(dropped_joints);
+            if h1.join().is_err() || h2.join().is_err() {
+                return Err(CodecError::malformed("post-projection teardown panicked"));
+            }
+            Ok::<(), CodecError>(())
+        })?;
+    } else {
+        drop(histories);
+        drop(history_pool);
+        drop(dropped_scope_histories);
+        drop(dropped_parameters);
+        drop(dropped_history_owners);
+        drop(dropped_sketches);
+        drop(dropped_tail_nodes);
+        drop(dropped_records);
+        drop(dropped_joints);
+    }
     let retain_image = (ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates))
@@ -4669,16 +4703,6 @@ pub(crate) struct AuthoredDecoded {
 type SourceImage<'a> = (&'a [u8], Option<&'a std::sync::Arc<[u8]>>);
 
 impl AuthoredDecoded {
-    fn clear_projection_inputs(&mut self) {
-        self.scope_histories = std::collections::HashMap::new();
-        self.parameters = Vec::new();
-        self.history_owners = std::collections::HashMap::new();
-        self.sketches = crate::design::sketches::Sketches::default();
-        self.tail_nodes = None;
-        self.records = crate::design_v11::records::Records::default();
-        self.joints = Vec::new();
-    }
-
     fn finalize_and_retain_image(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -5842,7 +5866,6 @@ struct BesidePrereqs {
 }
 
 enum PendingBeside {
-    Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
     Trace(BesidePrereqs, cadmpeg_core::decode::DecodeTrace),
 }
 
@@ -6113,114 +6136,100 @@ impl SelectedBreps {
         let wants_history = ctx.wants(Product::ModelingHistory)
             || ctx.wants(Product::StoredStates)
             || ctx.wants_native("f3d");
-        let (wave_bytes, inflight_bytes): (u64, u64) = if wants_history {
-            (128 << 20, 64 << 20)
-        } else {
-            (256 << 20, 128 << 20)
-        };
-        let waves: Vec<_> =
-            cadmpeg_core::decode::wave_ranges(breps, usize::MAX, wave_bytes, |brep| {
-                brep.uncompressed_len
-            })
-            .collect();
+        let inflight_bytes: u64 = if wants_history { 64 << 20 } else { 128 << 20 };
+        let max_inflight_items = workers.clamp(1, 16);
         let schedule = cadmpeg_core::decode::ForkOptions {
             workers,
             max_inflight_weight: Some(inflight_bytes),
-        };
-        let inner_workers_for = |wave: &[&BrepFacts]| {
-            if workers <= 1 {
+        }
+        .with_heavy_weight(inflight_bytes)
+        .with_concurrent_heavy()
+        .with_max_heavy_concurrent(1)
+        .with_max_heavy_weight(inflight_bytes)
+        .with_max_inflight_items(max_inflight_items);
+        let threshold = u64_from_index(PARALLEL_BREP_BYTES);
+        let total_large = breps
+            .iter()
+            .filter(|brep| brep.uncompressed_len >= threshold)
+            .count();
+        let inner_workers_for = |brep: &BrepFacts| {
+            if workers <= 1 || brep.uncompressed_len < threshold {
                 return 1;
             }
-            let threshold = u64_from_index(PARALLEL_BREP_BYTES);
-            let large_in_wave = wave
-                .iter()
-                .filter(|brep| brep.uncompressed_len >= threshold)
-                .count();
-            match large_in_wave {
-                0 => 1,
-                1 => workers,
-                2..=4 => workers.checked_div(large_in_wave).unwrap_or(1).max(1),
-                _ => 1,
+            match total_large {
+                0 | 1 => workers,
+                2..=4 => workers.checked_div(total_large).unwrap_or(1).max(1),
+                _ => workers.checked_div(4).unwrap_or(1).max(1),
             }
         };
-        if let [range] = waves.as_slice() {
-            let wave = &breps[range.clone()];
-            let item_workers = inner_workers_for(wave);
-            let (forks, wave_pending) = ctx.fork_each_with_beside(
-                schedule,
-                wave,
-                |candidate| candidate.uncompressed_len,
-                |local, candidate| self.stream(local, scan, candidate, item_workers).ok(),
-                Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
-            );
-            let mut streams = forks
-                .into_iter()
-                .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
-                .collect::<Vec<_>>();
-            let done = streams.len();
-            let all_committed = done == wave.len();
-            for candidate in &wave[done..] {
-                streams.push(self.stream(ctx, scan, candidate, item_workers));
+        if breps.len() <= 1 || workers <= 1 {
+            let mut streams = Vec::with_capacity(breps.len());
+            for &candidate in breps {
+                streams.push(self.stream(ctx, scan, candidate, inner_workers_for(candidate)));
             }
-            merge(wave, streams)?;
-            for candidate in wave {
+            merge(breps, streams)?;
+            for candidate in breps {
                 self.solved.remove(&candidate.name);
             }
-            return Ok(if all_committed {
-                wave_pending.map(PendingBeside::Direct)
-            } else {
-                None
-            });
+            return Ok(None);
         }
         let prereq_mode = self.prereq_mode;
+        let mut solved = std::mem::take(&mut self.solved);
         let beside_origin = ctx.checkpoint();
-        let spawn_beside = workers >= 2;
-        let (all_committed, beside_out) = cadmpeg_f3d_native::scoped::scope(|scope| {
-            let beside_handle = spawn_beside.then(|| {
-                scope.spawn(|| {
-                    let beside_arena = cadmpeg_core::decode::DecodeArena::new();
-                    let local = beside_origin.resume(&beside_arena);
-                    let value = decode_beside(&local, scan, prereq_mode).ok()?;
-                    let trace = local.take_trace();
-                    Some((value, trace))
-                })
+        let (done, all_committed, beside_out) = cadmpeg_f3d_native::scoped::scope(|scope| {
+            let beside_handle = scope.spawn(|| {
+                let beside_arena = cadmpeg_core::decode::DecodeArena::new();
+                let local = beside_origin.resume(&beside_arena);
+                let value = decode_beside(&local, scan, prereq_mode).ok()?;
+                let trace = local.take_trace();
+                Some((value, trace))
             });
+            let mut done = 0_usize;
             let mut all_committed = true;
-            let mut wave_err = None;
-            for range in waves {
-                let wave = &breps[range];
-                let item_workers = inner_workers_for(wave);
-                let forks = ctx.fork_each_with(
-                    schedule,
-                    wave,
-                    |candidate| candidate.uncompressed_len,
-                    |local, candidate| self.stream(local, scan, candidate, item_workers).ok(),
-                );
-                let mut streams = forks
-                    .into_iter()
-                    .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
-                    .collect::<Vec<_>>();
-                let done = streams.len();
-                if done < wave.len() {
-                    all_committed = false;
-                }
-                for candidate in &wave[done..] {
-                    streams.push(self.stream(ctx, scan, candidate, item_workers));
-                }
-                if let Err(err) = merge(wave, streams) {
-                    wave_err = Some(err);
-                    break;
-                }
-                for candidate in wave {
-                    self.solved.remove(&candidate.name);
-                }
-            }
-            let beside_out = beside_handle.and_then(|handle| handle.join().ok().flatten());
-            if let Some(err) = wave_err {
+            let mut merge_err: Option<CodecError> = None;
+            let selected = &*self;
+            ctx.fork_stream_with(
+                schedule,
+                breps,
+                |candidate| candidate.uncompressed_len,
+                |local, candidate| {
+                    let item_workers = inner_workers_for(candidate);
+                    selected.stream(local, scan, candidate, item_workers).ok()
+                },
+                |idx, fork_opt| {
+                    let Some(fork) = fork_opt else {
+                        all_committed = false;
+                        return false;
+                    };
+                    if !ctx.commit_fork(&fork) {
+                        all_committed = false;
+                        return false;
+                    }
+                    let candidate = breps[idx];
+                    if let Err(err) = merge(&breps[idx..=idx], vec![Ok(fork.value)]) {
+                        merge_err = Some(err);
+                        all_committed = false;
+                        return false;
+                    }
+                    solved.remove(&candidate.name);
+                    done = idx.checked_add(1).unwrap_or(breps.len());
+                    true
+                },
+            );
+            let beside_out = beside_handle.join().ok().flatten();
+            if let Some(err) = merge_err {
                 return Err(err);
             }
-            Ok((all_committed, beside_out))
+            Ok((done, all_committed, beside_out))
         })?;
+        self.solved = solved;
+        if done < breps.len() {
+            for &candidate in &breps[done..] {
+                let stream = self.stream(ctx, scan, candidate, inner_workers_for(candidate));
+                merge(std::slice::from_ref(&candidate), vec![stream])?;
+                self.solved.remove(&candidate.name);
+            }
+        }
         Ok(if all_committed {
             beside_out.map(|(value, trace)| PendingBeside::Trace(value, trace))
         } else {

@@ -1052,3 +1052,190 @@ fn wave_ranges_bounds_item_count_weight_and_overflow() {
         vec![0..1, 1..2, 2..3]
     );
 }
+
+#[test]
+fn fork_stream_with_shares_one_pool_and_preserves_in_order_parity() {
+    let items: Vec<u64> = (1..=20).collect();
+    let pool = worker_pool(8);
+    let arena_serial = DecodeArena::new();
+    let limits = policy(55, 1 << 20, 1 << 20, 8);
+    let serial = DecodeContext::new(&arena_serial, &limits, DecodeDepth::Design);
+    let expected: Vec<bool> = items
+        .iter()
+        .map(|&n| serial.charge_entities(n, "item").is_ok())
+        .collect();
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &limits, DecodeDepth::Design);
+    let schedule = options(8, Some(100))
+        .with_heavy_weight(15)
+        .with_concurrent_heavy()
+        .with_max_heavy_concurrent(2)
+        .with_max_heavy_weight(35)
+        .with_max_inflight_items(8);
+    let mut seen_order = Vec::new();
+    let mut got = Vec::new();
+    ctx.fork_stream_with_pool(
+        &pool,
+        schedule,
+        &items,
+        |&w| w,
+        &|local, &n| local.charge_entities(n, "item").ok().map(|()| n),
+        |idx, forked| {
+            seen_order.push(idx);
+            match forked {
+                Some(f) if ctx.commit_fork(&f) => got.push(true),
+                _ => got.push(ctx.charge_entities(items[idx], "item").is_ok()),
+            }
+            true
+        },
+    );
+    assert_eq!(seen_order, (0..items.len()).collect::<Vec<_>>());
+    assert_eq!(got, expected);
+    assert_eq!(ctx.budget.state(), serial.budget.state());
+}
+
+#[test]
+fn fork_stream_with_overlaps_heavy_and_normal_items() {
+    let pool = worker_pool(4);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let weights = [40_u64, 1, 2, 3, 4];
+    let started = Mutex::new((false, false));
+    let cv = std::sync::Condvar::new();
+    let schedule = options(4, Some(10))
+        .with_heavy_weight(20)
+        .with_concurrent_heavy()
+        .with_max_heavy_concurrent(2)
+        .with_max_heavy_weight(50)
+        .with_max_inflight_items(5);
+    let mut committed = Vec::new();
+    ctx.fork_stream_with_pool(
+        &pool,
+        schedule,
+        &weights,
+        |&w| w,
+        &|local, &w| {
+            let is_heavy = w >= 20;
+            let mut guard = started.lock().unwrap();
+            if is_heavy {
+                guard.0 = true;
+            } else {
+                guard.1 = true;
+            }
+            cv.notify_all();
+            let (guard, timeout) = cv
+                .wait_timeout_while(guard, Duration::from_secs(10), |s| !s.0 || !s.1)
+                .unwrap();
+            assert!(!timeout.timed_out(), "heavy and normal did not overlap");
+            assert!(guard.0 && guard.1);
+            local.charge_entities(w, "item").ok().map(|()| w)
+        },
+        |idx, forked| {
+            let f = forked.expect("fork succeeded");
+            assert!(ctx.commit_fork(&f));
+            committed.push((idx, f.value));
+            true
+        },
+    );
+    assert_eq!(
+        committed,
+        weights.iter().copied().enumerate().collect::<Vec<_>>()
+    );
+    assert_eq!(entities(&ctx), weights.iter().sum::<u64>());
+}
+
+#[test]
+fn fork_stream_with_cancels_remaining_items_when_consume_returns_false() {
+    let pool = worker_pool(4);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let items: Vec<usize> = (0..12).collect();
+    let mut seen = Vec::new();
+    let schedule = super::ForkSchedule::from(options(4, Some(100))).with_max_inflight_items(4);
+    ctx.fork_stream_with_pool(
+        &pool,
+        schedule,
+        &items,
+        |_| 1,
+        &|_, &item| Some(item),
+        |idx, forked| {
+            let f = forked.expect("fork succeeded");
+            assert_eq!(f.value, idx);
+            seen.push(idx);
+            idx < 3
+        },
+    );
+    assert_eq!(seen, vec![0, 1, 2, 3]);
+}
+
+#[test]
+fn fork_stream_with_progresses_past_oversized_head_without_deadlock() {
+    let pool = worker_pool(4);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let weights = [80_u64, 10, 10, 48, 30, 10];
+    let active_heavy = AtomicUsize::new(0);
+    let active_heavy_w = AtomicU64::new(0);
+    let max_overlap_w = AtomicU64::new(0);
+    let schedule = options(4, Some(5))
+        .with_heavy_weight(10)
+        .with_concurrent_heavy()
+        .with_max_heavy_concurrent(2)
+        .with_max_heavy_weight(52)
+        .with_max_inflight_items(6);
+    let mut out = Vec::new();
+    ctx.fork_stream_with_pool(
+        &pool,
+        schedule,
+        &weights,
+        |&w| w,
+        &|_, &w| {
+            let prev_c = active_heavy.fetch_add(1, Ordering::SeqCst);
+            let prev_w = active_heavy_w.fetch_add(w, Ordering::SeqCst);
+            if prev_c >= 1 {
+                max_overlap_w.fetch_max(prev_w + w, Ordering::SeqCst);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            active_heavy_w.fetch_sub(w, Ordering::SeqCst);
+            active_heavy.fetch_sub(1, Ordering::SeqCst);
+            Some(w)
+        },
+        |idx, forked| {
+            out.push((idx, forked.expect("fork succeeded").value));
+            true
+        },
+    );
+    assert_eq!(out, weights.iter().copied().enumerate().collect::<Vec<_>>());
+    assert!(
+        max_overlap_w.into_inner() <= 52,
+        "overlapping heavy items must stay within max_heavy_weight"
+    );
+}
+
+#[test]
+fn fork_stream_with_single_worker_runs_in_order_without_spawning() {
+    let pool = worker_pool(4);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let items = [1_u64, 2, 3, 4];
+    let mut seen = Vec::new();
+    let forked_calls = AtomicUsize::new(0);
+    ctx.fork_stream_with_pool(
+        &pool,
+        options(1, None),
+        &items,
+        |&w| w,
+        &|_, _| {
+            forked_calls.fetch_add(1, Ordering::SeqCst);
+            Some(())
+        },
+        |idx, forked| {
+            assert!(forked.is_none());
+            seen.push(idx);
+            idx < 2
+        },
+    );
+    assert_eq!(forked_calls.into_inner(), 0);
+    assert_eq!(seen, vec![0, 1, 2]);
+}

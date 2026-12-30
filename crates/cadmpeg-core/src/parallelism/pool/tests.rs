@@ -320,7 +320,7 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
 }
 
 #[test]
-fn worker_pool_idle_cleanup_runs_and_warm_core_bounded() {
+fn worker_pool_two_stage_idle_cleans_before_exit() {
     static CLEANUPS: AtomicUsize = AtomicUsize::new(0);
     fn bump() {
         CLEANUPS.fetch_add(1, Ordering::Relaxed);
@@ -329,7 +329,8 @@ fn worker_pool_idle_cleanup_runs_and_warm_core_bounded() {
     super::super::register_worker_idle_cleanup(bump);
 
     let before = CLEANUPS.load(Ordering::Relaxed);
-    let pool = WorkerPool::new(8, Duration::from_millis(20));
+    let pool =
+        WorkerPool::with_idle_timings(8, Duration::from_millis(40), Duration::from_millis(240));
     let barrier = Barrier::new(9);
     pool.join(
         8,
@@ -341,22 +342,20 @@ fn worker_pool_idle_cleanup_runs_and_warm_core_bounded() {
         },
     );
     assert!(
-        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers()
-            <= super::WARM_CORE_WORKERS),
-        "expected excess workers to drop to at most {}, still live: {}",
-        super::WARM_CORE_WORKERS,
-        pool.live_workers()
+        wait_until(IDLE_WAIT_TIMEOUT, || CLEANUPS.load(Ordering::Relaxed)
+            >= before + 8),
+        "expected stage-1 idle cleanup to run on live workers (before={before}, after={})",
+        CLEANUPS.load(Ordering::Relaxed)
+    );
+    assert_eq!(
+        pool.live_workers(),
+        8,
+        "expected all 8 workers to remain alive across stage-1 cleanup before idle exit"
     );
     assert!(
         wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers() == 0),
-        "expected idle workers to exit, still live: {}",
+        "expected idle workers to exit after stage-2 quiescence, still live: {}",
         pool.live_workers()
-    );
-    assert!(
-        wait_until(IDLE_WAIT_TIMEOUT, || CLEANUPS.load(Ordering::Relaxed)
-            >= before + 8),
-        "expected idle cleanup to run on exiting workers (before={before}, after={})",
-        CLEANUPS.load(Ordering::Relaxed)
     );
 }
 
