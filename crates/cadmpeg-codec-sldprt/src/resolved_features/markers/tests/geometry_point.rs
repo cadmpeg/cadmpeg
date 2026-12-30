@@ -120,3 +120,30 @@ fn packed_legacy_inline_arc_admits_its_center() {
         );
     }
 }
+
+#[test]
+fn marker_local_id_skips_zero_padded_legacy_extended_profile_point() {
+    let mut payload = vec![0_u8; 151];
+    payload[0..5].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
+    payload[5..13].copy_from_slice(&[0xff; 8]);
+    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    payload[17..21].copy_from_slice(&0_u32.to_le_bytes()); // native code 0
+    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]); // Locus::Profile
+    payload[27..29].copy_from_slice(&1_u16.to_le_bytes()); // role 1
+    payload[33..37].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    payload[39] = 0x04;
+    payload[48..56].copy_from_slice(&1.0_f64.to_le_bytes());
+    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
+    payload[58..66].copy_from_slice(&1.0_f64.to_le_bytes());
+    payload[66..74].copy_from_slice(&2.0_f64.to_le_bytes());
+    payload[74..78].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]); // standard link_count = 2
+    payload[78..86].copy_from_slice(&[0x10, 0x00, 0x01, 0x00, 0xff, 0xff, 0xff, 0xff]);
+    payload[86..94].copy_from_slice(&[0x10, 0x00, 0x02, 0x00, 0xff, 0xff, 0xff, 0xff]);
+    payload[94..100].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
+    // 136..142 is zero padding; the record identity sits at +142, not +138.
+    payload[142..146].copy_from_slice(&7_u32.to_le_bytes());
+    payload[146..151].copy_from_slice(SKETCH_MARKER);
+
+    assert!(super::super::marker_coordinates(&payload, 0).is_some());
+    assert_eq!(super::super::marker_local_id(&payload, 0), None);
+}

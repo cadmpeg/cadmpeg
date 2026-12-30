@@ -1647,6 +1647,13 @@ pub(crate) fn marker_local_id_offset(payload: &[u8], offset: usize) -> Option<us
     } else if marker_coordinates(payload, offset).is_some()
         || marker_locus(payload, offset) == Some(Locus::Geometry)
     {
+        if legacy_extended_linked_profile_point_coordinates(payload, offset).is_some()
+            || additional_linked_profile_point_coordinates(payload, offset).is_some()
+            || (inline_arc_coordinates(payload, offset).is_some()
+                && slice_at(payload, offset, 136, 142) == Some(&[0; 6]))
+        {
+            return None;
+        }
         let search_start = offset.checked_add(SKETCH_MARKER.len())?;
         let search_end = payload
             .len()
