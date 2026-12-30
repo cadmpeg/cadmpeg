@@ -399,14 +399,18 @@ impl<'a> Probe<'_, 'a> {
                 "CornerRound::Round occurs with a profile that picks curve {curve}, which is no line segment"
             ));
         }
-        let curved: BTreeSet<_> =
-            self.collect_across_states(profile, true, false, |_, topology, groups, curved| {
+        let curved: BTreeSet<_> = self.collect_across_states(
+            profile,
+            true,
+            false,
+            |_, topology, groups, curved: &mut BTreeSet<_>| {
                 for edge in edges_from(topology, groups).into_iter().flatten() {
                     if on_line(topology, edge, self.linear) == Some(false) {
                         curved.insert(edge);
                     }
                 }
-            });
+            },
+        );
         for edge in curved {
             self.error(cadmpeg_ir::rule!(
                 "design.round-corner-profile-not-lines",
@@ -523,8 +527,11 @@ impl<'a> Probe<'_, 'a> {
     /// or wire edges (§6.6). An edge that no face loop of the state uses, a
     /// wire edge among them, is not judged.
     fn natural<O: MemberOrder>(&mut self, selection: &'a Selection<O>) {
-        let loose: BTreeSet<_> =
-            self.collect_across_states(selection, true, true, |_, topology, groups, loose| {
+        let loose: BTreeSet<_> = self.collect_across_states(
+            selection,
+            true,
+            true,
+            |_, topology, groups, loose: &mut BTreeSet<_>| {
                 let Some(picked) = edges_from(topology, groups) else {
                     return;
                 };
@@ -542,7 +549,8 @@ impl<'a> Probe<'_, 'a> {
                         loose.insert(edge);
                     }
                 }
-            });
+            },
+        );
         for edge in loose {
             self.error(cadmpeg_ir::rule!(
                 "design.natural-extend-edge-not-loop",

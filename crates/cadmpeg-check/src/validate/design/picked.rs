@@ -519,8 +519,11 @@ impl<'a> Probe<'_, 'a> {
     /// `Unfold.fixed`, `FlatPattern.fixed`, `ExtrudedHole.entry`, and
     /// `Stamp.entry` select a planar face (§6.6).
     fn planar_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
-        let curved: BTreeSet<_> =
-            self.collect_across_states(selection, false, false, |_, topology, groups, curved| {
+        let curved: BTreeSet<_> = self.collect_across_states(
+            selection,
+            false,
+            false,
+            |_, topology, groups, curved: &mut BTreeSet<_>| {
                 for entity in resolved_from(topology, groups) {
                     if let Entity::Face(face) = entity {
                         if planar(topology, face) == Some(false) {
@@ -528,7 +531,8 @@ impl<'a> Probe<'_, 'a> {
                         }
                     }
                 }
-            });
+            },
+        );
         for face in curved {
             self.error(cadmpeg_ir::rule!(
                 "design.picked-face-not-planar",
@@ -540,8 +544,11 @@ impl<'a> Probe<'_, 'a> {
     /// `BendSet::Selected` and `StiffeningRib.bend` select bend faces, which
     /// are not planar (§6.6).
     fn bend_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
-        let flat: BTreeSet<_> =
-            self.collect_across_states(selection, false, false, |_, topology, groups, flat| {
+        let flat: BTreeSet<_> = self.collect_across_states(
+            selection,
+            false,
+            false,
+            |_, topology, groups, flat: &mut BTreeSet<_>| {
                 for entity in resolved_from(topology, groups) {
                     if let Entity::Face(face) = entity {
                         if planar(topology, face) == Some(true) {
@@ -549,7 +556,8 @@ impl<'a> Probe<'_, 'a> {
                         }
                     }
                 }
-            });
+            },
+        );
         for face in flat {
             self.error(cadmpeg_ir::rule!(
                 "design.bend-pick-planar-face",
@@ -575,8 +583,11 @@ impl<'a> Probe<'_, 'a> {
         let StampOutline::Circle { center, .. } = outline else {
             return;
         };
-        let off: BTreeSet<_> =
-            self.collect_across_states(entry, true, false, |state, topology, groups, off| {
+        let off: BTreeSet<_> = self.collect_across_states(
+            entry,
+            true,
+            false,
+            |state, topology, groups, off: &mut BTreeSet<_>| {
                 let Some(point) = self.point_in(center, state.configuration) else {
                     return;
                 };
@@ -592,7 +603,8 @@ impl<'a> Probe<'_, 'a> {
                 {
                     off.insert(face);
                 }
-            });
+            },
+        );
         for face in off {
             self.warning(cadmpeg_ir::rule!(
                 "design.circle-outline-center-off-entry-plane",
@@ -607,8 +619,11 @@ impl<'a> Probe<'_, 'a> {
         bend: &'a Selection<O>,
         at: &'a Construction<kinds::Point>,
     ) {
-        let off: BTreeSet<_> =
-            self.collect_across_states(bend, true, false, |state, topology, groups, off| {
+        let off: BTreeSet<_> = self.collect_across_states(
+            bend,
+            true,
+            false,
+            |state, topology, groups, off: &mut BTreeSet<_>| {
                 let Some(point) = self.point_in(at, state.configuration) else {
                     return;
                 };
@@ -621,7 +636,8 @@ impl<'a> Probe<'_, 'a> {
                 {
                     off.insert(face);
                 }
-            });
+            },
+        );
         for face in off {
             self.warning(cadmpeg_ir::rule!(
                 "design.stiffening-rib-point-off-bend",
@@ -760,8 +776,11 @@ impl<'a> Probe<'_, 'a> {
         wanted: &str,
         refused: impl Fn(&BodyKind) -> bool,
     ) {
-        let wrong: BTreeSet<_> =
-            self.collect_across_states(selection, false, false, |_, topology, groups, wrong| {
+        let wrong: BTreeSet<_> = self.collect_across_states(
+            selection,
+            false,
+            false,
+            |_, topology, groups, wrong: &mut BTreeSet<_>| {
                 for entity in resolved_from(topology, groups) {
                     if let Entity::Body(id) = entity {
                         if topology
@@ -773,7 +792,8 @@ impl<'a> Probe<'_, 'a> {
                         }
                     }
                 }
-            });
+            },
+        );
         for body in wrong {
             self.error(cadmpeg_ir::rule!(
                 "design.graft-pick-body-wrong-kind",
@@ -947,14 +967,10 @@ impl<'a> Probe<'_, 'a> {
             let edges: Option<Vec<&str>> = edge_groups
                 .iter()
                 .map(|groups| {
-                    sole_of_kind(
-                        &topology,
-                        std::slice::from_ref(groups),
-                        |entity| match entity {
-                            Entity::Edge(edge) => Some(edge),
-                            _ => None,
-                        },
-                    )
+                    sole_of_kind(&topology, groups, |entity| match entity {
+                        Entity::Edge(edge) => Some(edge),
+                        _ => None,
+                    })
                 })
                 .collect();
             let Some(edges) = edges else { continue };
@@ -995,8 +1011,11 @@ impl<'a> Probe<'_, 'a> {
             return;
         };
         let setback = first.get() + second.get();
-        let short: BTreeMap<_, _> =
-            self.collect_across_states(edges, false, false, |_, topology, groups, short| {
+        let short: BTreeMap<_, _> = self.collect_across_states(
+            edges,
+            false,
+            false,
+            |_, topology, groups, short: &mut BTreeMap<_, _>| {
                 for entity in resolved_from(topology, groups) {
                     let Entity::Edge(edge) = entity else {
                         continue;
@@ -1007,7 +1026,8 @@ impl<'a> Probe<'_, 'a> {
                         }
                     }
                 }
-            });
+            },
+        );
         for (edge, length) in short {
             self.warning(cadmpeg_ir::rule!(
                 "design.from-ends-setbacks-exceed-edge",

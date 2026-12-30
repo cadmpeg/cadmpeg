@@ -247,9 +247,6 @@ pub(super) fn possible_kinds(
             );
             Some(KindSet::of_target(sketch_entity_kind(shape)?))
         }),
-        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => {
-            Some(KindSet::SURFACE)
-        }
         PickTarget::Datum { feature, part } => match part {
             Some(DatumPart::Point(_)) => Some(KindSet::POINT),
             Some(DatumPart::Principal(entity)) => Some(KindSet::of_target(principal_kind(*entity))),
@@ -264,6 +261,7 @@ pub(super) fn possible_kinds(
         },
         PickTarget::SketchFrame { entity, .. } => Some(KindSet::of_target(principal_kind(*entity))),
         _ => match super::ops::picks::target_class(target) {
+            super::ops::picks::Class::SketchRegion => Some(KindSet::SURFACE),
             super::ops::picks::Class::Principal(entity) => {
                 Some(KindSet::of_target(principal_kind(entity)))
             }
