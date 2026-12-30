@@ -42,6 +42,9 @@ pub(crate) enum CreoLossCode {
     ReferenceConicWithoutCurve => ("reference.conic-without-curve", Warning, GeometryNotTransferred),
     SourceDialectUnverified => ("source.dialect-unverified", Warning, SourceDialectUnverified),
     HeaderControlsOmitted => ("metadata.header-controls-omitted", Warning, MetadataNotTransferred),
+    MetadataUnread => ("metadata.record-unresolved", Warning, MetadataNotTransferred),
+    MetadataUnitUnresolved => ("metadata.unit-unresolved", Warning, MetadataNotTransferred),
+    MetadataDensityFlagAssumed => ("metadata.density-flag-assumed", Warning, DecodeDiagnostic),
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
     LegacyByteStringEncodingRetained => ("legacy.byte-string-encoding-retained", Warning, AttributesNotTransferred),
     /// Legacy type-0 object array element count differs from declared extents.
@@ -325,6 +328,9 @@ mod tests {
                 "reference.conic-without-curve",
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
+                "metadata.record-unresolved",
+                "metadata.unit-unresolved",
+                "metadata.density-flag-assumed",
                 "legacy.byte-string-encoding-retained",
                 "legacy.object-array-incomplete",
                 "legacy.object-payload-undefined",

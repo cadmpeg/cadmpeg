@@ -1674,6 +1674,12 @@ as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
+The neutral material attribute `PTC_ASSIGNED_MATERIAL` has `ref_type = 98`
+and `ref_id` equal to the stored body identifier. Its text names a material
+or refers to the part material with `PTC_MASTER_MATERIAL`. This join can
+assign a material to an admitted body whose visible faces all have that
+identifier. It does not establish a complete body topology roster.
+
 The ND single-root form stores a positive `Geomlists.frst_geom_ptr`, a
 nonzero `first_quilt_ptr`, no `n_bodies`, and surface rows without `list_id`.
 Its counted quilt records can be complete while a surface chain reaches an
@@ -2220,6 +2226,23 @@ its cells are scalars of the attribute real lane.
 
 **Need.** The framing of the rows and the cells of `p_general`. Without it a
 binary record with a class states no linear rule.
+
+### PP-4071. Validity of a stored mass result
+
+**Question.** Which stored state shows that the mass, volume, centre of mass, and
+inertia of `BasicText` are calculated for the current geometry?
+
+**Known.** `BasicText.p_calc_obj_mp` stores integer `revnum`, scalar objects
+`mass`, `volume`, `aver_density`, and `surfarea`, and arrays `cg` and `inertia`.
+Each scalar object has integer `attr` and real `value`. `mass_prop_ptr` stores
+its scalar measures directly and uses `vrevnum` for the volume revision.
+A null revision with zero measures states no calculated result. A revision or
+nonzero measure does not establish that the result uses the current geometry.
+
+**Need.** Save one part after a mass calculation, then change its geometry and save
+it again without a calculation. Compare `revnum`, `vrevnum`, and each `attr` with
+the stored geometry revision, and compare the units of each measure with
+`unit_arr`.
 
 ### PP-4065. Other `#UGC:2` intervening tokens and model-kind suffixes
 

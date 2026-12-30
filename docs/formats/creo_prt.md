@@ -8775,6 +8775,58 @@ null `iso_tol_tbls_ptr` or a class that does not read, a class table that is not
 ISO 2768-1 table 1, or a class in a binary record. A `standard` that is absent
 where `iso_tol_tbls_ptr` is present does not read.
 
+### 8.12 Stored material, mass, and units
+
+`BasicText` stores `gen_mass_prop_data`, `p_leg_dens_data`, `material_arr`,
+and `unit_arr`. The density fields are `density`, `init_dens`, `rel_density`,
+and `init_rel_dens` in `gen_mass_prop_data` or `p_leg_dens_data`.
+Fields of the same names in other objects do not state the part density.
+`mat_name_ptr` names the part material. Empty text and
+`PTC_SYSTEM_MTRL_PROPS` identify no physical material.
+
+`p_calc_obj_mp` holds `revnum`, `mass`, `volume`, `aver_density`, `surfarea`,
+`cg`, and `inertia`. A scalar measure is an object with integer `attr` and real
+`value`. A repeated measure uses its stored field references. The earlier
+`mass_prop_ptr` layout stores its density and scalar measures directly;
+`vrevnum` is its volume revision. A null revision and zero values state no
+calculated result, and nothing transfers. A revision that is not null, or a
+measure that is not zero, states a result. How the file marks a result as current
+is not known (open item PP-4071). The decoder leaves such a result out and charges
+`metadata.record-unresolved`.
+
+`unit_arr` is an object array. Each row has integer `type`, real `factor`, text
+`name`, and integer `unit_type`. Kinds 0, 1, and 2 identify length, mass, and time.
+The first row labels its fields. Later rows use field references and field
+successors. `p_unit_info` follows the array. The unit name states the unit;
+the stored factor is not used. An unknown name charges
+`metadata.unit-unresolved`. No scale is selected from an unknown name.
+
+The reading of `init_dens = 1` as a set absolute density is an assumption. It
+requires `init_rel_dens = 0`, zero relative density, a positive finite density,
+and understood length and mass unit names in a complete unit record. This path
+charges `metadata.density-flag-assumed`. Density converts from the named mass
+per cubed named length to kilograms per cubic millimetre. Another density state
+gives no density and charges `metadata.record-unresolved`, unless all four fields
+are zero. The mass and time units of the definition follow understood unit names
+in a complete unit array. A partial array supplies no mass or time unit. The
+principal length unit takes precedence over the array length unit.
+An unnamed density applies to the part definition only with a stored single-body
+count. A material name that is not UTF-8 or contains only whitespace names no
+material and charges `metadata.record-unresolved`.
+
+`NeuPrtSld.attributes` assigns a body material with `PTC_ASSIGNED_MATERIAL`,
+`ref_type = 98`, and `ref_id` equal to the body's stored identifier.
+`PTC_MASTER_MATERIAL` as the value refers to `mat_name_ptr`. The body identifier
+joins through the `srf_array` owner and the admitted face, shell, and region.
+The byte image `f5 <high> <low>` of a surface owner uses the compact integer
+`<high> <low>` as its attribute identifier. Every admitted face of the body must
+have one unambiguous owner, and one identifier must name one body. A missing,
+repeated, or conflicting assignment receives `metadata.record-unresolved`.
+The part material remains unassigned without this join, including a multibody
+part with no stored identifier.
+
+Each reason charges one loss for a file, with the number of rows.
+
 ## 9. Assembly component table
 
 The second token of the `#UGC:2` header line is the model kind: `PART`,

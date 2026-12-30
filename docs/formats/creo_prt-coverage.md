@@ -1485,6 +1485,15 @@ Section ownership and frame reconciliation:
 - Keep named placement-array transforms separate from the section-location
   field. An unrelated transform does not remove a complete section placement.
 
+## Stored part metadata
+
+Named materials, set density, and the mass and time units of `BasicText` transfer
+by the rules in `creo_prt.md` §8.12. Body assignment requires a stored identifier
+joined through every admitted face. A calculated mass result does not transfer and
+charges a loss, because the field that marks it as current is not known. No field
+of the mass record transfers as a source attribute.
+
+
 ## Complete cone, torus, and sphere rows
 
 The complete row reader supplies each cone apex, signed axis, reference
