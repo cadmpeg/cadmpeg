@@ -634,6 +634,26 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
+impl SpatialCurve {
+    /// Whether this curve is bounded (not a point or an unranged analytic
+    /// carrier).
+    #[must_use]
+    pub const fn is_bounded(&self) -> bool {
+        match self {
+            Self::Bounded(curve) => {
+                curve.range.is_some()
+                    || matches!(
+                        curve.carrier,
+                        InlineCurve::Nurbs(_)
+                            | InlineCurve::Polyline(_)
+                            | InlineCurve::Transformed { .. }
+                    )
+            }
+            Self::Point(_) => false,
+        }
+    }
+}
+
 impl PlanarCurve {
     /// Whether this curve is bounded (not a point, infinite line, or full
     /// conic).
@@ -646,22 +666,13 @@ impl PlanarCurve {
             | Self::Parabola { range: Some(_), .. }
             | Self::Hyperbola { range: Some(_), .. }
             | Self::Nurbs(_) => true,
-            Self::Spatial(SpatialCurve::Bounded(curve)) => {
-                curve.range.is_some()
-                    || matches!(
-                        curve.carrier,
-                        InlineCurve::Nurbs(_)
-                            | InlineCurve::Polyline(_)
-                            | InlineCurve::Transformed { .. }
-                    )
-            }
+            Self::Spatial(curve) => curve.is_bounded(),
             Self::Point(_)
             | Self::InfiniteLine { .. }
             | Self::Circle { .. }
             | Self::Ellipse { range: None, .. }
             | Self::Parabola { range: None, .. }
-            | Self::Hyperbola { range: None, .. }
-            | Self::Spatial(SpatialCurve::Point(_)) => false,
+            | Self::Hyperbola { range: None, .. } => false,
         }
     }
 }

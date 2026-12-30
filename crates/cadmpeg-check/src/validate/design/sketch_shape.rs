@@ -29,20 +29,6 @@ pub(super) enum Shape {
 }
 
 impl Shape {
-    pub(super) const fn bounded(self) -> bool {
-        matches!(
-            self,
-            Self::Line
-                | Self::Arc
-                | Self::Ellipse(true)
-                | Self::Parabola(true)
-                | Self::Hyperbola(true)
-                | Self::Nurbs { .. }
-                | Self::Spatial { .. }
-                | Self::Other
-        )
-    }
-
     pub(super) const fn circular(self) -> bool {
         self.entity_class().suits_circle()
     }
@@ -75,9 +61,14 @@ impl Shape {
 
 pub(super) trait Shaped: SketchSpace {
     fn shape(curve: &Self::Curve) -> Shape;
+    fn is_bounded(curve: &Self::Curve) -> bool;
 }
 
 impl Shaped for Planar {
+    fn is_bounded(curve: &PlanarCurve) -> bool {
+        curve.is_bounded()
+    }
+
     fn shape(curve: &PlanarCurve) -> Shape {
         match curve {
             PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_)) => Shape::Point,
@@ -101,6 +92,10 @@ impl Shaped for Planar {
 }
 
 impl Shaped for Spatial {
+    fn is_bounded(curve: &SpatialCurve) -> bool {
+        curve.is_bounded()
+    }
+
     fn shape(curve: &SpatialCurve) -> Shape {
         let SpatialCurve::Bounded(curve) = curve else {
             return Shape::Point;
@@ -130,6 +125,14 @@ pub(super) fn stated_shape<S: Shaped>(definition: &EntityDefinition<S>) -> Optio
         .solved_curve()
         .map(S::shape)
         .or_else(|| frame().then_some(Shape::Point))
+}
+
+pub(super) fn stated_bounded<S: Shaped>(definition: &EntityDefinition<S>) -> Option<bool> {
+    let frame = || matches!(definition, EntityDefinition::Defined { form, .. } if matches!(**form, EntityForm::Frame));
+    definition
+        .solved_curve()
+        .map(S::is_bounded)
+        .or_else(|| frame().then_some(false))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

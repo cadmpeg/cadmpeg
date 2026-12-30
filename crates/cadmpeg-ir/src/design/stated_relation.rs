@@ -17,7 +17,7 @@ use super::ids::{ParameterId, SketchEntityId};
 use super::names::{CodecName, NativeName, NativeNameValue};
 use super::ops::sketch::{
     AngleOperands, Contact, DefiningRole, DistanceAxis, Operand, PlanarCurve, RadialMeasure,
-    SketchConstraint, SketchRelation, SketchSpace,
+    SketchConstraint, SketchRelation, SketchSpace, SpatialCurve,
 };
 use super::options::{NativeOption, NativeOptions};
 use super::selection::{Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection};
@@ -202,14 +202,14 @@ impl EntityClass {
 impl From<&PlanarCurve> for EntityClass {
     fn from(curve: &PlanarCurve) -> Self {
         match curve {
-            PlanarCurve::Point(_) => Self::Point,
+            PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_)) => Self::Point,
             PlanarCurve::Line { .. } | PlanarCurve::InfiniteLine { .. } => Self::Line,
             PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => Self::Circle,
             PlanarCurve::Ellipse { .. } => Self::Ellipse,
             PlanarCurve::Parabola { .. }
             | PlanarCurve::Hyperbola { .. }
             | PlanarCurve::Nurbs(_)
-            | PlanarCurve::Spatial(_) => Self::Curve,
+            | PlanarCurve::Spatial(SpatialCurve::Bounded(_)) => Self::Curve,
         }
     }
 }
@@ -231,9 +231,7 @@ pub trait SketchPlaces<S: SketchSpace> {
 
     /// Whether `entity` is bounded (an arc rather than a full circle, or an
     /// elliptic arc rather than a full ellipse). `None` where unknown.
-    fn bounded(&self, _entity: &S::Entity) -> Option<bool> {
-        None
-    }
+    fn bounded(&self, entity: &S::Entity) -> Option<bool>;
 }
 
 /// What a relation record states on the places that it names.
@@ -455,7 +453,7 @@ where
             }
             Self::Length(of) => {
                 let value = length(value)?;
-                let line = places.class(of) == Some(EntityClass::Line);
+                let line = places.class(of).is_some_and(EntityClass::suits_line);
                 let ends = [CurvePoint::Start, CurvePoint::End].map(|end| (*of, Some(end)));
                 match line.then(|| operands(ends, places)).flatten() {
                     Some([a, b]) => SketchRelation::Distance {
