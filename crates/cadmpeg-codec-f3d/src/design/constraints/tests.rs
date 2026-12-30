@@ -1369,16 +1369,16 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
 
 #[test]
 fn circular_pattern_resolves_when_seed_is_not_first_slot() {
-    let third = std::f64::consts::TAU / 3.0;
+    let half = std::f64::consts::FRAC_PI_2;
     let center = circular_center();
     let seed = orbit_circle("generated:test:circle#seed", 0.0);
-    let middle = orbit_circle("generated:test:circle#middle", third);
-    let last = orbit_circle("generated:test:circle#last", 2.0 * third);
-    // Stored member order puts a rotated copy first, not the angle-0 seed.
+    let middle = orbit_circle("generated:test:circle#middle", half);
+    let last = orbit_circle("generated:test:circle#last", std::f64::consts::PI);
+    // Stored member order puts a rotated copy first on a non-TAU PerGap arc.
     let members = [&center, &middle, &last, &seed];
     let returned = [&middle, &last, &seed, &center];
     let resolved = exact_circular_pattern(
-        &circular_relation(std::f64::consts::TAU),
+        &circular_relation(std::f64::consts::PI),
         "native",
         &[],
         &members,
@@ -1388,8 +1388,29 @@ fn circular_pattern_resolves_when_seed_is_not_first_slot() {
     assert!(
         matches!(
             resolved,
-            Some(SketchConstraintDefinition::CircularPattern { .. })
+            Some(SketchConstraintDefinition::CircularPattern {
+                pattern: cadmpeg_ir::design::sketches::SketchCircularPattern {
+                    step: cadmpeg_ir::design::sketches::CircularStep::PerGap,
+                    ..
+                }
+            })
         ),
-        "circular pattern with rotated copy first should still resolve"
+        "PerGap circular pattern with rotated copy first should resolve, got {resolved:?}"
+    );
+}
+
+#[test]
+fn circular_pattern_rejects_ambiguous_nonzero_seed_slots() {
+    let third = std::f64::consts::TAU / 3.0;
+    let center = circular_center();
+    let first = orbit_circle("generated:test:circle#first", third);
+    let second = orbit_circle("generated:test:circle#second", 2.0 * third);
+    let relation = suppressed_circular_relation(std::f64::consts::TAU, 3, &[0]);
+    let members = [&center, &first, &second];
+    let returned = [&first, &second, &center];
+    let resolved = exact_circular_pattern(&relation, "native", &[], &members, &returned, 0.0);
+    assert!(
+        resolved.is_none(),
+        "ambiguous symmetric pattern with suppressed slot 0 must return None, got {resolved:?}"
     );
 }

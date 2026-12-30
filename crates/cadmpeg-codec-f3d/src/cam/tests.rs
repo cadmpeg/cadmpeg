@@ -335,10 +335,29 @@ fn conflicting_duplicate_tool_parameter_reports_loss() {
         r#"<document><tool id="1" type="flat end mill" unit="millimeters"><Parameters><Parameter name="tool_diameter" value="6" expression="6mm"/><Parameter name="tool_diameter" value="8" expression="8mm"/></Parameters></tool></document>"#,
     );
     assert!(
-        losses.iter().any(|loss| {
-            loss.code != F3dLossCode::CamStructureAssumed.kind()
-                && loss.code != F3dLossCode::CamNativeOnly.kind()
-        }),
-        "expected a conflict loss for duplicate tool_diameter, got {losses:?}"
+        losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::CamParameterConflict.kind()),
+        "expected CamParameterConflict loss for duplicate tool_diameter, got {losses:?}"
+    );
+    let (_target, identical_losses) = parse_text(
+        r#"<document><tool id="1" type="flat end mill" unit="millimeters"><Parameters><Parameter name="tool_diameter" value="6" expression="6mm"/><Parameter name="tool_diameter" value="6" expression="6mm"/></Parameters></tool></document>"#,
+    );
+    assert!(
+        !identical_losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::CamParameterConflict.kind()),
+        "identical duplicate tool_diameter must not emit CamParameterConflict, got {identical_losses:?}"
+    );
+    let (_target, setup_losses) = parse_text(
+        r#"<document><setup id="s1"><Parameters><Parameter name="job_name" value="a" expression="a"/><Parameter name="job_name" value="b" expression="b"/></Parameters><operation id="o1" strategy="face"><Parameters><Parameter name="stepover" value="1" expression="1mm"/><Parameter name="stepover" value="2" expression="2mm"/></Parameters></operation></setup></document>"#,
+    );
+    assert!(
+        setup_losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::CamParameterConflict.kind())
+            .count()
+            >= 2,
+        "expected CamParameterConflict for setup and operation conflicts, got {setup_losses:?}"
     );
 }

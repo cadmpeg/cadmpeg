@@ -94,3 +94,21 @@ fn placed_occurrences_leave_the_joint_placed_count() {
     crate::design::assembly::release_joint_placed(&mut losses, 1);
     assert_eq!(losses, [other]);
 }
+
+#[test]
+fn joint_placed_count_uses_structured_count_not_message_text() {
+    let mut note = crate::design::assembly::joint_placed_occurrence_loss(3).unwrap();
+    assert_eq!(note.count, Some(3));
+    note.message = "occurrences could not be placed".into();
+    let mut losses = vec![note];
+    crate::design::assembly::release_joint_placed(&mut losses, 2);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].count, Some(1));
+
+    let mut uncounted = crate::design::assembly::joint_placed_occurrence_loss(4).unwrap();
+    uncounted.count = None;
+    uncounted.message = "4 occurrences could not be placed".into();
+    let mut losses = vec![uncounted.clone()];
+    crate::design::assembly::release_joint_placed(&mut losses, 1);
+    assert_eq!(losses, vec![uncounted]);
+}

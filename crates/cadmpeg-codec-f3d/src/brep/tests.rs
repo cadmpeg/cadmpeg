@@ -710,7 +710,7 @@ fn generic_tag_payload_retains_token_integer() {
 
 #[test]
 fn malformed_generic_tag_group_records_framing_loss() {
-    let attribute = generic_tag_attribute(
+    let malformed = generic_tag_attribute(
         AttributeTarget::Face(FaceId::mint("f3d:test:face#1").unwrap()),
         (3, 3),
         1,
@@ -726,13 +726,61 @@ fn malformed_generic_tag_group_records_framing_loss() {
         ],
     );
     let brep = Brep::from_asm(AsmBrep {
-        attributes: vec![attribute],
+        attributes: vec![malformed.clone()],
         ..AsmBrep::default()
     })
     .unwrap();
     assert!(brep.persistent_subentity_tags.is_empty());
     assert!(
-        !brep.framing_losses.is_empty(),
-        "malformed generic_tag_attrib_def group should record a loss"
+        brep.framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "expected PersistentSubentityTagUnreadable loss, got {:?}",
+        brep.framing_losses
+    );
+
+    // Negative group_count must also be flagged as malformed, not dropped silently.
+    let negative = generic_tag_attribute(
+        AttributeTarget::Face(FaceId::mint("f3d:test:face#2").unwrap()),
+        (3, 3),
+        -1,
+        Vec::new(),
+    );
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![negative],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    assert!(
+        brep.framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "negative group_count should emit PersistentSubentityTagUnreadable, got {:?}",
+        brep.framing_losses
+    );
+
+    // model_graph with ModelingHistory (without native f3d) also collects the loss.
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let graph = super::model_graph(
+        &ctx,
+        AsmBrep {
+            attributes: vec![malformed],
+            ..AsmBrep::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        graph
+            .framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "model_graph with ModelingHistory should emit PersistentSubentityTagUnreadable, got {:?}",
+        graph.framing_losses
     );
 }

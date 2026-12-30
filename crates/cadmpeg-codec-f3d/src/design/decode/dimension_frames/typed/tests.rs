@@ -310,3 +310,57 @@ fn only_a_frame_in_the_payload_of_a_dimension_companion_follows_a_position() {
         assert_eq!(super::payload_followers(&frames).count(), count);
     }
 }
+
+#[test]
+fn dimension_class_tag_and_frame_parsers_require_three_digits_without_leading_zero() {
+    let tag_bytes = |tag: &[u8]| {
+        let mut out = Vec::new();
+        out.extend_from_slice(&u32::try_from(tag.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(tag);
+        out
+    };
+    assert_eq!(
+        super::dimension_class_tag(&tag_bytes(b"256"), 0),
+        Some(("256", 7))
+    );
+    for rejected in [&b"abc"[..], &b"12"[..], &b"1234"[..], &b"012"[..]] {
+        assert!(
+            super::dimension_class_tag(&tag_bytes(rejected), 0).is_none(),
+            "dimension_class_tag should reject {rejected:?}"
+        );
+        let mut plain = tag_bytes(rejected);
+        plain.extend_from_slice(&[0; 64]);
+        assert!(
+            super::super::parse_dimension_annotation_frame(
+                &plain,
+                0,
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+                super::super::NullLocus::default(),
+                &std::collections::HashSet::new(),
+            )
+            .is_none(),
+            "plain frame parser should reject tag {rejected:?}"
+        );
+    }
+    assert_eq!(
+        Frame {
+            primary_class: *b"256",
+            ..Frame::default()
+        }
+        .decode()
+        .len(),
+        1
+    );
+    for rejected in [*b"abc", *b"012"] {
+        assert!(
+            Frame {
+                primary_class: rejected,
+                ..Frame::default()
+            }
+            .decode()
+            .is_empty(),
+            "typed frame parser should reject tag {rejected:?}"
+        );
+    }
+}

@@ -228,14 +228,39 @@ fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
             .1
         };
     let full_scanned = scan_cost(&|ctx, _, root| {
-        crate::container::scan_member(ctx, root, "root.f3d").unwrap();
+        crate::container::scan_with(
+            ctx,
+            root,
+            crate::container::ScanOptions {
+                member_path: Some("root.f3d"),
+                ..crate::container::ScanOptions::new(crate::container::ScanScope::Full)
+            },
+        )
+        .unwrap();
     });
     let metadata_scanned = scan_cost(&|ctx, _, root| {
-        crate::container::scan_member_metadata(ctx, root, "root.f3d").unwrap();
+        crate::container::scan_with(
+            ctx,
+            root,
+            crate::container::ScanOptions {
+                member_path: Some("root.f3d"),
+                ..crate::container::ScanOptions::new(crate::container::ScanScope::Metadata)
+            },
+        )
+        .unwrap();
     });
     let history_scanned = scan_cost(&|ctx, expand_arena, root| {
-        crate::container::scan_member_history_breps(ctx, expand_arena, root, "root.f3d", 1)
-            .unwrap();
+        crate::container::scan_with(
+            ctx,
+            root,
+            crate::container::ScanOptions {
+                member_path: Some("root.f3d"),
+                workers: 1,
+                expand_arena: Some(expand_arena),
+                ..crate::container::ScanOptions::new(crate::container::ScanScope::HistoryBreps)
+            },
+        )
+        .unwrap();
     });
     let expanded = u64::try_from(document.len()).unwrap();
     assert!(full_scanned > 0);
