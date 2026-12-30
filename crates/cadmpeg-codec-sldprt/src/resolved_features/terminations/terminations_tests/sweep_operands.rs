@@ -329,17 +329,17 @@ fn a_section_source_stands_at_its_place_or_after_a_version_word() {
 }
 
 #[test]
-fn an_identified_section_source_can_follow_a_version_word() {
-    for (offset, versioned) in [(45, false), (85, true)] {
+fn an_identified_section_source_stands_at_its_place_only() {
+    for (offset, bound) in [(45, true), (85, false)] {
         let mut input = input(false, false, false);
         section_records(&mut input, &[(offset, 19, 0x1f)]);
         let schema = input.section_prefix + 17;
         input.lane.native_payload[schema..schema + 4].copy_from_slice(&4_321_u32.to_le_bytes());
-        assert_eq!(follows_version_word(&input), versioned, "+{offset}");
+        assert!(!follows_version_word(&input), "+{offset}");
         let notes = enrich(&mut input);
-        assert_eq!(profile(&input), Some("section"), "+{offset}");
-        assert!(notes.iter().any(|note| note.code
-            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+        assert_eq!(profile(&input) == Some("section"), bound, "+{offset}");
+        let assumed = crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind();
+        assert_eq!(notes.iter().any(|note| note.code == assumed), bound);
     }
 }
 
