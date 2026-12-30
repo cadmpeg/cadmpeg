@@ -978,6 +978,9 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     validate_neutral_with_index_for_decode(ctx, ir, &index)
 }
 
@@ -989,6 +992,9 @@ pub fn validate_neutral_errors_for_decode(
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
     findings.retain(|finding| finding.severity >= Severity::Error);
     Ok(findings)
