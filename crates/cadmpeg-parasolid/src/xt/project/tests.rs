@@ -6,6 +6,7 @@ use super::{
     orient_edge_range_for_geometry_with_budget, orient_edge_range_with_budget,
     polyline_vertex_range, CurvePointCache, EdgeEnds, EdgeGeometryRange, EdgeRangeReading,
 };
+use crate::records::fields::NULL_REAL;
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
@@ -537,7 +538,7 @@ fn decoded_tolerance_has_no_model_magnitude_limit() {
 
 #[test]
 fn decoded_tolerance_refuses_the_missing_tolerance_sentinel() {
-    assert_eq!(decoded_tolerance(-31_415_800_000_000.0), None);
+    assert_eq!(decoded_tolerance(NULL_REAL), None);
 }
 
 #[test]

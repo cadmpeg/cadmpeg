@@ -300,18 +300,16 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
                     .cache_key
                     .as_ref()
                     .is_some_and(|key| inserted_keys.contains(key));
-            if duplicate_in_batch
-                || budget.exhausted()
-                || required_remaining > budget.remaining()
-                || work_used > budget.remaining()
-            {
+            if duplicate_in_batch {
                 break;
             }
-            let Some((solved, trace)) = ctx.commit_fork_with_trace(fork) else {
+            let Some((solved, trace)) =
+                budget.commit_charged(required_remaining, work_used, || {
+                    ctx.commit_fork_with_trace(fork)
+                })
+            else {
                 break;
             };
-            let charged = budget.charge_by(work_used);
-            debug_assert!(charged);
             if !solved.from_cache {
                 if let (Some(solves), Some(key)) = (solves, solved.cache_key) {
                     solves.store_point_chart(ctx, key, solved.parameters.clone(), trace);

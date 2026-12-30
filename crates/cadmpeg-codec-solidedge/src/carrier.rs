@@ -12,6 +12,22 @@ use cadmpeg_parasolid::records::primary::Node;
 
 pub(crate) type Nodes<'a> = BTreeMap<u32, Node<'a>>;
 
+/// The node index that `field` names, unless the field states no node.
+pub(crate) fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
+    node.pointer(field).filter(|index| *index > 1)
+}
+
+/// The key string of the attribute definition at `definition`.
+pub(crate) fn definition_key(nodes: &Nodes<'_>, definition: u32) -> Option<Vec<u8>> {
+    let definition = nodes
+        .get(&definition)
+        .filter(|node| node.kind() == kind::ATTRIB_DEF)?;
+    let key = nodes
+        .get(&ptr(*definition, "identifier")?)
+        .filter(|node| node.kind() == kind::ATT_DEF_ID)?;
+    key.chars("string")
+}
+
 pub(crate) fn analytic(node: Node<'_>) -> Option<Analytic> {
     let mut values = Vec::new();
     let vectors: &[&str] = match node.kind() {

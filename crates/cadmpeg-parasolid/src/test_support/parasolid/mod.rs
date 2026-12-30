@@ -1,6 +1,8 @@
 #![allow(missing_docs)]
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Parasolid stream and B-rep body byte builders for crate tests.
+
+use crate::records::fields::{NULL_REAL, NULL_REAL_BYTES};
 pub mod construction_curve;
 pub mod wide;
 
@@ -25,8 +27,6 @@ pub fn parasolid_with_body(description: &str, schema: &str, body: &[u8]) -> Vec<
     b.extend_from_slice(body);
     b
 }
-
-const MAGIC: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
 
 pub const DIRTY_TERMINAL_KNOT: [u8; 8] = 0x7ff8_0000_0000_0001u64.to_be_bytes();
 
@@ -679,7 +679,7 @@ pub fn bridge(attr: u16, loop_attr: u16, surface_attr: u16) -> Vec<u8> {
     be16(&mut b, attr);
     be32(&mut b, 0);
     be16(&mut b, 0);
-    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&NULL_REAL_BYTES);
     let refs = [0u16, 0, loop_attr, 0, surface_attr];
     for r in refs {
         be16(&mut b, r);
@@ -865,7 +865,7 @@ fn edge_use_with_canonical(
     be16(&mut b, attr);
     be32(&mut b, 0);
     be16(&mut b, 0);
-    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&NULL_REAL_BYTES);
     let refs = [canonical_coedge, 0, 0, curve_attr, 0, 0];
     for r in refs {
         be16(&mut b, r);
@@ -880,7 +880,7 @@ fn prefixed_edge_use(attr: u16, curve_attr: u16) -> Vec<u8> {
     be32(&mut b, 0);
     be16(&mut b, 0);
     b.extend_from_slice(&[1, 0, 0]);
-    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&NULL_REAL_BYTES);
     for reference in [0u16, 0, curve_attr] {
         b.push(1);
         be16(&mut b, reference);
@@ -894,7 +894,7 @@ pub fn suffix_prefixed_edge_use(attr: u16, curve_attr: u16) -> Vec<u8> {
     be32(&mut b, 0);
     be16(&mut b, 0);
     b.extend_from_slice(&[1, 0, 0]);
-    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&NULL_REAL_BYTES);
     for reference in [0x0101, 0x0102, curve_attr] {
         be16(&mut b, reference);
         b.push(1);
@@ -949,7 +949,7 @@ pub fn sp_curve_records(surface: u16, ends: [[f64; 3]; 2]) -> Vec<u8> {
     for reference in [surface, 60, 0] {
         be16(&mut bytes, reference);
     }
-    bef64(&mut bytes, -3.14158e13);
+    bef64(&mut bytes, NULL_REAL);
     bytes.extend(sp_curve_header(0x85, 75));
     be16(&mut bytes, 70);
     for value in ends.into_iter().flatten().chain([0.0, 1.0]) {
@@ -1005,7 +1005,7 @@ pub fn framed_topology_vertex(
     if let Some(tolerance) = tolerance {
         bef64(&mut bytes, tolerance);
     } else {
-        bytes.extend(MAGIC);
+        bytes.extend(NULL_REAL_BYTES);
     }
     be16(&mut bytes, owner);
     if tripled {
@@ -1022,7 +1022,9 @@ fn fixture_vertex_owner_offsets(bytes: &[u8]) -> Vec<usize> {
         }
         let p = off + 2 + usize::from(bytes.get(off + 2) == Some(&0xff));
         for (tolerance, owner_at, tripled) in [(16, 24, false), (21, 29, true)] {
-            if bytes.get(p + tolerance..p + tolerance + MAGIC.len()) != Some(MAGIC.as_slice()) {
+            if bytes.get(p + tolerance..p + tolerance + NULL_REAL_BYTES.len())
+                != Some(NULL_REAL_BYTES.as_slice())
+            {
                 continue;
             }
             if bytes.get(p + owner_at..p + owner_at + 2) != Some(&[0, 0]) {
@@ -1285,7 +1287,7 @@ fn typed_single_face_ownership(
         400_000 + u32::from(face_attr),
     );
     typed_ref(bytes, 1);
-    bytes.extend_from_slice(&MAGIC);
+    bytes.extend_from_slice(&NULL_REAL_BYTES);
     for value in [1, 1, 0, u32::from(shell_attr), u32::from(surface_attr)] {
         typed_ref(bytes, value);
     }

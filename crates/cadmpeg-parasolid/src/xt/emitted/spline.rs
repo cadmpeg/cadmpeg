@@ -22,6 +22,7 @@ use crate::xt::emitted::topology::word_at;
 use crate::xt::encode::length::{
     curve_homogeneous_poles, grid_homogeneous_poles, unique_knots as grouped_knots,
 };
+use crate::xt::framing::past_escape;
 use crate::xt::lane::{array_header_at, read_prefix};
 
 /// One retained-array write a host patch applies without changing the storage
@@ -593,10 +594,7 @@ pub fn curve_patch_plan(
         return None;
     }
     let knots = KnotEdit::new(old.knots(), new.knots())?;
-    let mut p = wrapper_offset.checked_add(2)?;
-    if bytes.get(p) == Some(&0xff) {
-        p += 1;
-    }
+    let p = past_escape(bytes, wrapper_offset.checked_add(2)?)?;
     let descriptors = scan_curve_descriptors(bytes, CurveDescriptor::spatial);
     let descriptor = curve_descriptor(bytes, p, &descriptors)?;
     if descriptor.degree != old.degree()
@@ -653,10 +651,7 @@ pub fn surface_patch_plan(
     let u_knots = KnotEdit::new(old.u_knots(), new.u_knots())?;
     let v_knots = KnotEdit::new(old.v_knots(), new.v_knots())?;
     let descriptors = scan_surface_descriptors(bytes);
-    let mut p = wrapper_offset.checked_add(2)?;
-    if bytes.get(p) == Some(&0xff) {
-        p += 1;
-    }
+    let p = past_escape(bytes, wrapper_offset.checked_add(2)?)?;
     let descriptor_at = p.checked_add(17)?;
     let descriptor_attr = wrapper_fields(bytes, p)
         .map(|(_, descriptor, _)| descriptor)

@@ -3,14 +3,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_core::parallelism::WorkerLease;
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
-use cadmpeg_parasolid::xt::emitted::replay_solves::{CompactInputKey, ReplaySolves};
+use cadmpeg_parasolid::xt::emitted::replay_solves::{lease_workers, CompactInputKey, ReplaySolves};
 
 use crate::loss::SldprtLossCode;
 
@@ -245,8 +244,7 @@ impl ApproximationCounts {
             Ok::<_, cadmpeg_core::decode::ResourceLimit>((maximum, complete, stated))
         };
         let requested = cadmpeg_core::parallelism().min(checks.len());
-        let permit = solves.map(|solves| solves.fit_workers(requested));
-        let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
+        let (permit, workers) = lease_workers(solves, requested);
         let schedule = check_schedule(checks.len(), workers);
         let checked = schedule.map(checks.len(), |index| check_one(checks[index]));
         drop(permit);
@@ -386,8 +384,7 @@ impl ApproximationCounts {
             return Ok(());
         }
         let requested = requested_workers.min(checks.len());
-        let permit = solves.map(|solves| solves.fit_workers(requested));
-        let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
+        let (permit, workers) = lease_workers(solves, requested);
         let check_one = |check: &Check<'_>| {
             let run = || {
                 side_pcurve_departure(

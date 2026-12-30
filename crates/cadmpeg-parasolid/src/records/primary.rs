@@ -328,45 +328,6 @@ fn has_base_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
             })
 }
 
-const MESH_BODY_FIELDS: [&str; 36] = [
-    "highest_node_id",
-    "attributes_features",
-    "attribute_chains",
-    "lattice",
-    "surface",
-    "curve",
-    "point",
-    "mesh",
-    "polyline",
-    "key",
-    "res_size",
-    "res_linear",
-    "ref_instance",
-    "next",
-    "previous",
-    "state",
-    "owner",
-    "body_type",
-    "nom_geom_state",
-    "shell",
-    "boundary_lattice",
-    "boundary_surface",
-    "boundary_curve",
-    "boundary_point",
-    "boundary_mesh",
-    "boundary_polyline",
-    "region",
-    "edge",
-    "vertex",
-    "index_map_offset",
-    "index_map",
-    "node_id_index_map",
-    "schema_embedding_map",
-    "child",
-    "lowest_node_id",
-    "mesh_offset_data",
-];
-
 fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let kind = record.definition.kind;
     if kind != node_type::BODY {
@@ -382,16 +343,23 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     if (boundary_lattice && !lattice) || (lattice && !mesh_offset_data) {
         return false;
     }
-    let expected = MESH_BODY_FIELDS.iter().filter(|name| match **name {
-        "lattice" => lattice,
-        "boundary_lattice" => boundary_lattice,
-        "mesh_offset_data" => mesh_offset_data,
-        _ => true,
-    });
+    // A mesh body adds the two lattice fields to the schema-30100 BODY.
+    let expected = base::v30100::BODY
+        .iter()
+        .flat_map(|field| {
+            let added = match field.name {
+                "attribute_chains" => lattice.then_some("lattice"),
+                "shell" => boundary_lattice.then_some("boundary_lattice"),
+                _ => None,
+            };
+            [Some(field.name), added]
+        })
+        .flatten()
+        .filter(|&name| mesh_offset_data || name != "mesh_offset_data");
     fields.len() == expected.clone().count()
         && fields.iter().zip(expected).all(|(actual, name)| {
-            actual.name.as_str() == *name
-                && match base.iter().find(|field| field.name == *name) {
+            actual.name.as_str() == name
+                && match base.iter().find(|field| field.name == name) {
                     Some(base) => {
                         actual.data_type == base.data_type
                             && keeps_pointer_role(kind, actual, base)
@@ -399,7 +367,7 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
                             && actual.transmit == base.transmit
                     }
                     None => {
-                        let data_type = match *name {
+                        let data_type = match name {
                             "index_map_offset" | "lowest_node_id" => DataType::Integer,
                             _ => DataType::Pointer,
                         };

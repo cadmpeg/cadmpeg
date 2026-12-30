@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SolidWorks SLDPRT container and Parasolid body seed builders.
 
+use cadmpeg_parasolid::records::fields::NULL_REAL_BYTES;
 use std::io::Write;
 
 use cadmpeg_parasolid::test_support::parasolid::{
@@ -12,7 +13,6 @@ use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
 const MARKER: [u8; 6] = [0x14, 0x00, 0x06, 0x00, 0x08, 0x00];
-const MAGIC: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
 
 fn swap_name(name: &str) -> Vec<u8> {
     name.bytes().map(|b| b.rotate_left(4)).collect()
@@ -76,7 +76,7 @@ pub fn edge_use(attr: u16, curve_attr: u16) -> Vec<u8> {
     be16(&mut b, attr);
     be32(&mut b, 0);
     be16(&mut b, 0);
-    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&NULL_REAL_BYTES);
     for r in [0u16, 0, 0, curve_attr, 0, 0] {
         be16(&mut b, r);
     }
@@ -90,7 +90,7 @@ pub fn vertex_use(attr: u16, point_attr: u16) -> Vec<u8> {
     for r in [0u16, 0, 0, 0, point_attr] {
         be16(&mut b, r);
     }
-    b.extend_from_slice(&MAGIC);
+    b.extend_from_slice(&NULL_REAL_BYTES);
     b
 }
 

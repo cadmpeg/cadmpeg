@@ -10,7 +10,7 @@ mod v16100;
 mod v19008;
 mod v26105;
 mod v30000;
-mod v30100;
+pub(super) mod v30100;
 mod v35001;
 
 /// Field list of an earlier schema: `index[i]` names the field of `source` at

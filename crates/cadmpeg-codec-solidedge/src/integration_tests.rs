@@ -20,6 +20,7 @@ mod body_owners;
 mod body_targets;
 mod family_assemblies;
 
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use cadmpeg_test_support::bytes::put_u32;
 use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
@@ -39,8 +40,6 @@ const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 /// The Parasolid modeller angular precision (`parasolid.md` §4).
 const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
-const NULL_REAL: f64 = -3.14158e13;
-
 #[test]
 fn every_document_class_with_its_entries_is_detected() {
     for class in [

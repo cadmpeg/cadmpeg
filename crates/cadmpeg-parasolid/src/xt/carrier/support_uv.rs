@@ -32,6 +32,7 @@ use super::pcurves::{
 };
 use crate::xmt::NonNullXmt;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+use crate::xt::emitted::replay_solves::lease_workers;
 use crate::xt::identity::XtIdScope;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::Graph;
@@ -55,6 +56,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(test)]
@@ -1109,7 +1111,6 @@ pub(crate) struct SupportUvCompletionScope<'a> {
     pub(crate) raises: &'a CompletionLedger,
     pub(crate) endpoint_witnesses: &'a mut EndpointWitnesses,
     pub(crate) lane_work: SupportUvLaneWork,
-    pub(crate) workers: usize,
 }
 
 pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
@@ -1125,8 +1126,8 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         raises,
         endpoint_witnesses,
         lane_work,
-        workers,
     } = scope;
+    let workers = geometry_budget.workers();
     let mut failed_attempts = BTreeMap::<(ProceduralCurveId, usize), FailedLaneAttempt>::new();
     let mut failed_coupled_attempts = BTreeMap::<
         ProceduralCurveId,
@@ -1453,26 +1454,7 @@ pub fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: Option<SupportUvLaneWork>,
 ) -> Result<SupportUvValidationResult, cadmpeg_core::CodecError> {
-    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
-        ctx,
-        ir,
-        pending,
-        validated_lanes,
-        support_budget,
-        geometry_budget,
-        (lane_work, cadmpeg_core::parallelism()),
-    )
-}
-
-pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    pending: &[PendingExt11SupportUv],
-    validated_lanes: &BTreeSet<(ProceduralCurveId, usize)>,
-    support_budget: &WorkBudget,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    (lane_work, workers): (Option<SupportUvLaneWork>, usize),
-) -> Result<SupportUvValidationResult, cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     if pending.is_empty() {
         return Ok(SupportUvValidationResult {
             endpoint_witnesses: BTreeMap::new(),
@@ -2335,6 +2317,14 @@ impl<'g> LaneGrids<'g> {
     }
 }
 
+/// Whether the grids a lane looked up are still present or absent as it
+/// read them.
+pub(super) fn grid_reads_hold(reads: &[(SurfaceId, bool)], grids: &BlendGrids) -> bool {
+    reads
+        .iter()
+        .all(|(surface, present)| grids.contains_key(surface) == *present)
+}
+
 enum LaneSolution {
     Solved {
         pcurve: PcurveGeometry,
@@ -2449,9 +2439,7 @@ fn complete_lane_tasks(
                 return Ok(TakeOutcome::Committed);
             }
             let admitted = parent.take_side_fork(fork, slice, support_budget, |lane| {
-                lane.grid_reads
-                    .iter()
-                    .all(|(surface, present)| grids.contains_key(surface) == *present)
+                grid_reads_hold(&lane.grid_reads, grids)
             });
             let Some(lane) = admitted else {
                 complete_lane_task(
@@ -4238,13 +4226,16 @@ fn complete_coupled_support_uv_tracking(
                 exhausted: lane.exhausted(),
             };
             let (built, reads) = lane_grids.into_parts();
-            Some(SpeculativeCoupledLanes {
-                lanes,
-                work,
-                blend_frames: lane.into_blend_frame_fork()?,
-                grid_reads: reads,
-                built_grids: built,
-            })
+            Some((
+                SpeculativeCoupledLanes {
+                    lanes,
+                    work,
+                    grid_reads: reads,
+                    built_grids: built,
+                },
+                0,
+                lane.into_blend_frame_fork()?,
+            ))
         },
         |grids, task, fork| {
             if failed_attempts_hold(sinks.failed_attempts, task) {
@@ -4257,20 +4248,11 @@ fn complete_coupled_support_uv_tracking(
             if !coupled_support_budget.charge_by(work_units(sample_work)) {
                 return Ok(TakeOutcome::Break);
             }
-            let admitted = parent.admit_fork(
-                fork,
-                slice,
-                |attempt| &attempt.blend_frames,
-                |attempt| {
-                    attempt
-                        .grid_reads
-                        .iter()
-                        .all(|(surface, present)| grids.contains_key(surface) == *present)
-                },
-            );
+            let admitted = parent.accept_fork(fork, slice, |attempt| {
+                grid_reads_hold(&attempt.grid_reads, grids)
+            });
             match admitted {
                 Some(attempt) => {
-                    parent.absorb_blend_frame_fork(attempt.blend_frames);
                     grids.extend(attempt.built_grids);
                     commit_coupled_lanes(task, attempt.lanes, &attempt.work, parent, &mut sinks);
                     Ok(TakeOutcome::Committed)
@@ -4356,7 +4338,6 @@ type CoupledLanes = (
 struct SpeculativeCoupledLanes {
     lanes: Option<CoupledLanes>,
     work: LaneWork,
-    blend_frames: super::blend::BlendSurfaceFrameCache,
     grid_reads: Vec<(SurfaceId, bool)>,
     built_grids: BlendGrids,
 }
@@ -4797,23 +4778,13 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             .or_default()
             .push(source_index);
     }
-    let mut face_surfaces: HashMap<&cadmpeg_ir::ids::FaceId, &SurfaceId, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
-    for face in &ir.geometry.faces {
-        face_surfaces.insert(&face.id, &face.surface);
-    }
-    let loop_surfaces =
-        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &ir.geometry.loops);
-    let mut edge_curves: HashMap<&cadmpeg_ir::ids::EdgeId, &CurveId, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
+    let loop_surfaces = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
+    let edge_curves = curves_of_edges(&ir.geometry.edges);
     let mut edge_tolerances: HashMap<&cadmpeg_ir::ids::EdgeId, f64, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
     let mut edge_intervals: HashMap<&cadmpeg_ir::ids::EdgeId, [f64; 2], FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
     for edge in &ir.geometry.edges {
-        if let Some(curve) = edge.curve() {
-            edge_curves.insert(&edge.id, curve);
-        }
         if let Some(tolerance) = edge.tolerance {
             edge_tolerances.insert(&edge.id, tolerance.get());
         }
@@ -5027,7 +4998,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         let started = (!schedule.runs_serially()).then(std::time::Instant::now);
         let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>,
                          owners: &mut Vec<(&cadmpeg_ir::ids::CoedgeId, usize)>|
-         -> Result<(), ResourceLimit> {
+         -> Result<(), cadmpeg_core::CodecError> {
             measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
             for (statement, (coedge, source_index)) in pending.drain(..).zip(owners.drain(..)) {
                 if let Some(metadata) = statement.metadata() {
@@ -5231,7 +5202,6 @@ const COMPLETED_PCURVE_FOOT_TRIALS: usize = 13;
 const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
 
 const STATEMENT_BATCH: usize = 512;
-const DEPARTURES_PER_WORKER: usize = 8;
 
 struct MatchedPcurve<'a> {
     curve: &'a CurveId,
@@ -5338,13 +5308,7 @@ pub(super) fn restate_departures_within(
             .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let max_workers = cadmpeg_core::parallelism();
-        let permit = (held.len() >= 2 && max_workers > 1)
-            .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
-            .flatten();
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
-            .max(1);
+        let (permit, workers) = lease_workers(solves.filter(|_| held.len() >= 2), max_workers);
         if workers > 1 && held.len() >= 2 {
             index.warm_procedural();
         }
@@ -5368,7 +5332,7 @@ pub(super) fn restate_departures_within(
                 Some(std::time::Instant::now()),
                 statement_work,
             )?;
-            Ok::<_, ResourceLimit>(
+            Ok::<_, cadmpeg_core::CodecError>(
                 matched
                     .iter()
                     .map(MatchedPcurve::distance)
@@ -5614,7 +5578,7 @@ fn measure_departures(
     statements: &mut [MatchedPcurve<'_>],
     schedule: Schedule,
     started: Option<std::time::Instant>,
-) -> Result<(), ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     measure_departures_within(
         index,
         budget,
@@ -5632,7 +5596,7 @@ fn measure_departures_within(
     schedule: Schedule,
     started: Option<std::time::Instant>,
     statement_work: usize,
-) -> Result<(), ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     let mut done = 0;
     while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
         statements[done].finish(index, budget, statement_work)?;
@@ -5652,35 +5616,19 @@ fn measure_departures_within(
         }
         return Ok(());
     }
-    for batch in rest.chunks_mut(DEPARTURES_PER_WORKER * schedule.workers.max(1)) {
-        let forks = budget
-            .frozen_blend_frame_cache()
-            .map_or_else(Vec::new, |frozen| {
-                budget
-                    .ctx
-                    .fork_each(schedule.workers, batch, |ctx, statement| {
-                        let work = GeometryWorkBudget::forked(ctx, statement_work, &frozen);
-                        let measured = statement.measure(index, &work).ok()?;
-                        Some((measured, work.into_blend_frame_fork()?))
-                    })
-            });
-        let mut forks = forks.into_iter();
-        for statement in &mut *batch {
-            let measured = budget
-                .admit_fork(forks.next(), 0, |(_, frames)| frames, |_| true)
-                .map(|(measured, frames)| {
-                    budget.absorb_blend_frame_fork(frames);
-                    measured
-                });
-            match measured {
-                Some(measured) => {
-                    (statement.ends, statement.departure) = measured;
-                }
-                None => {
-                    statement.finish(index, budget, statement_work)?;
-                }
-            }
-        }
+    let measured = evaluate_in_order(
+        (&*rest, schedule.workers),
+        budget,
+        |statement| {
+            [
+                is_blend_surface(index, statement.surface).then_some(statement.surface),
+                None,
+            ]
+        },
+        |statement, work| Ok(statement.measure(index, &work.phase(statement_work))?),
+    )?;
+    for (statement, measured) in rest.iter_mut().zip(measured) {
+        (statement.ends, statement.departure) = measured;
     }
     Ok(())
 }
@@ -5840,7 +5788,6 @@ pub fn complete_support_uv_with_budget(
             raises: &raises,
             endpoint_witnesses: &mut endpoint_witnesses,
             lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-            workers: cadmpeg_core::parallelism(),
         },
     )?;
     Ok(exhausted)

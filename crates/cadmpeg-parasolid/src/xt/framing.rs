@@ -45,6 +45,11 @@ impl FixedRecordFrame {
     }
 }
 
+/// The offset after `at`, past the `0xff` escape byte that can stand there.
+pub(crate) fn past_escape(stream: &[u8], at: usize) -> Option<usize> {
+    at.checked_add(usize::from(stream.get(at) == Some(&0xff)))
+}
+
 /// The offsets where the identity of the record at `pos` can start: after the
 /// type tag, and after a `0xff` escape byte that follows the tag.
 pub(crate) fn identity_starts(
@@ -54,8 +59,8 @@ pub(crate) fn identity_starts(
 ) -> impl Iterator<Item = usize> {
     let direct = pos.checked_add(2);
     let escaped = direct
-        .filter(|at| stream.get(*at) == Some(&0xff))
-        .and_then(|at| at.checked_add(1));
+        .and_then(|at| past_escape(stream, at))
+        .filter(|at| Some(*at) != direct);
     if escaped_first {
         [escaped, direct]
     } else {

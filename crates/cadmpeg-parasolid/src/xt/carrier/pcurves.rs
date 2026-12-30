@@ -23,11 +23,12 @@ use super::offset::{
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
-    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface,
-    parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
-    CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
+    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, grid_reads_hold,
+    is_blend_surface, parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter,
+    BlendGrids, CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+use crate::xt::emitted::replay_solves::lease_workers;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
@@ -60,6 +61,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -510,19 +512,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     if serialized.is_empty() {
         return Ok(());
     }
-    let mut face_surfaces = FastMap::default();
-    for face in &ir.geometry.faces {
-        face_surfaces.insert(&face.id, &face.surface);
-    }
-    let loop_surfaces =
-        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &ir.geometry.loops);
-    let mut edge_curves = FastMap::default();
-    for edge in &ir.geometry.edges {
-        let Some(curve) = edge.curve() else {
-            continue;
-        };
-        edge_curves.insert(&edge.id, curve);
-    }
+    let loop_surfaces = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
+    let edge_curves = curves_of_edges(&ir.geometry.edges);
     let mut incident =
         FastMap::<(&CurveId, &SurfaceId), Vec<(&PcurveId, Option<[f64; 2]>)>>::default();
     for coedge in ir.geometry.coedges.iter().skip(coedge_start) {
@@ -1393,10 +1384,7 @@ fn complete_transfer_tasks<'a>(
                 geometry_budget.take_side_fork(fork, slice, transfer_budget, |transfer| {
                     !transfer.transfer_exhausted
                         && !transfer_budget_exhausted(transfer_budget)
-                        && transfer
-                            .grid_reads
-                            .iter()
-                            .all(|(surface, present)| grids.contains_key(surface) == *present)
+                        && grid_reads_hold(&transfer.grid_reads, grids)
                 });
             let Some(transfer) = admitted else {
                 complete_transfer_task(
@@ -1692,13 +1680,7 @@ pub(super) fn repeat_cache_checks(
             jobs.push((slot, owner, context, (check.held, check.bound), before));
         }
         let max_workers = cadmpeg_core::parallelism();
-        let permit = (jobs.len() >= 2 && max_workers > 1)
-            .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
-            .flatten();
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
-            .max(1);
+        let (permit, workers) = lease_workers(solves.filter(|_| jobs.len() >= 2), max_workers);
         if workers > 1 && jobs.len() >= 2 {
             index.warm_procedural();
         }
@@ -1735,18 +1717,16 @@ pub(super) fn repeat_cache_checks(
     Ok(())
 }
 
-pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
+pub(crate) fn raise_cache_tolerances_for_completed_lanes(
     ir: &mut CadIr,
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<CacheRaises, cadmpeg_core::CodecError> {
-    raise_cache_tolerances_within_lane_work_with_workers(
+    raise_cache_tolerances_within_lane_work(
         ir,
         ledger,
         geometry_budget,
         MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
-        workers,
     )
 }
 
@@ -1863,23 +1843,13 @@ fn lane_distance(
     Ok(Some(farthest))
 }
 
-#[cfg(test)]
 fn raise_cache_tolerances_within_lane_work(
     ir: &mut CadIr,
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: usize,
 ) -> Result<CacheRaises, cadmpeg_core::CodecError> {
-    raise_cache_tolerances_within_lane_work_with_workers(ir, ledger, geometry_budget, lane_work, 1)
-}
-
-fn raise_cache_tolerances_within_lane_work_with_workers(
-    ir: &mut CadIr,
-    ledger: &CompletionLedger,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    lane_work: usize,
-    workers: usize,
-) -> Result<CacheRaises, cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let raised = ledger.raised();
     if raised.is_empty() {
         return Ok(CacheRaises::default());
@@ -2131,9 +2101,7 @@ fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
             let accepted = geometry.accept_fork(fork, 0, |(_, samples, (_, reads))| {
                 !transfers.exhausted()
                     && transfers.remaining() >= *samples
-                    && reads
-                        .iter()
-                        .all(|(surface, present)| grids.contains_key(surface) == *present)
+                    && grid_reads_hold(reads, grids)
             });
             match accepted {
                 Some((value, samples, (built, _))) => {
@@ -2163,12 +2131,12 @@ type FinCheck<'a, T> = (
     Option<[f64; 2]>,
 );
 
-pub(crate) fn check_fin_endpoints_with_workers<T: Sync>(
+pub(crate) fn check_fin_endpoints<T: Sync>(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     tasks: &[FinCheck<'_, T>],
     fin_pcurve_check_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<Vec<PcurveEndpointCheck>, cadmpeg_core::CodecError> {
+    let workers = fin_pcurve_check_budget.workers();
     let mut checks = Vec::new();
     boundary_attempts(
         (tasks, workers),
@@ -5271,26 +5239,10 @@ pub(crate) struct DeferredFinAttachment {
     pub(crate) dropped_intervals: usize,
 }
 
-#[cfg(test)]
 pub(crate) fn attach_deferred_fin_pcurves_with_budget(
     ir: &mut CadIr,
     deferred: &[DeferredFinPcurve],
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
-    attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-        ir,
-        deferred,
-        geometry_budget,
-        1,
-        None,
-    )
-}
-
-pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-    ir: &mut CadIr,
-    deferred: &[DeferredFinPcurve],
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
@@ -5298,6 +5250,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashMap;
 
+    let workers = geometry_budget.workers();
     let mut outcome = DeferredFinAttachment::default();
     if deferred.is_empty() {
         return Ok(outcome);
@@ -5497,7 +5450,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                     )
                 })
                 .collect();
-            check_fin_endpoints_with_workers(&index, &tasks, geometry_budget, workers)?
+            check_fin_endpoints(&index, &tasks, geometry_budget)?
         };
         for ((candidate, _), check) in candidates.into_iter().zip(checks) {
             match check {

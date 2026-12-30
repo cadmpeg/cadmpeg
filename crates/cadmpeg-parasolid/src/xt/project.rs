@@ -50,7 +50,7 @@ type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::Fas
 
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
-    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
+    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints,
     complete_exact_boundary_intersection_pcurves_with_budget,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
     ordered_parameter_range, pcurve_closes_on_ring,
@@ -1906,12 +1906,9 @@ pub(crate) fn emit_topology(
                 Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
             .collect();
-        let checks = check_fin_endpoints_with_workers(
-            &index,
-            &tasks,
-            fin_pcurve_check_budget,
-            topology_workers,
-        )?;
+        let checks = fin_pcurve_check_budget.with_workers(topology_workers, || {
+            check_fin_endpoints(&index, &tasks, fin_pcurve_check_budget)
+        })?;
         let mut valid_pcurve_fins: Membership<u32> = Membership::default();
         for ((fin_xmt, edge, support, carrier, parameter_range), check) in
             tasks.into_iter().zip(checks)

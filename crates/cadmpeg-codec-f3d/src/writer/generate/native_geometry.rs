@@ -3710,11 +3710,7 @@ fn native_nurbs_1d<const D: usize>(
     native_ident(bytes, if rational { "nurbs" } else { "nubs" })?;
     native_i64(bytes, i64::from(degree));
     native_enum(bytes, if periodic { 2 } else { 0 });
-    native_count(
-        bytes,
-        knots.chunk_by(|a, b| a == b).count(),
-        "F3D unique-knot count exceeds i64",
-    )?;
+    native_nurbs_knot_counts(bytes, [knots])?;
     native_nurbs_knots(bytes, knots)?;
     for (point, weight) in poles {
         for value in point.into_iter().chain(weight) {
@@ -5675,7 +5671,10 @@ fn native_nurbs_pcurve_payload(bytes: &mut Vec<u8>, nurbs: &PcurveNurbs) -> Resu
     }
 }
 
-fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(), CodecError> {
+fn native_nurbs_knot_counts<const N: usize>(
+    bytes: &mut Vec<u8>,
+    knots: [&[f64]; N],
+) -> Result<(), CodecError> {
     for knots in knots {
         native_count(
             bytes,

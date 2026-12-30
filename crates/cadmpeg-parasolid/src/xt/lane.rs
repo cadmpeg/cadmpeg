@@ -14,6 +14,7 @@ use std::ops::Range;
 use cadmpeg_core::decode::View;
 
 use crate::xmt::NonNullXmt;
+use crate::xt::framing::past_escape;
 use crate::xt::framing::read_xmt_width as xmt_at;
 
 #[derive(Debug, Clone, Copy)]
@@ -84,7 +85,7 @@ pub(crate) fn array_header_at(
 
     let tag_end = pos.checked_add(2)?;
     (bytes.get(pos..tag_end) == Some(&[0, tag])).then_some(())?;
-    let body = tag_end.checked_add(usize::from(bytes.get(tag_end) == Some(&0xff)))?;
+    let body = past_escape(bytes, tag_end)?;
     let count = usize::try_from(View::u32_be_at(bytes, body.checked_add(arr_hdr::COUNT)?)?).ok()?;
     (count > 0).then_some(())?;
     let xmt_start = body.checked_add(arr_hdr::XMT)?;
@@ -203,9 +204,7 @@ pub(crate) fn surface_payload_at(
         if bytes.get(candidate..cand_end) != Some(&[0, 125]) {
             return false;
         }
-        let escape = usize::from(bytes.get(cand_end) == Some(&0xff));
-        cand_end
-            .checked_add(escape)
+        past_escape(bytes, cand_end)
             .and_then(|at| xmt_at(bytes, at))
             .is_some_and(|(candidate_xmt, _)| candidate_xmt == xmt)
     });
@@ -247,14 +246,14 @@ pub(crate) fn curve_payload_at(
 fn counted_header(bytes: &[u8], pos: usize, tag: u8, count_offset: usize) -> Option<(u32, usize)> {
     let tag_end = pos.checked_add(2)?;
     (bytes.get(pos..tag_end) == Some(&[0, tag])).then_some(())?;
-    let escape = usize::from(bytes.get(tag_end) == Some(&0xff));
-    let xmt_start = tag_end.checked_add(escape)?;
+    let xmt_start = past_escape(bytes, tag_end)?;
     let (xmt, xmt_len) = xmt_at(bytes, xmt_start)?;
     NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape.checked_add(xmt_len)?.checked_sub(2)?;
+    let shift = xmt_start
+        .checked_add(xmt_len)?
+        .checked_sub(pos.checked_add(4)?)?;
     let count_base = pos.checked_add(count_offset)?.checked_add(shift)?;
-    let count_escape = usize::from(bytes.get(count_base) == Some(&0xff));
-    Some((xmt, count_base.checked_add(count_escape)?))
+    Some((xmt, past_escape(bytes, count_base)?))
 }
 
 fn counted_payload(

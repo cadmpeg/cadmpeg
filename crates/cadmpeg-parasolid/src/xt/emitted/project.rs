@@ -14,7 +14,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::parallelism::{Schedule, WorkerLease};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
@@ -39,7 +39,7 @@ use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
 use crate::xt::emitted::evaluate::{self, finite};
 use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
-use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
+use crate::xt::emitted::replay_solves::{lease_workers, ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
@@ -725,10 +725,7 @@ fn ordered_on_workers_with_serial_warm<I: Sync, T: Send>(
     let workers = cadmpeg_core::parallelism()
         .min(max_workers)
         .min(inputs.len());
-    let permit = solves
-        .filter(|_| workers > 1)
-        .map(|shared| shared.fit_workers(workers));
-    let workers = permit.as_ref().map_or(workers, WorkerLease::count);
+    let (permit, workers) = lease_workers(solves, workers);
     if permit.as_ref().is_some_and(|lease| lease.count() == 0) {
         warm_serial(ctx, inputs);
     }

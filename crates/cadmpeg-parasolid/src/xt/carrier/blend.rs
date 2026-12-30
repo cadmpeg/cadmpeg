@@ -11,7 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-use crate::xt::emitted::replay_solves::ReplaySolves;
+use crate::xt::emitted::replay_solves::{lease_workers, ReplaySolves};
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
@@ -5993,14 +5993,10 @@ pub(crate) fn state_solved_blend_supports_in_rail_order_with_solves(
             .collect();
         let total_pairs: usize = pending.iter().map(|(_, blends)| blends.len()).sum();
         let max_workers = cadmpeg_core::parallelism();
-        let permit =
-            (pending.len() >= 2 && max_workers > 1 && total_pairs <= geometry_budget.remaining())
-                .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
-                .flatten();
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
-            .max(1);
+        let (permit, workers) = lease_workers(
+            solves.filter(|_| pending.len() >= 2 && total_pairs <= geometry_budget.remaining()),
+            max_workers,
+        );
         let mut offsets = BTreeSet::new();
         if pending.len() >= 2 && workers > 1 && total_pairs <= geometry_budget.remaining() {
             let results = ctx.try_map_ordered_with(
@@ -6159,19 +6155,15 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         if proc_surfaces.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, |surface| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, &index, |surface| {
             proc_surfaces.contains(surface.as_str())
         });
         if surface_points.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let max_workers = cadmpeg_core::parallelism();
-        let warm_workers = solves.map_or(max_workers, |shared| {
-            let permit = shared.fit_workers(max_workers);
-            permit.count()
-        });
-        if warm_workers > 1 {
+        if lease_workers(solves, max_workers).1 > 1 {
             index.warm_procedural();
         }
         let mut candidates = Vec::new();

@@ -64,9 +64,9 @@ use crate::xt::carrier::offset::{
     SupportParameterMaps,
 };
 use crate::xt::carrier::pcurves::{
-    attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
+    attach_deferred_fin_pcurves_with_budget,
     complete_intersection_pcurves_from_opposite_charts_with_budget,
-    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
+    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes,
     transfer_budget_exhausted, CacheRaises, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
@@ -77,7 +77,7 @@ use crate::xt::carrier::support_uv::{
     attach_completed_intersection_pcurves_for_stream_with_budget,
     complete_ext11_support_uv_with_budget, complete_parameterization_equivalent_support_uv,
     complete_support_uv_with_budget_and_endpoint_witnesses,
-    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers,
+    invalidate_inconsistent_support_uv_with_validated_lanes_and_status,
     support_uv_budget_exhausted, support_uv_completion_budget_limit,
     validate_serialized_support_uv_with_index, validated_support_uv_endpoint_witnesses,
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
@@ -1629,12 +1629,15 @@ impl StreamEmitter<'_, '_, '_> {
             native_facts,
             ..
         } = self.state;
-        let si = self.pass.si;
-        let host = self.pass.host;
-        let projection = self.pass.projection;
-        let view = self.pass.view;
-        let scope = &self.pass.scope;
-        let source_stream = &self.pass.source_stream;
+        let &StreamPass {
+            si,
+            host,
+            projection,
+            view,
+            ref scope,
+            ref source_stream,
+            ..
+        } = self.pass;
         let StreamCarriers {
             surfaces_by_xmt,
             pending_blend_supports,
@@ -2168,14 +2171,14 @@ fn scan_intersections(
             let mut committed = 0usize;
             for fork in forks {
                 let work_used = fork.value.1;
-                if serialized_support_uv_geometry_budget.exhausted()
-                    || work_used > serialized_support_uv_geometry_budget.remaining()
-                    || !ctx.commit_fork(&fork)
-                    || !serialized_support_uv_geometry_budget.charge_by(work_used)
-                {
+                let Some(value) = serialized_support_uv_geometry_budget.commit_charged(
+                    work_used,
+                    work_used,
+                    || ctx.commit_fork(&fork).then(|| fork.value.0),
+                ) else {
                     break;
-                }
-                if let Some((xmt, support_uv, memo)) = fork.value.0 {
+                };
+                if let Some((xmt, support_uv, memo)) = value {
                     if let (Some(solves), Some((key, result, trace))) = (solves, memo) {
                         solves.store_intersection_support_uv(ctx, key, result, trace);
                     }
@@ -2840,12 +2843,15 @@ impl StreamEmitter<'_, '_, '_> {
             native_facts,
             ..
         } = self.state;
-        let si = self.pass.si;
-        let host = self.pass.host;
-        let projection = self.pass.projection;
-        let view = self.pass.view;
-        let scope = &self.pass.scope;
-        let source_stream = &self.pass.source_stream;
+        let &StreamPass {
+            si,
+            host,
+            projection,
+            view,
+            ref scope,
+            ref source_stream,
+            ..
+        } = self.pass;
         let StreamCarriers {
             surfaces_by_xmt,
             curves_by_xmt,
@@ -3398,16 +3404,17 @@ fn complete_stream_lanes(
     } = budgets;
     let acquire_lane_workers = || acquire_fit_workers(pass.host);
     let (permit, lane_workers) = acquire_lane_workers();
-    let support_uv_validation =
-        invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
+    let support_uv_validation = completion_geometry_budget.with_workers(lane_workers, || {
+        invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
             ctx,
             ir,
             pending_ext11_support_uv,
             validated_support_uv_lanes,
             support_uv_validation_budget,
             completion_geometry_budget,
-            (Some(SupportUvLaneWork::default()), lane_workers),
-        )?;
+            Some(SupportUvLaneWork::default()),
+        )
+    })?;
     drop(permit);
     *support_uv_lane_geometry_exhausted |= support_uv_validation.lane_geometry_exhausted;
     let newly_validated_endpoint_witnesses = support_uv_validation.endpoint_witnesses;
@@ -3441,18 +3448,19 @@ fn complete_stream_lanes(
     if derive_lanes {
         let (permit, lane_workers) = acquire_lane_workers();
         *support_uv_lane_geometry_exhausted |=
-            complete_support_uv_with_budget_and_endpoint_witnesses(
-                ir,
-                pending_ext11_support_uv,
-                (support_budget, support_uv_geometry_budget),
-                (coupled_support_budget, coupled_support_uv_geometry_budget),
-                SupportUvCompletionScope {
-                    raises: completion_ledger,
-                    endpoint_witnesses: &mut completed_endpoint_witnesses,
-                    lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-                    workers: lane_workers,
-                },
-            )?;
+            support_uv_geometry_budget.with_workers(lane_workers, || {
+                complete_support_uv_with_budget_and_endpoint_witnesses(
+                    ir,
+                    pending_ext11_support_uv,
+                    (support_budget, support_uv_geometry_budget),
+                    (coupled_support_budget, coupled_support_uv_geometry_budget),
+                    SupportUvCompletionScope {
+                        raises: completion_ledger,
+                        endpoint_witnesses: &mut completed_endpoint_witnesses,
+                        lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                    },
+                )
+            })?;
         drop(permit);
         stated_lanes.retain(|&(position, side)| {
             ir.geometry
@@ -3502,13 +3510,14 @@ fn complete_stream_lanes(
     copy_endpoint_witnesses(model_endpoint_witnesses, &validated_endpoint_witnesses);
     fin_pcurve_check_budget.clear_blend_frame_cache();
     let (permit, lane_workers) = acquire_lane_workers();
-    let deferred_fins = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-        ir,
-        &topology_projection.deferred_fin_pcurves,
-        fin_pcurve_check_budget,
-        lane_workers,
-        pass.host.hooks.replay_solves(),
-    )?;
+    let deferred_fins = fin_pcurve_check_budget.with_workers(lane_workers, || {
+        attach_deferred_fin_pcurves_with_budget(
+            ir,
+            &topology_projection.deferred_fin_pcurves,
+            fin_pcurve_check_budget,
+            pass.host.hooks.replay_solves(),
+        )
+    })?;
     drop(permit);
     if deferred_fins.assumed > 0 {
         native_facts.push(XtLoss::FinPcurveIncidenceAssumed {
@@ -3691,12 +3700,13 @@ fn complete_model_lanes(
         drop(permit);
     }
     let (raise_permit, raise_workers) = acquire_fit_workers(host);
-    let raises = raise_cache_tolerances_for_completed_lanes_with_workers(
-        ir,
-        completion_ledger,
-        completion_geometry_budget,
-        raise_workers,
-    )?;
+    let raises = completion_geometry_budget.with_workers(raise_workers, || {
+        raise_cache_tolerances_for_completed_lanes(
+            ir,
+            completion_ledger,
+            completion_geometry_budget,
+        )
+    })?;
     drop(raise_permit);
     state_cache_raises(native_facts, raises);
     let off_edge_boundary_lanes = completion_ledger.off_edge_boundary_lanes(ir);
