@@ -290,12 +290,6 @@ pub(super) fn creations(
     moves
 }
 
-/// Whether `place` is a cut-and-paste, which gives its occurrence another
-/// owner.
-pub(super) fn is_cut_paste(place: &Place) -> bool {
-    place.is_cut_paste()
-}
-
 fn component_name(definition: &ProductDefinition) -> Option<&str> {
     let stored = definition.source_name.as_deref();
     let document = match &definition.storage {

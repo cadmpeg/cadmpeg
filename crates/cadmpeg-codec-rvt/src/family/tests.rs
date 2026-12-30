@@ -796,3 +796,128 @@ fn raw_bytes_family_dispatch_skips_elem_minus_one_and_separates_profile_ids() {
         .iter()
         .any(|n| crate::loss::RvtLossCode::FormRebuildSkipped.matches(n)));
 }
+
+#[test]
+fn blend_and_swept_blend_keep_unread_section_and_refuse_when_none_reads() {
+    use crate::family::geometry::{BlendForm, SweptBlendForm};
+    use cadmpeg_ir::design::ops::swept::SectionForm;
+    use cadmpeg_ir::design::selection::Picks;
+
+    let mut fdoc = FamilyDoc::default();
+    fdoc.planes.insert(
+        1,
+        RefPlaneRecord {
+            id: 1,
+            name: None,
+            frame: xy_frame(0.0, false),
+            is_reference: false,
+        },
+    );
+    fdoc.sketch_planes.insert(
+        1,
+        SketchPlaneRecord {
+            id: 1,
+            plane_id: Some(1),
+            frame: xy_frame(0.0, false),
+        },
+    );
+    fdoc.sketch_curves.push(SketchCurveRecord {
+        id: 10,
+        sketch_id: Some(1),
+        plane_id: Some(1),
+        curve: Curve3::Line {
+            from: [0.0, 0.0, 0.0],
+            to: [1.0, 0.0, 0.0],
+        },
+        is_axis: false,
+        is_old_axis: false,
+        is_reference_line: false,
+    });
+    fdoc.profile_symbol_loops.insert(
+        60,
+        vec![Curve3::Line {
+            from: [0.0, 0.0, 0.0],
+            to: [1.0, 0.0, 0.0],
+        }],
+    );
+    fdoc.forms.push(FamilyForm::Blend(BlendForm {
+        id: 100,
+        sketch_ids: vec![1, 999],
+        first_offset_ft: None,
+        second_offset_ft: None,
+        vertex_pairs: Vec::new(),
+        cutting: false,
+        material_id: None,
+        visibility: FormVisibility::default(),
+        bindings: Vec::new(),
+    }));
+    fdoc.forms.push(FamilyForm::SweptBlend(SweptBlendForm {
+        id: 101,
+        path_sketch_id: None,
+        profiles: vec![
+            SweepProfileSpec {
+                sketch_id: None,
+                family_symbol_id: Some(60),
+                profile_ref_plane_id: None,
+                angle_rad: 0.0,
+                x_offset_ft: 0.0,
+                y_offset_ft: 0.0,
+                flipped_x: false,
+            },
+            SweepProfileSpec {
+                sketch_id: Some(999),
+                family_symbol_id: None,
+                profile_ref_plane_id: None,
+                angle_rad: 0.0,
+                x_offset_ft: 0.0,
+                y_offset_ft: 0.0,
+                flipped_x: false,
+            },
+        ],
+        vertex_pairs: Vec::new(),
+        cutting: false,
+        material_id: None,
+        visibility: FormVisibility::default(),
+        bindings: Vec::new(),
+    }));
+    fdoc.forms.push(FamilyForm::Blend(BlendForm {
+        id: 102,
+        sketch_ids: vec![998, 999],
+        first_offset_ft: None,
+        second_offset_ft: None,
+        vertex_pairs: Vec::new(),
+        cutting: false,
+        material_id: None,
+        visibility: FormVisibility::default(),
+        bindings: Vec::new(),
+    }));
+
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let mut stats = FamilyStats::default();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default())
+            .unwrap();
+    let idx = EmitIndex::build(&ir);
+    emit_family_doc_indexed(&ctx, &fdoc, true, &mut ir, &mut losses, &mut stats, &idx).unwrap();
+    assert_eq!(ir.design.features.len(), 3);
+    for idx in [0, 1] {
+        let FeatureOperation::Loft(loft) = &ir.design.features[idx].definition.operation else {
+            panic!("expected loft at {idx}");
+        };
+        assert_eq!(loft.sections.len(), 2);
+        let SectionForm::Profile(second) = &loft.sections[1].form else {
+            panic!("expected profile section");
+        };
+        assert_eq!(second.picks, Picks::Unread);
+    }
+    assert!(matches!(
+        ir.design.features[2].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(losses
+        .iter()
+        .any(|n| crate::loss::RvtLossCode::FormUnreadable.matches(n)
+            && n.message.contains("has no readable sketch section")));
+}

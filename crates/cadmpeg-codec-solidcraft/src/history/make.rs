@@ -232,12 +232,12 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
     let Some(listed) = listed.filter(|value| !value.is_null()) else {
         return Targets::unread(Anchor::Input);
     };
-    let Some(names) = listed.as_array().filter(|names| !names.is_empty()) else {
+    let Some(names) = listed.as_array() else {
         bodies.note_unread();
         return unread(listed.to_string())
             .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
     };
-    if names[..] == [json!("*")] {
+    if names.is_empty() || names[..] == [json!("*")] {
         return Targets::unread(Anchor::Input);
     }
     bodies
@@ -331,6 +331,13 @@ mod tests {
             Targets::unread(super::Anchor::Input)
         );
         assert_eq!(bodies.take_unread(), 0);
+        for empty in [json!({"participants": []}), json!({"targets": []})] {
+            assert_eq!(
+                body_targets(&empty, &bodies),
+                Targets::unread(super::Anchor::Input)
+            );
+            assert_eq!(bodies.take_unread(), 0);
+        }
         let Targets::Selected(selection) = body_targets(&json!({"targets": 42}), &bodies) else {
             panic!("expected unread selected targets for non-array targets");
         };

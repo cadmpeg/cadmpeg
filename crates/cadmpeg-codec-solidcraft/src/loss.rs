@@ -120,8 +120,6 @@ pub(crate) enum SolidcraftLossCode {
     HistoryPowerSignAssumed,
     /// A partial revolve's profile spanned the axis, so its side used the curve-endpoint mean.
     HistoryRevolveSideAssumed,
-    /// A fillet or chamfer has no `tangent_chain` key and is decoded as explicit picks without tangent propagation.
-    SelectionTangentChainAssumed,
 }
 
 impl SolidcraftLossCode {
@@ -215,7 +213,6 @@ impl SolidcraftLossCode {
         Self::HistoryUnitParamAssumed,
         Self::HistoryPowerSignAssumed,
         Self::HistoryRevolveSideAssumed,
-        Self::SelectionTangentChainAssumed,
     ];
 
     #[must_use]
@@ -311,7 +308,6 @@ impl SolidcraftLossCode {
             Self::HistoryUnitParamAssumed => "history.unit-param-assumed",
             Self::HistoryPowerSignAssumed => "history.power-sign-assumed",
             Self::HistoryRevolveSideAssumed => "history.revolve-side-assumed",
-            Self::SelectionTangentChainAssumed => "history.selection-tangent-chain-assumed",
         }
     }
 
@@ -404,8 +400,7 @@ impl SolidcraftLossCode {
             | Self::HistoryPatternCountRounded
             | Self::HistoryUnitParamAssumed
             | Self::HistoryPowerSignAssumed
-            | Self::HistoryRevolveSideAssumed
-            | Self::SelectionTangentChainAssumed => Severity::Warning,
+            | Self::HistoryRevolveSideAssumed => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -443,7 +438,6 @@ impl SolidcraftLossCode {
             | Self::HistoryUnitParamAssumed
             | Self::HistoryPowerSignAssumed
             | Self::HistoryRevolveSideAssumed
-            | Self::SelectionTangentChainAssumed
             | Self::WriterPlaneComponentOmitted
             | Self::WriterStoredCurrentAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
@@ -614,7 +608,6 @@ mod tests {
                 "history.unit-param-assumed",
                 "history.power-sign-assumed",
                 "history.revolve-side-assumed",
-                "history.selection-tangent-chain-assumed",
             ]
         );
     }

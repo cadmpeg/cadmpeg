@@ -403,6 +403,7 @@ impl Projection<'_> {
         }
         let mut loft_sections = Vec::with_capacity(sections.len());
         let mut readable = false;
+        let mut unread = 0_usize;
         for (index, sketch) in sections.iter().enumerate() {
             let selection = match self.sketch_pick(*sketch) {
                 Ok(selection) => {
@@ -410,8 +411,8 @@ impl Projection<'_> {
                     selection
                 }
                 Err(_) => {
-                    if let Some(next) = self.unread_sections.get().checked_add(1) {
-                        self.unread_sections.set(next);
+                    if let Some(next) = unread.checked_add(1) {
+                        unread = next;
                     }
                     Selection::new(Anchor::Input, Picks::Unread)
                 }
@@ -425,6 +426,11 @@ impl Projection<'_> {
         }
         if !readable {
             return Err(invalid("a loft names no sketch that reads"));
+        }
+        if unread > 0 {
+            if let Some(total) = self.unread_sections.get().checked_add(unread) {
+                self.unread_sections.set(total);
+            }
         }
         Ok(Loft {
             sections: loft_sections,

@@ -224,19 +224,6 @@ fn fillet_and_chamfer_with_tangent_chain_true_stay_native() {
             .contains_key("solidcraft:tangent_chain"));
         assert!(codes.contains(&SolidcraftLossCode::HistoryUndecoded.kind().to_string()));
     }
-    let (_, absent_codes) = dressed(&[json!({
-        "id": 3,
-        "name": "Fillet",
-        "type": "fillet",
-        "edges": [[10.0, 0.0, 5.0]],
-        "edge_names": ["F2:side:c1|F2:top"],
-        "radius": "2 mm"
-    })]);
-    assert!(absent_codes.contains(
-        &SolidcraftLossCode::SelectionTangentChainAssumed
-            .kind()
-            .to_string()
-    ));
 }
 
 #[test]

@@ -9520,18 +9520,6 @@
         },
         "message": "1 selections hold a name that is not read, or no name",
         "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.selection-tangent-chain-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "solidcraft"
-          }
-        },
-        "message": "a fillet or chamfer omitted tangent_chain, so it was decoded as explicit edge picks without tangent propagation",
-        "severity": "warning"
       }
     ],
     "notes": [],

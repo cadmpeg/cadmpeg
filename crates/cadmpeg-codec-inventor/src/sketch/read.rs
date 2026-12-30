@@ -502,17 +502,7 @@ fn design_relation(
             }
             let values = parameter
                 .as_ref()
-                .and_then(|id| {
-                    let quantity = *kinds.get(id)?;
-                    let held = cadmpeg_ir::design::units::ValueKind::Quantity(quantity);
-                    (cadmpeg_ir::design::parameter::dimension_binding(
-                        Some(&held),
-                        quantity,
-                        false,
-                    ) == cadmpeg_ir::design::parameter::DimensionBinding::Parameter)
-                        .then_some(())?;
-                    ScalarDimension::bound(id.clone(), quantity)
-                })
+                .and_then(|id| ScalarDimension::bound(id.clone(), *kinds.get(id)?))
                 .into_iter()
                 .collect();
             SketchRelation::Native {
@@ -599,12 +589,7 @@ fn constraint_loss(
     };
     let missing_parameter = match parameter {
         Some(parameter) => match kinds.get(parameter) {
-            Some(quantity) => {
-                let held = cadmpeg_ir::design::units::ValueKind::Quantity(*quantity);
-                cadmpeg_ir::design::parameter::dimension_binding(Some(&held), *quantity, false)
-                    != cadmpeg_ir::design::parameter::DimensionBinding::Parameter
-                    || ScalarDimension::bound(parameter.clone(), *quantity).is_none()
-            }
+            Some(quantity) => ScalarDimension::bound(parameter.clone(), *quantity).is_none(),
             None => true,
         },
         None => false,

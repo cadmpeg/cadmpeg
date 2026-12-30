@@ -1711,9 +1711,7 @@ fn creates<'a>(
         return false;
     };
     match &definition.operation {
-        FeatureOperation::Place(place) => {
-            placed.insert(&place.occurrence) && !super::place::is_cut_paste(place)
-        }
+        FeatureOperation::Place(place) => placed.insert(&place.occurrence) && !place.is_cut_paste(),
         FeatureOperation::PlaceSet(set) => {
             let mut created = true;
             for occurrence in &set.occurrences {

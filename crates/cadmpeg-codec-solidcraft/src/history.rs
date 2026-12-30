@@ -114,7 +114,6 @@ struct Tally {
     unit_param_assumed: bool,
     power_sign_assumed: bool,
     revolve_side_assumed: bool,
-    tangent_chain_assumed: usize,
     omitted: Vec<Omitted>,
 }
 
@@ -562,12 +561,6 @@ impl Tally {
                  mean of its bounding curve endpoints",
             ));
         }
-        if self.tangent_chain_assumed > 0 {
-            losses.push(SolidcraftLossCode::SelectionTangentChainAssumed.note(
-                "a fillet or chamfer omitted tangent_chain, so it was decoded as explicit edge \
-                 picks without tangent propagation",
-            ));
-        }
         losses
     }
 }
@@ -784,15 +777,9 @@ impl Walk<'_, '_> {
                     sketch_entities: &self.ir.design.sketch_entities,
                     unread: Cell::new(0),
                     omitted: RefCell::new(Vec::new()),
-                    tangent_chain_assumed: Cell::new(false),
                 };
                 let operation = inputs.operation(kind, record);
                 if operation.is_some() {
-                    self.tally.tangent_chain_assumed = self
-                        .tally
-                        .tangent_chain_assumed
-                        .checked_add(usize::from(inputs.tangent_chain_assumed.get()))
-                        .ok_or_else(|| malformed("tangent_chain assumption count overflow"))?;
                     self.tally.selections = self
                         .tally
                         .selections

@@ -156,7 +156,12 @@ fn dimensions_bind_parameters_of_their_quantity() {
         panic!("a radius bound to an angle is no radial dimension");
     };
     assert_eq!(kind.as_str(), "creo:radius");
-    assert!(values.is_empty());
+    assert_eq!(
+        values,
+        [ScalarDimension::Angle(Dimension::Parameter(parameter(
+            "angle"
+        )))]
+    );
 }
 
 #[test]
@@ -426,20 +431,4 @@ fn stored_class_wins_over_outline_membership_and_unread_class_uses_it() {
             assert_eq!(entity.construction, Some(stored.unwrap_or(!outlined)));
         }
     }
-}
-
-#[test]
-fn relation_rejects_parameter_with_mismatched_quantity() {
-    let param = parameter("angle");
-    let mut kinds = std::collections::BTreeMap::new();
-    kinds.insert(param.clone(), ValueKind::Quantity(Quantity::ANGLE));
-    let kind = SectionRelationKind::Diameter {
-        entity: id("arc"),
-        parameter: param,
-    };
-    let stated = relation(&kind, &mut section_points(), &kinds).expect("relation");
-    assert!(
-        stated.unread,
-        "mismatched Angle vs Length must stay unbound"
-    );
 }

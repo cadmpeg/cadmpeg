@@ -1072,20 +1072,14 @@ fn round(
     let mut unread_operands = Vec::new();
     let mut selection_unread = false;
     let mut radii_assumed = 0_usize;
-    let mut any_edge_read = false;
     for k in 0..count {
-        let edges_at = stride(ROUND_PROXY_AFTER_NAME, k, ROUND_STRIDE)?;
-        let (edges, stated) = match edges_of(cluster, types, object, end, edges_at) {
-            Ok(result) => {
-                any_edge_read = true;
-                result
-            }
-            Err(reason) => {
-                selection_unread = true;
-                unread_operands.push(format!("the edges of edge set {k}: {reason}"));
-                (unread(), false)
-            }
-        };
+        let (edges, stated) = edges_of(
+            cluster,
+            types,
+            object,
+            end,
+            stride(ROUND_PROXY_AFTER_NAME, k, ROUND_STRIDE)?,
+        )?;
         selection_unread |= !stated;
         let kind_at = stride(
             ROUND_KIND_AFTER_NAME,
@@ -1126,9 +1120,6 @@ fn round(
             hold: [None, None],
         });
     }
-    if !any_edge_read {
-        return Err("no edge set reads".to_owned());
-    }
     let mut selections: Vec<_> = sets
         .iter_mut()
         .filter_map(|set| match set {
@@ -1168,24 +1159,16 @@ fn chamfer(
     let mut selections = Vec::new();
     let mut unread_operands = Vec::new();
     let mut stated = true;
-    let mut any_edge_read = false;
     for index in 0..count {
-        let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?;
-        match edges_of(cluster, types, object, end, edges_at) {
-            Ok((edges, read)) => {
-                any_edge_read = true;
-                stated &= read;
-                selections.push(edges);
-            }
-            Err(reason) => {
-                stated = false;
-                unread_operands.push(format!("the edges of edge set {index}: {reason}"));
-                selections.push(unread());
-            }
-        }
-    }
-    if !any_edge_read {
-        return Err("no edge set reads".to_owned());
+        let (edges, read) = edges_of(
+            cluster,
+            types,
+            object,
+            end,
+            stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?,
+        )?;
+        stated &= read;
+        selections.push(edges);
     }
     if count > 1 && !is(kind, CHAMFER_EQUAL) {
         return Err(format!(

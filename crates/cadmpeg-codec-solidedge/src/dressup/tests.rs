@@ -366,38 +366,6 @@ fn a_round_set_of_an_unknown_kind_keeps_the_other_set() {
 }
 
 #[test]
-fn round_and_chamfer_keep_readable_sets_when_one_edge_proxy_fails() {
-    let good_edge: &[StraightEdge] = &[([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02)];
-    let round_slots = [
-        (72, Dress::Edges(good_edge)),
-        (92, Dress::Proxy),
-        (124, Dress::Value(Slot::Double(1.0))),
-        (144, Dress::Value(Slot::Double(1.0))),
-        (176, Dress::Value(Slot::Dim(0.002))),
-        (196, Dress::Value(Slot::Dim(0.003))),
-    ];
-    let round_result = decode(dressup_document(ROUND, None, &round_slots));
-    let round = fillet(&round_result);
-    assert_eq!(round.sets.len(), 2);
-    let set_sizes = set_sizes(round);
-    assert!(set_sizes[0].is_some());
-    assert!(set_sizes[1].is_some());
-    assert!(codes(&round_result).contains(&"feature.selection-unread".to_owned()));
-
-    let chamfer_slots = [
-        (68, Dress::Value(Slot::Double(41.0))),
-        (128, Dress::Edges(good_edge)),
-        (148, Dress::Proxy),
-        (176, Dress::Value(Slot::Dim(0.003))),
-    ];
-    let chamfer_result = decode(dressup_document(CHAMFER, None, &chamfer_slots));
-    let chamfer = chamfer(&chamfer_result);
-    assert_eq!(chamfer.sets.len(), 2);
-    assert!(chamfer.sets[1].size.is_some());
-    assert!(codes(&chamfer_result).contains(&"feature.selection-unread".to_owned()));
-}
-
-#[test]
 fn a_counterbore_whose_depth_slot_names_another_class_keeps_the_rest() {
     let mut stored = props(2, 0.004);
     stored.head_diameter = 0.008;
