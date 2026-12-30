@@ -256,21 +256,7 @@ pub(super) fn exact_coil_placement(
             u64::try_from(selection_start).ok()?,
             selection_class_tag,
         );
-        let persistent_selection = persistent_frame.and_then(|selection| {
-            Some(DesignCoilSelection::Persistent {
-                asset_id: selection.asset_id.try_into().ok()?,
-                context_id: selection.context_id.try_into().ok()?,
-                serialization_form: selection.serialization_form,
-                identity_record_index: selection.identity_record_index,
-                primary_identity: selection.primary_identity,
-                secondary: selection.secondary.map(|identity| {
-                    cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
-                        identity: identity.identity.value,
-                        curve_identity: identity.curve_identity.map(|identity| identity.value),
-                    }
-                }),
-            })
-        });
+        let persistent_selection = persistent_frame.and_then(|frame| frame.coil_selection());
         let selection = match persistent_selection {
             Some(selection) => selection,
             None => match exact_coil_face_selection(
