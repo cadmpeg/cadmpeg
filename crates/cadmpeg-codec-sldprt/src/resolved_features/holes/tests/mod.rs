@@ -219,11 +219,11 @@ fn thread_major_diameter_requires_diameter_mark_not_radius_or_garbage() {
     );
     hole.parameters.insert(
         cadmpeg_core::text::NonBlankString::new("ThreadDepth").unwrap(),
-        "12".into(),
+        "12mm".into(),
     );
     hole.parameters.insert(
         cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter").unwrap(),
-        "12".into(),
+        "12mm".into(),
     );
     assert!(
         super::thread_major_diameter(&hole, None, || None).is_none(),
@@ -233,6 +233,10 @@ fn thread_major_diameter_requires_diameter_mark_not_radius_or_garbage() {
     hole.parameters.insert(
         cadmpeg_core::text::NonBlankString::new("Diameter").unwrap(),
         "Ø10".into(),
+    );
+    assert!(
+        super::thread_major_diameter(&hole, None, || None).is_some(),
+        "the same hole with a diameter mark states its thread"
     );
     hole.parameters.insert(
         cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter").unwrap(),
