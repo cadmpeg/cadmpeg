@@ -2,7 +2,7 @@
 //! Resolve feature lineage to `SolidCraft` face references.
 
 use cadmpeg_ir::math::array::cross;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::lower::{Lineage, ProducerMeta};
 use crate::history::names::{extrude_caps, peel_qualifiers, trailing_tie};
