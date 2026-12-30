@@ -41,9 +41,9 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 options: self.options.clone(),
                 owners: self.owners.with_samples(&sampled),
             };
-            return prepared.boxes_in(ctx, &pass, &placements, needed_faces, needed_edges);
+            return prepared.boxes_in(ctx, &pass, &placements, &needed_faces, needed_edges);
         }
-        self.boxes_in(ctx, &pass, &placements, needed_faces, needed_edges)
+        self.boxes_in(ctx, &pass, &placements, &needed_faces, needed_edges)
     }
 
     fn boxes_in(
@@ -51,7 +51,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
         ctx: &DecodeContext<'_>,
         pass: &crate::budget::PassAllowance,
         placements: &FastMap<&'ir str, crate::failure::Outcome<crate::cached_values::Placement>>,
-        needed_faces: BTreeSet<&'ir str>,
+        needed_faces: &BTreeSet<&'ir str>,
         needed_edges: BTreeSet<&'ir str>,
     ) -> Result<Vec<BodyBox>, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
@@ -78,7 +78,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
 
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
             fast_map_with_capacity(needed_faces.len());
-        for face_id in faces_by_inverted_boundary(&self.owners, &needed_faces) {
+        for face_id in faces_by_inverted_boundary(&self.owners, needed_faces) {
             let Some(face) = self.owners.face(face_id) else {
                 continue;
             };
@@ -100,7 +100,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
             };
             faces.insert(face_id, input.measure(&eval, face, FaceNeeds::Report)?);
         }
-        self.run_witnesses(ctx, &pass, &edges, &placements, &mut faces)?;
+        self.run_witnesses(ctx, pass, &edges, placements, &mut faces)?;
 
         let empty_origins = fast_map();
         let bodies = BodyInput {
@@ -108,7 +108,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
             faces: &faces,
             edges: &edges,
             origins: &empty_origins,
-            placements: &placements,
+            placements,
             density: None,
         };
         Ok(geometry

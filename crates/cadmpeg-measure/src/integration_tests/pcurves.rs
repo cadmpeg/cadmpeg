@@ -354,8 +354,7 @@ fn a_principal_branch_pcurve_bounds_a_cylinder_band() {
 fn a_polar_harmonic_pcurve_that_cannot_unwrap_is_unavailable() {
     let mut builder = Builder::new();
     let start = builder.vertex([1.0, 0.0, 0.0]);
-    let end = builder.vertex([1.0, 0.0, 0.0]);
-    let edge = builder.bare_edge(&start, &end);
+    let edge = builder.bare_edge(&start, &start);
     let surface = builder.cylinder(Frame::z_up([0.0; 3]), 1.0);
     builder.face(
         &surface,

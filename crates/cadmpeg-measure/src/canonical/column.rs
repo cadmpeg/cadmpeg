@@ -555,7 +555,7 @@ impl GridPole for cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3> {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn contract_loop<const N: usize, P: GridPole>(
     len: usize,
     poles: impl Fn(usize) -> P,
@@ -2689,7 +2689,7 @@ impl<'a> LocalSurfacePatch<'a> {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn mix_row_partials<const LANES: usize>(
     row_val: [f64; LANES],
     row_dv: [f64; LANES],
@@ -4221,7 +4221,7 @@ const POWER_MAX_REL_ERR: f64 = 5.0e-13;
 
 const POWER_WEIGHT_RATIO_LIMIT: f64 = 64.0;
 
-#[inline(always)]
+#[inline]
 fn eval_horner<const D: usize>(
     coeffs: &[[f64; D]; 4],
     lane: usize,
@@ -4238,7 +4238,7 @@ fn eval_horner<const D: usize>(
     }
 }
 
-#[inline(always)]
+#[inline]
 fn eval_slope<const D: usize>(coeffs: &[[f64; D]; 3], lane: usize, degree: usize, tau: f64) -> f64 {
     match degree {
         1 => coeffs[0][lane],
