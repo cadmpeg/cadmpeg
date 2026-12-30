@@ -479,5 +479,22 @@ fn completed_pcurve_departure_samples_interior_nurbs_knot_breaks() {
             (departure - LANE_END_HEIGHT).abs() <= EPS_DISTANCE,
             "expected spike departure {LANE_END_HEIGHT}, got {departure}"
         );
+
+        let wrapped = PcurveGeometry::Offset(
+            cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(0.0, Box::new(pcurve)).unwrap(),
+        );
+        let wrapped_departure = completed_pcurve_departure(
+            &index,
+            (&curve, &surface),
+            &wrapped,
+            ([0.0, 10.0], false),
+            &budget,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            (wrapped_departure - LANE_END_HEIGHT).abs() <= EPS_DISTANCE,
+            "expected wrapped spike departure {LANE_END_HEIGHT}, got {wrapped_departure}"
+        );
     });
 }

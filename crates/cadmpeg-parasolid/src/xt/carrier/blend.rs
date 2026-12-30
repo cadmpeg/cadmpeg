@@ -138,6 +138,12 @@ pub(super) enum DirectSurface<'a> {
     Solved(&'a cadmpeg_ir::geometry::SolvedSurfaceGeometry),
 }
 
+// resource-cap: MAX_BLEND_EVALUATION_DEPTH = 2
+const MAX_BLEND_EVALUATION_DEPTH: usize = 32;
+
+// resource-cap: MAX_BLEND_SPINE_DEPTH = 2
+pub(super) const MAX_BLEND_SPINE_DEPTH: usize = 8;
+
 pub(super) fn decoded_surface_point_with_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -147,7 +153,7 @@ pub(super) fn decoded_surface_point_with_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let evaluate_indexed = || {
@@ -414,7 +420,7 @@ fn blend_surface_parameters_inner(
         depth,
     } = blend_surface_fit;
 
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(CircularBlendDefinition { spine, .. }) =
@@ -583,7 +589,7 @@ pub(crate) fn blend_surface_parameter_grid_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vec<(Point2, Point3)>>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(CircularBlendDefinition { spine, .. }) =
@@ -769,7 +775,7 @@ fn blend_surface_foot(
     section_domain: BlendSectionDomain,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<BlendFoot>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let query = BlendFootQuery {
@@ -962,7 +968,7 @@ pub(super) fn blend_surface_point_inner_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     if v.to_bits() == 0.0f64.to_bits() {
@@ -1938,7 +1944,7 @@ fn blend_surface_u_derivative_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(CircularBlendDefinition {
@@ -2103,7 +2109,7 @@ impl BlendContactDerivativeContext<'_, '_> {
         support: &SurfaceId,
         geometry_budget: &GeometryWorkBudget<'_>,
     ) -> Result<Option<(Vector3, Vector3)>, cadmpeg_core::decode::ResourceLimit> {
-        if self.depth >= 32 {
+        if self.depth >= MAX_BLEND_EVALUATION_DEPTH {
             return Ok(None);
         }
         let Some(pcurve) = spine_contact_pcurve_with_index(
@@ -2295,7 +2301,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
     contact_seeds: &mut BlendContactSeedCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<BlendSectionFrame>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     if !allow_offset_contact {
@@ -2422,7 +2428,7 @@ fn recenter_ball_center_with_index_and_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point3, [Vector3; 2])>, cadmpeg_core::decode::ResourceLimit> {
     const RECENTER_ITERATIONS: usize = 16;
-    if depth >= 32 || !radius.is_finite() || radius <= 0.0 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH || !radius.is_finite() || radius <= 0.0 {
         return Ok(None);
     }
     let tolerance = index.ir().tolerances.linear.get();
@@ -2808,7 +2814,7 @@ fn blend_boundary_point_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let cached = geometry_budget
@@ -2884,7 +2890,7 @@ fn blend_boundary_parameter_with_index_and_budget(
         depth,
     } = blend_boundary_fit;
 
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(CircularBlendDefinition { spine, .. }) =
@@ -4319,7 +4325,7 @@ pub(super) fn spine_contact_pcurve_with_index<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Option<&'a PcurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
     let _depth = ctx.enter_nested_limit("spine contact lookup depth")?;
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(procedural) =
@@ -4434,7 +4440,7 @@ fn blend_surface_offset_with_index(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Option<BlendOffset>, cadmpeg_core::decode::ResourceLimit> {
     let _depth = ctx.enter_nested_limit("blend surface offset depth")?;
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(CircularBlendDefinition {
@@ -4590,7 +4596,7 @@ fn surface_contact_direction_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let ir = index.ir();
@@ -4654,7 +4660,7 @@ fn projected_contact_parameters_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 || !radius.is_finite() || radius <= 0.0 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH || !radius.is_finite() || radius <= 0.0 {
         return Ok(None);
     }
     let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
@@ -4746,7 +4752,7 @@ fn blend_surface_contact_direction_with_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
+    if depth >= MAX_BLEND_EVALUATION_DEPTH {
         return Ok(None);
     }
     let Some(CircularBlendDefinition { spine, .. }) =

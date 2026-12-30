@@ -10,7 +10,7 @@ use super::blend::{
     decoded_surface_point_with_geometry_and_budget, lane_leaves_blend_section,
     pcurve_surface_point_with_budget, spine_contact_pcurve_with_index, BlendContactSeedCache,
     BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget, CircularBlendDefinition,
-    ContactCurveSample, SourcePcurveSample,
+    ContactCurveSample, SourcePcurveSample, MAX_BLEND_SPINE_DEPTH,
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::intersection::chart_samples::ChartSamples;
@@ -3717,9 +3717,6 @@ fn blend_side_waits_for_opposite_lane(
     blend(side) && !blend(1 - side)
 }
 
-// resource-cap: MAX_BLEND_SPINE_DEPTH = 2
-const MAX_BLEND_SPINE_DEPTH: usize = 8;
-
 fn blend_spine_lane_dependencies<'a>(
     index: &'a cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -5710,26 +5707,12 @@ fn completed_pcurve_departure(
         trials: COMPLETED_PCURVE_FOOT_TRIALS,
         reach: 0.0,
     };
-    let mut parameters = Vec::new();
-    for sample in 0..=COMPLETED_PCURVE_SAMPLES {
-        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
-            / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
-        parameters.push(low + (high - low) * fraction);
-    }
-    if let PcurveGeometry::Nurbs { nurbs } = pcurve {
-        parameters.extend(
-            nurbs
-                .knots()
-                .as_slice()
-                .iter()
-                .copied()
-                .filter(|&knot| knot.is_finite() && low < knot && knot < high),
-        );
-        parameters.sort_by(f64::total_cmp);
-        parameters.dedup();
-    }
+    let breaks = pcurve.breaks();
+    let has_interior = breaks
+        .iter()
+        .any(|&knot| knot.is_finite() && low < knot && knot < high);
     let mut departure = 0.0_f64;
-    for t in parameters {
+    let mut measure = |t: f64| -> Result<Option<()>, ResourceLimit> {
         let Some(point) =
             pcurve_surface_point_with_budget(index, surface, None, pcurve, t, geometry_budget)?
         else {
@@ -5742,6 +5725,22 @@ fn completed_pcurve_departure(
             return Ok(None);
         };
         departure = departure.max(foot.distance);
+        Ok(Some(()))
+    };
+    if has_interior {
+        for t in cadmpeg_lower::point_uses::span_samples([low, high], breaks) {
+            if measure(t)?.is_none() {
+                return Ok(None);
+            }
+        }
+    } else {
+        for sample in 0..=COMPLETED_PCURVE_SAMPLES {
+            let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+                / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
+            if measure(low + (high - low) * fraction)?.is_none() {
+                return Ok(None);
+            }
+        }
     }
     Ok(departure.is_finite().then_some(departure))
 }

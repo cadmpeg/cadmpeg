@@ -1009,7 +1009,7 @@ fn offset_support_control_hull_excludes_point(
     mut allowance: f64,
 ) -> bool {
     let mut current = surface;
-    for _ in &index.ir().geometry.surfaces {
+    for _ in 0..=MAX_OFFSET_DEPTH {
         if !allowance.is_finite() || allowance < 0.0 {
             return false;
         }
