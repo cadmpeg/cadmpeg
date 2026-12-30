@@ -218,14 +218,16 @@ fn validate_loaded(
         crate::native::lanes::expected_lanes(ctx, native, ir.tolerances.linear)?
     {
         for (entity, fault) in crate::native::lanes::marker_faults(lane, &expected_lane) {
-            let (rule, message) = match fault {
+            let (check, rule, message) = match fault {
                 MarkerFault::Feature => (
+                    Check::NativeLinks,
                     cadmpeg_ir::rule_name!(
                         "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
                     ),
                     "SolidWorks sketch-input marker has inconsistent feature ownership",
                 ),
                 MarkerFault::Links => (
+                    Check::NativeLinks,
                     cadmpeg_ir::rule_name!(
                         "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
                     ),
@@ -234,7 +236,7 @@ fn validate_loaded(
             };
             findings.push(Finding {
                 entity: Some(entity.id().to_owned()),
-                ..Finding::new(Check::NativeLinks, rule, Severity::Error, message.into())
+                ..Finding::new(check, rule, Severity::Error, message.into())
             });
         }
     }
