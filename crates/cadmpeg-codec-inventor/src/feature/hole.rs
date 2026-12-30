@@ -15,9 +15,7 @@ use super::{
 use crate::label::PmDcFeatureLabel;
 use crate::sketch::PmDcTransform;
 
-pub(super) const CENTERS_TYPE: [u8; 16] = [
-    0xb1, 0x22, 0x65, 0x93, 0xd2, 0x11, 0x53, 0x59, 0xa0, 0x00, 0x21, 0x80, 0x36, 0x03, 0xc8, 0xc9,
-];
+pub(super) use crate::pmdc::class_offsets::CENTERS_TYPE;
 pub(super) fn termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,

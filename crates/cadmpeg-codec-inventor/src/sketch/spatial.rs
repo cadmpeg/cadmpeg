@@ -51,9 +51,7 @@ pub(crate) const WORK_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xc
 
 pub(crate) const POINT_TYPE: [u8; 16] = WORK_POINT_TYPE;
 
-pub(crate) const WORK_AXIS_TYPE: [u8; 16] = [
-    0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
-];
+pub(crate) use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
 
 pub(crate) const LINE_TYPE: [u8; 16] = WORK_AXIS_TYPE;
 

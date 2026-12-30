@@ -1012,3 +1012,22 @@ fn owner_listed_by_two_tolerance_features_gives_no_target() {
     );
     assert!(has_note(&outcome, InventorLossCode::PmiTargetUnresolved));
 }
+
+#[test]
+fn malformed_annotation_relation_records_ordinal_and_error_detail() {
+    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT], Some(COLLECTION_AT)));
+    let bad_ordinal = 999_u32;
+    fixture.put(bad_ordinal, SIZE_RELATION, vec![0_u8; 2]);
+    let (_targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
+    let malformed = outcome
+        .malformed
+        .iter()
+        .find(|entry| entry.record_ordinal == bad_ordinal)
+        .expect("expected malformed entry for bad SIZE_RELATION");
+    let static_only = "annotation relation is outside the established grammar";
+    assert!(
+        malformed.detail.starts_with(static_only) && malformed.detail.len() > static_only.len(),
+        "expected underlying CodecError detail appended, got {:?}",
+        malformed.detail
+    );
+}

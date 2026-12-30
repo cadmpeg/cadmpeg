@@ -1945,8 +1945,9 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
         ));
-        losses.extend(crate::sketch::curve::native_losses_of(
-            &sketch_inventory,
+        losses.extend(crate::sketch::curve::losses_from_summary(
+            &unresolved.native_curve_summary,
+            &sketch_inventory.entities,
             (delivered >= DecodeDepth::Design).then_some(&unresolved.stated_sketch_records),
         ));
         losses.extend(crate::sketch::curve::midpoint_loss(
@@ -2801,6 +2802,7 @@ struct UnresolvedDesign {
     native_spline_points: usize,
     native_midpoints: usize,
     stated_sketch_records: std::collections::HashSet<String>,
+    native_curve_summary: crate::sketch::curve::NativeCurveSummary,
     projected_text_members: Vec<(String, u32)>,
     projected_text_count: usize,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2932,6 +2934,7 @@ fn project_design(
             native_spline_points: sketches.native_spline_points,
             native_midpoints: sketches.native_midpoints,
             stated_sketch_records: std::mem::take(&mut sketches.stated_records),
+            native_curve_summary: std::mem::take(&mut sketches.native_curve_summary),
             projected_text_members: sketches.reads.projected_text_members.clone(),
             projected_text_count: sketches.reads.texts.len(),
             extrusion_losses: features.extrusion_losses,

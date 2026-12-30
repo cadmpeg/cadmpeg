@@ -106,7 +106,7 @@ struct Joins {
     failed_intents: HashSet<u32>,
     failed_items: HashSet<u32>,
     failed_sources: HashSet<u32>,
-    malformed: Vec<(u32, &'static str)>,
+    malformed: Vec<(u32, String)>,
 }
 
 fn reference_at(
@@ -156,10 +156,10 @@ impl Joins {
         match record.type_id {
             SIZE_RELATION | FACE_RELATION | PAIR_RELATION => match relation(segment, payload) {
                 Ok((intent, items)) => self.items.entry(intent).or_default().extend(items),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation relation is outside the established grammar",
+                        format!("annotation relation is outside the established grammar: {error}"),
                     ));
                     if let Some(intent) =
                         reference_at(segment, payload, relation_intent_offset(segment), &[INTENT])
@@ -170,10 +170,12 @@ impl Joins {
             },
             GEOMETRY_LINK => match geometry_link(segment, payload) {
                 Ok((item, geometry)) => self.geometry.entry(item).or_default().push(geometry),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation geometry link is outside the established grammar",
+                        format!(
+                            "annotation geometry link is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(4, &[EDGE_ITEM, WORK_AXIS]) {
                         self.failed_items.insert(item);
@@ -186,10 +188,12 @@ impl Joins {
                     .entry(selector.item)
                     .or_default()
                     .push(selector),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation face selector is outside the established grammar",
+                        format!(
+                            "annotation face selector is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(4, &[GEOMETRY]) {
                         self.failed_items.insert(item);
@@ -208,10 +212,12 @@ impl Joins {
                         .entry(selector.source)
                         .or_default()
                         .push(selector),
-                    Err(_) => {
+                    Err(error) => {
                         self.malformed.push((
                             record_ordinal,
-                            "tolerance-feature face selector is outside the established grammar",
+                            format!(
+                                "tolerance-feature face selector is outside the established grammar: {error}"
+                            ),
                         ));
                         if let Some(source) = state_offset
                             .checked_sub(4)
@@ -235,10 +241,12 @@ impl Joins {
                     .entry(selector.item)
                     .or_default()
                     .push(selector),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation edge selector is outside the established grammar",
+                        format!(
+                            "annotation edge selector is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(EDGE_SELECTOR_TAIL_LEN, &[EDGE_ITEM, WORK_AXIS]) {
                         self.failed_items.insert(item);
@@ -258,10 +266,12 @@ impl Joins {
                     .entry(selector.item)
                     .or_default()
                     .push(selector),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation axis selector is outside the established grammar",
+                        format!(
+                            "annotation axis selector is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(AXIS_SELECTOR_TAIL_LEN, &[WORK_AXIS]) {
                         self.failed_items.insert(item);
@@ -272,9 +282,9 @@ impl Joins {
                 Ok(table) => {
                     self.tables.insert(record_ordinal, table);
                 }
-                Err(_) => self.malformed.push((
+                Err(error) => self.malformed.push((
                     record_ordinal,
-                    "annotation naming table is outside the established grammar",
+                    format!("annotation naming table is outside the established grammar: {error}"),
                 )),
             },
             _ => {}
@@ -312,7 +322,7 @@ struct Scope<'s, 'a, 'm> {
 pub(crate) struct Malformed {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
-    pub(crate) detail: &'static str,
+    pub(crate) detail: String,
     pub(crate) annotation: Option<PmiId>,
 }
 
@@ -351,13 +361,13 @@ impl Outcome {
         &mut self,
         segment: &Segment<'_>,
         ordinal: u32,
-        detail: &'static str,
+        detail: impl Into<String>,
         annotation: Option<PmiId>,
     ) {
         self.malformed.push(Malformed {
             segment_token: segment.token.clone(),
             record_ordinal: ordinal,
-            detail,
+            detail: detail.into(),
             annotation,
         });
     }
@@ -495,7 +505,7 @@ fn project_segment(
 ) -> Result<Vec<PmiAnnotation>, CodecError> {
     let joins = Joins::new(ctx, segment);
     for (ordinal, detail) in &joins.malformed {
-        outcome.refuse(segment, *ordinal, detail, None);
+        outcome.refuse(segment, *ordinal, detail.as_str(), None);
     }
     let mut features = HashMap::new();
     for label in labels {

@@ -1578,3 +1578,28 @@ fn trimmed_marked_regions_honor_explicit_inner_marks() {
         ]
     );
 }
+
+#[test]
+fn malformed_profile_body_records_token_ordinal_and_detail() {
+    use crate::container::InventorContainer;
+    use crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = primary_envelope_fixture_with_design_version(
+        &[],
+        &[(crate::kernel::KERNEL_RECORD_TYPE_ID, vec![0_u8; 4])],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, source) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let container = InventorContainer::open(&ctx, source).expect("container");
+    let decoded = super::decode_profile_bodies(&ctx, &container.rse).expect("decode profiles");
+    assert_eq!(decoded.undecoded, 1);
+    assert_eq!(
+        decoded.bounded.len(),
+        1,
+        "expected LossNote with segment token, ordinal, and parse error detail"
+    );
+    assert!(decoded.bounded[0].message.contains(":0:"));
+}

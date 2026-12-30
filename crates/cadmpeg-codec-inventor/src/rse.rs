@@ -1622,10 +1622,6 @@ mod tests {
 
     #[test]
     fn class_offset_brep_kernel_links_reach_their_own_reader() {
-        const KERNEL_LINK: [u8; 16] = [
-            0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
-            0x01, 0x7a,
-        ];
         let mut plain = Vec::new();
         push_fields(&mut plain, "u32:1 u16:2 u32:3");
         plain.push(0);
@@ -1639,7 +1635,7 @@ mod tests {
                 crate::test_support::test_fixtures::primary_envelope_fixture_with_brep_records(
                     &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
                     &[([0x39; 16], vec![0x27; 24])],
-                    vec![(KERNEL_LINK, marked.clone())],
+                    vec![(crate::feature::KERNEL_ENTITY_LINK_TYPE, marked.clone())],
                     major,
                     false,
                 );

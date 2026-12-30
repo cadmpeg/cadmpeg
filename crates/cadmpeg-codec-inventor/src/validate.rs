@@ -2460,27 +2460,46 @@ fn validate_ufrx(
     );
     let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
-    let joined = match joined_occurrences(ir, data) {
-        Ok(joined) => joined,
-        Err(error) => {
-            findings.push(finding(Check::NativeLinks, error.to_string(), None));
-            return Err(error);
-        }
-    };
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let members = FamilyMembers::of(data.ufrx.external_references());
+    let mut joined = HashMap::<_, JoinedOccurrences>::new();
     for occurrence in data
         .ufrx
         .occurrences()
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        let resolved = resolve(occurrence).is_some_and(|reference| {
-            !assembly_document
-                || recorded.contains(&occurrence.occurrence_id)
-                || members.allow_no_record(reference)
-        });
-        if !resolved {
+        if let Some(reference) = resolve(occurrence) {
+            let counts = joined.entry(reference.reference_id).or_default();
+            match counts.listed.checked_add(1) {
+                Some(listed) => counts.listed = listed,
+                None => {
+                    let error = CodecError::malformed("Inventor listed occurrence count overflows");
+                    findings.push(finding(Check::NativeLinks, error.to_string(), None));
+                    return Err(error);
+                }
+            }
+            let has_record = !assembly_document || recorded.contains(&occurrence.occurrence_id);
+            if has_record {
+                match counts.recorded.checked_add(1) {
+                    Some(recorded) => counts.recorded = recorded,
+                    None => {
+                        let error =
+                            CodecError::malformed("Inventor recorded occurrence count overflows");
+                        findings.push(finding(Check::NativeLinks, error.to_string(), None));
+                        return Err(error);
+                    }
+                }
+            }
+            if !has_record && !members.allow_no_record(reference) {
+                findings.push(finding(
+                    Check::NativeLinks,
+                    "Inventor UFRxDoc occurrence does not resolve to its file and assembly records"
+                        .into(),
+                    Some(occurrence.id.clone()),
+                ));
+            }
+        } else {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor UFRxDoc occurrence does not resolve to its file and assembly records"
@@ -2562,35 +2581,6 @@ fn recorded_occurrences(data: &NativeData) -> HashSet<u32> {
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
         .collect()
-}
-
-fn joined_occurrences(
-    ir: &CadIr,
-    data: &NativeData,
-) -> Result<HashMap<u32, JoinedOccurrences>, CodecError> {
-    let recorded = recorded_occurrences(data);
-    let assembly_document = is_assembly_document(ir);
-    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
-    let mut joined = HashMap::<_, JoinedOccurrences>::new();
-    for occurrence in data
-        .ufrx
-        .occurrences()
-        .iter()
-        .filter(|occurrence| !occurrence.is_document_entry())
-    {
-        if let Some(reference) = resolve(occurrence) {
-            let counts = joined.entry(reference.reference_id).or_default();
-            counts.listed = counts.listed.checked_add(1).ok_or_else(|| {
-                CodecError::malformed("Inventor listed occurrence count overflows")
-            })?;
-            if !assembly_document || recorded.contains(&occurrence.occurrence_id) {
-                counts.recorded = counts.recorded.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("Inventor recorded occurrence count overflows")
-                })?;
-            }
-        }
-    }
-    Ok(joined)
 }
 
 /// The occurrences that the references declare and no table entry joins. Each unread table

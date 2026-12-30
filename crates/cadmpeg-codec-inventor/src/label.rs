@@ -14,9 +14,7 @@ use crate::pmdc::{reference_list, type_id_string, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
-pub(crate) const FEATURE_LABEL_TYPE: [u8; 16] = [
-    0x2b, 0xa4, 0x48, 0x2b, 0xd2, 0x11, 0x58, 0x64, 0x60, 0x00, 0x74, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
-];
+pub(crate) use crate::pmdc::class_offsets::FEATURE_LABEL_TYPE;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PmDcLinkedHeader {

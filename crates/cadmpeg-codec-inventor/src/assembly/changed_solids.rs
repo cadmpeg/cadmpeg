@@ -75,6 +75,7 @@ pub(crate) struct ChangedSolids {
     pub(crate) unjoined_descriptors: usize,
     pub(crate) unjoined_bodies: usize,
     pub(crate) unknown_entries: usize,
+    pub(crate) issues: Vec<crate::record_issue::RecordIssue>,
 }
 
 pub(crate) fn joins(
@@ -146,13 +147,30 @@ pub(crate) fn joins(
                             }
                         }
                     }
-                    Ok(None) | Err(_) => {
+                    Ok(None) => {
                         result.unjoined_bodies =
                             result.unjoined_bodies.checked_add(1).ok_or_else(|| {
                                 CodecError::malformed(
                                     "Inventor changed solid unjoined body count overflows",
                                 )
                             })?;
+                    }
+                    Err(error) => {
+                        result.unjoined_bodies =
+                            result.unjoined_bodies.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor changed solid unjoined body count overflows",
+                                )
+                            })?;
+                        crate::record_issue::RecordIssue::admit(
+                            ctx,
+                            &mut result.issues,
+                            crate::record_issue::RecordIssueFamily::Assembly,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor changed solid issue",
+                            error,
+                        )?;
                     }
                 }
             } else if record.type_id == WELDMENT_RECORD_TYPE {
@@ -630,5 +648,32 @@ mod tests {
     fn two_bodies_sharing_one_key_keep_the_stream_native() {
         let keys = [(Some(7), body("7a")), (Some(7), body("7b"))];
         assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
+    }
+
+    #[test]
+    fn malformed_changed_solid_records_issue_with_ordinal_and_detail() {
+        use crate::container::InventorContainer;
+        use crate::test_support::test_fixtures::primary_envelope_fixture_with_amdc_design_version;
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let bytes = primary_envelope_fixture_with_amdc_design_version(
+            &[],
+            &[(PARTICIPANT_BODY_TYPE, vec![0_u8; 4])],
+            22,
+        );
+        let arena = DecodeArena::new();
+        let (ctx, source) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                .expect("context");
+        let container = InventorContainer::open(&ctx, source).expect("container");
+        let joined = joins(&ctx, &container.rse).expect("joins");
+        assert_eq!(joined.unjoined_bodies, 1);
+        assert_eq!(
+            joined.issues.len(),
+            1,
+            "expected RecordIssue for malformed participant body"
+        );
+        assert_eq!(joined.issues[0].record_ordinal, 0);
+        assert!(!joined.issues[0].detail.is_empty());
     }
 }
