@@ -371,8 +371,8 @@ fn face_loop_participant_control_checks_symmetric_group_links() {
     let participant_type = type_id_string(FACE_LOOP_PARTICIPANT_TYPE);
     let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
     let alt_group_type = type_id_string(FACE_LOOP_ALT_GROUP_TYPE);
-    let face_type = type_id_string(crate::feature::FACE_ITEM_TYPE);
-    let edge_type = type_id_string(crate::feature::EDGE_ITEM_TYPE);
+    let face_type = type_id_string(crate::pmdc::class_offsets::FACE_ITEM_TYPE);
+    let edge_type = type_id_string(crate::pmdc::class_offsets::EDGE_ITEM_TYPE);
     let type_at = |ordinal: u32| match ordinal {
         8 => Some(participant_type.as_str()),
         9 => Some(group_type.as_str()),

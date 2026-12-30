@@ -1173,23 +1173,9 @@ pub(super) fn project<'s>(
 }
 
 fn first_body(operation: &mut FeatureOperation) {
-    let boolean = match operation {
-        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
-        _ => match operation.solid_output_mut() {
-            Some(output) => &mut output.boolean,
-            None => return,
-        },
-    };
-    if !matches!(
-        boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ) {
+    if operation.promote_leading_new_body().is_none() {
         return;
     }
-    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
