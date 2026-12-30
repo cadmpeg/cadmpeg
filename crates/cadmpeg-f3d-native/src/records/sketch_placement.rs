@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch visibility, placement and the frame a sketch is placed on.
 
-use super::feature::scope_layout::sole;
 use super::identity::{
     require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
 };

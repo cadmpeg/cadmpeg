@@ -18,7 +18,6 @@ use crate::design::decode::scopes::base_feature::{
     BODY_TO_COMPONENT_TYPE_GUID, PASTE_BODIES_TYPE_GUID,
 };
 use crate::design::decode::text::fixed_guid_end;
-use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
