@@ -3847,6 +3847,13 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
             pending.push_back(resolved);
             continue;
         }
+        if let Some(((_, _, _, standard_surfaces), _)) = &attachment {
+            keep_other_face_surface(&mut sides, standard_surfaces, |id| {
+                surface_indices
+                    .get(id)
+                    .map(|&index| &ir.geometry.surfaces[index].geometry)
+            });
+        }
         let context = IntcurveSupportContext::over_interval(sides, resolved.block.parameters.range);
         let definition = if exact_side_count == 2 {
             ProceduralCurveDefinition::Intersection {
@@ -3988,6 +3995,40 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
     }
     binding_counts.partner_supports = partner_support_blocks.len();
     Ok(binding_counts)
+}
+
+/// Where one side of `sides` alone has a surface and a pcurve, and it is the
+/// surface of one face of the edge, names the surface of the other face in the
+/// other side.
+fn keep_other_face_surface<'a>(
+    sides: &mut [IntcurveSupportSide; 2],
+    face_surfaces: &[SurfaceId; 2],
+    geometry_of: impl Fn(&SurfaceId) -> Option<&'a SurfaceGeometry>,
+) {
+    let [first, second] = sides;
+    let (exact, open) = match (&first.pcurve, &second.pcurve) {
+        (Some(_), None) => (first, second),
+        (None, Some(_)) => (second, first),
+        _ => return,
+    };
+    let Some(exact) = exact.surface.as_ref() else {
+        return;
+    };
+    let mut faces = face_surfaces.each_ref().map(|id| id == exact);
+    if faces == [false, false] {
+        let Some(exact) = geometry_of(exact) else {
+            return;
+        };
+        faces = face_surfaces.each_ref().map(|id| {
+            geometry_of(id).is_some_and(|face| same_locus_chart_shift(face, exact).is_some())
+        });
+    }
+    let other = match faces {
+        [true, false] => &face_surfaces[1],
+        [false, true] => &face_surfaces[0],
+        _ => return,
+    };
+    open.surface.get_or_insert_with(|| other.clone());
 }
 
 const CONSOLIDATED_SITE_TOLERANCE: f64 = 2e-3;
