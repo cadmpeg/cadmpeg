@@ -82,19 +82,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
     if ctx.container_only() {
         losses.extend(layer_losses);
-        if normalized_stream {
-            if let Some(unread) = neutral_unread.take() {
-                if let Some(words) = unread.nonzero_user_fields {
-                    losses.push(
-                        XtLossCode::SourceUserFieldsNotTransferred
-                            .note(PrimaryReadLosses::user_field_clause(words)),
-                    );
-                }
-                if unread.stop_offset.is_some() {
-                    losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
-                }
-            }
-        }
         return Ok(decoded(
             ctx,
             CadIr::decoded(source_meta),
@@ -113,19 +100,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     };
     if let Some((guise, from_preamble)) = non_transmit_guise {
         losses.extend(layer_losses);
-        if normalized_stream {
-            if let Some(unread) = neutral_unread.take() {
-                if let Some(words) = unread.nonzero_user_fields {
-                    losses.push(
-                        XtLossCode::SourceUserFieldsNotTransferred
-                            .note(PrimaryReadLosses::user_field_clause(words)),
-                    );
-                }
-                if unread.stop_offset.is_some() {
-                    losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
-                }
-            }
-        }
         let message = if from_preamble {
             format!(
                 "the Parasolid file declares GUISE={guise}; it is not a transmit model and \
