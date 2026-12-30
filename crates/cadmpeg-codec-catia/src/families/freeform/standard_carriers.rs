@@ -400,6 +400,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 annotations.derived(&surface.id, "geometry")?;
             }
             ResolvedJournalSurface::Extrusion {
+                directrix_arc: _,
                 source_pos,
                 directrix_pos,
                 directrix_tag,
