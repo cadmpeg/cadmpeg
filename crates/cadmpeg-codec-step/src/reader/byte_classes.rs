@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The class of each source byte, two bits per byte.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -54,8 +55,15 @@ impl ByteClasses {
         ctx: &DecodeContext<'_>,
         operation: &'static str,
     ) -> Result<Self, CodecError> {
+        let word_count = match len.checked_sub(1) {
+            Some(last) => last
+                .checked_div(BYTES_PER_WORD)
+                .and_then(|q| q.checked_add(1))
+                .ok_or_else(|| CodecError::malformed("byte class table length overflows"))?,
+            None => 0,
+        };
         Ok(Self {
-            words: ctx.alloc_filled(len.div_ceil(BYTES_PER_WORD), 0, operation)?,
+            words: ctx.alloc_filled(word_count, 0, operation)?,
             len,
         })
     }
@@ -68,8 +76,9 @@ impl ByteClasses {
         if at >= self.len {
             return None;
         }
-        let word = self.words[at / BYTES_PER_WORD];
-        Some(ByteClass::from_bits(word >> (2 * (at % BYTES_PER_WORD))))
+        let word = *self.words.get(at.checked_div(BYTES_PER_WORD)?)?;
+        let shift = u32::try_from(at.checked_rem(BYTES_PER_WORD)?.checked_mul(2)?).ok()?;
+        Some(ByteClass::from_bits(word.checked_shr(shift)?))
     }
 
     pub(super) fn claim(&mut self, range: &std::ops::Range<usize>, class: ByteClass) -> Option<()> {
@@ -77,20 +86,25 @@ impl ByteClasses {
         if start > end || end > self.len {
             return None;
         }
-        let pattern = class.bits() * LOW_BITS;
+        let pattern = class.bits().checked_mul(LOW_BITS)?;
         let mut at = start;
         while at < end {
-            let first = at % BYTES_PER_WORD;
-            let count = (BYTES_PER_WORD - first).min(end - at);
+            let first = at.checked_rem(BYTES_PER_WORD)?;
+            let count = BYTES_PER_WORD.checked_sub(first)?.min(end.checked_sub(at)?);
             let fields = if count == BYTES_PER_WORD {
                 u64::MAX
             } else {
-                ((1_u64 << (2 * count)) - 1) << (2 * first)
+                let width_shift = u32::try_from(count.checked_mul(2)?).ok()?;
+                let pos_shift = u32::try_from(first.checked_mul(2)?).ok()?;
+                1_u64
+                    .checked_shl(width_shift)?
+                    .checked_sub(1)?
+                    .checked_shl(pos_shift)?
             };
-            let word = &mut self.words[at / BYTES_PER_WORD];
+            let word = self.words.get_mut(at.checked_div(BYTES_PER_WORD)?)?;
             let empty = !(*word | (*word >> 1)) & LOW_BITS;
             *word |= pattern & (empty | (empty << 1)) & fields;
-            at += count;
+            at = at.checked_add(count)?;
         }
         Some(())
     }

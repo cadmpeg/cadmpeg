@@ -6,6 +6,8 @@
 //! parent. A trailing tie has no field once a side is stored, so it is dropped.
 //! A name that is not one of these forms is left unread.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -324,9 +326,14 @@ pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     let Some(index) = name.rfind('#') else {
         return (name, None);
     };
-    let digits = &name[index + 1..];
+    let Some(digits) = index.checked_add(1).and_then(|start| name.get(start..)) else {
+        return (name, None);
+    };
     if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        (&name[..index], Some(digits))
+        match name.get(..index) {
+            Some(stem) => (stem, Some(digits)),
+            None => (name, None),
+        }
     } else {
         (name, None)
     }
@@ -341,7 +348,7 @@ pub(crate) fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
     }
     let open = name.rfind("#[")?;
     let stem = name.get(..open).filter(|stem| !stem.is_empty())?;
-    let inner = name.get(open + 2..name.len() - 1)?;
+    let inner = name.get(open.checked_add(2)?..name.len().checked_sub(1)?)?;
     let items = split_items(inner)?;
     (!items.is_empty()).then_some((stem, items))
 }

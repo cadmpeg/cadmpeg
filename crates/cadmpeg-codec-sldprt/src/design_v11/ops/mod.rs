@@ -21,6 +21,7 @@ pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
 pub(super) mod source;
+pub(super) mod spatial_rows;
 mod surface;
 mod sweep_witness;
 mod swept;

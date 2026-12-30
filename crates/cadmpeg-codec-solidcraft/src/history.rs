@@ -14,6 +14,8 @@
 //! the retained document. A feature that made a body of the final cached
 //! state names that body; a body no feature made is unproduced.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod assembly;
 mod bind;
 mod constraints;
@@ -248,7 +250,11 @@ pub(crate) fn decode(
         for record in features {
             let feature_id = record.get("id").and_then(Value::as_u64);
             let Some(feature_id) = feature_id.filter(|id| seen.insert(*id)) else {
-                walk.tally.nameless += 1;
+                walk.tally.nameless = walk
+                    .tally
+                    .nameless
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("nameless feature count overflow"))?;
                 walk.bodies.read(None, record);
                 continue;
             };
@@ -312,16 +318,17 @@ pub(crate) fn decode(
             unread_rules,
             |()| "a configuration rule",
         );
-        ctx.charge_entities(
-            u64_from_index(
-                design.welds.len()
-                    + design.cable_routes.len()
-                    + design.motion_studies.len()
-                    + design.motion_traces.len()
-                    + design.contact_sets.len(),
-            ),
-            "solidcraft design records",
-        )?;
+        let design_records = [
+            design.welds.len(),
+            design.cable_routes.len(),
+            design.motion_studies.len(),
+            design.motion_traces.len(),
+            design.contact_sets.len(),
+        ]
+        .into_iter()
+        .try_fold(0_u64, |acc, len| acc.checked_add(u64_from_index(len)))
+        .ok_or_else(|| malformed("solidcraft design record count overflow"))?;
+        ctx.charge_entities(design_records, "solidcraft design records")?;
         let unread_joints = assembled.unread_joints || unread_sections.remove("assembly");
         let (folders, unread_timeline_groups) = timeline_folders(document, &walk.order);
         if unread_timeline_groups {
@@ -425,14 +432,13 @@ impl Tally {
     /// Whether the document holds history content that no record of the design
     /// states.
     fn unread(&self) -> bool {
-        self.nameless
-            + self.omitted.len()
-            + self.curves
-            + self.dropped_constraints
-            + self.planes
-            + self.parameters_undecoded
-            + self.unlinked_parameters
-            > 0
+        self.nameless > 0
+            || !self.omitted.is_empty()
+            || self.curves > 0
+            || self.dropped_constraints > 0
+            || self.planes > 0
+            || self.parameters_undecoded > 0
+            || self.unlinked_parameters > 0
     }
 
     fn losses(&self) -> Vec<LossNote> {
@@ -482,7 +488,7 @@ impl Tally {
                 self.selections
             )));
         }
-        if self.native_constraints + self.dropped_constraints > 0 {
+        if self.native_constraints > 0 || self.dropped_constraints > 0 {
             losses.push(SolidcraftLossCode::SketchConstraintNative.note(format!(
                 "{} sketch constraints have no neutral family and are native relations{}",
                 self.native_constraints,
@@ -749,7 +755,11 @@ impl Walk<'_, '_> {
                 };
                 let operation = inputs.operation(kind, record);
                 if operation.is_some() {
-                    self.tally.selections += inputs.unread.get();
+                    self.tally.selections = self
+                        .tally
+                        .selections
+                        .checked_add(inputs.unread.get())
+                        .ok_or_else(|| malformed("selection count overflow"))?;
                     let omitted = inputs.omitted.into_inner();
                     if !omitted.is_empty() {
                         self.tally.omitted.push(Omitted {
@@ -762,7 +772,11 @@ impl Walk<'_, '_> {
             }
         };
         let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
-        self.tally.rounded_counts += rounded;
+        self.tally.rounded_counts = self
+            .tally
+            .rounded_counts
+            .checked_add(rounded)
+            .ok_or_else(|| malformed("rounded count overflow"))?;
         self.tally.unit_param_assumed |= unit_param;
         self.tally.power_sign_assumed |= power_sign;
         let formulas = self.scope.take_formulas();
@@ -793,15 +807,27 @@ impl Walk<'_, '_> {
                         .count(),
                     _ => 0,
                 });
-                self.tally.selections += unread_bodies + unread_profile;
+                self.tally.selections = self
+                    .tally
+                    .selections
+                    .checked_add(unread_bodies)
+                    .and_then(|total| total.checked_add(unread_profile))
+                    .ok_or_else(|| malformed("selection count overflow"))?;
                 self.formulas.push((key.clone(), formulas));
                 operation
             }
             None => {
                 if TYPED.contains(&kind) {
-                    self.tally.unresolved += 1;
+                    self.tally.unresolved = self
+                        .tally
+                        .unresolved
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("unresolved feature count overflow"))?;
                 }
-                *self.tally.native.entry(kind.to_owned()).or_default() += 1;
+                let entry = self.tally.native.entry(kind.to_owned()).or_default();
+                *entry = entry
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("native feature count overflow"))?;
                 let make::Stated { options, omitted } =
                     make::options(record, &["id", "name", "type", "suppressed"]);
                 if !omitted.is_empty() {
@@ -855,7 +881,11 @@ impl Walk<'_, '_> {
             .and_then(|plane| plane.get("migrated"))
             .is_some();
         if frame.is_none() {
-            self.tally.planes += 1;
+            self.tally.planes = self
+                .tally
+                .planes
+                .checked_add(1)
+                .ok_or_else(|| malformed("plane count overflow"))?;
         }
         let mut placed: Construction<kinds::Frame> = Construction::default();
         match frame.as_ref().and_then(make::frame_value) {
@@ -887,10 +917,11 @@ impl Walk<'_, '_> {
             .get("curves")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
-        self.ctx.charge_entities(
-            u64_from_index(curves.len() + points.len()),
-            "solidcraft sketch",
-        )?;
+        let sketch_records = u64_from_index(curves.len())
+            .checked_add(u64_from_index(points.len()))
+            .ok_or_else(|| malformed("solidcraft sketch record count overflow"))?;
+        self.ctx
+            .charge_entities(sketch_records, "solidcraft sketch")?;
         self.ir.design.sketches.push(Sketch::new(
             sketch_id.clone(),
             make::feature_id(key),
@@ -911,7 +942,11 @@ impl Walk<'_, '_> {
                 .and_then(Value::as_str)
                 .zip(sketch::curve_geometry(curve, &points));
             let Some((curve_id, geometry)) = entity else {
-                self.tally.curves += 1;
+                self.tally.curves = self
+                    .tally
+                    .curves
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("curve count overflow"))?;
                 continue;
             };
             let flag = |name: &str| curve.get(name).and_then(Value::as_bool) == Some(true);
@@ -985,7 +1020,11 @@ impl Walk<'_, '_> {
                 continue;
             }
             let Some(position) = make::point2(point.pos) else {
-                self.tally.curves += 1;
+                self.tally.curves = self
+                    .tally
+                    .curves
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("curve count overflow"))?;
                 continue;
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
@@ -1034,9 +1073,21 @@ impl Walk<'_, '_> {
         for name in relations.driven {
             self.owners.entry(name).or_insert(feature_id);
         }
-        self.tally.native_constraints += relations.native;
-        self.tally.dropped_constraints += relations.dropped;
-        self.tally.unlinked_parameters += relations.unlinked_params;
+        self.tally.native_constraints = self
+            .tally
+            .native_constraints
+            .checked_add(relations.native)
+            .ok_or_else(|| malformed("native constraint count overflow"))?;
+        self.tally.dropped_constraints = self
+            .tally
+            .dropped_constraints
+            .checked_add(relations.dropped)
+            .ok_or_else(|| malformed("dropped constraint count overflow"))?;
+        self.tally.unlinked_parameters = self
+            .tally
+            .unlinked_parameters
+            .checked_add(relations.unlinked_params)
+            .ok_or_else(|| malformed("unlinked parameter count overflow"))?;
         self.tally
             .omitted
             .extend(relations.omitted.into_iter().map(|(name, fields)| Omitted {
@@ -1127,13 +1178,25 @@ fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
     let reference = |name: &str| ParameterRef::new(RefTarget::Parameter(make::parameter_id(name)));
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut placed = Vec::new();
-    let mut at = 0;
-    while let Some(start) = text[at..].find(word).map(|offset| at + offset) {
-        at = text[start..]
+    let mut at = 0_usize;
+    while let Some(tail) = text.get(at..) {
+        let Some(offset) = tail.find(word) else {
+            break;
+        };
+        let Some(start) = at.checked_add(offset) else {
+            break;
+        };
+        let Some(after_start) = text.get(start..) else {
+            break;
+        };
+        at = after_start
             .find(|c| !word(c))
-            .map_or(text.len(), |offset| start + offset);
-        if references.contains(&text[start..at]) {
-            placed.push((start..at, reference(&text[start..at])));
+            .and_then(|end_off| start.checked_add(end_off))
+            .unwrap_or(text.len());
+        if let Some(span) = text.get(start..at) {
+            if references.contains(span) {
+                placed.push((start..at, reference(span)));
+            }
         }
     }
     Expression::source(
@@ -1191,10 +1254,12 @@ impl Walk<'_, '_> {
                     .map(move |held| (feature.clone(), held))
             })
             .collect();
-        self.ctx.charge_entities(
-            u64_from_index(records.len() + dimensions.len() + formulas.len()),
-            "solidcraft parameters",
-        )?;
+        let parameter_records = [records.len(), dimensions.len(), formulas.len()]
+            .into_iter()
+            .try_fold(0_u64, |acc, len| acc.checked_add(u64_from_index(len)))
+            .ok_or_else(|| malformed("solidcraft parameter record count overflow"))?;
+        self.ctx
+            .charge_entities(parameter_records, "solidcraft parameters")?;
         let mut positions: BTreeMap<Option<String>, u32> = BTreeMap::new();
         let mut position = |owner: Option<String>| -> Result<u32, CodecError> {
             let next = positions.entry(owner).or_insert(0);
@@ -1216,7 +1281,11 @@ impl Walk<'_, '_> {
             let (value, node) = match self.scope.definition(name) {
                 Some((value, kind, node)) => (Some((value, kind)), node),
                 None => {
-                    self.tally.parameters_undecoded += 1;
+                    self.tally.parameters_undecoded = self
+                        .tally
+                        .parameters_undecoded
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("undecoded parameter count overflow"))?;
                     (None, None)
                 }
             };
@@ -1285,7 +1354,11 @@ impl Walk<'_, '_> {
             });
         }
         let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
-        self.tally.rounded_counts += rounded;
+        self.tally.rounded_counts = self
+            .tally
+            .rounded_counts
+            .checked_add(rounded)
+            .ok_or_else(|| malformed("rounded count overflow"))?;
         self.tally.unit_param_assumed |= unit_param;
         self.tally.power_sign_assumed |= power_sign;
         for (feature, (id, formula)) in formulas {
@@ -1525,7 +1598,11 @@ fn timeline_folders(
             unread = true;
             continue;
         };
-        if usize::try_from(last - first).ok() != Some(indices.len() - 1) {
+        if last
+            .checked_sub(first)
+            .and_then(|span| usize::try_from(span).ok())
+            != indices.len().checked_sub(1)
+        {
             unread = true;
             continue;
         }

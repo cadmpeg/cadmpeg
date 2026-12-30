@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML detection and parsing for ISO 23952 QIF documents.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +11,8 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use roxmltree::Node;
 
 use crate::dialect::{QIF2_NAMESPACE, QIF3_NAMESPACE};
+use crate::model::QifExchangeDocument;
+use crate::xml_exchange;
 
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const ROOT_LOCAL_NAME: &str = "QIFDocument";
@@ -241,6 +244,7 @@ pub(crate) struct QifDocument {
     pub(crate) product: QifProduct,
     pub(crate) pmi: QifPmiInventory,
     pub(crate) metrology: QifMetrologyInventory,
+    pub(crate) exchange: QifExchangeDocument,
     pub(crate) inventory_capped: bool,
 }
 
@@ -392,6 +396,10 @@ pub(crate) fn parse_qif_document(
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
                 parsed.metrology.sections.insert("resources");
             }
+            "Statistics" => {
+                push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
+                parsed.metrology.sections.insert("statistics");
+            }
             "Rules" => {
                 push_unique_capped(&mut parsed.sections, name, &mut parsed.inventory_capped);
                 parsed.metrology.sections.insert("rules");
@@ -401,6 +409,8 @@ pub(crate) fn parse_qif_document(
             }
         }
     }
+
+    parsed.exchange = xml_exchange::parse_exchange_document(root, bytes);
 
     Ok(parsed)
 }

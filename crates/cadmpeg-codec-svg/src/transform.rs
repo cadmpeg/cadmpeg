@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! W3C SVG 2D affine transforms and exact conic/arc transformation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::portable::Portable;
@@ -530,8 +532,8 @@ fn eval_transformed_ellipse(c: [f64; 2], up: [f64; 2], vp: [f64; 2], theta: f64)
 }
 
 fn orient_ccw_range(start: f64, mid: f64, end: f64) -> (f64, f64, bool) {
-    let d_mid = (mid - start).rem_euclid(TAU);
-    let d_end = (end - start).rem_euclid(TAU);
+    let d_mid = f64::rem_euclid(mid - start, TAU);
+    let d_end = f64::rem_euclid(end - start, TAU);
     if d_mid <= d_end {
         (start, end, false)
     } else {

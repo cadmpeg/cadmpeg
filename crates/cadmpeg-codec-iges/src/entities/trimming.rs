@@ -5475,12 +5475,18 @@ pub(super) fn project(
                 dependencies,
                 fallback_singles,
             } => {
-                let committed = if commit_session.commit_model(draft)?.is_ok() {
-                    true
-                } else if let Some(sheet_draft) = sheet_fallback {
-                    commit_session.commit_model(*sheet_draft)?.is_ok()
+                let committed = if sheet_fallback {
+                    match commit_session.commit_model_or_return(draft)? {
+                        Ok(()) => true,
+                        Err((mut draft, _)) => {
+                            for body in &mut draft.geometry_mut().bodies {
+                                body.kind = cadmpeg_ir::topology::BodyKind::Sheet;
+                            }
+                            commit_session.commit_model(draft)?.is_ok()
+                        }
+                    }
                 } else {
-                    false
+                    commit_session.commit_model(draft)?.is_ok()
                 };
                 if committed {
                     let stem = crate::ids::Stem::directory(anchor_sequence);

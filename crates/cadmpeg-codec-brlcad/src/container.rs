@@ -2,6 +2,8 @@
 //! BRL-CAD v4 and v5 container detection, opening, and `cadmpeg inspect`
 //! summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -76,7 +78,7 @@ pub(crate) fn summary(root: View<'_>) -> Result<ContainerSummary, CodecError> {
     let opened = open(root)?;
     match opened {
         OpenedBrlcad::V5 { parsed, losses } => Ok(summary_v5(&parsed, losses)),
-        OpenedBrlcad::V4 { parsed, losses } => Ok(summary_v4(&parsed, losses)),
+        OpenedBrlcad::V4 { parsed, losses } => summary_v4(&parsed, losses),
     }
 }
 
@@ -195,7 +197,7 @@ fn summary_v5(parsed: &ParsedV5, losses: Vec<LossNote>) -> ContainerSummary {
     )
 }
 
-fn summary_v4(parsed: &ParsedV4, losses: Vec<LossNote>) -> ContainerSummary {
+fn summary_v4(parsed: &ParsedV4, losses: Vec<LossNote>) -> Result<ContainerSummary, CodecError> {
     let mut declared = vec![
         (cadmpeg_core::nonblank_const!("version"), "4".to_owned()),
         (
@@ -232,7 +234,9 @@ fn summary_v4(parsed: &ParsedV4, losses: Vec<LossNote>) -> ContainerSummary {
         }
         let mut attrs = BTreeMap::new();
         attrs.insert("granule_count".to_owned(), count.to_string());
-        let byte_size = count.checked_mul(GRANULE_LEN).unwrap_or(GRANULE_LEN);
+        let byte_size = u64_from_index(count)
+            .checked_mul(u64_from_index(GRANULE_LEN))
+            .ok_or_else(|| CodecError::Malformed("BRL-CAD v4 granule byte size overflow".into()))?;
         entries.push(ContainerEntry {
             name: kind_label.to_owned(),
             role: if kind_label == "ID_FREE" || kind_label == "EMPTY" {
@@ -240,7 +244,7 @@ fn summary_v4(parsed: &ParsedV4, losses: Vec<LossNote>) -> ContainerSummary {
             } else {
                 ContainerRole::ModelData
             },
-            storage: EntryStorage::verbatim(VerbatimLabel::None, u64_from_index(byte_size)),
+            storage: EntryStorage::verbatim(VerbatimLabel::None, byte_size),
             attributes: attrs,
         });
     }
@@ -254,13 +258,13 @@ fn summary_v4(parsed: &ParsedV4, losses: Vec<LossNote>) -> ContainerSummary {
         parsed.unit.as_str()
     )];
 
-    ContainerSummary::new(
+    Ok(ContainerSummary::new(
         dialect::layers(BrlcadDialect::V4, declared),
         ContainerKind::Binary,
         entries,
         losses,
         notes,
-    )
+    ))
 }
 
 fn bot_mode_label(mode: u8) -> &'static str {

@@ -620,7 +620,7 @@ impl CarrierTables {
 
 #[derive(Default)]
 pub(super) struct B2RevolutionMap {
-    pub(super) by_pos: HashMap<usize, (NurbsSurface, RationalArc)>,
+    pub(super) by_pos: HashMap<usize, (SolvedSurfaceGeometry, RationalArc)>,
     /// The offset of the class-`2d` record of each surface, and the turn of
     /// the surface.
     pub(super) by_face_surface: HashMap<SurfaceId, (usize, RationalArc)>,
@@ -671,7 +671,10 @@ pub(super) fn resolve_b2_revolutions(
         if let Some(decoded) =
             resolver.decode_revolution(carrier_index, record, None, refusal, 0)?
         {
-            by_pos.insert(record.byte_offset(), decoded);
+            by_pos.insert(
+                record.byte_offset(),
+                (SolvedSurfaceGeometry::Nurbs(decoded.0), decoded.1),
+            );
         }
     }
     let mut by_face_surface = HashMap::new();
@@ -720,6 +723,9 @@ pub(in crate::families::freeform) struct WrapperLookup<'a> {
     /// Returns the immediately preceding record when `reference` is backward
     /// distance 1 and physically contiguous with the wrapper record.
     pub(super) prev_contiguous: &'a dyn Fn(AllocationReference) -> Option<&'a ConsolidatedRecord>,
+    /// Whether the contiguous `0x37` `0x88` branch accepts a mapped `A:0x32`
+    /// carrier without the `+2` extended sheet trailer.
+    pub(super) allow_unextended_mapped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1083,6 +1089,24 @@ fn extended_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<S
     .then_some(SurfaceWrapper::ExtendedRolling(target))
 }
 
+fn mapped_prev_a32(
+    lookup: &WrapperLookup<'_>,
+    record: &ConsolidatedRecord,
+) -> Option<crate::families::a5a8::records::A5FreeformCurve> {
+    let jet = crate::families::a5a8::records::a5_rolling_curve_from_record_in_sources(
+        lookup.data,
+        lookup.sources,
+        record,
+        true,
+        None,
+    )?;
+    let valid = match jet.extended_v_end {
+        Some(extended) => extended == jet.chart_v_end,
+        None => lookup.allow_unextended_mapped && jet.has_scalar_map,
+    };
+    valid.then_some(jet)
+}
+
 fn mapped_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<SurfaceWrapper> {
     if bytes.first() != Some(&0x88) {
         return None;
@@ -1104,7 +1128,7 @@ fn mapped_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<Sur
                     [0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5],
                 ) = bytes.get(at..)
                 {
-                    if zero == [0; 8] && extended_a32(lookup, carrier, true).is_some() {
+                    if zero == [0; 8] && mapped_prev_a32(lookup, carrier).is_some() {
                         return Some(SurfaceWrapper::MappedRolling {
                             target,
                             referenced: false,
@@ -1244,7 +1268,7 @@ pub(in crate::families::freeform) fn parse_surface_wrapper(
                     matches!(
                         (r.family(), r.class()),
                         (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x20)
-                            | (ConsolidatedFamily::B, 0x18)
+                            | (ConsolidatedFamily::B, 0x18 | 0x1a)
                     )
                 });
                 if guide_ok && profile_ok {
@@ -1316,6 +1340,7 @@ pub(super) fn unwrap_surface_alias_record<'a>(
                     sources,
                     resolve: &resolve,
                     prev_contiguous: &prev_contiguous,
+                    allow_unextended_mapped: true,
                 };
                 let wrapper = parse_surface_wrapper(carrier.class(), &payload, &lookup)?;
                 if let SurfaceWrapper::UnverifiedFirstRef { class, .. } = wrapper {
@@ -1408,9 +1433,7 @@ impl StatedCarriers<'_> {
                         self.sources,
                         carrier,
                         refusal,
-                    )
-                    .ok()
-                    .flatten()
+                    )?
                     .map(|surface| surface.geometry)
                     {
                         Some(nurbs) => Some(nurbs),
@@ -1431,7 +1454,7 @@ impl StatedCarriers<'_> {
                 }))
             }
             (ConsolidatedFamily::B, 0x27 | 0x39) => Ok(carrier
-                .payload_bytes(self.data, self.sources)
+                .payload_bytes_charged(self.ctx, self.data, self.sources, "catia_carrier_payload")?
                 .and_then(|payload| plane_record(&payload))
                 .map(|(plane, _)| {
                     (
@@ -1440,7 +1463,7 @@ impl StatedCarriers<'_> {
                     )
                 })),
             (ConsolidatedFamily::B, 0x28) => Ok(carrier
-                .payload_bytes(self.data, self.sources)
+                .payload_bytes_charged(self.ctx, self.data, self.sources, "catia_carrier_payload")?
                 .and_then(|payload| CylinderChart::read(&payload))
                 .map(|cylinder| {
                     (
@@ -1482,6 +1505,8 @@ impl StatedCarriers<'_> {
         }
     }
 }
+
+type SweptProfile<'a> = (usize, &'a ConsolidatedRecord, Option<[f64; 2]>);
 
 pub(super) struct CarrierResolver<'a> {
     ctx: &'a DecodeContext<'a>,
@@ -1589,7 +1614,7 @@ impl<'a> CarrierResolver<'a> {
             (ConsolidatedFamily::B, 0x3d) => Ok(self
                 .decode_surface_copy(carrier_index, carrier, chart, refusal, depth)?
                 .map(|(moved, _)| ResolvedJournalSurface::Solved(moved))),
-            (ConsolidatedFamily::B, 0x40) => Ok(self.decode_ruled(carrier, chart)),
+            (ConsolidatedFamily::B, 0x40) => self.decode_ruled(carrier, chart),
             (ConsolidatedFamily::A, 0x39) => Ok(self.decode_guide(carrier, chart).map(|surface| {
                 ResolvedJournalSurface::Solved(SolvedSurfaceGeometry::Nurbs(surface))
             })),
@@ -1721,7 +1746,7 @@ impl<'a> CarrierResolver<'a> {
             }
             (ConsolidatedFamily::B, 0x40) => {
                 Ok(self
-                    .decode_ruled(carrier, chart)
+                    .decode_ruled(carrier, chart)?
                     .and_then(|resolved| match resolved {
                         ResolvedJournalSurface::Solved(geometry) => {
                             Some((geometry, ConsolidatedCarrierChart::Identity))
@@ -1741,7 +1766,13 @@ impl<'a> CarrierResolver<'a> {
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart)>, CodecError> {
-        let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
+        let Some(payload) = carrier.payload_bytes_charged(
+            self.ctx,
+            self.data,
+            self.sources,
+            "catia_carrier_payload",
+        )?
+        else {
             return Ok(None);
         };
         let mut at = 0;
@@ -1916,7 +1947,13 @@ impl<'a> CarrierResolver<'a> {
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<ResolvedJournalSurface>, CodecError> {
-        let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
+        let Some(payload) = carrier.payload_bytes_charged(
+            self.ctx,
+            self.data,
+            self.sources,
+            "catia_carrier_payload",
+        )?
+        else {
             return Ok(None);
         };
         let mut at = usize::from(payload.first() == Some(&0x81));
@@ -1960,7 +1997,8 @@ impl<'a> CarrierResolver<'a> {
             (ordinals, [v_lim0, v_lim1]),
             chart,
             refusal,
-        ) else {
+        )?
+        else {
             return Ok(None);
         };
 
@@ -2000,7 +2038,7 @@ impl<'a> CarrierResolver<'a> {
         (ordinals, offsets): ([u32; 2], [f64; 2]),
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
-    ) -> Option<(usize, &'a ConsolidatedRecord, Option<[f64; 2]>)> {
+    ) -> Result<Option<SweptProfile<'a>>, CodecError> {
         let resolve = |origin, reference| {
             let record = self.journal.resolve_reference(origin, reference)?;
             let index = self
@@ -2008,7 +2046,9 @@ impl<'a> CarrierResolver<'a> {
                 .index(record.source_index(), record.source_range().start)?;
             Some((index, record))
         };
-        let (mut index, mut record) = resolve(carrier_index, profile)?;
+        let Some((mut index, mut record)) = resolve(carrier_index, profile) else {
+            return Ok(None);
+        };
         let mut wrapped = false;
         let mut stated = None;
         let mut sampled = None;
@@ -2016,35 +2056,57 @@ impl<'a> CarrierResolver<'a> {
             if !matches!(record.class(), 0x24 | 0x25) {
                 break;
             }
-            let payload = record.payload_bytes(self.data, self.sources)?;
+            let Some(payload) = record.payload_bytes_charged(
+                self.ctx,
+                self.data,
+                self.sources,
+                "catia_carrier_payload",
+            )?
+            else {
+                return Ok(None);
+            };
             let mut at = 1;
-            let target = allocation_reference(&payload, &mut at)?;
-            match (payload.first()?, record.class()) {
-                (0x81, _) => {
-                    match parse_24_range(payload.get(at..)?) {
+            let Some(target) = allocation_reference(&payload, &mut at) else {
+                return Ok(None);
+            };
+            match (payload.first(), record.class()) {
+                (Some(0x81), _) => {
+                    let Some(rest) = payload.get(at..) else {
+                        return Ok(None);
+                    };
+                    match parse_24_range(rest) {
                         Parsed24Range::Explicit(range) => stated = stated.or(Some(range)),
                         Parsed24Range::Absent => {}
-                        Parsed24Range::Invalid => return None,
+                        Parsed24Range::Invalid => return Ok(None),
                     }
                     wrapped = true;
                 }
-                (0x82, 0x25) => {
-                    crate::families::consolidated::records::class25::parse(&payload)?;
+                (Some(0x82), 0x25) => {
+                    if crate::families::consolidated::records::class25::parse(&payload).is_none() {
+                        return Ok(None);
+                    }
                     sampled = Some(record.byte_offset());
                 }
-                _ => return None,
+                _ => return Ok(None),
             }
-            (index, record) = resolve(index, target)?;
+            let Some((next_index, next_record)) = resolve(index, target) else {
+                return Ok(None);
+            };
+            (index, record) = (next_index, next_record);
         }
         let lane = match (self.compact_jets.get(&record.byte_offset()), record.class()) {
-            (Some(jet), _) => Some(KnotLane {
-                knots: jet.sites.iter().map(|site| site.knot.get()).collect(),
-                first_active: usize::try_from(jet.extrapolation_sites).ok()?,
-            }),
-            (None, class @ (0x16 | 0x20 | 0x21)) => Some(KnotLane::read_curve(
-                &record.payload_bytes(self.data, self.sources)?,
-                class,
-            )?),
+            (Some(jet), _) => {
+                let Ok(first_active) = usize::try_from(jet.extrapolation_sites) else {
+                    return Ok(None);
+                };
+                Some(KnotLane {
+                    knots: jet.sites.iter().map(|site| site.knot.get()).collect(),
+                    first_active,
+                })
+            }
+            (None, class @ (0x16 | 0x20 | 0x21)) => record
+                .payload_bytes_charged(self.ctx, self.data, self.sources, "catia_carrier_payload")?
+                .and_then(|payload| KnotLane::read_curve(&payload, class)),
             _ => None,
         };
         let limits = match &lane {
@@ -2062,12 +2124,12 @@ impl<'a> CarrierResolver<'a> {
         };
         let range = limits.or(stated);
         if range.is_none() && !wrapped {
-            return None;
+            return Ok(None);
         }
         if let Some(map) = sampled {
             refusal.push_sampled_map_profile(map);
         }
-        Some((index, record, range))
+        Ok(Some((index, record, range)))
     }
 
     #[inline(never)]
@@ -2075,24 +2137,52 @@ impl<'a> CarrierResolver<'a> {
         &self,
         carrier: &'a ConsolidatedRecord,
         chart: Option<&LoopChart>,
-    ) -> Option<ResolvedJournalSurface> {
-        let payload = carrier.payload_bytes(self.data, self.sources)?;
+    ) -> Result<Option<ResolvedJournalSurface>, CodecError> {
+        let Some(payload) = carrier.payload_bytes_charged(
+            self.ctx,
+            self.data,
+            self.sources,
+            "catia_carrier_payload",
+        )?
+        else {
+            return Ok(None);
+        };
         if payload.first() != Some(&0x82) {
-            return None;
+            return Ok(None);
         }
         let mut at = 1;
-        let guide_ref = allocation_reference(&payload, &mut at)?;
-        let profile_ref = allocation_reference(&payload, &mut at)?;
-        let carrier_index = self
+        let Some(guide_ref) = allocation_reference(&payload, &mut at) else {
+            return Ok(None);
+        };
+        let Some(profile_ref) = allocation_reference(&payload, &mut at) else {
+            return Ok(None);
+        };
+        let Some(carrier_index) = self
             .journal
-            .index(carrier.source_index(), carrier.source_range().start)?;
-        let guide_record = self.journal.resolve_reference(carrier_index, guide_ref)?;
-        self.journal.resolve_reference(carrier_index, profile_ref)?;
-        ruled_rulings_are_valid(payload.get(at..)?)?;
-        let solved = self.decode_guide(guide_record, chart)?;
-        Some(ResolvedJournalSurface::Solved(
-            SolvedSurfaceGeometry::Nurbs(solved),
-        ))
+            .index(carrier.source_index(), carrier.source_range().start)
+        else {
+            return Ok(None);
+        };
+        let Some(guide_record) = self.journal.resolve_reference(carrier_index, guide_ref) else {
+            return Ok(None);
+        };
+        if self
+            .journal
+            .resolve_reference(carrier_index, profile_ref)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        if payload
+            .get(at..)
+            .and_then(ruled_rulings_are_valid)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .decode_guide(guide_record, chart)
+            .map(|solved| ResolvedJournalSurface::Solved(SolvedSurfaceGeometry::Nurbs(solved))))
     }
 
     /// The ruled surface of a class-`39` guide jet.
@@ -2115,7 +2205,13 @@ impl<'a> CarrierResolver<'a> {
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<(NurbsSurface, RationalArc)>, CodecError> {
-        let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
+        let Some(payload) = carrier.payload_bytes_charged(
+            self.ctx,
+            self.data,
+            self.sources,
+            "catia_carrier_payload",
+        )?
+        else {
             return Ok(None);
         };
         let mut at = 0;
@@ -2221,7 +2317,8 @@ impl<'a> CarrierResolver<'a> {
             (ordinals, [prof_lo, prof_hi]),
             chart,
             refusal,
-        ) else {
+        )?
+        else {
             return Ok(None);
         };
         let Some((profile, fit_tolerance)) =
@@ -2263,7 +2360,13 @@ impl<'a> CarrierResolver<'a> {
         }
         match (record.family(), record.class()) {
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x24 | 0x25) => {
-                let Some(dpl) = record.payload_bytes(self.data, self.sources) else {
+                let Some(dpl) = record.payload_bytes_charged(
+                    self.ctx,
+                    self.data,
+                    self.sources,
+                    "catia_carrier_payload",
+                )?
+                else {
                     return Ok(None);
                 };
                 match dpl.first().copied() {
@@ -2302,7 +2405,13 @@ impl<'a> CarrierResolver<'a> {
                 }
             }
             (ConsolidatedFamily::B, 0x0f) => {
-                let Some(payload) = record.payload_bytes(self.data, self.sources) else {
+                let Some(payload) = record.payload_bytes_charged(
+                    self.ctx,
+                    self.data,
+                    self.sources,
+                    "catia_carrier_payload",
+                )?
+                else {
                     return Ok(None);
                 };
                 Ok(decode_b2_spatial_circle_arc(&payload, explicit_range)
@@ -2320,7 +2429,13 @@ impl<'a> CarrierResolver<'a> {
                 )
             }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x21) => {
-                let Some(payload) = record.payload_bytes(self.data, self.sources) else {
+                let Some(payload) = record.payload_bytes_charged(
+                    self.ctx,
+                    self.data,
+                    self.sources,
+                    "catia_carrier_payload",
+                )?
+                else {
                     return Ok(None);
                 };
                 let Some(ChartSpline {
@@ -2328,10 +2443,17 @@ impl<'a> CarrierResolver<'a> {
                     nurbs,
                     range,
                     terminal_inferred,
+                    inferred_degree,
                 }) = ChartSpline::read(&payload)
                 else {
                     return Ok(None);
                 };
+                if inferred_degree.is_some() {
+                    refusal.push_nurbs_interiors_inferred(
+                        record.byte_offset(),
+                        [inferred_degree, None],
+                    );
+                }
                 let Some(support_record) = self.journal.resolve_reference(curve_index, support)
                 else {
                     return Ok(None);
@@ -2357,7 +2479,12 @@ impl<'a> CarrierResolver<'a> {
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x20) => {
                 if let Some(jet) = self.compact_jets.get(&record.byte_offset()) {
                     let support_record = record
-                        .payload_bytes(self.data, self.sources)
+                        .payload_bytes_charged(
+                            self.ctx,
+                            self.data,
+                            self.sources,
+                            "catia_carrier_payload",
+                        )?
                         .and_then(|payload| {
                             let mut at = 0;
                             allocation_reference(&payload, &mut at)
@@ -2393,7 +2520,13 @@ impl<'a> CarrierResolver<'a> {
                         refusal,
                     )
                 } else {
-                    let Some(payload) = record.payload_bytes(self.data, self.sources) else {
+                    let Some(payload) = record.payload_bytes_charged(
+                        self.ctx,
+                        self.data,
+                        self.sources,
+                        "catia_carrier_payload",
+                    )?
+                    else {
                         return Ok(None);
                     };
                     let Some((support_ref, pcurve, range)) =
@@ -2422,7 +2555,13 @@ impl<'a> CarrierResolver<'a> {
                 }
             }
             (ConsolidatedFamily::B, 0x19) => {
-                let Some(payload) = record.payload_bytes(self.data, self.sources) else {
+                let Some(payload) = record.payload_bytes_charged(
+                    self.ctx,
+                    self.data,
+                    self.sources,
+                    "catia_carrier_payload",
+                )?
+                else {
                     return Ok(None);
                 };
                 let mut at = 0;
@@ -2451,7 +2590,13 @@ impl<'a> CarrierResolver<'a> {
                 )
             }
             (ConsolidatedFamily::B, 0x18) => {
-                let Some(payload) = record.payload_bytes(self.data, self.sources) else {
+                let Some(payload) = record.payload_bytes_charged(
+                    self.ctx,
+                    self.data,
+                    self.sources,
+                    "catia_carrier_payload",
+                )?
+                else {
                     return Ok(None);
                 };
                 let mut at = 0;
@@ -3271,7 +3416,9 @@ pub(super) fn decode_u32_nurbs_surface(
     if record.family() != ConsolidatedFamily::A || record.class() != 0x34 {
         return Ok(None);
     }
-    let Some(payload) = record.payload_bytes(data, sources) else {
+    let Some(payload) =
+        record.payload_bytes_charged(ctx, data, sources, "catia_carrier_payload")?
+    else {
         return Ok(None);
     };
     u32_nurbs_surface(ctx, &payload, record.byte_offset(), refusal)

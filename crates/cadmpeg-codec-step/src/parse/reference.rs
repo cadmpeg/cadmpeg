@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Iterative walk of entity and external references in a Part 21 value.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use cadmpeg_core::CodecError;
 
@@ -68,7 +70,9 @@ impl<'a> References<'a, '_, '_> {
                 Value::List(values) => {
                     let child = values.get(frame.next_child);
                     if child.is_some() {
-                        frame.next_child += 1;
+                        frame.next_child = frame.next_child.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("STEP reference index overflow")
+                        })?;
                     }
                     child
                 }

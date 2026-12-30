@@ -187,6 +187,7 @@ pub(crate) mod walked_patterns;
 
 pub(crate) mod suppression;
 
+pub(crate) mod spatial_rows;
 pub(crate) mod sweeps;
 
 mod grid;

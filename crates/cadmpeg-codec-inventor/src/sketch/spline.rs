@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored planar spline arrays and exact polynomial curve forms.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
@@ -257,9 +259,10 @@ impl SplineRecord {
         {
             return Err(CurveRefusal::EndpointJoin);
         }
-        let first = usize::try_from(order[0]).map_err(|_| CurveRefusal::EndpointJoin)?;
-        let last =
-            usize::try_from(order[order.len() - 1]).map_err(|_| CurveRefusal::EndpointJoin)?;
+        let first = usize::try_from(*order.first().ok_or(CurveRefusal::EndpointJoin)?)
+            .map_err(|_| CurveRefusal::EndpointJoin)?;
+        let last = usize::try_from(*order.last().ok_or(CurveRefusal::EndpointJoin)?)
+            .map_err(|_| CurveRefusal::EndpointJoin)?;
         if references[first] == references[last] && !curve.periodic() {
             return Err(CurveRefusal::EndpointJoin);
         }

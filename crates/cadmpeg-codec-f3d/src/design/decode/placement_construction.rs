@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::placement_construction::{
-    DesignPlacementConstruction, PlacementConstructionWire,
+    supported_version, DesignPlacementConstruction, PlacementConstructionWire, PlacementFields,
 };
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -25,6 +25,8 @@ pub(crate) mod spheres;
 pub(crate) mod work_planes;
 
 pub(in crate::design::decode) const TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
+/// The oldest type version whose members are known.
+const OLDEST_VERSION: u32 = 4;
 const BASE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
 /// Whether `scope` references the record of `placement`, in the same stream.
@@ -78,7 +80,12 @@ pub(crate) fn support_frame(
 }
 
 fn stored_frame(placement: &DesignPlacementConstruction) -> Option<Located<SketchPlacementMatrix>> {
-    let fields = &placement.fields;
+    stored_matrix(&placement.fields)
+}
+
+fn stored_matrix<Ref, List>(
+    fields: &PlacementFields<Ref, List>,
+) -> Option<Located<SketchPlacementMatrix>> {
     fields.matrix.or_else(|| {
         fields
             .identity
@@ -141,13 +148,54 @@ fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     Some(view)
 }
 
+/// The view of the record `frame` behind its zero prefix. A property block,
+/// which is empty, ends the prefix where the presence byte is set.
+pub(in crate::design::decode) fn behind_properties(mut frame: View<'_>) -> Option<View<'_>> {
+    frame.seek(frame.start().checked_add(long::ZERO_PREFIX)?)?;
+    let presence = long::LEN.checked_sub(1)?;
+    zeros(&mut frame, presence.checked_sub(long::ZERO_PREFIX)?)?;
+    let present = match frame.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    (!present || frame.u32_le()? == 0).then_some(frame)
+}
+
+/// The members of a placement of type version `version`, and its base level.
+fn scan(members: View<'_>, version: u32) -> Option<(fields::BorrowedFields<'_>, View<'_>)> {
+    let marked = fields::scan(members, version, true);
+    let unmarked = if version == 4 {
+        fields::scan(members, version, false)
+    } else {
+        None
+    };
+    match (marked, unmarked) {
+        (Some(read), None) | (None, Some(read)) => Some(read),
+        _ => None,
+    }
+}
+
+/// The matrix of `frame`, a placement of type version `version`, and its base
+/// level.
+pub(in crate::design::decode) fn frame_and_base(
+    frame: View<'_>,
+    version: u32,
+) -> Option<(SketchPlacementMatrix, View<'_>)> {
+    if version < OLDEST_VERSION {
+        return None;
+    }
+    let (fields, base) = scan(behind_properties(frame)?, version)?;
+    Some((stored_matrix(&fields)?.value, base))
+}
+
 pub(crate) fn decode_frame(
     ctx: &DecodeContext<'_>,
     id: String,
     mut frame: View<'_>,
     version: u32,
 ) -> Result<Option<DesignPlacementConstruction>, CodecError> {
-    if !cadmpeg_f3d_native::records::placement_construction::supported_version(version) {
+    if !supported_version(version) {
         return Ok(None);
     }
     let byte_offset = u64_from_index(frame.start());
@@ -170,16 +218,7 @@ pub(crate) fn decode_frame(
     let Some(record_index) = frame.u32_le().map(u64::from) else {
         return Ok(None);
     };
-    let Some(members) = prefix(frame, long::LEN) else {
-        return Ok(None);
-    };
-    let marked = fields::scan(members, version, true);
-    let unmarked = if version == 4 {
-        fields::scan(members, version, false)
-    } else {
-        None
-    };
-    let ((Some((raw, base)), None) | (None, Some((raw, base)))) = (marked, unmarked) else {
+    let Some((raw, base)) = prefix(frame, long::LEN).and_then(|view| scan(view, version)) else {
         return Ok(None);
     };
     let Some(member_offset) = byte_offset.checked_add(u64_from_index(long::LEN)) else {

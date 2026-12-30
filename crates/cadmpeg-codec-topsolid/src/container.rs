@@ -3,6 +3,8 @@
 //! detection, strict ZIP/OLE2 disambiguation, archive/CFB/stream opening, and
 //! member classification.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::bytes;
@@ -1057,11 +1059,10 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
 
     // Check for `\n` first; otherwise handle NUL-delimited header blocks like `TopSolid\0V7.18\0TopPrt\0`.
     if let Some(nl) = bytes::find_byte(window, b'\n') {
-        let end = if nl > 0 && window[nl - 1] == b'\r' {
-            nl - 1
-        } else {
-            nl
-        };
+        let end = window
+            .get(..nl)
+            .and_then(|s| s.strip_suffix(b"\r"))
+            .map_or(nl, <[u8]>::len);
         let next = nl.checked_add(1).unwrap_or(window.len());
         return (&window[..end], next, true);
     }
@@ -1089,7 +1090,10 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
                 break;
             };
             cursor = next_cursor;
-            count += 1;
+            let Some(next_count) = count.checked_add(1) else {
+                break;
+            };
+            count = next_count;
         }
         return (&window[..cursor], cursor, true);
     }

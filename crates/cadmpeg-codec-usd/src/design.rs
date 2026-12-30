@@ -2,6 +2,8 @@
 //! The CAD design schemas (spec §19): the forms that the writer and the
 //! reader share.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod record;
 pub(crate) mod sketch;
 pub(crate) mod table;

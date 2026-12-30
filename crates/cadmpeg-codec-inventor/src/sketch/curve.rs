@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve admission and retained curve-construction operands.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -151,13 +153,18 @@ fn native_loss_notes(
                 | PmDcSketchEntityKind::BlockInstance { .. }
                 | PmDcSketchEntityKind::BlockMember { .. } => InventorLossCode::SketchCurveNative,
             };
-            *counts
+            let count = counts
                 .entry((code, entity.identity.type_id.as_str(), reason))
-                .or_insert(0usize) += 1;
+                .or_insert(0_usize);
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
             if data.meets_its_ends_by_fit(entity, &sources))
         {
-            fitted += 1;
+            if let Some(next) = fitted.checked_add(1) {
+                fitted = next;
+            }
         }
     }
     let fitted = (fitted > 0).then(|| {
@@ -274,7 +281,10 @@ pub(super) fn member_loss_counts<'a>(
             } else {
                 MemberLossKey::Other(record_type)
             };
-            *counts.entry(key).or_insert(0usize) += 1;
+            let count = counts.entry(key).or_insert(0_usize);
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         }
     }
     let mut losses = counts

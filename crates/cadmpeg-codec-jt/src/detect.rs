@@ -8,6 +8,8 @@
 //! (whenever the prefix reaches `toc_offset`) a nonzero table-of-contents count
 //! with a plausible first entry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_jt::container::parse_file_header;
 
@@ -29,25 +31,25 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
             } else {
                 32usize
             };
-            if let Some(first_entry_end) = toc_start
+            if let Some((entry_start, first_entry_end)) = toc_start
                 .checked_add(4)
-                .and_then(|start| start.checked_add(entry_len))
+                .and_then(|start| start.checked_add(entry_len).map(|end| (start, end)))
             {
                 if first_entry_end <= prefix.len() {
-                    let entry_start = toc_start + 4;
+                    let seg_off_pos = entry_start.checked_add(16);
                     let seg_offset = if header.version.major() < 10 {
-                        header
-                            .byte_order
-                            .u32_at(prefix, entry_start + 16)
+                        seg_off_pos
+                            .and_then(|off| header.byte_order.u32_at(prefix, off))
                             .map(u64::from)
                     } else {
-                        header.byte_order.u64_at(prefix, entry_start + 16)
+                        seg_off_pos.and_then(|off| header.byte_order.u64_at(prefix, off))
                     };
-                    let seg_len = if header.version.major() < 10 {
-                        header.byte_order.u32_at(prefix, entry_start + 20)
+                    let seg_len_pos = if header.version.major() < 10 {
+                        entry_start.checked_add(20)
                     } else {
-                        header.byte_order.u32_at(prefix, entry_start + 24)
+                        entry_start.checked_add(24)
                     };
+                    let seg_len = seg_len_pos.and_then(|off| header.byte_order.u32_at(prefix, off));
                     let Some((seg_offset, seg_len)) = seg_offset.zip(seg_len) else {
                         return Confidence::No;
                     };

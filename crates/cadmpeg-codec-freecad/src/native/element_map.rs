@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admitted native element-map nodes and persistent-name bindings.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -36,17 +37,22 @@ pub(crate) struct ElementMapRecord {
 /// position.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Vec<ElementMapNodeWire>")]
-pub(crate) struct ElementMapNodes(Vec<ElementMapNode>);
+pub(crate) struct ElementMapNodes {
+    prior: Vec<ElementMapNode>,
+    root: ElementMapNode,
+}
 
 impl TryFrom<Vec<ElementMapNode>> for ElementMapNodes {
     type Error = String;
 
-    fn try_from(nodes: Vec<ElementMapNode>) -> Result<Self, Self::Error> {
+    fn try_from(mut nodes: Vec<ElementMapNode>) -> Result<Self, Self::Error> {
         if nodes.is_empty() {
             return Err("maps must contain a root node".to_owned());
         }
         for (position, node) in nodes.iter().enumerate() {
-            let node_index = position + 1;
+            let node_index = position
+                .checked_add(1)
+                .ok_or_else(|| "maps node index overflows usize".to_owned())?;
             for group in &node.groups {
                 for (child_index, descriptor) in group.children.iter().enumerate() {
                     let location = || {
@@ -111,7 +117,10 @@ impl TryFrom<Vec<ElementMapNode>> for ElementMapNodes {
                 }
             }
         }
-        Ok(Self(nodes))
+        let Some(root) = nodes.pop() else {
+            return Err("maps must contain a root node".to_owned());
+        };
+        Ok(Self { prior: nodes, root })
     }
 }
 
@@ -121,7 +130,9 @@ impl TryFrom<Vec<ElementMapNodeWire>> for ElementMapNodes {
     fn try_from(wire_nodes: Vec<ElementMapNodeWire>) -> Result<Self, Self::Error> {
         let mut nodes = Vec::new();
         for (position, wire) in wire_nodes.into_iter().enumerate() {
-            let expected_index = position + 1;
+            let expected_index = position
+                .checked_add(1)
+                .ok_or_else(|| "maps node index overflows usize".to_owned())?;
             if wire.index != expected_index {
                 return Err(format!(
                     "maps[{position}].index must equal {expected_index}, got {}",
@@ -144,10 +155,18 @@ impl Serialize for ElementMapNodes {
     {
         use serde::ser::SerializeSeq;
 
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for (position, node) in self.0.iter().enumerate() {
+        let count = self
+            .prior
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| serde::ser::Error::custom("maps node count overflows usize"))?;
+        let mut sequence = serializer.serialize_seq(Some(count))?;
+        for (position, node) in self.iter().enumerate() {
+            let index = position
+                .checked_add(1)
+                .ok_or_else(|| serde::ser::Error::custom("maps node index overflows usize"))?;
             sequence.serialize_element(&ElementMapNodeWireRef {
-                index: position + 1,
+                index,
                 map_id: node.map_id,
                 groups: &node.groups,
             })?;
@@ -157,8 +176,9 @@ impl Serialize for ElementMapNodes {
 }
 
 impl From<ElementMapNodes> for Vec<ElementMapNode> {
-    fn from(nodes: ElementMapNodes) -> Self {
-        nodes.0
+    fn from(mut nodes: ElementMapNodes) -> Self {
+        nodes.prior.push(nodes.root);
+        nodes.prior
     }
 }
 
@@ -175,19 +195,21 @@ impl ElementMapNodes {
                 names,
             });
         }
-        Self(vec![ElementMapNode {
-            map_id,
-            groups: root_groups,
-        }])
+        Self {
+            prior: Vec::new(),
+            root: ElementMapNode {
+                map_id,
+                groups: root_groups,
+            },
+        }
     }
 
     pub(crate) fn root(&self) -> &ElementMapNode {
-        &self.0[self.0.len() - 1]
+        &self.root
     }
 
     pub(crate) fn bind_root_topology(&mut self, indexed_name: &str, source_index: usize, id: &str) {
-        let index = self.0.len() - 1;
-        for group in &mut self.0[index].groups {
+        for group in &mut self.root.groups {
             if group.indexed_name != indexed_name {
                 continue;
             }
@@ -202,8 +224,8 @@ impl ElementMapNodes {
         }
     }
 
-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, ElementMapNode> {
-        self.0.iter()
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &ElementMapNode> {
+        self.prior.iter().chain(std::iter::once(&self.root))
     }
 }
 
@@ -296,7 +318,7 @@ impl<'a> NameResolver<'a> {
                 });
         }
         Self {
-            root: nodes.0.len() - 1,
+            root: nodes.prior.len(),
             groups,
         }
     }
@@ -320,7 +342,10 @@ impl<'a> NameResolver<'a> {
                 break own.to_owned();
             }
             let child = group.child(element)?;
-            element = element - child.offset - 1 + child.index;
+            element = element
+                .checked_sub(child.offset)?
+                .checked_sub(1)?
+                .checked_add(child.index)?;
             postfixes.push(child.postfix);
             let Some(map) = child.map else {
                 break format!("{indexed_name}{element}");
@@ -335,7 +360,11 @@ impl<'a> NameResolver<'a> {
 impl std::ops::Index<usize> for ElementMapNodes {
     type Output = ElementMapNode;
     fn index(&self, index: usize) -> &Self::Output {
-        &self.0[index]
+        if index == self.prior.len() {
+            &self.root
+        } else {
+            &self.prior[index]
+        }
     }
 }
 

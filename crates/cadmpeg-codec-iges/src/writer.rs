@@ -1706,12 +1706,14 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
+    let child_lists = ir.geometry.child_lists();
     if ir.geometry.bodies.iter().any(|body| {
         if is_decoder_free_geometry_body(body) || body.kind != BodyKind::Sheet {
             return false;
         }
-        ir.geometry
+        child_lists
             .stated_body_regions(&body.id)
+            .iter()
             .any(|region| region.stated_shells().count() != 1)
     }) {
         return true;
@@ -2043,7 +2045,14 @@ impl UsedTopology {
                 .bodies
                 .iter()
                 .filter(|body| is_decoder_free_geometry_body(body))
-                .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
+                .flat_map(|body| {
+                    index
+                        .model
+                        .child_lists()
+                        .stated_body_regions(&body.id)
+                        .iter()
+                        .copied()
+                })
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
                 .filter_map(|shell| index.records.shells(shell.as_str()))
                 .flat_map(Shell::free_vertices)
@@ -2199,10 +2208,7 @@ fn validate_brep_topology<'a>(
                     shell_id,
                     format_args!("region {}", region.id),
                 )?;
-                let shell_faces = ir
-                    .geometry
-                    .stated_shell_faces(&shell.id)
-                    .collect::<Vec<_>>();
+                let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
                 if shell.region != region.id || shell_faces.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES shell {} is not a nonempty shell of region {}",
@@ -3964,18 +3970,18 @@ fn validate_trimmed_sheet_topology<'a>(
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
+        let child_lists = geometry.child_lists();
         let records = supported_bodies
             .iter()
             .filter(|body| {
-                let regions = geometry.stated_body_regions(&body.id).collect::<Vec<_>>();
-                let [region] = regions[..] else {
+                let [region] = child_lists.stated_body_regions(&body.id) else {
                     return true;
                 };
                 let shells = region.stated_shells().collect::<Vec<_>>();
                 let [shell] = shells[..] else {
                     return true;
                 };
-                geometry.stated_shell_faces(shell).count() != 1
+                child_lists.stated_shell_faces(shell).len() != 1
             })
             .map(|body| body.id.as_str())
             .chain(
@@ -4025,12 +4031,9 @@ fn validate_trimmed_sheet_topology<'a>(
                 shell_id,
                 format_args!("region {}", region.id),
             )?;
-            let shell_faces = ir
-                .geometry
-                .stated_shell_faces(&shell.id)
-                .collect::<Vec<_>>();
+            let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
             let ([face], true) = (
-                &shell_faces[..],
+                shell_faces,
                 shell.region == region.id && shell.members.is_empty(),
             ) else {
                 return Err(CodecError::NotImplemented(format!(

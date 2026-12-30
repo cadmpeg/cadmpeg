@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `DESIGN_PARAMETER_DATA` stream: a second copy of the names, unit codes,
 //! and values of the part parameters (`alibre.md` §4.4.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};

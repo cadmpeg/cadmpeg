@@ -5,6 +5,7 @@
 //! A copy names its excluded seeds and its seed-to-result pairs. The part
 //! plane and seed placement of each external reference determine the result
 //! placement. Unread external references use the placed pair with an assumption.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,6 +58,11 @@ const PAIR_ENTRY_LEN: usize = REF_BLOCK_LEN + 4 + 4 + REF_BLOCK_LEN;
 
 // resource-cap: MAX_COPY_NAME_UNITS = 1
 const MAX_COPY_NAME_UNITS: usize = 512;
+// resource-cap: MAX_COPY_NAME_BYTES = 1
+const MAX_COPY_NAME_BYTES: usize = 2 * MAX_COPY_NAME_UNITS;
+// resource-cap: MAX_COPY_HEADER_END = 1
+const MAX_COPY_HEADER_END: usize = header::LEN + MAX_COPY_NAME_BYTES;
+const MIN_EXT_REF_LEN: usize = external::PART_PLANE_NORMAL + 24;
 
 const FLAG_ROTATED: u32 = 0x4;
 const COPY_FLAG: u8 = 1;
@@ -77,14 +83,17 @@ fn read_ref_block(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     if end > bytes.len() {
         return None;
     }
+    let text_start = at.checked_add(8)?;
+    let text_end = text_start.checked_add(REF_BLOCK_TEXT.len())?;
     if View::u32_le_at(bytes, at)? != REF_BLOCK_TAG
-        || View::u32_le_at(bytes, at + 4)? != u32::try_from(REF_BLOCK_TEXT.len()).ok()?
-        || bytes.get(at + 8..at + 8 + REF_BLOCK_TEXT.len())? != REF_BLOCK_TEXT
-        || View::u32_le_at(bytes, at + 28)? != REF_BLOCK_TARGET_TAG
+        || View::u32_le_at(bytes, at.checked_add(4)?)?
+            != u32::try_from(REF_BLOCK_TEXT.len()).ok()?
+        || bytes.get(text_start..text_end)? != REF_BLOCK_TEXT
+        || View::u32_le_at(bytes, at.checked_add(28)?)? != REF_BLOCK_TARGET_TAG
     {
         return None;
     }
-    let id = View::u32_le_at(bytes, at + 32)?;
+    let id = View::u32_le_at(bytes, at.checked_add(32)?)?;
     Some((id, end))
 }
 
@@ -283,7 +292,7 @@ fn mirror_plane(
                 return None;
             }
             let (name, end) = crate::counted_span(bytes, assembly_plane_header::NAME_UNITS, 2)?;
-            if name.len() > 2 * MAX_COPY_NAME_UNITS {
+            if name.len() > MAX_COPY_NAME_BYTES {
                 return None;
             }
             let tail = bytes.get(end..end.checked_add(assembly_plane_tail::LEN)?)?;
@@ -324,7 +333,7 @@ fn read_mirror(
 ) -> Option<DecodedMirror> {
     let bytes = object.bytes;
     let (name, end) = crate::counted_utf16(bytes, header::NAME_UNITS)?;
-    if end > header::LEN + 2 * MAX_COPY_NAME_UNITS {
+    if end > MAX_COPY_HEADER_END {
         return None;
     }
     let reference = View::u32_le_at(bytes, end.checked_add(links::REFERENCE)?)?;
@@ -339,7 +348,7 @@ fn read_mirror(
     let plane_id = View::u32_le_at(bytes, end.checked_add(links::PLANE)?)?;
     let plane_construction = mirror_plane(cluster, types, plane_id)?;
     let plane_value: PlaneValue = plane_construction.resolved.clone()?;
-    let zeros_start = end.checked_add(links::PLANE + 4)?;
+    let zeros_start = end.checked_add(links::PLANE)?.checked_add(4)?;
     let count_at = end.checked_add(links::EXCLUDED_COUNT)?;
     if bytes.get(zeros_start..count_at)? != [0_u8; HEADER_ZERO_BYTES] {
         return None;
@@ -353,7 +362,7 @@ fn read_mirror(
     if pairs.is_empty() {
         return None;
     }
-    let pair_count = pairs.len() / PAIR_ENTRY_LEN;
+    let pair_count = pairs.len().checked_div(PAIR_ENTRY_LEN)?;
     let mut seed_ids = Vec::with_capacity(pair_count);
     let mut copy_ids = Vec::with_capacity(pair_count);
     let mut seed_picks = Vec::with_capacity(pair_count);
@@ -379,8 +388,10 @@ fn read_mirror(
     let mut seed_counts = BTreeMap::<u32, usize>::new();
     let mut copy_counts = BTreeMap::<u32, usize>::new();
     for &(seed, copy, _) in entries.iter().flatten() {
-        *seed_counts.entry(seed).or_default() += 1;
-        *copy_counts.entry(copy).or_default() += 1;
+        let seed_count = seed_counts.entry(seed).or_default();
+        *seed_count = seed_count.checked_add(1)?;
+        let copy_count = copy_counts.entry(copy).or_default();
+        *copy_count = copy_count.checked_add(1)?;
     }
     for (bytes, entry) in pairs.chunks_exact(PAIR_ENTRY_LEN).zip(entries) {
         let Some((seed_id, copy_id, ext_ref_id)) = entry else {
@@ -409,7 +420,7 @@ fn read_mirror(
             let site_opposite = seed_placed.map(|seed| seed.site != copy_placed.site);
             let external = cluster.object_of_class(types, ext_ref_id, EXT_REF_CLASS);
             let making = match external {
-                Some(object) if object.bytes.len() >= external::PART_PLANE_NORMAL + 24 => {
+                Some(object) if object.bytes.len() >= MIN_EXT_REF_LEN => {
                     Some(read_making(object.bytes)?)
                 }
                 _ => None,

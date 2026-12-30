@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `ProSTEP` iViP EDMD / IDX detection, admission, and container summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{

@@ -3,6 +3,8 @@
 //! profiles into neutral CADIR v11 geometry, topology, products, and
 //! attributes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -885,7 +887,12 @@ impl<'a> LowerState<'a> {
                 }
             }
             EdmdCurve::CompositeCurve { curves, .. } => {
-                let next_depth = depth.checked_add(1).unwrap_or(MAX_CURVE_NESTING);
+                let Some(next_depth) = depth.checked_add(1) else {
+                    self.losses.push(IdxLossCode::WorkCapped.note(format!(
+                        "composite curve nesting exceeded depth limit ({MAX_CURVE_NESTING})"
+                    )));
+                    return;
+                };
                 for child in curves {
                     self.collect_curve_ref(child, next_depth, visited, contours, loose_segments);
                 }
@@ -1128,7 +1135,7 @@ impl<'a> LowerState<'a> {
         let mut bot_edges = Vec::with_capacity(n);
         let mut top_edges = Vec::with_capacity(n);
         for (i, ((bc, br), (tc, tr))) in bot_curves.into_iter().zip(top_curves).enumerate() {
-            let next = (i + 1) % n;
+            let next = i.checked_add(1)?.checked_rem(n)?;
             let bcid = self.push_curve(bc)?;
             let beid =
                 self.push_bounded_edge(bcid, br, bot_verts[i].clone(), bot_verts[next].clone())?;
@@ -1142,7 +1149,7 @@ impl<'a> LowerState<'a> {
 
         // Side faces
         for (i, (surf_geom, face_sense)) in side_surfaces.into_iter().enumerate() {
-            let next = (i + 1) % n;
+            let next = i.checked_add(1)?.checked_rem(n)?;
             let sid = self.push_surface(surf_geom)?;
             let fid = self.next_face_id()?;
             let lid = self.next_loop_id()?;
@@ -1277,7 +1284,8 @@ impl<'a> LowerState<'a> {
         let region_id = self.next_region_id()?;
         let shell_id = self.next_shell_id()?;
 
-        let mut verts = Vec::with_capacity(segs.len() + usize::from(!closed));
+        let vert_cap = segs.len().checked_add(usize::from(!closed))?;
+        let mut verts = Vec::with_capacity(vert_cap);
         for seg in segs {
             let p = seg.start();
             verts.push(self.push_vertex(Point3::new(p.x, p.y, z))?);
@@ -1291,7 +1299,8 @@ impl<'a> LowerState<'a> {
         let n = segs.len();
         for (i, (curve, range)) in carriers.into_iter().enumerate() {
             let cid = self.push_curve(curve)?;
-            let end_idx = if closed { (i + 1) % n } else { i + 1 };
+            let next = i.checked_add(1)?;
+            let end_idx = if closed { next.checked_rem(n)? } else { next };
             let eid =
                 self.push_bounded_edge(cid, range, verts[i].clone(), verts[end_idx].clone())?;
             wire_edges.push(eid);
@@ -1623,9 +1632,9 @@ fn resolve_arc(
         let a1 = (start.y - center.y).atan2(start.x - center.x);
         let a2 = (end.y - center.y).atan2(end.x - center.x);
         let sweep = if ccw {
-            (a2 - a1).rem_euclid(TAU)
+            f64::rem_euclid(a2 - a1, TAU)
         } else {
-            (a1 - a2).rem_euclid(TAU)
+            f64::rem_euclid(a1 - a2, TAU)
         };
         if sweep <= MIN_CURVE_LENGTH_MM || (TAU - sweep).abs() <= MIN_CURVE_LENGTH_MM {
             return Some(ResolvedArc::FullCircle { center, radius });
@@ -1667,9 +1676,9 @@ fn resolve_arc(
     let a1 = (start.y - center.y).atan2(start.x - center.x);
     let a2 = (end.y - center.y).atan2(end.x - center.x);
     let sweep = if ccw {
-        (a2 - a1).rem_euclid(TAU)
+        f64::rem_euclid(a2 - a1, TAU)
     } else {
-        (a1 - a2).rem_euclid(TAU)
+        f64::rem_euclid(a1 - a2, TAU)
     };
     if !sweep.is_finite() || sweep <= MIN_CURVE_LENGTH_MM {
         return None;
@@ -1719,9 +1728,10 @@ impl ThreePointCircle for (Option<Point2Mm>, Option<Point2Mm>, Option<Point2Mm>)
 fn chain_segments_into_contours(mut remaining: Vec<Seg2d>, contours: &mut Vec<Contour2d>) {
     while !remaining.is_empty() {
         let mut chain = vec![remaining.remove(0)];
-        loop {
-            let tail = chain[chain.len() - 1].end();
-            let head = chain[0].start();
+        while let (Some(tail), Some(head)) = (
+            chain.last().map(|seg| seg.end()),
+            chain.first().map(|seg| seg.start()),
+        ) {
             if dist_2d(head, tail) <= CONTOUR_CLOSE_TOL_MM {
                 break;
             }
@@ -1737,12 +1747,15 @@ fn chain_segments_into_contours(mut remaining: Vec<Seg2d>, contours: &mut Vec<Co
             }
             break;
         }
-        let head = chain[0].start();
-        let tail = chain[chain.len() - 1].end();
-        if dist_2d(head, tail) <= CONTOUR_CLOSE_TOL_MM {
-            contours.push(Contour2d::ClosedChain(chain));
-        } else {
-            contours.push(Contour2d::OpenChain(chain));
+        if let (Some(head), Some(tail)) = (
+            chain.first().map(|seg| seg.start()),
+            chain.last().map(|seg| seg.end()),
+        ) {
+            if dist_2d(head, tail) <= CONTOUR_CLOSE_TOL_MM {
+                contours.push(Contour2d::ClosedChain(chain));
+            } else {
+                contours.push(Contour2d::OpenChain(chain));
+            }
         }
     }
 }

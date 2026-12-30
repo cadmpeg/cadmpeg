@@ -2,6 +2,8 @@
 //! Layers, viewport layer overrides, groups, layer states/filters, draw-order
 //! tables (`SORTENTSTABLE`), `IDBUFFER`, and spatial filters/indices.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;

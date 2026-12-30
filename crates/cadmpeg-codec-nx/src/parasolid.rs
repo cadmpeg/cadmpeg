@@ -201,6 +201,11 @@ enum IndexedRead {
     Rejected(String),
 }
 
+enum IndexedMemberError {
+    Fatal(CodecError),
+    Rejected(String),
+}
+
 fn read_indexed_streams<'a>(
     ctx: &DecodeContext<'a>,
     part_view: View<'a>,
@@ -209,8 +214,9 @@ fn read_indexed_streams<'a>(
 ) -> Result<IndexedRead, CodecError> {
     let part = part_view.window();
     let mut seen = BTreeMap::new();
-    let mut streams = Vec::new();
+    let mut candidates = Vec::new();
     let mut unresolved_strict = Vec::new();
+    let mut pending_rejection = None;
 
     for wrapper in container.segment_stream_wrappers() {
         let Some(offset) = wrapper.zlib_offset.checked_sub(start) else {
@@ -234,18 +240,20 @@ fn read_indexed_streams<'a>(
             std::collections::btree_map::Entry::Occupied(_) => false,
         } {
             if seen.get(&offset) != Some(&wrapper.compressed_byte_len) {
-                return Ok(IndexedRead::Rejected(format!(
+                pending_rejection = Some(format!(
                     "Rejected indexed NX stream directory: conflicting indexed NX member lengths at file offset {}",
                     start + offset
-                )));
+                ));
+                break;
             }
             continue;
         }
         let Some(compressed_end) = offset.checked_add(wrapper.compressed_byte_len) else {
-            return Ok(IndexedRead::Rejected(format!(
+            pending_rejection = Some(format!(
                 "Rejected indexed NX stream directory: indexed NX member extent overflows at file offset {}",
                 start + offset
-            )));
+            ));
+            break;
         };
         let overlaps_preceding = seen
             .range(..offset)
@@ -256,47 +264,75 @@ fn read_indexed_streams<'a>(
             .nth(1)
             .is_some_and(|(&following, _)| following < compressed_end);
         if overlaps_preceding || overlaps_following {
-            return Ok(IndexedRead::Rejected(format!(
+            pending_rejection = Some(format!(
                 "Rejected indexed NX stream directory: overlapping indexed NX members at file offset {}",
                 start + offset
-            )));
+            ));
+            break;
         }
         let Some(source) = part_view.child(offset, compressed_end) else {
-            return Ok(IndexedRead::Rejected(format!(
+            pending_rejection = Some(format!(
                 "Rejected indexed NX stream directory: indexed NX member exceeds its part payload at file offset {}",
                 start + offset
-            )));
+            ));
+            break;
         };
-        let inflated = match inflate_zlib_exact_owned(ctx, source, ExpandSpec::Unknown) {
-            Ok(inflated) => inflated,
-            Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
-                return Err(error);
-            }
-            Err(ExactZlibError::Member(_)) => {
-                return Ok(IndexedRead::Rejected(format!(
-                    "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {}",
-                    start + offset
-                )));
-            }
-            Err(ExactZlibError::Trailing { .. }) => {
-                return Ok(IndexedRead::Rejected(format!(
-                    "Rejected indexed NX stream directory: indexed zlib member length at file offset {} differs from its wrapper",
-                    start + offset
-                )));
-            }
-        };
-        let consumed = cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len);
-        let body = classify(&inflated);
-        ctx.charge_entities(1, "admit NX streams")?;
-        streams.push(Stream {
-            file_offset: start + offset,
-            consumed,
-            compressed: true,
-            inflated,
-            body,
-            mesh_file: None,
-        });
+        candidates.push((offset, wrapper.compressed_byte_len, source));
     }
+
+    let workers = cadmpeg_core::parallelism();
+    let inflated = ctx.try_map_ordered_with(
+        cadmpeg_core::parallelism::Schedule::at_once(workers).when(candidates.len() >= 2),
+        &candidates,
+        |fork_ctx, &(offset, _, source)| {
+            let inflated = match inflate_zlib_exact_owned(fork_ctx, source, ExpandSpec::Unknown) {
+                Ok(inflated) => inflated,
+                Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
+                    return Err(IndexedMemberError::Fatal(error));
+                }
+                Err(ExactZlibError::Member(_)) => {
+                    return Err(IndexedMemberError::Rejected(format!(
+                        "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {}",
+                        start + offset
+                    )));
+                }
+                Err(ExactZlibError::Trailing { .. }) => {
+                    return Err(IndexedMemberError::Rejected(format!(
+                        "Rejected indexed NX stream directory: indexed zlib member length at file offset {} differs from its wrapper",
+                        start + offset
+                    )));
+                }
+            };
+            let body = classify(&inflated);
+            fork_ctx
+                .charge_entities(1, "admit NX streams")
+                .map_err(IndexedMemberError::Fatal)?;
+            Ok((inflated, body))
+        },
+    );
+    let inflated = match inflated {
+        Ok(inflated) => inflated,
+        Err(IndexedMemberError::Fatal(error)) => return Err(error),
+        Err(IndexedMemberError::Rejected(reason)) => return Ok(IndexedRead::Rejected(reason)),
+    };
+    if let Some(reason) = pending_rejection {
+        return Ok(IndexedRead::Rejected(reason));
+    }
+    let streams = candidates
+        .into_iter()
+        .zip(inflated)
+        .map(|((offset, compressed_byte_len, _), (inflated, body))| {
+            let consumed = cadmpeg_core::decode::u64_from_index(compressed_byte_len);
+            Stream {
+                file_offset: start + offset,
+                consumed,
+                compressed: true,
+                inflated,
+                body,
+                mesh_file: None,
+            }
+        })
+        .collect();
     Ok(IndexedRead::Valid {
         streams,
         unresolved_strict,

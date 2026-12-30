@@ -748,7 +748,7 @@ fn join_findings_of(
         .into(),
     ));
     let mut findings = Vec::new();
-    let (joined, members) = super::validate_ufrx(&ir, &data, &mut findings);
+    let (joined, members) = super::validate_ufrx(&ir, &data, &mut findings).unwrap();
     super::validate_assembly(
         &crate::native::test_ctx(),
         &ir,
