@@ -2014,8 +2014,10 @@ impl<'a> Read<'a> {
             .collect::<Vec<_>>();
         let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
         losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
-            let inserted = self.scope.inserted?;
-            inserted.state((feature, scope), operation, context, &mut picks)
+            match self.scope.inserted {
+                Some(inserted) => inserted.state((feature, scope), operation, context, &mut picks),
+                None => combine_tools::absent(feature, operation, &picks),
+            }
         }));
         for (pick, tool) in picks.iter_mut().zip(operation.tools.iter()) {
             let entity = scope

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{PickContext, Picked};
+use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picked};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
@@ -24,6 +24,9 @@ pub(super) struct Inserted<'a> {
     pub(super) visibilities: &'a [BodyVisibility],
     pub(super) definitions: &'a [ProductDefinition],
     pub(super) occurrences: &'a [Occurrence],
+    /// The Design assets of the documents in the container, in lowercase, where
+    /// each one is known.
+    pub(super) assets: Option<&'a BTreeSet<String>>,
     pub(super) current: BTreeMap<ProductDefinitionId, BTreeSet<BodyId>>,
 }
 
@@ -61,6 +64,43 @@ pub(super) fn refusal(feature: &FeatureId, operation: &DesignCombineOperation) -
             "Combine {feature}: the legacy cross-document tool selectors name one body twice or mix with tools of the same design; the design does not state the body of another design that a tool names"
         ))
     })
+}
+
+/// The asset GUID of the design that the cross-document selector of `tool`
+/// names.
+fn selector_asset(tool: &DesignCombineBodySelection) -> Option<&str> {
+    let linked = tool.external_identity.as_ref();
+    let legacy = tool.legacy_external_identity.as_ref();
+    linked
+        .map(|identity| identity.selector().selector_asset_id.as_str())
+        .or_else(|| legacy.map(|identity| identity.selector_asset_id.as_str()))
+}
+
+fn not_contained(tool: &DesignCombineBodySelection) -> String {
+    format!(
+        "the design that tool record {} names is not in the container",
+        tool.record_index
+    )
+}
+
+/// The loss for a Combine `feature` of a document that inserts no design, where
+/// a tool selector names another design and the pick of the tool in `picks`
+/// states no body.
+pub(super) fn absent(
+    feature: &FeatureId,
+    operation: &DesignCombineOperation,
+    picks: &[Picked],
+) -> Option<LossNote> {
+    let (tool, _) = operation.tools.iter().zip(picks).find(|(tool, pick)| {
+        selector_asset(tool).is_some()
+            && matches!(pick.target, PickTarget::Native { .. })
+            && pick.resolved.is_none()
+            && pick.witness.is_none()
+    })?;
+    Some(F3dLossCode::FeatureCombineToolExternalBodyUnbound.note(format!(
+        "Combine {feature}: {}; the design does not state the body of another design that a tool names",
+        not_contained(tool)
+    )))
 }
 
 fn one<T>(
@@ -131,16 +171,20 @@ impl Inserted<'_> {
     ) -> Result<Vec<Tool<'_>>, String> {
         let mut tools = Vec::<Tool<'_>>::new();
         for selection in operation.tools.iter() {
-            let (None, Some(identity)) = (
+            let named = match (
                 &selection.external_identity,
                 &selection.legacy_external_identity,
-            ) else {
-                return Err(format!(
+            ) {
+                (None, Some(identity)) => self.tool(scope, identity, &context),
+                _ => Err(format!(
                     "tool record {} stores a selector other than a legacy cross-document selector",
                     selection.record_index
-                ));
+                )),
             };
-            let tool = self.tool(scope, identity, &context)?;
+            let tool = named.map_err(|reason| match selector_asset(selection) {
+                Some(asset) if self.lacks(asset) => not_contained(selection),
+                _ => reason,
+            })?;
             if tools
                 .iter()
                 .any(|found| (found.occurrence, found.body) == (tool.occurrence, tool.body))
@@ -150,6 +194,12 @@ impl Inserted<'_> {
             tools.push(tool);
         }
         Ok(tools)
+    }
+
+    /// Whether no document in the container has the Design asset `asset`.
+    fn lacks(&self, asset: &str) -> bool {
+        self.assets
+            .is_some_and(|assets| !assets.contains(&asset.to_ascii_lowercase()))
     }
 
     fn tool(
