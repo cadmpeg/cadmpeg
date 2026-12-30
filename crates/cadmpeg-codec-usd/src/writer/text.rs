@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-use cadmpeg_core::text::maybe_halfway_tie_f64;
+use cadmpeg_core::text::plain_if_exact;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
@@ -1230,9 +1230,7 @@ fn push_float<F: FloatFormat>(out: &mut String, value: F) {
         // `zmij` uses plain fixed decimal matching Rust's `Display` except for
         // a trailing ".0" on integers and halfway tie-breaking.
         let mut buf = zmij::Buffer::new();
-        let text = buf.format_finite(value);
-        let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !maybe_halfway_tie_f64(wide, plain) {
+        if let Some(plain) = plain_if_exact(wide, buf.format_finite(value)) {
             out.push_str(plain);
             return;
         }

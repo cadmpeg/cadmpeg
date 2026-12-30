@@ -86,7 +86,7 @@ pub mod jet_section;
 /// The step from a point to two surface conditions and a plane.
 pub mod normal_pair;
 
-mod analytic_partials;
+pub mod analytic_partials;
 mod basis;
 mod bezier;
 pub mod canal;
@@ -8118,19 +8118,12 @@ fn advance_by_periods(
     let [start, end] =
         [degree, count].map(|index| knots.get(index).copied().and_then(FiniteReal::new));
     let (start, end) = (start?, end?);
-    let weights = match poles {
-        PcurveNurbsPoles::Polynomial { .. } => None,
-        PcurveNurbsPoles::Rational { points } => {
-            Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
-        }
+    let weights = if poles.weight_at(0).is_some() {
+        Some(scratch.collect((0..poles.count()).map(|index| poles.weight_at(index)))?)
+    } else {
+        None
     };
-    let pole = |index: usize| {
-        match poles {
-            PcurveNurbsPoles::Polynomial { points } => points.get(index).copied(),
-            PcurveNurbsPoles::Rational { points } => points.get(index).map(|pole| pole.point),
-        }
-        .map(planar_pole)
-    };
+    let pole = |index: usize| poles.point_at(index).map(planar_pole);
     let mut ends = [[0.0; 2]; 2];
     for (corner, parameter) in ends.iter_mut().zip([start, end]) {
         let reached = nurbs_pcurve_point_with(
@@ -8547,28 +8540,16 @@ fn pcurve_uv_unsettled(
                 nurbs.periodic(),
                 parameter,
             )?;
-            let weights = match poles {
-                crate::geometry::pcurve::PolarNurbsPoles::Polynomial { .. } => None,
-                crate::geometry::pcurve::PolarNurbsPoles::Rational { poles } => {
-                    Some(scratch.collect(poles.iter().map(|pole| Some(pole.weight.get())))?)
-                }
-            };
-            let radial_at = |index: usize| match poles {
-                crate::geometry::pcurve::PolarNurbsPoles::Polynomial { poles } => {
-                    poles.get(index).map(|pole| pole.radial)
-                }
-                crate::geometry::pcurve::PolarNurbsPoles::Rational { poles } => {
-                    poles.get(index).map(|pole| pole.radial)
-                }
-            };
-            let axial_at = |index: usize| match poles {
-                crate::geometry::pcurve::PolarNurbsPoles::Polynomial { poles } => {
-                    poles.get(index).map(|pole| pole.axial)
-                }
-                crate::geometry::pcurve::PolarNurbsPoles::Rational { poles } => {
-                    poles.get(index).map(|pole| pole.axial)
-                }
-            };
+            let weights =
+                if poles.weight_at(0).is_some() {
+                    Some(scratch.collect((0..poles.count()).map(|index| {
+                        poles.weight_at(index).map(crate::scalar::NonZeroReal::get)
+                    }))?)
+                } else {
+                    None
+                };
+            let radial_at = |index: usize| poles.pole_at(index).map(|(radial, _)| *radial);
+            let axial_at = |index: usize| poles.pole_at(index).map(|(_, axial)| *axial);
             let radial = nurbs_pcurve_differential_with(
                 scratch,
                 nurbs.degree(),
@@ -8780,20 +8761,12 @@ fn pcurve_uv_unsettled(
                     }
                 }
             }
-            let weights = match poles {
-                crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. } => None,
-                crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                    Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
-                }
+            let weights = if poles.weight_at(0).is_some() {
+                Some(scratch.collect((0..poles.count()).map(|index| poles.weight_at(index)))?)
+            } else {
+                None
             };
-            let pole = |index: usize| match poles {
-                crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
-                    points.get(index).copied().map(planar_pole)
-                }
-                crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                    points.get(index).map(|pole| planar_pole(pole.point))
-                }
-            };
+            let pole = |index: usize| poles.point_at(index).map(planar_pole);
             let evaluated = if point_only {
                 nurbs_pcurve_point_with(
                     scratch,

@@ -15,25 +15,8 @@ pub struct PcurveEvaluatorLanes {
 impl PcurveEvaluatorLanes {
     /// Copy positions and rational weights.
     pub fn new(poles: &PcurveNurbsPoles<FinitePoint2>) -> Self {
-        let mut points = Vec::new();
-        let mut weights = None;
-        match poles {
-            PcurveNurbsPoles::Polynomial { points: source } => {
-                for point in source {
-                    points.push(point.get());
-                }
-            }
-            PcurveNurbsPoles::Rational { points: source } => {
-                for pole in source {
-                    points.push(pole.point.get());
-                }
-                let mut copied = Vec::new();
-                for pole in source {
-                    copied.push(pole.weight.get());
-                }
-                weights = Some(copied);
-            }
-        }
+        let points = poles.points().map(FinitePoint2::get).collect();
+        let weights = poles.weights();
         Self { points, weights }
     }
 

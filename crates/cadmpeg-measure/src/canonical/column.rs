@@ -2623,6 +2623,7 @@ pub(crate) struct LocalSurfacePatch<'a> {
     v_degree: usize,
     rational: bool,
     valid: bool,
+    max_w: f64,
     all_inv: [bool; 2],
     hit_u: [f64; 2],
     hit_v: [f64; 2],
@@ -2692,6 +2693,7 @@ impl<'a> LocalSurfacePatch<'a> {
             v_degree: 0,
             rational: false,
             valid: false,
+            max_w: 0.0,
             all_inv: [false, false],
             hit_u: [0.0; 2],
             hit_v: [0.0; 2],
@@ -2847,6 +2849,7 @@ impl<'a> LocalSurfacePatch<'a> {
             (u_knots, v_knots),
         )?;
         let mut valid = true;
+        let mut max_w = 0.0_f64;
         macro_rules! fill_rat_rows {
             ($dst_rows:expr, $lbl:tt) => {
                 $lbl: for (a, row) in active_rows.iter().enumerate() {
@@ -2859,6 +2862,7 @@ impl<'a> LocalSurfacePatch<'a> {
                             valid = false;
                             break $lbl;
                         }
+                        max_w = max_w.max(w.abs());
                         dst_row[b] = [p.x * w, p.y * w, p.z * w, w];
                     }
                 }
@@ -2872,6 +2876,7 @@ impl<'a> LocalSurfacePatch<'a> {
             LocalPatchPoles::PolyCubic(_) => return None,
         }
         patch.valid = valid;
+        patch.max_w = max_w;
         Some(patch)
     }
 }
@@ -3160,12 +3165,20 @@ fn accumulate_poly_partials_row(
 }
 
 #[inline]
+fn weight_holds(weight: f64, max_w: f64, u_degree: usize, v_degree: usize) -> bool {
+    weight.is_normal()
+        && cadmpeg_ir::eval::nurbs_acceptance_for(u_degree, v_degree)
+            .is_some_and(|acceptance| weight.abs() >= acceptance * max_w)
+}
+
+#[inline]
 fn accumulate_rational_partials_row(
     cols: &[cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3>],
     v_vals: &[f64],
     v_slopes: &[f64],
     (ua, sa): (f64, f64),
     (point, du_lanes, dv_lanes): (&mut [f64; 4], &mut [f64; 4], &mut [f64; 4]),
+    max_w: &mut f64,
 ) -> bool {
     let mut row_val = [0.0; 4];
     let mut row_dv = [0.0; 4];
@@ -3175,6 +3188,7 @@ fn accumulate_rational_partials_row(
         if !w.is_normal() {
             return false;
         }
+        *max_w = (*max_w).max(w.abs());
         let vb = v_vals[b];
         let sb = v_slopes[b];
         let hx = p.x * w;
@@ -3218,6 +3232,7 @@ fn accumulate_rational_point_row(
     v_vals: &[f64],
     ua: f64,
     point: &mut [f64; 4],
+    max_w: &mut f64,
 ) -> bool {
     let mut row_val = [0.0; 4];
     for (b, pole) in cols.iter().enumerate() {
@@ -3226,6 +3241,7 @@ fn accumulate_rational_point_row(
         if !w.is_normal() {
             return false;
         }
+        *max_w = (*max_w).max(w.abs());
         let vb = v_vals[b];
         row_val[0] += vb * (p.x * w);
         row_val[1] += vb * (p.y * w);
@@ -3239,9 +3255,14 @@ fn accumulate_rational_point_row(
 }
 
 #[inline]
-fn project_rational_point(point: [f64; 4]) -> Option<Point3> {
+fn project_rational_point(
+    point: [f64; 4],
+    max_w: f64,
+    u_degree: usize,
+    v_degree: usize,
+) -> Option<Point3> {
     let weight = point[3];
-    if !weight.is_normal() {
+    if !weight_holds(weight, max_w, u_degree, v_degree) {
         return None;
     }
     let inv_w = 1.0 / weight;
@@ -3517,7 +3538,7 @@ fn contract_surface_partials_from_patch_fixed<
     };
     let (at, du, dv) = if RATIONAL {
         let weight = point[3];
-        if !weight.is_normal() {
+        if !weight_holds(weight, patch.max_w, PU, PV) {
             return Ok(None);
         }
         let inv_w = 1.0 / weight;
@@ -3994,11 +4015,14 @@ fn finish_partials<const RATIONAL: bool>(
     point: [f64; 4],
     du_lanes: [f64; 4],
     dv_lanes: [f64; 4],
+    max_w: f64,
+    u_degree: usize,
+    v_degree: usize,
     placement: &Placement,
 ) -> Option<Partials> {
     let (at, du, dv) = if RATIONAL {
         let weight = point[3];
-        if !weight.is_normal() {
+        if !weight_holds(weight, max_w, u_degree, v_degree) {
             return None;
         }
         let inv_w = 1.0 / weight;
@@ -4079,6 +4103,7 @@ fn contract_surface_partials_fixed<
     let mut point = [0.0; 4];
     let mut du_lanes = [0.0; 4];
     let mut dv_lanes = [0.0; 4];
+    let mut max_w = 0.0_f64;
     let ok = match (RATIONAL, surface.pole_grid()) {
         (false, NurbsPoleGrid::Polynomial { rows }) => {
             for_each_fixed_row::<_, NU, NV>(rows, u_start, v_start, |a, cols| {
@@ -4100,6 +4125,7 @@ fn contract_surface_partials_fixed<
                     &v_slopes,
                     (u_vals[a], u_slopes[a]),
                     (&mut point, &mut du_lanes, &mut dv_lanes),
+                    &mut max_w,
                 )
             })
         }
@@ -4108,65 +4134,9 @@ fn contract_surface_partials_fixed<
     if !ok {
         return Ok(None);
     }
-    let (at, du, dv) = if RATIONAL {
-        let weight = point[3];
-        if !weight.is_normal() {
-            return Ok(None);
-        }
-        let inv_w = 1.0 / weight;
-        if !inv_w.is_normal() {
-            return Ok(None);
-        }
-        let at = Point3::new(point[0] * inv_w, point[1] * inv_w, point[2] * inv_w);
-        let du = Vector3::new(
-            (du_lanes[0] - at.x * du_lanes[3]) * inv_w,
-            (du_lanes[1] - at.y * du_lanes[3]) * inv_w,
-            (du_lanes[2] - at.z * du_lanes[3]) * inv_w,
-        );
-        let dv = Vector3::new(
-            (dv_lanes[0] - at.x * dv_lanes[3]) * inv_w,
-            (dv_lanes[1] - at.y * dv_lanes[3]) * inv_w,
-            (dv_lanes[2] - at.z * dv_lanes[3]) * inv_w,
-        );
-        (at, du, dv)
-    } else {
-        (
-            Point3::new(point[0], point[1], point[2]),
-            Vector3::new(du_lanes[0], du_lanes[1], du_lanes[2]),
-            Vector3::new(dv_lanes[0], dv_lanes[1], dv_lanes[2]),
-        )
-    };
-    let finite = |v: Vector3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
-    if !(at.x.is_finite() && at.y.is_finite() && at.z.is_finite() && finite(du) && finite(dv)) {
-        return Ok(None);
-    }
-    if placement.class == PlacementClass::Identity {
-        return Ok(Some(Partials {
-            point: Point3::new(at.x + 0.0, at.y + 0.0, at.z + 0.0),
-            du: Vector3::new(du.x + 0.0, du.y + 0.0, du.z + 0.0),
-            dv: Vector3::new(dv.x + 0.0, dv.y + 0.0, dv.z + 0.0),
-        }));
-    }
-    let rows = placement.transform.affine_rows();
-    let map_pt = |p: Point3| {
-        Point3::new(
-            rows[0][0] * p.x + rows[0][1] * p.y + rows[0][2] * p.z + rows[0][3],
-            rows[1][0] * p.x + rows[1][1] * p.y + rows[1][2] * p.z + rows[1][3],
-            rows[2][0] * p.x + rows[2][1] * p.y + rows[2][2] * p.z + rows[2][3],
-        )
-    };
-    let map_vec = |v: Vector3| {
-        Vector3::new(
-            rows[0][0] * v.x + rows[0][1] * v.y + rows[0][2] * v.z,
-            rows[1][0] * v.x + rows[1][1] * v.y + rows[1][2] * v.z,
-            rows[2][0] * v.x + rows[2][1] * v.y + rows[2][2] * v.z,
-        )
-    };
-    Ok(Some(Partials {
-        point: map_pt(at),
-        du: map_vec(du),
-        dv: map_vec(dv),
-    }))
+    Ok(finish_partials::<RATIONAL>(
+        point, du_lanes, dv_lanes, max_w, PU, PV, placement,
+    ))
 }
 
 #[inline]
@@ -4435,6 +4405,7 @@ fn contract_surface_second_fixed<
         }
     };
     let mut s = [[0.0; 4]; 6];
+    let mut max_w = 0.0_f64;
     let mut add_row = |a: usize, rv: [f64; 4], rdv: [f64; 4], rdvv: [f64; 4]| {
         let (ua, usa, uca) = (u0[a], u1[a], u2[a]);
         for l in 0..4 {
@@ -4478,6 +4449,7 @@ fn contract_surface_second_fixed<
                     if !w.is_normal() {
                         return Ok(None);
                     }
+                    max_w = max_w.max(w.abs());
                     let (hx, hy, hz) = (
                         (p.x - reference[0]) * w,
                         (p.y - reference[1]) * w,
@@ -4504,7 +4476,7 @@ fn contract_surface_second_fixed<
     }
     let (pt, du, dv, duu, duv, dvv) = if RATIONAL {
         let w = s[0][3];
-        if !w.is_normal() {
+        if !weight_holds(w, max_w, PU, PV) {
             return Ok(None);
         }
         let inv_w = 1.0 / w;
@@ -5290,6 +5262,7 @@ fn contract_surface_partials<const N: usize>(
     let mut point = [0.0; 4];
     let mut du_lanes = [0.0; 4];
     let mut dv_lanes = [0.0; 4];
+    let mut max_w = 0.0_f64;
     let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
     let active_rows = u_span - u_degree..=u_span;
     let active_columns = v_span - v_degree..=v_span;
@@ -5313,6 +5286,7 @@ fn contract_surface_partials<const N: usize>(
                     &v_slopes,
                     (u_vals[a], u_slopes[a]),
                     (&mut point, &mut du_lanes, &mut dv_lanes),
+                    &mut max_w,
                 ) {
                     return Ok(None);
                 }
@@ -5320,9 +5294,13 @@ fn contract_surface_partials<const N: usize>(
         }
     }
     Ok(if rational {
-        finish_partials::<true>(point, du_lanes, dv_lanes, placement)
+        finish_partials::<true>(
+            point, du_lanes, dv_lanes, max_w, u_degree, v_degree, placement,
+        )
     } else {
-        finish_partials::<false>(point, du_lanes, dv_lanes, placement)
+        finish_partials::<false>(
+            point, du_lanes, dv_lanes, max_w, u_degree, v_degree, placement,
+        )
     })
 }
 
@@ -5386,12 +5364,13 @@ fn contract_surface_point_fixed<
         }
         (true, NurbsPoleGrid::Rational { rows }) => {
             let mut point = [0.0; 4];
+            let mut max_w = 0.0_f64;
             if !for_each_fixed_row::<_, NU, NV>(rows, u_start, v_start, |a, cols| {
-                accumulate_rational_point_row(&cols[..], &v_vals, u_vals[a], &mut point)
+                accumulate_rational_point_row(&cols[..], &v_vals, u_vals[a], &mut point, &mut max_w)
             }) {
                 return Ok(None);
             }
-            let Some(at) = project_rational_point(point) else {
+            let Some(at) = project_rational_point(point, max_w, PU, PV) else {
                 return Ok(None);
             };
             at
@@ -5448,17 +5427,19 @@ fn contract_surface_point<const N: usize>(
         }
         NurbsPoleGrid::Rational { rows } => {
             let mut point = [0.0; 4];
+            let mut max_w = 0.0_f64;
             for (a, row) in rows[active_rows].iter().enumerate() {
                 if !accumulate_rational_point_row(
                     &row[active_columns.clone()],
                     &v_vals,
                     u_vals[a],
                     &mut point,
+                    &mut max_w,
                 ) {
                     return Ok(None);
                 }
             }
-            let Some(at) = project_rational_point(point) else {
+            let Some(at) = project_rational_point(point, max_w, u_degree, v_degree) else {
                 return Ok(None);
             };
             at
@@ -5529,6 +5510,7 @@ pub(crate) fn nurbs_curve_point_and_tangent_fast(
         cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
             let mut point = [0.0; 4];
             let mut deriv = [0.0; 4];
+            let mut max_w = 0.0_f64;
             for r in 0..=degree {
                 let Some(pole) = points.get(span_idx + r - degree) else {
                     return Ok(None);
@@ -5537,6 +5519,7 @@ pub(crate) fn nurbs_curve_point_and_tangent_fast(
                 if !weight.is_normal() {
                     return Ok(None);
                 }
+                max_w = max_w.max(weight.abs());
                 let pt = pole.point.get();
                 let homog = [pt.x * weight, pt.y * weight, pt.z * weight, weight];
                 let vr = vals[r];
@@ -5547,7 +5530,7 @@ pub(crate) fn nurbs_curve_point_and_tangent_fast(
                 }
             }
             let total_weight = point[3];
-            if !total_weight.is_normal() {
+            if !weight_holds(total_weight, max_w, degree, 0) {
                 return Ok(None);
             }
             let inv_w = 1.0 / total_weight;
@@ -10478,6 +10461,58 @@ mod batch_curve_tests {
             };
             let placement = Placement::identity();
             let chart = Chart::Nurbs(NurbsChart::new(surface, placement).expect("chart"));
+            let exact = cadmpeg_ir::eval::nurbs_surface_partials(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                surface,
+                0.5,
+                0.5,
+                None,
+            )
+            .expect("exact ir partials");
+            let mut hint = None;
+            assert!(
+                nurbs_surface_fast_in_domain_with_hint::<PartialsContraction>(
+                    &eval,
+                    surface,
+                    [0.5, 0.5],
+                    [[0.0, 1.0], [0.0, 1.0]],
+                    &placement,
+                    &mut hint,
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert!(nurbs_surface_fast_in_domain_with_hint::<PointContraction>(
+                &eval,
+                surface,
+                [0.5, 0.5],
+                [[0.0, 1.0], [0.0, 1.0]],
+                &placement,
+                &mut hint,
+            )
+            .unwrap()
+            .is_none());
+            let mut patch = None;
+            assert!(nurbs_surface_partials_fast_in_domain_patched(
+                &eval,
+                surface,
+                [0.5, 0.5],
+                [[0.0, 1.0], [0.0, 1.0]],
+                &placement,
+                &mut hint,
+                &mut patch,
+            )
+            .unwrap()
+            .is_none());
+            let chart_partials = chart.partials(&eval, 0.5, 0.5).expect("exact chart");
+            assert_eq!(
+                chart_partials.point.x.to_bits(),
+                exact.point.get().x.to_bits()
+            );
+            assert_eq!(
+                chart_partials.point.y.to_bits(),
+                exact.point.get().y.to_bits()
+            );
             for column in [
                 super::Column::new(&eval, &chart, 0.5).expect("column"),
                 super::Column::across(&eval, &chart, 0.5).expect("column"),
@@ -10485,12 +10520,11 @@ mod batch_curve_tests {
                 let isoline = column.isoline().expect("isoline");
                 assert!(isoline.partials::<true>(&eval, 0.5).unwrap().is_none());
                 let got = column.partials(&eval, 0.5).expect("exact value");
-                let exact = chart.partials(&eval, 0.5, 0.5).expect("exact value");
                 for (got, exact) in [
-                    (got.point.x, exact.point.x),
-                    (got.point.y, exact.point.y),
-                    (got.du.x, exact.du.x),
-                    (got.dv.x, exact.dv.x),
+                    (got.point.x, chart_partials.point.x),
+                    (got.point.y, chart_partials.point.y),
+                    (got.du.x, chart_partials.du.x),
+                    (got.dv.x, chart_partials.dv.x),
                 ] {
                     assert_eq!(got.to_bits(), exact.to_bits());
                 }

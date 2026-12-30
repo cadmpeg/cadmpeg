@@ -227,3 +227,22 @@ fn an_edge_against_its_parabola_runs_between_its_vertices() {
     assert!(near(points[0], [0.0, 0.0, 0.0]), "{points:?}");
     assert!(near(points[8], [2.0, 2.0, 0.0]), "{points:?}");
 }
+
+#[test]
+fn an_unranged_nurbs_edge_shifted_away_from_its_vertices_is_refused() {
+    let shifted = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 100.0, 0.0), Point3::new(1.0, 100.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let ir = wire_edge(
+        shifted,
+        &[Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+    );
+    assert!(reports(&ir, UsdLossCode::ExportCurveNotWritten));
+}

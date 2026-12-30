@@ -183,6 +183,23 @@ pub(super) struct ResolvedSection {
 
 pub(super) type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
+fn cached_index_position<T, K: Ord>(
+    cache: &RefCell<Option<(usize, BTreeMap<K, usize>)>>,
+    items: &[T],
+    key_of: impl Fn(&T) -> K,
+    target: &K,
+) -> Option<usize> {
+    let mut cache = cache.borrow_mut();
+    if cache.as_ref().is_none_or(|(len, _)| *len != items.len()) {
+        let mut index = BTreeMap::new();
+        for (i, item) in items.iter().enumerate() {
+            index.entry(key_of(item)).or_insert(i);
+        }
+        *cache = Some((items.len(), index));
+    }
+    cache.as_ref()?.1.get(target).copied()
+}
+
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
     procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex,
@@ -195,6 +212,9 @@ pub(super) struct SourceUnitCarriers {
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     fallback_curve_indices: RefCell<Option<(usize, BTreeMap<CurveId, usize>)>>,
+    fallback_surface_indices: RefCell<Option<(usize, BTreeMap<SurfaceId, usize>)>>,
+    fallback_procedural_surface_indices:
+        RefCell<Option<(usize, BTreeMap<cadmpeg_ir::ids::ProceduralSurfaceId, usize>)>>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
@@ -275,6 +295,8 @@ impl SourceUnitCarriers {
             topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
             fallback_curve_indices: RefCell::new(None),
+            fallback_surface_indices: RefCell::new(None),
+            fallback_procedural_surface_indices: RefCell::new(None),
             edge_parameter_ranges: BTreeMap::new(),
             sections: Vec::new(),
             parameters: Vec::new(),
@@ -892,22 +914,44 @@ impl SourceUnitCarriers {
         if let Some(geometry) = self.curves.get(curve_id) {
             return Some(geometry);
         }
-        let mut cache = self.fallback_curve_indices.borrow_mut();
-        if cache
-            .as_ref()
-            .is_none_or(|(len, _)| *len != ir.geometry.curves.len())
-        {
-            let mut index = BTreeMap::new();
-            for (i, curve) in ir.geometry.curves.iter().enumerate() {
-                index.entry(curve.id.clone()).or_insert(i);
-            }
-            *cache = Some((ir.geometry.curves.len(), index));
-        }
-        let position = cache.as_ref()?.1.get(curve_id).copied()?;
+        let position = cached_index_position(
+            &self.fallback_curve_indices,
+            &ir.geometry.curves,
+            |curve| curve.id.clone(),
+            curve_id,
+        )?;
         ir.geometry
             .curves
             .get(position)
             .map(|curve| &curve.geometry)
+    }
+
+    pub(super) fn surface_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        surface_id: &SurfaceId,
+    ) -> Option<&'a Surface> {
+        let position = cached_index_position(
+            &self.fallback_surface_indices,
+            &ir.geometry.surfaces,
+            |surface| surface.id.clone(),
+            surface_id,
+        )?;
+        ir.geometry.surfaces.get(position)
+    }
+
+    pub(super) fn procedural_surface_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        procedural_id: &cadmpeg_ir::ids::ProceduralSurfaceId,
+    ) -> Option<&'a cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurface> {
+        let position = cached_index_position(
+            &self.fallback_procedural_surface_indices,
+            &ir.geometry.procedural_surfaces,
+            |procedural| procedural.id.clone(),
+            procedural_id,
+        )?;
+        ir.geometry.procedural_surfaces.get(position)
     }
 
     pub(super) fn admit_edge(

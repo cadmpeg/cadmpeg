@@ -400,7 +400,7 @@ fn procedural_definition_parameter_scales(
         _ => return Ok(None),
     };
     let _depth = ctx.enter_nested("creo surface parameter scale nesting")?;
-    let Some(surface) = ir.geometry.surfaces.iter().find(|item| item.id == *support) else {
+    let Some(surface) = source_carriers.surface_by_id(ir, support) else {
         return Ok(None);
     };
     surface_geometry_parameter_scales(ctx, ir, surface, source_carriers, length_scale_mm)
@@ -414,12 +414,7 @@ pub(in crate::decode) fn surface_geometry_parameter_scales(
     length_scale_mm: PositiveReal,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     if let Some(construction_id) = surface.geometry.procedural_construction() {
-        if let Some(procedural) = ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .find(|item| item.id == *construction_id)
-        {
+        if let Some(procedural) = source_carriers.procedural_surface_by_id(ir, construction_id) {
             if let Some(scales) = procedural_definition_parameter_scales(
                 ctx,
                 ir,

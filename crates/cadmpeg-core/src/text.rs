@@ -824,6 +824,16 @@ macro_rules! codec_id {
     }};
 }
 
+/// Strips a trailing `".0"` from a finite `zmij` fixed-decimal string when
+/// `value` cannot hit a decimal halfway tie where round-half-to-even and
+/// `std::fmt::Display` disagree.
+#[inline]
+#[must_use]
+pub fn plain_if_exact(value: f64, text: &str) -> Option<&str> {
+    let plain = text.strip_suffix(".0").unwrap_or(text);
+    (!maybe_halfway_tie_f64(value, plain)).then_some(plain)
+}
+
 /// Whether `value` can be an exact decimal halfway value at the last digit of
 /// `text`, where a formatter that rounds half to even and one that rounds half
 /// away from zero disagree. Widening a finite `f32` via `f64::from` preserves

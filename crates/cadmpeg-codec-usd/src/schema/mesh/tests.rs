@@ -264,3 +264,28 @@ fn a_face_subset_index_that_names_no_face_is_reported() {
         });
     }
 }
+
+#[test]
+fn a_hole_index_that_names_no_face_is_reported() {
+    let faces = "int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]";
+    for (holes, reported) in [("[-1]", true), ("[999]", true), ("[0]", false)] {
+        let body = format!("{faces}\nint[] holeIndices = {holes}");
+        with_layer(&mesh_layer(&body), |stage, issues| {
+            let _ = read(stage, &stage.prims[0], issues);
+            let malformed = issues
+                .malformed
+                .iter()
+                .any(|(path, _)| path == "/M.holeIndices");
+            assert_eq!(malformed, reported, "{holes}");
+        });
+    }
+}
+
+#[test]
+fn a_negative_face_vertex_count_stops_before_later_faces_read_wrong_indices() {
+    let body = "int[] faceVertexCounts = [-1, 3]\nint[] faceVertexIndices = [0, 1, 2, 1, 2, 3]";
+    with_layer(&mesh_layer(body), |stage, issues| {
+        let err = read(stage, &stage.prims[0], issues);
+        assert!(err.is_err(), "later face must not read indices[0..3]");
+    });
+}
