@@ -121,6 +121,7 @@ pub(crate) struct OutputDescriptor {
     pub(crate) extensions: &'static [&'static str],
     pub(crate) extension_dialects:
         &'static [(&'static str, cadmpeg_core::dialect::StaticDialectId)],
+    pub(crate) binary_dialects: &'static [cadmpeg_core::dialect::StaticDialectId],
     pub(crate) physics: OutputPhysics,
     pub(crate) encoder: EncoderConstructor,
 }
@@ -187,14 +188,16 @@ macro_rules! writable {
             $output_exts,
             $physics,
             $encoder,
+            &[],
             &[]
         );
     };
-    ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr, $extension_dialects:expr) => {
+    ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr, $extension_dialects:expr, $binary_dialects:expr) => {
         pub(super) static $output: $crate::descriptors::OutputDescriptor =
             $crate::descriptors::OutputDescriptor {
                 extensions: $output_exts,
                 extension_dialects: $extension_dialects,
+                binary_dialects: $binary_dialects,
                 physics: $physics,
                 encoder: $encoder,
             };
@@ -248,6 +251,12 @@ writable!(
     ))
 );
 #[cfg(feature = "usd")]
+const USD_USDZ: cadmpeg_core::dialect::StaticDialectId =
+    cadmpeg_core::dialect::StaticDialectId::new("usd:usdz").unwrap();
+#[cfg(feature = "usd")]
+const USD_USDC: cadmpeg_core::dialect::StaticDialectId =
+    cadmpeg_core::dialect::StaticDialectId::new("usd:usdc-0.8.0").unwrap();
+#[cfg(feature = "usd")]
 writable!(
     USD,
     USD_OUTPUT,
@@ -257,16 +266,8 @@ writable!(
     &["usda", "usd", "usdz", "usdc"],
     OutputPhysics::Text,
     || Box::new(cadmpeg_codec_usd::UsdCodec),
-    &[
-        (
-            "usdz",
-            cadmpeg_core::dialect::StaticDialectId::new("usd:usdz").unwrap()
-        ),
-        (
-            "usdc",
-            cadmpeg_core::dialect::StaticDialectId::new("usd:usdc-0.8.0").unwrap()
-        )
-    ]
+    &[("usdz", USD_USDZ), ("usdc", USD_USDC)],
+    &[USD_USDZ, USD_USDC]
 );
 #[cfg(all(feature = "solidcraft", feature = "step"))]
 fn export_solidcraft_step(
@@ -305,6 +306,7 @@ pub(crate) use formats::FORMAT_DESCRIPTORS;
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
     extension_dialects: &[],
+    binary_dialects: &[],
     physics: OutputPhysics::Text,
     encoder: || Box::new(CadirEncoder),
 };

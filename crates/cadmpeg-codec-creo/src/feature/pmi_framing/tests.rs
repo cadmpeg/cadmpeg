@@ -46,6 +46,36 @@ fn duplicate_typed_rows_for_one_annotation_slot_are_ambiguous() {
     assert!(unique(&sample, 20).is_none());
 }
 
+#[test]
+fn dimension_leader_checks_the_repeated_slot_and_text_sizes_are_scalars() {
+    use cadmpeg_core::decode::View;
+    let attachment = b"\xe3\xf0\xf7\x05\x05\x0b\x00\xf8\x00";
+    assert_eq!(
+        super::dimension_leader(View::over_retained(attachment), 11),
+        Some(AttachmentPrefix::Inline {
+            reference_type: 5,
+            id: 11
+        })
+    );
+    assert_eq!(
+        super::dimension_leader(View::over_retained(attachment), 12),
+        None
+    );
+    for bytes in [
+        b"\x00\x0f\x80".as_slice(),
+        b"\x2d\x25\x36\x4d\x93\x64\xd9\x3e",
+        b"\x10",
+    ] {
+        let mut view = View::over_retained(bytes);
+        assert_eq!(super::text_measure(&mut view), Some(()));
+        assert!(view.is_empty());
+    }
+    for bytes in [b"\x00\x0f".as_slice(), b"\x00\xff\x00"] {
+        let mut unread = View::over_retained(bytes);
+        assert_eq!(super::text_measure(&mut unread), None);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct PositionalSpec {
     owner: u8,

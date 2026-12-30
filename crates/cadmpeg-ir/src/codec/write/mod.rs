@@ -52,7 +52,7 @@ mod native;
 pub use loss::{
     edit_dropped_note, edit_unverified, face_partial, general_tolerance_dropped, listed_message,
     native_records_omitted, output_empty, partial_topology_omitted, record_invalid, rule_invalid,
-    solid_partial, ListedExportLoss,
+    solid_partial, sorted_unique_ids, ListedExportLoss,
 };
 #[doc(hidden)]
 pub mod partial;

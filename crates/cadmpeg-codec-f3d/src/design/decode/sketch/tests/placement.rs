@@ -10,7 +10,6 @@ use crate::design::decode::sketch::bind_sketch_graph;
 use crate::design::decode::sketch::parse_sketch_placement_candidates;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::test_support::indexed_header;
-use crate::test_support::lp_ascii;
 use crate::test_support::push_marked_reference;
 use crate::test_support::write_indexed_header;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
@@ -21,6 +20,7 @@ use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_test_support::bytes::push_lp;
 
 fn tested_bind_sketch_graph(
     entities: &[DesignEntityHeader],
@@ -442,7 +442,7 @@ fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
     let mut bytes = curve_record_head(class_tag, 1200, 700);
     assert_eq!(bytes.len(), 133);
     bytes.extend_from_slice(&[0xff; 8]);
-    lp_ascii(&mut bytes, paired_tag);
+    push_lp(&mut bytes, paired_tag);
     bytes.extend_from_slice(&1200u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
     bytes

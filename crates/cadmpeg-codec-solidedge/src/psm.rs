@@ -8,16 +8,19 @@
 //! any loop runs, and no collection is sized from a parsed count.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_container::compound::CompoundStreamEntry;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::{
     cluster_header, cluster_table_entry, cluster_table_header, object_frame, space_map_header,
     space_map_item, type_compact_record, type_declaration,
     type_table_section_header as section_header,
 };
+use crate::loss::SolidEdgeLossCode;
 
 /// The stream that maps cluster streams to their space-map identifiers (§3.1).
 const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
@@ -317,12 +320,16 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     (at == bytes.len()).then_some(found?)
 }
 
+const OBJECT_WORK_FLOOR: usize = 1 << 24;
+const OBJECT_WORK_PER_BYTE: usize = 64;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Cluster<'a> {
     bytes: &'a [u8],
     items: Vec<SpaceItem>,
     by_id: BTreeMap<u32, usize>,
     free_lists: BTreeMap<u32, &'a BTreeSet<u16>>,
+    work: Rc<WorkBudget>,
 }
 
 impl<'a> Cluster<'a> {
@@ -330,6 +337,18 @@ impl<'a> Cluster<'a> {
     /// by `PSMclustertable` (§3.1). An object whose frame does not match its
     /// item is unreadable on its own; the cluster stays readable.
     pub(crate) fn parse_many(bytes: &'a [u8], maps: &'a [(u32, SpaceMap)]) -> Option<Self> {
+        let work = bytes
+            .len()
+            .checked_mul(OBJECT_WORK_PER_BYTE)?
+            .checked_add(OBJECT_WORK_FLOOR)?;
+        Self::parse_with_work(bytes, maps, work)
+    }
+
+    pub(crate) fn parse_with_work(
+        bytes: &'a [u8],
+        maps: &'a [(u32, SpaceMap)],
+        work: usize,
+    ) -> Option<Self> {
         if View::u32_le_at(bytes, cluster_header::MAGIC)? != cluster_header::MAGIC_VALUE {
             return None;
         }
@@ -363,6 +382,7 @@ impl<'a> Cluster<'a> {
             items,
             by_id,
             free_lists,
+            work: Rc::new(WorkBudget::new(work)),
         })
     }
 
@@ -424,6 +444,36 @@ impl<'a> Cluster<'a> {
                 .class_name(object.form, object.flags)
                 .is_some_and(|name| classes.contains(&name))
         })
+    }
+
+    pub(crate) fn charge_reads(&self, units: usize) -> bool {
+        self.work.charge_by(units)
+    }
+
+    pub(crate) fn charge_scan(&self, object: &Object<'_>) -> Result<(), String> {
+        if self.charge_reads(object.bytes.len()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the object-read work limit was reached at object {:#x}",
+                object.id
+            ))
+        }
+    }
+
+    pub(crate) fn reads_exhausted(&self) -> bool {
+        self.work.exhausted()
+    }
+
+    pub(crate) fn state_losses(&self, losses: &mut Vec<LossNote>) {
+        if self.reads_exhausted() {
+            let loss = SolidEdgeLossCode::ObjectReadsCapped.note(
+                "the PSM object-read work limit was reached; remaining shared-record scans are not transferred",
+            );
+            if losses.iter().all(|existing| existing.code != loss.code) {
+                losses.push(loss);
+            }
+        }
     }
 
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {
@@ -546,6 +596,7 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Hole Data Holder" => "CLSID_JMHolePropData",
         "TopologyProxyObject" => "CLSID_JMTopologyProxy",
         "Construction object" => "CLSID_JMConstruction",
+        "linear key-point extent Object" => "CLSID_JMKeyPointExtent",
         _ => return None,
     })
 }

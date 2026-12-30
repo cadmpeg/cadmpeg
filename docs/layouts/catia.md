@@ -2143,7 +2143,7 @@ Parsed by:
 | 0 | 3 | `marker` | `bytes[3]` | little | spec | `marker` at `+0`: `04 FD FF` (3 bytes) · value `[4, 253, 255]` |
 | 3 | 4 | `has_sphere` | `u32` | big | spec | `has_sphere` (`u32be`) at `+3`: `0` or `1` when the marker is `04 FD FF` |
 | 28 | 4 | `entity_id` | `u32` | little | spec | `entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity |
-| 32 | 2 | `kind` | `bytes[2]` | little | spec | `kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF` |
+| 32 | 2 | `kind` | `bytes[2]` | little | spec | `kind` (`bytes[2]`) at `+32`: `FF 03`, `FF FF`, or `09 00` |
 | 34 | 1 | `vis_byte` | `u8` | little | spec | `vis_byte` (`u8`) at `+34`: `0` hides the node and `1` shows the node |
 | 38 | 4 | `child_count` | `u32` | little | spec | `child_count` (`u32le`) at `+38` |
 
