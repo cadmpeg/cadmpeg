@@ -820,3 +820,67 @@ fn inner_vertices_inside_a_concave_loop_do_not_prove_enclosure() {
         .any(|loss| loss.code == StepLossCode::FaceMultipleOuterBounds.kind()));
     assert_valid(decoded.ir());
 }
+
+#[test]
+fn nested_hole_and_island_among_multiple_outer_bounds_stay_unspecified() {
+    let source = include_str!("data/tp10_duplicate_outer_first.p21")
+        .replace(
+            "#3=CARTESIAN_POINT('first',(0.,0.,0.));\n#4=CARTESIAN_POINT('second',(10.,0.,0.));\n#5=CARTESIAN_POINT('third',(0.,10.,0.));",
+            "#3=CARTESIAN_POINT('first',(0.,0.,0.));\n#4=CARTESIAN_POINT('second',(20.,0.,0.));\n#5=CARTESIAN_POINT('third',(0.,20.,0.));",
+        )
+        .replace(
+            "#8=POLY_LOOP('outer loop two',(#3,#4,#5));",
+            "#20=CARTESIAN_POINT('',(1.,1.,0.));\n#21=CARTESIAN_POINT('',(10.,1.,0.));\n#22=CARTESIAN_POINT('',(1.,10.,0.));\n#8=POLY_LOOP('outer loop two',(#20,#21,#22));\n#30=CARTESIAN_POINT('',(2.,2.,0.));\n#31=CARTESIAN_POINT('',(4.,2.,0.));\n#32=CARTESIAN_POINT('',(2.,4.,0.));\n#33=POLY_LOOP('outer loop three',(#30,#31,#32));\n#34=FACE_OUTER_BOUND('outer three',#33,.T.);",
+        )
+        .replace(
+            "#10=FACE('duplicate outer',(#7,#9));",
+            "#10=FACE('duplicate outer',(#7,#9,#34));",
+        );
+    let decoded = decode_source(source);
+    let [face] = decoded.ir().geometry.faces.as_slice() else {
+        panic!("one face")
+    };
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+        ),
+        "expected Unspecified for nested hole+island, got {:?}",
+        face.loops
+    );
+    assert_eq!(face.loops.stated().count(), 3);
+}
+
+#[test]
+fn duplicate_consecutive_vertex_keeps_multiple_outer_bounds_unspecified() {
+    // POLY_LOOP deduplicates consecutive repeated point references before
+    // outer_bounds sees the loop (docs/formats/step.md, topology.rs); a planar
+    // FACE_SURFACE with two distinct VERTEX_POINTs at the same coordinates
+    // connected by a zero-length LINE edge exercises outer_bounds.rs directly.
+    let source = include_str!("data/tp06_edge_loop_base_face.p21")
+        .replace(
+            "#18=EDGE_CURVE('',#6,#7,#15,.T.);",
+            "#30=VERTEX_POINT('',#3);\n#31=EDGE_CURVE('',#6,#30,#15,.T.);\n#32=ORIENTED_EDGE('',*,*,#31,.T.);\n#18=EDGE_CURVE('',#30,#7,#15,.T.);",
+        )
+        .replace(
+            "#24=EDGE_LOOP('',(#21,#22,#23));",
+            "#24=EDGE_LOOP('',(#32,#21,#22,#23));",
+        )
+        .replace(
+            "#26=FACE('base face',(#25));",
+            "#33=CARTESIAN_POINT('',(1.,1.,0.));\n#34=CARTESIAN_POINT('',(3.,1.,0.));\n#35=CARTESIAN_POINT('',(1.,3.,0.));\n#36=VERTEX_POINT('',#33);\n#37=VERTEX_POINT('',#34);\n#38=VERTEX_POINT('',#35);\n#39=LINE('',#33,#12);\n#40=LINE('',#34,#13);\n#41=LINE('',#35,#14);\n#42=EDGE_CURVE('',#36,#37,#39,.T.);\n#43=EDGE_CURVE('',#37,#38,#40,.T.);\n#44=EDGE_CURVE('',#38,#36,#41,.T.);\n#45=ORIENTED_EDGE('',*,*,#42,.T.);\n#46=ORIENTED_EDGE('',*,*,#43,.T.);\n#47=ORIENTED_EDGE('',*,*,#44,.T.);\n#48=EDGE_LOOP('',(#45,#46,#47));\n#49=FACE_OUTER_BOUND('',#48,.T.);\n#50=DIRECTION('',(0.,0.,1.));\n#51=AXIS2_PLACEMENT_3D('',#3,#50,#9);\n#52=PLANE('',#51);\n#26=FACE_SURFACE('duplicate outer',(#25,#49),#52,.T.);",
+        );
+    let decoded = decode_source(source);
+    let [face] = decoded.ir().geometry.faces.as_slice() else {
+        panic!("one face")
+    };
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+        ),
+        "zero-length edge should prevent classification, got {:?}",
+        face.loops
+    );
+    assert_eq!(face.loops.stated().count(), 2);
+}

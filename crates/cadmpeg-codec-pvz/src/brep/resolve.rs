@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
-use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::distance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::numeric::planar;
@@ -521,12 +521,29 @@ pub(crate) fn face_regions(
                     if !budget.charge_by(work_units(2 * outer_poly.points.len())) {
                         return None;
                     }
-                    if let Some(shifted) = shift_into(&outer_poly.points, point, periods) {
-                        if !on_polygon_boundary(&outer_poly.points, shifted)
-                            && planar::encloses(outer_poly.points.iter().copied(), shifted)
-                        {
-                            inside = true;
-                            break;
+                    if let Some(span) = planar::points_bounds(
+                        outer_poly
+                            .points
+                            .iter()
+                            .copied()
+                            .map(cadmpeg_ir::math::Point2::from),
+                    ) {
+                        match planar::find_periodic_lift(
+                            span,
+                            cadmpeg_ir::math::Point2::from(point),
+                            periods,
+                            |lifted| {
+                                let lifted = [lifted.u, lifted.v];
+                                !on_polygon_boundary(&outer_poly.points, lifted)
+                                    && planar::encloses(outer_poly.points.iter().copied(), lifted)
+                            },
+                        ) {
+                            Ok(Some(_)) => {
+                                inside = true;
+                                break;
+                            }
+                            Ok(None) => {}
+                            Err(_) => return None,
                         }
                     }
                 }
@@ -546,21 +563,6 @@ pub(crate) fn face_regions(
     Some(regions)
 }
 
-fn shift_into(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> Option<Vec2> {
-    let first = polygon.first()?;
-    let [low, high] = polygon
-        .iter()
-        .fold([*first, *first], |[low, high], sample| {
-            [
-                [low[0].min(sample[0]), low[1].min(sample[1])],
-                [high[0].max(sample[0]), high[1].max(sample[1])],
-            ]
-        });
-    let centre = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
-    let shift = joint(centre, point, periods).shift;
-    Some([point[0] + shift[0], point[1] + shift[1]])
-}
-
 fn on_polygon_boundary(polygon: &[Vec2], point: Vec2) -> bool {
     let p = cadmpeg_ir::math::Point2::new(point[0], point[1]);
     polygon.iter().enumerate().any(|(i, a)| {
@@ -577,9 +579,12 @@ fn on_polygon_boundary(polygon: &[Vec2], point: Vec2) -> bool {
     })
 }
 
-pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
-    shift_into(polygon, point, periods)
-        .is_some_and(|shifted| planar::encloses(polygon.iter().copied(), shifted))
+pub(crate) fn encloses(
+    polygon: &[Vec2],
+    point: Vec2,
+    periods: [Option<f64>; 2],
+) -> Result<bool, cadmpeg_ir::math::period::LiftError> {
+    planar::encloses_periodic(polygon, point, periods)
 }
 
 #[cfg(test)]
