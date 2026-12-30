@@ -86,7 +86,8 @@ mod thread;
 mod timeline;
 mod treatment;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -245,6 +246,10 @@ pub(crate) fn restate_incomplete(
     losses: &mut Vec<LossNote>,
 ) {
     native_incomplete.retain(|feature| !cleared.contains(feature));
+    let kind = F3dLossCode::FeatureDefinitionIncomplete.kind();
+    if !losses.iter().any(|note| note.code == kind) {
+        return;
+    }
     let remaining = native_incomplete.union(incomplete).cloned().collect();
     gaps::restate_definition_incomplete(records, design, &remaining, losses);
 }
@@ -1205,47 +1210,80 @@ pub(crate) fn project(
 }
 
 fn drop_pre_state_records(records: &mut Records) {
-    records.design_new_components = Vec::new();
-    records.design_timeline_groups = Vec::new();
-    records.design_types = Vec::new();
-    records.design_parameter_owners = Vec::new();
-    records.design_parameters = Vec::new();
-    records.design_dimension_annotation_frames = Vec::new();
-    records.design_dimension_presentation_frames = Vec::new();
-    records.design_face_source_groups = Vec::new();
-    records.design_profile_curve_selections = Vec::new();
-    records.design_fillet_radius_groups = Vec::new();
-    records.design_placement_constructions = Vec::new();
-    records.design_sketch_placements = Vec::new();
-    records.sketch_curve_identities = Vec::new();
-    records.sketch_points = Vec::new();
-    records.sketch_texts = Vec::new();
-    records.sketch_surfaces = Vec::new();
-    records.sketch_relations = Vec::new();
-    records.design_parameter_companions = Vec::new();
-    records.design_dimension_locus_groups = Vec::new();
-    records.design_dimension_recipe_records = Vec::new();
-    records.design_sheet_metal_settings = Vec::new();
-    records.design_joint_motions = Vec::new();
-    records.design_canvas_images = Vec::new();
-    records.design_decal_images = Vec::new();
-    records.design_mesh_features = Vec::new();
-    records.design_inline_meshes = Vec::new();
-    records.xref_references = Vec::new();
-    records.body_visibilities = Vec::new();
-    records.design_dimension_locus_pairs =
-        cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs::default();
-    records.design_dimension_null_locus_pairs =
-        cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs::default(
-        );
-    records.design_configurations = Vec::new();
+    let workers = cadmpeg_core::parallelism();
+    let v01 = std::mem::take(&mut records.design_new_components);
+    let v02 = std::mem::take(&mut records.design_timeline_groups);
+    let v03 = std::mem::take(&mut records.design_types);
+    let v04 = std::mem::take(&mut records.design_parameter_owners);
+    let v05 = std::mem::take(&mut records.design_parameters);
+    let v06 = std::mem::take(&mut records.design_dimension_annotation_frames);
+    let v07 = std::mem::take(&mut records.design_dimension_presentation_frames);
+    let v08 = std::mem::take(&mut records.design_face_source_groups);
+    let v09 = std::mem::take(&mut records.design_profile_curve_selections);
+    let v10 = std::mem::take(&mut records.design_fillet_radius_groups);
+    let v11 = std::mem::take(&mut records.design_placement_constructions);
+    let v12 = std::mem::take(&mut records.design_sketch_placements);
+    let v13 = std::mem::take(&mut records.sketch_curve_identities);
+    let v14 = std::mem::take(&mut records.sketch_points);
+    let v15 = std::mem::take(&mut records.sketch_texts);
+    let v16 = std::mem::take(&mut records.sketch_surfaces);
+    let v17 = std::mem::take(&mut records.sketch_relations);
+    let v18 = std::mem::take(&mut records.design_parameter_companions);
+    let v19 = std::mem::take(&mut records.design_dimension_locus_groups);
+    let v20 = std::mem::take(&mut records.design_dimension_recipe_records);
+    let v21 = std::mem::take(&mut records.design_sheet_metal_settings);
+    let v22 = std::mem::take(&mut records.design_joint_motions);
+    let v23 = std::mem::take(&mut records.design_canvas_images);
+    let v24 = std::mem::take(&mut records.design_decal_images);
+    let v25 = std::mem::take(&mut records.design_mesh_features);
+    let v26 = std::mem::take(&mut records.design_inline_meshes);
+    let v27 = std::mem::take(&mut records.xref_references);
+    let v28 = std::mem::take(&mut records.body_visibilities);
+    let v29 = std::mem::take(&mut records.design_dimension_locus_pairs);
+    let v30 = std::mem::take(&mut records.design_dimension_null_locus_pairs);
+    let v31 = std::mem::take(&mut records.design_configurations);
+    if workers <= 1 {
+        drop((
+            v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16,
+        ));
+        drop((
+            v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31,
+        ));
+        return;
+    }
+    cadmpeg_f3d_native::scoped::scope(|scope| {
+        let h1 = scope.spawn(move || drop((v13, v14, v15, v16, v17)));
+        let h2 = scope.spawn(move || drop((v04, v05, v06, v07, v18, v19, v20, v29, v30)));
+        let h3 = scope.spawn(move || drop((v08, v09, v10, v11, v12, v03)));
+        drop((v01, v02, v21, v22, v23, v24, v25, v26, v27, v28, v31));
+        for handle in [h1, h2, h3] {
+            if let Err(payload) = handle.join() {
+                std::panic::resume_unwind(payload);
+            }
+        }
+    });
 }
 
 pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+    if !ir
+        .design
+        .scopes
+        .iter()
+        .any(|scope| scope.unstated.is_none())
+    {
+        return;
+    }
     let unplaced = ir
         .unplaced_bodies_of_scopes()
         .into_iter()
-        .map(|bodies| bodies.into_iter().cloned().collect::<Vec<_>>())
+        .zip(&ir.design.scopes)
+        .map(|(bodies, scope)| {
+            if scope.unstated.is_none() {
+                bodies.into_iter().cloned().collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            }
+        })
         .collect::<Vec<_>>();
     for (scope, missing) in ir.design.scopes.iter_mut().zip(unplaced) {
         if !missing.is_empty() && scope.unstated.is_none() {
@@ -1270,7 +1308,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 /// last of them (§3.1), where both scopes bind one ASM history.
 pub(crate) struct StateTailsIndex<'a> {
     derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
-    thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
+    thread_results: FastMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
     timelines: &'a [DesignFeatureTimeline],
     contexts: states::Tails<'a>,
@@ -1305,7 +1343,7 @@ impl<'a> StateTailsIndex<'a> {
         );
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
-            HashMap::new();
+            HashMap::with_capacity(records.design_parameter_scopes.len());
         for scope in &records.design_parameter_scopes {
             if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) {
                 entries.push((stream, scope.record_index, scope));
@@ -1328,8 +1366,8 @@ impl<'a> StateTailsIndex<'a> {
                 let items = timeline.frame().items().iter();
                 items.map(move |item| (stream, item.value))
             });
-        let items = items.collect::<HashSet<_>>();
-        let mut thread_results = HashMap::new();
+        let items = items.collect::<FastSet<_>>();
+        let mut thread_results = FastMap::default();
         for &(stream, record_index, scope) in &entries {
             if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
             {
@@ -1368,7 +1406,7 @@ impl<'a> StateTailsIndex<'a> {
             let records = scope.linked_scopes.iter();
             records.map(move |record| (*stream, *record))
         });
-        let linked = linked.collect::<HashSet<_>>();
+        let linked = linked.collect::<FastSet<_>>();
         let assumed = self.entries.iter().filter_map(|&(stream, record, scope)| {
             let thread = self.thread_results.get(&(stream, record))?;
             let history = history_of(&scope.id)?;
@@ -2033,4 +2071,39 @@ fn held_definitions<T>(
         }
     }
     held
+}
+
+#[cfg(test)]
+mod streaming_cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn drop_pre_state_records_clears_all_pre_state_fields() {
+        let mut records = Records {
+            design_types: Vec::with_capacity(1024),
+            sketch_curve_identities: Vec::with_capacity(1024),
+            design_parameter_owners: Vec::with_capacity(1024),
+            design_configurations: Vec::with_capacity(16),
+            ..Default::default()
+        };
+        assert_eq!(records.design_types.capacity(), 1024);
+        drop_pre_state_records(&mut records);
+        assert_eq!(records.design_types.capacity(), 0);
+        assert_eq!(records.sketch_curve_identities.capacity(), 0);
+        assert_eq!(records.design_parameter_owners.capacity(), 0);
+        assert_eq!(records.design_configurations.capacity(), 0);
+    }
+
+    #[test]
+    fn mark_incomplete_scopes_ignores_already_unstated_scopes() {
+        let mut ir = CadIr::empty();
+        let mut scope = DesignScope::new(
+            ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap(),
+        );
+        scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        ir.design.scopes.push(scope);
+        let mut losses = Vec::new();
+        mark_incomplete_scopes(&mut ir, &mut losses);
+        assert!(losses.is_empty());
+    }
 }

@@ -5551,9 +5551,11 @@ pub(crate) fn compact_root_source_backed_except(
     token: NativeToken,
     ir: &mut CadIr,
     except: &[&str],
-    mut annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
+    annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
 ) {
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
+    let mut dropped_ids: Vec<String> = Vec::new();
+    let track_dropped = annotations.is_some();
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             let arena_name = name.as_str();
@@ -5564,8 +5566,8 @@ pub(crate) fn compact_root_source_backed_except(
                 let id = record.id();
                 let is_root = cadmpeg_f3d_native::ids::is_root_identity(id);
                 if is_root && !linked.contains(id) {
-                    if let Some(annotations) = annotations.as_deref_mut() {
-                        annotations.remove_record(id);
+                    if track_dropped {
+                        dropped_ids.push(id.to_owned());
                     }
                     false
                 } else {
@@ -5574,6 +5576,13 @@ pub(crate) fn compact_root_source_backed_except(
             });
             !records.is_empty()
         });
+    }
+    if let Some(annotations) = annotations {
+        if !dropped_ids.is_empty() {
+            let dropped: cadmpeg_f3d_native::history_records::fast_map::FastSet<&str> =
+                dropped_ids.iter().map(String::as_str).collect();
+            annotations.remove_records_batch(&dropped);
+        }
     }
     if ir
         .native
@@ -5842,13 +5851,33 @@ fn decode_beside<'a>(
     scan: &ContainerScan<'a>,
     mode: prereqs::PrereqMode,
 ) -> Result<BesidePrereqs, CodecError> {
-    let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
-    let material_assets = materials::decode_assets(ctx, scan)?;
-    prereqs.design_material_assignments = material_assets.design_assignments();
-    let decode_digest = (ctx.wants_native("f3d")
+    let wants_digest = ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
-        || ctx.wants(Product::StoredStates))
-    .then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image));
+        || ctx.wants(Product::StoredStates);
+    let compute_digest =
+        || wants_digest.then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image));
+    let parallel_digest =
+        wants_digest && cadmpeg_core::parallelism() > 1 && scan.source_image.len() >= (1 << 20);
+    let (decoded, decode_digest) = if parallel_digest {
+        cadmpeg_f3d_native::scoped::scope(|scope| {
+            let digest_handle = scope.spawn(compute_digest);
+            let decoded = (|| -> Result<_, CodecError> {
+                let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+                let material_assets = materials::decode_assets(ctx, scan)?;
+                prereqs.design_material_assignments = material_assets.design_assignments();
+                Ok((prereqs, material_assets))
+            })();
+            let digest = digest_handle.join().unwrap_or_else(|_| compute_digest());
+            (decoded, digest)
+        })
+    } else {
+        let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
+        let material_assets = materials::decode_assets(ctx, scan)?;
+        prereqs.design_material_assignments = material_assets.design_assignments();
+        let digest = compute_digest();
+        (Ok((prereqs, material_assets)), digest)
+    };
+    let (prereqs, material_assets) = decoded?;
     Ok(BesidePrereqs {
         prereqs,
         material_assets,
@@ -6118,19 +6147,29 @@ impl SelectedBreps {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
-        let inner_workers_for = |wave_len: usize| {
-            let wave_concurrent = wave_len.min(workers).max(1);
+        let inner_workers_for = |wave: &[&BrepFacts]| {
             if workers <= 1 {
-                1
-            } else if wave_concurrent == 1 {
+                return 1;
+            }
+            let threshold = u64_from_index(PARALLEL_BREP_BYTES);
+            let large_in_wave = wave
+                .iter()
+                .filter(|brep| brep.uncompressed_len >= threshold)
+                .count();
+            if large_in_wave <= 1 {
                 workers
+            } else if large_in_wave <= 4 {
+                workers
+                    .checked_div(large_in_wave)
+                    .unwrap_or(1)
+                    .clamp(1, workers)
             } else {
                 1
             }
         };
         if let [range] = waves.as_slice() {
             let wave = &breps[range.clone()];
-            let item_workers = inner_workers_for(wave.len());
+            let item_workers = inner_workers_for(wave);
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
@@ -6174,7 +6213,7 @@ impl SelectedBreps {
             let mut wave_err = None;
             for range in waves {
                 let wave = &breps[range];
-                let item_workers = inner_workers_for(wave.len());
+                let item_workers = inner_workers_for(wave);
                 let forks = ctx.fork_each_with(
                     schedule,
                     wave,
