@@ -121,6 +121,7 @@ A profile selection of an `Extrude`, a `Revolve`, a `Sweep`, a `Loft` profile se
 
 An `Extrude` whose profile is a native pick outside a `Sketch` records the same loss when no other loss of its profile names the cause:
 
+- The design uses the geometry that it cached for members of its profile group.
 - The recipes of members of its profile group store names, and no preceding face with such a name is found.
 - The recipes of members of its profile group name preceding faces and select no one face.
 - The members of its profile group select faces that form no one profile.
@@ -137,6 +138,7 @@ The other losses of such a profile are `feature.extrude-profile-sketch-absent`, 
 
 A `Sweep` with one profile group records `feature.profile-region-unresolved` for each of these causes in a member of the group:
 
+- The design uses the geometry that it cached for the member.
 - The recipe of the member selects no one face, or it selects edges.
 - The member selects a whole body.
 - The member names a `Sketch` that the Design stream does not register, or it is one of several `Sketch` operands of the `Sweep`.

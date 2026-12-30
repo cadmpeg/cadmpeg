@@ -3,6 +3,7 @@
 //! that no other loss gives.
 
 use super::face_sources::OperandHeaderIndex;
+use super::lost_references::LostReferences;
 use super::sketch_profiles::{
     composable_sketch_profiles, parse_sketch_profile, separate_sketch_profiles,
 };
@@ -52,11 +53,13 @@ pub(crate) struct MemberRecords<'a> {
     pub(crate) curves: &'a [DesignProfileCurveSelection],
     pub(crate) entities: &'a [DesignEntitySelectionOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
+    pub(crate) lost: &'a LostReferences,
 }
 
 #[derive(Debug, Default, PartialEq)]
 struct Members {
     faces: Vec<u32>,
+    cached: Vec<u32>,
     absent: Vec<u32>,
     open: Vec<u32>,
     curves: Vec<u32>,
@@ -405,6 +408,7 @@ fn members(
             {
                 &mut members.faces
             }
+            Some(_) if records.lost.uses_cache(stream, record) => &mut members.cached,
             Some(face) if names_a_face(face) => &mut members.open,
             Some(_) => &mut members.absent,
             None if curve() => &mut members.curves,
@@ -450,6 +454,11 @@ impl Members {
                 &self.curves,
                 "its members",
                 " select Sketch curves that form no one selection",
+            ),
+            (
+                &self.cached,
+                "the design uses the geometry that it cached for its members",
+                "",
             ),
             (
                 &self.absent,

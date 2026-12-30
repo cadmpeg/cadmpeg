@@ -2159,11 +2159,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut face_profile_losses,
     )?;
     losses.extend(face_profile_losses);
+    let lost = crate::design::decode::operands::lost_references::LostReferences::read(scan)?;
     crate::history::extrude_target::cached_profile::withdraw(
         &mut extrusions,
         &mut design.design_face_operands,
         &design.design_construction_operand_groups,
-        &crate::design::decode::operands::lost_references::LostReferences::read(scan)?,
+        &lost,
         &mut group_places.recipe_profiles,
         &mut losses,
     );
@@ -2463,6 +2464,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         curves: &design.design_profile_curve_selections,
         entities: &design.design_entity_selection_operands,
         placements: &design.design_sketch_placements,
+        lost: &lost,
     };
     crate::design::decode::operands::native_profiles::charge_native_profiles(
         extrusions.iter().filter(|extrusion| {

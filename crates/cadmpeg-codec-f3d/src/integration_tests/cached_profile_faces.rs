@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
@@ -18,13 +19,17 @@ const DESIGN: &[u8] = include_bytes!("../../../../corpus/f3d/extrude_face_low_ne
 const BULK_STREAM: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 /// A record index above each one in the stream.
 const MARKER: u32 = 9000;
+const CODES: [F3dLossCode; 2] = [
+    F3dLossCode::FeatureSelectionReferenceLost,
+    F3dLossCode::FeatureProfileRegionUnresolved,
+];
 const HEADER_LEN: usize = 11;
 /// The length of a status record without properties, references, and status.
 const STATUS_LEN: usize = 29;
 
-/// The profile pick of the second Extrude, and the number of selections with a
-/// lost reference.
-fn profile_pick(bytes: &[u8]) -> (Value, usize) {
+/// The profile pick of the second Extrude, and the codes of the losses that are
+/// about a lost reference or a native profile.
+fn profile_pick(bytes: &[u8]) -> (Value, Vec<LossKind>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the design");
@@ -33,11 +38,11 @@ fn profile_pick(bytes: &[u8]) -> (Value, usize) {
     let [pick] = picks(&extrude["profile"]) else {
         panic!("one profile pick: {extrude}");
     };
-    let code = F3dLossCode::FeatureSelectionReferenceLost.kind();
-    let losses = result.report().losses.iter();
+    let codes = CODES.map(F3dLossCode::kind);
+    let losses = result.report().losses.iter().map(|loss| loss.code.clone());
     (
         pick.clone(),
-        losses.filter(|loss| loss.code == code).count(),
+        losses.filter(|code| codes.contains(code)).collect(),
     )
 }
 
@@ -73,23 +78,26 @@ fn with_lost_selection(record: u32, marker: &str) -> Vec<u8> {
 
 #[test]
 fn a_profile_face_that_the_design_cached_is_no_face_of_the_preceding_body() {
-    let (found, lost) = profile_pick(DESIGN);
+    let (found, losses) = profile_pick(DESIGN);
     assert_eq!(rows(&found["resolved"]).len(), 1, "{found}");
     assert!(found["witness"].is_object(), "{found}");
-    assert_eq!(lost, 0);
+    assert!(losses.is_empty(), "{losses:?}");
     let [record] = rows(&found["native"]["value"]["value"]) else {
         panic!("one record: {found}");
     };
     let record = u32::try_from(record.as_u64().expect("a record index")).expect("a u32");
 
-    let (kept, lost) = profile_pick(&with_lost_selection(record, "FACE_REFERENCE_LOST"));
+    let (kept, losses) = profile_pick(&with_lost_selection(record, "FACE_REFERENCE_LOST"));
     assert_eq!(kept, found);
-    assert_eq!(lost, 0);
+    assert!(losses.is_empty(), "{losses:?}");
 
     let cached = with_lost_selection(record, "ENTITY_REFERENCE_LOST_USE_CACHE");
-    let (cached, lost) = profile_pick(&cached);
+    let (cached, losses) = profile_pick(&cached);
     assert_eq!(cached["native"], found["native"]);
     assert!(cached["resolved"].is_null(), "{cached}");
     assert!(cached["witness"].is_null(), "{cached}");
-    assert_eq!(lost, 1);
+    assert_eq!(losses.len(), CODES.len(), "{losses:?}");
+    for code in CODES {
+        assert!(losses.contains(&code.kind()), "{losses:?}");
+    }
 }

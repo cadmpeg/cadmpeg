@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::sync::LazyLock;
+
 use super::{
     charge_native_profiles, charge_unheld_profiles, unstated_sweep_profile_losses, MemberRecords,
     SketchOperands,
 };
+use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
     bounded_face_member, four_face_bounded_operand, operand_group_wire,
 };
+use crate::test_support::lost_reference_records::lost_selection;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction;
@@ -74,6 +78,8 @@ fn entity(record: u32) -> DesignEntitySelectionOperand {
     .unwrap()
 }
 
+static NONE_LOST: LazyLock<LostReferences> = LazyLock::new(LostReferences::default);
+
 fn records<'a>(
     groups: &'a [DesignConstructionOperandGroup],
     faces: &'a [DesignFaceOperand],
@@ -87,6 +93,7 @@ fn records<'a>(
         curves: &[],
         entities,
         placements: &[],
+        lost: &NONE_LOST,
     }
 }
 
@@ -134,6 +141,22 @@ fn a_stated_reason_has_no_second_one() {
     let longer = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
         .note(format!("Extrude profile group {id}1 stays native."));
     assert_eq!(charged(id, &records, vec![other, longer]).len(), 3);
+}
+
+#[test]
+fn a_member_that_uses_cached_geometry_has_its_own_reason() {
+    let groups = [group(&[110, 111])];
+    let faces = [face(110, 0, &[], true), face(111, 1, &[], false)];
+    let lost = lost_selection(STREAM, 110, "ENTITY_REFERENCE_LOST_USE_CACHE");
+    let records = MemberRecords {
+        lost: &lost,
+        ..records(&groups, &faces, &[])
+    };
+    let [reason] = charged(&groups[0].id, &records, Vec::new())
+        .try_into()
+        .expect("one reason");
+    assert!(reason.contains("cached for its members [110]"), "{reason}");
+    assert!(reason.contains("its members [111] store"), "{reason}");
 }
 
 fn body(record: u32, face: Option<i64>) -> DesignBodyRecipeOperand {
