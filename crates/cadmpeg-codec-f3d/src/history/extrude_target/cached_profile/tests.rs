@@ -150,7 +150,7 @@ fn a_profile_member_that_uses_cached_geometry_selects_no_face() {
         let left = withdrawn(USE_CACHE, &[(CACHED, &[7])], profile);
         assert_eq!(left.profile, planar(native(GROUP)));
         assert!(!left.inferred);
-        assert_eq!(left.slots, [vec![]]);
+        assert_eq!(left.slots, [Vec::<i64>::new()]);
         assert_eq!(left.places, 0);
         assert_eq!(left.losses, losses(GROUP, &member(CACHED))[2..]);
     }
@@ -180,7 +180,7 @@ fn a_profile_that_the_transition_gives_stays() {
 fn a_native_profile_keeps_the_loss_that_gives_its_reason() {
     let left = withdrawn(USE_CACHE, &[(CACHED, &[7])], native(GROUP));
     assert_eq!(left.profile, planar(native(GROUP)));
-    assert_eq!(left.slots, [vec![]]);
+    assert_eq!(left.slots, [Vec::<i64>::new()]);
     let [reason, _, other] = losses(GROUP, &member(CACHED)).try_into().unwrap();
     assert_eq!(left.losses, [reason, other]);
 }
