@@ -296,56 +296,11 @@ fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
     operands: &Operands<'a, P>,
     record: &PmDcFeatureProperty,
 ) -> Option<u16> {
-    if record.identity.type_id.as_str()
-        != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_TYPE)
-    {
-        return None;
-    }
-    let PmDcFeaturePropertyKind::LoftSection {
-        entity_link,
-        value: 0,
-        condition,
-        parameters,
-        map_value: 0,
-        source_value,
-        option,
-    } = record.kind
-    else {
-        return None;
-    };
-    if entity_link.index() == 0
-        || (source_value != 1 && source_value != record.header.source_index)
-        || parameters.iter().any(|reference| reference.index() == 0)
-    {
-        return None;
-    }
-    let condition_record = operands.record(condition)?;
-    if condition_record.identity.type_id.as_str()
-        != crate::pmdc::type_id_string(crate::feature::loft_sweep::SECTION_CONDITION_TYPE)
-    {
-        return None;
-    }
-    let PmDcFeaturePropertyKind::Enumeration {
-        family: PmDcFeatureEnumFamily::Auxiliary,
-        type_value: 2,
-        value: condition,
-    } = condition_record.kind
-    else {
-        return None;
-    };
-    if condition > 2 {
-        return None;
-    }
-    if option.index() != 0 {
-        let option_record = operands.record(option)?;
-        if !matches!(
-            option_record.kind,
-            PmDcFeaturePropertyKind::Boolean { value: false, .. }
-        ) {
-            return None;
-        }
-    }
-    Some(condition)
+    let section =
+        crate::feature::loft_sweep::controls::read_loft_section(record, |r| operands.record(r))
+            .ok()?;
+    (section.condition <= 2 && section.parameters.iter().all(|r| r.index() != 0))
+        .then_some(section.condition)
 }
 
 pub(super) fn loft_sections<'a>(

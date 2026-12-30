@@ -64,6 +64,42 @@ pub(super) fn plane_of_face(
     plane_of_surface(topology, surface_of_face(topology, face)?)
 }
 
+/// Indexed unique surface and plane lookups for one state.
+pub(super) struct FacePlanes<'a> {
+    surfaces: FastMap<i64, Option<i64>>,
+    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+}
+
+impl<'a> FacePlanes<'a> {
+    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        use cadmpeg_f3d_native::history_records::keyed_rows::sized_unique_rows;
+        Self {
+            surfaces: sized_unique_rows(
+                topology.face_surfaces.len(),
+                topology
+                    .face_surfaces
+                    .iter()
+                    .map(|binding| (binding.entity, binding.carrier)),
+            ),
+            planes: sized_unique_rows(
+                topology.surface_planes.len(),
+                topology
+                    .surface_planes
+                    .iter()
+                    .map(|plane| (plane.surface, plane)),
+            ),
+        }
+    }
+
+    pub(super) fn surface(&self, face: i64) -> Option<i64> {
+        *self.surfaces.get(&face)?
+    }
+
+    pub(super) fn plane(&self, face: i64) -> Option<&'a AsmHistoricalPlane> {
+        *self.planes.get(&self.surface(face)?)?
+    }
+}
+
 pub(super) struct ShellRanks {
     pub(super) visits: Vec<usize>,
     pub(super) shell: usize,

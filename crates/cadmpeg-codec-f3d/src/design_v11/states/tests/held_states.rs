@@ -342,7 +342,12 @@ fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
 
 #[test]
 fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history() {
-    for (item, read) in [("unplace", false), ("derive", true), ("source", true)] {
+    for (item, read) in [
+        ("unplace", false),
+        ("derive", true),
+        ("source", true),
+        ("source-empty", true),
+    ] {
         let (design, losses) = between_two_bodies(item, read);
         assert_eq!(
             [item, "a"].map(|name| removed_bodies(&design, name)),
@@ -417,7 +422,7 @@ fn an_active_item_without_a_state_id_or_a_current_result_holds_the_stored_histor
 
 #[test]
 fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
-    for item in ["derive", "source"] {
+    for item in ["derive", "source", "source-empty"] {
         let (design, losses) = between_two_bodies(item, false);
         assert_eq!(removed_bodies(&design, item), None);
         let derive = feature_id(item);

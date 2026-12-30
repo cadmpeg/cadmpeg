@@ -454,19 +454,22 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let walked = match compound {
-        Some(_) => Some(crate::carchive::walk_configuration_from(
-            ctx,
-            &map,
-            resolved,
-            crate::carchive::Opening::compound(count),
-            Some(version),
-            &lane.names,
-        )?),
-        None => {
-            crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
-        }
+    let opening = match compound {
+        Some(_) => Some(crate::carchive::Opening::compound(count)),
+        None => crate::carchive::Opening::stated(resolved),
     };
+    let walked = opening
+        .map(|opening| {
+            crate::carchive::walk_configuration(
+                ctx,
+                &map,
+                resolved,
+                opening,
+                Some(version),
+                &lane.names,
+            )
+        })
+        .transpose()?;
     let reached_end = |walk: &crate::carchive::Walk| walk.status == crate::carchive::Status::End;
     let kept = |walk: &crate::carchive::Walk| match compound {
         None => keep_archive_walk(confirmed, &walk.status),

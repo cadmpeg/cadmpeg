@@ -192,7 +192,7 @@ pub(crate) enum HoleEnd {
     ThroughNext,
     ThroughAll,
     ToPlane {
-        plane: super::PlaneFrame,
+        plane: crate::sketch::read::PlaneFrame,
         native: NonBlankString,
     },
     ToFace {

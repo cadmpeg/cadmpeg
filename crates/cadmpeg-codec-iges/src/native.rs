@@ -1799,7 +1799,7 @@ fn binary_integer(value: Option<i64>) -> Option<bool> {
 }
 
 struct OccurrenceExpansion<'a, 'ctx> {
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     definitions: &'a BTreeMap<u32, OccurrenceDefinition>,
     neutral_links: &'a BTreeMap<u32, Vec<String>>,
@@ -1833,7 +1833,7 @@ impl OccurrenceExpansion<'_, '_> {
             return Ok(None);
         }
         let (Some(instance), Some(record)) = (
-            self.entries.get(&instance_sequence).copied(),
+            self.entries.get(instance_sequence).copied(),
             self.records.get(&instance_sequence).copied(),
         ) else {
             malformed_placement_sequences.insert(instance_sequence);
@@ -1887,7 +1887,7 @@ impl OccurrenceExpansion<'_, '_> {
             }
             if self
                 .entries
-                .get(member)
+                .get(*member)
                 .is_some_and(|entry| matches!(entry.entity_type, 408 | 420))
             {
                 if let Some(source_sequence) = self.expand(
@@ -1903,7 +1903,7 @@ impl OccurrenceExpansion<'_, '_> {
                 }
                 continue;
             }
-            let Some(member_entry) = self.entries.get(member).copied() else {
+            let Some(member_entry) = self.entries.get(*member).copied() else {
                 malformed_placement_sequences.insert(instance_sequence);
                 continue;
             };
@@ -2006,7 +2006,7 @@ fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {
 struct NativeInputIndexes<'a> {
     cards: Vec<NativeCard<'a>>,
     by_directory: BTreeMap<u32, &'a ParameterRecord>,
-    entries: BTreeMap<u32, &'a DirectoryEntry>,
+    entries: crate::directory::SeqIndex<&'a DirectoryEntry>,
 }
 
 fn index_native_inputs<'a>(
@@ -2016,7 +2016,7 @@ fn index_native_inputs<'a>(
 ) -> NativeInputIndexes<'a> {
     let cards = native_cards(scan);
     let by_directory = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     NativeInputIndexes {
         cards,
         by_directory,
@@ -2148,14 +2148,14 @@ pub(crate) fn store(
         let macro_definition = structure_sequence
             .filter(|sequence| {
                 entries
-                    .get(sequence)
+                    .get(*sequence)
                     .is_some_and(|target| target.entity_type == 306)
             })
             .map(directory_entity);
         let macro_library = structure_sequence
             .filter(|sequence| {
                 entries
-                    .get(sequence)
+                    .get(*sequence)
                     .is_some_and(|target| target.entity_type == 416)
             })
             .map(directory_entity);
@@ -2199,7 +2199,7 @@ pub(crate) fn store(
             if let Some(sequence) = record
                 .and_then(|record| record.integer(2 + index))
                 .and_then(stated_sequence)
-                .filter(|sequence| entries.contains_key(sequence))
+                .filter(|sequence| entries.contains_key(*sequence))
             {
                 required_back_pointer_members.insert(sequence);
             }
@@ -5030,7 +5030,7 @@ pub(crate) fn store(
         let mut malformed_members = false;
         let mut members = Vec::new();
         for member in crate::entities::structure::definition_member_pointers(record, count) {
-            match member.filter(|sequence| entries.contains_key(sequence)) {
+            match member.filter(|sequence| entries.contains_key(*sequence)) {
                 Some(member) => members.push(member),
                 None => malformed_members = true,
             }
@@ -5059,7 +5059,7 @@ pub(crate) fn store(
         .flat_map(|definition| definition.members.iter().copied())
         .filter(|sequence| {
             entries
-                .get(sequence)
+                .get(*sequence)
                 .is_some_and(|entry| matches!(entry.entity_type, 408 | 420))
         })
     {

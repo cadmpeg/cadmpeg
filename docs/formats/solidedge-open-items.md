@@ -85,11 +85,11 @@ parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose marker is outside §12.3, what does the second number in a part-copy creator text mean, does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies, what do the two words of value 1 in an older design body record state, and does an older owner state the number of its body records?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose marker is outside §12.3, what does the second number in a part-copy creator text mean, does the feature list of a body record name the target bodies of a hole, protrusion or revolved cutout in a part with two design bodies, what does that list state after bodies merge, what do the two words of value 1 in an older design body record state, and does an older owner state the number of its body records?
 
-**Known.** Role numbers 86 and 96 designate design and construction bodies; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. Flag bit `0x0800` tracks display state; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body changes across feature edits, suppression, and rollback. A design body that a part copy made can state its creator by text (§12.3). In a part with one design body, the record lists the Boolean features of the body; multi-body Boolean targeting remains unverified. §12.3 states the older record form. An older owner without body records states no features of its body; the decoder then assumes that each protrusion and pattern joined the one design body (§12.2).
+**Known.** Role numbers 86 and 96 designate design and construction bodies; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. Flag bit `0x0800` tracks display state; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body changes across feature edits, suppression, and rollback. A design body that a part copy made can state its creator by text (§12.3). In a part with one design body, the record lists its Boolean features. With two design bodies, the lists name each extruded cutout that changes the body, for open and closed profiles and with or without explicit body picks (§12.2). The single-profile cutout target slot is settled (§6.1). The decoder assumes the shifted slot for several profiles, selected unchanged bodies, and the list meaning for other Boolean kinds and holes, with `feature.boolean-target-assumed`. §12.3 states the older record form. An older owner without body records states no features of its body; the decoder then assumes that each protrusion and pattern joined the one design body (§12.2).
 
-**Need.** An older part with two separate protrusions that a third protrusion joins, saved after each of the three steps, once as a part and once as a sheet-metal part. A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
+**Need.** An older part with two separate protrusions that a third protrusion joins, saved after each of the three steps, once as a part and once as a sheet-metal part. A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm hole in the second body; a protrusion that joins the second body; a revolved cutout in the second body; a cutout with two profiles that selects the second body; a cutout that selects both bodies but meets only the first; a cutout followed by a union of the bodies. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
@@ -169,29 +169,62 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 ### DR-1098. Relation pick objects
 
-**Question.** Which fields identify cylinder face and edge selections, and which fields link a plane pick to persistent topology?
+**Question.** Which fields identify cylinder face and circular edge selections, and which fields link a plane pick to persistent topology?
 
-**Known.** A plane pick has `u16` marker `0x280C` at offset 8 (bytes 10 and 11 vary per pick), byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. An axis pick has the same `u16` marker `0x280C` at offset 8, byte `3` or `23` at offset 22, a local point at offset 23 in metres, and a local unit direction at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
+**Known.** A plane pick has `u16` marker `0x280C` at offset 8 (bytes 10 and 11 vary per pick), byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. An axis pick has the same `u16` marker `0x280C` at offset 8, byte `3` or `23` at offset 22, a local point at offset 23 in metres, and a local unit direction at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster. A 52-byte planar relation can select an assembly straight line with a zero occurrence reference and a `CLSID_JMTopologyProxy` pick. The proxy geometry class identifier locates its kind `3` line record. The start point, unit direction and length use the assembly frame and metre units.
 
 **Need.** Cylinder face and circular edge selection pairs that change one operand at a time, with independent repeats and occurrence translation and rotation controls. Compare the picks and companion objects with the referenced document topology.
 
 **Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
 
+### DR-5862. Assembly reference-plane control bits and plane-on-line offset sign
+
+**Question.** What do the differing bits of the `JAsmRefPlane` control word
+select? Which normal and operand order set the sign of a plane-on-line offset?
+
+**Known.** A `JAsmRefPlane` stores a `u32` control word at offset 8 with values
+`0x4101`, `0x4001` and `0x4000`. A `u32` UTF-16LE code-unit count at offset 12
+precedes the name. The name is followed by header `01 19 00 07 00 00 00 0E`,
+a point in metres, a unit normal and an orthogonal unit X-axis. Each vector
+has three `f64` components. Assumption: another control word with this complete
+structure uses the same plane fields; the decoder charges
+`assembly.ref-plane-word-assumed`. A 52-byte planar relation can pair a placed
+plane with a zero-reference `CLSID_JMTopologyProxy` operand. The proxy line has
+kind byte `3`, a start point, a unit direction, zero and a length in metres.
+Its coordinates use the assembly frame. A fixed zero offset states that the
+placed plane contains the line. The native relation retains a nonzero offset;
+this form has no typed joint for it.
+
+**Need.** Save a plane-to-reference-plane relation. Change only the reference
+plane orientation, then its construction method, in separate saves. Compare
+the control word and frame. Save a plane-on-line relation with a positive
+offset and then a negative offset of the same magnitude. Reverse the plane
+normal and exchange operand order in separate saves. Compare the relation
+offset and flags with the placed plane and assembly line.
+
 ### DR-1099. Axial normal sense and driven dimensions
 
-**Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
+**Question.** Which field states axial normal sense?
 
-**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. In the repeated-reference angular form, operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
 
-**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
+**Need.** Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
+
+### DR-5861. Angular third pick and control bytes
+
+**Question.** What role does the third pick of the three-pick angular relation have, and what do its two control bytes select?
+
+**Known.** The `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` three-pick form is 50 or 54 bytes long. The first occurrence reference and pick are `u32` fields at offsets 8 and 12. A byte at offset 16 has value `2`, followed by a zero `u32` at offset 17. The second occurrence reference and pick are `u32` fields at offsets 21 and 25. A byte at offset 29 has value `0x12`. A third `u32` pick identifier is at offset 30. The `f64` angle at offset 34 is in radians. The `u32` state at offset 42 uses the placement-relation state codes. Flags are at offset 46. The 54-byte form appends a dimension identifier at offset 50. Assumption: the third pick supplies the reference about or against which the angle is measured. The decoder retains bytes 16 through 33 as native controls and adds `assembly.angular-third-pick-assumed`. The repeated-reference form instead stores each operand reference again at offsets 17 and 30 and uses direction bytes `2` and `3`; that form has priority when both structures fit.
+
+**Need.** Save an angular relation with an explicit measurement reference. Change only that reference, then change only each operand direction and each measurement-side control in separate saves. Compare the three pick identifiers, the two control bytes, the flags and the angle. Repeat with a reversed reference direction and a suppressed relation.
 
 ### DR-1065. Further relation layouts and controls
 
 **Question.** Which non-state fields control rigid sets, coordinate-system alignment and centre planes, which layouts store cam and path relations, and which fields select gear modes and point relation states?
 
-**Known.** A point connect relation has class `CLSID_JAsmPointConstraint`, length 62, operand groups at offsets 8 and 17, and flags at offset 30. Each group holds a `u32` occurrence identifier, a `u32` pick identifier and a selector byte. A change of only the first key point from start to end changes only the selector byte at offset 16. A range limit on a point relation changes byte 33, the high byte of the flags, in the relation object. With the range on, one `CLSID_JDim` object grows from 466 to 486 bytes and bytes 105, 412, 414 and 426 through 434 of its first 466 bytes change. A change of only one range limit changes bytes 426 through 432 of the 486-byte `CLSID_JDim` object and no byte of the relation object. Two saves with identical inputs and a range limit differ in byte 57 of the relation object and in no `CLSID_JDim` byte. The decoder reads a nonzero byte 33 as a range limit with a loss note. A gear relation has class `CLSID_JAsmGearConstraint`, length 41, occurrence identifiers at offsets 8 and 12, pick identifiers at 16 and 20, ratio value references at 24 and 28, `u32` `1` at 32, flags at 36 and a mode byte at 40. Each ratio reference names a `CLSID_JDoubleValue` with a dimensionless `f64` at offset 8. For each of the three gear modes, a change of only the sense changes only byte 36, and a change of only one ratio changes only bytes of the `f64` of one ratio value object. The three modes store three different values at byte 40. Rigid sets use `CLSID_SEAssemblyRigidSetConstraint`, length 28; coordinate-system alignment uses `CLSID_JAsmCoordinateSystemConstraint`, length 180; centre planes use `CLSID_SECenterPlaneConstraint`, length 52. An axial relation stores its parallel-axis offset as an `f64` in metres at offset 40. Rigid sets have two occurrence references at offsets 20 and 24. Coordinate-system records have three groups at offsets 8, 60 and 124; each holds two occurrence references followed by two pick identifiers. Centre-plane records have four occurrence references at offsets 8 through 20 and four pick identifiers at offsets 24 through 36. The association between pick slots and reference slots is read in stored order with a loss note. Two saves with identical inputs differ in coordinate-system bytes 36 through 39 in one pair and in no relation byte in the other pairs. A change of only the suppression state changes bytes 0, 1 and 3 of the `u32` at offset 8 of a rigid set and of the `u32` at offset 24 of a coordinate-system record, and no other byte of either record. These are the bytes in which the §9.7 relation state values differ; the decoder reads both words as relation states. A replacement of one coordinate-system pick with a coincident coordinate system changes no byte of the relation record; for each of two replaced picks it changes three `CLSID_JMembassy` objects at the same offsets. Centre-plane suppression changes only bytes 40, 41 and 43 of the relation record; its state word starts at offset 40. Saves with the relation active store `1` in this word, and saves with the relation suppressed store `0x80000200`; these are the §9.7 relation state values.
+**Known.** A point connect relation has class `CLSID_JAsmPointConstraint`, length 62, operand groups at offsets 8 and 17, the relation state at offset 26, and flags at offset 30. A 34-byte form ends after the flags; its state word can also hold `0x80000002`, which is read as an unknown state with a loss note. Each group holds a `u32` occurrence identifier, a `u32` pick identifier and a selector byte. A change of only the first key point from start to end changes only the selector byte at offset 16. A range limit on a point relation changes byte 33, the high byte of the flags, in the relation object. With the range on, one `CLSID_JDim` object grows from 466 to 486 bytes and bytes 105, 412, 414 and 426 through 434 of its first 466 bytes change. A change of only one range limit changes bytes 426 through 432 of the 486-byte `CLSID_JDim` object and no byte of the relation object. Two saves with identical inputs and a range limit differ in byte 57 of the relation object and in no `CLSID_JDim` byte. The decoder reads a nonzero byte 33 as a range limit with a loss note. A gear relation has class `CLSID_JAsmGearConstraint`, length 41, occurrence identifiers at offsets 8 and 12, pick identifiers at 16 and 20, ratio value references at 24 and 28, `u32` `1` at 32, flags at 36 and a mode byte at 40. Each ratio reference names a `CLSID_JDoubleValue` with a dimensionless `f64` at offset 8. For each of the three gear modes, a change of only the sense changes only byte 36, and a change of only one ratio changes only bytes of the `f64` of one ratio value object. The three modes store three different values at byte 40. Rigid sets use `CLSID_SEAssemblyRigidSetConstraint`, length 28; coordinate-system alignment uses `CLSID_JAsmCoordinateSystemConstraint`, length 180; centre planes use `CLSID_SECenterPlaneConstraint`, length 52. An axial relation stores its parallel-axis offset as an `f64` in metres at offset 40. Rigid sets have two occurrence references at offsets 20 and 24. Coordinate-system records have three groups at offsets 8, 60 and 124; each holds two occurrence references followed by two pick identifiers. Centre-plane records have four occurrence references at offsets 8 through 20 and four pick identifiers at offsets 24 through 36. The association between pick slots and reference slots is read in stored order with a loss note. Two saves with identical inputs differ in coordinate-system bytes 36 through 39 in one pair and in no relation byte in the other pairs. A change of only the suppression state changes bytes 0, 1 and 3 of the `u32` at offset 8 of a rigid set and of the `u32` at offset 24 of a coordinate-system record, and no other byte of either record. These are the bytes in which the §9.7 relation state values differ; the decoder reads both words as relation states. A replacement of one coordinate-system pick with a coincident coordinate system changes no byte of the relation record; for each of two replaced picks it changes three `CLSID_JMembassy` objects at the same offsets. Centre-plane suppression changes only bytes 40, 41 and 43 of the relation record; its state word starts at offset 40. Saves with the relation active store `1` in this word, and saves with the relation suppressed store `0x80000200`; these are the §9.7 relation state values.
 
-**Need.** The stored values of the gear mode byte for each mode, the flag bit of the gear sense, and the ratio reference slot whose value object changes. The stored state values of rigid sets and coordinate-system relations. For rigid sets and coordinate-system relations, paired saves with one changed non-state control and unchanged operands. For centre planes, repeat each placement-order and target-order change with assembly-plane targets and with a second independent face pair; compare the relation and linked pick and occurrence records. Repeat the face-to-assembly-plane target change with a second independent pair. Change one pick at a time to establish the association between reference slots and pick slots; name the pick identifiers of the `CLSID_JMembassy` objects that a pick replacement changes. The bit of byte 33 that a range limit sets and its value without a range. The field that links a point relation to its `CLSID_JDim` object. The layout of the 486-byte `CLSID_JDim` form: the value `p` of §7.1, whether bytes 426 through 433 are one `f64` limit, and the place of the other limit. A point connect pair with a changed lower limit and a pair that changes the key point of the second operand. Valid cam and path relations with a changed operand.
+**Need.** The meaning of state `0x80000002` of a 34-byte point relation. The stored values of the gear mode byte for each mode, the flag bit of the gear sense, and the ratio reference slot whose value object changes. The stored state values of rigid sets and coordinate-system relations. For rigid sets and coordinate-system relations, paired saves with one changed non-state control and unchanged operands. For centre planes, repeat each placement-order and target-order change with assembly-plane targets and with a second independent face pair; compare the relation and linked pick and occurrence records. Repeat the face-to-assembly-plane target change with a second independent pair. Change one pick at a time to establish the association between reference slots and pick slots; name the pick identifiers of the `CLSID_JMembassy` objects that a pick replacement changes. The bit of byte 33 that a range limit sets and its value without a range. The field that links a point relation to its `CLSID_JDim` object. The layout of the 486-byte `CLSID_JDim` form: the value `p` of §7.1, whether bytes 426 through 433 are one `f64` limit, and the place of the other limit. A point connect pair with a changed lower limit and a pair that changes the key point of the second operand. Valid cam and path relations with a changed operand.
 
 **Note.** The automation interface rejects the cam and path operand combinations used for these controls. It accepts rotary/linear and linear/linear gear relations on straight edges. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
 
@@ -241,9 +274,26 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
 
-**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 0 is the copy kind (`3` for mirror), the word at relative offset 4 links to `CLSID_JAssemblyCopyReference` (or `0`), and the word at relative offset 8 links to its mirror plane (`JAsmRefPlane` or `ReferencePlaneObject`) (§9.16). For `kind = 3` with a `ReferencePlaneObject` plane, the 80-byte mirror entries and their `CLSID_JExtRefObject` records (mode at offset 56: `5` rotated copy, `1` opposite-hand; axis reversal selector at offset 175: `0` Z, `1` X, `2` Y; basis vector at offset 203) are decoded and geometrically verified into typed `MirrorComponents` features. Copy definitions using `JAsmRefPlane` or non-mirror copy kinds remain native.
+**Known.** A mirrored occurrence stores a proper rotation and translation.
+Its group names the result at offset 17 (§9.15). The assembly copy definition
+stores excluded seed references before its seed-to-result entries (§9.16).
+Each entry names an external reference. Its flags at offset 56 state rotated
+or mirrored mode through bit `0x4`. Its point at offset 179 and unit normal at
+203 state the part plane. Reflection in that plane, the seed placement and
+reflection in the mirror plane give the stored result position and rotation.
+Kinds `0`, `1` and `2` name the XY, YZ and XZ planes. Kinds `3` and `4` can
+place the plane away from the part origin. Definitions with readable
+`ReferencePlaneObject` and `JAsmRefPlane` planes are decoded. Linked seeds
+keep their native identifiers and charge `assembly.copy-operands-pending`.
 
-**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+**Need.** Save an associative assembly mirror and change only the seed
+selection, then only the reversal control. Compare the definition with an
+assembly mirror copy. Save each part-plane control separately, including
+kinds `3` and `4`, and compare the plane point, normal and kind. Save one
+copy with only flag bit `0x2` changed and one with only bit `0x8` changed.
+Save the definition suppressed, and save a plain copy without a mirror plane.
+Save a result moved after the copy, and compare its stored placement with the
+placement that the definition gives.
 
 ### DR-1034. Flange constants and options
 
@@ -259,7 +309,7 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which slot of §15.5 states the corner relief of a base contour flange?
 
-**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+**Known.** The slots from offset 292 on hold the code `57`, whose meaning is not known, and the miter and bend-method fields of §15.5. The attached contour flange (§15.8) stores its bend-relief and corner-relief fields between these; the base contour flange stores no such slots.
 
 **Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
 
@@ -354,9 +404,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
 
-**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The feature prefix, 20-byte profile entry metadata, and trailing words carry no combination selector field. Profiles of a multi-profile `CLSID_JProfileSet` share one frame and are emitted as one sketch (§5.1). The decoder reads a multi-profile run as one combined region set and charges `feature.profile-combination-assumed`. When the run spans separate sketches (such as pattern profiles or differing frames), CADIR v11 states each sketch as a pick in one extrusion operation. When a feature names only some profiles of a multi-profile sketch, it selects only the entities of those profiles. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The feature prefix, 20-byte profile entry metadata, and trailing words carry no combination selector field. Profiles of a multi-profile `CLSID_JProfileSet` share one frame and are emitted as one sketch (§5.1). Section 5.3 states the cutout rule for profiles of one sketch with one closed loop each: up to three nested levels alternate, loops beside each other each remove their area, and two loops that cross at two points remove their union. The decoder applies the same region reading to other runs and charges `feature.profile-combination-assumed`. These runs include protrusions, sheet-metal cutouts, more than three nested levels, loops that touch or share curves, more than two crossing points, three or more profiles with crossings, several loops in one profile, chains that close only together, splines, ellipses, and profiles in separate sketches, on the same plane or on different planes. When the run spans separate sketches (such as pattern profiles or differing frames), CADIR v11 states each sketch as a pick in one extrusion operation. When a feature names only some profiles of a multi-profile sketch, it selects only the entities of those profiles. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
-**Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
+**Need.** Save a protrusion and a sheet-metal cutout with two nested profiles, two profiles beside each other, and two crossing profiles. Save one plain cutout for each other unresolved form: four nested loops, four crossings, a shared corner, a shared side, chains that close only together, several loops in one profile, a spline, an ellipse, two nested profiles from two sketches on the same plane, and parallel profile planes. Reopen each save and compare the profile references, shifted slots and removed volume with each possible region rule.
 
 ### DR-1286. Result of an assembly feature
 
@@ -370,9 +420,28 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522 with parameter/side/option slots at 550/578/606, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
+**Known.** Section 8.2 states the resolved frame, display rectangle, fixed
+construction slots and function-name-relative operand slots. Types `11`,
+`12`, `18` and the single-arc profile form of type `13` state parent
+relations when the calculated plane agrees with the stored plane. The
+parallel-offset form from a reference plane uses a `1e-3` mm distance
+tolerance and the normal flip for both operand layouts. The other parent
+constructions use `1e-4` mm. The origin within the plane and an undirected x axis remain stored values for types
+`11` and `12`. Type `13` retains its x axis and uses the stored endpoint to
+resolve scalar values `14` and `15`, with `feature.plane-origin-assumed`.
+Type `13` with topology-proxy operands, type `12` without an angle scalar,
+other side and edge-sense combinations for two-plane angles, and types
+`21`, `22`, `25` and `26` keep their stored frame with
+`feature.plane-construction-assumed`. The transform operand at name end
++236 remains unread. Native scalar and parent values remain available.
 
-**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+**Need.** Save each plane construction with one parent moved, one construction
+parameter changed, and one parent suppressed, in separate saves. Reopen and
+rebuild each variant. For an arc-normal plane, select each endpoint with
+both curve directions and compare the end scalar, profile and stored frame.
+For two-plane angles, change only the side, then only the edge sense.
+Compare the construction operands and resolved frame. Establish the operands
+that control the origin within the plane and the undirected x axis.
 
 ### DR-3807. Absent sketch members and the remaining spline fields
 
@@ -484,9 +553,17 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
 
-**Known.** Undecoded or unstated sheet-metal fields cover the sheet-metal rule, bend method, bend operand, bend value, corner relief, base tab, flange options, hem options, contour-flange options, and corner options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
+**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.9. Exact document-variable relations select the rule values. Unresolved sheet-metal fields include native miter and corner treatments, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Its object identifiers at offsets 180, 364, 392 and 420 after the function name select the relief size, relief offset, cut angle and square side. The decoder assumes a full diameter at 180, a full square side at 420, and a bisector distance from the square's near corner to the corner point at 364. It assumes that the corner point is where the developed bend centre lines meet and that square sides are parallel to those lines (`sheet-metal.corner-assumed`). The length roles, the centre, the square orientation the cut-angle reading and the centre of a square with an offset of zero need confirmation. Also open are which seam form closure `103` is, which wall overlaps with closure `104`, and which entities the selection of the corner names in general.
 
-**Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
+**Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects. For a close corner, change the round size, square side, square offset and cut angle separately. Compare each stored length with the full hole diameter or side and compare the relief centre with the developed bend centre lines. Change one adjacent bend angle to check the square orientation and the bisector reading.
+
+### DR-5497. Contour flange end controls
+
+**Question.** Which directions do the miter side codes of a contour flange select, and what do its unread slots hold?
+
+**Known.** The miter side codes are `1` and `2`; the type and angle fields of each end state the two end controls (§15.5, §15.8). An attached contour flange stores a scalar at offset 856 and codes at offsets 320, 600, 628, 712 and 772 that are not read.
+
+**Need.** Save a contour flange with the miter side of one end changed, then with its cut type changed. Compare the end fields.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 
@@ -664,38 +741,44 @@ folded and flattened states.
 
 ### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
 
-**Question.** What layout does an older `Name Manager object` use? What do the
-remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
+**Question.** What do the eight words after the owner ids of owner tag `5` in a
+`Name Manager object` state? What do the
+remaining `CLSID_JDim` kind bytes, non-zero tail words,
 and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
 formula mean?
 
 **Known.** Section 17 of [solidedge.md](solidedge.md) describes the
-`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+`Name Manager object` (owner tags `0` to `3` and `5`, and the older entries
+without owners), `Double Value Object` units
 and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
 implementation` (`0E` expressions and `0M` links from `CLSID_JMembassy`
 objects). The payload layout and target resolution of `CLSID_JMembassy` objects
 referenced by `0M` relations remain unread; named variables driven by `0M`
 relations keep their cached literal value and emit
-`parameters.expression-unread`. An older `Name Manager
-object` form uses a different header/entry framing without the owner-tag
-word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
-52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+`parameters.expression-unread`. The owner tag `5` belongs to the distances and
+curve fractions of profile planes, and its eight words are not read. An older
+table does not state which of its dimensionless values are option codes, so the
+decoder transfers them all. Further `CLSID_JDim` forms hold kind byte `9`, a
+non-zero `f64` inside the 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
-ports (`%>i`) carries no neutral translation and emits
-`parameters.expression-unread`. Section 17.1 lists the feature input slots
+ports (`%>i`) carries no neutral translation. It emits
+`parameters.expression-unread` for a named variable and
+`sketch.dimension-formula-unread` for a sketch dimension, which refers to a
+parameter with the stored value (section 17.3). Section 17.1 lists the feature input slots
 that link emitted parameters to typed feature fields. Two-sided asymmetric
 cutout second-direction depth (`tag == 2, (2, 342)`), disabled thin-wall
 thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
 part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
 distances (`ReferencePlaneObject`), `CLSID_JPattern2d` count and spacing
 inputs driven by `0M` relations, and contour-flange neutral factor,
-deduction, allowance, and start/end angles remain unlinked. Formulas on
-emitted sketch dimensions whose inputs are unnamed `CLSID_JDim` objects keep
-their literal values and emit a grouped `parameters.expression-unread` loss.
+deduction, allowance, and start/end angles remain unlinked. Section 5.5 states
+the driving state for 38-byte sketch dimension operands and the parameters of
+formula inputs that are readable sketch dimensions. The state and selectors
+of shorter operands remain open in DR-5496.
 
-**Need.** Save a part in an early release with one named variable and one
-driven formula. Save a part with a radial/diameter dimension and change only
-driving vs driven state and diameter vs radius display. Save a part with a
+**Need.** Change the profile plane distance of one extrusion and compare the
+tag `5` words. Save a part with a radial/diameter dimension and change only
+diameter vs radius display. Save a part with a
 constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
 two-sided asymmetric finite cutout bound to named variables, and compare the
 `Name Manager object`, `CLSID_JDim` header and tail bytes, and relation texts.
@@ -773,7 +856,7 @@ Extend the neutral IR if projected model-edge keypoints must be stated.
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what does dimension kind `9` measure, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
-the diameter form in kind `5` and without a trailing value, and how should hole
+the driving state of a diameter in kind `5` and without a trailing value, and how should hole
 diameters and concentric radial differences be represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
@@ -790,8 +873,7 @@ IR representation and stays unread. Kind `9` stores half the trailing value
 sufficient designs to settle. Bit `0x01` of byte 15 tells whether the header
 value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
-records without a trailing value (`parameters.diameter-assumed`). Driving and
-driven state stay open in DR-1099. A
+records without a trailing value (`parameters.diameter-assumed`). A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
@@ -982,6 +1064,22 @@ Each value slot precedes an operand list and a one-entry value list. End kinds
 **Need.** Save a lofted surface between two section sketches. Change each end
 condition and its value separately. Add one guide curve, then close the loft.
 Compare the operand lists, values and resulting sheet surfaces.
+
+### DR-5496. State and selectors of shorter sketch dimensions
+
+**Question.** Which fields state driving status and point selectors for the
+30-byte and 22-byte sketch dimension operands?
+
+**Known.** The operand count is a `u32` at offset 92 for 30-byte operands and
+at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
+identifier. The measured `f64` is 16 bytes after the last operand. Single-curve
+lengths and radii read from these fields. The state bit at header offset 15
+is settled for 38-byte operands. The shorter forms use an assumed driving
+state.
+
+**Need.** Save a sketch with a linear dimension and a circular dimension in
+each shorter form. Change only driving status, then only the selected point.
+Compare the header state and operand fields with an unchanged second save.
 
 ### DR-5426. `Attachments` stream of a drawing
 

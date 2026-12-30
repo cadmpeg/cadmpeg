@@ -84,7 +84,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
 | Autodesk Revit `.rvt` and `.rfa`                              | L0    |
 | Siemens JT `.jt`                                              | L1    |
-| AutoCAD `.dwg`                                                | L0    |
+| AutoCAD `.dwg`                                                | L3    |
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                            | L0    |
 | Bentley MicroStation `.dgn`                                   | L0    |
 | Plasticity `.plasticity`                                      | L0    |
@@ -1097,14 +1097,20 @@ See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt
 
 ## AutoCAD `.dwg`
 
-**Container and kernel:** Binary drawing database opening with a 6-byte ASCII version signature (`AC1012` through `AC1032`) spanning three container generations: R13–R15 flat section-locator tables, R2004/R2010/R2013/R2018 `AcFssFcAJMB` paged containers with LZ77 system pages and XOR-masked data pages, and R2007 Reed-Solomon paged containers. Solid bodies reside in `3DSOLID` entities and, from R2013 (`AC1027`) onward, in `AcDb:AcDsPrototype_1b`.
+**Container and kernel:** Binary drawing database opening with a 6-byte ASCII version signature spanning four container generations: pre-R13 legacy fixed-table drawings (`AC1.40` through `AC1009`), R13–R15 flat section-locator tables (`AC1012` through `AC1015`), R2004/R2010/R2013/R2018 `AcFssFcAJMB` paged containers with LZ77 system pages and XOR-masked data pages (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 Reed-Solomon paged containers (`AC1021`). Solid bodies reside in `3DSOLID`, `REGION`, `BODY`, and ACIS-backed surface entities and, from R2013 (`AC1027`) onward, in `AcDb:AcDsPrototype_1b`.
 
 <!-- generated: dialects dwg -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
+| `dwg:ac1.40`  | detected | none  |
+| `dwg:ac2.10`  | detected | none  |
+| `dwg:ac1003`  | detected | none  |
+| `dwg:ac1004`  | detected | none  |
+| `dwg:ac1006`  | detected | none  |
+| `dwg:ac1009`  | detected | none  |
 | `dwg:ac1012`  | detected | none  |
 | `dwg:ac1014`  | detected | none  |
 | `dwg:ac1015`  | detected | none  |
@@ -1117,12 +1123,13 @@ See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt
 
 <!-- /generated: dialects dwg -->
 
-Content detection across R13 through R2018+ (`AC1012` through `AC1032`), header CRC-16 and CRC-32 validation, section-locator and paged section-directory decoding (both R2004 LZ77 and R2007 Reed-Solomon/LZ77), preview and summary/application metadata extraction, and explicit pending losses establish L0. Bit-level `AcDb:Header`, `AcDb:Handles`, `AcDb:AcDbObjects`, and embedded ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+Content detection, inspection, container and database decoding across pre-R13 legacy releases (`AC1.40` through `AC1009`) and R13 through R2018+ (`AC1012` through `AC1032`), placed wire curves, meshes, hatches, unit-scaled ACIS/ASM B-rep solids, regions, and surfaces across R13–R2018+ (pre-R13 releases carry no B-rep solid entity types), block and layout ownership, `INSERT`/`MINSERT` placements, layers, layouts, viewports, annotations, appearances with `INSERT`-chain color inheritance, and proxy records with explicit losses establish L3. No committed binary fixtures exist, so every dialect row remains `detected`. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Read profile
 
-- **Container and headers:** Detects structurally valid R13–R15 (`AC1012`, `AC1014`, `AC1015`), R2004/R2010/R2013/R2018 (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 (`AC1021`) headers, rejecting arbitrary text prefixes and pre-R13 files. Validates R13–R15 CRC-16 and 16-byte ending sentinel, decrypts the `0x6C`-byte R2004+ `AcFssFcAJMB\0` header and validates its IEEE CRC-32, and deinterleaves and decompresses the R2007 Reed-Solomon(255,239) file header, reporting header/checksum/length mismatches as `dwg/container.noncanonical`.
-- **Section directory and metadata:** Decodes R13–R15 section locators, R2004+ LZ77 system page and section maps with Adler checksum verification, and R2007 Reed-Solomon system page and UTF-16LE section maps under `DecodeContext` expansion ceilings and `WorkBudget`. Extracts `AcDb:Preview` (DIB/BMP, WMF, and PNG), `AcDb:SummaryInfo` (single-byte in R2004, UTF-16LE in R2007+), and `AcDb:AppInfo` into `SourceMeta` attributes, and reports encrypted sections (`dwg/section.encrypted`), unreadable directories (`dwg/section-directory.unreadable`), unreadable metadata (`dwg/metadata.unreadable`), work caps (`dwg/body.scan-capped`), pending database objects (`dwg/objects.decode-pending`), and pending `AcDb:AcDsPrototype_1b` ACIS storage (`dwg/acis-storage.decode-pending`).
+- **Container, headers, and database:** Detects and inspects pre-R13 legacy (`AC1.40`, `AC2.10`, `AC1003`, `AC1004`, `AC1006`, `AC1009`), R13–R15 flat (`AC1012`, `AC1014`, `AC1015`), R2004/R2010/R2013/R2018 paged (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 Reed-Solomon (`AC1021`) containers under `DecodeContext` expansion ceilings and `WorkBudget`. Validates checksums and sentinels, parses `AcDb:Header`, `AcDb:Template`, `AcDb:Classes`, `AcDb:Handles` (with second-header fallback on R13–R2000), `AcDb:AcDbObjects`, `AcDb:AcDsPrototype_1b`, `AcDb:Preview`, `AcDb:SummaryInfo`, and `AcDb:AppInfo`, and isolates malformed or unconsumed records per object.
+- **Geometry and solids:** Transfers analytic/NURBS/polyline curves, hatches, `MPOLYGON`, wipeouts, meshes, `SubDMesh`, `3DFACE`, `SOLID`, and `TRACE` in WCS millimetres via the arbitrary-axis algorithm, and decodes inline SAT/SAB and `AcDb:AcDsPrototype_1b` ASM/blob01 B-rep solids, regions, bodies, and surfaces through `cadmpeg-asm`. Unbounded `RAY`/`XLINE` entities, zero-length `LINE` records, hatch/mline fills, wipeout masks, polyline widths, nonzero spline fit tolerances, solid history, and associative surface actions emit explicit losses.
+- **Structure, annotations, appearances, and proxies:** Creates root `*Model_Space`, paper-space layout, and reusable block `ProductDefinition` records before mapping geometry and annotations so bodies, tessellations, media wires, proxy graphics, and PMI records receive their owning definition at birth. Transfers `INSERT`/`MINSERT` placements with cycle detection, layers, layouts, model viewports (skipping overall sheet viewport `id == 1`), saved views, texts, dimensions, leaders, tolerances, tables, resolved ACI/true-color/transparency appearances with `ByBlock`/layer-`"0"` `INSERT`-chain propagation (ignoring default `ByObject` materials such as `Global`), media references, and proxy records/graphics. Per-viewport frozen layer overrides emit `dwg/viewport.layer-freeze-not-applied`; per-entity linetype and lineweight remain in native records.
 - **Write:** None.
 
 See [`formats/dwg.md`](formats/dwg.md) and [`formats/dwg-open-items.md`](formats/dwg-open-items.md).

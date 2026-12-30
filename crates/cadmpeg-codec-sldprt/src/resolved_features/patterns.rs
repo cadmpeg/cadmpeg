@@ -63,7 +63,7 @@ impl PatternDirection {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PatternOperands<'a> {
     pub(crate) run: Option<TypedRun<'a>>,
     pub(crate) directions: Vec<PatternDirection>,

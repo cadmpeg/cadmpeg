@@ -8,28 +8,11 @@ fn continued(kind: &DesignFeatureKind) -> Document {
         (40, kind.clone()),
         (50, kind.clone()),
     ]);
-    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 3, 4)] {
-        document
-            .scope(record)
-            .try_edit(|draft| {
-                draft.previous_history_state_id = Some(previous);
-                draft.history_state_id = Some(state);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-    }
-    document.native.asm_histories = vec![crate::test_support::history::history(
-        "a".into(),
-        0,
-        None,
-        false,
-        vec![
-            history_state("a", 4, 0),
-            history_state("a", 3, 1),
-            history_state("a", 2, 2),
-            history_state("a", 1, 3),
-        ],
-    )];
+    with_history_chain(
+        &mut document,
+        &[(20, 1, 2), (40, 2, 3), (50, 3, 4)],
+        &[("a", &[4, 3, 2, 1])],
+    );
     document
 }
 

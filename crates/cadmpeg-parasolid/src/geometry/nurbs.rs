@@ -10,17 +10,15 @@
 
 use std::collections::BTreeMap;
 
+use crate::precision::MM_PER_METRE as MILLIMETRES_PER_METRE;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::Magnification;
 
 use crate::records::node_type::B_CURVE;
 use crate::records::primary::Node;
-
-const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// The knot vector of one parameter direction: its declared distinct-knot
 /// count and the multiplicity and distinct-knot values of the nodes it names.

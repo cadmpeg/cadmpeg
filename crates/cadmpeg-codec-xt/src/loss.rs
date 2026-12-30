@@ -30,6 +30,8 @@ pub(crate) enum XtLossCode {
     GeometryPcurveNotTransferred,
     GeometryCompletionBudgetExhausted,
     GeometryPcurveCompletionUnresolved,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     TopologyNotTransferred,
     TopologyFacesNotEmitted,
     TopologyFinPcurveIncidenceAssumed,
@@ -42,7 +44,6 @@ pub(crate) enum XtLossCode {
     KernelSchemaBaseUnestablished,
     KernelSchemaFieldsAssumed,
     SourceKernelDialectUnverified,
-    SourceDialectLayerCollision,
     SourceTextStreamStopped,
     SourceBareStreamUnframed,
     KernelTextReadingAssumed,
@@ -93,6 +94,8 @@ impl XtLossCode {
         Self::GeometryPcurveNotTransferred,
         Self::GeometryCompletionBudgetExhausted,
         Self::GeometryPcurveCompletionUnresolved,
+        Self::SurfaceTorusSheetUnresolved,
+        Self::SurfaceTorusSheetAssumed,
         Self::TopologyNotTransferred,
         Self::TopologyFacesNotEmitted,
         Self::TopologyFinPcurveIncidenceAssumed,
@@ -105,7 +108,6 @@ impl XtLossCode {
         Self::KernelSchemaBaseUnestablished,
         Self::KernelSchemaFieldsAssumed,
         Self::SourceKernelDialectUnverified,
-        Self::SourceDialectLayerCollision,
         Self::SourceTextStreamStopped,
         Self::SourceBareStreamUnframed,
         Self::KernelTextReadingAssumed,
@@ -155,6 +157,8 @@ impl XtLossCode {
             Self::GeometryPcurveNotTransferred => "geometry.pcurve-not-transferred",
             Self::GeometryCompletionBudgetExhausted => "geometry.completion-budget-exhausted",
             Self::GeometryPcurveCompletionUnresolved => "geometry.pcurve-completion-unresolved",
+            Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
+            Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::TopologyNotTransferred => "topology.not-transferred",
             Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyFinPcurveIncidenceAssumed => "topology.fin-pcurve-incidence-assumed",
@@ -167,7 +171,6 @@ impl XtLossCode {
             Self::KernelSchemaBaseUnestablished => "kernel.schema-base-unestablished",
             Self::KernelSchemaFieldsAssumed => "kernel.schema-fields-assumed",
             Self::SourceKernelDialectUnverified => "source.kernel-dialect-unverified",
-            Self::SourceDialectLayerCollision => "source.dialect-layer-collision",
             Self::SourceTextStreamStopped => "source.text-stream-stopped",
             Self::SourceBareStreamUnframed => "source.bare-stream-unframed",
             Self::KernelTextReadingAssumed => "kernel.text-reading-assumed",
@@ -219,6 +222,8 @@ impl XtLossCode {
             | Self::GeometryPcurveNotTransferred
             | Self::GeometryCompletionBudgetExhausted
             | Self::GeometryPcurveCompletionUnresolved
+            | Self::SurfaceTorusSheetUnresolved
+            | Self::SurfaceTorusSheetAssumed
             | Self::TopologyNotTransferred
             | Self::TopologyFinPcurveIncidenceAssumed
             | Self::TopologyFinPcurveRejected
@@ -230,7 +235,6 @@ impl XtLossCode {
             | Self::KernelSchemaBaseUnestablished
             | Self::KernelSchemaFieldsAssumed
             | Self::SourceKernelDialectUnverified
-            | Self::SourceDialectLayerCollision
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
             | Self::KernelTextReadingAssumed
@@ -272,12 +276,13 @@ impl XtLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
-            Self::HeaderFormatUndeclared
-            | Self::HeaderMetadataNoncanonical
-            | Self::SourceDialectLayerCollision => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::HeaderFormatUndeclared | Self::HeaderMetadataNoncanonical => {
+                LossTaxonomy::NoncanonicalSourceSyntax
+            }
             Self::SourceKernelDialectUnverified
             | Self::KernelSchemaFieldsAssumed
             | Self::KernelTextReadingAssumed => LossTaxonomy::SourceDialectUnverified,
+            Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryFamilyNotTransferred
             | Self::GeometryCarrierNotTransferred
@@ -285,6 +290,7 @@ impl XtLossCode {
             | Self::GeometryPcurveNotTransferred
             | Self::GeometryCompletionBudgetExhausted
             | Self::GeometryPcurveCompletionUnresolved
+            | Self::SurfaceTorusSheetUnresolved
             | Self::TopologyNotTransferred
             | Self::TopologyFacesNotEmitted
             | Self::TopologyFinPcurveIncidenceAssumed
@@ -369,6 +375,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. }
         | XtLoss::CarrierMeshNotTransferred { .. }
+        | XtLoss::CarrierSurfaceProfileUnresolved { .. }
         | XtLoss::CarrierPolylineNotTransferred { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,

@@ -2473,12 +2473,10 @@ fn edge_curve_id_reported(
     let carrier = curve_carrier_record(curve_step, exchange);
     if carrier.is_none()
         && curve.is_some_and(|record| {
-            record.partials.iter().any(|partial| {
-                matches!(
-                    partial.name.as_str(),
-                    "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-                )
-            })
+            record
+                .partials
+                .iter()
+                .any(|partial| super::SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
         })
     {
         losses.push(StepLossCode::DecodeWarning.note(format!(
@@ -2551,13 +2549,7 @@ fn named_logical(record: &RawRecord, name: &str, simple_index: usize) -> Option<
 }
 
 fn surface_curve_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
-    listed_pcurves(record, |partial| {
-        partial.parameters.iter().find(|value| {
-            value
-                .list()
-                .is_some_and(|values| values.iter().all(|item| item.reference().is_some()))
-        })
-    })
+    listed_pcurves(record)
 }
 
 fn edge_vertices(record: &RawRecord) -> Option<(u64, u64)> {
@@ -4387,12 +4379,11 @@ fn associated_pcurves(
     let Some(curve) = exchange.records().get(curve_step) else {
         return Vec::new();
     };
-    if !curve.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-        )
-    }) {
+    if !curve
+        .partials
+        .iter()
+        .any(|partial| super::SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
+    {
         return Vec::new();
     }
     let mut associated = Vec::new();
@@ -5716,23 +5707,16 @@ fn face_attributes_inner<'a>(
     Ok(result)
 }
 
-fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Value> {
-    if record.partials.len() == 1 {
-        return record.parameter(0);
-    }
-    std::iter::once("REPRESENTATION_ITEM")
-        .chain(types.iter().copied())
-        .find_map(|name| record.partial(name)?.parameters.first())
-}
-
 fn root_name(
     exchange: &Exchange,
     root: &RawRecord,
     id: u64,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    let value = item_name_value(
+    super::decode_metadata_name(
+        exchange,
         root,
+        id,
         &[
             "BREP_WITH_VOIDS",
             "FACETED_BREP",
@@ -5740,20 +5724,13 @@ fn root_name(
             "FACE_BASED_SURFACE_MODEL",
             "SHELL_BASED_SURFACE_MODEL",
         ],
-    )?;
-    super::decode_text(
-        exchange,
-        value,
-        losses,
-        id,
         "body name",
-        StepLossCode::MetadataStringInvalid,
+        losses,
     )
-    .filter(|name| !name.is_empty())
 }
 
 fn face_name_value(record: &RawRecord) -> Option<&Value> {
-    item_name_value(
+    super::item_name_value(
         record,
         &[
             "ORIENTED_FACE",

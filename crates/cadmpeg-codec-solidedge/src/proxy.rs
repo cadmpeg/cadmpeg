@@ -5,6 +5,8 @@
 //!
 //! Stored lengths are metres; the design states millimetres.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{Base64Bytes, NativeName, NativeNameValue};
@@ -23,7 +25,10 @@ use cadmpeg_ir::transform::Turn;
 
 pub(crate) mod monikers;
 
-use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
+use crate::layout::{
+    bend_arc, spline_edge, spline_face, topology_proxy, topology_proxy_bodies as bodies,
+    topology_proxy_body as member,
+};
 use crate::psm::Object;
 use crate::slots::unit_axis;
 use crate::units::MM_PER_M;
@@ -68,7 +73,7 @@ const WORD: usize = 4;
 const POLE: usize = 3 * REAL;
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeLine {
     pub(crate) start: Vector3,
     pub(crate) direction: Vector3,
@@ -137,6 +142,33 @@ pub(crate) fn lone_geometry_at(bytes: &[u8]) -> Option<usize> {
     let mut records = geometry_records(bytes);
     let first = records.next()?;
     records.next().is_none().then_some(first)
+}
+
+pub(crate) fn picked_bodies(bytes: &[u8]) -> Option<BTreeSet<u32>> {
+    if let Some(body) = picked_body(bytes) {
+        return Some(BTreeSet::from([body]));
+    }
+    if bytes.get(bodies::MARKER) != Some(&bodies::MARKER_VALUE)
+        || bytes.get(bodies::ENTITY_KIND) != Some(&8)
+    {
+        return None;
+    }
+    let count = View::u32_le_at(bytes, bodies::COUNT)?;
+    let count = bounded_len(
+        u64::from(count),
+        member::LEN,
+        bytes.len().checked_sub(bodies::LEN)?,
+    )?;
+    let mut picked = BTreeSet::new();
+    for index in 0..count {
+        let at = bodies::LEN.checked_add(index.checked_mul(member::LEN)?)?;
+        if bytes.get(at.checked_add(member::ENTITY_KIND)?) != Some(&ENTITY_BODY)
+            || !picked.insert(View::u32_le_at(bytes, at.checked_add(member::BODY_KEY)?)?)
+        {
+            return None;
+        }
+    }
+    (!picked.is_empty()).then_some(picked)
 }
 
 /// The offset of the sole geometry record of a proxy that states one record

@@ -47,6 +47,7 @@ mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
 mod fast_index_and_lpt;
+mod historical_selection_rules;
 mod later_curve_boundary;
 mod loft_section_faces;
 mod loft_sketch_profile_binding;

@@ -95,7 +95,7 @@ fn bind(
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &resolution,
             (std::slice::from_ref(&scope), &mut revolutions),
         )

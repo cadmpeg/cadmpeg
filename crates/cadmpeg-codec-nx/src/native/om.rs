@@ -2545,10 +2545,20 @@ pub(super) struct PartAttribute {
     pub(super) value: String,
     /// XML schema type token.
     value_type: String,
-    /// Whether product-data management owns the value.
-    pdm_based: bool,
-    /// Attribute record schema version.
-    version: u32,
+    /// Whether product-data management owns the value when declared.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_bool"
+    )]
+    pdm_based: Option<bool>,
+    /// Attribute record schema version when declared.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_u32"
+    )]
+    version: Option<u32>,
     /// Directory entry containing the attribute XML.
     source_entry: String,
     /// Absolute file offset of the attribute element.
@@ -2702,49 +2712,23 @@ pub(super) fn material_texture_catalog_entries(
     ctx: &DecodeContext<'_>,
     container: &Container,
     assets: &[MaterialTextureAsset],
-) -> Result<Vec<MaterialTextureCatalogEntry>, CodecError> {
-    let Some((entry_index, entry)) = container
-        .entries
-        .iter()
-        .enumerate()
-        .find(|(_, entry)| entry.name == "/Root/qafmetadata")
-    else {
-        return Ok(Vec::new());
+) -> Result<Result<Vec<MaterialTextureCatalogEntry>, &'static str>, CodecError> {
+    let Some(stream) = (match read_xml_stream(ctx, container, ASSET_CATALOG_ENTRY)? {
+        Ok(stream) => stream,
+        Err(refusal) => return Ok(Err(refusal)),
+    }) else {
+        return Ok(Ok(Vec::new()));
     };
-    let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
-    };
-    let Some(entries) = parse_material_texture_catalog(
-        ctx,
-        payload,
-        entry_index,
-        &entry.name,
-        entry_offset,
-        assets,
-    )?
-    else {
-        return Ok(Vec::new());
-    };
-    Ok(entries)
+    parse_material_texture_catalog(&stream, assets)
 }
 
 fn parse_material_texture_catalog(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    entry_index: usize,
-    source_entry: &str,
-    entry_offset: u64,
+    stream: &XmlStream<'_>,
     assets: &[MaterialTextureAsset],
-) -> Result<Option<Vec<MaterialTextureCatalogEntry>>, CodecError> {
-    let Some(xml) = xml_stream_text(payload) else {
-        return Ok(None);
-    };
-    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
-        return Ok(None);
-    };
-    let root = document.root_element();
+) -> Result<Result<Vec<MaterialTextureCatalogEntry>, &'static str>, CodecError> {
+    let root = stream.document.root_element();
     if root.tag_name().name() != "folderContents" {
-        return Ok(None);
+        return Ok(Err("the root element is not folderContents"));
     }
     let assets_by_path = assets
         .iter()
@@ -2754,63 +2738,72 @@ fn parse_material_texture_catalog(
     let mut seen_assets = BTreeSet::new();
     for node in root.children().filter(roxmltree::Node::is_element) {
         if node.tag_name().name() != "folderProperties" {
-            return Ok(None);
+            return Ok(Err("a child element is not folderProperties"));
         }
         let Some(storage_path) = node.attribute("location") else {
-            return Ok(None);
+            return Ok(Err("a folderProperties element has no location"));
         };
-        let Some(material_path) = node.attribute("unmappedLocation") else {
-            return Ok(None);
-        };
+        let material_path = node.attribute("unmappedLocation");
         let mut children = node.children().filter(roxmltree::Node::is_element);
         let (Some(create), Some(modify), None) =
             (children.next(), children.next(), children.next())
         else {
-            return Ok(None);
+            return Ok(Err(
+                "a folderProperties element does not have one createTime and one modifyTime child",
+            ));
         };
         if create.tag_name().name() != "createTime" || modify.tag_name().name() != "modifyTime" {
-            return Ok(None);
+            return Ok(Err(
+                "a folderProperties element has unexpected time child elements",
+            ));
         }
         let Some(create_time) = create.text() else {
-            return Ok(None);
+            return Ok(Err("a createTime element has no text"));
         };
         let Some(modify_time) = modify.text() else {
-            return Ok(None);
+            return Ok(Err("a modifyTime element has no text"));
         };
         if !storage_path.starts_with("materialsTif/") {
             continue;
         }
+        let Some(material_path) = material_path else {
+            continue;
+        };
         let Some(asset) = assets_by_path.get(storage_path) else {
-            return Ok(None);
+            return Ok(Err("a catalog entry names a missing texture asset"));
         };
         if material_path
             .strip_prefix("materialsTif/")
             .is_none_or(str::is_empty)
         {
-            return Ok(None);
+            return Ok(Err("a catalog entry has an invalid unmappedLocation path"));
         }
         if !seen_assets.insert(asset.id.as_str()) {
-            return Ok(None);
+            return Ok(Err("two catalog entries map the same texture asset"));
         }
         let ordinal = catalog.len();
-        let source_offset = entry_offset
+        let source_offset = stream
+            .offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
-                document.source_range(node.range()).start,
+                stream.document.source_range(node.range()).start,
             ))
             .ok_or_else(|| CodecError::malformed("NX material catalog source offset overflows"))?;
 
         catalog.push(MaterialTextureCatalogEntry {
-            id: format!("nx:qafmetadata-{entry_index}:material-texture#{ordinal}"),
+            id: format!(
+                "nx:qafmetadata-{}:material-texture#{ordinal}",
+                stream.entry_index
+            ),
             texture_asset: asset.id.clone(),
             storage_path: storage_path.to_owned(),
             material_path: material_path.to_owned(),
             create_time: create_time.to_owned(),
             modify_time: modify_time.to_owned(),
-            source_entry: source_entry.to_owned(),
+            source_entry: stream.source_entry.to_owned(),
             source_offset,
         });
     }
-    Ok(Some(catalog))
+    Ok(Ok(catalog))
 }
 
 pub(super) fn external_references(
@@ -3104,6 +3097,10 @@ pub(super) fn external_reference_record_children(
     }
     let mut output = Vec::new();
     for record in records {
+        // String zero is the name of the part that owns the stream.
+        if record.id_slots[0] == 0 {
+            continue;
+        }
         let Some((record_uses, count, duplicate)) = uses_by_record.get(record.id.as_str()) else {
             continue;
         };
@@ -3160,34 +3157,76 @@ pub(super) fn external_reference_record_children(
 }
 
 pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
+pub(super) const PART_ATTRIBUTES_ENTRY: &str = "/Root/part/attrs";
+cadmpeg_core::named_optional_field!(deserialize_opt_bool, bool, "pdm_based");
+cadmpeg_core::named_optional_field!(deserialize_opt_u32, u32, "version");
+pub(super) const ASSET_CATALOG_ENTRY: &str = "/Root/qafmetadata";
+struct XmlStream<'a> {
+    entry_index: usize,
+    source_entry: &'a str,
+    offset: u64,
+    document: cadmpeg_core::decode::tree::XmlDocument<'a>,
+}
+
+fn read_xml_entry<'a>(
+    container: &'a Container,
+    entry_name: &str,
+) -> Result<Option<(usize, &'a str, u64, &'a str)>, &'static str> {
+    let mut matches = container
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.name == entry_name);
+    let Some((entry_index, entry)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() {
+        return Err("the path of the table occurs more than once");
+    }
+    let Some((offset, payload)) = entry.payload_in(&container.data) else {
+        return Err("the file does not hold the bytes of the table");
+    };
+    let Some(xml) = xml_stream_text(payload) else {
+        return Err("the table is not one UTF-8 document with at most one final null byte");
+    };
+    Ok(Some((entry_index, &entry.name, offset, xml)))
+}
+
+fn read_xml_stream<'a>(
+    ctx: &DecodeContext<'_>,
+    container: &'a Container,
+    entry_name: &str,
+) -> Result<Result<Option<XmlStream<'a>>, &'static str>, CodecError> {
+    let Some((entry_index, source_entry, offset, xml)) =
+        (match read_xml_entry(container, entry_name) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(Err(refusal)),
+        })
+    else {
+        return Ok(Ok(None));
+    };
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(Err("the table is not a well-formed XML document"));
+    };
+    Ok(Ok(Some(XmlStream {
+        entry_index,
+        source_entry,
+        offset,
+        document,
+    })))
+}
 
 pub(super) fn configurations(
     ctx: &DecodeContext<'_>,
     container: &Container,
 ) -> Result<Result<Vec<Configuration>, &'static str>, CodecError> {
-    let mut matches = container
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.name == ARRANGEMENTS_ENTRY);
-    let Some((entry_index, entry)) = matches.next() else {
+    let Some(stream) = (match read_xml_stream(ctx, container, ARRANGEMENTS_ENTRY)? {
+        Ok(stream) => stream,
+        Err(refusal) => return Ok(Err(refusal)),
+    }) else {
         return Ok(Ok(Vec::new()));
     };
-    if matches.next().is_some() {
-        return Ok(Err("the path of the table occurs more than once"));
-    }
-    let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Err("the file does not hold the bytes of the table"));
-    };
-    let Some(xml) = xml_stream_text(payload) else {
-        return Ok(Err(
-            "the table is not one UTF-8 document with at most one final null byte",
-        ));
-    };
-    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
-        return Ok(Err("the table is not a well-formed XML document"));
-    };
-    let root = document.root_element();
+    let root = stream.document.root_element();
     if root.tag_name().name() != "Arrangements" {
         return Ok(Err("the root element is not Arrangements"));
     }
@@ -3216,16 +3255,20 @@ pub(super) fn configurations(
         if is_default && std::mem::replace(&mut has_default, true) {
             return Ok(Err("two arrangements are the default"));
         }
-        let source_offset = offset
+        let source_offset = stream
+            .offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
-                document.source_range(node.range()).start,
+                stream.document.source_range(node.range()).start,
             ))
             .ok_or_else(|| CodecError::malformed("NX arrangement source offset overflows"))?;
         output.push(Configuration {
-            id: format!("nx:arrangements-{entry_index}:configuration#{ordinal}"),
+            id: format!(
+                "nx:arrangements-{}:configuration#{ordinal}",
+                stream.entry_index
+            ),
             name: name.to_owned(),
             is_default,
-            source_entry: entry.name.clone(),
+            source_entry: stream.source_entry.to_owned(),
             source_offset,
         });
     }
@@ -3259,25 +3302,29 @@ pub(super) fn configuration_attribute_uses(
     }]
 }
 
+#[derive(Default)]
+pub(super) struct PartAttributesParsed {
+    pub(super) attributes: Vec<PartAttribute>,
+    pub(super) assumptions: Vec<&'static str>,
+    pub(super) skipped: Vec<String>,
+}
+
 pub(super) fn part_attributes(
     ctx: &DecodeContext<'_>,
     container: &Container,
-) -> Result<Vec<PartAttribute>, CodecError> {
-    let Some((entry_index, entry)) = crate::om::unique_candidate(
-        container
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.name == "/Root/part/attrs"),
-    ) else {
-        return Ok(Vec::new());
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    let Some((entry_index, source_entry, offset, xml)) =
+        (match read_xml_entry(container, PART_ATTRIBUTES_ENTRY) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(Err(refusal)),
+        })
+    else {
+        return Ok(Ok(PartAttributesParsed::default()));
     };
-    let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
-    };
-    Ok(parse_part_attributes(ctx, payload, entry_index, &entry.name, offset)?.unwrap_or_default())
+    parse_part_attributes_xml(ctx, xml, entry_index, source_entry, offset)
 }
 
+#[cfg(test)]
 fn parse_part_attributes(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -3288,29 +3335,141 @@ fn parse_part_attributes(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
-        return Ok(None);
-    };
-    let root = document.root_element();
-    let Some(version) = root
-        .attribute("version")
-        .and_then(|version| version.parse::<u32>().ok())
-    else {
-        return Ok(None);
-    };
-    if root.tag_name().name() != "UgAttributes" || version < 4 {
-        return Ok(None);
+    Ok(
+        parse_part_attributes_xml(ctx, xml, entry_index, source_entry, entry_offset)?
+            .ok()
+            .filter(|parsed| parsed.skipped.is_empty())
+            .map(|parsed| parsed.attributes),
+    )
+}
+
+fn find_root_start_tag(xml: &str, tag: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(rest) = xml.get(offset..) {
+        let trimmed = rest.trim_start();
+        offset += rest.len() - trimmed.len();
+        if let Some(after_comment) = trimmed.strip_prefix("<!--") {
+            let end = after_comment.find("-->")?;
+            offset += 4 + end + 3;
+            continue;
+        }
+        if let Some(after_pi) = trimmed.strip_prefix("<?") {
+            let end = after_pi.find("?>")?;
+            offset += 2 + end + 2;
+            continue;
+        }
+        return trimmed.starts_with(tag).then_some(offset);
     }
+    None
+}
+
+fn inject_xsi_namespace(xml: &str) -> Option<(String, usize, usize)> {
+    const TAG: &str = "<UgAttributes";
+    const DECL: &str = r#" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance""#;
+    if xml.contains("xmlns:xsi=") {
+        return None;
+    }
+    let tag_start = find_root_start_tag(xml, TAG)?;
+    let insert_at = tag_start + TAG.len();
+    let next = xml.as_bytes().get(insert_at).copied()?;
+    if !matches!(next, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/') {
+        return None;
+    }
+    let mut patched = String::with_capacity(xml.len() + DECL.len());
+    patched.push_str(&xml[..insert_at]);
+    patched.push_str(DECL);
+    patched.push_str(&xml[insert_at..]);
+    Some((patched, insert_at, DECL.len()))
+}
+
+fn parse_part_attributes_xml(
+    ctx: &DecodeContext<'_>,
+    xml: &str,
+    entry_index: usize,
+    source_entry: &str,
+    offset: u64,
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    match ctx.parse_xml(xml, "decode XML tree") {
+        Ok(document) => {
+            let stream = XmlStream {
+                entry_index,
+                source_entry,
+                offset,
+                document,
+            };
+            parse_part_attributes_document(&stream, false, None)
+        }
+        Err(CodecError::Malformed(message))
+            if message.contains("unknown namespace prefix 'xsi'") =>
+        {
+            let Some((patched, insert_at, inserted_len)) = inject_xsi_namespace(xml) else {
+                return Ok(Err("the table is not a well-formed XML document"));
+            };
+            let Some(document) = readable(ctx.parse_xml(&patched, "decode XML tree"))? else {
+                return Ok(Err("the table is not a well-formed XML document"));
+            };
+            let stream = XmlStream {
+                entry_index,
+                source_entry,
+                offset,
+                document,
+            };
+            parse_part_attributes_document(&stream, true, Some((insert_at, inserted_len)))
+        }
+        Err(CodecError::Malformed(_)) => Ok(Err("the table is not a well-formed XML document")),
+        Err(error) => Err(error),
+    }
+}
+
+fn parse_part_attributes_document(
+    stream: &XmlStream<'_>,
+    assumed_xsi: bool,
+    offset_shift: Option<(usize, usize)>,
+) -> Result<Result<PartAttributesParsed, &'static str>, CodecError> {
+    let root = stream.document.root_element();
+    if root.tag_name().name() != "UgAttributes" {
+        return Ok(Err("the root element is not UgAttributes"));
+    }
+    let assumed_version = match root.attribute("version") {
+        Some(raw) => {
+            if raw.parse::<u32>().ok().is_none_or(|v| v < 3) {
+                return Ok(Err(
+                    "the root element is not UgAttributes version 3 or later",
+                ));
+            }
+            false
+        }
+        None => true,
+    };
     let mut output = Vec::new();
+    let mut skipped = Vec::new();
+    let mut assumed_pdm_based = false;
+    let mut assumed_attr_version = false;
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
         .enumerate()
     {
         if node.tag_name().name() != "Attribute" {
-            return Ok(None);
+            skipped.push(format!(
+                "{PART_ATTRIBUTES_ENTRY}: child element #{ordinal} ('{}') is not an Attribute.",
+                node.tag_name().name()
+            ));
+            continue;
         }
         let Some((owner, title, value, value_type, pdm_based, version)) = (|| {
+            let pdm_based = match node.attribute("pdmBased") {
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                Some(_) => return None,
+                None if assumed_version => None,
+                None => return None,
+            };
+            let version = match node.attribute("version") {
+                Some(raw) => Some(raw.parse::<u32>().ok()?),
+                None if assumed_version => None,
+                None => return None,
+            };
             Some((
                 node.attribute("owner")?,
                 node.attribute("utf8title")
@@ -3318,34 +3477,61 @@ fn parse_part_attributes(
                 node.attribute("utf8value")
                     .or_else(|| node.attribute("value"))?,
                 node.attribute("type")?,
-                match node.attribute("pdmBased")? {
-                    "true" => true,
-                    "false" => false,
-                    _ => return None,
-                },
-                node.attribute("version")?.parse::<u32>().ok()?,
+                pdm_based,
+                version,
             ))
         })() else {
-            return Ok(None);
+            skipped.push(format!(
+                "{PART_ATTRIBUTES_ENTRY}: Attribute element #{ordinal} is missing or has an invalid field."
+            ));
+            continue;
         };
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                document.source_range(node.range()).start,
-            ))
+        assumed_pdm_based |= pdm_based.is_none();
+        assumed_attr_version |= version.is_none();
+        let raw_start = stream.document.source_range(node.range()).start;
+        let orig_start = match offset_shift {
+            Some((insert_at, len)) if raw_start >= insert_at + len => raw_start - len,
+            _ => raw_start,
+        };
+        let source_offset = stream
+            .offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(orig_start))
             .ok_or_else(|| CodecError::malformed("NX part attribute source offset overflows"))?;
         output.push(PartAttribute {
-            id: format!("nx:part-attributes-{entry_index}:attribute#{ordinal}"),
+            id: format!(
+                "nx:part-attributes-{}:attribute#{ordinal}",
+                stream.entry_index
+            ),
             owner: owner.to_owned(),
             title: title.to_owned(),
             value: value.to_owned(),
             value_type: value_type.to_owned(),
             pdm_based,
             version,
-            source_entry: source_entry.to_owned(),
+            source_entry: stream.source_entry.to_owned(),
             source_offset,
         });
     }
-    Ok(Some(output))
+    let mut assumptions = Vec::new();
+    if !output.is_empty() || !skipped.is_empty() {
+        if assumed_version {
+            assumptions.push("missing UgAttributes version (read as version 3/4 format)");
+        }
+        if assumed_xsi {
+            assumptions.push("undeclared xsi namespace prefix (read as XML Schema instance)");
+        }
+        if assumed_pdm_based {
+            assumptions.push("missing Attribute pdmBased");
+        }
+        if assumed_attr_version {
+            assumptions.push("missing Attribute version");
+        }
+    }
+    Ok(Ok(PartAttributesParsed {
+        attributes: output,
+        assumptions,
+        skipped,
+    }))
 }
 
 fn xml_stream_text(payload: &[u8]) -> Option<&str> {

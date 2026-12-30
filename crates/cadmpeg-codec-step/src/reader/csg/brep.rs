@@ -6,6 +6,7 @@
 //! used once in each direction. A closed side surface carries a seam: the
 //! profile segment or profile vertex the sweep starts from.
 
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
 
 use cadmpeg_check::draft::ModelDraft;
@@ -736,40 +737,63 @@ fn diagonal(points: &[Point3]) -> f64 {
         .sqrt()
 }
 
+fn ord_bits(value: f64) -> u64 {
+    let bits = if value == 0.0 { 0.0 } else { value }.to_bits();
+    if bits >> 63 != 0 {
+        !bits
+    } else {
+        bits ^ (1 << 63)
+    }
+}
+
 fn meridian(profile: &Profile, axis: Axis, away: Vector3, tolerance: f64) -> Profile {
-    let mut radii = vec![0.0];
-    let mut heights = Vec::new();
-    let snap = |values: &mut Vec<f64>, value: f64| {
-        if let Some(known) = values
-            .iter()
-            .find(|known| (*known - value).abs() <= tolerance)
-        {
-            return *known;
+    let mut next_order = 0usize;
+    let mut snap = |values: &mut BTreeMap<u64, (usize, f64)>, value: f64| {
+        if !value.is_finite() {
+            return value;
         }
-        values.push(value);
+        let best = values
+            .range(ord_bits(value - tolerance)..=ord_bits(value + tolerance))
+            .map(|(_, &entry)| entry)
+            .min_by_key(|&(order, _)| order);
+        if let Some((_, known)) = best {
+            return known;
+        }
+        let order = next_order;
+        next_order += 1;
+        values.entry(ord_bits(value)).or_insert((order, value));
         value
     };
+    let point_key = |point: Point3| {
+        let bits = |v: f64| {
+            if v == 0.0 {
+                0.0_f64.to_bits()
+            } else {
+                v.to_bits()
+            }
+        };
+        [bits(point.x), bits(point.y), bits(point.z)]
+    };
+    let mut radii = BTreeMap::new();
+    let mut heights = BTreeMap::new();
+    snap(&mut radii, 0.0);
     let mut points = profile.sample_points();
     for segment in profile.loops.iter().flatten() {
         if let Segment::Arc { center, .. } = segment {
             points.push(*center);
         }
     }
-    let mut table = Vec::new();
+    let mut table = HashMap::with_capacity(points.len());
     for point in points {
         let radius = snap(&mut radii, axis.radial(point).norm());
         let height = snap(&mut heights, axis.height(point));
-        table.push((point, radius, height));
+        table.entry(point_key(point)).or_insert((radius, height));
     }
     let place = |point: Point3| {
-        let radius = table
-            .iter()
-            .find(|(known, ..)| known.distance(point) == 0.0)
-            .map_or_else(|| axis.radial(point).norm(), |entry| entry.1);
-        let height = table
-            .iter()
-            .find(|(known, ..)| known.distance(point) == 0.0)
-            .map_or_else(|| axis.height(point), |entry| entry.2);
+        let (radius, height) = table
+            .get(&point_key(point))
+            .copied()
+            .unwrap_or_else(|| (axis.radial(point).norm(), axis.height(point)));
         axis.point
             .translated(axis.direction, height)
             .translated(away, radius)

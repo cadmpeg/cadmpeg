@@ -919,7 +919,8 @@ fn topology_runs(
             graphs.push((range, graph));
         }
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );
@@ -1348,7 +1349,14 @@ fn parse_from_records_with_class21(
         }
         merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, candidate);
     }
-    curve_wrapper::complete_incidences(&edges, by_id, &pcurves, &mut parameter_incidences, refusal);
+    curve_wrapper::complete_incidences(
+        &edges,
+        by_id,
+        &surfaces,
+        &pcurves,
+        &mut parameter_incidences,
+        refusal,
+    );
     let stations = pcurve_stations(&parameter_incidences, by_id);
     let stations_of = |pcurve: u32| stations.get(&pcurve).map_or(&[][..], Vec::as_slice);
     for record in records
@@ -1398,8 +1406,11 @@ fn parse_from_records_with_class21(
             edge_parameter_incidences.insert(object_id, edge.parameter_incidences);
         }
     }
-    let implicit_pcurves =
+    let (implicit_pcurves, ambiguous_implicit_pcurves) =
         implicit_pcurve_bindings(records, by_id, &pcurves, &opaque_pcurves, &surfaces);
+    if ambiguous_implicit_pcurves > 0 {
+        refusal.push_b5_implicit_pcurves_ambiguous(ambiguous_implicit_pcurves);
+    }
     for pcurve in pcurves.values_mut() {
         pcurve.lifted_endpoints = if let (Some(surface), Some(first), Some(last)) = (
             surfaces.get(&pcurve.surface),
@@ -1494,7 +1505,16 @@ fn parse_from_records_with_class21(
             faces.push(face);
         }
     }
-    if scope != B5GraphScope::Carriers && (faces.is_empty() || loops.is_empty()) {
+    let has_whole_face = faces.iter().any(|face| {
+        face.loops.is_empty()
+            && matches!(
+                surfaces.get(&face.surface),
+                Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+            )
+    });
+    if scope != B5GraphScope::Carriers
+        && (faces.is_empty() || (loops.is_empty() && !has_whole_face))
+    {
         return Ok(None);
     }
     let mut vertex_incidence_links = BTreeMap::new();
@@ -2070,7 +2090,7 @@ fn implicit_pcurve_bindings(
     pcurves: &BTreeMap<u32, B5Pcurve>,
     opaque_pcurves: &BTreeMap<u32, B5OpaquePcurve>,
     surfaces: &BTreeMap<u32, B5Surface>,
-) -> BTreeMap<u32, u32> {
+) -> (BTreeMap<u32, u32>, usize) {
     let mut bindings = BTreeMap::new();
     let mut ambiguous = HashSet::new();
     for record in records.iter().filter(|record| record.class == 0x62) {
@@ -2121,7 +2141,7 @@ fn implicit_pcurve_bindings(
         }
     }
     bindings.retain(|pcurve, _| !ambiguous.contains(pcurve));
-    bindings
+    (bindings, ambiguous.len())
 }
 
 pub(super) fn evaluate_pcurve(
@@ -5195,7 +5215,8 @@ pub(in crate::families) fn object_stream_populations<'stream>(
         }
         owned_populations.insert(range.start, population);
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         stream_populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The names of bodies where a feature makes several.
 
-use super::assembly_unlock::{add_cube_features, add_root_cube, assembly_cube, hole};
+use super::assembly_unlock::{
+    add_cube_features, add_root_cube, assembly_cube, hole, joint_from_source,
+};
 use super::*;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::brep::Topology;
@@ -416,5 +418,23 @@ fn a_component_that_is_left_out_adds_no_body_to_the_count() {
     }
     let (document, assumed) = written(&ir, ASSUMED);
     assert_eq!(document["features"][3]["targets"], json!(["Body1"]));
+    assert_eq!(assumed, 0);
+}
+
+/// The count holds the bodies of a component that an import states.
+#[test]
+fn a_component_with_a_refused_joint_keeps_its_bodies_in_the_count() {
+    let (mut ir, part) = assembly_cube(false);
+    let mut joint = joint_from_source();
+    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+    design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
+    design::feature(&mut ir, "Joint").component = Some(part);
+    add_root_cube(&mut ir);
+    push(&mut ir, "Root", square(0.0), Boolean::NewBody);
+    let root = PickTarget::FeatureResult(design::feature_id("Root"));
+    push(&mut ir, "Cut", square(1.0), cut(root));
+    let (document, assumed) = written(&ir, ASSUMED);
+    assert_eq!(document["features"][0]["type"], "import");
+    assert_eq!(document["features"][4]["targets"], json!(["Body2"]));
     assert_eq!(assumed, 0);
 }

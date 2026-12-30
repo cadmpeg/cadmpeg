@@ -8,6 +8,7 @@ use super::super::{
 };
 use super::coincident_losses::{line, profile_group, sketch_of, OWNER, STREAM};
 use super::{loop_selection, spatial_line, spatial_profile};
+use crate::design::decode::operands::face_sources::indexed_operand_headers;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::{
@@ -52,7 +53,7 @@ fn bind_loft(
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            headers,
+            &indexed_operand_headers(headers),
             resolution,
             (std::slice::from_ref(&scope), &mut []),
         )
@@ -368,7 +369,7 @@ fn spatial_revolve(profiles: &[&[u64]]) -> (bool, bool) {
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            &headers,
+            &indexed_operand_headers(&headers),
             &resolution,
             (std::slice::from_ref(&scope), &mut revolutions),
         )

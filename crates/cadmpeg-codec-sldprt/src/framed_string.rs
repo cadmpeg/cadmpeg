@@ -25,6 +25,24 @@ pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const WIDE_COUNT: u8 = 0xff;
 const FAR_COUNT: u16 = 0xffff;
 
+pub(crate) fn encode_units(units: &[u16]) -> Option<Vec<u8>> {
+    let mut encoded = MARKER.to_vec();
+    let len = units.len();
+    if let Some(count) = u8::try_from(len).ok().filter(|&count| count < WIDE_COUNT) {
+        encoded.push(count);
+    } else if let Some(count) = u16::try_from(len).ok().filter(|&count| count < FAR_COUNT) {
+        encoded.push(WIDE_COUNT);
+        encoded.extend_from_slice(&count.to_le_bytes());
+    } else {
+        let count = u32::try_from(len).ok()?;
+        encoded.push(WIDE_COUNT);
+        encoded.extend_from_slice(&FAR_COUNT.to_le_bytes());
+        encoded.extend_from_slice(&count.to_le_bytes());
+    }
+    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+    Some(encoded)
+}
+
 pub(crate) fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
     if !bytes.get(at..)?.starts_with(&MARKER) {
         return None;

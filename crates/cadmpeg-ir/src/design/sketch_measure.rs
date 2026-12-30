@@ -661,6 +661,28 @@ impl Shape {
                     _ => None,
                 }
             }
+            (
+                Self::Ellipse {
+                    center: first,
+                    major: first_major,
+                    radii: first_radii,
+                },
+                Self::Ellipse {
+                    center: second,
+                    major: second_major,
+                    radii: second_radii,
+                },
+            ) => {
+                let size = |axis: usize| {
+                    Residual::lengths(first_radii[axis], second_radii[axis], tolerance)
+                };
+                let vertex = first + first_major.scale(first_radii[0]);
+                let reach = second_major.scale(second_radii[0]);
+                let [near, far] = [second + reach, second - reach].map(|end| across(vertex, end));
+                let vertex = near.filter(|near| near.holds()).or(far)?;
+                let center = across(first, second)?;
+                Some(center.and(vertex).and(size(0)).and(size(1)))
+            }
             _ => None,
         }
     }

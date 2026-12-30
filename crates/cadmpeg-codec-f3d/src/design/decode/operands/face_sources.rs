@@ -16,6 +16,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
@@ -467,16 +468,17 @@ pub(super) fn indexed_operand_recipes(
     indexed
 }
 
-pub(super) fn indexed_operand_headers(
-    headers: &[DesignRecordHeader],
-) -> HashMap<(&str, u32), &DesignRecordHeader> {
-    let mut indexed = HashMap::new();
+/// The last header for each stream and record index. An id [`native_stream`]
+/// cannot read is absent.
+pub(crate) type OperandHeaderIndex<'a> = FastMap<(&'a str, u32), &'a DesignRecordHeader>;
+
+pub(crate) fn indexed_operand_headers(headers: &[DesignRecordHeader]) -> OperandHeaderIndex<'_> {
+    let mut indexed = FastMap::default();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
             continue;
         };
-        let key = (stream, header.record_index);
-        indexed.insert(key, header);
+        indexed.insert((stream, header.record_index), header);
     }
     indexed
 }

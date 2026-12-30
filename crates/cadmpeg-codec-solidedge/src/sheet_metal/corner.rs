@@ -12,7 +12,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::{code_of, governing_rule_id, option_key};
 use crate::extents::{named_of_class, nonnegative_mm, slot, FeatureSlots};
@@ -28,6 +28,9 @@ const CLOSURE_OVERLAP: i64 = 104;
 const RELIEF_NONE: i64 = 105;
 const RELIEF_CIRCULAR: i64 = 107;
 const RELIEF_SQUARE: i64 = 222;
+
+/// Tolerance for the square centre position, in millimetres.
+const EPS_CENTRE: f64 = 1e-6;
 
 /// The two edges of the corner, where its proxy names two.
 fn corner_edges(
@@ -57,17 +60,32 @@ fn corner_edges(
     Ok([one(first)?, one(second)?])
 }
 
-/// The seam and the relief that the stored codes and the gap state (§15.7),
-/// with the stored values that they do not hold.
-fn seam(options: &NativeOptions) -> Option<(CornerSeamForm, Option<CornerRelief>, String)> {
+struct Seam {
+    form: CornerSeamForm,
+    relief: Option<CornerRelief>,
+    left: String,
+    assumptions: Vec<&'static str>,
+}
+
+fn seam(options: &NativeOptions) -> Option<Seam> {
     let option = |name: &str| options.get(&option_key(name)?);
     let code = |name: &str| match option(name) {
         Some(NativeOption::Integer(Dimension::Literal(code))) => Some(*code),
         _ => None,
     };
     let native = |what: &str, code: i64| NonBlankString::new(format!("solidedge:{what}:{code}"));
+    let length = |name: &str| match option(name) {
+        Some(NativeOption::Length(Dimension::Literal(length))) => Some(*length),
+        _ => None,
+    };
+    let size = |name: &str| {
+        length(name)
+            .and_then(|length| PositiveLength::new(length.get()))
+            .map(Dimension::Literal)
+    };
     let closure = code("corner_closure_code")?;
-    let mut left = Vec::new();
+    let mut left = vec!["the relief offset and cut angle"];
+    let mut assumptions = Vec::new();
     let form = if closure == CLOSURE_OVERLAP {
         left.push("which wall overlaps, that the gap is square to it, and the overlap ratio");
         let gap = match option("corner_gap") {
@@ -85,19 +103,62 @@ fn seam(options: &NativeOptions) -> Option<(CornerSeamForm, Option<CornerRelief>
         None => None,
         Some(RELIEF_NONE) => Some(CornerRelief::Absent),
         Some(RELIEF_CIRCULAR) => {
-            left.push("the diameter of the relief");
-            Some(CornerRelief::Round { diameter: None })
+            assumptions
+                .push("the round relief is centred where the developed bend centre lines meet");
+            let diameter = size("corner_relief_size");
+            if diameter.is_some() {
+                assumptions.push("the relief size is the full diameter, not the radius");
+            } else {
+                left.push("the diameter of the relief");
+            }
+            Some(CornerRelief::Round { diameter })
         }
         Some(RELIEF_SQUARE) => {
-            left.push("the width of the relief");
-            Some(CornerRelief::Square { width: None })
+            let undisplaced =
+                length("corner_relief_offset").is_some_and(|offset| offset.get() == 0.0);
+            let width = size("corner_square_side").filter(|_| !undisplaced);
+            if undisplaced {
+                assumptions.push("a relief offset of zero does not displace the square");
+            }
+            if width.is_some() {
+                assumptions.push("the square side is its full width, not its half width");
+                if length("corner_relief_offset").is_some() {
+                    assumptions.push("the relief offset runs from the square's near corner along its bisector to the corner point");
+                }
+            }
+            let displaced = length("corner_square_side")
+                .zip(length("corner_relief_offset"))
+                .is_some_and(|(side, offset)| {
+                    side.get() > 0.0
+                        && offset.get() > 0.0
+                        && (offset.get() - side.get() * std::f64::consts::FRAC_1_SQRT_2).abs()
+                            > EPS_CENTRE
+                });
+            if displaced {
+                left.push("the displaced square relief and its size");
+                Some(CornerRelief::Native(native(
+                    "corner_relief",
+                    RELIEF_SQUARE,
+                )?))
+            } else {
+                assumptions.push("the square is centred where the developed bend centre lines meet, with its sides parallel to those lines");
+                if width.is_none() {
+                    left.push("the width of the relief");
+                }
+                Some(CornerRelief::Square { width })
+            }
         }
         Some(code) => {
             left.push("the form and the size of the relief");
             Some(CornerRelief::Native(native("corner_relief", code)?))
         }
     };
-    Some((form, relief, left.join(", ")))
+    Some(Seam {
+        form,
+        relief,
+        left: left.join(", "),
+        assumptions,
+    })
 }
 
 pub(crate) fn project(
@@ -136,6 +197,13 @@ pub(crate) fn project(
                     .map(|ratio| NativeOption::Real(Dimension::Literal(ratio)))
                     .ok_or_else(|| format!("the {what} {stored} is not finite"))
             };
+            let angle = slots
+                .scalar(corner_slots::ANGLE, "cut angle", Double)
+                .and_then(|value| {
+                    Angle::new(value)
+                        .map(|angle| NativeOption::Angle(Dimension::Literal(angle)))
+                        .ok_or_else(|| format!("the cut angle {value} is not finite"))
+                });
             let mut options = NativeOptions::new();
             for (name, value) in [
                 (
@@ -155,6 +223,15 @@ pub(crate) fn project(
                     "corner_overlap_ratio",
                     ratio(corner_slots::OVERLAP, "overlap ratio"),
                 ),
+                (
+                    "corner_relief_offset",
+                    length(corner_slots::OFFSET, "relief offset"),
+                ),
+                ("corner_cut_angle", angle),
+                (
+                    "corner_square_side",
+                    length(corner_slots::SIDE, "square side"),
+                ),
             ] {
                 match value {
                     Ok(value) => {
@@ -169,26 +246,53 @@ pub(crate) fn project(
                     }
                 }
             }
+            let active_size =
+                match option_key("corner_relief_code").and_then(|key| options.get(&key)) {
+                    Some(NativeOption::Integer(Dimension::Literal(RELIEF_CIRCULAR))) => {
+                        Some("corner_relief_size")
+                    }
+                    Some(NativeOption::Integer(Dimension::Literal(RELIEF_SQUARE))) => {
+                        Some("corner_square_side")
+                    }
+                    _ => None,
+                };
+            if let Some(name) = active_size {
+                if let Some(NativeOption::Length(Dimension::Literal(size))) =
+                    option_key(name).and_then(|key| options.get(&key))
+                {
+                    if size.get() == 0.0 {
+                        losses.push(SolidEdgeLossCode::SheetMetalCornerFieldUnread.note(format!(
+                            "the {name} of the close corner of feature object {entry:#x} is zero; the relief size is unstated"
+                        )));
+                    }
+                }
+            }
             let incomplete = losses.len() != loss_start;
+            let cut_angle_read =
+                option_key("corner_cut_angle").is_some_and(|key| options.contains_key(&key));
             let stated = corner_edges(cluster, types, object, end).and_then(|corner| {
                 seam(&options)
                     .map(|seam| (corner, seam))
                     .ok_or_else(|| "the closure code does not read".to_owned())
             });
+            let mut assumptions = Vec::new();
             let (operation, code, message) = match stated {
-                Ok((corner, (seam, relief, left))) => {
+                Ok((corner, seam)) => {
+                    assumptions = seam.assumptions;
                     let kind = SheetMetalKind::CornerSeam {
                         corners: vec![corner],
-                        seam,
-                        relief,
+                        seam: seam.form,
+                        relief: seam.relief,
                         rule: governing_rule_id(ir),
                     };
                     let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         native_options: options,
                         ..SheetMetal::new(kind)
                     }));
-                    let message =
-                        format!("the design does not state {left}, which stay native options");
+                    let message = format!(
+                        "the design does not state {}, which stay native options",
+                        seam.left
+                    );
                     (
                         operation,
                         SolidEdgeLossCode::SheetMetalCornerUnstated,
@@ -204,6 +308,15 @@ pub(crate) fn project(
                     (operation, SolidEdgeLossCode::FeatureKindUnknown, message)
                 }
             };
+            if cut_angle_read {
+                assumptions.push("the value at offset 392 is the cut angle in radians");
+            }
+            if !assumptions.is_empty() {
+                losses.push(SolidEdgeLossCode::SheetMetalCornerAssumed.note(format!(
+                    "the close corner of feature object {entry:#x}: {}",
+                    assumptions.join("; ")
+                )));
+            }
             losses.push(code.note(format!(
                 "the close corner of feature object {entry:#x}: {message}"
             )));

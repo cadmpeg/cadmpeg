@@ -72,6 +72,7 @@ pub(crate) mod operation;
 pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
+use profile::ProfileMode;
 pub(crate) mod revolve;
 mod sheet_cut;
 pub(crate) mod sheet_metal;
@@ -261,7 +262,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
+    pub(crate) refused_loft_sweeps: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The refused operands of the families without a loss list of their own.
     pub(crate) operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -839,7 +840,7 @@ pub(crate) fn inventory(
                     })
                 }),
                 type_id => feature_property_parser(type_id)
-                    .or_else(|| derived::parser(type_id, record.payload, version))
+                    .or_else(|| derived::parser(type_id, version))
                     .map_or_else(
                         || Ok(()),
                         |parser| {
@@ -2235,7 +2236,7 @@ pub(crate) fn project(
             revolve_losses: Vec::new(),
             edge_treatment_losses: Vec::new(),
             loft_losses: Vec::new(),
-            refused_surface_lofts: std::collections::HashSet::new(),
+            refused_loft_sweeps: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             operand_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
@@ -2434,7 +2435,7 @@ pub(crate) fn project(
     let mut revolve_losses = Vec::new();
     let mut edge_treatment_losses = Vec::new();
     let mut loft_losses = Vec::new();
-    let mut refused_surface_lofts = std::collections::HashSet::new();
+    let mut refused_loft_sweeps = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut operand_losses = Vec::new();
     let mut bends_with_options = 0_usize;
@@ -2443,6 +2444,7 @@ pub(crate) fn project(
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
     let mut face_refusals = BTreeMap::<String, PlateRefusal>::new();
     let mut neutral = 0_usize;
+    let surface_occurrences = SurfaceOccurrenceIndex::new(inventory, &label_of);
     for feature in &inventory.features {
         let token = feature.identity.segment_token.as_str();
         if consumed.contains_key(&(token.to_owned(), feature.identity.record_ordinal)) {
@@ -2450,7 +2452,7 @@ pub(crate) fn project(
         }
         let mut label = label_of(feature.identity.record_ordinal);
         let placed = history.placement(feature.identity.record_ordinal).is_some();
-        if !placed && surface_extrusion_occurrence(feature, label, inventory, &label_of, &index) {
+        if !placed && surface_occurrences.contains(feature, label, &index) {
             neutral += 1;
             continue;
         }
@@ -2586,10 +2588,11 @@ pub(crate) fn project(
                                 &mut loft_losses,
                             )
                         {
-                            refused_surface_lofts.insert(feature.id());
+                            refused_loft_sweeps.insert(feature.id());
                             None
                         } else {
-                            loft_sweep::projection::project(
+                            let before = loft_losses.len();
+                            let projected = loft_sweep::projection::project(
                                 ctx,
                                 feature,
                                 label,
@@ -2603,7 +2606,11 @@ pub(crate) fn project(
                                         .as_deref()
                                 },
                                 &mut loft_losses,
-                            )
+                            );
+                            if projected.is_none() && loft_losses.len() > before {
+                                refused_loft_sweeps.insert(feature.id());
+                            }
+                            projected
                         }
                     }
                     FeatureFamily::Coil => {
@@ -2612,7 +2619,9 @@ pub(crate) fn project(
                     FeatureFamily::Revolve => {
                         project_revolve(ctx, feature, label, &index, &mut revolve_losses)
                     }
-                    FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
+                    FeatureFamily::Motion => {
+                        motion::project(ctx, feature, label, &index, &mut operand_losses)
+                    }
                     FeatureFamily::Combine => combine::project(ctx, feature, &index)
                         .map_err(|reason| {
                             refused(
@@ -2879,77 +2888,55 @@ pub(crate) fn project(
             result: value.flatten(),
         });
     }
-    for record in &sketch.sketches {
-        let Some(placement) = history.placement(record.identity.record_ordinal) else {
-            continue;
-        };
-        if placement.kind != history::HistoryNodeKind::Sketch {
-            continue;
+    let mut push_history_node = |identity: &crate::record_identity::RecordIdentity,
+                                 id: String,
+                                 flags: u32,
+                                 kind: node::NodeKind,
+                                 matches: fn(history::HistoryNodeKind) -> bool|
+     -> Result<(), CodecError> {
+        if history
+            .placement(identity.record_ordinal)
+            .is_none_or(|placement| !matches(placement.kind))
+        {
+            return Ok(());
         }
-        let label = label_of(record.identity.record_ordinal);
+        let label = label_of(identity.record_ordinal);
         charge_history_feature(ctx)?;
         projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::Sketch,
-            )?,
+            record: identity.record_ordinal,
+            node: node::Node::new(identity, id, flags, label, kind)?,
             label,
             result: None,
             neutral: false,
         });
+        Ok(())
+    };
+    for record in &sketch.sketches {
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::Sketch,
+            |kind| kind == history::HistoryNodeKind::Sketch,
+        )?;
     }
     for record in &spatial.records {
-        let Some(placement) = history.placement(record.identity.record_ordinal) else {
-            continue;
-        };
-        if placement.kind != history::HistoryNodeKind::Sketch {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::Sketch,
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::Sketch,
+            |kind| kind == history::HistoryNodeKind::Sketch,
+        )?;
     }
     for record in &inventory.work_planes {
-        if history
-            .placement(record.identity.record_ordinal)
-            .is_none_or(|placement| placement.kind != history::HistoryNodeKind::WorkPlane)
-        {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::WorkPlane(work_plane::plane(record)),
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::WorkPlane(work_plane::plane(record)),
+            |kind| kind == history::HistoryNodeKind::WorkPlane,
+        )?;
     }
     for record in &inventory.properties {
         let kind = match &record.kind {
@@ -2961,32 +2948,18 @@ pub(crate) fn project(
             }
             _ => continue,
         };
-        if history
-            .placement(record.identity.record_ordinal)
-            .is_none_or(|placement| {
-                !matches!(
-                    placement.kind,
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            kind,
+            |kind| {
+                matches!(
+                    kind,
                     history::HistoryNodeKind::WorkAxis | history::HistoryNodeKind::WorkPoint
                 )
-            })
-        {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                kind,
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+            },
+        )?;
     }
     for record in &inventory.user_coordinate_systems {
         if history
@@ -3207,7 +3180,7 @@ pub(crate) fn project(
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
         .count();
-    extrusion_losses.extend(index.profiles.split_limit_loss());
+    extrusion_losses.extend(index.profiles.split_losses());
     Ok(FeatureProjection {
         feature_options,
         unresolved_features: total
@@ -3222,16 +3195,15 @@ pub(crate) fn project(
         revolve_losses,
         edge_treatment_losses,
         loft_losses,
-        refused_surface_lofts,
+        refused_loft_sweeps,
         split_losses,
         operand_losses: operand_losses
             .into_iter()
             .chain(bend_part::retained_loss(bends_with_options))
             .collect(),
-        plate_losses: plate_refusals
-            .losses(read)
+        plate_losses: sheet_metal::projection::losses(&plate_refusals, read)
             .into_iter()
-            .chain(contour_refusals.losses(read))
+            .chain(sheet_metal::contour::losses(&contour_refusals, read))
             .chain(fold_refusals.losses(read))
             .chain(sheet_metal::face_losses(&face_refusals, read))
             .chain(sheet_metal::unexplained_losses(inventory, read, |id| {
@@ -3615,20 +3587,21 @@ impl<'a> BoundaryProfile<'a> {
                 let token = self.sketch.identity.segment_token.as_str();
                 let ordinal = self.sketch.identity.record_ordinal;
                 let marked = if self.inner.first() == Some(&false) {
-                    index.profiles.material_marked(
-                        token,
-                        ordinal,
-                        neutral,
-                        &self.links,
-                        &self.inner,
-                    )
+                    let mode = ProfileMode::MaterialMarked(&self.inner);
+                    index
+                        .profiles
+                        .select(token, ordinal, neutral, &self.links, mode)
                 } else {
                     None
                 };
                 marked.or_else(|| {
-                    index
-                        .profiles
-                        .material(token, ordinal, neutral, &self.links)
+                    index.profiles.select(
+                        token,
+                        ordinal,
+                        neutral,
+                        &self.links,
+                        ProfileMode::Material,
+                    )
                 })
             })
             .unwrap_or_else(|| self.selection())
@@ -3681,13 +3654,16 @@ fn open_sketch_regions(
     }
     let ordinal = raw.identity.record_ordinal;
     let marked = if inner.first() == Some(&false) {
-        index
-            .profiles
-            .material_marked(token, ordinal, neutral, &links, &inner)
+        let mode = ProfileMode::MaterialMarked(&inner);
+        index.profiles.select(token, ordinal, neutral, &links, mode)
     } else {
         None
     };
-    let read = marked.or_else(|| index.profiles.material(token, ordinal, neutral, &links))?;
+    let read = marked.or_else(|| {
+        index
+            .profiles
+            .select(token, ordinal, neutral, &links, ProfileMode::Material)
+    })?;
     matches!(read, maps::ProfileRead::Regions { .. }).then_some(read)
 }
 
@@ -3783,97 +3759,134 @@ const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
 /// Those extra bits have no separate reading.
 const SURFACE_EXTRUSION_OCCURRENCE_FLAGS: [u32; 2] = [0x0000_6200, 0x0000_6604];
 
-fn surface_extrusion_occurrence<'a>(
-    feature: &PmDcFeature,
-    label: Option<&PmDcFeatureLabel>,
-    inventory: &FeatureInventory,
-    label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
-    index: &ProjectionIndex<'_>,
-) -> bool {
-    let Some(label) = label else {
-        return false;
-    };
-    let references = feature.properties.references();
-    if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
-        || !label.participants.references().is_empty()
-        || feature.value != 0
-        || !matches!(feature.outline_value, 3 | 4 | 9)
-        || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
-        || feature.properties.marker() != 2
-        || !matches!(
-            feature.properties.metadata(),
-            Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
-                if second == 0 || second == 16
-        )
-        || references.len() != 4
-        || references
-            .iter()
-            .any(|reference| !reference.qualified() || reference.index() == 0)
-    {
-        return false;
+type PatternParticipants = (HashSet<u32>, HashSet<u32>);
+
+struct SurfaceOccurrenceIndex<'a> {
+    patterns_by_owner: HashMap<(&'a str, u32), Vec<PatternParticipants>>,
+}
+
+impl<'a> SurfaceOccurrenceIndex<'a> {
+    fn new(
+        inventory: &'a FeatureInventory,
+        label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
+    ) -> Self {
+        let mut source_indices = HashMap::new();
+        for record in &inventory.features {
+            source_indices
+                .entry((
+                    record.identity.segment_token.as_str(),
+                    record.identity.record_ordinal,
+                ))
+                .or_insert(record.header.source_index);
+        }
+        for record in &inventory.pattern_features {
+            source_indices
+                .entry((
+                    record.identity.segment_token.as_str(),
+                    record.identity.record_ordinal,
+                ))
+                .or_insert(record.header.source_index);
+        }
+        let mut patterns_by_owner: HashMap<(&'a str, u32), Vec<PatternParticipants>> =
+            HashMap::new();
+        for pattern in &inventory.pattern_features {
+            if pattern.header.source_index == 0 {
+                continue;
+            }
+            let Some(pattern_label) = label_of(pattern.identity.record_ordinal) else {
+                continue;
+            };
+            if pattern_label.class_id() != RECTANGULAR_PATTERN_CLASS_ID {
+                continue;
+            }
+            let token = pattern.identity.segment_token.as_str();
+            let participants = pattern_label
+                .participants
+                .references()
+                .iter()
+                .filter_map(|reference| reference.record_ordinal())
+                .collect::<HashSet<_>>();
+            let seed_sources = pattern
+                .participants
+                .references()
+                .iter()
+                .filter_map(|reference| {
+                    source_indices
+                        .get(&(token, reference.record_ordinal()?))
+                        .copied()
+                })
+                .collect::<HashSet<_>>();
+            patterns_by_owner
+                .entry((token, pattern.header.source_index))
+                .or_default()
+                .push((participants, seed_sources));
+        }
+        Self { patterns_by_owner }
     }
-    let mut words = [0_u32; 3];
-    for (slot, word) in words.iter_mut().enumerate() {
-        let Some(PmDcFeaturePropertyKind::RdxVariable {
-            name_value: 0,
-            nominal_value,
-            model_value,
-            ..
-        }) = slot_property(feature, slot, index).map(|property| &property.kind)
+
+    fn contains(
+        &self,
+        feature: &PmDcFeature,
+        label: Option<&PmDcFeatureLabel>,
+        index: &ProjectionIndex<'_>,
+    ) -> bool {
+        let Some(label) = label else {
+            return false;
+        };
+        let references = feature.properties.references();
+        if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
+            || !label.participants.references().is_empty()
+            || feature.value != 0
+            || !matches!(feature.outline_value, 3 | 4 | 9)
+            || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
+            || feature.properties.marker() != 2
+            || !matches!(
+                feature.properties.metadata(),
+                Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
+                    if second == 0 || second == 16
+            )
+            || references.len() != 4
+            || references
+                .iter()
+                .any(|reference| !reference.qualified() || reference.index() == 0)
+        {
+            return false;
+        }
+        let mut words = [0_u32; 3];
+        for (slot, word) in words.iter_mut().enumerate() {
+            let Some(PmDcFeaturePropertyKind::RdxVariable {
+                name_value: 0,
+                nominal_value,
+                model_value,
+                ..
+            }) = slot_property(feature, slot, index).map(|property| &property.kind)
+            else {
+                return false;
+            };
+            if nominal_value != model_value {
+                return false;
+            }
+            *word = *nominal_value;
+        }
+        let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
+            slot_property(feature, 3, index).map(|property| &property.kind)
         else {
             return false;
         };
-        if nominal_value != model_value {
+        if body.qualified() || body.index() == 0 {
             return false;
         }
-        *word = *nominal_value;
-    }
-    let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
-        slot_property(feature, 3, index).map(|property| &property.kind)
-    else {
-        return false;
-    };
-    if body.qualified() || body.index() == 0 {
-        return false;
-    }
-    let [_, seed_index, owner_index] = words;
-    let token = feature.identity.segment_token.as_str();
-    inventory.pattern_features.iter().any(|pattern| {
-        pattern.identity.segment_token.as_str() == token
-            && pattern.header.source_index == owner_index
-            && pattern.header.source_index != 0
-            && label_of(pattern.identity.record_ordinal).is_some_and(|pattern_label| {
-                pattern_label.class_id() == RECTANGULAR_PATTERN_CLASS_ID
-                    && pattern_label
-                        .participants
-                        .references()
-                        .iter()
-                        .any(|reference| {
-                            reference.record_ordinal() == Some(feature.identity.record_ordinal)
-                        })
-            })
-            && pattern.participants.references().iter().any(|reference| {
-                reference.record_ordinal().is_some_and(|ordinal| {
-                    record_source_index(inventory, token, ordinal) == Some(seed_index)
+        let [_, seed_index, owner_index] = words;
+        let token = feature.identity.segment_token.as_str();
+        self.patterns_by_owner
+            .get(&(token, owner_index))
+            .is_some_and(|patterns| {
+                patterns.iter().any(|(participants, seed_sources)| {
+                    participants.contains(&feature.identity.record_ordinal)
+                        && seed_sources.contains(&seed_index)
                 })
             })
-    })
-}
-
-fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) -> Option<u32> {
-    if let Some(record) = inventory.features.iter().find(|record| {
-        record.identity.segment_token.as_str() == token && record.identity.record_ordinal == ordinal
-    }) {
-        return Some(record.header.source_index);
     }
-    inventory
-        .pattern_features
-        .iter()
-        .find(|record| {
-            record.identity.segment_token.as_str() == token
-                && record.identity.record_ordinal == ordinal
-        })
-        .map(|record| record.header.source_index)
 }
 
 fn surface_extrusion_profile(
@@ -4154,10 +4167,11 @@ fn plate_profile(
         .and_then(Option::as_ref)?;
     let sketch_id = index.sketch_ids.get(sketch.id().as_str())?.clone();
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
+    let mode = ProfileMode::Material;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
-    Some((profile, neutral_sketch.axes.normal))
+        .select(token, sketch_ordinal, neutral_sketch, &[link], mode)?;
+    Some((profile, neutral_sketch.axes.normal.into()))
 }
 
 fn plate_result(
@@ -4539,13 +4553,19 @@ fn target_plane(
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     v_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     native: String,
-) -> Option<(operation::PlaneFrame, cadmpeg_core::text::NonBlankString)> {
+) -> Option<(
+    crate::sketch::read::PlaneFrame,
+    cadmpeg_core::text::NonBlankString,
+)> {
     let vector = |value: [cadmpeg_ir::scalar::FiniteReal; 3]| {
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane =
-        operation::PlaneFrame::new(point_mm(&origin), u_axis.cross(vector(v_axis)), u_axis)?;
+    let plane = crate::sketch::read::PlaneFrame::new(
+        point_mm(&origin),
+        u_axis.cross(vector(v_axis)),
+        u_axis,
+    )?;
     Some((plane, cadmpeg_core::text::NonBlankString::new(native)?))
 }
 
@@ -5415,6 +5435,176 @@ pub(crate) mod tests {
         })
         .expect("profile bodies");
         assert_eq!((bodies.bodies.len(), bodies.undecoded), (0, 1));
+    }
+
+    #[test]
+    fn an_incomplete_profile_body_emits_profile_body_undecoded_loss() {
+        use cadmpeg_asm::kernel_header::RefWidth;
+        use cadmpeg_asm::test_support::carrier::{
+            put_double, put_fields, put_header, put_int, put_plain, put_state, put_surface,
+            put_triple, INT, REF,
+        };
+        let width = RefWidth::Eight;
+        let mut raw = Vec::new();
+        put_header(&mut raw, width);
+        // Slot 0: asmheader.
+        put_plain(&mut raw, width, "asmheader", &[]);
+        // Slots 1..=3: body (key 7), lump, shell.
+        put_plain(
+            &mut raw,
+            width,
+            "body",
+            &[
+                (REF, -1),
+                (INT, 7),
+                (REF, -1),
+                (REF, 2),
+                (REF, -1),
+                (REF, -1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "lump",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 3),
+                (REF, 1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "shell",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 4),
+                (REF, -1),
+                (REF, 2),
+            ],
+        );
+        // Slot 4: face pointing at loop 6 and surface 5.
+        put_fields(
+            &mut raw,
+            width,
+            "face",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 6),
+                (REF, 3),
+                (REF, -1),
+                (REF, 5),
+            ],
+        );
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        // Slot 5: sphere-surface.
+        put_surface(&mut raw, width, [0.0; 3]);
+        // Slot 6: loop owned by face 4 pointing at coedge 7.
+        put_plain(
+            &mut raw,
+            width,
+            "loop",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 4),
+            ],
+        );
+        // Slot 7: coedge pointing at edge 8.
+        put_fields(
+            &mut raw,
+            width,
+            "coedge",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 7),
+                (REF, 7),
+                (REF, 8),
+            ],
+        );
+        raw.push(0x0b);
+        put_int(&mut raw, width, REF, 6);
+        put_int(&mut raw, width, INT, 0);
+        put_int(&mut raw, width, REF, -1);
+        raw.push(0x11);
+        // Slot 8: closed edge referencing vertex 9 at both ends.
+        put_fields(
+            &mut raw,
+            width,
+            "edge",
+            &[(REF, -1), (INT, -1), (REF, -1), (REF, 9)],
+        );
+        put_double(&mut raw, 0.0);
+        put_int(&mut raw, width, REF, 9);
+        put_double(&mut raw, std::f64::consts::TAU);
+        put_int(&mut raw, width, REF, 7);
+        put_int(&mut raw, width, REF, 10);
+        raw.extend_from_slice(&[0x0b, 0x11]);
+        // Slot 9: vertex with missing point reference (-1), so emit_edges_dense
+        // keeps edge 8 while emit_vertices_dense drops vertex 9.
+        put_plain(
+            &mut raw,
+            width,
+            "vertex",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 8),
+                (INT, 0),
+                (REF, -1),
+            ],
+        );
+        // Slot 10: closed circle curve.
+        put_fields(
+            &mut raw,
+            width,
+            "ellipse-curve",
+            &[(REF, -1), (INT, -1), (REF, -1)],
+        );
+        put_triple(&mut raw, 0x13, [0.0; 3]);
+        put_triple(&mut raw, 0x14, [0.0, 0.0, 1.0]);
+        put_triple(&mut raw, 0x14, [1.0, 0.0, 0.0]);
+        put_double(&mut raw, 1.0);
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        put_state(&mut raw, width, (13, -1, -1, 0), &[]);
+        let payload = crate::test_support::history_carrier::framed_carrier(&raw);
+        let bodies = with_record(
+            crate::kernel::KERNEL_RECORD_TYPE_ID,
+            &payload,
+            DecodePolicy::service(),
+            super::profile::decode_profile_bodies,
+        )
+        .expect("profile bodies");
+        assert_eq!((bodies.bodies.len(), bodies.undecoded), (1, 0));
+        assert_eq!(bodies.bodies[0].wires.len(), 1);
+        assert!(bodies.bodies[0].wires[0].edges.is_empty());
+        assert_eq!(bodies.bounded.len(), 1);
+        let loss = &bodies.bounded[0];
+        assert_eq!(
+            loss.code,
+            crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.kind()
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        assert_eq!(loss.count, None);
+        assert_eq!(loss.entity, None);
     }
 
     #[test]

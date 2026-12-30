@@ -4,8 +4,7 @@
 //! [`Numbers`] and [`StoredSides`] read the stored form with the parameter of
 //! each number. [`ExtrudeTravel`] is what the readers of history need of it.
 
-use crate::design::face_resolve::design_angle;
-use crate::design::parameters::design_length;
+use crate::design::parameters::{design_angle, design_length};
 use crate::design::sketches::SketchFrame;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
@@ -346,7 +345,9 @@ impl<P> Numbers<P> {
             };
             let agrees = |value: f64| {
                 let value = if magnitude { value.abs() } else { value };
-                lane.is_none_or(|lane| (lane - value).abs() <= eps)
+                lane.is_none_or(|lane| {
+                    crate::design::constraints::scalar_close_at(lane, value, eps)
+                })
             };
             match held(role, quantity) {
                 Held::Absent => lane.map(|value| Stored {

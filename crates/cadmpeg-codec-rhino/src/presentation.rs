@@ -34,8 +34,10 @@ use crate::objects::{
     ObjectAttributes, USER_STRING_LIST,
 };
 use crate::records::{OpaqueRecord, Record};
-use crate::settings::{self, scaled_coordinate, MillimeterScale, StandardUnit, UnitBinding};
-use crate::wire::{read_finite, uuid, Uuid};
+use crate::settings::{
+    self, read_scaled_length, scaled_framing_coordinate, MillimeterScale, StandardUnit, UnitBinding,
+};
+use crate::wire::{read_finite, read_finite_array, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
@@ -973,6 +975,113 @@ struct ObjectPresentationRecord {
     links: Vec<String>,
 }
 
+fn matches_default_record(
+    record: &cadmpeg_ir::NativeRecord,
+    default: impl Serialize,
+    ignored: &[&str],
+) -> bool {
+    let Ok(mut actual) = record.fields() else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(mut expected)) =
+        cadmpeg_core::serde_erase::json::to_value(&default)
+    else {
+        return false;
+    };
+    for key in ignored {
+        actual.remove(*key);
+        expected.remove(*key);
+    }
+    actual == expected
+}
+
+/// Checks every serialized field of a `layers` native record against the
+/// default layer written by `writer::default_layer_payload`, rejecting any
+/// non-default value or unexpected field.
+pub(crate) fn is_default_native_layer(record: &cadmpeg_ir::NativeRecord) -> bool {
+    let default = LayerPresentationRecord {
+        id: String::new(),
+        source_offset: 0,
+        archive_index: 0,
+        source_uuid: None,
+        hierarchy: LayerHierarchyPresentation::default(),
+        name: "Default".to_owned(),
+        description: None,
+        iges_level: None,
+        visible: true,
+        locked: false,
+        color: NativeBytes::new([0; 4]),
+        material_index: -1,
+        linetype_index: Some(-1),
+        plot: LayerPlotPresentation {
+            plot_color: Some([0; 4]),
+            plot_weight_mm: Some(FiniteReal::ZERO),
+        },
+        display_material_uuid: None,
+        clipping_planes_enabled: None,
+        visible_in_new_details: None,
+        rendering_materials: Vec::new(),
+        per_viewport_settings: Vec::new(),
+    };
+    matches_default_record(record, default, &["id", "source_offset", "source_uuid"])
+}
+
+/// Checks every serialized field of an `object_presentation` native record
+/// against the default object attributes written by the writer, rejecting any
+/// non-default value or unexpected field.
+pub(crate) fn is_default_native_presentation(record: &cadmpeg_ir::NativeRecord) -> bool {
+    let default = ObjectAttributesPresentation {
+        source_uuid: String::new(),
+        name: String::new(),
+        url: String::new(),
+        layer_index: 0,
+        material_index: -1,
+        linetype_index: -1,
+        color: NativeBytes::new([0; 4]),
+        visible: true,
+        object_mode: 0,
+        decoration: 0,
+        wire_density: 1,
+        color_source: 0,
+        linetype_source: 0,
+        material_source: 0,
+        plot_color_source: 0,
+        plot_weight_source: 0,
+        plot_color: NativeBytes::new([0; 4]),
+        plot_weight_mm: FiniteReal::ZERO,
+        group_indexes: Vec::new(),
+        display_materials: Vec::new(),
+        active_space: 1,
+        viewport_uuid: None,
+        display_order: 0,
+        clipping_proof: false,
+        clipping_plane_uuids: Vec::new(),
+        hatch_pattern_index: -1,
+        section_hatch_scale: FiniteReal::ONE,
+        section_hatch_rotation: FiniteReal::ZERO,
+        linetype_pattern_scale: FiniteReal::ONE,
+        hatch_background: NativeBytes::new([0; 4]),
+        hatch_boundary_visible: false,
+        detail_background_visible: None,
+        section_fill_rule: 0,
+        clipping_plane_label_style: 0,
+        rendering_materials: Vec::new(),
+        rendering_mappings: Vec::new(),
+        casts_shadows: None,
+        receives_shadows: None,
+        advanced_texture_preview: None,
+        user_strings: Vec::new(),
+        attribute_user_strings: Vec::new(),
+        custom_render_mesh: None,
+        mesh_modifiers: None,
+    };
+    matches_default_record(
+        record,
+        default,
+        &["id", "source_offset", "source_uuid", "links"],
+    )
+}
+
 #[derive(Debug, Serialize)]
 struct LightAttributesRecord {
     source_offset: u64,
@@ -1190,27 +1299,11 @@ fn read_color_f32(
     reader: &mut BoundedReader<'_>,
     label: &str,
 ) -> Result<[FiniteBinary32; 4], FramingError> {
-    let offset = reader.position();
-    let color = [reader.f32()?, reader.f32()?, reader.f32()?, reader.f32()?];
-    let [Some(red), Some(green), Some(blue), Some(alpha)] = color.map(FiniteBinary32::new) else {
-        return Err(FramingError::structural(
-            offset,
-            format!("{label} contains a non-finite component"),
-        ));
-    };
-    Ok([red, green, blue, alpha])
+    read_finite_array::<4, FiniteBinary32>(reader, label)
 }
 
 fn finite3(reader: &mut BoundedReader<'_>, label: &str) -> Result<[FiniteReal; 3], FramingError> {
-    let offset = reader.position();
-    let value = [reader.f64()?, reader.f64()?, reader.f64()?];
-    let [Some(x), Some(y), Some(z)] = value.map(FiniteReal::new) else {
-        return Err(FramingError::structural(
-            offset,
-            format!("{label} is not finite"),
-        ));
-    };
-    Ok([x, y, z])
+    read_finite_array::<3, FiniteReal>(reader, label)
 }
 
 fn push_integrity_warnings(
@@ -2507,12 +2600,7 @@ fn parse_light(
     reader.skip_remaining()?;
     for vector in [&mut location, &mut length, &mut width] {
         for value in vector {
-            *value = scaled_coordinate(value.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    range.start,
-                    "scaled light geometry is invalid",
-                ))
-            })?;
+            *value = scaled_framing_coordinate(value.get(), scale, range.start, "light geometry")?;
         }
     }
     let factor = scale.value();
@@ -2635,12 +2723,12 @@ fn parse_linetype(
     for segment in values {
         let length_millimeters = if style.always_model_distance {
             let scale = pattern_document_scale(binding)?;
-            scaled_coordinate(segment.length.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    source_offset,
-                    "scaled model-distance linetype segment is invalid",
-                ))
-            })?
+            scaled_framing_coordinate(
+                segment.length.get(),
+                scale,
+                source_offset,
+                "model-distance linetype segment",
+            )?
         } else {
             segment.length
         };
@@ -2731,12 +2819,7 @@ impl SourceHatchLine {
             .chain(self.offset.iter_mut())
             .chain(self.dashes.iter_mut())
         {
-            *value = scaled_coordinate(value.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    source_offset,
-                    "scaled hatch line is invalid",
-                ))
-            })?;
+            *value = scaled_framing_coordinate(value.get(), scale, source_offset, "hatch line")?;
         }
         Ok(HatchLineRecord {
             angle_radians: self.angle_radians,
@@ -2906,13 +2989,7 @@ fn scaled_length(
     scale: MillimeterScale,
     label: &str,
 ) -> Result<FiniteReal, FramingError> {
-    let value = read_finite(reader, label)?.get();
-    scaled_coordinate(value, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position() - 8,
-            format!("scaled {label} is invalid"),
-        ))
-    })
+    read_scaled_length(reader, scale, label)
 }
 
 fn named_child_with(

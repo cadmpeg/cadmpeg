@@ -13,6 +13,7 @@ use crate::body_records::{BodyRecords, DesignBody, RecordedBody};
 use crate::feature_list::{feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
 
+pub(crate) mod recorded;
 pub(crate) mod unrecorded;
 
 pub(crate) fn project(
@@ -111,7 +112,7 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        listed[first].object == record.creator
+        Some(listed[first].object) == record.creator
             && effects
                 .iter()
                 .skip(first + 1)

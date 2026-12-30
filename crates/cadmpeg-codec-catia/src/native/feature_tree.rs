@@ -438,10 +438,8 @@ impl<'a> NamedFields<'a> {
     }
 
     pub(crate) fn field_of(&self, name: &str, of: &str) -> Option<u32> {
-        match self.one(name)? {
-            FieldValue::FieldOf { entity, name } if *name == of && *entity != 0 => Some(*entity),
-            _ => None,
-        }
+        self.selected_field(name)
+            .and_then(|(entity, field)| (field == of).then_some(entity))
     }
 
     pub(crate) fn selected_field(&self, name: &str) -> Option<(u32, &'a str)> {

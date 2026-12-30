@@ -60,50 +60,10 @@ impl Property {
     }
 }
 
-pub(super) fn parser(
-    type_id: [u8; 16],
-    mut source: View<'_>,
-    version: u8,
-) -> Option<super::PropertyParser> {
-    if version == 16 && type_id == SOURCE_TYPE {
-        if source.remaining() != header::LEN + source_field::LEN {
-            return None;
-        }
-        source.take(header::LEN)?;
-        return local_reference(PmDcReference::from_packed(source.u32_le()?))
-            .then_some(parse_source);
-    }
-    let shape = Shape::of(version)?;
-    let (source_len, component_len) = (shape.source_len(), shape.component_len());
+pub(super) fn parser(type_id: [u8; 16], version: u8) -> Option<super::PropertyParser> {
     match type_id {
-        SOURCE_TYPE if source.remaining() == source_len => {
-            source.take(source_len - source_field::LEN)?;
-            local_reference(PmDcReference::from_packed(source.u32_le()?)).then_some(parse_source)
-        }
-        COMPONENT_TYPE if source.remaining() == component_len => {
-            source.take(shape.header_len())?;
-            if source.i32_le()? != fields::STATE_VALUE {
-                return None;
-            }
-            let references = [
-                PmDcReference::from_packed(source.u32_le()?),
-                PmDcReference::from_packed(source.u32_le()?),
-                PmDcReference::from_packed(source.u32_le()?),
-                PmDcReference::from_packed(source.u32_le()?),
-            ];
-            if !references.into_iter().all(local_reference)
-                || source.u32_le()? != fields::MARKER_VALUE
-                || source.u32_le()? != fields::COUNT_VALUE
-            {
-                return None;
-            }
-            if !local_reference(PmDcReference::from_packed(source.u32_le()?))
-                || (shape.suffix && source.u32_le()? != suffix::STATE_VALUE)
-            {
-                return None;
-            }
-            Some(parse_component)
-        }
+        SOURCE_TYPE if version == 16 || Shape::of(version).is_some() => Some(parse_source),
+        COMPONENT_TYPE if Shape::of(version).is_some() => Some(parse_component),
         _ => None,
     }
 }
@@ -168,6 +128,11 @@ fn parse_source(
     }
     parse_property(source, version, "derived source", |cursor| {
         let component = cursor.reference("derived component")?;
+        if !local_reference(component) {
+            return Err(CodecError::malformed(
+                "Inventor derived source component reference is invalid",
+            ));
+        }
         Ok(PmDcFeaturePropertyKind::Derived {
             definition: Property::Source { component },
         })
@@ -179,19 +144,29 @@ fn parse_component(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    if Shape::of(version).is_none() {
+    let Some(shape) = Shape::of(version) else {
         return Err(CodecError::malformed(
             "Inventor derived component version is outside the stored-body form",
         ));
-    }
+    };
     super::parse_state_property(source, version, "derived component", |cursor| {
         let state = cursor.i32("derived component state")?;
+        if state != fields::STATE_VALUE {
+            return Err(CodecError::malformed(
+                "Inventor derived component state is unsupported",
+            ));
+        }
         let references = [
             cursor.reference("derived component reference 0")?,
             cursor.reference("derived component reference 1")?,
             cursor.reference("derived transform")?,
             cursor.reference("derived component reference 3")?,
         ];
+        if !references.into_iter().all(local_reference) {
+            return Err(CodecError::malformed(
+                "Inventor derived component reference is invalid",
+            ));
+        }
         if cursor.u32("derived component list marker")? != fields::MARKER_VALUE
             || cursor.u32("derived component list count")? != fields::COUNT_VALUE
         {
@@ -200,9 +175,12 @@ fn parse_component(
             ));
         }
         let terminal = cursor.reference("derived component terminal")?;
-        if Shape::of(version).is_some_and(|shape| shape.suffix)
-            && cursor.u32("derived component suffix state")? != suffix::STATE_VALUE
-        {
+        if !local_reference(terminal) {
+            return Err(CodecError::malformed(
+                "Inventor derived component terminal reference is invalid",
+            ));
+        }
+        if shape.suffix && cursor.u32("derived component suffix state")? != suffix::STATE_VALUE {
             return Err(CodecError::malformed(
                 "Inventor derived component suffix state is unsupported",
             ));

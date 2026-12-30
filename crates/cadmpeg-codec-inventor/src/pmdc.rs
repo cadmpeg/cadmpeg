@@ -34,6 +34,16 @@ pub(crate) fn type_id_string(value: [u8; 16]) -> String {
     lower_hex(&value)
 }
 
+pub(crate) fn type_id_eq(hex: &str, value: [u8; 16]) -> bool {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let bytes = hex.as_bytes();
+    bytes.len() == 32
+        && value.iter().enumerate().all(|(i, &b)| {
+            bytes[i * 2] == DIGITS[usize::from(b >> 4)]
+                && bytes[i * 2 + 1] == DIGITS[usize::from(b & 0xf)]
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct PmDcReference {
     index: ReferenceIndex,

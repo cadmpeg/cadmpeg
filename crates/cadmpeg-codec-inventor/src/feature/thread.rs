@@ -342,7 +342,7 @@ impl DefinitionPayload {
 
 pub(crate) fn partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(count, |count| format!(
-        "Transferred {count} Inventor thread annotation(s) with face selections that are native or historical; class, unresolved sizing, handedness, and termination operands remain native."
+        "Transferred {count} Inventor thread annotation(s); class, unresolved sizing, handedness, and termination operands remain native."
     ))
 }
 

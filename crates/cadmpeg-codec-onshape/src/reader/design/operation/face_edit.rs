@@ -37,7 +37,7 @@ pub(super) fn move_face(
         let distance = signed_length(
             source,
             "offsetDistance",
-            context.owned(source, "OffsetDistance"),
+            source.owned_parameter("OffsetDistance"),
             reverse,
         )?;
         source
@@ -73,7 +73,7 @@ pub(super) fn move_face(
             angle: Some(signed_angle(
                 source,
                 "angle",
-                context.owned(source, "Angle"),
+                source.owned_parameter("Angle"),
                 reverse,
             )?),
         }
@@ -87,7 +87,7 @@ pub(super) fn move_face(
             distance: Some(signed_length(
                 source,
                 "translationDistance",
-                context.owned(source, "TranslationDistance"),
+                source.owned_parameter("TranslationDistance"),
                 reverse,
             )?),
         }

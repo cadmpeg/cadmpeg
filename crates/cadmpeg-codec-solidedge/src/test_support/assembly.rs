@@ -10,7 +10,7 @@ use super::{
 };
 use cadmpeg_test_support::bytes::push_lp_utf16;
 
-const ASSEMBLY_CLASSES: [&str; 17] = [
+const ASSEMBLY_CLASSES: [&str; 18] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
@@ -28,6 +28,7 @@ const ASSEMBLY_CLASSES: [&str; 17] = [
     "CLSID_JAsmCoordinateSystemConstraint",
     "CLSID_SECenterPlaneConstraint",
     "CLSID_JAsmRefPlane",
+    "CLSID_JMTopologyProxy",
 ];
 const COLLECTION_FORM: u16 = 0;
 const REFERENCE_FORM: u16 = 1;
@@ -55,7 +56,8 @@ pub(crate) struct OccurrenceSpec {
     pub(crate) unit: f64,
     /// The pattern role byte at object offset 14.
     pub(crate) role: u8,
-    pub(crate) early_tail: bool,
+    /// The bytes by which the tail precedes the one at offset 113.
+    pub(crate) tail_shift: usize,
     pub(crate) keep: Option<usize>,
 }
 
@@ -69,7 +71,7 @@ impl OccurrenceSpec {
             translation: [0.0; 3],
             unit: 1.0,
             role: 0,
-            early_tail: false,
+            tail_shift: 0,
             keep: None,
         }
     }
@@ -121,11 +123,8 @@ pub(super) fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     let mut body = vec![0_u8; OCCURRENCE_LEN - 8];
     body[14 - 8] = spec.role;
     put_words(&mut body, 16, &[spec.state]);
-    let (site, rotation, translation, unit) = if spec.early_tail {
-        (101, 113, 185, 209)
-    } else {
-        (113, 125, 197, 221)
-    };
+    let [site, rotation, translation, unit] =
+        [113, 125, 197, 221].map(|offset| offset - spec.tail_shift);
     put_words(&mut body, site, &[spec.site]);
     put_reals(&mut body, rotation, &spec.rotation);
     put_reals(&mut body, translation, &spec.translation);
@@ -325,6 +324,36 @@ pub(crate) enum RelationSpec {
 }
 
 impl RelationSpec {
+    pub(crate) fn angular_three_picks(
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 3],
+        angle: f64,
+        flags: u32,
+        dimension: Option<u32>,
+    ) -> Self {
+        let mut bytes = Vec::new();
+        bytes.extend(operands[0].to_le_bytes());
+        bytes.extend(picks[0].to_le_bytes());
+        bytes.push(2);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(operands[1].to_le_bytes());
+        bytes.extend(picks[1].to_le_bytes());
+        bytes.push(0x12);
+        bytes.extend(picks[2].to_le_bytes());
+        bytes.extend(angle.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(flags.to_le_bytes());
+        if let Some(dimension) = dimension {
+            bytes.extend(dimension.to_le_bytes());
+        }
+        Self::Raw {
+            id,
+            form: ANGULAR_FORM,
+            bytes,
+        }
+    }
+
     pub(crate) fn id(&self) -> u32 {
         match self {
             Self::Raw { id, .. }
@@ -1103,4 +1132,33 @@ pub(crate) fn plane_pick_bytes(point: [f64; 3], normal: [f64; 3]) -> Vec<u8> {
         }
     }
     bytes
+}
+
+impl OccurrenceSpec {
+    pub(crate) fn copy_external_body(
+        &self,
+        flags: u32,
+        kind: u32,
+        point_m: [f64; 3],
+        normal: [f64; 3],
+    ) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 251];
+        bytes[56..60].copy_from_slice(&flags.to_le_bytes());
+        for (index, value) in self.rotation.into_iter().enumerate() {
+            bytes[68 + index * 8..76 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in self.translation.into_iter().enumerate() {
+            bytes[140 + index * 8..148 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[164..172].copy_from_slice(&1.0_f64.to_le_bytes());
+        bytes[172] = 1;
+        bytes[175..179].copy_from_slice(&kind.to_le_bytes());
+        for (index, value) in point_m.into_iter().enumerate() {
+            bytes[179 + index * 8..187 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in normal.into_iter().enumerate() {
+            bytes[203 + index * 8..211 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[8..].to_vec()
+    }
 }

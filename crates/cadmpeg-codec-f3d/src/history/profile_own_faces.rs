@@ -100,7 +100,7 @@ pub(crate) fn bind(
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
         let named = name_faces(&members, input, &topology, &deleted, losses);
-        let shared = take_shared_faces(&members, input, &topology);
+        let shared = take_shared_faces(&members, input, &topology, losses);
         if !named && shared.is_none() {
             continue;
         }
@@ -231,6 +231,7 @@ fn take_shared_faces(
     members: &[usize],
     input: &mut Inputs<'_>,
     topology: &AsmHistoricalTopology,
+    losses: &mut Vec<LossNote>,
 ) -> Option<BTreeSet<i64>> {
     let mut shared = None::<BTreeSet<i64>>;
     let mut held = BTreeSet::new();
@@ -238,7 +239,13 @@ fn take_shared_faces(
     for index in members {
         let operand = input.operands.get(*index)?;
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let named = faces_with_full_name(operand, topology, &work).ok()?;
+        let named = match faces_with_full_name(operand, topology, &work) {
+            Ok(named) => named,
+            Err(BudgetExhausted) => {
+                losses.push(super::deleted_named_face::work_exceeded(operand));
+                return None;
+            }
+        };
         if named.len() != members.len() || shared.as_ref().is_some_and(|faces| *faces != named) {
             return None;
         }

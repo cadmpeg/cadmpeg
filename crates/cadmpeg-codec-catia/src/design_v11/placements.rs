@@ -442,13 +442,15 @@ impl<'r, 'a> Placements<'r, 'a> {
     fn offset_plane(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let reference = self.plane(definition, "RefPlane")?;
         let [distance] = self.scalars(definition.record, "Distance")?;
-        let along = if against(definition.record) {
+        let face = ref_plane_is_face(self.named, definition.record);
+        let along = if offset_reversed(self.named, definition.record) {
             reference.normal.negated()
         } else {
             reference.normal
         };
         Some(Placed::Plane(PlaneAt {
             origin: reference.origin + along.as_raw().scale(distance),
+            normal: if face { along } else { reference.normal },
             ..reference
         }))
     }
@@ -729,6 +731,18 @@ pub(super) fn second_axis(definition: &NamedRecord<'_>) -> Option<UnitVector3> {
 
 pub(super) fn against(definition: &NamedRecord<'_>) -> bool {
     definition.properties().integer("Orientation") == Some(1)
+}
+
+pub(super) fn ref_plane_is_face(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    named
+        .target(definition, "RefPlane")
+        .is_some_and(|plane| FACES.contains(&plane.class()))
+}
+
+/// Orientation one reverses a definition. A face offset also reverses, so its
+/// normal is opposite the outward normal and distance runs along that normal.
+pub(super) fn offset_reversed(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    against(definition) != ref_plane_is_face(named, definition)
 }
 
 pub(super) fn principal_plane(record: &NamedRecord<'_>) -> Option<PrincipalPlane> {

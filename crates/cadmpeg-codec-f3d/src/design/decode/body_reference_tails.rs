@@ -24,7 +24,7 @@ use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 mod tail;
 
-const TYPE_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
+pub(crate) const TYPE_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 
@@ -181,7 +181,7 @@ fn references(
 }
 
 fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
-    kind.is_type(guid) && kind.has_base(BASE_GUID) && kind.module == "Fusion"
+    kind.is_type(guid) && super::meta::has_module_and_base(kind, "Fusion", BASE_GUID)
 }
 
 pub(super) fn is_selection_type(kind: &SegmentTypeData) -> bool {
@@ -295,123 +295,105 @@ pub(crate) fn decode(
         nodes: Vec::new(),
         given_up: Vec::new(),
     };
-    for entry in &scan.entries {
-        if !cadmpeg_f3d_native::ids::is_meta_stream(&entry.name) {
-            continue;
-        }
-        let Some(meta_view) = scan.entry_view(&entry.name) else {
-            continue;
-        };
-        if !meta_view
-            .window()
-            .windows(TYPE_GUID.len())
-            .any(|bytes| bytes.eq_ignore_ascii_case(TYPE_GUID.as_bytes()))
-        {
-            continue;
-        }
-        let meta = scan.parsed_metastream(&entry.name)?;
-        let Some((bulk_name, root)) = scan
-            .paired_bulk(&entry.name)
-            .and_then(|bulk| Some((&bulk.name, scan.entry_view(&bulk.name)?)))
-        else {
-            continue;
-        };
-        let frames = primary_record_frames(&meta, root.remaining())?;
-        let nodes = super::body_consumers::entities_of(&meta, |guid| {
-            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID
-                .eq_ignore_ascii_case(guid)
-        });
-        let by_entity: std::collections::HashMap<_, _> = frames
-            .into_iter()
-            .map(|frame| (frame.entity_id, frame))
-            .collect();
-        for (ordinal, kind) in meta.types.iter().enumerate() {
-            if !is_selection_type(kind) {
-                continue;
-            }
-            for entity in kind.entities.values() {
-                let Some(frame) = by_entity.get(entity).copied() else {
-                    result
-                        .unparsed
-                        .push(&format!("record {entity} of {bulk_name}"));
+    super::meta::for_each_registered_stream(
+        scan,
+        TYPE_GUID,
+        |meta, bulk_name, root, by_entity| {
+            let nodes = super::body_consumers::entities_of(meta, |guid| {
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID
+                    .eq_ignore_ascii_case(guid)
+            });
+            for (ordinal, kind) in meta.types.iter().enumerate() {
+                if !is_selection_type(kind) {
                     continue;
-                };
-                let fields = root
-                    .child(frame.start, frame.member_end)
-                    .and_then(|view| prefix(view, frame, ordinal))
-                    .and_then(|view| {
-                        tail::parse(view, bulk_name.starts_with("SimGenerativeModelSubtype/"))
-                    });
-                let Some(fields) = fields else {
-                    result
-                        .unparsed
-                        .push(&format!("record {entity} of {bulk_name}"));
-                    continue;
-                };
-                let second_body_nodes = local_targets(root, fields.second)
-                    .and_then(|targets| {
-                        targets
-                            .iter()
-                            .map(|target| {
-                                if !nodes.contains(target) {
-                                    return None;
-                                }
-                                let frame = by_entity.get(target).copied()?;
-                                let node =
-                                    super::body_consumers::node_references(root.window(), frame)?;
-                                let (body, creator) = (node.entity, node.creating_scope?);
-                                Some(DesignCombineBodyNode {
-                                    record_index: u32::try_from(*target).ok()?,
-                                    body_entity_suffix: u32::try_from(body).ok()?,
-                                    creating_scope_record_index: u32::try_from(creator).ok()?,
-                                })
-                            })
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .unwrap_or_default();
-                let Some(record) = crate::design::decode::record::recover_frame(
-                    (|| -> Result<DesignBodyReferenceTail, CodecError> {
-                        DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
-                            id: super::text::design_record_id(
-                                bulk_name,
-                                ":design-body-reference-tail#",
-                                u64_from_index(frame.start),
-                            ),
-                            record_index: *entity,
-                            byte_offset: u64_from_index(frame.start),
-                            serialization_form: fields.form,
-                            first_count_offset: fields.first.count.offset,
-                            first_references: references(ctx, root, fields.first)?,
-                            second_count_offset: fields.second.count.offset,
-                            second_references: references(ctx, root, fields.second)?,
-                            extra_zero: fields.extra_zero,
-                            trailing_form: fields.trailing,
-                        })
-                        .map_err(CodecError::Malformed)
-                    })(),
-                    &mut result.given_up,
-                    cadmpeg_ir::unknown::part::Cause::Unreadable,
-                    crate::design::decode::record::RecordFrame::new(
-                        bulk_name,
-                        frame.start,
-                        frame.end,
-                    ),
-                    format_args!("Body reference tail record {entity} in {bulk_name}"),
-                )?
-                else {
-                    continue;
-                };
-                if !second_body_nodes.is_empty() {
-                    result.nodes.push(TailBodyNodes {
-                        tail_id: record.id.clone(),
-                        tail_record_index: record.record_index,
-                        nodes: second_body_nodes,
-                    });
                 }
-                result.records.push(record);
+                for entity in kind.entities.values() {
+                    let Some(frame) = by_entity.get(entity).copied() else {
+                        result
+                            .unparsed
+                            .push(&format!("record {entity} of {bulk_name}"));
+                        continue;
+                    };
+                    let fields = root
+                        .child(frame.start, frame.member_end)
+                        .and_then(|view| prefix(view, frame, ordinal))
+                        .and_then(|view| {
+                            tail::parse(view, bulk_name.starts_with("SimGenerativeModelSubtype/"))
+                        });
+                    let Some(fields) = fields else {
+                        result
+                            .unparsed
+                            .push(&format!("record {entity} of {bulk_name}"));
+                        continue;
+                    };
+                    let second_body_nodes = local_targets(root, fields.second)
+                        .and_then(|targets| {
+                            targets
+                                .iter()
+                                .map(|target| {
+                                    if !nodes.contains(target) {
+                                        return None;
+                                    }
+                                    let frame = by_entity.get(target).copied()?;
+                                    let node = super::body_consumers::node_references(
+                                        root.window(),
+                                        frame,
+                                    )?;
+                                    let (body, creator) = (node.entity, node.creating_scope?);
+                                    Some(DesignCombineBodyNode {
+                                        record_index: u32::try_from(*target).ok()?,
+                                        body_entity_suffix: u32::try_from(body).ok()?,
+                                        creating_scope_record_index: u32::try_from(creator).ok()?,
+                                    })
+                                })
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .unwrap_or_default();
+                    let Some(record) = crate::design::decode::record::recover_frame(
+                        (|| -> Result<DesignBodyReferenceTail, CodecError> {
+                            DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
+                                id: super::text::design_record_id(
+                                    bulk_name,
+                                    ":design-body-reference-tail#",
+                                    u64_from_index(frame.start),
+                                ),
+                                record_index: *entity,
+                                byte_offset: u64_from_index(frame.start),
+                                serialization_form: fields.form,
+                                first_count_offset: fields.first.count.offset,
+                                first_references: references(ctx, root, fields.first)?,
+                                second_count_offset: fields.second.count.offset,
+                                second_references: references(ctx, root, fields.second)?,
+                                extra_zero: fields.extra_zero,
+                                trailing_form: fields.trailing,
+                            })
+                            .map_err(CodecError::Malformed)
+                        })(),
+                        &mut result.given_up,
+                        cadmpeg_ir::unknown::part::Cause::Unreadable,
+                        crate::design::decode::record::RecordFrame::new(
+                            bulk_name,
+                            frame.start,
+                            frame.end,
+                        ),
+                        format_args!("Body reference tail record {entity} in {bulk_name}"),
+                    )?
+                    else {
+                        continue;
+                    };
+                    if !second_body_nodes.is_empty() {
+                        result.nodes.push(TailBodyNodes {
+                            tail_id: record.id.clone(),
+                            tail_record_index: record.record_index,
+                            nodes: second_body_nodes,
+                        });
+                    }
+                    result.records.push(record);
+                }
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     Ok(result)
 }
 

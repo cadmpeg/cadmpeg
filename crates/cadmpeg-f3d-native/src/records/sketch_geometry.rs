@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::feature::extrude::limit_face::DesignOccurrencePlace;
 use super::references::DesignClassTag;
 use super::serde_column::SliceColumn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -1358,6 +1359,28 @@ cadmpeg_core::named_optional_field!(
     "resolved_sketch_source"
 );
 
+cadmpeg_core::named_optional_field!(
+    deserialize_datum_source,
+    SketchDerivationDatumSource,
+    "datum_source"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_source_places,
+    SketchDerivationPlaces,
+    "source_places"
+);
+
+/// The construction or origin entity that a direct persistent selection of a
+/// sketch derivation names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SketchDerivationDatumSource {
+    /// The member record index in the derivation's source selection group.
+    pub member_record_index: u32,
+    /// The record of the entity in the same Design stream.
+    pub entity_record_index: u32,
+}
+
 /// The B-rep entity kind proved for a sketch derivation recipe or body source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1426,11 +1449,27 @@ pub struct SketchDerivationAssumedSource {
     pub source: SketchDerivationResolvedSource,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub occurrence_records: Vec<u32>,
+    /// Whether the source is a face of the first operand of the recipe, and the
+    /// solved results do not rule out a face of another operand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub of_first_operand: bool,
+}
+
+/// The components of a sketch derivation at the pick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SketchDerivationPlaces {
+    /// The component of the Sketch.
+    pub own: DesignOccurrencePlace,
+    /// The component that holds the source.
+    pub source: DesignOccurrencePlace,
+    /// Whether no member context names the component that holds the source.
+    pub assumed: bool,
 }
 
 /// One sketch derivation record: a projection, inclusion or intersection of
 /// model geometry into a sketch, and the sketch records it made.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SketchDerivation {
     pub id: String,
     pub record_index: u32,
@@ -1465,6 +1504,14 @@ pub struct SketchDerivation {
         deserialize_with = "deserialize_resolved_sketch_source"
     )]
     pub resolved_sketch_source: Option<SketchDerivationSketchSource>,
+    /// The record of the Design stream that the identity of the member names,
+    /// where the decoder proves no earlier-sketch source.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_datum_source"
+    )]
+    pub datum_source: Option<SketchDerivationDatumSource>,
     /// Candidate B-rep entities matched across distinct preceding sibling
     /// histories when the primary entering state held no match and no
     /// auxiliary locator carries a transform placement. `state_picks` binds a
@@ -1486,6 +1533,14 @@ pub struct SketchDerivation {
         deserialize_with = "deserialize_assumed_source"
     )]
     pub assumed_source: Option<SketchDerivationAssumedSource>,
+    /// The two components that the source selection group names, where the
+    /// source is an entity of the second one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_source_places"
+    )]
+    pub source_places: Option<SketchDerivationPlaces>,
 }
 
 impl SketchDerivation {
@@ -2453,7 +2508,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn a_stored_derivation_keeps_the_assumptions_of_its_sources() {
+    fn a_stored_derivation_keeps_its_sources_and_their_assumptions() {
         let source = |every_name: bool| super::SketchDerivationResolvedSource {
             member_record_index: 40,
             state_id: 3,
@@ -2462,6 +2517,13 @@ mod tests {
             slot: 21,
             history_assumed: false,
             every_name,
+        };
+        let place = |keys: &[&str]| super::DesignOccurrencePlace {
+            keys: keys
+                .iter()
+                .map(|key| (*key).to_owned().try_into().unwrap())
+                .collect(),
+            placement: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
         };
         let derivation = super::SketchDerivation {
             id: "f3d:Design/BulkStream.dat:sketch-derivation#9".into(),
@@ -2475,11 +2537,21 @@ mod tests {
             results: vec![Some(50), None],
             resolved_source: Some(source(true)),
             resolved_sketch_source: None,
+            datum_source: Some(super::SketchDerivationDatumSource {
+                member_record_index: 40,
+                entity_record_index: 12,
+            }),
             sibling_candidates: vec![source(false), source(true)],
             sibling_occurrence_records: Vec::new(),
             assumed_source: Some(super::SketchDerivationAssumedSource {
                 source: source(false),
                 occurrence_records: vec![60],
+                of_first_operand: true,
+            }),
+            source_places: Some(super::SketchDerivationPlaces {
+                own: place(&[]),
+                source: place(&["1", "2"]),
+                assumed: true,
             }),
         };
         let stored = json::to_value(&derivation).unwrap();

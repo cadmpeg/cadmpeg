@@ -25,6 +25,7 @@ pub(crate) enum IronCadLossCode {
     BodyExtensionsRetained,
     BodyPartitionUnread,
     FeatureShapeRetained,
+    GeometryFramedWithoutCarriers,
     FaceBoundaryUnstated,
     FacesNotEmitted,
     SurfaceUntyped,
@@ -115,6 +116,10 @@ impl IronCadLossCode {
             Self::FeatureShapeRetained => (
                 "body.feature-shape-retained",
                 LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::GeometryFramedWithoutCarriers => (
+                "geometry.framed-without-carriers",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::FaceBoundaryUnstated => (
                 "face.boundary-unstated",
@@ -226,11 +231,15 @@ impl IronCadLossCode {
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
         };
-        LossNote::new(
+        let note = LossNote::new(
             NamespacedLossKind::new(NAMESPACE, code, taxonomy)
                 .with_strict_floor(self.strict_floor()),
             message,
-        )
+        );
+        match self {
+            Self::GeometryFramedWithoutCarriers => note.with_severity(Severity::Blocking),
+            _ => note,
+        }
     }
 
     /// The strict floor `ironcad.md` (Strict floors) states: a compound-file

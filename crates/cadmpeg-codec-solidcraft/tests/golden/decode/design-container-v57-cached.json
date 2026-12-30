@@ -69,6 +69,13 @@
                       }
                     }
                   }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#25af6c43944b8025:6"
+                  },
+                  null
                 ]
               ],
               "owners": {
@@ -2669,6 +2676,31 @@
                   {
                     "kind": "body",
                     "value": "solidcraft:cache:body#dd661e55794eda8b"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#25af6c43944b8025:6"
+                  },
+                  {
+                    "name": {
+                      "kind": "generated",
+                      "value": {
+                        "feature": "solidcraft:design:feature#2",
+                        "kind": "face",
+                        "role": {
+                          "kind": "side"
+                        }
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#dd661e55794eda8b:1"
                   },
                   null
                 ]
@@ -6149,6 +6181,24 @@
                 "kind": "body",
                 "role": {
                   "kind": "body"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "solidcraft:cache:face#dd661e55794eda8b:1"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "solidcraft:design:feature#2",
+                "kind": "face",
+                "role": {
+                  "kind": "side"
                 }
               }
             }
@@ -9905,7 +9955,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "62ebe7f25dc93f33cf0bfed4f794a284a2e12e8982a7f3fa01a3bad0ca93eb26",
+    "content_digest": "7cce160f5bdb5855d28623cbc26a8ae7873d3370a4c817ed9e689fb998c1cec7",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

@@ -70,6 +70,7 @@
           "id": "step:data:surface#10",
           "source_object": {
             "format": "step",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "#10"
           }

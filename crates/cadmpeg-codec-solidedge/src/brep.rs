@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary partition topology and carrier projection.
 
-use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1680,24 +1679,7 @@ pub(crate) fn project(
         losses,
     )?;
     attach_fin_pcurves(ctx, CarrierSource { nodes, stream }, &mut ir, &fins, losses)?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut ir,
-        &cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(),
-    )?;
-    state_spindle_sheets(
-        ctx,
-        &mut ir,
-        losses,
-        |_, ordinal| {
-            ProceduralSurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
-                (u64::from(stream) << 32) | ordinal,
-            )
-        },
-        |message| SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(message),
-        |message| SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(message),
-    )?;
+    losses.extend(finish_stream_carriers(ctx, &mut ir, stream)?);
     Ok(Projected {
         ir,
         resolutions: stored_resolutions,
@@ -1707,6 +1689,35 @@ pub(crate) fn project(
         design,
         construction,
     })
+}
+
+fn finish_stream_carriers(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    stream: u32,
+) -> Result<Vec<LossNote>, CodecError> {
+    cadmpeg_parasolid::xt::driver::finish_ir_carriers(
+        ctx,
+        ir,
+        None,
+        |_, ordinal| {
+            ProceduralSurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
+                (u64::from(stream) << 32) | ordinal,
+            )
+        },
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                SolidEdgeLossCode::EdgePcurveUnattached.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
+        },
+    )
 }
 
 const ISOLINE_ASSUMED: &str = "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch";
@@ -3093,5 +3104,105 @@ mod tests {
             .unwrap_or_else(|_| panic!("missing chart must not drop the edge"));
         assert!(range.is_none());
         assert!(unverified);
+    }
+
+    #[test]
+    fn finish_stream_carriers_clears_off_contract_support_pcurve_and_reports_loss() {
+        use cadmpeg_ir::geometry::analytic::PlaneSurface;
+        use cadmpeg_ir::geometry::intersection_curves::{
+            IntcurveSupportContext, IntcurveSupportSide,
+        };
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        use cadmpeg_ir::geometry::{
+            ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
+        use cadmpeg_ir::math::{Point2, Vector3};
+
+        let plane = |key: &str, normal: Vector3, u_axis: Vector3| {
+            Surface::new(
+                SurfaceId::mint(format!("solidedge:s0:surface#{key}")).unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), normal, u_axis).unwrap(),
+                )),
+            )
+        };
+        let floor = plane(
+            "floor",
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let wall = plane(
+            "wall",
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let line = |from: Point2, to: Point2| PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![from, to],
+                None,
+                false,
+            )
+            .unwrap(),
+        };
+        let side = |surface: &Surface, pcurve: PcurveGeometry| IntcurveSupportSide {
+            surface: Some(surface.id.clone()),
+            pcurve: Some(pcurve.into()),
+            ..IntcurveSupportSide::new()
+        };
+        let context = IntcurveSupportContext::try_new(
+            [
+                side(&floor, line(Point2::new(0.0, 0.0), Point2::new(0.0, 10.0))),
+                side(&wall, line(Point2::new(5.0, 5.0), Point2::new(10.0, 5.0))),
+            ],
+            [0.0, 1.0],
+            [Vec::new(), Vec::new(), Vec::new()],
+        )
+        .unwrap();
+        let construction = ProceduralCurveId::mint("solidedge:s0:curve#meet").unwrap();
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces = vec![floor, wall];
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction.clone(),
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint("solidedge:s0:curve#meet-curve").unwrap(),
+            CurveGeometry::Procedural {
+                construction,
+                cache: Some(SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::from_lanes(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                        None,
+                        false,
+                    )
+                    .unwrap(),
+                )),
+            },
+        ));
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let losses = super::finish_stream_carriers(&ctx, &mut ir, 0).unwrap();
+        let ProceduralCurveDefinition::Intersection { context, .. } =
+            ir.geometry.procedural_curves[0].definition()
+        else {
+            panic!("intersection construction");
+        };
+        assert!(context.sides()[0].pcurve.is_some());
+        assert!(context.sides()[1].pcurve.is_none());
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == SolidEdgeLossCode::EdgePcurveUnattached.note("").code));
     }
 }

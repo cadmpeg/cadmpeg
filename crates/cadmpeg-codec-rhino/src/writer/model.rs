@@ -26,7 +26,7 @@ use crate::loss::RhinoLossCode;
 use super::trims::{validate_singular_trim, validate_trim, TrimEnd};
 use super::{
     admit_pcurve, check_frame, check_nurbs_curve, check_nurbs_surface, close_point,
-    generated_projected_brep_c2_curve, singular_trim_iso, stated_write_tolerance,
+    generated_projected_brep_c2_curve, per_axis_close, singular_trim_iso, stated_write_tolerance,
     EPS_WRITE_DEGENERATE,
 };
 
@@ -96,14 +96,24 @@ impl TrimChecks {
 pub(super) struct WritableVertex<'a> {
     pub(super) source: &'a Vertex,
     pub(super) point: Point3,
+    pub(super) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
 impl WritableVertex<'_> {
-    fn trim_end(&self, tolerance: f64) -> TrimEnd {
+    fn source_trim_end(&self, tolerance: f64) -> TrimEnd {
         TrimEnd {
             point: self.point,
             reach: self
                 .source
+                .tolerance
+                .map_or(tolerance, |own| own.get().max(tolerance)),
+        }
+    }
+
+    fn trim_end(&self, tolerance: f64) -> TrimEnd {
+        TrimEnd {
+            point: self.point,
+            reach: self
                 .tolerance
                 .map_or(tolerance, |own| own.get().max(tolerance)),
         }
@@ -536,7 +546,7 @@ impl<'a> WritableModel<'a> {
                         let edge = &geometry.edges[resolve(&original_edges, coedge.edge.as_str())?];
                         if !used_edges.insert(edge.id.as_str()) {
                             return Err(CodecError::NotImplemented(
-                                "planar sheet cannot reuse an edge in one loop".into(),
+                                "single-face Brep cannot reuse an edge in one loop".into(),
                             ));
                         }
                         let ends = required_edge_ends("Rhino", edge)?;
@@ -549,7 +559,7 @@ impl<'a> WritableModel<'a> {
                             &geometry.vertices[resolve(&original_vertices, start.as_str())?];
                         if !used_vertices.insert(vertex.id.as_str()) {
                             return Err(CodecError::Malformed(
-                                "planar loop has repeated traversal vertices".into(),
+                                "single-face Brep loop has repeated traversal vertices".into(),
                             ));
                         }
                         ordered_coedges.push(coedge);
@@ -588,7 +598,7 @@ impl<'a> WritableModel<'a> {
             first_positions(geometry.curves.iter().map(|curve| curve.id.as_str()));
         let pcurve_positions =
             first_positions(geometry.pcurves.iter().map(|pcurve| pcurve.id.as_str()));
-        let vertices = ordered_vertices
+        let mut vertices = ordered_vertices
             .into_iter()
             .map(|vertex| {
                 let point = point_positions
@@ -603,6 +613,7 @@ impl<'a> WritableModel<'a> {
                 Ok(WritableVertex {
                     source: vertex,
                     point: point.position().get(),
+                    tolerance: vertex.tolerance,
                 })
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
@@ -610,6 +621,8 @@ impl<'a> WritableModel<'a> {
         let mut trim_misses = Vec::new();
         let mut edges = Vec::new();
         let mut used_curves = BTreeSet::new();
+        let mut widened_tolerances: Vec<Option<cadmpeg_ir::scalar::PositiveLength>> =
+            vec![None; vertices.len()];
         for edge in ordered_edges {
             let curve_id = edge.curve().ok_or_else(|| {
                 CodecError::NotImplemented(format!(
@@ -726,10 +739,35 @@ impl<'a> WritableModel<'a> {
             let start = resolve(&vertex_positions, ends.start.as_str())?;
             let end = resolve(&vertex_positions, ends.end.as_str())?;
             let tolerance = stated_write_tolerance(edge.tolerance, ir);
-            let [from, to] = [start, end].map(|vertex| vertices[vertex].trim_end(tolerance));
-            if !close_point(from.point, expected_start, from.reach)
-                || !close_point(to.point, expected_end, to.reach)
-            {
+            let mut invalid = false;
+            for (vertex, expected) in [(start, expected_start), (end, expected_end)] {
+                let trim_end = vertices[vertex].source_trim_end(tolerance);
+                if close_point(trim_end.point, expected, trim_end.reach) {
+                    continue;
+                }
+                if per_axis_close(trim_end.point, expected, trim_end.reach) {
+                    let distance = trim_end.point.distance(expected);
+                    if let Some(widened) = cadmpeg_ir::scalar::PositiveLength::new(distance) {
+                        if widened_tolerances[vertex]
+                            .is_none_or(|current| widened.get() > current.get())
+                        {
+                            widened_tolerances[vertex] = Some(widened);
+                        }
+                    }
+                    findings.push(RhinoLossCode::VertexToleranceWidened.note(format!(
+                        "vertex {} tolerance widened from {} to {} mm to match edge {} curve {}",
+                        vertices[vertex].source.id.as_str(),
+                        trim_end.reach,
+                        distance,
+                        edge.id.as_str(),
+                        curve.id.as_str()
+                    )));
+                } else {
+                    invalid = true;
+                    break;
+                }
+            }
+            if invalid {
                 findings.push(record_invalid(
                     EntityKind::Edge,
                     format!(
@@ -749,9 +787,19 @@ impl<'a> WritableModel<'a> {
                 uses: Vec::new(),
             });
         }
+        for (vertex, widened) in vertices.iter_mut().zip(widened_tolerances) {
+            if let Some(widened) = widened {
+                if vertex
+                    .tolerance
+                    .is_none_or(|current| widened.get() > current.get())
+                {
+                    vertex.tolerance = Some(widened);
+                }
+            }
+        }
         if layout == Layout::MultiFace && used_curves.len() != geometry.curves.len() {
             return Err(CodecError::NotImplemented(
-                "multi-face planar sheet requires one distinct line curve per edge".into(),
+                "Brep requires one distinct curve per edge".into(),
             ));
         }
         let surfaces = geometry
@@ -1210,7 +1258,7 @@ impl<'a> WritableModel<'a> {
                                 }
                                 TrimEdge::Singular(_) => true,
                             });
-                    if layout == Layout::MultiFace && polygonal {
+                    if polygonal {
                         let twice_area = cadmpeg_ir::numeric::planar::polygon_area_twice(&boundary)
                             .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
                         if !twice_area.is_finite() || twice_area.abs() <= tolerance * tolerance {

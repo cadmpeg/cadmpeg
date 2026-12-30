@@ -420,8 +420,8 @@ fn chart_record(
     chart[24..28].copy_from_slice(&chart_count.to_be_bytes());
     put_f64(&mut chart, 28, chordal_error);
     put_f64(&mut chart, 36, angular_error);
-    put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-    put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+    put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
     for (index, point) in points.iter().enumerate() {
         put_vec3(&mut chart, 60 + index * 24, *point);
     }
@@ -673,8 +673,8 @@ fn auxiliary_source_parsers_reject_reserved_record_identities() {
         put_f64(&mut chart, 16, 1.0);
         chart[24..28].copy_from_slice(&2_u32.to_be_bytes());
         put_f64(&mut chart, 28, 0.01);
-        put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-        put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+        put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+        put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
         put_vec3(&mut chart, 84, [1.0, 0.0, 0.0]);
         let mut term = record(41, 58);
         term[2..6].copy_from_slice(&2_u32.to_be_bytes());
@@ -1060,6 +1060,23 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         declared.references[5],
         crate::xmt::XmtTarget::from_wire(u32::from(NodeKind::Region.code()))
     );
+}
+
+#[test]
+fn intersection_with_null_chart_and_present_terms_is_admitted() {
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let intersection = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .expect("intersection record");
+    // Clear only the chart pointer while keeping start/end terminators present.
+    put_ref(&mut stream, intersection + 23, 1);
+
+    let curves = profile_graph(&stream).composite_curves();
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].references[2], None);
+    assert!(curves[0].references[3].is_some());
+    assert!(curves[0].references[4].is_some());
 }
 
 #[test]

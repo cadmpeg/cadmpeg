@@ -97,7 +97,7 @@ pub(crate) fn decode_component_occurrences(
                     Vec::new(),
                     Vec::new(),
                     std::collections::BTreeSet::new(),
-                    0,
+                    Vec::new(),
                 )
             };
         let typed_primary: std::collections::BTreeSet<(u64, u64)> = typed_frames
@@ -193,7 +193,7 @@ pub(crate) fn decode_component_occurrences(
                 "registered local occurrence envelope(s) retain their native records because their complete field grammar is unresolved.",
             ));
         }
-        losses.extend(unadmitted_paths_loss(unadmitted_paths, &scope));
+        losses.extend(unadmitted_paths_loss(unadmitted_paths.len(), &scope));
         losses.extend(admitted.losses);
         given_up.extend(admitted.given_up);
         superseded.append(&admitted.superseded);
@@ -202,6 +202,7 @@ pub(crate) fn decode_component_occurrences(
             &poses,
             &mut ambiguous_current_poses,
         );
+        bind_unread_poses(&mut stream_occurrences, &unadmitted_paths);
         paths.extend(component_paths(&scope, &stream_occurrences, path_carriers));
         occurrences.extend(stream_occurrences);
     }
@@ -508,6 +509,22 @@ pub(crate) fn bind_current_poses(
             transform,
             superseded: false,
         });
+    }
+}
+
+fn bind_unread_poses(
+    occurrences: &mut [DesignComponentOccurrence],
+    paths: &[crate::xref::UnadmittedLocalPath],
+) {
+    for occurrence in occurrences {
+        occurrence.unread_pose_records = paths
+            .iter()
+            .filter(|path| {
+                path.elements.contains(&occurrence.component_record_index)
+                    && path.elements.contains(&u64::from(occurrence.record_index))
+            })
+            .map(|path| path.carrier_record_index)
+            .collect();
     }
 }
 

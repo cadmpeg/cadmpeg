@@ -4,6 +4,7 @@
 
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
 use super::reader::{Reader, Trace};
+use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
 
 /// What the closing words of one surface feature state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,6 +24,18 @@ pub(crate) enum SurfaceWords {
     Offset { reversed: bool },
     /// A thicken (`moThicken_c`): the words after its thickness.
     Thicken { side: u32, merge: u32 },
+    /// A shell (`moShell_c`) whose closing bytes are zero.
+    Shell,
+    /// A ruled surface (`moRuledSrfFromEdge_c`).
+    Ruled {
+        /// How its lines leave the edges.
+        kind: u32,
+        /// Three words of options.
+        options: [u32; 3],
+        /// Whether the last entity that its object names is the one of its
+        /// direction (`moDirectionSpec_c`).
+        directed: bool,
+    },
 }
 
 /// The box of one piece (`moBBoxCenterData_c`).
@@ -49,6 +62,8 @@ pub(crate) struct WalkedSurfaces {
     pub(crate) boxes: Vec<PieceBox>,
     /// The face moves, in stream order.
     pub(crate) moves: Vec<FaceMove>,
+    /// The cuts by a surface, in stream order.
+    pub(crate) cuts: Vec<SurfaceCut>,
 }
 
 /// What the walk of `reader` read of the surface features.
@@ -57,6 +72,7 @@ pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
         words: closings(reader),
         boxes: boxes(reader),
         moves: face_moves::moves(reader),
+        cuts: surface_cuts::cuts(reader),
     }
 }
 
@@ -66,6 +82,13 @@ const OFFSET_CLASS: &str = "moOffsetRefSurface_c";
 const THICKEN_CLASS: &str = "moThicken_c";
 /// The class of the list of the surfaces that a thicken thickens.
 const LIST_CLASS: &str = "suObList";
+const SHELL_CLASS: &str = "moShell_c";
+/// The class of the last object of a display dimension.
+const HANDLE_CLASS: &str = "moFavoriteHandle_c";
+/// The zero bytes after the display dimension of a shell.
+const SHELL_ZEROS: usize = 48;
+const RULED_CLASS: &str = "moRuledSrfFromEdge_c";
+const DIRECTION_CLASS: &str = "moDirectionSpec_c";
 /// The classes whose objects are read up to their ends.
 pub(super) const CLOSED_CLASSES: &[&str] = &[
     KNIT_CLASS,
@@ -73,7 +96,14 @@ pub(super) const CLOSED_CLASSES: &[&str] = &[
     OFFSET_CLASS,
     THICKEN_CLASS,
     FACE_MOVE_CLASS,
+    SHELL_CLASS,
+    SURFACE_CUT_CLASS,
+    RULED_CLASS,
 ];
+/// The largest error in the length of the unit direction of a ruled surface.
+const EPS_RULED_DIRECTION: f64 = 1e-9;
+/// The kinds of a ruled surface.
+const RULED_KINDS: u32 = 5;
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
 /// The words of a knit before its three f64.
@@ -93,6 +123,8 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
             DELETION_CLASS => deletion(reader, nested, end),
             OFFSET_CLASS => offset(reader, end),
             THICKEN_CLASS => thicken(reader, nested, end),
+            SHELL_CLASS => shell(reader, nested, end),
+            RULED_CLASS => ruled(reader, nested, end),
             _ => None,
         };
         Some((end, words?))
@@ -163,6 +195,51 @@ fn thicken(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceW
         .then_some(SurfaceWords::Thicken { side, merge })
 }
 
+/// Zero bytes end the display dimension of a shell before the next object, or
+/// before the end of the shell.
+fn shell(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords> {
+    let inside = nested.partition_point(|object| object.at < end);
+    let inside = nested.get(..inside)?;
+    let handle = inside
+        .iter()
+        .rposition(|object| &*object.class == HANDLE_CLASS)?;
+    let next = inside.get(handle + 1).map_or(end, |object| object.at);
+    let from = next.checked_sub(SHELL_ZEROS)?;
+    let after = inside.get(handle)?.body <= from;
+    (after && reader.zeros(from, SHELL_ZEROS)).then_some(SurfaceWords::Shell)
+}
+
+/// Four bytes of options, a zero byte, the u32 kind, the f64 angle, a u32 option, a unit
+/// direction and a u32 option end a ruled surface.
+fn ruled(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords> {
+    let word = |back: usize| reader.pu32(end.checked_sub(back)?).ok();
+    let axis = |back: usize| reader.pf64(end.checked_sub(back)?).ok();
+    let options = [word(49)?, word(32)?, word(4)?];
+    let kind = word(44)?;
+    let length = axis(28)?.hypot(axis(20)?).hypot(axis(12)?);
+    let [flags, others @ ..] = options;
+    let fits = kind < RULED_KINDS
+        && flags.to_le_bytes().iter().all(|flag| *flag <= 1)
+        && others.iter().all(|word| *word <= 1)
+        && (length - 1.0).abs() <= EPS_RULED_DIRECTION;
+    fits.then_some(SurfaceWords::Ruled {
+        kind,
+        options,
+        directed: ends_with_direction(reader, nested, end),
+    })
+}
+
+/// Whether the object before `end`, which holds the objects `nested`, has one direction, and one
+/// entity stands after the start of that direction.
+fn ends_with_direction(reader: &Reader<'_>, nested: &[Trace], end: usize) -> bool {
+    let inside = nested.iter().take_while(|object| object.at < end);
+    let mut directions = inside.filter(|object| &*object.class == DIRECTION_CLASS);
+    let (Some(direction), None) = (directions.next(), directions.next()) else {
+        return false;
+    };
+    reader.entities_in(direction.at..end).len() == 1
+}
+
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
 /// `1`, the center, a size and the number of a body of the result. The u16
 /// before the chooser of the first piece of a list counts the pieces, and u16
@@ -200,7 +277,10 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
 
 #[cfg(test)]
 mod tests {
-    use super::{deletion, knit, offset, surfaces, thicken, PieceBox, SurfaceWords, ARRAY_CLASS};
+    use super::{
+        deletion, knit, offset, ruled, shell, surfaces, thicken, PieceBox, SurfaceWords,
+        ARRAY_CLASS, DIRECTION_CLASS, HANDLE_CLASS,
+    };
     use crate::carchive::reader::Trace;
     use crate::test_support::carchive::read_with;
 
@@ -278,12 +358,78 @@ mod tests {
     }
 
     #[test]
+    fn a_ruled_surface_ends_with_its_kind_and_its_options() {
+        let end = |kind: u32, x: f64, options: [u32; 3]| {
+            let mut bytes = words(&[options[0]]);
+            bytes.push(0);
+            bytes.extend(words(&[kind]));
+            bytes.extend(0.25_f64.to_le_bytes());
+            bytes.extend(words(&[options[1]]));
+            bytes.extend([x, 0.0, 0.0].iter().flat_map(|value| value.to_le_bytes()));
+            bytes.extend(words(&[options[2]]));
+            read_with(&bytes, None, |reader| ruled(reader, &[], bytes.len()))
+        };
+        let options = [1, 0, 1];
+        let ruled = |kind, options| SurfaceWords::Ruled {
+            kind,
+            options,
+            directed: false,
+        };
+        let stated = ruled(3, options);
+        assert_eq!(end(3, 1.0, options), Some(stated));
+        // Another byte of the first four.
+        let options = [0x0100_0000, 0, 1];
+        let stated = ruled(0, options);
+        assert_eq!(end(0, 1.0, options), Some(stated));
+        assert_eq!(end(0, 1.0, [2, 0, 1]), None);
+        assert_eq!(end(5, 1.0, options), None);
+        assert_eq!(end(3, 0.5, options), None);
+        assert_eq!(end(3, 1.0, [1, 2, 1]), None);
+    }
+
+    #[test]
+    fn a_direction_names_the_one_entity_after_its_start() {
+        let direction = |at| Trace {
+            class: DIRECTION_CLASS.into(),
+            body: at,
+            at,
+        };
+        let directed = |nested: &[Trace], entities: &[usize]| {
+            read_with(&[0; 60], None, |reader| {
+                let entities = entities.iter().map(|end| (*end, None));
+                reader.entity_reads = entities.collect();
+                super::ends_with_direction(reader, nested, 60)
+            })
+        };
+        assert!(directed(&[direction(20)], &[10, 30]));
+        assert!(!directed(&[direction(20)], &[10, 20]));
+        assert!(!directed(&[direction(20)], &[10, 30, 40]));
+        assert!(!directed(&[], &[10, 30]));
+        assert!(!directed(&[direction(20), direction(35)], &[10, 40]));
+    }
+
+    #[test]
     fn a_surface_offset_ends_with_its_reversal_flag() {
         for (values, reversed) in [([0, 1], Some(true)), ([0, 0], Some(false)), ([1, 1], None)] {
             let bytes = words(&values);
             let read = read_with(&bytes, None, |reader| offset(reader, bytes.len()));
             let stated = reversed.map(|reversed| SurfaceWords::Offset { reversed });
             assert_eq!(read, stated);
+        }
+    }
+
+    #[test]
+    fn a_shell_has_zero_bytes_after_its_thickness() {
+        for (zeros, plain) in [(48, true), (47, false)] {
+            let mut bytes = vec![7; 2];
+            bytes.extend(vec![0; zeros]);
+            let nested = [Trace {
+                class: HANDLE_CLASS.into(),
+                body: 1,
+                at: 0,
+            }];
+            let read = read_with(&bytes, None, |reader| shell(reader, &nested, bytes.len()));
+            assert_eq!(read, plain.then_some(SurfaceWords::Shell));
         }
     }
 

@@ -321,7 +321,21 @@ fn primitives_carry_their_evaluated_dimensions_and_placement() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert_eq!(result.ir().design.names.entries().len(), 1);
+    assert_eq!(result.ir().design.names.entries().len(), 2);
+    assert!(result
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .any(|entity| { matches!(entity, cadmpeg_ir::design::refs::EntityRef::Body(_)) }));
+    assert!(result
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .any(|entity| { matches!(entity, cadmpeg_ir::design::refs::EntityRef::Face(_)) }));
 }
 
 #[test]

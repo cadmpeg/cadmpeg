@@ -1035,3 +1035,124 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
         None
     );
 }
+
+#[test]
+fn a_point_in_the_middle_of_a_max_width_surface_has_parameters() {
+    let half = f64::MAX / 2.0;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(-half, -half, 0.0),
+                    Point3::new(-half, half, 0.0),
+                ],
+                vec![Point3::new(half, -half, 0.0), Point3::new(half, half, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("max-width surface");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx,
+        &surface,
+        Point3::new(0.0, 0.0, 0.0),
+        None,
+        &WorkBudget::new(100_000),
+    )
+    .expect("no resource limit")
+    .expect("closest parameter exists for max-width surface");
+    assert!((nearest.u - 0.5).abs() < 1.0e-9, "u={}", nearest.u);
+    assert!((nearest.v - 0.5).abs() < 1.0e-9, "v={}", nearest.v);
+}
+
+#[test]
+fn a_max_width_plane_finds_a_third_point_with_and_without_a_seed() {
+    let max = f64::MAX;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(-max, -max, 0.0), Point3::new(-max, max, 0.0)],
+                vec![Point3::new(max, -max, 0.0), Point3::new(max, max, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("full-range max-width plane");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let target = Point3::new(-max / 3.0, -max / 3.0, 0.0);
+    for seed in [None, Some(Point2::new(0.5, 0.5))] {
+        let (uv, _) = crate::eval::near_point::nurbs_surface_parameter_and_point_near_point(
+            crate::eval::admission::EvaluationAdmission::Decode(&ctx),
+            &surface,
+            target,
+            seed,
+            None,
+        )
+        .expect("no resource limit")
+        .expect("max-width plane finds a third point");
+        assert!(
+            (uv.u - 1.0 / 3.0).abs() < 1.0e-9 && (uv.v - 1.0 / 3.0).abs() < 1.0e-9,
+            "seed={seed:?} uv={uv:?}"
+        );
+    }
+}
+
+#[test]
+fn a_restart_that_runs_out_of_work_keeps_the_initial_foot() {
+    let u_count = 33usize;
+    let mut u_knots = vec![0.0; 4];
+    for i in 1..=(u_count - 4) {
+        u_knots.push(
+            f64::from(u32::try_from(i).unwrap()) / f64::from(u32::try_from(u_count - 3).unwrap()),
+        );
+    }
+    u_knots.extend([1.0; 4]);
+    let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+    let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+    let rows: Vec<Vec<Point3>> = (0..u_count)
+        .map(|i| {
+            let u = f64::from(u32::try_from(i).unwrap()) / denom;
+            let x = 100.0 * u;
+            let z = 20.0 * (std::f64::consts::TAU * 8.0 * u).sin();
+            vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+        })
+        .collect();
+    let surface =
+        NurbsSurface::from_lanes(u_axis, v_axis, NurbsSurfaceLanes::new(rows, None), false)
+            .unwrap();
+    let point = crate::eval::decode::nurbs_surface_point(
+        crate::eval::admission::EvaluationAdmission::Standard,
+        &surface,
+        1.0 / 32.0,
+        0.5,
+    )
+    .unwrap()
+    .get();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let full = WorkBudget::new(100_000);
+    let exact = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx, &surface, point, None, &full,
+    )
+    .unwrap()
+    .expect("full budget solves the folded surface");
+    let full_work = full.consumed();
+    let tight = WorkBudget::new(full_work.checked_sub(1).expect("restart consumes work"));
+    let found = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx, &surface, point, None, &tight,
+    )
+    .unwrap();
+    assert!(
+        found.is_some(),
+        "tight budget {full_work}-1 (exact={exact:?}) must keep the initial foot instead of returning None"
+    );
+}

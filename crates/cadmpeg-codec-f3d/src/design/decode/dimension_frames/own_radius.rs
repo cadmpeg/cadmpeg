@@ -10,7 +10,9 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 
-use crate::design::dimensions::{each_names_its_own, frame_measures_circle, states_size_of_circle};
+use crate::design::dimensions::{
+    each_names_its_own, frame_measures_circle, states_size_of_circle, FrameReading,
+};
 
 pub(super) struct RadialOwners<'a> {
     pub(super) stream: &'a str,
@@ -18,6 +20,7 @@ pub(super) struct RadialOwners<'a> {
     /// The parameter of each owner record.
     pub(super) parameters: &'a HashMap<(&'a str, u32), &'a DesignParameter>,
     pub(super) curves: &'a [SketchCurveIdentity],
+    pub(super) readings: &'a HashMap<(&'a str, u32), FrameReading>,
 }
 
 impl<'a> RadialOwners<'a> {
@@ -54,7 +57,8 @@ impl<'a> RadialOwners<'a> {
             let peers = self
                 .owners_with_parameter()
                 .filter(|(row, parameter)| {
-                    row.scope_record_index() == scope && states_size_of_circle(parameter, circle)
+                    row.scope_record_index() == scope
+                        && states_size_of_circle(self.stream, parameter, circle, self.readings)
                 })
                 .map(|(row, _)| own(row.record_index()));
             if each_names_its_own(peers) {
@@ -97,7 +101,7 @@ impl<'a> RadialOwners<'a> {
             curve.record_index == member.get() && native_stream(&curve.id) == Some(self.stream)
         }))?;
         (circle.owner_reference == Some(frame.owner_reference)
-            && frame_measures_circle(frame, parameter, circle))
+            && frame_measures_circle(self.stream, frame, parameter, circle, self.readings))
         .then_some(circle)
     }
 }

@@ -2,11 +2,13 @@
 //! Piecewise parametric spline projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{points_coincide, source_object, DeclaredInterval, WireProjectionOutcome};
+use super::geometry::{
+    points_coincide, source_object, DeclaredInterval, WireProjectionInput, WireProjectionOutcome,
+};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
-use crate::global::{ProjectedGlobal, RealPrecision};
+use crate::global::RealPrecision;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
@@ -20,7 +22,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
 
 const EPS_SPLINE_JOINT_ROUNDING: f64 = 1.0e-10;
@@ -196,15 +197,19 @@ fn stage_edge(
 }
 
 pub(super) fn project(
-    ir: &mut CadIr,
-    directory: &[DirectoryEntry],
-    parameters: &[ParameterRecord],
-    global: &ProjectedGlobal,
-    ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
+    input: &mut WireProjectionInput<'_, '_>,
 ) -> Result<WireProjectionOutcome, CodecError> {
-    let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let WireProjectionInput {
+        ir,
+        directory,
+        entries,
+        records,
+        global,
+        ctx,
+        sequences,
+    } = input;
+    let (directory, global, ctx) = (*directory, *global, *ctx);
+    let (ir, sequences) = (&mut **ir, &mut **sequences);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
@@ -214,7 +219,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 112 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
+        let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
             continue;
         };
         let curve_type = record.integer(1);
@@ -307,7 +312,7 @@ pub(super) fn project(
             continue;
         };
         let Some(transform) =
-            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+            super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
         else {
             continue;
         };
@@ -378,16 +383,15 @@ pub(super) fn project(
                 claim_inconsistent = true;
             }
             let coordinate = |offset: usize| {
-                let a = values[offset];
-                let b = values[offset + 1];
-                let c = values[offset + 2];
-                let d = values[offset + 3];
-                [
-                    a,
-                    a + b * width / 3.0,
-                    a + 2.0 * b * width / 3.0 + c * width * width / 3.0,
-                    a + b * width + c * width * width + d * width * width * width,
-                ]
+                power_to_bezier(
+                    [
+                        values[offset],
+                        values[offset + 1],
+                        values[offset + 2],
+                        values[offset + 3],
+                    ],
+                    width,
+                )
             };
             let x = coordinate(0);
             let y = coordinate(4);
@@ -595,7 +599,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 114 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
+        let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
             continue;
         };
         let (Some(curve_type), Some(patch_type)) = (record.integer(1), record.integer(2)) else {
@@ -724,7 +728,7 @@ pub(super) fn project(
             continue;
         }
         let Some(transform) =
-            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+            super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
         else {
             continue;
         };
@@ -932,6 +936,7 @@ pub(super) fn project(
         decoded,
         losses,
         wire_edges,
+        ..Default::default()
     })
 }
 

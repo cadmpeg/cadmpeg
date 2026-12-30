@@ -656,3 +656,64 @@ fn alternate_and_malformed_scope_records_do_not_drop_geometry() {
     assert_eq!(decoded.residue.surface_scope.patch_ordinal_matches, 0);
     assert_eq!(decoded.residue.surface_scope.scopes_balanced, None);
 }
+
+fn appearance_reference_with_tail(
+    name: &str,
+    base_index: u32,
+    word: u32,
+    flag: u8,
+    trailer: [u8; 12],
+) -> Vec<u8> {
+    let mut padded = name.as_bytes().to_vec();
+    padded.resize(16, 0);
+    let mut payload = 16_u32.to_le_bytes().to_vec();
+    payload.extend(padded);
+    payload.extend(base_index.to_le_bytes());
+    payload.extend(word.to_le_bytes());
+    payload.push(flag);
+    payload.extend(trailer);
+    tlv(7, &payload)
+}
+
+#[test]
+fn appearance_reference_tails_are_decoded_and_stay_reported() {
+    let bytes = surface_member(
+        &[
+            appearance_values(RED),
+            appearance_reference_with_tail("a", 0, 0xffff_ffff, 1, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("b", 1, 0, 0, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("c", 2, 7, 1, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("d", 3, 0, 2, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("e", 4, 0, 0, [0xfe; 12]),
+        ],
+        &[],
+    );
+    let decoded = geometry(&bytes).unwrap();
+    assert_eq!(decoded.appearances.defined.len(), 5);
+    let tail = decoded.residue.appearance_tail;
+    assert_eq!(tail.total, 5);
+    assert_eq!(tail.canonical, 2);
+    assert_eq!(tail.word_none, 1);
+    assert_eq!(tail.word_zero, 1);
+    assert_eq!(tail.flag_zero, 1);
+    assert_eq!(tail.flag_one, 1);
+    assert_eq!(tail.other, 3);
+    assert_eq!(
+        losses(&decoded),
+        [PvzLossCode::AttributeAppearanceTail.kind()]
+    );
+    let mut residue = PackageResidue::default();
+    residue.absorb("member.ol", &decoded.residue);
+    let message = &residue.losses()[0].message;
+    assert!(
+        message.contains("2 §5.2 tails decoded")
+            && message.contains("word 0xffffffff x1, 0x0 x1")
+            && message.contains("flag 0 x1, 1 x1")
+            && message.contains("3 outside §5.2 pattern"),
+        "{message}"
+    );
+}

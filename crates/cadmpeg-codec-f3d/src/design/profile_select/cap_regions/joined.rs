@@ -2,9 +2,9 @@
 //! Certify a Join whose blind end is buried in existing material.
 
 use super::{
-    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, regions_where,
-    sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement, Cap,
-    HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step, PARALLEL_CAP,
+    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, parallel_vectors,
+    regions_where, sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement,
+    Cap, HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::atomic_sketch_regions;
@@ -389,7 +389,7 @@ fn outside_agrees(
                 return false;
             };
             let index = match planes.iter().position(|row| {
-                (row.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP
+                parallel_vectors(row.normal, normal)
                     && plane.origin.vector_from(row.origin).dot(normal).abs() <= tolerance
             }) {
                 Some(index) => index,

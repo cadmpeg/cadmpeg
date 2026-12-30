@@ -10,8 +10,9 @@ use super::{collect_native_items, directory_entity, OverdeclaredCounts};
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::entities::annotation::{
-    annotation_layout, classify, dimension_enclosure_type_allowed, is_leader, is_witness_line,
-    parameterized_curve_type, section_boundary_type, AnnotationKind, Child,
+    annotation_layout, classify, dimension_enclosure_type_allowed, is_leader,
+    is_v5_general_note_null_string, is_witness_line, parameterized_curve_type,
+    section_boundary_type, AnnotationKind, Child,
 };
 use crate::global::GlobalTable;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
@@ -203,9 +204,9 @@ struct Subject<'a> {
     form: i64,
     record: Option<&'a ParameterRecord>,
     primary_end: usize,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     parameter_resolver: &'a ParameterResolver<'a>,
-    v5_null_string_rule: bool,
+    general_note_global: Option<GlobalTable>,
 }
 
 impl Subject<'_> {
@@ -225,10 +226,11 @@ impl Subject<'_> {
         let record = self.record;
         let font_code = record.and_then(|record| record.integer(start + 3));
         let text = record.and_then(|record| record.string(start + 11));
-        let v5_null_string = self.v5_null_string_rule
-            && record.and_then(|record| record.integer(1)) == Some(1)
-            && record.and_then(|record| record.integer(start)) == Some(1)
-            && text.is_some_and(|value| value == b" ");
+        let v5_null_string = self.general_note_global.zip(record).zip(text).is_some_and(
+            |((global_table, record), value)| {
+                is_v5_general_note_null_string(record, start, value, global_table)
+            },
+        );
         let font_definition = match font_code.filter(|value| *value < 0) {
             Some(value) => self
                 .parameter_resolver
@@ -334,7 +336,7 @@ impl Subject<'_> {
         })
         .map(|sequence| {
             self.entries
-                .get(&sequence)
+                .get(sequence)
                 .filter(|target| target.entity_type == 214)
                 .map_or_else(
                     || directory_entity(sequence),
@@ -583,7 +585,7 @@ pub(super) fn build(
     directory: &[DirectoryEntry],
     indexes: (
         &BTreeMap<u32, &ParameterRecord>,
-        &BTreeMap<u32, &DirectoryEntry>,
+        &crate::directory::SeqIndex<&DirectoryEntry>,
     ),
     parameter_resolver: &ParameterResolver<'_>,
     clamped_primary_end: &impl Fn(u32, &ParameterRecord) -> usize,
@@ -604,8 +606,8 @@ pub(super) fn build(
                 primary_end: record.map_or(0, |record| clamped_primary_end(entry.sequence, record)),
                 entries,
                 parameter_resolver,
-                v5_null_string_rule: global_table == GlobalTable::V5_0
-                    && matches!(kind, AnnotationKind::GeneralNote),
+                general_note_global: matches!(kind, AnnotationKind::GeneralNote)
+                    .then_some(global_table),
             };
             let transformation = (entry.transform > 0)
                 .then(|| format!("iges:native:transformation#D{}", entry.transform));

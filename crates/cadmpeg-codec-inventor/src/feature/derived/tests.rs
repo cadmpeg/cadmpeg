@@ -190,3 +190,19 @@ fn component_source_index_accepts_only_complete_derived_component_records() {
     trailing.push(0);
     assert_eq!(parse(&trailing), None);
 }
+
+#[test]
+fn derived_parser_dispatches_malformed_v19_component_for_issue_reporting() {
+    let mut bytes = component();
+    let count_offset = crate::layout::pm_dc_content_header::LEN + fields::COUNT;
+    bytes[count_offset..count_offset + 4].copy_from_slice(&1_u32.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let parse_fn = super::parser(super::COMPONENT_TYPE, 19)
+        .expect("v19 component type must dispatch for issue reporting");
+    assert!(matches!(
+        parse_fn(&ctx, root, 19),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}

@@ -311,11 +311,22 @@ pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
 
+#[cfg(test)]
 pub(super) fn coedge_pcurve_interval(
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
     edge: Option<&Record>,
     sense: Sense,
     wrapper_reversed: bool,
+) -> (Option<[f64; 2]>, bool) {
+    coedge_pcurve_interval_with_period(pcurve, edge, sense, wrapper_reversed, None)
+}
+
+pub(super) fn coedge_pcurve_interval_with_period(
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+    edge: Option<&Record>,
+    sense: Sense,
+    wrapper_reversed: bool,
+    edge_period: Option<f64>,
 ) -> (Option<[f64; 2]>, bool) {
     let Some(degree) = usize::try_from(pcurve.degree()).ok() else {
         return (None, false);
@@ -343,6 +354,18 @@ pub(super) fn coedge_pcurve_interval(
             .then(|| ends.map(|value| value.clamp(first, last)))?;
         (ends[0] != ends[1]).then_some(ends)
     };
+    let shifted_on_domain = |ends: [f64; 2], period: f64| {
+        if !(period.is_finite() && period > 0.0) {
+            return None;
+        }
+        let lo = ends[0].min(ends[1]);
+        let tol = EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9 * (last - first).max(1.0);
+        let shift = ((first - lo - tol) / period).ceil() * period;
+        if !shift.is_finite() || shift == 0.0 {
+            return None;
+        }
+        on_domain([ends[0] + shift, ends[1] + shift])
+    };
     let of_edge = edge.and_then(|edge| match (edge.chunk(4), edge.chunk(6)) {
         (Some(Token::Double(start)), Some(Token::Double(end))) => Some(sense.along([start, end])),
         _ => None,
@@ -363,6 +386,14 @@ pub(super) fn coedge_pcurve_interval(
             .find_map(|sign| on_domain(ends.map(|value| sign * value)))
         {
             return (Some(fitted), false);
+        }
+        if let Some(period) = edge_period {
+            if let Some(fitted) = [sign, -sign]
+                .into_iter()
+                .find_map(|sign| shifted_on_domain(ends.map(|value| sign * value), period))
+            {
+                return (Some(fitted), false);
+            }
         }
         return (Some(whole), true);
     }

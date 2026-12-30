@@ -3,6 +3,7 @@ use super::*;
 use crate::carchive::reader::{WalkedOffset, WalkedRow};
 use crate::test_support::records::feature_lane;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
@@ -518,4 +519,30 @@ fn an_offset_is_sized_by_the_dimension_that_the_sketch_applies() {
     let (other, own) = (offset("D1", false), offset("D2", true));
     assert_eq!(sized(&[other.clone(), own]), Some("D2".to_owned()));
     assert_eq!(sized(&[other]), None);
+}
+
+#[test]
+fn a_point_can_halve_an_arc() {
+    let operand = |kind, name: &str| {
+        let entity = mint::<SketchEntityId>(&format!("synthetic:test:id#{name}"));
+        Resolved {
+            kind: Some(kind),
+            tag: HandleTag::Declared(String::new()),
+            slot: 0,
+            record: None,
+            marker: None,
+            locus: Some(SketchLocus::Entity(entity.clone())),
+            entity: Some(entity),
+        }
+    };
+    let midpoint = Some(SketchConstraintDefinitionInput::Midpoint {
+        point: SketchLocus::Entity(mint("synthetic:test:id#point")),
+        entity: mint("synthetic:test:id#curve"),
+    });
+    for kind in [ArrayKind::Line, ArrayKind::Arc] {
+        let operands = [operand(ArrayKind::Point, "point"), operand(kind, "curve")];
+        assert_eq!(typed_definition(12, &operands), midpoint);
+        let [point, curve] = operands;
+        assert_eq!(typed_definition(12, &[curve, point]), midpoint);
+    }
 }

@@ -878,34 +878,22 @@ pub(super) fn ring_coedges_dense(
     let mut out = Vec::with_capacity(4);
     let parent_index = view.indices[loop_pos];
     visited.next_epoch();
-    let mut cur = Some(first);
-    while let Some(ci) = cur {
-        let Some(ce_pos) = view.pos_of(ci) else {
-            break;
-        };
-        if !visited.insert(ce_pos)
-            || !reach.has(ce_pos, R_COEDGE)
-            || !view.kinds[ce_pos].is_coedge()
-        {
-            break;
-        }
-        let ce = records[ce_pos].as_ref();
-        if ce.ref_at(8) != Some(parent_index) {
-            break;
-        }
-        out.push(CoedgeId::from(id_cache.for_pos(ce_pos, ci)));
-        cur = ce.ref_at(3);
-        if cur == Some(first) {
-            break;
-        }
-    }
+    sibling_chain_dense(
+        Some(first),
+        RecordKind::is_coedge,
+        |pos, coedge| reach.has(pos, R_COEDGE) && coedge.ref_at(8) == Some(parent_index),
+        records,
+        view,
+        visited,
+        |pos, index| out.push(CoedgeId::from(id_cache.for_pos(pos, index))),
+    );
     out
 }
 
-fn sibling_chain_dense(
+pub(super) fn sibling_chain_dense(
     first: Option<i64>,
-    kind: RecordKind,
-    owned: impl Fn(&Record) -> bool,
+    kind_ok: impl Fn(RecordKind) -> bool,
+    owned: impl Fn(usize, &Record) -> bool,
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     visited: &mut VisitedMarks,
@@ -916,16 +904,44 @@ fn sibling_chain_dense(
         let Some(pos) = view.pos_of(index) else {
             break;
         };
-        if !visited.insert(pos) || view.kinds[pos] != kind {
+        if !visited.insert(pos) || !kind_ok(view.kinds[pos]) {
             break;
         }
         let record = records[pos].as_ref();
-        if !owned(record) {
+        if !owned(pos, record) {
             break;
         }
         member(pos, index);
         cur = record.ref_at(3);
     }
+}
+
+fn owned_id_chain_dense<Id: From<cadmpeg_ir::ids::Identity>>(
+    (parent_pos, parent): (usize, &Record),
+    (head_at, kind, owner_at): (usize, RecordKind, usize),
+    reach: Option<(&ReachableBits, u32)>,
+    (records, view): (&[impl AsRef<Record>], &RecordTableView),
+    visited: &mut VisitedMarks,
+    id_cache: &mut IdCache,
+) -> Vec<Id> {
+    let first = parent.ref_at(head_at);
+    let mut out = Vec::with_capacity(usize::from(first.is_some()));
+    let parent_index = view.indices[parent_pos];
+    visited.next_epoch();
+    sibling_chain_dense(
+        first,
+        |found| found == kind,
+        |_, record| record.ref_at(owner_at) == Some(parent_index),
+        records,
+        view,
+        visited,
+        |pos, index| {
+            if reach.is_none_or(|(bits, flag)| bits.has(pos, flag)) {
+                out.push(Id::from(id_cache.for_pos(pos, index)));
+            }
+        },
+    );
+    out
 }
 
 pub(super) fn loop_chain_dense(
@@ -937,24 +953,14 @@ pub(super) fn loop_chain_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<LoopId> {
-    let first = face_rec.ref_at(4);
-    let mut out = Vec::with_capacity(usize::from(first.is_some()));
-    let parent_index = view.indices[face_pos];
-    visited.next_epoch();
-    sibling_chain_dense(
-        first,
-        RecordKind::Loop,
-        |lp| lp.ref_at(5) == Some(parent_index),
-        records,
-        view,
+    owned_id_chain_dense(
+        (face_pos, face_rec),
+        (4, RecordKind::Loop, 5),
+        Some((reach, R_LOOP)),
+        (records, view),
         visited,
-        |pos, index| {
-            if reach.has(pos, R_LOOP) {
-                out.push(LoopId::from(id_cache.for_pos(pos, index)));
-            }
-        },
-    );
-    out
+        id_cache,
+    )
 }
 
 fn face_chain_dense(
@@ -972,8 +978,8 @@ fn face_chain_dense(
     } = state;
     sibling_chain_dense(
         first,
-        RecordKind::Face,
-        owned,
+        |kind| kind == RecordKind::Face,
+        |_, face| owned(face),
         records,
         view,
         visited,
@@ -1116,23 +1122,14 @@ pub(super) fn shell_chain_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<ShellId> {
-    let mut out = Vec::new();
-    let parent_index = view.indices[region_pos];
-    visited.next_epoch();
-    sibling_chain_dense(
-        region_rec.ref_at(4),
-        RecordKind::Shell,
-        |shell| shell.ref_at(7) == Some(parent_index),
-        records,
-        view,
+    owned_id_chain_dense(
+        (region_pos, region_rec),
+        (4, RecordKind::Shell, 7),
+        Some((reach, R_EMITTED_SHELL)),
+        (records, view),
         visited,
-        |pos, index| {
-            if reach.has(pos, R_EMITTED_SHELL) {
-                out.push(ShellId::from(id_cache.for_pos(pos, index)));
-            }
-        },
-    );
-    out
+        id_cache,
+    )
 }
 
 pub(super) fn region_chain_dense(
@@ -1143,19 +1140,14 @@ pub(super) fn region_chain_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<RegionId> {
-    let mut out = Vec::new();
-    let parent_index = view.indices[body_pos];
-    visited.next_epoch();
-    sibling_chain_dense(
-        body_rec.ref_at(3),
-        RecordKind::RegionOrLump,
-        |region| region.ref_at(5) == Some(parent_index),
-        records,
-        view,
+    owned_id_chain_dense(
+        (body_pos, body_rec),
+        (3, RecordKind::RegionOrLump, 5),
+        None,
+        (records, view),
         visited,
-        |pos, index| out.push(RegionId::from(id_cache.for_pos(pos, index))),
-    );
-    out
+        id_cache,
+    )
 }
 
 #[cfg(test)]

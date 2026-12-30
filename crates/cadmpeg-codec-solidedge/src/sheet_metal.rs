@@ -78,6 +78,7 @@ const METHOD_BEND_DEDUCTION: f64 = 1.0;
 const METHOD_BEND_ALLOWANCE: f64 = 2.0;
 
 type Variables = [Option<f64>; SLOTS];
+pub(crate) type VariableObjects = [Option<u32>; SLOTS];
 
 fn rule_id() -> SheetMetalRuleId {
     SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
@@ -110,6 +111,7 @@ fn decode_key(key: u32) -> Option<TableKey> {
 
 struct Table {
     sheet_metal: Variables,
+    objects: VariableObjects,
     /// The density and its unit type, or why its record does not read.
     density: Result<Option<(f64, u16)>, String>,
     /// Why each other record that does not read is left out.
@@ -128,6 +130,7 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
     let (rows, _) = bytes[header::LEN..].as_chunks::<{ record::LEN }>();
     let mut table = Table {
         sheet_metal: [None; SLOTS],
+        objects: [None; SLOTS],
         density: Ok(None),
         unread: Vec::new(),
     };
@@ -164,7 +167,10 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
                 Some(_) => table
                     .unread
                     .push(format!("the sheet-metal variable {id} is listed twice")),
-                slot => *slot = Some(value),
+                slot => {
+                    *slot = Some(value);
+                    table.objects[id] = View::u32_le_at(row, record::OBJECT);
+                }
             },
             (Some(TableKey::Other), Ok(_)) => {}
         }
@@ -701,7 +707,24 @@ fn code_of(value: f64) -> Option<i64> {
         .map(i64::from)
 }
 
+pub(crate) fn document_variables<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
+) -> Result<VariableObjects, CodecError> {
+    let Some(entry) = snapshot.stream(STREAM) else {
+        return Ok([None; SLOTS]);
+    };
+    let stream = match snapshot.open(ctx, entry) {
+        Ok(stream) => stream,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok([None; SLOTS]),
+    };
+    Ok(read_table(stream.window()).map_or([None; SLOTS], |table| table.objects))
+}
+
+pub(crate) mod attached_contour;
 pub(crate) mod contour;
+mod contour_controls;
 pub(crate) mod corner;
 pub(crate) mod flange;
 pub(crate) mod hem;

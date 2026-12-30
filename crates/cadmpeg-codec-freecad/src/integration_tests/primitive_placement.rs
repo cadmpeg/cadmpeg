@@ -765,7 +765,7 @@ fn primitive_placement_missing_container_frame_and_cycle_emit_loss() {
 }
 
 #[test]
-fn primitive_placement_ambiguous_support_names_remain_native_with_loss() {
+fn primitive_placement_prefers_attachment_support_over_legacy_support() {
     let aliases = ["Support", "AttachmentSupport"].map(|name| format!(r#"<Property name="{name}" type="App::PropertyLinkSubList"><LinkSubList count="0"/></Property>"#)).join("");
     let document = box_document("1", PLACEMENT)
         .replace("<Properties Count=\"5\">", "<Properties Count=\"7\">")
@@ -775,11 +775,12 @@ fn primitive_placement_ambiguous_support_names_remain_native_with_loss() {
         feature_of(decoded.ir(), "Box").definition.operation,
         cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
     ));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
         .any(|l| l.code.local_code() == "feature.primitive-placement-unresolved"));
+    assert!(design_primitive(&decoded, "Box").placement.is_some());
     assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
 }
 

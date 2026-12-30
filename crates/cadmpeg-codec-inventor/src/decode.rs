@@ -592,6 +592,7 @@ fn decode_container<'a>(
                 record_ordinals: Some(&record_ordinals),
                 every_record_read: assembly_inventory.every_occurrence_record_read
                     && assembly_placements.len() == assembly_inventory.placements.len(),
+                unread_entries: ufrx.unread_occurrence_count(),
             },
         )?
     };
@@ -1218,9 +1219,7 @@ fn decode_container<'a>(
         }
     }
     ir.set_native_unknowns(ctx, "inventor", &[])?;
-    let mut geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let mut geometry_transferred = ir.has_transferred_geometry();
     let body_ids = ir
         .geometry
         .bodies
@@ -1239,7 +1238,7 @@ fn decode_container<'a>(
         geometry_failure = Some(if empty_kernel_stream {
             "the part has no bodies: its active kernel carrier holds no model records".to_owned()
         } else {
-            "the active kernel carrier decoded no surfaces, points, or faces".to_owned()
+            "the active kernel carrier decoded no geometry carriers".to_owned()
         });
     }
     let presentation_projection = crate::presentation::project_bindings(
@@ -1784,7 +1783,7 @@ fn decode_container<'a>(
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
             read,
-            &unresolved.refused_surface_lofts,
+            &unresolved.refused_loft_sweeps,
         ));
         losses.extend(crate::feature::loft_sweep::native_path_losses(
             projected_operations.values(),
@@ -1821,12 +1820,25 @@ fn decode_container<'a>(
             losses.push(loss);
         }
         losses.extend(crate::feature::thicken_operand_losses(read));
-        let partial_shells = projected_operations
+        let (full_shells, native_face_shells) = projected_operations
             .values()
             .filter(|operation| matches!(operation, Operation::Shell { .. }))
-            .count();
-        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(partial_shells, |partial_shells| format!(
-                "Transferred {partial_shells} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
+            .fold((0_usize, 0_usize), |(full, native), operation| {
+                if operation
+                    .all_faces()
+                    .into_iter()
+                    .any(crate::feature::face_selection::has_native_face)
+                {
+                    (full, native + 1)
+                } else {
+                    (full + 1, native)
+                }
+            });
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(full_shells, |count| format!(
+                "Transferred {count} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
+            )));
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(native_face_shells, |count| format!(
+                "Transferred {count} Inventor shell operation(s) with wall thickness and direction where read; unresolved removed-face or override selections and corner and intersection controls remain native."
             )));
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),
@@ -2047,6 +2059,12 @@ fn decode_container<'a>(
                 assembly_projection.suppressed_flagged,
             ));
             losses.extend(occurrence_without_block_loss(assembly_projection.unblocked));
+            losses.extend(occurrence_without_reference_loss(
+                assembly_projection.unreferenced,
+            ));
+            losses.extend(occurrence_kind_conflict_loss(
+                assembly_projection.kind_conflicts,
+            ));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
                 losses.extend(InventorLossCode::AssemblyLodTableUnattributed.counted(document.extended_lod_table_entries, |count| format!("Read {count} extended level-of-detail table entries without neutral state semantics.")));
@@ -2066,14 +2084,6 @@ fn decode_container<'a>(
                         "The model-state count of the UFRxDoc stream does not settle the form of its level-of-detail table; a form that fits is assumed.",
                     ));
                 }
-                let name_blocks = document
-                    .occurrences
-                    .iter()
-                    .filter(|occurrence| occurrence.header_name.is_some())
-                    .count();
-                losses.extend(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.counted(name_blocks, |name_blocks| format!(
-                        "Retained {name_blocks} occurrence name block(s) in native occurrence records; the block name is not stated as an occurrence name."
-                    )));
             }
             let mut kept = assembly_projection
                 .unresolved_placements
@@ -2723,7 +2733,7 @@ struct UnresolvedDesign {
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    refused_surface_lofts: std::collections::HashSet<String>,
+    refused_loft_sweeps: std::collections::HashSet<String>,
     whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2853,7 +2863,7 @@ fn project_design(
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
-            refused_surface_lofts: features.refused_surface_lofts,
+            refused_loft_sweeps: features.refused_loft_sweeps,
             whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             operand_losses: features.operand_losses,
@@ -3415,6 +3425,22 @@ fn occurrence_pattern_losses(
     .flatten()
 }
 
+fn occurrence_without_reference_loss(unreferenced: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyOccurrenceWithoutReference.counted(unreferenced, |unreferenced| {
+        format!(
+            "Retained {unreferenced} assembly occurrence(s) that name no external reference in native records."
+        )
+    })
+}
+
+fn occurrence_kind_conflict_loss(conflicts: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyOccurrenceKindConflict.counted(conflicts, |conflicts| {
+        format!(
+            "Read {conflicts} UFRxDoc record(s) as assembly occurrences because they have an AmDc occurrence, but their kind says that they stand for a document."
+        )
+    })
+}
+
 fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
     InventorLossCode::AssemblyOccurrenceRecordUnread.note(format!(
         "Occurrence record {} of {} at offset {} does not match the known layout; the table read ends there and {} occurrence(s) before it are kept: {}",
@@ -3665,11 +3691,16 @@ fn project_ufrx_occurrence(
         header_value: occurrence.header_value,
         title: occurrence.title.as_deref().map(str::to_owned),
         header_padding_words: occurrence.header_padding_words,
-        header_name: occurrence.header_name.clone(),
         prototype_document_id: occurrence
             .prototype_document_id
             .map(cadmpeg_ir::native::bytes::NativeBytes::from),
         component_name: occurrence.component_name.clone(),
+        document: occurrence.document.as_ref().map(|document| {
+            crate::native::ufrx::UfrxOccurrenceDocumentRecord {
+                name: document.name.clone(),
+                id: document.id.into(),
+            }
+        }),
         record_len: cadmpeg_core::decode::u64_from_index(occurrence.source.window().len()),
         record_sha256: String::from(cadmpeg_ir::hash::digest::Sha256Digest::digest(
             occurrence.source.window(),

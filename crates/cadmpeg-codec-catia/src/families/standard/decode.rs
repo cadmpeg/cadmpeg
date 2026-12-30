@@ -1673,7 +1673,7 @@ fn freeform_tag_surfaces(
         associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
     let assumed = carriers.values().filter(|(_, assumed)| *assumed).count();
     if assumed > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed);
+        push_e5_nurbs_assumed(refusal, assumed);
     }
     surfaces.extend(
         carriers
@@ -1681,6 +1681,16 @@ fn freeform_tag_surfaces(
             .map(|(tag, (geometry, _))| (tag, geometry)),
     );
     Ok(surfaces)
+}
+
+fn push_e5_nurbs_assumed(refusal: &mut crate::nurbs::LaneRefusals, faces: usize) {
+    refusal.push_counted(
+        crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed,
+        faces,
+        format!(
+            "{faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
+        ),
+    );
 }
 
 pub(crate) fn try_decode_standard(
@@ -1703,7 +1713,8 @@ pub(crate) fn try_decode_standard(
         }
     }
     let surface_alias_tags = if matches!(scan.variant, Variant::StandardNested) {
-        crate::object_graph::surface_alias_tag_map(&scan.data, &scan.finjpl_segments)
+        let framed = scan.inventory_extents(ctx)?;
+        crate::object_graph::surface_alias_tag_map(&scan.data, &scan.finjpl_segments, &framed)
     } else {
         HashMap::new()
     };
@@ -2433,6 +2444,7 @@ fn try_decode_standard_population<'a>(
         &shared.face_carriers,
         (brep, &records),
         (&mut plane_normals, &mut inferred_plane_normals),
+        refusal,
     );
     let plane_rows = crate::families::standard::records::plane_params(brep, &records, &plane_normals);
     let mut planes = HashMap::new();
@@ -2517,11 +2529,17 @@ fn try_decode_standard_population<'a>(
     };
     let assumed_e5_faces = faces_of(&assumed_e5_tags);
     if assumed_e5_faces > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed_e5_faces);
+        push_e5_nurbs_assumed(refusal, assumed_e5_faces);
     }
     let assumed_ball_faces = faces_of(&assumed_ball_tags);
     if assumed_ball_faces > 0 {
-        refusal.push_e5_rolling_ball_form_assumed(assumed_ball_faces);
+        refusal.push_counted(
+            crate::loss::CatiaLossCode::GeometryE5FormAssumed,
+            assumed_ball_faces,
+            format!(
+                "{assumed_ball_faces} standard freeform face(s) use an E5 rolling-ball record with maximal limits wider than its section or knots wider than its spine range; its stored stations are used."
+            ),
+        );
     }
     let mut surface_annotations = Vec::new();
     let mut face_bindings = Vec::new();
@@ -3229,19 +3247,19 @@ topology_failure.map(StandardTopologyFailure::message));
     }
     if source_jet_pcurves.unresolved_source_uses != 0 {
         report.losses.push(CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-            "{} source-owned spherical pcurve use(s) lacked a complete A20/A25 boundary binding",
+            "{} source-owned analytic pcurve use(s) lacked a complete A20/A25 boundary binding",
             source_jet_pcurves.unresolved_source_uses,
         )));
     }
     if source_jet_pcurves.unresolved_existing_uses != 0 {
         report.losses.push(CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-            "{} source-owned spherical pcurve use(s) retained their existing coedge bindings",
+            "{} source-owned analytic pcurve use(s) retained their existing coedge bindings",
             source_jet_pcurves.unresolved_existing_uses,
         )));
     }
     if source_jet_pcurves.unresolved_identity_collisions != 0 {
         report.losses.push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-            "{} source-owned spherical pcurve identity collision(s) were withheld",
+            "{} source-owned analytic pcurve identity collision(s) were withheld",
             source_jet_pcurves.unresolved_identity_collisions,
         )));
     }
@@ -4671,18 +4689,6 @@ fn attach_standard_topology(
         refusal,
         admission,
     } = inputs;
-    if supports.is_empty() {
-        return Err(StandardTopologyFailure::NoCurveSupports.into());
-    }
-    let face_bounds = if face_bounds.len() == ir.geometry.faces.len() {
-        face_bounds
-    } else {
-        &[]
-    };
-    let owners = supports
-        .iter()
-        .map(|support| support.faces)
-        .collect::<Vec<_>>();
     let surface_indices = ir
         .geometry
         .surfaces
@@ -4699,6 +4705,18 @@ fn attach_standard_topology(
                 .and_then(|surface| surface.geometry.solved())
                 .is_some_and(SolvedSurfaceGeometry::sphere_or_torus)
         })
+        .collect::<Vec<_>>();
+    if supports.is_empty() && !whole.iter().any(|&w| w) {
+        return Err(StandardTopologyFailure::NoCurveSupports.into());
+    }
+    let face_bounds = if face_bounds.len() == ir.geometry.faces.len() {
+        face_bounds
+    } else {
+        &[]
+    };
+    let owners = supports
+        .iter()
+        .map(|support| support.faces)
         .collect::<Vec<_>>();
     let Some(StoredBoundaries {
         topology,

@@ -670,7 +670,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         &equations,
         &stored_coordinates,
         &unsigned_dimension_candidates,
-        losses,
+        &mut Vec::new(),
     )?;
     for ((point, coordinate), value) in unsigned_coordinates {
         push_coordinate_equation(

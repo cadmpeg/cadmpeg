@@ -6,22 +6,14 @@ use std::ops::Range;
 use cadmpeg_core::decode::{index_from_u64, View};
 
 use crate::layout::value_block_7c0b::DECLARED_LEN;
+use crate::wire::tokens::{read_compact_atom, read_entity_identity};
 
 pub(crate) fn identity(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 | 0x80 => view.u32_le(),
-        code @ 0x81..=0xd0 => Some(u32::from(code - 0x81)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?)),
-        _ => None,
-    }
+    read_entity_identity(view, true)
 }
 
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        code @ 0x80..=0xd0 => Some(u32::from(code - 0x80)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?) + 1),
-        _ => None,
-    }
+    read_compact_atom(view)
 }
 
 pub(crate) fn blocks<T>(

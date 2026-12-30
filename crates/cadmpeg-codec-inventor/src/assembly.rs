@@ -242,6 +242,9 @@ pub(crate) struct OccurrenceStates<'a> {
     pub(crate) record_ordinals: Option<&'a RecordReferenceTargets>,
     /// Whether every occurrence and placement record of the document was read.
     pub(crate) every_record_read: bool,
+    /// Entries of the `UFRxDoc` occurrence table from the record on that ended
+    /// its read.
+    pub(crate) unread_entries: u64,
 }
 
 #[derive(Debug)]
@@ -256,6 +259,10 @@ pub(crate) struct AssemblyProjection {
     /// Component instances whose state record has no placement to join.
     pub(crate) state_unlinked: usize,
     pub(crate) unblocked: usize,
+    /// The occurrences that have an `AmDc` occurrence and name no reference.
+    pub(crate) unreferenced: usize,
+    /// The records that stand for a document and have an `AmDc` occurrence.
+    pub(crate) kind_conflicts: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
     pub(crate) unbuilt_placements: Vec<(String, DropCause)>,
 }
@@ -371,6 +378,8 @@ impl OccurrenceBuilder {
             suppressed_flagged: 0,
             state_unlinked: 0,
             unblocked: 0,
+            unreferenced: 0,
+            kind_conflicts: 0,
             unresolved_placements: self.unresolved,
             unbuilt_placements,
         }
@@ -417,10 +426,18 @@ pub(crate) fn project_occurrences(
     }));
     let mut projection = OccurrenceBuilder::default();
     let mut suppressed_flagged = 0;
+    let mut unreferenced = 0;
+    let mut kind_conflicts = 0;
 
     let resolve = crate::native::ufrx::occurrence_resolver(external_references);
     for source in ufrx_occurrences {
+        let recorded = occurrence_records.contains_key(&source.occurrence_id);
+        kind_conflicts += usize::from(recorded && source.stands_for_a_document());
         if source.is_document_entry() {
+            // The one record of an empty assembly is the entry of the document.
+            let alone = ufrx_occurrences.len() == 1 && states.unread_entries == 0;
+            let other = !source.stands_for_a_document() && !alone;
+            unreferenced += usize::from(recorded || other);
             continue;
         }
         let occurrence_id = source.occurrence_id;
@@ -436,7 +453,9 @@ pub(crate) fn project_occurrences(
                 record.is_some_and(|record| record.related_references.is_empty())
             })
         {
-            projection.give_up(occurrence_id, DropCause::NoStoredPlacement)?;
+            if !source.stands_for_a_document() || recorded {
+                projection.give_up(occurrence_id, DropCause::NoStoredPlacement)?;
+            }
             continue;
         }
         let Some(occurrence_record) = identity.and_then(Option::as_ref) else {
@@ -497,6 +516,8 @@ pub(crate) fn project_occurrences(
         view_unmatched,
         suppressed_flagged,
         unblocked,
+        unreferenced,
+        kind_conflicts,
         ..projection.finish()
     })
 }
@@ -1556,6 +1577,80 @@ mod tests {
     }
 
     #[test]
+    fn a_record_that_stands_for_a_document_is_no_component() {
+        // A record of the assembly makes it an occurrence like another, and
+        // disagrees with its kind.
+        for (records, placed, components, given_up) in [
+            (vec![], vec![], 0, 0),
+            (vec![assembly_occurrence(8)], vec![], 0, 1),
+            (
+                vec![assembly_occurrence(8)],
+                vec![assembly_placement(8)],
+                1,
+                0,
+            ),
+        ] {
+            let mut factory = ufrx_occurrence(5, 8, 1);
+            factory.set_document("bracket-02");
+            let projection = project_under_service_full(
+                &[factory],
+                &[external_reference(5, "factory.iam", [0x2000, 0])],
+                &records,
+                &placed,
+                super::OccurrenceStates {
+                    every_record_read: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(projection.kind_conflicts, records.len());
+            assert_eq!(projection.occurrences.len(), components);
+            assert_eq!(projection.unbuilt_placements.len(), given_up);
+        }
+    }
+
+    #[test]
+    fn an_occurrence_without_a_reference_is_counted_beside_others_or_with_a_record() {
+        // Whether the table has another occurrence, the entries that were not
+        // read, whether the record is that of the document, and whether it has an
+        // occurrence record.
+        for (others, unread_entries, document, recorded, expected) in [
+            (false, 0, false, false, 0),
+            (false, 0, false, true, 1),
+            (false, 7, false, false, 1),
+            (false, 7, true, false, 0),
+            (true, 0, false, false, 1),
+            (true, 0, false, true, 1),
+            (true, 0, true, false, 0),
+            (true, 0, true, true, 1),
+        ] {
+            let mut unreferenced = ufrx_occurrence(0, 8, 0);
+            unreferenced.prototype_document_id = None;
+            if document {
+                unreferenced.set_document("");
+            }
+            let mut table = vec![unreferenced];
+            table.extend(others.then(|| ufrx_occurrence(4, 9, 1)));
+            let ids = table.iter().map(|occurrence| occurrence.occurrence_id);
+            let records = ids
+                .filter(|id| *id == 9 || recorded)
+                .map(assembly_occurrence)
+                .collect::<Vec<_>>();
+            let projection = project_under_service_full(
+                &table,
+                &[external_reference(4, "part.ipt", [0, 0])],
+                &records,
+                &[assembly_placement(8), assembly_placement(9)],
+                super::OccurrenceStates {
+                    unread_entries,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(projection.unreferenced, expected);
+            assert_eq!(projection.occurrences.len(), usize::from(others));
+        }
+    }
+
+    #[test]
     fn an_occurrence_that_no_record_places_or_states_is_told_apart() {
         use super::DropCause;
         let plain = assembly_occurrence(8);
@@ -1836,9 +1931,9 @@ mod tests {
             header_value: 0,
             title: Some("placed part".into()),
             header_padding_words: 0,
-            header_name: None,
             prototype_document_id: Some(fixture_document(reference_id).into()),
             component_name: Some("part".into()),
+            document: None,
             record_len: 1,
             record_sha256: "0".repeat(64),
         })

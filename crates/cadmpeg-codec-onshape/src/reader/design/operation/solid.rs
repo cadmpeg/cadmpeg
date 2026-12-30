@@ -59,15 +59,15 @@ pub(super) fn transform(
             frame: None,
             delta: [
                 Some(bound(
-                    context.owned(source, "TranslationX"),
+                    source.owned_parameter("TranslationX"),
                     source.quantity("dx", Length::new)?,
                 )),
                 Some(bound(
-                    context.owned(source, "TranslationY"),
+                    source.owned_parameter("TranslationY"),
                     source.quantity("dy", Length::new)?,
                 )),
                 Some(bound(
-                    context.owned(source, "TranslationZ"),
+                    source.owned_parameter("TranslationZ"),
                     source.quantity("dz", Length::new)?,
                 )),
             ],
@@ -80,7 +80,7 @@ pub(super) fn transform(
             let angle = signed_angle(
                 source,
                 "angle",
-                context.owned(source, "AlongAngle"),
+                source.owned_parameter("AlongAngle"),
                 reverse,
             )?;
             TransformStep::Rotate {
@@ -273,17 +273,17 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);
         Thickness::Symmetric(bound(
-            context.owned(source, "MidplaneThickness"),
+            source.owned_parameter("MidplaneThickness"),
             source.quantity("thickness", PositiveLength::new)?,
         ))
     } else {
         source.usage.account(&["thickness"]);
         let first = bound(
-            context.owned(source, "FirstWallThickness"),
+            source.owned_parameter("FirstWallThickness"),
             source.quantity("thickness1", Length::new)?,
         );
         let second = bound(
-            context.owned(source, "SecondWallThickness"),
+            source.owned_parameter("SecondWallThickness"),
             source.quantity("thickness2", Length::new)?,
         );
         let (outside, inside) = if source.required_flag("oppositeDirection")? {

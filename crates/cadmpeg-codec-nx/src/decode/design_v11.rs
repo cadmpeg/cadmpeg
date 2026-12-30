@@ -38,7 +38,7 @@ use operation::Operands;
 mod native_values;
 mod operation;
 mod parameters;
-mod results;
+pub(crate) mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;

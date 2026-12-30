@@ -53,6 +53,15 @@ impl SketchFrame {
         (unit.normal.get().dot(unit.u_axis.get()).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
+    /// This frame after the rigid motion `by`.
+    pub(crate) fn moved(&self, by: Transform) -> Option<Self> {
+        Self::new(
+            by.apply_point(self.origin.get())?.get(),
+            by.apply_vector(self.normal.get())?.get(),
+            by.apply_vector(self.u_axis.get())?.get(),
+        )
+    }
+
     pub(crate) fn unit(&self) -> Option<Self> {
         let [normal, u_axis] = [self.normal.unit_nonzero()?, self.u_axis.unit_nonzero()?];
         Some(Self {
@@ -840,6 +849,41 @@ fn ascending(across: Vector3, [start, end]: [Angle; 2]) -> Option<(Vector3, [Ang
 }
 
 impl SpatialSketchGeometry {
+    pub(in crate::design) fn conic_point(&self, at: f64) -> Option<Point3> {
+        match self {
+            Self::Arc {
+                center,
+                normal,
+                reference_direction,
+                radius,
+                ..
+            } => {
+                let reference_direction = reference_direction.as_raw();
+                let transverse = normal.as_raw().cross(*reference_direction);
+                Some(center.translated(
+                    reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
+                    radius.get(),
+                ))
+            }
+            Self::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                radii,
+                ..
+            } => {
+                let major = *reference_direction.as_raw();
+                let minor = normal.as_raw().cross(major);
+                Some(center.translated(
+                    major.scale(radii.major().get() * at.cos())
+                        + minor.scale(radii.minor().get() * at.sin()),
+                    1.0,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
             Shape::Line(line) => Some(line),

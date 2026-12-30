@@ -766,6 +766,14 @@ fn an_occurrence_without_a_record_joins_a_state_0x2000_reference_only() -> TestR
             vec![(1, true), (2, false)],
             vec![count.to_owned()],
         ),
+        // An occurrence that names no reference has a record or none.
+        (vec![(0, 1)], vec![(0, false), (1, true)], vec![]),
+        (vec![(0, 1)], vec![(0, true), (1, true)], vec![]),
+        (
+            vec![(0, 2)],
+            vec![(0, true), (1, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
         // One of two occurrences of a reference has a record.
         (vec![(BIT, 2)], vec![(1, true), (1, false)], vec![]),
         (

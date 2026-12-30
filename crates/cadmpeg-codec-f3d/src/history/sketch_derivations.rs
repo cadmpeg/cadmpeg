@@ -13,22 +13,27 @@ use cadmpeg_core::decode::{unique_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::transform::Transform;
 
 use self::projection::{results_are_projection, ResultGeometry, SketchAxes};
 use super::body_closures::stable_ref;
 use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
+use super::combine_tools::component_of_context;
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, direct_face_recipe_candidates,
 };
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateIndex};
+use super::own_edge::first_operand;
 use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
 use crate::container::ContainerScan;
-use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
+use crate::design::decode::body_reference_tails::{
+    decode_stream_selection_nodes, SelectionNodes, TYPE_GUID as BODY_SELECTION_GUID,
+};
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_unambiguous_design_primary_frames, unique_typed_frame_where,
 };
@@ -36,12 +41,15 @@ use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, ConstructionOperandGroupParse, RecordFrame,
 };
 use crate::design::decode::operands::face_operand_frames::{parse_face_operand, FaceOperandFrame};
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
+use crate::design::decode::operands::limit_places::{self, LimitPlaces};
 use crate::design::decode::operands::recipe_operands::{
     parse_recipe_operand, parse_vertex_recipe, RecipeOperandTerminator,
 };
 use crate::design::decode::operands::recipe_structure::{
     edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
 use crate::metastream::IndexedRecordOffsets;
@@ -49,7 +57,7 @@ use cadmpeg_f3d_native::bytes::{
     empty_prologue_end, is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
 };
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
-use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -59,11 +67,14 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignVertexRecipe, DesignVertexRecipeDraft,
 };
-use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::recipes::{
+    ConstructionRecipe, ConstructionRecipeKind, DesignComponentNamingSpace,
+};
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationAssumedSource,
-    SketchDerivationEntityKind, SketchDerivationResolvedSource, SketchDerivationSketchEntityKind,
-    SketchDerivationSketchSource, SketchPoint,
+    SketchDerivationDatumSource, SketchDerivationEntityKind, SketchDerivationPlaces,
+    SketchDerivationResolvedSource, SketchDerivationSketchEntityKind, SketchDerivationSketchSource,
+    SketchPoint,
 };
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -76,8 +87,6 @@ use solved_results::{EdgeTraces, ResultPick, SolvedResults};
 const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 
 const DIRECT_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-
-const BODY_SELECTION_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 
 /// Auxiliary occurrence-path locator record type attached to `2CA5A1CD` groups.
 const LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -101,7 +110,7 @@ const DERIVATION_PROJECT_ROLE: u64 = 0x0000_0081_0000_0000;
 pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) timelines: &'a [DesignFeatureTimeline],
-    pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
@@ -110,6 +119,7 @@ pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) sketch_placements: &'a [DesignSketchPlacement],
     pub(crate) foot_origins: &'a BTreeSet<String>,
     pub(crate) linear_tolerance: f64,
+    pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
 }
 
 /// Resolve every sketch derivation whose source selection group is a complete
@@ -161,7 +171,93 @@ struct PreparedDerivationJob<'r> {
     states_known: bool,
     compact_occurrence_records: Option<Vec<u32>>,
     kind: DerivationJobKind<'r>,
+    /// The solved results in the frame of the component that is compared.
     results: Option<SolvedResults>,
+    component: Option<SourceComponent>,
+}
+
+impl PreparedDerivationJob<'_> {
+    fn results_in(&self, history_index: usize) -> Option<&SolvedResults> {
+        self.results.as_ref().filter(|_| {
+            self.component.as_ref().is_none_or(|component| {
+                component.in_place || component.history_index == history_index
+            })
+        })
+    }
+
+    /// Leave out what the solved results select in other histories, where they
+    /// select or can select an entity in the history of the component.
+    fn keep_component(&self, read: &mut [(usize, Option<Finding<SourceHit>>)]) {
+        let Some(component) = &self.component else {
+            return;
+        };
+        let selected = |finding: &Option<Finding<SourceHit>>| {
+            matches!(finding, Some(Finding::Assumed(_) | Finding::Open))
+        };
+        let in_component = |history: usize| history == component.history_index;
+        if read
+            .iter()
+            .any(|(history, finding)| in_component(*history) && selected(finding))
+        {
+            for (history, finding) in read {
+                if !in_component(*history) && selected(finding) {
+                    *finding = None;
+                }
+            }
+        }
+    }
+
+    fn places_of(&self, hit: SourceHit) -> Option<SketchDerivationPlaces> {
+        self.component
+            .as_ref()
+            .filter(|component| component.history_index == hit.history_index)
+            .map(|component| component.places.clone())
+    }
+}
+
+/// The component that the second locator of a source selection names.
+struct SourceComponent {
+    history_index: usize,
+    places: SketchDerivationPlaces,
+    /// The placement of the component of the Sketch in this component.
+    from_sketch: Transform,
+    /// Whether each locator names one occurrence without a transform.
+    in_place: bool,
+}
+
+/// The history of each component, by stream and context.
+type ComponentHistories<'s> = FastMap<(&'s str, String), Option<usize>>;
+
+impl SourceComponent {
+    fn of<'s>(
+        (places, assumed): (LimitPlaces, bool),
+        stream: &'s str,
+        (inputs, held): (&SourceResolutionInputs<'_>, &mut ComponentHistories<'s>),
+        states: &[(usize, usize)],
+    ) -> Option<Self> {
+        let context = places.target.context.as_str();
+        let history_index = (*held.entry((stream, context.to_owned())).or_insert_with(|| {
+            component_of_context(Some(stream), context, inputs.naming_spaces)?
+                .history(document_prefix(stream), inputs.histories)
+        }))?;
+        if !states.iter().any(|(held, _)| *held == history_index) {
+            return None;
+        }
+        let from_sketch = places.own.place.placement_in(&places.target.place)?;
+        let nested = [&places.own, &places.target]
+            .iter()
+            .any(|held| held.place.keys.len() > 1);
+        Some(Self {
+            history_index,
+            places: SketchDerivationPlaces {
+                own: places.own.place,
+                source: places.target.place,
+                assumed: assumed || nested,
+            },
+            from_sketch,
+            in_place: false,
+        })
+    }
 }
 
 fn eval_derivation_job<'a>(
@@ -179,6 +275,7 @@ fn eval_derivation_job<'a>(
         state_id,
         slot: entity.slot,
         every_name: entity.every_name,
+        of_first_operand: entity.of_first_operand,
     };
     match &job.kind {
         DerivationJobKind::Body {
@@ -216,7 +313,7 @@ fn eval_derivation_job<'a>(
             resolve_recipe_member(
                 local_ctx,
                 recipe_member,
-                job.results.as_ref(),
+                job.results_in(history_index),
                 topology,
                 caches,
             )
@@ -254,11 +351,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     if derivations.is_empty() {
         return Ok(None);
     }
-    let headers_by_key: FastMap<(&str, u32), &DesignRecordHeader> = inputs
-        .headers
-        .iter()
-        .filter_map(|header| Some(((native_stream(&header.id)?, header.record_index), header)))
-        .collect();
+    let headers_by_key = inputs.headers;
     let scopes_by_key: FastMap<(&str, u32), &DesignParameterScope> = inputs
         .scopes
         .iter()
@@ -318,15 +411,19 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     let mut offsets_cache: FastMap<&str, Option<Arc<IndexedRecordOffsets>>> = FastMap::default();
     let mut primary_by_key_cache: FastMap<&str, FastMap<u32, String>> = FastMap::default();
     let mut meta_types_cache: FastMap<&str, Option<Vec<(String, u32)>>> = FastMap::default();
+    let mut component_histories = ComponentHistories::default();
+    let mut place_readers: FastMap<&str, Option<limit_places::Reader<'_>>> = FastMap::default();
     let mut body_nodes_cache: FastMap<&str, HashMap<u64, SelectionNodes>> = FastMap::default();
     let mut jobs: Vec<PreparedDerivationJob<'r>> = Vec::new();
 
     for (derivation_index, derivation) in derivations.iter_mut().enumerate() {
         derivation.resolved_source = None;
         derivation.resolved_sketch_source = None;
+        derivation.datum_source = None;
         derivation.sibling_candidates.clear();
         derivation.sibling_occurrence_records.clear();
         derivation.assumed_source = None;
+        derivation.source_places = None;
         let Some(derivation_stream) = native_stream(&derivation.id) else {
             continue;
         };
@@ -435,6 +532,14 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                     record_id,
                     owner_sketch_reference,
                 });
+            } else if group.frame.auxiliary_records.is_empty() {
+                derivation.datum_source =
+                    named_design_record(bytes, offsets, meta_types, member_header).map(
+                        |entity_record_index| SketchDerivationDatumSource {
+                            member_record_index: member_index,
+                            entity_record_index,
+                        },
+                    );
             }
             continue;
         }
@@ -482,6 +587,28 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             siblings.retain(|(history_index, _)| *history_index != entering.0);
             siblings.insert(0, entering);
         }
+        let mut component = if group.frame.auxiliary_records.is_empty() {
+            None
+        } else {
+            if !place_readers.contains_key(stream) {
+                place_readers.insert(stream, limit_places::Reader::open(scan, stream)?);
+            }
+            let places = place_readers
+                .get(stream)
+                .and_then(Option::as_ref)
+                .and_then(|reader| {
+                    let places = reader.places(&group)?;
+                    match reader.names(&group, &places.target) {
+                        Some(false) => None,
+                        named => Some((places, named.is_none())),
+                    }
+                });
+            let states = primary.iter().chain(&siblings).copied().collect::<Vec<_>>();
+            places.and_then(|places| {
+                let held = (inputs, &mut component_histories);
+                SourceComponent::of(places, stream, held, &states)
+            })
+        };
 
         if member_guid.eq_ignore_ascii_case(BODY_SELECTION_GUID) {
             let Some([node]) = node else {
@@ -532,6 +659,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                     creator_state,
                 },
                 results: None,
+                component,
             });
             continue;
         }
@@ -560,7 +688,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         else {
             continue;
         };
-        let results = result_records.of(stream, derivation)?;
+        let from_sketch = component
+            .as_ref()
+            .map_or(Transform::identity(), |component| component.from_sketch);
+        let results = result_records.of(stream, derivation, from_sketch)?;
         let locators = if siblings.len() >= 2 || results.is_some() {
             aux_occurrence_records(
                 scan,
@@ -572,7 +703,13 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         } else {
             None
         };
-        let results = placed_results(results, locators.as_ref());
+        let results = if let Some(component) = &mut component {
+            component.in_place = component.from_sketch == Transform::identity()
+                && locators.as_ref().is_some_and(|locators| locators.complete);
+            results
+        } else {
+            placed_results(results, locators.as_ref())
+        };
         let compact_occurrence_records = locators.map(|locators| locators.occurrences);
         jobs.push(PreparedDerivationJob {
             derivation_index,
@@ -598,6 +735,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                 first_kind: first_recipe.kind,
             },
             results,
+            component,
         });
     }
 
@@ -754,13 +892,17 @@ pub(super) fn finish_sketch_derivation_sources(
 
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
         let mut read = Vec::new();
-        read.extend(primary_outcome.transpose()?);
+        if let (Some((history, _)), Some(outcome)) = (job.primary, primary_outcome) {
+            read.push((history, outcome?));
+        }
         if let Some(mut candidates) = sibling_outcomes.remove(&job_idx) {
             candidates.sort_unstable_by_key(|(sib_rank, _)| *sib_rank);
-            for (_, outcome) in candidates {
-                read.push(outcome?);
+            for (sib_rank, outcome) in candidates {
+                read.push((job.siblings[sib_rank].0, outcome?));
             }
         }
+        job.keep_component(&mut read);
+        let read = read.into_iter().map(|(_, finding)| finding).collect();
         let states = job.states_known.then_some(1 + job.siblings.len());
         let findings = state_findings(read, states);
         let source = |hit: SourceHit, projected: bool| SketchDerivationResolvedSource {
@@ -776,6 +918,7 @@ pub(super) fn finish_sketch_derivation_sources(
         let derivation = &mut derivations[job.derivation_index];
         match choose_source(findings, job.entering) {
             SourceChoice::Stated(hit) => {
+                derivation.source_places = job.places_of(hit);
                 derivation.resolved_source = Some(source(hit, projected_jobs[job_idx]));
             }
             SourceChoice::Candidates(hits) => {
@@ -786,9 +929,15 @@ pub(super) fn finish_sketch_derivation_sources(
                 }
             }
             SourceChoice::Assumed(hit) => {
+                derivation.source_places = job.places_of(hit);
                 derivation.assumed_source = Some(SketchDerivationAssumedSource {
                     source: source(hit, false),
-                    occurrence_records: job.compact_occurrence_records.clone().unwrap_or_default(),
+                    occurrence_records: job
+                        .compact_occurrence_records
+                        .clone()
+                        .filter(|_| job.component.as_ref().is_none_or(|held| held.in_place))
+                        .unwrap_or_default(),
+                    of_first_operand: hit.of_first_operand,
                 });
             }
             SourceChoice::Native => {}
@@ -875,6 +1024,9 @@ struct SourceHit {
     state_id: i64,
     slot: i64,
     every_name: bool,
+    /// Whether another operand of the recipe names a face that the solved
+    /// results do not rule out.
+    of_first_operand: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -882,6 +1034,7 @@ pub(crate) struct SourceEntity {
     pub(super) kind: SketchDerivationEntityKind,
     pub(super) slot: i64,
     pub(super) every_name: bool,
+    of_first_operand: bool,
 }
 
 impl SourceEntity {
@@ -890,6 +1043,7 @@ impl SourceEntity {
             kind,
             slot,
             every_name: false,
+            of_first_operand: false,
         }
     }
 }
@@ -987,6 +1141,7 @@ impl<'a> ResultRecords<'a> {
         &self,
         stream: &str,
         derivation: &SketchDerivation,
+        from_sketch: Transform,
     ) -> Result<Option<SolvedResults>, CodecError> {
         if !derivation.projects_onto_sketch_plane() {
             return Ok(None);
@@ -1000,6 +1155,7 @@ impl<'a> ResultRecords<'a> {
             return Ok(None);
         };
         let Some(frame) = placement_frame(placement, self.foot_origin.contains(&placement.id))
+            .and_then(|frame| frame.moved(from_sketch))
         else {
             return Ok(None);
         };
@@ -1270,6 +1426,30 @@ fn resolve_direct_selection_member(
             resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal)
         },
     )
+}
+
+/// The record of the Design stream that the nested identity of a direct
+/// persistent selection names.
+fn named_design_record(
+    bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    member_header: &DesignRecordHeader,
+) -> Option<u32> {
+    let targets = parse_direct_selection_targets(bytes, member_header)?;
+    let (start, end) = unique_typed_frame(
+        offsets,
+        meta_types,
+        bytes.len(),
+        targets.identity,
+        TRACKED_ENTITY_IDENTITY_TYPE_GUID,
+        0,
+    )?;
+    let identity = empty_prologue_end(bytes, start)?;
+    if end.checked_sub(identity) != Some(size_of::<u64>()) {
+        return None;
+    }
+    u32::try_from(View::u64_le_at(bytes, identity)?).ok()
 }
 
 fn may_precede(
@@ -1581,8 +1761,7 @@ fn placed_results(
 /// sibling candidates to the referenced component's B-rep history.
 ///
 /// Groups that carry a 190-byte transform locator (or any unparsed auxiliary
-/// record) return `None` so rotated/translated occurrence projections are never
-/// bound without an explicit `Pick.context`.
+/// record) return `None`: [`SourceComponent`] compares their sources.
 fn aux_occurrence_records<'a>(
     scan: &'a ContainerScan<'a>,
     (entry_name, bytes, stream): (&'a str, &'a [u8], &'a str),
@@ -1880,6 +2059,10 @@ fn picked(
         _ if exhausted => Some(Finding::Open),
         ResultPick::NoMatch => None,
         ResultPick::One(slot) => Some(Finding::Assumed(SourceEntity::new(kind, slot))),
+        ResultPick::OfFirstOperand(slot) => Some(Finding::Assumed(SourceEntity {
+            of_first_operand: true,
+            ..SourceEntity::new(kind, slot)
+        })),
         ResultPick::Open => Some(Finding::Open),
     }
 }
@@ -1926,13 +2109,10 @@ fn pick_from_results<'a>(
         .get(topology, VertexBoundaryIndex::new);
     let budget = WorkBudget::new(MAX_RESULT_COMPARISONS);
     match kind {
-        ResultPickKind::Face => results.face(
-            &faces,
-            &topology.faces.to_vec(),
-            &boundaries.boundaries,
-            traces,
-            &budget,
-        ),
+        ResultPickKind::Face => {
+            let own = first_operand(references).len();
+            results.face((&faces, own), &boundaries.boundaries, traces, &budget)
+        }
         ResultPickKind::Edge => {
             let edges = named_slots(
                 references,
@@ -2446,6 +2626,7 @@ mod tests {
     }
 
     const SKETCH: u32 = 1500;
+    const PLACEMENT: u32 = 9;
     const GROUP: u32 = 1510;
     const SELECTION: u32 = 1520;
     const BODY_NODE: u32 = 1540;
@@ -2453,7 +2634,23 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
-        use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+        projected_archive(flag, &[("7", 700)], &[NO_COMPONENT], [None; 2], |_| {})
+    }
+
+    /// A context GUID that names no component of a fixture.
+    const NO_COMPONENT: &str = "66666666-7777-8888-9999-AAAAAAAAAAAA";
+
+    /// A projection whose edge recipe has one prefix operand for each of `names`
+    /// and whose member stores `contexts`.
+    fn projected_archive(
+        flag: u8,
+        names: &[(&str, u32)],
+        contexts: &[&str],
+        locators: [Option<u32>; 2],
+        append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+    ) -> Vec<u8> {
+        use crate::test_support::{lp_utf16, push_reference_u64};
+        use cadmpeg_test_support::bytes::push_lp;
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
         let words = |out: &mut Vec<u8>, words: &[u32]| {
             for word in words {
@@ -2465,20 +2662,24 @@ mod tests {
             RECIPE_SELECTION_GUID,
             "6144EA59-3ACA-4172-9F14-A6531E94D69B",
         );
-        crate::test_support::operand_records::append_group(
+        crate::test_support::operand_records::append_group_with_locators(
             &mut records,
             SKETCH,
             GROUP,
             0x81,
             SELECTION,
+            locators,
         );
+        append(&mut records);
 
         let mut selection = vec![0; 11];
         selection.push(flag);
         push_reference_u64(&mut selection, u64::from(SELECTION + 3));
-        words(&mut selection, &[1]);
-        lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
-        lp_utf16(&mut selection, "66666666-7777-8888-9999-AAAAAAAAAAAA");
+        words(&mut selection, &[u32::try_from(contexts.len()).unwrap()]);
+        for context in contexts {
+            lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
+            lp_utf16(&mut selection, context);
+        }
         words(&mut selection, &[2, 0, 0, 1]);
         push_reference_u64(&mut selection, u64::from(BODY_NODE));
         records.append((RECIPE_SELECTION_GUID, 3), SELECTION, &selection, &[]);
@@ -2486,12 +2687,17 @@ mod tests {
             records.append_unpaired(COMPANION, nested, &[0; 10]);
         }
         let mut recipe = vec![0; 10];
-        words(&mut recipe, &[1, 3, 1]);
-        words(&mut recipe, &[1]);
-        lp_ascii(&mut recipe, "7");
-        words(&mut recipe, &[7, 1, 700, 0]);
+        words(&mut recipe, &[1, 3, u32::try_from(names.len()).unwrap()]);
+        for (token, design_reference) in names {
+            words(&mut recipe, &[1]);
+            push_lp(&mut recipe, token);
+            words(
+                &mut recipe,
+                &[token.parse().unwrap(), 1, *design_reference, 0],
+            );
+        }
         words(&mut recipe, &[0]);
-        lp_ascii(&mut recipe, "edge_recipe_data");
+        push_lp(&mut recipe, "edge_recipe_data");
         words(&mut recipe, &[u32::MAX; 2]);
         records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
         records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);
@@ -2524,6 +2730,23 @@ mod tests {
         histories: &[AsmHistory],
         geometry: Option<&SketchCurveGeometry>,
     ) -> Option<(String, i64, bool)> {
+        let archive = projected_edge_archive(flag);
+        let source =
+            resolved_derivation(&archive, scopes, histories, geometry, None).resolved_source?;
+        assert_eq!(
+            (source.entity_kind, source.slot, source.member_record_index),
+            (SketchDerivationEntityKind::Edge, 100, SELECTION)
+        );
+        Some((source.brep_source?, source.state_id, source.history_assumed))
+    }
+
+    fn resolved_derivation(
+        archive: &[u8],
+        scopes: &[u32],
+        histories: &[AsmHistory],
+        geometry: Option<&SketchCurveGeometry>,
+        component: Option<&DesignComponentNamingSpace>,
+    ) -> SketchDerivation {
         let scan_source = |scan: &ContainerScan<'_>| {
             let entry = scan
                 .entries
@@ -2577,6 +2800,8 @@ mod tests {
                     byte_offset: u64::try_from(frame.start).unwrap(),
                 })
                 .collect();
+            let header_index =
+                crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
             recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
             let scope_histories: HashMap<String, String> = histories
@@ -2599,14 +2824,16 @@ mod tests {
                 results: vec![Some(1)],
                 resolved_source: None,
                 resolved_sketch_source: None,
+                datum_source: None,
                 sibling_candidates: Vec::new(),
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
+                source_places: None,
             }];
             let curve = SketchCurveIdentity {
                 id: format!("{stream}:curve#1"),
                 record_index: 1,
-                owner_reference: Some(SKETCH),
+                owner_reference: Some(PLACEMENT),
                 geometry_group: None,
                 class_tag: "375".to_owned().try_into().unwrap(),
                 byte_offset: 0,
@@ -2620,8 +2847,16 @@ mod tests {
                 construction: Some(false),
                 fixed: Some(false),
             };
-            let (mut placement, _) = crate::design::test_support::placed_sketch(2, SKETCH, 9);
+            let (mut placement, _) =
+                crate::design::test_support::placed_sketch(2, SKETCH, u64::from(PLACEMENT));
             placement.id = format!("{stream}:placement#2");
+            let naming_spaces = component
+                .map(|space| DesignComponentNamingSpace {
+                    id: format!("{stream}:component-naming-space#20"),
+                    ..space.clone()
+                })
+                .into_iter()
+                .collect::<Vec<_>>();
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             resolve_sketch_derivation_sources(
                 &ctx,
@@ -2630,7 +2865,7 @@ mod tests {
                 &SourceResolutionInputs {
                     scopes: &scopes,
                     timelines: &crate::design::test_support::synthetic_feature_timelines(&scopes),
-                    headers: &headers,
+                    headers: &header_index,
                     recipes: &recipes,
                     histories,
                     scope_histories: &scope_histories,
@@ -2639,17 +2874,102 @@ mod tests {
                     sketch_placements: &[placement],
                     foot_origins: &BTreeSet::new(),
                     linear_tolerance: 1.0e-6,
+                    naming_spaces: &naming_spaces,
                 },
             )
             .unwrap();
-            let source = derivations.remove(0).resolved_source?;
-            assert_eq!(
-                (source.entity_kind, source.slot, source.member_record_index),
-                (SketchDerivationEntityKind::Edge, 100, SELECTION)
-            );
-            Some((source.brep_source?, source.state_id, source.history_assumed))
+            derivations.remove(0)
         };
-        crate::test_support::zip_fixture::with_scan(&projected_edge_archive(flag), scan_source)
+        crate::test_support::zip_fixture::with_scan(archive, scan_source)
+    }
+
+    fn direct_pick_archive(
+        identity: (&'static str, u32),
+        body: &[u8],
+        locators: [Option<u32>; 2],
+    ) -> Vec<u8> {
+        use crate::test_support::{lp_utf16, push_reference_u64};
+        let mut records = crate::test_support::record_archive::RecordArchive::new();
+        records.derive(
+            DIRECT_SELECTION_GUID,
+            "6144EA59-3ACA-4172-9F14-A6531E94D69B",
+        );
+        crate::test_support::operand_records::append_group_with_locators(
+            &mut records,
+            SKETCH,
+            GROUP,
+            0x81,
+            SELECTION,
+            locators,
+        );
+        let mut selection = vec![0; 10];
+        push_reference_u64(&mut selection, u64::from(SELECTION + 3));
+        selection.extend_from_slice(&1_u32.to_le_bytes());
+        lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
+        lp_utf16(&mut selection, "66666666-7777-8888-9999-AAAAAAAAAAAA");
+        for word in [2_u32, 0, 1] {
+            selection.extend_from_slice(&word.to_le_bytes());
+        }
+        push_reference_u64(&mut selection, u64::from(SELECTION + 4));
+        records.append((DIRECT_SELECTION_GUID, 1), SELECTION, &selection, &[]);
+        records.append_unpaired(identity, SELECTION + 3, body);
+        records.append_unpaired(
+            ("CC54ECA5-0000-4000-8000-000000000001", 0),
+            SELECTION + 4,
+            &[0; 10],
+        );
+        let smbh = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
+        records.finish(&smbh, SKETCH)
+    }
+
+    /// f3d.md: the compact tracked identity stores one u64 at offset 21, after
+    /// ten zero bytes, and ends there.
+    #[test]
+    fn a_direct_pick_names_the_record_of_its_compact_tracked_identity() {
+        const NAMED: u32 = 77;
+        const TRACKED: &str = TRACKED_ENTITY_IDENTITY_TYPE_GUID;
+        let named = |identity: u64, tail: &[u8]| {
+            let mut body = vec![0; 10];
+            body.extend_from_slice(&identity.to_le_bytes());
+            body.extend_from_slice(tail);
+            body
+        };
+        for (label, class, body, expected) in [
+            (
+                "compact",
+                (TRACKED, 0),
+                named(NAMED.into(), &[]),
+                Some(NAMED),
+            ),
+            ("longer", (TRACKED, 0), named(NAMED.into(), &[0; 8]), None),
+            (
+                "another version",
+                (TRACKED, 1),
+                named(NAMED.into(), &[]),
+                None,
+            ),
+            (
+                "another type",
+                ("CC54ECA5-0000-4000-8000-000000000002", 0),
+                named(NAMED.into(), &[]),
+                None,
+            ),
+            ("no record index", (TRACKED, 0), named(1 << 32, &[]), None),
+        ] {
+            let archive = direct_pick_archive(class, &body, [None; 2]);
+            let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
+            assert_eq!(
+                derivation
+                    .datum_source
+                    .map(|source| (source.member_record_index, source.entity_record_index)),
+                expected.map(|record| (SELECTION, record)),
+                "{label}"
+            );
+        }
+        let located = [Some(1560), Some(1570)];
+        let archive = direct_pick_archive((TRACKED, 0), &named(NAMED.into(), &[]), located);
+        let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
+        assert_eq!(derivation.datum_source, None);
     }
 
     #[test]

@@ -138,20 +138,29 @@ impl<'a> NamedRecords<'a> {
         self.record(&record.entity.object_graph, record.fields().entity(name)?)
     }
 
+    pub(crate) fn resolve_member_ids(
+        &self,
+        ctx: &DecodeContext<'_>,
+        graph: &str,
+        ids: impl ExactSizeIterator<Item = Option<u32>>,
+        operation: &'static str,
+    ) -> Result<Vec<Option<&NamedRecord<'a>>>, CodecError> {
+        ctx.charge_entities(u64_from_index(ids.len()), operation)?;
+        Ok(ids.map(|id| self.record(graph, id?)).collect())
+    }
+
     pub(crate) fn members(
         &self,
         ctx: &DecodeContext<'_>,
         record: &NamedRecord<'_>,
     ) -> Result<Vec<Option<&NamedRecord<'a>>>, CodecError> {
         let members = record.fields().list(FEATURE_LIST_FIELD).unwrap_or_default();
-        ctx.charge_entities(
-            u64_from_index(members.len()),
+        self.resolve_member_ids(
+            ctx,
+            &record.entity.object_graph,
+            members.iter().copied().map(Some),
             "resolve CATIA feature member list",
-        )?;
-        Ok(members
-            .iter()
-            .map(|entity_id| self.record(&record.entity.object_graph, *entity_id))
-            .collect())
+        )
     }
 }
 

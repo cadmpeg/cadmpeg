@@ -53,6 +53,14 @@ fn decoded_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> DecodeResu
     ))
 }
 
+fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
+
 pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     decoded_history(keywords, classes).ir().clone()
 }
@@ -1836,6 +1844,7 @@ mod revolve;
 mod rollback;
 mod scene_lights;
 mod short_guide;
+mod sketch_groups;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;

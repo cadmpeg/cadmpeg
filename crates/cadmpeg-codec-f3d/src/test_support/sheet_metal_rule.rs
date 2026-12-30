@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal rule records in the layout of `docs/formats/f3d.md` §3.1.
 
-use super::{indexed_header, lp_ascii, lp_utf16};
+use super::{indexed_header, lp_utf16};
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) const RULE_GUID: &str = "B42ED662-8999-4C1B-A744-759D1D446D55";
 pub(crate) const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";
@@ -76,7 +77,7 @@ impl Rule {
         let uuid = "00000000-0000-0000-0000-000000000000";
         if self.version == 1 {
             for _ in 0..5 {
-                lp_ascii(&mut bytes, uuid);
+                push_lp(&mut bytes, uuid);
             }
         }
         bytes.extend(two_bend_placement.to_le_bytes());

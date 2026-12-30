@@ -961,12 +961,7 @@ pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<Composit
 }
 
 fn valid_intersection_references(references: [u32; 6]) -> bool {
-    let chart_with_optional_terms =
-        references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    references.iter().all(|reference| *reference != 0)
-        && (chart_with_optional_terms || null_witness)
-        && (references[0] > 1 || references[1] > 1)
+    references.iter().all(|reference| *reference != 0) && (references[0] > 1 || references[1] > 1)
 }
 
 impl Graph {
@@ -1130,9 +1125,7 @@ impl Graph {
 }
 
 /// Whether `value` is the null real of the format.
-fn is_null_real(value: f64) -> bool {
-    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
-}
+use crate::records::fields::is_null_real;
 
 /// The profile bounds that a `SPUN_SURF` states with `start_param` and
 /// `end_param`: none where one is null or not finite, or where both are the

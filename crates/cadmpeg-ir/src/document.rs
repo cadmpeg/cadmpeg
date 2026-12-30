@@ -960,6 +960,21 @@ pub fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
     arena_registry!(lengths)
 }
 
+#[doc(hidden)]
+pub fn truncate_arenas(ir: &mut CadIr, lengths: &[usize; MODEL_ARENA_COUNT]) {
+    let mut lengths = lengths.iter().copied();
+    macro_rules! truncate {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {{
+            $(
+                if let Some(length) = lengths.next() {
+                    ir.$home.$field.truncate(length);
+                }
+            )*
+        }};
+    }
+    arena_registry!(truncate);
+}
+
 arena_registry!(assert_entity_schemas);
 every_arena_registry!(assert_arena_records);
 every_arena_registry!(declare_document_arenas);
@@ -1822,44 +1837,49 @@ impl CadIr {
                 })
                 .collect::<BTreeMap<_, _>>()
         });
-        macro_rules! append_and_admit {
-            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {{
-                $(let $field = self.$home.$field.len();)*
-                self.geometry.append(geometry);
-                self.model.append(model);
-                for (format, mut namespace) in native.0 {
-                    match self.native.0.entry(format) {
-                        std::collections::btree_map::Entry::Vacant(entry) => { entry.insert(namespace); },
-                        std::collections::btree_map::Entry::Occupied(mut entry) => {
-                            let destination = entry.get_mut().arenas_mut();
-                            for (arena, mut records) in std::mem::take(namespace.arenas_mut()) {
-                                match destination.entry(arena) {
-                                    std::collections::btree_map::Entry::Vacant(entry) => { entry.insert(records); },
-                                    std::collections::btree_map::Entry::Occupied(mut entry) => { entry.get_mut().append(&mut records); },
-                                }
+        let saved = arena_lengths(self);
+        self.geometry.append(geometry);
+        self.model.append(model);
+        for (format, mut namespace) in native.0 {
+            match self.native.0.entry(format) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(namespace);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let destination = entry.get_mut().arenas_mut();
+                    for (arena, mut records) in std::mem::take(namespace.arenas_mut()) {
+                        match destination.entry(arena) {
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                entry.insert(records);
                             }
-                        },
+                            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                                entry.get_mut().append(&mut records);
+                            }
+                        }
                     }
                 }
-                let result = admit(self);
-                if !result.as_ref().is_ok_and(|inner| inner.is_ok()) {
-                    $(self.$home.$field.truncate($field);)*
-                    if let Some(lengths) = &native_lengths {
-                        self.native.0.retain(|format, namespace| {
-                            let Some(arenas) = lengths.get(format) else { return false; };
-                            namespace.arenas_mut().retain(|arena, records| {
-                                let Some(length) = arenas.get(arena) else { return false; };
-                                records.truncate(*length);
-                                true
-                            });
-                            true
-                        });
-                    }
-                }
-                result
-            }};
+            }
         }
-        arena_registry!(append_and_admit)
+        let result = admit(self);
+        if !result.as_ref().is_ok_and(Result::is_ok) {
+            truncate_arenas(self, &saved);
+            if let Some(lengths) = &native_lengths {
+                self.native.0.retain(|format, namespace| {
+                    let Some(arenas) = lengths.get(format) else {
+                        return false;
+                    };
+                    namespace.arenas_mut().retain(|arena, records| {
+                        let Some(length) = arenas.get(arena) else {
+                            return false;
+                        };
+                        records.truncate(*length);
+                        true
+                    });
+                    true
+                });
+            }
+        }
+        result
     }
 
     /// Deserialize the reserved `unknowns` arena for `format`.
@@ -2083,6 +2103,15 @@ impl CadIr {
     #[must_use]
     pub fn entity_count(&self) -> usize {
         self.arenas().entity_count()
+    }
+
+    /// Returns whether any geometry carrier, tessellation, or point cloud was
+    /// transferred into this document.
+    #[must_use]
+    pub fn has_transferred_geometry(&self) -> bool {
+        self.geometry.has_transferred_geometry()
+            || !self.model.tessellations.is_empty()
+            || !self.model.point_clouds.is_empty()
     }
 
     /// Strict parser for tests that refuses any addition to the document.

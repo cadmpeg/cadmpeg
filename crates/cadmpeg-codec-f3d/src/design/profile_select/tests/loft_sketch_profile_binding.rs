@@ -120,7 +120,7 @@ fn binding_with_regions(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
             std::slice::from_ref(&profile_group),
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
         )
         .unwrap()
     });
@@ -179,7 +179,7 @@ fn binding_with_regions(
             &super::super::ProfileGeometryWork::new(),
             scan,
             std::slice::from_mut(&mut profile_group),
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &resolution,
             (&scopes, &mut revolutions),
         )

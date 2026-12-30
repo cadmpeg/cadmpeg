@@ -154,7 +154,7 @@ fn feature_names(
     scan: &crate::container::ContainerScan,
 ) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
     super::feature_names(
-        &super::decode_constructed_plane_entities(scan, &mut super::NamedRecords::default())
+        &super::decode_constructed_plane_entities(scan, &[], &mut super::UnreadPlanes::default())
             .unwrap(),
     )
 }
@@ -177,10 +177,10 @@ fn build_registered_work_planes(
     form: PlaneEntityForm,
     version: u32,
 ) -> Vec<u8> {
-    use crate::test_support::lp_ascii;
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_test_support::bytes::push_lp;
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
 
@@ -204,7 +204,7 @@ fn build_registered_work_planes(
 
         for &(_, entity_id, feature_rec, marker, marked_byte, name) in &stream_planes {
             let offset = bulk.len();
-            lp_ascii(&mut bulk, "256");
+            push_lp(&mut bulk, "256");
             bulk.extend_from_slice(&entity_id.to_le_bytes());
             let (properties, entity_id_at) = form;
             bulk.resize(offset + entity_id_at, 0);
@@ -341,6 +341,62 @@ fn work_plane_feature_name_isolated_by_stream() {
     });
 }
 
+#[test]
+fn a_plane_entity_with_the_wrong_id_suffix_reports_an_undecoded_name() {
+    use std::io::{Cursor, Read, Write};
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let archive = build_work_plane_test_archive(
+        &[(stream, 405, 407, [0, 1], 1, "Floor")],
+        WITHOUT_PROPERTIES,
+    );
+    let needle: Vec<u8> = "0_405".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut reader = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
+    let mut rebuilt = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    let mut patched = 0usize;
+    for i in 0..reader.len() {
+        let mut entry = reader.by_index(i).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name == stream {
+            let hits: Vec<usize> = data
+                .windows(needle.len())
+                .enumerate()
+                .filter(|(_, window)| *window == needle.as_slice())
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(hits.len(), 1);
+            data[hits[0] + needle.len() - 2] = b'6';
+            patched += 1;
+        }
+        rebuilt.start_file(name, stored).unwrap();
+        rebuilt.write_all(&data).unwrap();
+    }
+    assert_eq!(patched, 1);
+    let archive = rebuilt.finish().unwrap().into_inner();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let mut unread = super::UnreadPlanes::default();
+        let entities = super::decode_constructed_plane_entities(scan, &[], &mut unread).unwrap();
+        assert!(entities.is_empty());
+        assert_eq!(unread.unreadable_body.unknown.count(), 1);
+        assert!(unread.unreadable_body.not_origin.is_empty());
+        assert!(unread.refused_type.unknown.is_empty());
+        assert!(unread.refused_type.not_origin.is_empty());
+        assert!(unread.unscoped_named.is_empty());
+        let mut scope = named_plane_scope(stream);
+        let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
+        assert_eq!(scope.display_name, None);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
+                .note("")
+                .code
+        );
+    });
+}
+
 fn named_plane_scope(
     stream: &str,
 ) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
@@ -373,7 +429,7 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     });
 
     let mut bulk = Vec::new();
-    crate::test_support::lp_ascii(&mut bulk, "256");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&406u64.to_le_bytes());
 
     let meta_bytes = design_metastream_with_records(
@@ -398,6 +454,14 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     let archive = design_stream_archive(stream, &bulk, &meta_bytes);
 
     with_scan(&archive, |scan| {
+        let mut unread = super::UnreadPlanes::default();
+        let entities = super::decode_constructed_plane_entities(scan, &[], &mut unread).unwrap();
+        assert!(entities.is_empty());
+        assert_eq!(unread.refused_type.unknown.count(), 1);
+        assert!(unread.refused_type.not_origin.is_empty());
+        assert!(unread.unreadable_body.unknown.is_empty());
+        assert!(unread.unreadable_body.not_origin.is_empty());
+        assert!(unread.unscoped_named.is_empty());
         let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
         assert_eq!(losses.len(), 1);
@@ -546,4 +610,120 @@ fn a_member_run_sketch_on_a_foot_origin_plane_keeps_its_stored_origin() {
         foot.into_iter().collect::<Vec<_>>(),
         [sketches[0].id.clone()]
     );
+}
+
+#[test]
+fn an_origin_plane_entity_reports_no_undecoded_display_name_loss() {
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use crate::test_support::zip_fixture::with_scan;
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
+    use std::io::{Cursor, Write};
+    use zip::CompressionMethod;
+
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let meta_stream = "FusionAssetName[Active]/Design1/MetaStream.dat";
+    let mut record = Vec::new();
+    record.extend_from_slice(&3u32.to_le_bytes());
+    record.extend_from_slice(b"256");
+    record.extend_from_slice(&10u32.to_le_bytes());
+    record.extend_from_slice(&[0; 9]);
+    record.push(0); // no property block
+    record.extend_from_slice(&0u32.to_le_bytes()); // plane_kind
+    record.extend_from_slice(&0.25f64.to_le_bytes());
+    record.extend_from_slice(&0.25f64.to_le_bytes());
+    record.push(0);
+    record.extend_from_slice(&[0; 72]); // origin, u_direction, v_direction
+    record.extend_from_slice(&2.0f64.to_le_bytes());
+    record.extend_from_slice(&2.0f64.to_le_bytes());
+    record.extend_from_slice(&[0; 5]);
+    record.extend_from_slice(&u32::MAX.to_le_bytes());
+    record.push(1);
+    crate::test_support::lp_utf16(&mut record, "XY");
+    record.extend_from_slice(&[0, 0, 1]);
+    record.extend_from_slice(&[0; 8]);
+    let metastream = design_metastream_with_records(
+        &[(
+            super::WORK_PLANE_FEATURE_NAME_TYPE_GUID,
+            super::WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID,
+            super::WORK_PLANE_FEATURE_NAME_VERSION,
+            DESIGN_MODULE_GEOMETRY,
+            &[10],
+        )],
+        &[(10, 0)],
+    );
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(meta_stream, stored).unwrap();
+    zip.write_all(&metastream).unwrap();
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&record).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+
+    let types = crate::test_support::origin_types::origin_design_types(
+        &cadmpeg_f3d_native::ids::native_scope(meta_stream),
+        7,
+    );
+    with_scan(&archive, |scan| {
+        let losses = super::bind_constructed_planes(scan, &mut [], &types);
+        assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    });
+}
+
+#[test]
+fn a_version_zero_plane_entity_with_a_null_scope_reports_no_loss() {
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use crate::test_support::zip_fixture::with_scan;
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
+    use std::io::{Cursor, Write};
+    use zip::CompressionMethod;
+
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let meta_stream = "FusionAssetName[Active]/Design1/MetaStream.dat";
+    let mut record = Vec::new();
+    record.extend_from_slice(&3u32.to_le_bytes());
+    record.extend_from_slice(b"256");
+    record.extend_from_slice(&560u32.to_le_bytes());
+    record.extend_from_slice(&[0; 9]);
+    record.push(0); // no property block
+    record.extend_from_slice(&[0; 105]); // version-0 plane geometry
+    record.extend_from_slice(&1u32.to_le_bytes()); // ordinal
+    record.extend_from_slice(&[0; 5]);
+    record.push(0); // null scope reference
+    record.extend_from_slice(&[0; 21]);
+    record.extend_from_slice(&1.0f32.to_le_bytes());
+    record.extend_from_slice(&1.0f32.to_le_bytes());
+    record.extend_from_slice(&[0; 5]);
+    crate::test_support::push_reference_u64(&mut record, 169);
+    let metastream = design_metastream_with_records(
+        &[(
+            super::WORK_PLANE_FEATURE_NAME_TYPE_GUID,
+            super::WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID,
+            super::PLANE_ENTITY_VERSION_WITHOUT_ID,
+            DESIGN_MODULE_GEOMETRY,
+            &[560],
+        )],
+        &[(560, 0)],
+    );
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(meta_stream, stored).unwrap();
+    zip.write_all(&metastream).unwrap();
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&record).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+
+    with_scan(&archive, |scan| {
+        let mut unread = super::UnreadPlanes::default();
+        let entities = super::decode_constructed_plane_entities(scan, &[], &mut unread).unwrap();
+        assert!(entities.is_empty());
+        assert!(unread.refused_type.unknown.is_empty());
+        assert!(unread.unreadable_body.unknown.is_empty());
+        assert!(unread.unscoped_named.is_empty());
+        let losses = super::bind_constructed_planes(scan, &mut [], &[]);
+        assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    });
 }

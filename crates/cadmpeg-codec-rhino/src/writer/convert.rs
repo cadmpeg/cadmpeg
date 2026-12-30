@@ -50,6 +50,7 @@ pub(super) struct ConvertedScope {
 pub(super) struct ScopeFindings {
     pub(super) dropped: Vec<(String, String)>,
     pub(super) unjoined: Vec<(Unjoin, String)>,
+    pub(super) unjoined_origins: BTreeMap<String, String>,
     pub(super) rejoined: Vec<(String, f64)>,
     pub(super) split: Vec<EdgeSplit>,
     pub(super) seams: Vec<analytic_pcurves::band::Seam>,
@@ -1160,7 +1161,7 @@ impl CopyIds {
     }
 }
 
-fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
+fn unjoin_unpaired_uses(ir: &mut CadIr) -> (Vec<(Unjoin, String)>, BTreeMap<String, String>) {
     let geometry = &mut ir.geometry;
     let mut uses = BTreeMap::<String, Vec<usize>>::new();
     for (index, coedge) in geometry.coedges.iter().enumerate() {
@@ -1176,6 +1177,7 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
         .collect::<HashMap<_, _>>();
     let mut minted = CopyIds::new(geometry.edges.iter().map(|edge| edge.id.as_str()));
     let mut unjoined = Vec::new();
+    let mut origins = BTreeMap::new();
     let mut copies = Vec::new();
     for (edge, uses) in uses {
         let reason = match uses[..] {
@@ -1206,6 +1208,7 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
             continue;
         };
         for (&index, id) in uses[1..].iter().zip(ids) {
+            origins.insert(id.as_str().to_owned(), edge.clone());
             let mut copy = source.clone();
             copy.id = id.clone();
             copies.push(copy);
@@ -1218,7 +1221,7 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
         unjoined.push((reason, edge));
     }
     geometry.edges.extend(copies);
-    unjoined
+    (unjoined, origins)
 }
 
 fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
@@ -1334,14 +1337,28 @@ fn split_gapped_edges(
     };
     let mut splits = Vec::new();
     for edge in edges {
-        let Some(cuts) = edge_cuts(ctx, compounds, ir, &edge) else {
-            continue;
-        };
-        let Some(trims) = trim_cuts(ctx, ir, &edge, &cuts)? else {
-            continue;
-        };
-        let Some(plan) = plan_split(ir, &edge, &cuts, &trims) else {
-            continue;
+        let plan = {
+            let records = TopologyRecords::new(&ir.geometry);
+            let mut edge_coedges = BTreeMap::<&str, Vec<&Coedge>>::new();
+            for coedge in &ir.geometry.coedges {
+                edge_coedges
+                    .entry(coedge.edge.as_str())
+                    .or_default()
+                    .push(coedge);
+            }
+            let Some(cuts) = edge_cuts(ctx, compounds, ir, &records, &edge) else {
+                continue;
+            };
+            let used = edge_coedges
+                .get(edge.as_str())
+                .map_or(&[][..], Vec::as_slice);
+            let Some(trims) = trim_cuts(ctx, &records, used, &cuts)? else {
+                continue;
+            };
+            let Some(plan) = plan_split(ir, &records, used, &edge, &cuts, &trims) else {
+                continue;
+            };
+            plan
         };
         let geometry = &mut ir.geometry;
         for loop_ in plan.loops {
@@ -1389,17 +1406,11 @@ fn edge_cuts(
     ctx: &DecodeContext<'_>,
     compounds: &CompoundIndex<'_>,
     ir: &CadIr,
+    records: &TopologyRecords<'_>,
     edge: &str,
 ) -> Option<EdgeCuts> {
-    let geometry = &ir.geometry;
-    let source = geometry
-        .edges
-        .iter()
-        .find(|source| source.id.as_str() == edge)?;
-    let curve = geometry
-        .curves
-        .iter()
-        .find(|curve| Some(&curve.id) == source.curve())?;
+    let source = records.edges(edge)?;
+    let curve = records.curves(source.curve()?.as_str())?;
     let joint = compounds.joint(curve)?;
     let range = source.param_range()?.get();
     let tolerance = super::stated_write_tolerance(source.tolerance, ir);
@@ -1429,35 +1440,24 @@ fn edge_cuts(
 
 fn trim_cuts(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    edge: &str,
+    records: &TopologyRecords<'_>,
+    used: &[&Coedge],
     cuts: &EdgeCuts,
 ) -> Result<Option<TrimCuts>, ResourceLimit> {
     use cadmpeg_ir::topology::Sense;
 
-    let geometry = &ir.geometry;
     let mut parameters = BTreeMap::new();
     let mut apart = vec![0.0_f64; cuts.gaps.len()];
-    for coedge in geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge.as_str() == edge)
-    {
-        let Some(face_surface) = geometry
-            .loops
-            .iter()
-            .find(|loop_| loop_.id == coedge.owner_loop)
-            .and_then(|loop_| geometry.faces.iter().find(|face| face.id == loop_.face))
+    for &coedge in used {
+        let Some(face_surface) = records
+            .loops(coedge.owner_loop.as_str())
+            .and_then(|loop_| records.faces(loop_.face.as_str()))
             .map(|face| &face.surface)
         else {
             return Ok(None);
         };
         for (index, use_) in coedge.pcurves.iter().enumerate() {
-            let Some(pcurve) = geometry
-                .pcurves
-                .iter()
-                .find(|pcurve| pcurve.id == use_.pcurve)
-            else {
+            let Some(pcurve) = records.pcurves(use_.pcurve.as_str()) else {
                 return Ok(None);
             };
             let support = match &pcurve.metadata {
@@ -1466,11 +1466,7 @@ fn trim_cuts(
                 }
                 PcurveMetadata::AsmInline { .. } => face_surface,
             };
-            let Some(surface) = geometry
-                .surfaces
-                .iter()
-                .find(|surface| &surface.id == support)
-            else {
+            let Some(surface) = records.surfaces(support.as_str()) else {
                 return Ok(None);
             };
             let Ok(interval) = use_interval(use_, pcurve, Some(cuts.range)) else {
@@ -1552,20 +1548,20 @@ fn image_distance(
     }
 }
 
-fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Option<SplitPlan> {
+fn plan_split(
+    ir: &CadIr,
+    records: &TopologyRecords<'_>,
+    used: &[&Coedge],
+    edge: &str,
+    cuts: &EdgeCuts,
+    trims: &TrimCuts,
+) -> Option<SplitPlan> {
     use cadmpeg_ir::ids::{CoedgeId, PcurveId, PointId, VertexId};
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{EdgeEnds, Point, Sense, Vertex};
 
-    let geometry = &ir.geometry;
-    let source = geometry
-        .edges
-        .iter()
-        .find(|source| source.id.as_str() == edge)?;
-    let curve = geometry
-        .curves
-        .iter()
-        .find(|curve| Some(&curve.id) == source.curve())?;
+    let source = records.edges(edge)?;
+    let curve = records.curves(source.curve()?.as_str())?;
     let ends = source.ends.as_ref()?;
     let tolerance = super::stated_write_tolerance(source.tolerance, ir);
     let bounds = &cuts.bounds;
@@ -1620,27 +1616,19 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         edges.push(piece);
     }
 
-    let used = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge.as_str() == edge)
-        .collect::<Vec<_>>();
     let piece_coedge =
         |id: &CoedgeId, run: usize| CoedgeId::mint(format!("{}.piece-{run}", id.as_str())).ok();
     let mut coedges = BTreeMap::new();
     let mut pcurves = Vec::new();
     let mut rings = BTreeMap::<&str, Vec<CoedgeId>>::new();
-    for coedge in &used {
+    for coedge in used {
         if !used.iter().any(|other| other.id == coedge.radial_next) {
             return None;
         }
         let forward = coedge.sense == Sense::Forward;
         let mut uses = vec![Vec::new(); piece_ids.len()];
         for (index, use_) in coedge.pcurves.iter().enumerate() {
-            let pcurve = geometry
-                .pcurves
-                .iter()
-                .find(|pcurve| pcurve.id == use_.pcurve)?;
+            let pcurve = records.pcurves(use_.pcurve.as_str())?;
             let parameters = trims
                 .parameters
                 .get(&(coedge.id.as_str().to_owned(), index))?;
@@ -1699,7 +1687,12 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
     }
 
     let mut loops = Vec::new();
-    for loop_ in &geometry.loops {
+    let touched_loops = used
+        .iter()
+        .map(|coedge| coedge.owner_loop.as_str())
+        .collect::<BTreeSet<_>>();
+    for loop_id in touched_loops {
+        let loop_ = records.loops(loop_id)?;
         if !loop_
             .coedges()
             .iter()
@@ -1734,27 +1727,12 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
     }
 
     let taken = |id: &str| {
-        geometry.edges.iter().any(|record| record.id.as_str() == id)
-            || geometry
-                .curves
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .points
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .vertices
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .coedges
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .pcurves
-                .iter()
-                .any(|record| record.id.as_str() == id)
+        records.edges(id).is_some()
+            || records.curves(id).is_some()
+            || records.points(id).is_some()
+            || records.vertices(id).is_some()
+            || records.coedges(id).is_some()
+            || records.pcurves(id).is_some()
     };
     let minted = edges
         .iter()
@@ -1807,7 +1785,7 @@ pub(super) fn convert_scope(
     let mut unshared = ir.clone();
     direct_uses(ctx, ir, &mut unshared)?;
     range_pole_uses(&mut unshared);
-    let unjoined = unjoin_unpaired_uses(&mut unshared);
+    let (unjoined, unjoined_origins) = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;
     let projected = analytic_pcurves::state(ctx, &mut unshared, &origins)?;
@@ -2249,6 +2227,7 @@ pub(super) fn convert_scope(
         findings: ScopeFindings {
             dropped,
             unjoined,
+            unjoined_origins,
             rejoined,
             split,
             seams: projected.seams,

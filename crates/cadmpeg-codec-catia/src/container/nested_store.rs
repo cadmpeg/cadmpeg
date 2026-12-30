@@ -5,6 +5,7 @@
 //! offset and its extent offsets count bytes of that logical stream. The file
 //! can hold the stream in several extents.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use cadmpeg_core::bytes::find_from;
@@ -19,14 +20,31 @@ const EMBEDDED_ENTRY0: u32 = 94;
 const HEADER_FILL: [u8; 8] = [0xff; 8];
 
 pub(crate) fn select(data: &[u8], outer: Option<&InnerDir>) -> Option<InnerDir> {
-    outer
-        .and_then(|outer| catalogued_store(data, outer))
-        .or_else(|| first_exact_store(data))
+    select_status(data, outer).0
+}
+
+pub(crate) fn select_status(data: &[u8], outer: Option<&InnerDir>) -> (Option<InnerDir>, bool) {
+    if let Some(outer) = outer {
+        let (found, bounded) = catalogued_store(data, outer);
+        if found.is_some() {
+            return (found, bounded);
+        }
+        return (first_exact_store(data), bounded);
+    }
+    (first_exact_store(data), false)
 }
 
 pub(super) fn stores<'a>(
     data: &'a [u8],
     outer: &'a InnerDir,
+) -> impl Iterator<Item = InnerDir> + 'a {
+    stores_within(data, outer, None)
+}
+
+fn stores_within<'a>(
+    data: &'a [u8],
+    outer: &'a InnerDir,
+    bounded: Option<&'a Cell<bool>>,
 ) -> impl Iterator<Item = InnerDir> + 'a {
     let budget = WorkBudget::new(data.len());
     let mut seen = HashSet::new();
@@ -35,27 +53,36 @@ pub(super) fn stores<'a>(
         if !seen.insert(extents.clone()) {
             return None;
         }
-        store_in_stream(data, &extents, &budget)
+        store_in_stream(data, &extents, &budget, bounded)
     })
 }
 
-fn catalogued_store(data: &[u8], outer: &InnerDir) -> Option<InnerDir> {
+fn catalogued_store(data: &[u8], outer: &InnerDir) -> (Option<InnerDir>, bool) {
+    let bounded = Cell::new(false);
     let mut first = None;
-    for store in stores(data, outer) {
-        if ["MainDataStream", "SurfacicReps"].into_iter().all(|name| {
-            store
-                .descriptors
-                .iter()
-                .any(|descriptor| descriptor.name == name)
-        }) {
-            return Some(store);
+    for store in stores_within(data, outer, Some(&bounded)) {
+        if [super::STREAM_MAIN_DATA, super::STREAM_SURFACIC_REPS]
+            .into_iter()
+            .all(|name| {
+                store
+                    .descriptors
+                    .iter()
+                    .any(|descriptor| descriptor.name == name)
+            })
+        {
+            return (Some(store), bounded.get());
         }
         first.get_or_insert(store);
     }
-    first
+    (first, bounded.get())
 }
 
-fn store_in_stream(data: &[u8], extents: &LogicalExtents, budget: &WorkBudget) -> Option<InnerDir> {
+fn store_in_stream(
+    data: &[u8],
+    extents: &LogicalExtents,
+    budget: &WorkBudget,
+    bounded: Option<&Cell<bool>>,
+) -> Option<InnerDir> {
     let ranges = || extents.ranges.iter().cloned();
     let head = stream_bytes(data, ranges(), 0..header::LEN + HEADER_FILL.len())?;
     let (words, fill) = head.split_at(header::LEN);
@@ -66,6 +93,9 @@ fn store_in_stream(data: &[u8], extents: &LogicalExtents, budget: &WorkBudget) -
     let start = word(header::DIRECTORY_OFFSET_DELTA)?;
     let end = start.checked_add(word(header::DIRECTORY_LENGTH)?)?;
     if !budget.charge_by(head.len()) || !budget.charge_by(end - start) {
+        if let Some(bounded) = bounded {
+            bounded.set(true);
+        }
         return None;
     }
     let header_offset = extents.ranges.first()?.start;

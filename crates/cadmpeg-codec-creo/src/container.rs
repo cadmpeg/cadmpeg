@@ -312,6 +312,7 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) census: GeomCensus,
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
     pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
+    pub(crate) binary_unit_conflict: bool,
     pub(crate) family_table: Option<FamilyTableRecord>,
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
@@ -418,6 +419,7 @@ pub(crate) struct CurveScan {
     pub(crate) nonvisible_parameters: Vec<CurveParameterRecord>,
     pub(crate) pcurves: Vec<PcurveEndpoints>,
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
+    pub(crate) cap_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
     pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
@@ -516,6 +518,7 @@ pub(crate) struct FeatureScan {
     pub(crate) entity_tables: Vec<FeatureEntityTable>,
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
+    pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -1533,6 +1536,12 @@ pub(crate) fn charge_packed_row_readings(
                     reading.replaced
                 ))
             }
+            surface::KeptRowReading::Overfull { declared } => {
+                crate::loss::CreoLossCode::SurfaceArrayOverfull.note(format!(
+                    "{place} holds {} candidate rows, more than its declared count {declared}; all rows of the frame are withheld",
+                    reading.replaced
+                ))
+            }
         });
     }
 }
@@ -1604,6 +1613,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     all_contours: &mut Vec<SurfaceContourRecord>,
+    unresolved_contours: &mut surface::UnresolvedContourChains,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     (
@@ -1623,7 +1633,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
             section.region,
             rows,
             prototypes,
-            Some(&mut section_contours),
+            Some((&mut section_contours, unresolved_contours)),
             losses,
         )?;
         all_records.extend(decoded.iter().cloned().map(|mut record| {
@@ -2091,13 +2101,21 @@ fn feature_entity_tables(
 }
 
 fn feature_rows(sections: &[ScannedSection<'_>], feature_ids: &BTreeSet<u32>) -> Vec<FeatureRow> {
+    rows_of_streams(sections, feature_ids, feature::rows::rows)
+}
+
+fn rows_of_streams(
+    sections: &[ScannedSection<'_>],
+    feature_ids: &BTreeSet<u32>,
+    decode: impl Fn(&[u8], &BTreeSet<u32>, usize) -> Vec<FeatureRow>,
+) -> Vec<FeatureRow> {
     let mut rows = Vec::new();
     for section in sections
         .iter()
         .filter(|section| section.section.name() == "AllFeatur")
     {
         let section_bytes = section.region;
-        let decoded = feature::rows::rows(section_bytes, feature_ids, section.section.offset());
+        let decoded = decode(section_bytes, feature_ids, section.section.offset());
         rows.extend(decoded);
     }
     rows.as_mut_slice().sort_by_key(|left| left.offset);
@@ -2297,17 +2315,6 @@ fn append_feature_definitions(
     definitions.extend(additions);
 }
 
-fn claimed_definition_owners(definitions: &[FeatureDefinition]) -> BTreeSet<u32> {
-    let mut owners = BTreeSet::new();
-    for id in definitions
-        .iter()
-        .filter_map(|definition| definition.identity.owner_feature_id())
-    {
-        owners.insert(id);
-    }
-    owners
-}
-
 fn feature_geometry_tables(
     rows: &[FeatureRow],
     depdb_rows: &[FeatureRow],
@@ -2331,9 +2338,9 @@ fn feature_affected_ids(
     records
 }
 
-fn section_owner_ranges(
+fn section_owner_ranges<'a>(
     sections: &[ScannedSection<'_>],
-    feature_rows: &[FeatureRow],
+    feature_rows: impl Iterator<Item = &'a FeatureRow>,
 ) -> Result<Vec<(usize, usize)>, CodecError> {
     let mut ranges = Vec::new();
     ranges.extend(
@@ -2759,6 +2766,25 @@ pub(crate) fn scan_bytes<'a>(
                 .collect::<Vec<_>>(),
         ),
     );
+    let shared_legacy_offsets: Vec<usize> = legacy_ascii
+        .map(|framing| {
+            let mut offsets: Vec<usize> =
+                crate::legacy::ObjectTree::new(&framing.persistence.objects)
+                    .shared_offsets()
+                    .collect();
+            offsets.sort_unstable();
+            offsets
+        })
+        .unwrap_or_default();
+    local_work_cap_losses.extend(
+        crate::loss::CreoLossCode::LegacyGeometryUnread.notes_naming(
+            "Legacy object offsets shared by more than one record, so only those objects are withheld",
+            &shared_legacy_offsets
+                .iter()
+                .map(|offset| format!("offset {offset}"))
+                .collect::<Vec<_>>(),
+        ),
+    );
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
@@ -2800,6 +2826,7 @@ pub(crate) fn scan_bytes<'a>(
     .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
     .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let mut unit_heap_conflict = None;
+    let mut binary_unit_conflict = false;
     let principal_unit = match binary_principal_unit_in_sections(sections) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
         BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
@@ -2814,7 +2841,10 @@ pub(crate) fn scan_bytes<'a>(
                 None
             }
         }
-        BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => {
+            binary_unit_conflict = true;
+            None
+        }
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table = legacy_ascii
@@ -2853,6 +2883,12 @@ pub(crate) fn scan_bytes<'a>(
         sections,
     );
     let loop_arrays = loop_array_scan(&loop_array_sections);
+    for frame in loop_arrays.frames.iter().filter(|frame| frame.overfull) {
+        local_work_cap_losses.push(crate::loss::CreoLossCode::LoopArrayOverfull.note(format!(
+            "lo_array frame at byte {} holds more rows than its declared count {}; its rows are withheld",
+            frame.offset, frame.declared_count
+        )));
+    }
     let (nonvisible_rows_per_section, mut nonvisible_surface_rows) =
         charged_surface_rows_per_section(
             nonvisible_geometry_sections.iter(),
@@ -3039,6 +3075,7 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let cross_prototypes_per_section =
         surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
+    let mut unresolved_contour_chains = surface::UnresolvedContourChains::default();
     let mut nonvisible_surface_contours = Vec::new();
     let (nonvisible_params_per_section, nonvisible_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3047,6 +3084,7 @@ pub(crate) fn scan_bytes<'a>(
             &nonvisible_rows_per_section,
             &nonvisible_prototypes_per_section,
             &mut nonvisible_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut surface_contours = Vec::new();
@@ -3057,6 +3095,7 @@ pub(crate) fn scan_bytes<'a>(
             &model_rows_per_section,
             &model_prototypes_per_section,
             &mut surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut cross_section_surface_contours = Vec::new();
@@ -3067,8 +3106,10 @@ pub(crate) fn scan_bytes<'a>(
             &cross_rows_per_section,
             &cross_prototypes_per_section,
             &mut cross_section_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
         |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
@@ -3264,6 +3305,14 @@ pub(crate) fn scan_bytes<'a>(
         );
         two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
+    let cap_chart_pcurves = collect_relocated_records(
+        model_curve_sections
+            .iter()
+            .map(|(offset, section)| (*offset, section)),
+        |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
+        |record| record.offset,
+        |record, base| record.offset += base,
+    )?;
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
     let fc05_cylinder_cap_pairs =
@@ -3293,14 +3342,23 @@ pub(crate) fn scan_bytes<'a>(
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses);
     let feature_operation_states = feature_operation_states(sections);
-    let model_dimensions = collect_section_records(
-        sections
-            .iter()
-            .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData")),
-        feature::dimensions::dimensions,
-        |r| r.offset,
-        |r, b| r.offset += b,
-    );
+    let mut model_dimensions = sections
+        .iter()
+        .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData"))
+        .flat_map(|section| {
+            let base = section.section.offset();
+            let mut rows = feature::dimensions::dimensions_with_losses(
+                section.region,
+                base,
+                &mut local_work_cap_losses,
+            );
+            for row in &mut rows {
+                row.offset += base;
+            }
+            rows
+        })
+        .collect::<Vec<_>>();
+    model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
@@ -3315,6 +3373,11 @@ pub(crate) fn scan_bytes<'a>(
                     .iter()
                     .map(|reference| reference.feature_id),
             ),
+    );
+    let unlisted_feature_rows = rows_of_streams(
+        sections,
+        &candidate_feature_ids,
+        feature::rows::unlisted_rows,
     );
     let mut feature_rows = feature_rows(sections, &candidate_feature_ids);
     feature_rows.retain(|row| {
@@ -3393,25 +3456,25 @@ pub(crate) fn scan_bytes<'a>(
         &mut feature_definitions,
         feature_row_definitions(&feature_rows)?,
     );
+    append_feature_definitions(
+        &mut feature_definitions,
+        feature_row_definitions(&unlisted_feature_rows)?,
+    );
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let claimed_definition_owners = claimed_definition_owners(&feature_definitions);
-    let replay_definitions = feature::definitions::bind_replay_definition_owners(
+    let replay_definitions = feature::definitions::bind_replay_sections(
         raw_replay_definitions,
+        &feature_definitions,
         &feature_entity_tables,
-        &claimed_definition_owners,
-    );
-    let replay_definitions = feature::definitions::bind_definition_owners(
-        replay_definitions,
         &feature_geometry_tables,
-        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let section_owner_ranges = section_owner_ranges(sections, &feature_rows)?;
+    let section_owner_ranges =
+        section_owner_ranges(sections, feature_rows.iter().chain(&unlisted_feature_rows))?;
     let feature_definitions =
         feature::definitions::name_definitions_by_owner(feature::definitions::bind_section_owners(
             feature_definitions,
@@ -3530,6 +3593,14 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
+    let hole_places = crate::uniqueness::exactly_one(
+        sections
+            .iter()
+            .filter(|section| section.section.name() == "FeatDefs"),
+    )
+    .map(|section| crate::feature::hole_places::hole_places(section.region))
+    .unwrap_or_default();
+
     let mut retained_sections = Vec::new();
     for section in all_sections {
         retained_sections.push(section.section);
@@ -3550,6 +3621,7 @@ pub(crate) fn scan_bytes<'a>(
             census,
             principal_unit,
             unit_heap_conflict,
+            binary_unit_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,
@@ -3613,6 +3685,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_parameters: nonvisible_curve_parameters,
             pcurves,
             two_chart_pcurves: two_chart_scan.samples,
+            cap_chart_pcurves,
             angular_two_chart_curve_ids: two_chart_scan.angular_ids,
             legacy_compatible_angular_curve_ids: two_chart_scan.legacy_compatible_ids,
             ambiguous_two_chart_curve_ids: two_chart_scan.ambiguous_ids,
@@ -3660,6 +3733,7 @@ pub(crate) fn scan_bytes<'a>(
             entity_tables: feature_entity_tables,
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
+            hole_places,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
     })

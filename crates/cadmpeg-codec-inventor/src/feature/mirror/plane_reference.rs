@@ -3,8 +3,11 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Vector3;
 
-use crate::feature::{property, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload};
+use crate::feature::{
+    property, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcWorkPlane,
+};
 use crate::pmdc::{content_header, PmDcReference};
 use crate::reader::Cursor;
 
@@ -53,9 +56,29 @@ pub(crate) fn parse(
     )))
 }
 
+/// Distance and normal-direction bound for two work-plane records that give
+/// one plane, in internal centimetres.
+const EPS_PLANE_COINCIDENT: f64 = 1.0e-9;
+
 pub(super) fn reference_form(owner: PmDcReference, target: PmDcReference) -> bool {
     [owner, target]
         .into_iter()
         .all(|reference| reference.qualified() && reference.index() != 0)
         && owner != target
+}
+
+pub(crate) fn same_plane(first: &PmDcWorkPlane, second: &PmDcWorkPlane) -> bool {
+    let normal = |plane: &PmDcWorkPlane| {
+        let u = Vector3::from(plane.u_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
+        let v = Vector3::from(plane.v_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
+        u.cross(v).unit()
+    };
+    let point = |plane: &PmDcWorkPlane| {
+        Vector3::from(plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get))
+    };
+    let (Some(first_normal), Some(second_normal)) = (normal(first), normal(second)) else {
+        return false;
+    };
+    first_normal.cross(second_normal).norm() <= EPS_PLANE_COINCIDENT
+        && second_normal.dot(point(first) - point(second)).abs() <= EPS_PLANE_COINCIDENT
 }

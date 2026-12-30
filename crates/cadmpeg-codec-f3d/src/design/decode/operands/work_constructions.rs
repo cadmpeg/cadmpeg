@@ -4,6 +4,7 @@
 use super::entity_selections::{
     parse_entity_selection_frame, parse_work_point_sketch_point_frame, WorkPointSketchPointFrame,
 };
+use super::face_sources::OperandHeaderIndex;
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
 use crate::design::datum::entity_scopes::EntityScopes;
@@ -36,11 +37,10 @@ use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
-use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub(crate) struct WorkPointCarrierInputs<'a> {
-    pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) edge_operands: &'a [DesignEdgeOperand],
     pub(crate) sketch_points: &'a [SketchPoint],
@@ -54,20 +54,12 @@ pub(crate) fn bind_work_point_input_carriers(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let WorkPointCarrierInputs {
-        headers,
+        headers: header_index,
         recipes,
         edge_operands,
         sketch_points,
         types,
     } = inputs;
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        header_index.insert(key, header);
-    }
     let entity_scopes = EntityScopes::new(scopes);
     for scope in scopes.iter_mut().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPoint
@@ -274,18 +266,11 @@ const RECIPE_RECORD_TYPE_GUID: &str = "7ACC2A03-0261-4879-A14A-A93D661A5BDC";
 pub(crate) fn bind_work_plane_input_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     types: &[SegmentType],
     placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        header_index.insert((stream, header.record_index), header);
-    }
     for scope in scopes.iter_mut() {
         if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
             || scope.work_plane_frame().is_none()
@@ -623,17 +608,10 @@ fn work_plane_path_curve_selection(
 pub(crate) fn bind_hole_location_sketch_points(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     sketch_points: &[SketchPoint],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        header_index.insert((stream, header.record_index), header);
-    }
     for scope in scopes.iter_mut() {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -659,7 +637,7 @@ pub(crate) fn bind_hole_location_sketch_points(
             &entry.name,
             &stream,
             construction,
-            &header_index,
+            header_index,
             sketch_points,
             losses,
         )?;
@@ -672,7 +650,7 @@ pub(super) fn bind_hole_construction_sketch_points(
     entry_name: &str,
     stream: &str,
     construction: &mut DesignHoleConstruction,
-    headers: &HashMap<(&str, u32), &DesignRecordHeader>,
+    headers: &OperandHeaderIndex,
     sketch_points: &[SketchPoint],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -775,10 +753,7 @@ pub(crate) fn placement_reference(
     if placement.record_index != u64::from(*first)
         || fields.ref_type.value != THREE_POINT_REF_TYPE
         || fields.plane_references.count.value != 0
-        || fields
-            .edge_references
-            .as_ref()
-            .is_some_and(|edges| edges.count.value != 0)
+        || fields.names_edges()
         || fields.values.count.value != 0
     {
         return None;
@@ -814,21 +789,13 @@ pub(crate) fn bind_placement_three_point(
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     recipes: &[ConstructionRecipe],
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
     placements: &[DesignPlacementConstruction],
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let mut losses = Vec::new();
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        header_index.insert(key, header);
-    }
     for scope in scopes.iter_mut().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
     }) {
@@ -990,19 +957,12 @@ fn work_plane_sketch_profile_input(
 pub(crate) fn bind_offset_plane_parent_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     types: &[SegmentType],
     placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
     use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        header_index.insert((stream, header.record_index), header);
-    }
     for scope in scopes.iter_mut() {
         if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
             || scope.work_plane_frame().is_none()

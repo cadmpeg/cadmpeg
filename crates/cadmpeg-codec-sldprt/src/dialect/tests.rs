@@ -480,6 +480,7 @@ fn a_version_storage_name_never_replaces_an_envelope() {
     let matched = SldprtDialect::classify_scan(&scan_silent);
     assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
     assert!(!matched.declared().contains_key(DECLARED_SW_VERSION));
+    assert_eq!(super::part_version(&scan_silent), None);
 }
 
 #[test]

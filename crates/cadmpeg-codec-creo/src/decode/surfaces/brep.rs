@@ -236,7 +236,7 @@ pub(in super::super) struct BrepTransferDiagnostics {
     pub(in super::super) boundary_curve_unsolved_vertex_count: usize,
     pub(in super::super) vertex_solve: TopologicalVertexSolveDiagnostics,
     pub(in super::super) face_rejection_diagnostics: Vec<FaceAdmissionDiagnostic>,
-    legacy_nonvisible_face_reference_count: usize,
+    pub(in super::super) legacy_nonvisible_face_reference_count: usize,
     pub(in super::super) body_count_mismatch: bool,
     pub(in super::super) legacy_body_ownership_ambiguous: bool,
     pub(in super::super) empty_component_count: usize,
@@ -775,7 +775,7 @@ fn is_neutral_face_reference(
             .planes
             .datum_boundary_planes
             .iter()
-            .any(|plane| plane.row.id == face_id)
+            .any(|plane| plane.row.id == face_id && !plane.admitted)
         || scan
             .surfaces
             .nonvisible_rows
@@ -3823,6 +3823,7 @@ pub(in super::super) fn transfer_native_brep(
     )?;
     let solved_vertices = &solved_vertex_result.points;
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let cap_chart_paths = ChartPaths::new(&scan.curves.cap_chart_pcurves);
     let mut native_pcurves = NativePcurveCandidates::new();
     for (curve_id, faces, face_0_endpoints, face_1_endpoints, offset) in scan
         .curves
@@ -4693,6 +4694,7 @@ pub(in super::super) fn transfer_native_brep(
                     .any(|face_id| native_pcurves.contains_key(&(*curve_id, *face_id)))
             });
         let model_curve_count = model_curve_counts[curve_id];
+        let mut assumed_arc = false;
         let param_range = if model_curve_count == 0 {
             None
         } else if let Some(position) = exact_curves.unique(curve.as_str()) {
@@ -4807,9 +4809,40 @@ pub(in super::super) fn transfer_native_brep(
                     }
                 }
             }
+            if range.is_none() && start != end && !refused_revolution_ranges.contains(curve_id) {
+                let records = if chart_paths.of(*curve_id).is_empty() {
+                    cap_chart_paths.of(*curve_id)
+                } else {
+                    chart_paths.of(*curve_id)
+                };
+                if let Some((stated, loss)) =
+                    crate::decode::analytic::pcurves::conic_samples::parameter_range(
+                        ctx,
+                        records,
+                        &mut geometry,
+                        (&ir.geometry.surfaces, &surface_positions),
+                        points,
+                        source_carriers,
+                    )?
+                {
+                    range = Some(stated);
+                    assumed_arc = loss.is_some();
+                    losses.extend(loss);
+                }
+            }
             if range.is_none() {
                 direct_line_edge_carrier(&mut geometry, points);
-                losses.extend(refused_samples.map(|loss| *loss));
+                if let Some(loss) = refused_samples {
+                    losses.push(*loss);
+                } else if start != end
+                    && !refused_revolution_ranges.contains(curve_id)
+                    && crate::decode::analytic::edges::conic_frame(&geometry)
+                        .is_some_and(crate::decode::analytic::edges::ConicFrame::is_periodic)
+                {
+                    losses.push(crate::loss::CreoLossCode::ConicIntervalUnresolved.note(format!(
+                        "Edge {curve_section_name}:{curve_id} has no stored evidence that selects its circular or elliptic arc"
+                    )));
+                }
             }
             if range.is_some_and(|range| {
                 (range[1] - range[0]).abs() < std::f64::consts::TAU - EPS_FULL_TURN_AGREE
@@ -4839,7 +4872,11 @@ pub(in super::super) fn transfer_native_brep(
             curve_section_name,
             cadmpeg_core::decode::u64_from_index(row_offsets.get(curve_id).copied().unwrap_or(0)),
             "curve_topology_edge",
-            Exactness::Derived,
+            if assumed_arc {
+                Exactness::Inferred
+            } else {
+                Exactness::Derived
+            },
         )?;
         ctx.charge_entities(1, "admit Creo model edges")?;
         let edge_position = ir.geometry.edges.len();

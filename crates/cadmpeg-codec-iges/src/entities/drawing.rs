@@ -175,7 +175,7 @@ pub(super) fn project(
     pending: &mut Vec<PendingDrawing>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut view_transforms = BTreeMap::new();
@@ -229,7 +229,7 @@ pub(super) fn project(
             (0..count).all(|index| {
                 let start = 2 + index * width;
                 super::pointer(record, start)
-                    .and_then(|sequence| entries.get(&sequence).copied())
+                    .and_then(|sequence| entries.get(sequence).copied())
                     .is_some_and(|view| {
                         view.entity_type == 410 && view.status.is_logically_dependent()
                     })
@@ -246,7 +246,7 @@ pub(super) fn project(
         let annotations_valid = annotation_count.is_some_and(|count| {
             (0..count).all(|index| {
                 super::pointer(record, annotation_count_index + 1 + index)
-                    .and_then(|sequence| entries.get(&sequence).copied())
+                    .and_then(|sequence| entries.get(sequence).copied())
                     .is_some_and(|annotation| {
                         annotation.status.use_flag(global.global_table())
                             == Some(UseFlag::Annotation)
@@ -412,7 +412,7 @@ pub(super) fn project(
                 let start = 2 + index * 6;
                 let view = super::pointer(record, start).filter(|sequence| {
                     entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|target| target.entity_type == 410)
                 });
                 if view != last_view {
@@ -496,7 +496,7 @@ pub(super) fn project(
             (0..count).all(|index| {
                 let start = 3 + index * block_width;
                 super::pointer(record, start)
-                    .and_then(|sequence| entries.get(&sequence).copied())
+                    .and_then(|sequence| entries.get(sequence).copied())
                     .is_some_and(|view| {
                         view.entity_type == 410
                             && records.get(&view.sequence).is_some_and(|view_record| {
@@ -535,7 +535,7 @@ pub(super) fn project(
         let entities_valid = view_count.zip(entity_count).is_some_and(|(views, count)| {
             (0..count).all(|index| {
                 super::pointer(record, 3 + views * block_width + index)
-                    .is_some_and(|sequence| entries.contains_key(&sequence))
+                    .is_some_and(|sequence| entries.contains_key(sequence))
             })
         });
         if views_visible_directory_valid(entry, global.global_table())
@@ -953,7 +953,7 @@ fn view_scale(
 
 struct Drawings<'a> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
@@ -968,7 +968,7 @@ impl Drawings<'_> {
             Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }) => {
                 let form = self
                     .entries
-                    .get(&record.directory_sequence)
+                    .get(record.directory_sequence)
                     .map_or(0, |entry| entry.form);
                 (record.tokens().len() <= crate::parameter::drawing_primary_end(record, form))
                     .then_some(&[][..])

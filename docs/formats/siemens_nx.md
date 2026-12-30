@@ -10,7 +10,7 @@ Record offsets, field widths, and endianness are also maintained as machine-chec
 
 `.prt` is the native part format of Siemens NX. NX uses either the **SPLMSSTR** (Siemens PLM Software Master Storage) hierarchical name-to-stream container or a Compound File Binary envelope. Geometry uses Parasolid neutral-binary streams. SPLMSSTR geometry members are zlib-compressed; the legacy CFB `UG_PART/UG_PART` stream stores clear Parasolid sections.
 
-**Part and assembly storage.** A part stores geometry as Parasolid partition and deltas stream pairs. An assembly stores child part names and paths in `EXTREFSTREAM`.
+**Part and assembly storage.** A part stores geometry as Parasolid partition and deltas stream pairs. An assembly stores child part names and paths in `EXTREFSTREAM`. A part that is not an assembly also has an `EXTREFSTREAM`, which names no part but itself (§9.1).
 
 **Byte order and units (global):**
 
@@ -434,7 +434,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/images/preview`                    | JPEG preview image                                                             |
 | `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
-| `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; child-part names, filesystem paths, occurrence handles         |
+| `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; own name, child-part names, filesystem paths, occurrence handles |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
 | `/Root/qafmetadata`                       | UTF-8 XML catalog for stored and logical asset paths                           |
 | `/Root/part/arrangements`                 | (assemblies) UTF-8 XML arrangement config                                      |
@@ -548,10 +548,16 @@ identity frame carries the same text. Each UUID index is one-based and lies in `
 the corresponding occurrence ordinal with the UUID table independently of the
 prototype index.
 
-`part/attrs` has an `UgAttributes` root. Each `Attribute` supplies `owner`,
-`pdmBased`, `title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema
-type. UTF-8 title and value fields take precedence over their compatibility
-duplicates. JT and LWPA payloads are preview meshes.
+`part/attrs` has an `UgAttributes` root. Versions `3` and `4` (and later) share
+the same `Attribute` shape: each `Attribute` supplies `owner`, `pdmBased`,
+`title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema type.
+UTF-8 title and value fields take precedence over their compatibility
+duplicates. An empty `<UgAttributes/>` element states no attributes and charges
+no loss. When an element with `Attribute` children omits the root `version`, uses an
+undeclared `xsi` namespace prefix, or (without a root `version`) omits
+`pdmBased` or `version` on an `Attribute`, the decoder reads it with the same
+shape (treating `xsi` as the XML Schema instance namespace) and charges
+`attribute.part-schema-assumed`. JT and LWPA payloads are preview meshes.
 
 `/Root/UG_PART/DisplayJT` begins with `version:u32 LE, count:u32 LE`, followed by `count` rows. Each row is `value:word_swapped_u64, header_offset:word_swapped_u64`. A word-swapped integer stores its high and low 32-bit words in significance order, with each word encoded little-endian: `integer = u32_le(first) << 32 | u32_le(second)`. The count and every row value are nonzero. Header offsets fit `u32`, are strictly increasing, follow the complete row table, remain within the stream, and address ASCII `Version ` JT headers. The index and rows retain their exact source offsets. The row value has no assigned byte-length, identity, topology, or presentation role. A missing row, zero value, oversized or nonmonotone offset, or missing JT header rejects the index atomically.
 
@@ -578,20 +584,24 @@ the bounded entry end. Entry offset, entry length, byte order, version,
 first-IFD offset, and SHA-256 identify the texture asset. The path suffix is the
 stored stream name; it is not a material display name when the suffix is an
 `unmap$` alias. An invalid TIFF header or out-of-bounds first IFD does not
-produce an asset.
+produce an asset; its bytes are retained as an unknown record and the decoder charges `container.noncanonical`.
 
 `/Root/qafmetadata` has a `folderContents` root and ordered `folderProperties`
-children. Each child carries `location` and `unmappedLocation` attributes,
-followed by one `createTime` and one `modifyTime` element. A material-texture
-catalog entry exists when `location` begins `materialsTif/` and exactly equals
-the path of a decoded `/Root/materialsTif/<name>` asset after removing
-`/Root/`. `unmappedLocation` begins `materialsTif/` and its nonempty suffix is
-the logical material-texture name. The relation retains both complete relative
-paths and both time strings. Duplicate asset mappings, a missing texture asset,
-an unexpected child element, or incomplete time children invalidate the
-catalog atomically.
+children. Each child carries a `location` attribute and an optional
+`unmappedLocation` attribute, followed by one `createTime` and one `modifyTime`
+element. A child without `unmappedLocation` states no material-texture mapping
+and produces no catalog entry and no loss. A material-texture catalog entry
+exists when `location` begins `materialsTif/`, `unmappedLocation` is present,
+and `location` exactly equals the path of a decoded `/Root/materialsTif/<name>`
+asset after removing `/Root/`. `unmappedLocation` begins `materialsTif/` and its
+nonempty suffix is the logical material-texture name. The relation retains both
+complete relative paths and both time strings. Duplicate asset mappings, a
+repeated `/Root/qafmetadata` entry, a missing texture asset, an unexpected child
+element, or incomplete time children invalidate the catalog atomically and give
+up each `/Root/qafmetadata` entry as an `asset-catalog` part
+(`record.unreadable`).
 
-`EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains child `.prt` names and paths.
+`EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains the name of the part itself, child `.prt` names, and paths (§9.1).
 
 Assembly `.prt` files contain no inline Parasolid partition, deltas, or plain cached-body streams. Their component geometry resides in the external child `.prt` files named by `EXTREFSTREAM`. Occurrence placement binds each external component instance.
 
@@ -952,6 +962,8 @@ object_id(i) = object_id_table[i+1]
 The product/version preamble begins at `oid_end`. The first indexed boundary
 follows that preamble within record zero. An index without an enclosing
 standard size-framed OM section uses `base = oid_end - index[1]`.
+
+The model-object table reader (`ModelObjectTable`) uses `base = section_signature_offset + 15`, accepts `count + 1` or `count + 2` monotone offsets after `0u32`, and retains all `count` slots including slot 0; the expression-object table reader (`ExpressionObjectTable`) uses `base = section_signature_offset + 14` with `count` (or `count + 1`/`count + 2`) offsets so adjacent expression slices do not overlap. Harmonizing slot-0 handling and `base = +14` vs `+15` between `indexed_sections` and `ModelObjectTable` remains open (`G3:F03/nx-om-fixed-object-table-parse#1`).
 
 Each bounded record retains the decoded object ID, exact source offset of its four-byte object-ID table word, exact payload boundary, and payload byte identity.
 
@@ -2653,11 +2665,11 @@ in different partition namespaces do not identify one GROUP.
 
 ### 9.1 `EXTREFSTREAM`
 
-An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. A tail token starts with a byte in `80..9f`, `a0..bf`, or `c0..df`, and then has a length of two, three, or four bytes, or it is `e0` or `ff` and four bytes more. The tail ends before the next byte below `80` or at the record end. Where an entry or a tail holds bytes of another form, the entries before them transfer, and the bytes are part of the tail of the last one. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
+An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. `count` is the one-byte form of an object-id token (§7.1, external-object link table), which stores the number of handles plus one. From 127 to 4095 handles, the two-byte form `80..8f low:u8` of that token stands in its place and stores the number itself, so `80 86` precedes 134 handles. The closing bytes repeat the token. A tail token starts with a byte in `80..9f`, `a0..bf`, or `c0..df`, and then has a length of two, three, or four bytes, or it is `e0` or `ff` and four bytes more. The tail ends before the next byte below `80` or at the record end. Where an entry or a tail holds bytes of another form, the entries before them transfer, and the bytes are part of the tail of the last one. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
 
 Each of the four ID slots indexes the trailing string table in the same `EXTREFSTREAM`. A complete record-to-string relation retains the record, slot, serialized index and byte offset, and target string identity. If any slot is out of range or its `(stream, ordinal)` target is not unique, none of the record's four relations transfer.
 
-Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. A record with exactly one complete ordered four-slot relation and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
+Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. The stream names another part when slot zero of an entry is not zero, or when a later string is the file name of a `.prt`. It names no other part when it has no such entry or string, its own name is the file name of a `.prt`, and each of its records is empty or reads to its end. Otherwise the stream does not state it, and the file counts as an assembly. A file without inline body streams is an assembly only when its stream names another part. It is a part without a body when its stream names no other part, its segment index has no body segment (§2), and its model section has no body record (§7.2). Slot zero is zero in a record of the part itself, which has no child. A record with exactly one complete ordered four-slot relation, a slot zero other than zero, and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
 
 ### 9.2 Stream and deltas framing
 
@@ -2845,6 +2857,8 @@ When the section search for an indexed object-model entry hits its work limit, t
 
 When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
 
+When the part attribute table (`/Root/part/attrs`) or material-texture catalog (`/Root/qafmetadata`) breaks a rule of its grammar or occurs more than once, the decoder gives up each entry as a `part-attributes` or `asset-catalog` part in stream `nx:container` at its file offset, named by its entry path.
+
 When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
 
 ### Given-up part causes and strict floors
@@ -2863,5 +2877,7 @@ Each given-up part produces one entry with the cause listed below:
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
 | `arrangements` | A `/Root/part/arrangements` entry whose table breaks a rule of its grammar. | `record.unreadable` |
+| `part-attributes` | A `/Root/part/attrs` entry whose table breaks a rule of its grammar or occurs more than once. | `record.unreadable` |
+| `asset-catalog` | A `/Root/qafmetadata` entry whose catalog breaks a rule of its grammar or occurs more than once. | `record.unreadable` |
 
 The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

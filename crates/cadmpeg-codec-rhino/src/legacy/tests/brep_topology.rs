@@ -739,3 +739,38 @@ fn v1_two_face_shared_edge_witness_checks_sense_and_radial_order() {
         report.findings
     );
 }
+
+#[test]
+fn v1_face_with_mismatched_pcurve_falls_back_to_valid_carriers() {
+    let trims = [
+        legacy_trim_with(
+            1,
+            false,
+            &legacy_line([0.0, 5.0, 0.0], [1.0, 5.0, 0.0], 2),
+            Some(&legacy_line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3)),
+        ),
+        legacy_trim([1.0, 0.0, 0.0], [1.0, 1.0, 0.0], 1),
+        legacy_trim([1.0, 1.0, 0.0], [0.0, 1.0, 0.0], 1),
+        legacy_trim([0.0, 1.0, 0.0], [0.0, 0.0, 0.0], 1),
+    ];
+    let result = sealed_v1(
+        &legacy_face_archive_of(&trims, &[]),
+        "V1 face with mismatched pcurve",
+    );
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(!result.ir().geometry.curves.is_empty());
+    assert!(!result.ir().geometry.surfaces.is_empty());
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == RhinoLossCode::TopologyBrepFallback.kind()
+                && loss.message.contains(
+                    "pcurve mapped through the face surface misses the edge's vertex positions",
+                )
+        }),
+        "expected fallback loss: {:?}",
+        result.report().losses
+    );
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(report.is_ok(), "{report:?}");
+}

@@ -172,3 +172,56 @@ fn a_reference_direction_close_to_the_axis_gives_a_perpendicular_frame() {
     let [axis, reference] = [frame.axis(), frame.reference()].map(|unit| *unit.as_raw());
     assert!(axis.dot(reference).abs() < 1.0e-12);
 }
+
+#[test]
+fn mirrored_type_190_plane_preserves_parameter_orientation() {
+    use crate::test_support::test_owned::{
+        owned_test_file_with_fields, DirectoryFields, FIXTURE_GLOBAL,
+    };
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::Point3;
+
+    let bytes = owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(116, 0, "LOC", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "NORM", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REF", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(124, 1, "REFL", "00000000", "124,1,0,0,0,0,1,0,0,0,0,-1,0;"),
+            OwnedTestEntity::new(190, 1, "PLANE", "00000000", "190,1,3,5;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(9, 7)],
+            ..DirectoryFields::default()
+        },
+    );
+    let result = decode(bytes);
+    let surface = result
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|s| s.id.as_str() == "iges:model:surface#D9")
+        .expect("Type 190 plane should decode");
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+        panic!("expected a plane surface");
+    };
+    let origin = plane.origin().get();
+    let u = *plane.frame().reference().as_raw();
+    let v = *plane.frame().binormal().as_raw();
+    let at_1_1 = Point3::new(
+        origin.x + u.x + v.x,
+        origin.y + u.y + v.y,
+        origin.z + u.z + v.z,
+    );
+    assert!(
+        at_1_1.distance(Point3::new(1.0, 1.0, 0.0)) < 1.0e-12,
+        "S(1, 1) = {at_1_1:?}, normal = {:?}",
+        plane.frame().axis().as_raw()
+    );
+    assert!(
+        plane.frame().axis().as_raw().z > 0.5,
+        "normal = {:?}",
+        plane.frame().axis().as_raw()
+    );
+}

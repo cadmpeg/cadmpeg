@@ -4,9 +4,8 @@
 pub(super) mod offset_side;
 
 use super::composite::{
-    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance,
-    bounded_parameter_range_for_curve, curve_carrier_id, curve_carrier_sequence, reverse_nurbs,
-    CompositeIndex,
+    bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
+    curve_carrier_sequence, reverse_nurbs, CompositeIndex, Type142CurveSpace,
 };
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
@@ -14,6 +13,7 @@ use super::geometry::{
     declared_unit_vector, source_object, unit_vector, DeclaredInterval, ProjectionOutcome,
 };
 use cadmpeg_ir::unknown::part::Cause;
+use Type142CurveSpace::Model as ModelCurve;
 
 use super::spline_extension::extended_surface;
 use crate::directory::{stated_sequence, DirectoryEntry};
@@ -218,16 +218,8 @@ fn tabulated_directrix_type_allowed(
     form: i64,
     global_table: GlobalTable,
 ) -> bool {
-    if matches!(global_table, GlobalTable::V4_0) {
-        return matches!(
-            (entity_type, form),
-            (100 | 102 | 110 | 112, 0) | (104, 0..=3) | (126, 0..=5)
-        );
-    }
-    matches!(
-        (entity_type, form),
-        (100 | 102 | 110 | 112 | 130 | 142, 0) | (104, 0..=3) | (126, 0..=5)
-    )
+    super::base_curve_type_allowed(entity_type, form, global_table)
+        || (entity_type, form) == (102, 0)
 }
 
 fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
@@ -907,7 +899,7 @@ struct StagedType128 {
 
 fn stage_type128_entry(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
@@ -1331,7 +1323,7 @@ pub(super) fn project(
     let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
 
     let composite_index = if directory
         .iter()
@@ -1352,19 +1344,14 @@ pub(super) fn project(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let coefficients = [
-            record.number(1),
-            record.number(2),
-            record.number(3),
-            record.number(4),
-        ];
-        let [Some(a), Some(b), Some(c), Some(d)] = coefficients else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("plane coefficients are not numeric"),
-            );
+        let Some([a, b, c, d]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "plane coefficients are not numeric",
+        ) else {
             continue;
         };
         let [Some(a), Some(b), Some(c), Some(d)] = [a, b, c, d].map(FiniteReal::new) else {
@@ -1388,7 +1375,7 @@ pub(super) fn project(
             continue;
         };
         let boundary_pointer = stated_sequence(boundary);
-        let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(sequence));
+        let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(*sequence));
         if (entry.form == 0 && boundary != 0) || (entry.form != 0 && boundary_sequence.is_none()) {
             super::push_geometry_loss_needing(&mut losses, entry, boundary_pointer.filter(|_| entry.form != 0), Cause::Unreadable, format_args!("plane form and boundary pointer are inconsistent or the boundary target is missing"));
             continue;
@@ -1530,8 +1517,9 @@ pub(super) fn project(
         else {
             continue;
         };
-        let [first_sequence, second_sequence] = [first_sequence, second_sequence]
-            .map(|rail| curve_carrier_sequence(rail, &entries, &records).unwrap_or(rail));
+        let [first_sequence, second_sequence] = [first_sequence, second_sequence].map(|rail| {
+            curve_carrier_sequence(rail, &entries, &records, ModelCurve).unwrap_or(rail)
+        });
         let first_id = crate::ids::curve(&crate::ids::Stem::directory(first_sequence));
         let first_curve = composite_index.curve_by_id(ir, &first_id);
         let second_id = crate::ids::curve(&crate::ids::Stem::directory(second_sequence));
@@ -1544,7 +1532,7 @@ pub(super) fn project(
         let rail_tolerance = Some(global.minimum_resolution_mm());
         let rails = (
             match first_curve {
-                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                Some(curve) => bounded_nurbs_for_curve(
                     ir,
                     &curve.id,
                     rail_tolerance,
@@ -1554,7 +1542,7 @@ pub(super) fn project(
                 None => Ok(None),
             },
             match second_curve {
-                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                Some(curve) => bounded_nurbs_for_curve(
                     ir,
                     &curve.id,
                     rail_tolerance,
@@ -1738,7 +1726,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(directrix_entry) = entries.get(&directrix_sequence).copied() else {
+        let Some(directrix_entry) = entries.get(directrix_sequence).copied() else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
@@ -1761,14 +1749,14 @@ pub(super) fn project(
             );
             continue;
         }
-        let coordinates = [record.number(2), record.number(3), record.number(4)];
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("generatrix endpoint is not numeric"),
-            );
+        let Some([x, y, z]) = super::record_numbers(
+            record,
+            2,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "generatrix endpoint is not numeric",
+        ) else {
             continue;
         };
         let Some(transform) =
@@ -1776,7 +1764,9 @@ pub(super) fn project(
         else {
             continue;
         };
-        let Some(directrix_id) = curve_carrier_id(directrix_sequence, &entries, &records) else {
+        let Some(directrix_id) =
+            curve_carrier_id(directrix_sequence, &entries, &records, ModelCurve)
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -1786,7 +1776,7 @@ pub(super) fn project(
             continue;
         };
         let directrix_carrier =
-            match bounded_nurbs_for_curve(ir, &directrix_id, ctx, Some(&composite_index)) {
+            match bounded_nurbs_for_curve(ir, &directrix_id, None, ctx, Some(&composite_index)) {
                 Ok(carrier) => carrier,
                 Err(error) => {
                     let error = error.non_resource()?;
@@ -1814,7 +1804,14 @@ pub(super) fn project(
                     composite_index
                         .curve_by_id(ir, &directrix_id)
                         .is_none()
-                        .then(|| curve_carrier_sequence(directrix_sequence, &entries, &records))
+                        .then(|| {
+                            curve_carrier_sequence(
+                                directrix_sequence,
+                                &entries,
+                                &records,
+                                ModelCurve,
+                            )
+                        })
                         .flatten(),
                     Cause::Undecoded,
                     format_args!(
@@ -2072,13 +2069,14 @@ pub(super) fn project(
             );
             continue;
         };
-        let (Some(start_angle), Some(end_angle)) = (record.number(3), record.number(4)) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("revolution angles are not numeric"),
-            );
+        let Some([start_angle, end_angle]) = super::record_numbers(
+            record,
+            3,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "revolution angles are not numeric",
+        ) else {
             continue;
         };
         let Some(turn) = revolution_turn([start_angle, end_angle]) else {
@@ -2117,18 +2115,20 @@ pub(super) fn project(
         };
         let admitted_axis = (line_curve.origin(), line_curve.direction());
         let axis_origin = admitted_axis.0.get();
-        let Some(generatrix_id) = curve_carrier_id(generatrix_sequence, &entries, &records) else {
+        let Some(generatrix_id) =
+            curve_carrier_id(generatrix_sequence, &entries, &records, ModelCurve)
+        else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
-                (!entries.contains_key(&generatrix_sequence)).then_some(generatrix_sequence),
+                (!entries.contains_key(generatrix_sequence)).then_some(generatrix_sequence),
                 Cause::Unreadable,
                 format_args!("revolution model-space carrier pointer is invalid"),
             );
             continue;
         };
         let generatrix_carrier =
-            match bounded_nurbs_for_curve(ir, &generatrix_id, ctx, Some(&composite_index)) {
+            match bounded_nurbs_for_curve(ir, &generatrix_id, None, ctx, Some(&composite_index)) {
                 Ok(carrier) => carrier,
                 Err(error) => {
                     let error = error.non_resource()?;
@@ -2156,7 +2156,14 @@ pub(super) fn project(
                     composite_index
                         .curve_by_id(ir, &generatrix_id)
                         .is_none()
-                        .then(|| curve_carrier_sequence(generatrix_sequence, &entries, &records))
+                        .then(|| {
+                            curve_carrier_sequence(
+                                generatrix_sequence,
+                                &entries,
+                                &records,
+                                ModelCurve,
+                            )
+                        })
                         .flatten(),
                     Cause::Undecoded,
                     format_args!(
@@ -2453,14 +2460,14 @@ pub(super) fn project(
             let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
                 continue;
             };
-            let components = [record.number(1), record.number(2), record.number(3)];
-            let [Some(x), Some(y), Some(z)] = components else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("offset indicator is not numeric"),
-                );
+            let Some([x, y, z]) = super::record_numbers(
+                record,
+                1,
+                entry,
+                super::LossDomain::Geometry,
+                &mut losses,
+                "offset indicator is not numeric",
+            ) else {
                 continue;
             };
             let indicator = Vector3::new(x, y, z);

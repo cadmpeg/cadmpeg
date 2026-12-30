@@ -2000,7 +2000,8 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     reader.expect_bytes(&[0, 0], "")?;
     let count_ = reader.u16()?;
     let inputs = if class == "moBaseBody_c" {
-        let mut inputs = reader.object_list_storage(u32::from(count_))?;
+        let mut inputs =
+            reader.list_storage(u32::from(count_), 2, "read SLDPRT archive object list")?;
         for input in &mut inputs {
             *input = V::from(reader.ptr(None)?);
         }
@@ -2025,7 +2026,7 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.expect_bytes(&[0, 0], "")?;
     }
     let mask = if shifted { 0 } else { reader.u32()? };
-    let mut big_m = reader.u32_list_storage(mask)?;
+    let mut big_m = reader.list_storage(mask, 4, "read SLDPRT archive u32 list")?;
     for value in &mut big_m {
         *value = V::from(reader.u32()?);
     }

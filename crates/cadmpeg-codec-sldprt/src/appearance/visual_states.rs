@@ -97,7 +97,7 @@ fn named_configuration<'a>(
     }
 }
 
-fn selected_bodies(
+pub(super) fn selected_bodies(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     configurations: &[Configuration],
@@ -615,19 +615,18 @@ pub(crate) fn resolve(
                             None
                         }
                     };
-                    for target in &scope {
-                        if resolved.as_ref() == Some(target) {
-                            continue;
+                    if resolved.is_none() {
+                        for target in &scope {
+                            merge(
+                                &mut plan.faces,
+                                target.clone(),
+                                Choice {
+                                    rank: 4,
+                                    ordinal: section.ordinal(),
+                                    definition: None,
+                                },
+                            );
                         }
-                        merge(
-                            &mut plan.faces,
-                            target.clone(),
-                            Choice {
-                                rank: 4,
-                                ordinal: section.ordinal(),
-                                definition: None,
-                            },
-                        );
                     }
                     continue;
                 }

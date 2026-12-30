@@ -1142,6 +1142,11 @@ impl ProfileGeometryWork {
                 "profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.",
             ),
             (
+                ProfileNotes::HALF_LINE_SPAN,
+                F3dLossCode::FeatureProfileHalfLineSpanAssumed,
+                "profile selection(s) matched a profile loop from two boundary points spanning at least half of one line segment without checking the rest of the loop.",
+            ),
+            (
                 ProfileNotes::HOLE_BOUNDARY_INFERRED,
                 F3dLossCode::FeatureProfileHoleBoundaryInferred,
                 "profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile.",
@@ -2633,12 +2638,24 @@ fn match_member_rings(
                 {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
                     let mut holds = counted_incidence::ring_holds(
-                        ring, program, entities, tolerance, work, ctx,
+                        ring,
+                        program,
+                        entities,
+                        tolerance,
+                        work,
+                        ctx,
+                        counted_incidence::CircleSeams::Include,
                     )?;
                     let mut used_twin_pi = false;
                     if !holds && counted_coincident {
-                        holds = counted_incidence::ring_holds_without_circle_seams(
-                            ring, program, entities, tolerance, work, ctx,
+                        holds = counted_incidence::ring_holds(
+                            ring,
+                            program,
+                            entities,
+                            tolerance,
+                            work,
+                            ctx,
+                            counted_incidence::CircleSeams::Omit,
                         )?;
                         if !holds {
                             let named = program
@@ -5217,6 +5234,23 @@ pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Opt
             })
         }
         _ => None,
+    }
+}
+
+/// The parameters over which a curve is whole, a full circle and a full
+/// ellipse from zero to a full turn.
+pub(super) fn whole_curve_range(
+    geometry: &crate::design::sketches::SketchGeometry,
+) -> Option<[f64; 2]> {
+    match geometry {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. },
+        ) => Some([0.0, std::f64::consts::TAU]),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        }) => Some([start.get(), end.get()]),
+        _ => sketch_geometry_parameter_range(geometry),
     }
 }
 

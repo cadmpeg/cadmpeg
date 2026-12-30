@@ -9,12 +9,13 @@
 //! trace is refused, preserving identical outputs, charges, and refusal sites
 //! across thread counts.
 
-use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
 use super::carrier_order::{needed_surface_cache, stored_curve};
+use super::carriers::{CarrierDecodes, Traced};
 use super::dense::{RecordKind, RecordTableView, FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN};
 use super::geometry::{analytic_procedural_surface, intcurve_side};
 use super::Carriers;
@@ -25,23 +26,7 @@ use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::Record;
 
-pub(super) struct PreDecoded<T> {
-    pub(super) value: Option<T>,
-    pub(super) trace: DecodeTrace,
-}
-
-impl<T: Clone> PreDecoded<T> {
-    pub(super) fn or_decode(
-        pre: Option<&Self>,
-        ctx: &DecodeContext<'_>,
-        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
-    ) -> Option<Result<T, CodecError>> {
-        match pre {
-            Some(pre) if ctx.accept_trace(&pre.trace) => pre.value.clone().map(Ok),
-            _ => decode(),
-        }
-    }
-}
+pub(super) type PreDecoded<T> = Traced<T>;
 
 pub(super) struct PreDecodedSurface {
     pub(super) procedural: Option<PreDecoded<DecodedProceduralSurface>>,
@@ -237,20 +222,16 @@ pub(super) fn predecode_carriers(
 
 /// Run `decode` and keep its value and trace in `entry`. `None` states that the
 /// record has no such value, and an error stops the predecode of the record.
-fn recorded<T>(
+fn recorded<T: Clone>(
     local: &DecodeContext<'_>,
     entry: &mut Option<PreDecoded<T>>,
     decode: impl FnOnce() -> Option<Result<T, CodecError>>,
 ) -> Option<Result<(), ()>> {
-    let (decoded, trace) = local.record_trace(decode);
-    if local.resource_refusal().is_some() {
-        return Some(Err(()));
-    }
-    let Ok(value) = decoded.transpose() else {
+    let Ok((Some(traced), None)) = Traced::record(local, decode) else {
         return Some(Err(()));
     };
-    let found = value.is_some();
-    *entry = Some(PreDecoded { value, trace });
+    let found = traced.value.is_some();
+    *entry = Some(traced);
     found.then_some(Ok(()))
 }
 
@@ -261,11 +242,15 @@ fn predecode_surface(
     token_table: &nurbs::toks::SubtypeTable,
     surf_pos: usize,
 ) -> Option<PreDecodedSurface> {
+    let decodes = CarrierDecodes {
+        table: token_table,
+        shared: None,
+    };
     let tokens = &records[surf_pos].tokens;
     let mut procedural = None;
     if (view.flags[surf_pos] & FLAG_HAS_SUBTYPE_OPEN) != 0 {
         recorded(local, &mut procedural, || {
-            nurbs::proc_surface::procedural_surface_resolving_refs(local, tokens, token_table)
+            decodes.procedural_surface(local, tokens)
         })
         .transpose()
         .ok()?;
@@ -278,7 +263,7 @@ fn predecode_surface(
     let mut cache = None;
     if let Some(fit) = needed {
         recorded(local, &mut cache, || {
-            nurbs::core::surface_cache_resolving_refs(local, tokens, token_table, fit)
+            decodes.surface_cache(local, tokens, fit)
         })
         .transpose()
         .ok()?;
@@ -296,28 +281,24 @@ fn predecode_curve(
     token_table: &nurbs::toks::SubtypeTable,
     c_pos: usize,
 ) -> Option<PreDecodedCurve> {
+    let decodes = CarrierDecodes {
+        table: token_table,
+        shared: None,
+    };
     let tokens = &records[c_pos].tokens;
     let mut entry = PreDecodedCurve::default();
     stored_curve(
         || {
             recorded(local, &mut entry.procedural, || {
-                nurbs::proc_curve::procedural_curve_resolving_refs(local, tokens, token_table)
+                decodes.procedural_curve(local, tokens)
             })
         },
         || {
             recorded(local, &mut entry.cacheless, || {
-                nurbs::proc_curve::cacheless_procedural_curve_resolving_refs(
-                    local,
-                    tokens,
-                    token_table,
-                )
+                decodes.cacheless_curve(local, tokens)
             })
         },
-        || {
-            recorded(local, &mut entry.isoline, || {
-                nurbs::proc_curve::par_int_cur_isoline(local, tokens, Some(token_table))
-            })
-        },
+        || recorded(local, &mut entry.isoline, || decodes.isoline(local, tokens)),
     )
     .ok()?;
     Some(entry)
@@ -332,7 +313,7 @@ fn predecode_pcurve(
 ) -> Option<PreDecoded<(PcurveNurbs, bool)>> {
     let intcurve = records[ip];
     let used_construction = std::cell::Cell::new(false);
-    let (res, trace) = local.record_trace(|| {
+    let (traced, _) = Traced::record(local, || {
         nurbs::proc_curve::pcurve_for_selector_with_construction(
             local,
             &intcurve.tokens,
@@ -343,10 +324,7 @@ fn predecode_pcurve(
                 None
             },
         )
-    });
-    if used_construction.get() || local.resource_refusal().is_some() {
-        return None;
-    }
-    let value = res.transpose().ok()?;
-    Some(PreDecoded { value, trace })
+    })
+    .ok()?;
+    (!used_construction.get()).then_some(traced).flatten()
 }

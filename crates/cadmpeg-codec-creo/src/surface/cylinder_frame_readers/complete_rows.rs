@@ -25,28 +25,14 @@ enum Token {
 }
 
 fn constant(selector: u8) -> Option<f64> {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    match selector {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x0b => Some(0.06),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        0x11 => Some(PI),
-        0x12 => Some(FRAC_PI_2),
-        0x13 => Some(TAU),
-        0x14 => Some(3.0 * FRAC_PI_2),
-        0x15 => Some(-PI),
-        0x16 => Some(-FRAC_PI_2),
-        0x18 => Some(0.0),
-        _ => None,
-    }
+    matches!(selector, 0x04 | 0x0b | 0x0d..=0x16 | 0x18)
+        .then(|| scalar::named_constant(selector))
+        .flatten()
 }
 
 fn replacement_constant(selector: u8) -> Option<f64> {
     if selector == 0x0c {
-        return Some(0.1);
+        return scalar::named_constant(0x0c);
     }
     constant(selector)
 }
@@ -55,11 +41,8 @@ fn token(view: &mut View<'_>) -> Option<Token> {
     let head = view.u8()?;
     let value = match head {
         0x00..=0x02 => {
-            let mut raw = replacement_constant(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head).checked_add(1)?;
-            raw.get_mut(8usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
-            scalar::be_f64(raw)
+            let base = replacement_constant(view.u8()?)?;
+            scalar::replace_constant_tail(base, view, usize::from(head).checked_add(1)?)?
         }
         0xe4..=0xe7 => {
             let at = view.read_len().checked_sub(1)?;
@@ -164,14 +147,7 @@ impl Envelope {
                 .chain(self.axial)
                 .map(f64::abs)
                 .fold(radius.max(1.0), f64::max);
-        frame
-            .patch_box_intervals([self.angular, self.axial], self.corners)
-            .is_some_and(|axes| {
-                axes.into_iter().all(|[stored, computed]| {
-                    (stored[0] - computed[0]).abs() <= tolerance
-                        && (stored[1] - computed[1]).abs() <= tolerance
-                })
-            })
+        frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tolerance)
     }
 }
 

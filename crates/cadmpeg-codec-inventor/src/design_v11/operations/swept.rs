@@ -63,7 +63,7 @@ pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane
 }
 
 pub(super) fn plane(
-    value: crate::feature::operation::PlaneFrame,
+    value: crate::sketch::read::PlaneFrame,
     native: &str,
     source: Option<PlaneSource>,
 ) -> Projected<Construction<kinds::Plane>> {

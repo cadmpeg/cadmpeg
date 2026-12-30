@@ -929,7 +929,7 @@ fn add_property_references(
             references.extend(definition.references());
         }
         PmDcFeaturePropertyKind::SheetMetal { definition } => {
-            references.extend(definition.references());
+            references.extend(definition.typed_references().into_iter().map(|(r, _)| r));
         }
         PmDcFeaturePropertyKind::References { items, .. } => {
             references.extend(items.references());
@@ -1044,10 +1044,10 @@ fn face_property_is_admitted<'a>(
     property: &PmDcFeatureProperty,
     property_at: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
-    let face_item_type = "ccb59f50d1114f6b0008a1ba32a3dc09";
-    let face_collection_type = "f1b2bc24d01121dd0008d0bc0663dc09";
+    use crate::feature::{FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
+    use crate::pmdc::type_id_eq;
     let valid_item = |item: &PmDcFeatureProperty| {
-        item.identity.type_id.as_str() == face_item_type
+        type_id_eq(item.identity.type_id.as_str(), FACE_ITEM_TYPE)
             && matches!(&item.kind, PmDcFeaturePropertyKind::FaceItem { index_references }
                 if index_references.marker() == 2)
     };
@@ -1057,7 +1057,7 @@ fn face_property_is_admitted<'a>(
             family: crate::feature::PmDcFeatureReferenceFamily::FaceCollection,
             items,
         } => {
-            property.identity.type_id.as_str() == face_collection_type
+            type_id_eq(property.identity.type_id.as_str(), FACE_COLLECTION_TYPE)
                 && items.marker() == 2
                 && items.references().iter().all(|reference| {
                     reference
@@ -1067,8 +1067,8 @@ fn face_property_is_admitted<'a>(
                 })
         }
         _ => {
-            property.identity.type_id.as_str() != face_item_type
-                && property.identity.type_id.as_str() != face_collection_type
+            !type_id_eq(property.identity.type_id.as_str(), FACE_ITEM_TYPE)
+                && !type_id_eq(property.identity.type_id.as_str(), FACE_COLLECTION_TYPE)
         }
     }
 }
@@ -2324,10 +2324,21 @@ fn validate_assembly(
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
         let joined = joined_occurrences(ir, data);
+        // An occurrence that names no external reference is declared by none.
+        let recorded = recorded_occurrences(data);
+        let unreferenced = data
+            .ufrx
+            .occurrences()
+            .iter()
+            .filter(|occurrence| {
+                occurrence.is_document_entry() && recorded.contains(&occurrence.occurrence_id)
+            })
+            .count();
         let references = data.ufrx.external_references();
         let declared = references
             .iter()
             .map(|reference| joined_to(reference, &joined).declared_records(reference))
+            .chain([cadmpeg_core::decode::u64_from_index(unreferenced)])
             .sum::<u64>();
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
@@ -2385,6 +2396,7 @@ fn validate_assembly(
                     record_ordinals: Some(&record_ordinals),
                     // Decides only the cause of an occurrence that is left out.
                     every_record_read: false,
+                    unread_entries: data.ufrx.unread_occurrence_count(),
                 },
             )?
         };

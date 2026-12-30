@@ -13,6 +13,7 @@ mod new_body_sections;
 mod own_rings;
 mod placed_profile;
 mod ring_before_cap;
+mod separate_operands;
 mod transition_rings;
 mod union_groups;
 use cadmpeg_f3d_native::records::topology::entity_selection::{

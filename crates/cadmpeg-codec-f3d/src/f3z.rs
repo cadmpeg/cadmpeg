@@ -1129,6 +1129,7 @@ fn finalize_result(
                         bound_move_faces: &projected.bound_move_faces,
                     },
                     head_consumed: &member.head_consumed,
+                    placed_sources: &projected.placed_sources,
                 }
             })
             .collect();
