@@ -1717,8 +1717,12 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
     let part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
     let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
     root.occurrences = vec![occ_id.clone()];
-    let (o, i, n) = (FiniteReal::ZERO, FiniteReal::ONE, FiniteReal::NEG_ONE);
-    let mirror = Transform::from_finite_rows([[n, o, o, o], [o, i, o, o], [o, o, i, o]]);
+    let (zero, one, neg_one) = (FiniteReal::ZERO, FiniteReal::ONE, FiniteReal::NEG_ONE);
+    let mirror = Transform::from_finite_rows([
+        [neg_one, zero, zero, zero],
+        [zero, one, zero, zero],
+        [zero, zero, one, zero],
+    ]);
     let mut occ = Occurrence::new(occ_id, part_id, Some(mirror));
     occ.name = Some("Mirrored".to_owned());
     ir.model.product_definitions = vec![root, part];

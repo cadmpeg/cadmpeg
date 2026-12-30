@@ -5120,97 +5120,43 @@ fn wrapped_into_domain(
 }
 
 #[inline]
-fn contract_surface_point_impl<
-    const PU: usize,
-    const PV: usize,
-    const NU: usize,
-    const NV: usize,
-    const FIXED: bool,
-    const RATIONAL: bool,
->(
+fn contract_surface_point_with_basis<const RATIONAL: bool>(
     eval: &Eval<'_, '_>,
     surface: &NurbsSurface,
     at_point: &SurfaceEvalPoint<'_>,
+    u_degree: usize,
+    v_degree: usize,
+    u_vals: &[f64],
+    v_vals: &[f64],
 ) -> Measure<Option<Point3>> {
-    let &SurfaceEvalPoint {
-        u_knots,
-        v_knots,
-        u_degree,
-        v_degree,
-        u_span,
-        v_span,
-        u,
-        v,
-        placement,
-    } = at_point;
-    let (u_degree, v_degree) = if FIXED {
-        (PU, PV)
-    } else {
-        (u_degree, v_degree)
-    };
-    let mut u_vals = [0.0; NU];
-    let mut v_vals = [0.0; NV];
-    let basis_ok = if FIXED {
-        eval_basis_values_fixed::<NU, PU>(u_knots, u_span, u, &mut u_vals)
-            && eval_basis_values_fixed::<NV, PV>(v_knots, v_span, v, &mut v_vals)
-    } else {
-        basis_values_only(u_knots, u_degree, u_span, u, &mut u_vals)
-            && basis_values_only(v_knots, v_degree, v_span, v, &mut v_vals)
-    };
-    if !basis_ok {
-        return Ok(None);
-    }
     eval.charge(surface_basis_work(u_degree + 1, v_degree + 1, false))?;
-    let u_start = u_span - u_degree;
-    let v_start = v_span - v_degree;
+    let u_start = at_point.u_span - u_degree;
+    let v_start = at_point.v_span - v_degree;
     let at = match (RATIONAL, surface.pole_grid()) {
         (false, NurbsPoleGrid::Polynomial { rows }) => {
             let mut point = [0.0; 3];
-            if FIXED {
-                if !for_each_fixed_row::<_, NU, NV>(rows, u_start, v_start, |a, cols| {
-                    accumulate_poly_point_row(&cols[..], &v_vals, u_vals[a], &mut point);
-                    true
-                }) {
-                    return Ok(None);
-                }
-            } else {
-                for (a, row) in rows[u_start..=u_span].iter().enumerate() {
-                    accumulate_poly_point_row(
-                        &row[v_start..=v_span],
-                        &v_vals,
-                        u_vals[a],
-                        &mut point,
-                    );
-                }
+            for (a, row) in rows[u_start..=at_point.u_span].iter().enumerate() {
+                accumulate_poly_point_row(
+                    &row[v_start..=at_point.v_span],
+                    v_vals,
+                    u_vals[a],
+                    &mut point,
+                );
             }
             Point3::new(point[0], point[1], point[2])
         }
         (true, NurbsPoleGrid::Rational { rows }) => {
             let mut point = [0.0; 4];
             let mut max_w = 0.0_f64;
-            if FIXED {
-                if !for_each_fixed_row::<_, NU, NV>(rows, u_start, v_start, |a, cols| {
-                    accumulate_rational_point_row(
-                        &cols[..],
-                        &v_vals,
-                        u_vals[a],
-                        &mut point,
-                        &mut max_w,
-                    )
-                }) {
+            for (a, row) in rows[u_start..=at_point.u_span].iter().enumerate() {
+                if !accumulate_rational_point_row(
+                    &row[v_start..=at_point.v_span],
+                    v_vals,
+                    u_vals[a],
+                    &mut point,
+                    &mut max_w,
+                ) {
                     return Ok(None);
-                }
-            } else {
-                for (a, row) in rows[u_start..=u_span].iter().enumerate() {
-                    if !accumulate_rational_point_row(
-                        &row[v_start..=v_span],
-                        &v_vals,
-                        u_vals[a],
-                        &mut point,
-                        &mut max_w,
-                    ) {
-                        return Ok(None);
-                    }
                 }
             }
             let Some(at) = project_rational_point(point, max_w, u_degree, v_degree) else {
@@ -5223,7 +5169,7 @@ fn contract_surface_point_impl<
     if !at.is_finite() {
         return Ok(None);
     }
-    Ok(Some(placement.point(at)))
+    Ok(Some(at_point.placement.point(at)))
 }
 
 #[inline]
@@ -5242,7 +5188,22 @@ fn contract_surface_point_fixed<
         assert!(NU == PU + 1);
         assert!(NV == PV + 1);
     }
-    contract_surface_point_impl::<PU, PV, NU, NV, true, RATIONAL>(eval, surface, at_point)
+    let mut u_vals = [0.0; NU];
+    let mut v_vals = [0.0; NV];
+    if !eval_basis_values_fixed::<NU, PU>(
+        at_point.u_knots,
+        at_point.u_span,
+        at_point.u,
+        &mut u_vals,
+    ) || !eval_basis_values_fixed::<NV, PV>(
+        at_point.v_knots,
+        at_point.v_span,
+        at_point.v,
+        &mut v_vals,
+    ) {
+        return Ok(None);
+    }
+    contract_surface_point_with_basis::<RATIONAL>(eval, surface, at_point, PU, PV, &u_vals, &v_vals)
 }
 
 fn contract_surface_point<const N: usize>(
@@ -5250,13 +5211,44 @@ fn contract_surface_point<const N: usize>(
     surface: &NurbsSurface,
     at_point: &SurfaceEvalPoint<'_>,
 ) -> Measure<Option<Point3>> {
+    let mut u_vals = [0.0; N];
+    let mut v_vals = [0.0; N];
+    if !basis_values_only(
+        at_point.u_knots,
+        at_point.u_degree,
+        at_point.u_span,
+        at_point.u,
+        &mut u_vals,
+    ) || !basis_values_only(
+        at_point.v_knots,
+        at_point.v_degree,
+        at_point.v_span,
+        at_point.v,
+        &mut v_vals,
+    ) {
+        return Ok(None);
+    }
+    let u_len = at_point.u_degree + 1;
+    let v_len = at_point.v_degree + 1;
     match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { .. } => {
-            contract_surface_point_impl::<0, 0, N, N, false, false>(eval, surface, at_point)
-        }
-        NurbsPoleGrid::Rational { .. } => {
-            contract_surface_point_impl::<0, 0, N, N, false, true>(eval, surface, at_point)
-        }
+        NurbsPoleGrid::Polynomial { .. } => contract_surface_point_with_basis::<false>(
+            eval,
+            surface,
+            at_point,
+            at_point.u_degree,
+            at_point.v_degree,
+            &u_vals[..u_len],
+            &v_vals[..v_len],
+        ),
+        NurbsPoleGrid::Rational { .. } => contract_surface_point_with_basis::<true>(
+            eval,
+            surface,
+            at_point,
+            at_point.u_degree,
+            at_point.v_degree,
+            &u_vals[..u_len],
+            &v_vals[..v_len],
+        ),
     }
 }
 

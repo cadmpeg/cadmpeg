@@ -2221,13 +2221,33 @@ mod tests {
             let Item::Shell { points, strips } = item else {
                 continue;
             };
-            let mut tail = vec![17_u8];
-            for _ in 0..points.len() {
-                for component in face_normals[idx] {
-                    tail.extend_from_slice(&component.to_le_bytes());
+            let mut raw = vec![b'S', 0x0e];
+            raw.extend_from_slice(&u32::try_from(idx).unwrap().to_le_bytes());
+            raw.push(0);
+            raw.extend_from_slice(&u32::try_from(points.len()).unwrap().to_le_bytes());
+            for point in &points {
+                for component in point {
+                    raw.extend_from_slice(&component.to_le_bytes());
                 }
             }
-            s.shell_with_tail(u32::try_from(idx).unwrap(), &points, &strips, &tail);
+            let mut list = vec![8_u8];
+            for strip in &strips {
+                list.push(u8::try_from(strip.len()).unwrap());
+                for &vertex in strip {
+                    list.push(u8::try_from(vertex).unwrap());
+                }
+            }
+            raw.push(1);
+            raw.extend_from_slice(&u32::try_from(list.len()).unwrap().to_le_bytes());
+            raw.extend_from_slice(&list);
+            raw.push(17);
+            for _ in 0..points.len() {
+                for component in face_normals[idx] {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            raw.push(0);
+            s.raw(&raw);
         }
         s.separator().trailer_and_end();
 
