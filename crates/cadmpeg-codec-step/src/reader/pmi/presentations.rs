@@ -687,10 +687,10 @@ impl Reader<'_, '_> {
             located.extend(carriers.iter().filter_map(|carrier| carrier.placement));
         }
         let mut ambiguous_carrier = false;
-        let carrier = match located[..] {
-            [] => None,
-            [first, ref others @ ..] if others.iter().all(|other| *other == first) => Some(first),
-            _ => {
+        let carrier = match cadmpeg_core::agreement::unanimous(located.iter().copied()) {
+            Some(first) => Some(first),
+            None if located.is_empty() => None,
+            None => {
                 ambiguous_carrier = true;
                 self.losses.push(
                     StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(

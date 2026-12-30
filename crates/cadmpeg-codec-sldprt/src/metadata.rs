@@ -71,6 +71,7 @@ pub(crate) fn attributes(
         if properties.is_none() || !is_saved_property_owner(section) {
             scan_units_xml(ctx, section, &mut out, annotations, losses)?;
         }
+        saved_properties::append_summary(ctx, section, &mut out, annotations, losses)?;
     }
     if let Some(properties) = properties {
         let saved = properties.read(ctx, scan)?;

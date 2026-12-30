@@ -29,7 +29,10 @@ use super::super::holes::counterbore::{
 use super::super::holes::placement::cylinder_from_complementary_outline_bounds;
 use super::super::holes::sweep::{circular_sweep_geometry, simple_hole_geometry};
 use super::super::native::annotate;
-use crate::decode::analytic::planes::{is_axis_aligned, placed_planes, reconciled_model_plane};
+use crate::decode::analytic::pcurves::ModelSurfaceIndex;
+use crate::decode::analytic::planes::{
+    is_axis_aligned, placed_planes, reconciled_model_plane, reconciled_plane,
+};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
@@ -993,11 +996,15 @@ pub(in super::super) fn transfer_positional_cylinders(
         }
     }
     let mut round_edge_support_planes = BTreeMap::new();
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     for (surface_id, plane_ids) in adjacent_plane_ids {
         let mut planes = Vec::new();
         for plane_id in plane_ids {
+            let model_surface = model_surfaces
+                .named("creo:visibgeom:surface#", plane_id)
+                .map(|named| named.map(|surface| source_carriers.surface_geometry(surface)));
             if let Some(plane) =
-                reconciled_model_plane(&local_planes, ir, source_carriers, plane_id)
+                reconciled_plane(local_planes.get(&plane_id).copied(), model_surface)
             {
                 planes.push(plane);
             }

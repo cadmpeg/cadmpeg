@@ -171,23 +171,39 @@ pub(super) fn rings(
     Some(rings)
 }
 
-/// The curve selection of each member of `group`, in member order. `None` for
-/// a member without one.
-pub(super) fn member_selections<'a>(
-    group: &'a DesignConstructionOperandGroup,
-    selections: &'a [DesignProfileCurveSelection],
-) -> impl Iterator<Item = Option<&'a DesignProfileCurveSelection>> {
-    group
-        .members()
-        .iter()
+/// The selection of each member of a group, in member order. `None` if a
+/// member has no selection or two selections name the same member.
+pub(super) fn ordered_group_members<'a, M>(
+    candidates: impl Iterator<Item = &'a M>,
+    expected: impl ExactSizeIterator<Item = u32>,
+    key: impl Fn(&M) -> (u32, u32),
+) -> Option<Vec<&'a M>> {
+    let mut by_member = std::collections::HashMap::new();
+    for candidate in candidates {
+        cadmpeg_core::decode::insert_unique(&mut by_member, key(candidate), candidate);
+    }
+    expected
         .enumerate()
-        .map(move |(ordinal, member)| {
-            selections.iter().find(|selection| {
-                super::selection_in_group(selection, group)
-                    && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                    && selection.record_index == member.value
-            })
+        .map(|(ordinal, record_index)| {
+            let ordinal = u32::try_from(ordinal).ok()?;
+            by_member.get(&(ordinal, record_index)).copied().flatten()
         })
+        .collect()
+}
+
+/// The curve selection of each member of `group`, in member order. `None` if
+/// a member has no selection or two selections name the same member.
+pub(super) fn member_selections<'a>(
+    group: &DesignConstructionOperandGroup,
+    selections: &'a [DesignProfileCurveSelection],
+) -> Option<Vec<&'a DesignProfileCurveSelection>> {
+    ordered_group_members(
+        selections
+            .iter()
+            .filter(|selection| super::selection_in_group(selection, group)),
+        group.members().iter().map(|member| member.value),
+        |selection| (selection.group_member_ordinal, selection.record_index),
+    )
 }
 
 #[cfg(test)]

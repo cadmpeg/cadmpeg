@@ -521,6 +521,8 @@ pub(crate) struct RowRelations {
     /// The relation instances of the dimensions that the stream of another configuration repeats,
     /// by id, each with the sketch whose drawn object states the dimension.
     pub(crate) repeated_dimensions: HashMap<String, SketchId>,
+    /// The history record of the feature whose object holds each sketch.
+    pub(crate) sketch_features: HashMap<SketchId, String>,
     /// The marker records that head an `sgSlot_c` object, which states no relation, by id.
     pub(crate) slot_records: HashSet<String>,
     /// The lanes whose rows are those that the walk of the archive read, by lane id, each with the
@@ -614,6 +616,7 @@ impl RowRelations {
         self.unapplied.extend(read.unapplied);
         self.repeated_rows.extend(read.repeated_rows);
         self.repeated_dimensions.extend(read.repeated_dimensions);
+        self.sketch_features.extend(read.sketch_features);
         self.slot_records.extend(read.slot_records);
         for dimension in read.dimensions {
             let known = |known: &RowDimension| known.id == dimension.id;

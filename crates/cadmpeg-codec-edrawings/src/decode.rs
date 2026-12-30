@@ -49,12 +49,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let version = stream::declared_version(member);
     let classification = crate::dialect::classify(version.as_ref());
     let grammar = classification.grammar;
-    let mut losses: Vec<_> = package
-        .recovery_loss()
-        .into_iter()
-        .chain(package.duplicate_loss())
-        .chain(classification.loss)
-        .collect();
+    let mut losses = package.losses(classification.loss);
     let mut attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_const!(ATTRIBUTE_MEMBERS),
         package.member_count().to_string(),
@@ -158,7 +153,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 }
                 model_body = Some(model.body);
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => given_up.push(give_up_model(
                 ctx,
                 &package,
@@ -175,7 +170,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     ));
     let mut geometry_transferred = false;
     if let Some(body) = model_body {
-        let materials_xml = package.materials(ctx)?;
+        let materials_xml = package.materials(ctx, &mut losses)?;
         match crate::hsf::decode_body(
             ctx,
             crate::hsf::ModelInput {
@@ -393,6 +388,34 @@ mod tests {
             .unwrap()
             .attributes
             .contains_key(&cadmpeg_core::nonblank_const!("hsf_writer")));
+    }
+
+    #[test]
+    fn unreadable_materials_xml_keeps_model_and_reports_loss() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let model = crate::test_support::emodel(&header_stream(b"2026-01.00"));
+        let mut pkg = archive(&[
+            RawEntry::stored("eModel", &model),
+            RawEntry::stored("materials.xml", b"<Materials/>"),
+        ]);
+        // Corrupt the stored payload bytes of materials.xml without updating its CRC-32.
+        let needle = b"<Materials/>";
+        let pos = pkg
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("materials payload");
+        pkg[pos] ^= 0x55;
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, view) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let decoded = decode(&ctx, view)
+            .expect("corrupted optional materials.xml must not refuse the whole file");
+        assert!(decoded
+            .body
+            .losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::AppearanceMaterialsUnreadable.kind()));
     }
 
     #[test]
