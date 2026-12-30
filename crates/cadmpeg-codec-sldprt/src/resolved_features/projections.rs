@@ -245,7 +245,12 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             scalar,
                             native_feature,
                             &parameter.name,
-                            None,
+                            lane_scalars.unit(scalar.id.as_str()).or_else(|| {
+                                super::parameters::scalar_unit_from_feature_parameter(
+                                    native_feature,
+                                    &parameter.name,
+                                )
+                            }),
                             false,
                         )
                 };

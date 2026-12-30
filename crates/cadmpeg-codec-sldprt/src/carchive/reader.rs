@@ -4023,11 +4023,7 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn zeros(&self, at: usize, n: usize) -> bool {
-        n == 0
-            || at
-                .checked_add(n)
-                .and_then(|end| self.b.get(at..end))
-                .is_some_and(|window| window.iter().all(|&byte| byte == 0))
+        n == 0 || crate::word::zeros_at(self.b, at, n)
     }
 
     /// The length of the run of zero bytes at `at`, at most `most`. The end of the stream ends the

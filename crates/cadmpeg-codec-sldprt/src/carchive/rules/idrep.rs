@@ -81,33 +81,7 @@ fn own(c: &str) -> Option<usize> {
 }
 
 fn wrap(c: &str) -> Option<usize> {
-    Some(match c {
-        "moDerivedSurfIdRep_c"
-        | "moDerivedEdgeIdRep_c"
-        | "moLeftTrimEdgeIdRep_c"
-        | "moRightTrimEdgeIdRep_c"
-        | "moTrimExtEdgeIdRep_c"
-        | "moSurfExtNeighborIdRep_c"
-        | "moMoldPartingLineSurfIdRep_c"
-        | "moPLineProjIdRep_c"
-        | "moPLineSurfIdRep_c"
-        | "moPunchSurfIdRep_c"
-        | "moMirPatternSurfIdRep2_c"
-        | "moCopySurfIdRep_c" => 1,
-        "moLPatternSurfIdRep_c"
-        | "moCirPatternSurfIdRep_c"
-        | "moCirPatternSurfIdRep2_c"
-        | "moDerivedSurfIdRep2_c"
-        | "moSurfExtTrimmedEdgeIdRep_c"
-        | "moPttnBodyEdgeIdRep_c"
-        | "moLeftSculptEdgeIdRep_c"
-        | "moRightSculptEdgeIdRep_c" => 2,
-        "moMacroFeatRefSurfIdRep_c" => 3,
-        "moPLineInterSurfIdRep_c" => 2,
-        "moIndirectSurfIdRep2_c" => 1,
-        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" | "moShellSurfIdRep_c" => 0,
-        _ => return None,
-    })
+    crate::word::wrapper_identity_words(c).map(|(lane_words, _)| lane_words)
 }
 
 const EXTENSION_SHORT_OWN: usize = 8;

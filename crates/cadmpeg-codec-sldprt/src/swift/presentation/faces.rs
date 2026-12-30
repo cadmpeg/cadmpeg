@@ -116,7 +116,7 @@ fn headers(archive: &[u8]) -> Vec<usize> {
                     == Some(header::ZERO_TAIL_VALUE)
                 && field(header::HOP_COUNT)
                     .and_then(|at| View::u32_le_at(archive, at))
-                    .is_some_and(|count| (1..=header::REFERENCE_HOP_LIMIT).contains(&count))
+                    .is_some_and(|count| (1..=crate::word::REFERENCE_HOP_LIMIT).contains(&count))
         })
         .collect()
 }

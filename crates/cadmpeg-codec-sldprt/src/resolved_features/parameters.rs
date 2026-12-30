@@ -364,7 +364,9 @@ pub(crate) fn enrich_parameters<'a>(
                             scalar,
                             feature,
                             name,
-                            Some(unit),
+                            lane_scalars
+                                .unit(scalar.id.as_str())
+                                .or_else(|| scalar_unit_from_feature_parameter(feature, name)),
                             count.is_some(),
                         )
                     {
@@ -488,7 +490,7 @@ pub(crate) fn enrich_parameters<'a>(
     }
 }
 
-fn scalar_unit_from_feature_parameter(
+pub(crate) fn scalar_unit_from_feature_parameter(
     feature: &crate::records::Feature,
     name: &str,
 ) -> Option<ScalarUnit> {

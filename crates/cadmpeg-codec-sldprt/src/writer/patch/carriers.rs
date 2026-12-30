@@ -103,7 +103,12 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
                             scalar,
                             feature,
                             name.value.as_str(),
-                            lane_scalars.unit(scalar.id.as_str()),
+                            lane_scalars.unit(scalar.id.as_str()).or_else(|| {
+                                crate::resolved_features::parameters::scalar_unit_from_feature_parameter(
+                                    feature,
+                                    name.value.as_str(),
+                                )
+                            }),
                             is_count,
                         )
                     });

@@ -504,12 +504,9 @@ pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
 
 fn point_cells(payload: &[u8], record: usize) -> Vec<RowOperand> {
     for tag_at in [64_usize, 56] {
-        if let Some(end_tag) = tag_at.checked_add(2) {
-            if slice_at(payload, record, tag_at, end_tag) == Some(&[0x1e, 0]) {
-                if let Some(cells_at) = record.checked_add(tag_at).and_then(|at| at.checked_add(22))
-                {
-                    return handle_cells(payload, cells_at).0;
-                }
+        if super::markers::tagged_point_tag_at(payload, record, tag_at) {
+            if let Some(cells_at) = record.checked_add(tag_at).and_then(|at| at.checked_add(22)) {
+                return handle_cells(payload, cells_at).0;
             }
         }
     }
@@ -635,29 +632,53 @@ fn tag_kinds_with_declarations<'a>(
         .into_iter()
         .map(|(_, _, name)| name)
         .collect::<Vec<_>>();
-    let mut tokens = unknown;
-    tokens.extend(kinds.iter().filter_map(|(tag, kind)| {
-        let HandleTag::Class(tag) = tag else {
-            return None;
-        };
-        order
+    let mut anchors = kinds
+        .iter()
+        .filter_map(|(tag, kind)| match tag {
+            HandleTag::Class(tag) => order
+                .iter()
+                .position(|name| class_kind(name) == Some(*kind))
+                .map(|position| (*tag, position)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    anchors.sort_unstable();
+    if anchors.windows(2).any(|pair| pair[0].1 >= pair[1].1) {
+        return kinds;
+    }
+    let mut bounds = vec![(None, None)];
+    bounds.extend(
+        anchors
             .iter()
-            .any(|name| class_kind(name) == Some(*kind))
-            .then_some(*tag)
-    }));
-    let tokens = tokens.into_iter().collect::<Vec<_>>();
-    let assigned = super::parameter_classes::only_assignments(tokens.len(), order.len(), |t, d| {
-        match kinds.get(&HandleTag::Class(tokens[t])) {
-            Some(kind) => class_kind(&order[d]) == Some(*kind),
-            None => true,
-        }
-    });
-    for (tag, declaration) in tokens.into_iter().zip(assigned) {
-        if let Some(kind) = declaration
-            .and_then(|d| order.get(d))
-            .and_then(|c| class_kind(c))
-        {
-            kinds.entry(HandleTag::Class(tag)).or_insert(kind);
+            .map(|&(tag, position)| (Some(tag), Some(position))),
+    );
+    bounds.push((None, None));
+    for gap in bounds.windows(2) {
+        let (low_tag, low_position) = gap[0];
+        let (high_tag, high_position) = gap[1];
+        let tags = unknown
+            .iter()
+            .copied()
+            .filter(|&tag| {
+                low_tag.is_none_or(|low| tag > low) && high_tag.is_none_or(|high| tag < high)
+            })
+            .collect::<Vec<_>>();
+        let Some(first) = low_position.map_or(Some(0), |position| position.checked_add(1)) else {
+            continue;
+        };
+        let last = high_position.unwrap_or(order.len());
+        let classes = order.get(first..last).unwrap_or_default();
+        if !tags.is_empty() && tags.len() == classes.len() {
+            let assigned =
+                super::parameter_classes::only_assignments(tags.len(), classes.len(), |_, _| true);
+            for (tag, declaration) in tags.into_iter().zip(assigned) {
+                if let Some(kind) = declaration
+                    .and_then(|d| classes.get(d))
+                    .and_then(|c| class_kind(c))
+                {
+                    kinds.insert(HandleTag::Class(tag), kind);
+                }
+            }
         }
     }
     kinds
@@ -708,8 +729,8 @@ fn point_coordinates(payload: &[u8], record: usize) -> Option<[f64; 2]> {
     if curve_body(payload, record) {
         return None;
     }
-    super::markers::tagged_point_body(payload, record, true)
-        .or_else(|| super::markers::tagged_point_body(payload, record, false))
+    super::markers::tagged_point_pair_at(payload, record, 64)
+        .or_else(|| super::markers::tagged_point_pair_at(payload, record, 56))
         .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 

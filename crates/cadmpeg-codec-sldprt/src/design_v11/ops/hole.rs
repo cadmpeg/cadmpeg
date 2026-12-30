@@ -43,7 +43,7 @@ use crate::resolved_features::hole_profile::{
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
+    outlined_hole, stated_recesses, unique_thread_major_diameter, ProfileGeometry,
 };
 use crate::resolved_features::sketch_projection::FacePlane;
 use crate::sole::{sole, unanimous};
@@ -1252,24 +1252,14 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let holes = holes_on_path(context, &faces);
     let hole = sole(holes.iter().copied());
     if major_diameter.is_none() {
-        let mut threads = holes
-            .into_iter()
-            .filter_map(|hole| {
+        if let Some((record, major)) = unique_thread_major_diameter(
+            holes,
+            |hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
-                let profile = sketch
-                    .and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())));
-                let family = || context.read.hole_data(hole).family.value();
-                thread_major_diameter(hole, profile.as_ref(), family)
-            })
-            .collect::<Vec<_>>();
-        threads.dedup_by(|(later, major), (kept, shown)| {
-            let agree = major.value == shown.value;
-            if agree && later.id != kept.id {
-                shown.name = None;
-            }
-            agree
-        });
-        if let [(record, major)] = threads[..] {
+                sketch.and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())))
+            },
+            |hole| context.read.hole_data(hole).family.value(),
+        ) {
             if let Some(owner) = context.features.get(&record.id) {
                 let mut sizes = Sizes::new(&mut reader, owner);
                 major_diameter = Some(sizes.length(major));

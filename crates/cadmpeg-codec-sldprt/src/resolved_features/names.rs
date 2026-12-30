@@ -106,24 +106,19 @@ pub(super) fn name_end(payload: &[u8], token_at: usize) -> Option<usize> {
 fn payload_name_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, Option<ObjectId>, &[u8])> {
-    let finder = memchr::memmem::Finder::new(&name_marker(payload)).into_owned();
-    let mut cursor = 0usize;
-    std::iter::from_fn(move || {
-        let relative = finder.find(payload.get(cursor..)?)?;
-        let offset = cursor.checked_add(relative)?;
-        cursor = offset.checked_add(1)?;
-        Some(offset)
-    })
-    .filter_map(move |offset| {
-        let text = object_name(payload, offset)?;
-        let units = payload.get(text.clone())?;
-        let object_id = text
-            .end
-            .checked_add(8)
-            .and_then(|position| View::u32_le_at(payload, position))
-            .and_then(|value| ObjectId::try_from(value).ok());
-        Some((offset, object_id, units))
-    })
+    let marker = name_marker(payload);
+    crate::word::matching_offsets(payload, &marker, 0..payload.len(), |_| true).filter_map(
+        move |offset| {
+            let text = object_name(payload, offset)?;
+            let units = payload.get(text.clone())?;
+            let object_id = text
+                .end
+                .checked_add(8)
+                .and_then(|position| View::u32_le_at(payload, position))
+                .and_then(|value| ObjectId::try_from(value).ok());
+            Some((offset, object_id, units))
+        },
+    )
 }
 
 fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId>, &[u8])> {

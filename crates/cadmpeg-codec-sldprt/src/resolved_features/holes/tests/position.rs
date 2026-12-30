@@ -618,7 +618,7 @@ fn parameter_class_supplies_an_operandless_scalar_unit() {
 }
 
 #[test]
-fn adjacent_source_tie_returns_no_profile_instead_of_falling_through_to_bounded() {
+fn all_three_hole_profile_fallbacks_continue_past_a_tie() {
     let mut history = native_history();
     let template = history.features[0].clone();
     history.features[0].source_id = FeatureSource::from_value(7);
@@ -635,6 +635,39 @@ fn adjacent_source_tie_returns_no_profile_instead_of_falling_through_to_bounded(
 
     let lanes = [lane_with_position_reference(15)];
     let named = super::super::named_lanes(&lanes);
+    // Tie at adjacent_sources (14, 16) falls through to sole bounded sketch (11).
+    let found = super::super::hole_profile_from_position_source(
+        &history.features[0],
+        &history,
+        &named,
+        &super::super::is_hole_profile_construction,
+        false,
+    );
+    assert_eq!(
+        found.map(|(f, rank)| (f.source_value(), rank)),
+        Some((Some(11), 2))
+    );
+    // Adding a second bounded sketch (12) adjacent by ordinal (11) falls through to adjacent_ordinals (9).
+    let mut middle2 = reordered_sketch(&template, 12, 50, Some("<MOD-DIAM>7.0"));
+    middle2.source_id = FeatureSource::from_value(12);
+    let mut ord_adj = reordered_sketch(&template, 9, 9, Some("<MOD-DIAM>8.0"));
+    ord_adj.source_id = FeatureSource::from_value(9);
+    history.features.extend([middle2, ord_adj]);
+    let found = super::super::hole_profile_from_position_source(
+        &history.features[0],
+        &history,
+        &named,
+        &super::super::is_hole_profile_construction,
+        false,
+    );
+    assert_eq!(
+        found.map(|(f, rank)| (f.source_value(), rank)),
+        Some((Some(9), 1))
+    );
+    // Adding a second ordinal-adjacent sketch (11) leaves all three tied -> None.
+    let mut ord_adj2 = reordered_sketch(&template, 20, 11, Some("<MOD-DIAM>9.0"));
+    ord_adj2.source_id = FeatureSource::from_value(20);
+    history.features.push(ord_adj2);
     assert!(super::super::hole_profile_from_position_source(
         &history.features[0],
         &history,

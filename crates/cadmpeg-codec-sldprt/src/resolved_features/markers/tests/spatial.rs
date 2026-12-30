@@ -274,6 +274,146 @@ fn spatial_vertex_coordinates_scales_metres_to_millimetres() {
     assert_eq!([point.x, point.y, point.z], [1000.0, 2500.0, -250.0]);
 }
 
+fn spatial_point_bytes(point: [f64; 3]) -> Vec<u8> {
+    let mut payload = vec![0_u8; 74];
+    payload[0..5].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    payload[5..13].copy_from_slice(&[0xff; 8]);
+    payload[13..17].copy_from_slice(&0_u32.to_le_bytes()); // native code 0
+    payload[19..23].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]); // Locus::Profile
+    payload[23..25].copy_from_slice(&1_u16.to_le_bytes()); // role 1
+    payload[29] = 0x04;
+    payload[40..48].copy_from_slice(&1.0_f64.to_le_bytes());
+    payload[48..50].copy_from_slice(&[0x0e, 0x00]);
+    payload[50..74].copy_from_slice(&point.map(f64::to_le_bytes).concat());
+    payload
+}
+
+#[test]
+fn spatial_sketches_falls_through_to_vertex_lines_when_points_disagree() {
+    use crate::records::SketchInputEntity;
+
+    let lane = |number: usize, pt_x: f64| {
+        let mut payload = spatial_point_bytes([pt_x, 0.0, 0.0]);
+        for point in [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]] {
+            payload.extend([0xff, 0xfe, 0xff, 0x06]);
+            payload.extend("Vertex".encode_utf16().flat_map(u16::to_le_bytes));
+            payload.extend([0x00; 27]);
+            payload.extend([0x0e, 0x00]);
+            payload.extend(point.map(f64::to_le_bytes).concat());
+        }
+        let id = format!("lane#{number}");
+        let mut marker = SketchInputEntity::new(
+            format!("pt#{number}"),
+            id.clone(),
+            0,
+            0,
+            crate::records::SketchInputKind::Point,
+        );
+        marker.feature_ref = Some("sketch".into());
+        FeatureInputLane {
+            configuration: Some(number.to_string()),
+            names: vec![FeatureInputName {
+                object_id: ObjectId::from_value(1),
+                ..input_name("name", &id, 0, "3D Sketch")
+            }],
+            sketch_entities: vec![marker],
+            ..feature_lane(&id, payload)
+        }
+    };
+    let history = history(vec![NativeFeature {
+        source_id: FeatureSource::from_value(1),
+        ..history_feature(
+            "sketch",
+            "3D Sketch",
+            "3DSketch",
+            Some("mo3DProfileFeature_c"),
+        )
+    }]);
+    let mut nodes = vec![feature_node(
+        FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
+        Some("3D Sketch"),
+        "sketch",
+        Role::SpatialSketch(None),
+    )];
+    let mut losses = Vec::new();
+    let (sketches, entities) = spatial_sketches(
+        &mut nodes,
+        &[history],
+        &[lane(0, 1.0), lane(1, 2.0)],
+        None,
+        &mut losses,
+    );
+    // Point disagreement charges a loss and falls through to the agreeing vertex line.
+    assert_eq!(sketches.len(), 1);
+    assert_eq!(entities.len(), 1);
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()
+    }));
+}
+
+#[test]
+fn spatial_sketches_charges_loss_on_disagreeing_vertex_lines() {
+    use crate::records::SketchInputEntity;
+
+    let lane = |number: usize, end_x: f64| {
+        let mut payload = spatial_point_bytes([1.0, 0.0, 0.0]);
+        for point in [[0.0, 0.0, 0.0], [end_x, 2.0, 3.0]] {
+            payload.extend([0xff, 0xfe, 0xff, 0x06]);
+            payload.extend("Vertex".encode_utf16().flat_map(u16::to_le_bytes));
+            payload.extend([0x00; 27]);
+            payload.extend([0x0e, 0x00]);
+            payload.extend(point.map(f64::to_le_bytes).concat());
+        }
+        let id = format!("lane#{number}");
+        let mut marker = SketchInputEntity::new(
+            format!("pt#{number}"),
+            id.clone(),
+            0,
+            0,
+            crate::records::SketchInputKind::Point,
+        );
+        marker.feature_ref = Some("sketch".into());
+        FeatureInputLane {
+            configuration: Some(number.to_string()),
+            names: vec![FeatureInputName {
+                object_id: ObjectId::from_value(1),
+                ..input_name("name", &id, 0, "3D Sketch")
+            }],
+            sketch_entities: vec![marker],
+            ..feature_lane(&id, payload)
+        }
+    };
+    let history = history(vec![NativeFeature {
+        source_id: FeatureSource::from_value(1),
+        ..history_feature(
+            "sketch",
+            "3D Sketch",
+            "3DSketch",
+            Some("mo3DProfileFeature_c"),
+        )
+    }]);
+    let mut nodes = vec![feature_node(
+        FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
+        Some("3D Sketch"),
+        "sketch",
+        Role::SpatialSketch(None),
+    )];
+    let mut losses = Vec::new();
+    let (sketches, entities) = spatial_sketches(
+        &mut nodes,
+        &[history],
+        &[lane(0, 1.0), lane(1, 2.0)],
+        None,
+        &mut losses,
+    );
+    // Agreeing point kept, disagreeing vertex lines omitted with loss.
+    assert_eq!(sketches.len(), 1);
+    assert_eq!(entities.len(), 1);
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()
+    }));
+}
+
 #[test]
 fn reference_cells_index_classes_by_parent_and_offset() {
     const CELLS: u64 = 1 << 14;

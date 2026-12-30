@@ -27,7 +27,7 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu32(form).ok() == Some(header::FORM_VALUE)
         && r.pu32(zero_word).ok() == Some(header::ZERO_WORD_VALUE)
         && r.pu32(hop_count)
-            .is_ok_and(|count| count <= header::REFERENCE_HOP_LIMIT)
+            .is_ok_and(|count| count <= crate::word::REFERENCE_HOP_LIMIT)
         && r.eq(marker, &header::MARKER_VALUE)
         && r.pu16(zero_tail).ok() == Some(header::ZERO_TAIL_VALUE)
 }
@@ -173,7 +173,7 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         return Err(bad("no marker"));
     }
     let cnt = r.pu32(cnt_at)?;
-    if cnt > header::REFERENCE_HOP_LIMIT {
+    if cnt > crate::word::REFERENCE_HOP_LIMIT {
         return Err(bad("count"));
     }
     if kind2 {

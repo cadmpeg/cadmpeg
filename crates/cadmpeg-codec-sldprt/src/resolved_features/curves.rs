@@ -561,7 +561,7 @@ pub(super) fn resolve_slot_marker_arcs(
             curves.push(*marker);
         }
     }
-    curves.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut curves);
     if curves.len() != 4 {
         return;
     }
@@ -589,7 +589,7 @@ pub(super) fn resolve_slot_marker_arcs(
             points.push(*marker);
         }
     }
-    points.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut points);
     let [Some(first_center), Some(second_center)] =
         center_indices.map(|index| points.get(index).map(|point| point.id()))
     else {

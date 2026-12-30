@@ -289,7 +289,7 @@ impl<'a> ProfileSizes<'a> {
             }
             ([diameter, entry_diameter], [entry_depth, depth], [])
                 if self.flat_bottom
-                    && self.order == [Length, Diameter, Length, Diameter]
+                    && self.order.last() == Some(&Diameter)
                     && diameter.get() < entry_diameter.get()
                     && entry_depth.get() < depth.get() =>
             {
@@ -452,5 +452,42 @@ mod tests {
                 },
             }
         );
+    }
+
+    #[test]
+    fn a_flat_bottom_counterbore_accepts_any_order_ending_in_diameter() {
+        let mut parameters = BTreeMap::new();
+        for (name, value) in [
+            ("D1", "Ø12mm"),
+            ("D2", "4mm"),
+            ("D3", "10mm"),
+            ("D4", "Ø6mm"),
+            ("D5", "180°"),
+        ] {
+            parameters.insert(nonblank(name), value.into());
+        }
+        let feature = Feature {
+            id: "profile".into(),
+            parent: "history".into(),
+            xml_tag: "Sketch".into(),
+            tree_parent: None,
+            source_id: None,
+            ordinal: 0,
+            name: "Profile".into(),
+            kind: "Sketch".into(),
+            input_class: Some("moProfileFeature_c".into()),
+            suppressed: false,
+            parameters,
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        let length = |_: &str, text: &str| parse_positive_dimension_length_mm(text);
+        let sizes = ProfileSizes::of(&feature, &length).expect("profile sizes");
+        let drawn = sizes.drawn_hole().expect("flat-bottom counterbore");
+        assert_eq!(drawn.tip, Some(HoleTip::Flat));
+        assert_eq!(drawn.diameter.value.get(), 6.0);
+        assert_eq!(drawn.depth.map(|depth| depth.value.get()), Some(10.0));
     }
 }

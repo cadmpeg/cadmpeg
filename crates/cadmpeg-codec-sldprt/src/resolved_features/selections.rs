@@ -1951,17 +1951,11 @@ fn surface_chains(
     range: Range<usize>,
     prefixes: &HashSet<[u8; 4]>,
 ) -> Vec<SurfaceChain> {
-    let searched = payload.get(range.clone()).unwrap_or_default();
     let mut signatures = prefixes
         .iter()
         .flat_map(|prefix| {
-            let finder = memchr::memmem::Finder::new(prefix);
-            let mut from = 0_usize;
-            std::iter::from_fn(move || {
-                let at = from.checked_add(finder.find(searched.get(from..)?)?)?;
-                from = at.checked_add(1)?;
-                Some((range.start.checked_add(at)?, *prefix))
-            })
+            crate::word::matching_offsets(payload, prefix, range.clone(), |_| true)
+                .map(move |offset| (offset, *prefix))
         })
         .collect::<Vec<_>>();
     signatures.sort_unstable();

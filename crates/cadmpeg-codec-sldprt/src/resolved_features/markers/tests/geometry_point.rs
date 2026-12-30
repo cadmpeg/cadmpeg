@@ -88,3 +88,35 @@ fn both_geometry_point_layouts_read_one_tail() {
         Some(point)
     );
 }
+
+#[test]
+fn packed_legacy_inline_arc_admits_its_center() {
+    for tag in [0x12_u8, 0x16_u8] {
+        let mut payload = vec![0_u8; 131];
+        payload[0..5].copy_from_slice(LEGACY_SKETCH_MARKER);
+        payload[5..13].copy_from_slice(&[0xff; 8]);
+        payload[13..17].copy_from_slice(&2_u32.to_le_bytes()); // native code 2
+        payload[17..19].copy_from_slice(&[0; 2]);
+        payload[19..23].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]); // Locus::Profile
+        payload[23..25].copy_from_slice(&1_u16.to_le_bytes()); // role 1
+        payload[29..33].copy_from_slice(&[0x04, 0x00, 0x00, 0x00]);
+        payload[40..48].copy_from_slice(&1.0_f64.to_le_bytes());
+        payload[48..50].copy_from_slice(&[tag, 0x00]);
+        payload[50..58].copy_from_slice(&0.0_f64.to_le_bytes()); // center u
+        payload[58..66].copy_from_slice(&0.0_f64.to_le_bytes()); // center v
+        payload[66..68].copy_from_slice(&11_u16.to_le_bytes());
+        payload[76..80].copy_from_slice(&1_u32.to_le_bytes());
+        payload[80..88].copy_from_slice(&1.0_f64.to_le_bytes()); // start u
+        payload[88..96].copy_from_slice(&0.0_f64.to_le_bytes()); // start v
+        payload[96..104].copy_from_slice(&0.0_f64.to_le_bytes()); // end u
+        payload[104..112].copy_from_slice(&1.0_f64.to_le_bytes()); // end v
+        payload[122..126].copy_from_slice(&2_u32.to_le_bytes());
+        payload[126..131].copy_from_slice(SKETCH_MARKER);
+
+        assert_eq!(
+            super::super::marker_coordinates(&payload, 0).map(FiniteVector::get),
+            Some([0.0, 0.0]),
+            "tag 0x{tag:02x}"
+        );
+    }
+}

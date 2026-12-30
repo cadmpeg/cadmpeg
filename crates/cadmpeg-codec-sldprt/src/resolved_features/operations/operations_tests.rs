@@ -466,6 +466,87 @@ fn lane_operation_rejects_disagreeing_unmapped_lane() {
     );
 }
 
+#[test]
+fn extrusion_form_11_cut_rejects_unreadable_lane() {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect()
+    }
+    let lane = |id: &str, code: u32, dirty_pad: bool| {
+        let mut payload = vec![0; 40];
+        payload[6..10].copy_from_slice(&code.to_le_bytes());
+        if dirty_pad {
+            payload[12] = 1;
+        }
+        payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
+        let name = FeatureInputName {
+            id: format!("{id}-name"),
+            parent: id.into(),
+            ordinal: 0,
+            offset: 20,
+            value: "Ice1".into(),
+            object_id: ObjectId::from_value(7),
+        };
+        FeatureInputLane {
+            id: id.into(),
+            configuration: Some(id.into()),
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![name],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = Feature {
+        id: "ice".into(),
+        parent: "history".into(),
+        xml_tag: "Extrusion".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Ice1".into(),
+        kind: "Extrusion".into(),
+        input_class: Some("moICE_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let good = lane("good", 11, false);
+    let unreadable = lane("bad", 11, true);
+    assert!(super::extrusion_form_11_cut(
+        &record,
+        &names(std::slice::from_ref(&good)),
+        Some(8)
+    ));
+    assert!(!super::extrusion_form_11_cut(
+        &record,
+        &names(&[good, unreadable]),
+        Some(8)
+    ));
+}
+
 mod sweep_consensus;
 
 mod inline_continuations;

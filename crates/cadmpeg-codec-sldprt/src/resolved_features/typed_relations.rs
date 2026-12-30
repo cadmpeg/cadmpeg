@@ -1582,11 +1582,7 @@ fn coordinate_profile_line_endpoints<'a>(
         || marker_native_code(payload, offset) != Some(1)
         || marker_locus(payload, offset) != Some(Locus::Geometry)
         || marker_profile_curve_role(payload, offset) != Some(1)
-        || offset
-            .checked_add(64_usize)
-            .zip(offset.checked_add(66_usize))
-            .and_then(|(start, end)| payload.get(start..end))
-            != Some(&[0x1e, 0x00])
+        || !super::markers::tagged_point_tag_at(payload, offset, 64)
     {
         return None;
     }
@@ -1710,17 +1706,7 @@ fn extended_wide_selected_axis_endpoints<'a>(
         {
             return None;
         }
-        let endpoint = |relative: usize| {
-            Some(u32::from(View::u16_le_at(
-                payload,
-                offset.checked_add(relative)?,
-            )?))
-        };
-        let encoded = [endpoint(64)?, endpoint(66)?];
-        if encoded[0] == encoded[1] || encoded.contains(&u32::from(u16::MAX)) {
-            return None;
-        }
-        Some(encoded)
+        super::endpoints::distinct_u16_endpoints(payload, offset, [64, 66], |id| id != u16::MAX)
     })();
     let encoded = encoded?;
     if let (Some(first), Some(second)) =
@@ -1823,17 +1809,8 @@ fn legacy_point_roster_line_endpoint_markers<'a>(
         {
             return None;
         }
-        let index = |relative: usize| {
-            Some(usize::from(View::u16_le_at(
-                payload,
-                offset.checked_add(relative)?,
-            )?))
-        };
-        let indices = [index(56)?, index(58)?];
-        if indices[0] == indices[1] || indices.contains(&usize::from(u16::MAX)) {
-            return None;
-        }
-        Some(indices)
+        super::endpoints::distinct_u16_endpoints(payload, offset, [56, 58], |id| id != u16::MAX)
+            .and_then(|[a, b]| Some([usize::try_from(a).ok()?, usize::try_from(b).ok()?]))
     })();
     let indices = indices?;
     let points = point_roster(markers, curve);
@@ -1940,7 +1917,7 @@ fn current_coordinate_linked_line_endpoints<'a>(
     let kind = operand_kind(cell[..2].try_into().ok()?)?;
     if !marker_head(payload, offset, SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(1, Locus::Geometry, 1, 0, 0x04))
-        || slice(64, 66) != Some(&[0x1e, 0x00])
+        || !super::markers::tagged_point_tag_at(payload, offset, 64)
         || slice(82, 86) != Some(&[0x00, 0x00, 0x01, 0x00])
         || !operand_accepts_marker(kind, SketchInputKind::LineOrCircle)
         || !operand_accepts_marker(kind, SketchInputKind::Arc)
@@ -2014,7 +1991,7 @@ fn coordinate_centered_line_center(
         && slice(96, 138) == Some(&[0; 42])
         && sketch_marker_prefix_at(payload, offset.checked_add(142)?)
     {
-        return super::markers::tagged_point_body(payload, offset, true);
+        return super::markers::tagged_point_pair_at(payload, offset, 64);
     }
     let direct = View::u16_le_at(payload, offset.checked_add(74)?)?;
     let count = View::u16_le_at(payload, offset.checked_add(76)?)?;

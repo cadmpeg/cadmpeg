@@ -298,6 +298,7 @@ fn hole_profile_from_position_source<'a>(
     }
     let adjacent_sources = [source.checked_sub(1), source.checked_add(1)];
     let mut first = None;
+    let mut ambiguous = false;
     for candidate in &history.features {
         if !candidate
             .source_value()
@@ -308,12 +309,15 @@ fn hole_profile_from_position_source<'a>(
             continue;
         }
         if first.is_some() {
-            return None;
+            ambiguous = true;
+            break;
         }
         first = Some(candidate);
     }
     if let Some(profile) = first {
-        return Some((profile, 3));
+        if !ambiguous {
+            return Some((profile, 3));
+        }
     }
     let hole_source = feature.source_value()?;
     let (lower, upper) = if hole_source < source {
@@ -322,6 +326,7 @@ fn hole_profile_from_position_source<'a>(
         (source, hole_source)
     };
     let mut bounded = None;
+    let mut bounded_ambiguous = false;
     for candidate in &history.features {
         if !candidate
             .source_value()
@@ -332,12 +337,15 @@ fn hole_profile_from_position_source<'a>(
             continue;
         }
         if bounded.is_some() {
-            return None;
+            bounded_ambiguous = true;
+            break;
         }
         bounded = Some(candidate);
     }
     if let Some(profile) = bounded {
-        return Some((profile, 2));
+        if !bounded_ambiguous {
+            return Some((profile, 2));
+        }
     }
     let position = unique_position()?;
     let adjacent_ordinals = [
@@ -345,6 +353,7 @@ fn hole_profile_from_position_source<'a>(
         position.source_ordinal().checked_add(1),
     ];
     let mut first = None;
+    let mut ordinal_ambiguous = false;
     for candidate in &history.features {
         if !adjacent_ordinals.contains(&Some(candidate.source_ordinal()))
             || candidate.id == position.id
@@ -354,11 +363,14 @@ fn hole_profile_from_position_source<'a>(
             continue;
         }
         if first.is_some() {
-            return None;
+            ordinal_ambiguous = true;
+            break;
         }
         first = Some(candidate);
     }
-    first.map(|profile| (profile, 1))
+    first
+        .filter(|_| !ordinal_ambiguous)
+        .map(|profile| (profile, 1))
 }
 
 /// Profiles that follow a hole's position sketch. A profile whose identity is
@@ -505,7 +517,6 @@ fn inherited_thread_diameters(
             by_id.entry(feature.id.as_str()).or_insert(feature);
         }
         let by_source = history.features_by_source();
-        let mut majors = HashMap::new();
         for selection in lanes.iter().flat_map(|lane| &lane.surface_selections) {
             let Some(thread) = by_id
                 .get(selection.feature_ref.as_str())
@@ -518,23 +529,21 @@ fn inherited_thread_diameters(
                 .iter()
                 .chain(&selection.terminal_feature_ref)
                 .filter_map(|producer| by_id.get(producer.as_str()).copied());
-            for hole in holes {
-                let major = *majors.entry(hole.id.as_str()).or_insert_with(|| {
-                    threaded_hole_major_diameter(hole, &by_source, &history.features, || {
-                        hole_data(&objects, hole).family.value()
-                    })
-                });
-                let Some(diameter) = major else {
-                    continue;
-                };
-                if inherited
-                    .get(thread.id.as_str())
-                    .is_some_and(|existing| existing.is_none() || *existing == Some(diameter))
-                {
-                    continue;
-                }
-                insert_consistent(&mut inherited, thread.id.clone(), diameter);
+            let Some((_, major)) = unique_thread_major_diameter(
+                holes,
+                |hole| drawn_profile_of_hole(hole, &by_source, &history.features),
+                |hole| hole_data(&objects, hole).family.value(),
+            ) else {
+                continue;
+            };
+            let diameter = major.get();
+            if inherited
+                .get(thread.id.as_str())
+                .is_some_and(|existing| existing.is_none() || *existing == Some(diameter))
+            {
+                continue;
             }
+            insert_consistent(&mut inherited, thread.id.clone(), diameter);
         }
     }
     inherited
@@ -560,6 +569,36 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
         states(["CounterboreDiameter", "CounterboreDepth"]),
         states(["CountersinkDiameter", "CountersinkAngle"]),
     ]
+}
+
+/// Finds the one major diameter agreed on by the threaded `holes`, using the
+/// caller's profile and family lookups. Clears the parameter name when two
+/// distinct records agree on the same value.
+pub(crate) fn unique_thread_major_diameter<'a>(
+    holes: impl IntoIterator<Item = &'a crate::records::Feature>,
+    mut profile_of: impl FnMut(
+        &'a crate::records::Feature,
+    ) -> Option<(&'a crate::records::Feature, DrawnHole<'a>)>,
+    mut family_of: impl FnMut(&'a crate::records::Feature) -> Option<catalog::Family>,
+) -> Option<(&'a crate::records::Feature, Shown<'a, PositiveLength>)> {
+    let mut threads = holes
+        .into_iter()
+        .filter_map(|hole| {
+            let profile = profile_of(hole);
+            thread_major_diameter(hole, profile.as_ref(), || family_of(hole))
+        })
+        .collect::<Vec<_>>();
+    threads.dedup_by(|(later, major), (kept, shown)| {
+        let agree = major.value == shown.value;
+        if agree && later.id != kept.id {
+            shown.name = None;
+        }
+        agree
+    });
+    match threads.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
 }
 
 pub(crate) fn thread_major_diameter<'a>(
@@ -605,12 +644,11 @@ pub(crate) fn thread_major_diameter<'a>(
         .then_some((record, major))
 }
 
-fn threaded_hole_major_diameter(
-    hole: &crate::records::Feature,
-    features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
-    history_features: &[crate::records::Feature],
-    family: impl FnOnce() -> Option<catalog::Family>,
-) -> Option<f64> {
+fn drawn_profile_of_hole<'a>(
+    hole: &'a crate::records::Feature,
+    features_by_source: &HashMap<u32, Option<&'a crate::records::Feature>>,
+    history_features: &'a [crate::records::Feature],
+) -> Option<(&'a crate::records::Feature, DrawnHole<'a>)> {
     let children = hole.properties.get("DissectableChildren");
     let drawn = children
         .into_iter()
@@ -626,7 +664,20 @@ fn threaded_hole_major_diameter(
                 .filter(|record| classify(record) == Some(FeatureClass::Sketch))?;
             Some((record, drawn_hole(record, &display_length)?))
         });
-    let (_, major) = thread_major_diameter(hole, sole(drawn).as_ref(), family)?;
+    sole(drawn)
+}
+
+fn threaded_hole_major_diameter(
+    hole: &crate::records::Feature,
+    features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
+    history_features: &[crate::records::Feature],
+    family: impl FnOnce() -> Option<catalog::Family>,
+) -> Option<f64> {
+    let (_, major) = thread_major_diameter(
+        hole,
+        drawn_profile_of_hole(hole, features_by_source, history_features).as_ref(),
+        family,
+    )?;
     Some(major.get())
 }
 

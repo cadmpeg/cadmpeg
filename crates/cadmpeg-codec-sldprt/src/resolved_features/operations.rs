@@ -441,10 +441,20 @@ pub(crate) fn extrusion_form_11_cut(
     if class != Some("moICE_c") {
         return false;
     }
-    let mut codes = lane_names.iter().filter_map(|(lane, names)| {
-        feature_operation_code(lane, names.of(record)?, class, form_padding)
-    });
-    codes.next() == Some(11) && codes.all(|code| code == 11)
+    let mut saw_lane = false;
+    for (lane, names) in lane_names {
+        if !names.has_candidate(record) {
+            continue;
+        }
+        saw_lane = true;
+        let Some(name) = names.of(record) else {
+            return false;
+        };
+        if feature_operation_code(lane, name, class, form_padding) != Some(11) {
+            return false;
+        }
+    }
+    saw_lane
 }
 
 pub(crate) fn extrusion_operation_of(

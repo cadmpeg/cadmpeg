@@ -15,6 +15,9 @@ pub(crate) const LONG_TAG_WORD: u16 = 0x7fff;
 
 pub(crate) const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
 
+/// Maximum hop count admitted in an identity reference header.
+pub(crate) const REFERENCE_HOP_LIMIT: u32 = 4096;
+
 /// The length of a class tag or a back-reference in its short form.
 pub(crate) const TAG_LEN: usize = 2;
 /// The length of the long form, a u16 `0x7fff` and a u32.
@@ -143,6 +146,75 @@ pub(crate) fn identity_own_words(class: &str) -> Option<usize> {
         }
         "moSurfaceIdRep_c" => 0,
         _ => return None,
+    })
+}
+
+/// `(lane_words, list_words)` for wrapping `*IdRep_c` / `*IdRep2_c` classes
+/// (`docs/formats/sldprt.md` §2.3, §5).
+pub(crate) fn wrapper_identity_words(class: &str) -> Option<(usize, usize)> {
+    Some(match class {
+        "moDerivedSurfIdRep_c"
+        | "moDerivedEdgeIdRep_c"
+        | "moLeftTrimEdgeIdRep_c"
+        | "moRightTrimEdgeIdRep_c"
+        | "moTrimExtEdgeIdRep_c"
+        | "moSurfExtNeighborIdRep_c"
+        | "moMoldPartingLineSurfIdRep_c"
+        | "moPLineProjIdRep_c"
+        | "moPLineSurfIdRep_c"
+        | "moPunchSurfIdRep_c"
+        | "moMirPatternSurfIdRep2_c"
+        | "moCopySurfIdRep_c"
+        | "moIndirectSurfIdRep2_c" => (1, 1),
+        "moDerivedSurfIdRep2_c" | "moCirPatternSurfIdRep_c" => (2, 1),
+        "moLPatternSurfIdRep_c"
+        | "moCirPatternSurfIdRep2_c"
+        | "moSurfExtTrimmedEdgeIdRep_c"
+        | "moPttnBodyEdgeIdRep_c"
+        | "moLeftSculptEdgeIdRep_c"
+        | "moRightSculptEdgeIdRep_c"
+        | "moPLineInterSurfIdRep_c" => (2, 2),
+        "moMacroFeatRefSurfIdRep_c" => (3, 3),
+        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" | "moShellSurfIdRep_c" => (0, 0),
+        _ => return None,
+    })
+}
+
+/// Whether `bytes[at..at + len]` lies in bounds and is all zero.
+pub(crate) fn zeros_at(bytes: &[u8], at: usize, len: usize) -> bool {
+    at.checked_add(len)
+        .and_then(|end| bytes.get(at..end))
+        .is_some_and(|slice| slice.iter().all(|&byte| byte == 0))
+}
+
+/// Every offset in `range` where `needle` starts (overlapping) and `keep` accepts.
+pub(crate) fn matching_offsets<'a>(
+    payload: &'a [u8],
+    needle: &[u8],
+    range: std::ops::Range<usize>,
+    mut keep: impl FnMut(usize) -> bool + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    let finder = memchr::memmem::Finder::new(needle).into_owned();
+    let mut from = range.start;
+    let end = range.end.min(payload.len());
+    let search_end = needle
+        .len()
+        .checked_sub(1)
+        .and_then(|tail| end.checked_add(tail))
+        .map_or(payload.len(), |next| next.min(payload.len()));
+    std::iter::from_fn(move || loop {
+        if from >= end {
+            return None;
+        }
+        let rest = payload.get(from..search_end)?;
+        let at = from.checked_add(finder.find(rest)?)?;
+        if at >= end {
+            return None;
+        }
+        from = at.checked_add(1)?;
+        if keep(at) {
+            return Some(at);
+        }
     })
 }
 

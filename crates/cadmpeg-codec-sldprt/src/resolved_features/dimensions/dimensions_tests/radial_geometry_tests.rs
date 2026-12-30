@@ -199,7 +199,7 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
 }
 
 #[test]
-fn radial_construction_state_indexes_the_full_marker_roster() {
+fn radial_construction_state_indexes_the_coordinate_bearing_marker_roster() {
     use super::super::fold_radial_construction_state;
     use crate::records::{SketchInputEntity, SketchInputKind};
     use cadmpeg_ir::scalar::FiniteVector;
@@ -232,7 +232,7 @@ fn radial_construction_state_indexes_the_full_marker_roster() {
     other_point.coordinates_m = FiniteVector::new([0.020, 0.0]);
 
     let markers = [&unplaced, &wrong_rim, &other_point];
-    // Radial index 0 names `unplaced`, not `wrong_rim`.
+    // Radial index 0 skips unplaced `p0` and names `wrong_rim` at 5 mm (`sldprt.md:673`).
     let mut state = None;
     fold_radial_construction_state(
         &mut state,
@@ -242,8 +242,8 @@ fn radial_construction_state_indexes_the_full_marker_roster() {
         &[(100, 0, true)],
     )
     .expect("fold");
-    assert_eq!(state, None);
-    // Radial index 1 names `wrong_rim` at 5 mm.
+    assert_eq!(state, Some(true));
+    // Radial index 1 names `other_point` at 20 mm, not 5 mm.
     let mut state = None;
     fold_radial_construction_state(
         &mut state,
@@ -253,5 +253,5 @@ fn radial_construction_state_indexes_the_full_marker_roster() {
         &[(100, 1, true)],
     )
     .expect("fold");
-    assert_eq!(state, Some(true));
+    assert_eq!(state, None);
 }
