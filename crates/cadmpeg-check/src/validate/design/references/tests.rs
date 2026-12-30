@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::surface::{MeshFeature, MeshKind};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, Picks, Selection};
-use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
 
@@ -243,4 +243,49 @@ fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
         }),
         "dangling reference was suppressed by unrelated error message: {found:#?}"
     );
+}
+
+/// The records that `design.reference-names-no-record` reports for the first
+/// parameter, read from the text that prints them.
+fn dangling_records_of_the_first_parameter(ir: &CadIr) -> Vec<String> {
+    let owner = ir.design.parameters[0].id.as_str();
+    design_findings(ir)
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "design.reference-names-no-record"
+                && finding.entity.as_deref() == Some(owner)
+        })
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn an_owner_that_a_rule_reports_missing_is_reported_once() {
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("width", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.parameters[0].owner = Some(ParameterOwner::Feature(id("feature", "missing")));
+    assert_eq!(
+        dangling_records_of_the_first_parameter(&ir),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_missing_scope_is_reported_beside_an_owner_outside_that_scope() {
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("width", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.parameters[0].owner = Some(ParameterOwner::Feature(id("feature", "extrude")));
+    ir.design.parameters[0].scope = id("definition", "missing");
+    let found = design_findings(&ir);
+    assert!(
+        found
+            .iter()
+            .any(|finding| finding.rule.as_str() == "design.parameter-owner-no-feature-scope"),
+        "{found:#?}"
+    );
+    assert_eq!(dangling_records_of_the_first_parameter(&ir).len(), 1);
 }

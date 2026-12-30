@@ -43,6 +43,8 @@ pub(crate) enum MechanismLossCode {
     FaceUnmeshed,
     /// A link has no mass and takes a light one.
     MassAssumed,
+    /// A link states moments of inertia that no body has.
+    InertiaRaised,
     /// A body collides as its convex hull and states another collider.
     ColliderHull,
     /// A body without a volume does not collide.
@@ -80,6 +82,7 @@ impl MechanismLossCode {
             Self::BodyVelocityOmitted => "body.velocity-omitted",
             Self::FaceUnmeshed => "face.unmeshed",
             Self::MassAssumed => "mass.assumed",
+            Self::InertiaRaised => "inertia.raised",
             Self::ColliderHull => "collider.hull",
             Self::ColliderFlat => "collider.flat",
             Self::ColliderStretched => "collider.stretched",
@@ -89,6 +92,11 @@ impl MechanismLossCode {
             Self::BodyWithoutSurface => "body.without-surface",
             Self::MaterialResponseOmitted => "material.response-omitted",
         }
+    }
+
+    /// Whether `loss` has this code.
+    pub(crate) fn names(self, loss: &LossNote) -> bool {
+        loss.code.namespace() == "mechanism" && loss.code.local_code() == self.code()
     }
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {

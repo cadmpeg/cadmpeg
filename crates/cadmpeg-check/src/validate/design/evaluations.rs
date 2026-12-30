@@ -184,9 +184,10 @@ pub(super) fn check_evaluations(
         let scope = evaluation.scope.as_str();
         let design_scope = index.scopes.get(scope).copied();
         if design_scope.is_none() {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                scope,
                 cadmpeg_ir::rule!(
                     "design.evaluation-scope-no-design-scope",
                     "evaluation's scope {scope} has no design scope"
@@ -220,10 +221,10 @@ pub(super) fn check_evaluations(
                     .get(configuration)
                     .is_some_and(|c| c.scope.as_str() == scope);
                 if !of_scope {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("design.evaluation-names-no-configuration-scope", "evaluation names {configuration}, which is no configuration of its scope"),
+                        configuration, cadmpeg_ir::rule!("design.evaluation-names-no-configuration-scope", "evaluation names {configuration}, which is no configuration of its scope"),
                     );
                 }
             }
@@ -267,10 +268,10 @@ pub(super) fn check_evaluations(
             }
             OfKey::Tool(feature) => {
                 if !index.features.contains_key(feature) {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("design.evaluation-evaluates-tool-body-no-feature", "evaluation evaluates the tool body of {feature}, which is no feature of the design"),
+                        feature, cadmpeg_ir::rule!("design.evaluation-evaluates-tool-body-no-feature", "evaluation evaluates the tool body of {feature}, which is no feature of the design"),
                     );
                 }
                 Some(feature)
@@ -737,9 +738,10 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         for tessellation in named {
             let id = tessellation.as_str();
             match tessellations.get(id) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     holder,
+                    id,
                     cadmpeg_ir::rule!(
                         "design.stored-feature-names-no-tessellation-model",
                         "stored feature names {id}, which is no tessellation of the model"

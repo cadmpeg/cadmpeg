@@ -127,13 +127,38 @@ pub fn encloses(
     inside
 }
 
+/// The angle from the positive axis to `(along, across)`, using portable `atan2`.
+#[inline]
+#[must_use]
+pub fn planar_angle(along: f64, across: f64) -> f64 {
+    across.portable_atan2(along)
+}
+
+/// Wraps a negative angle in `[-2π, 0)` into `[0, 2π)`.
+#[inline]
+#[must_use]
+pub fn wrap_angle_tau(turn: f64) -> f64 {
+    if turn < 0.0 {
+        turn + std::f64::consts::TAU
+    } else {
+        turn
+    }
+}
+
+/// The angle from the positive axis to `(along, across)`, wrapped into `[0, 2π)`.
+#[inline]
+#[must_use]
+pub fn planar_angle_turn(along: f64, across: f64) -> f64 {
+    wrap_angle_tau(planar_angle(along, across))
+}
+
 /// The range of the arc about `center` that runs counterclockwise from the
 /// direction of `from` to the direction of `to`: the end lies above the start
 /// by at most one turn. Two points in one direction span the full turn.
 /// `None` for a direction that is not finite.
 pub fn ccw_range(center: Point2, from: Point2, to: Point2) -> Option<[Angle; 2]> {
     let [start, mut end] =
-        [from, to].map(|point| (point.v - center.v).portable_atan2(point.u - center.u));
+        [from, to].map(|point| planar_angle(point.u - center.u, point.v - center.v));
     while end <= start {
         end += std::f64::consts::TAU;
     }
