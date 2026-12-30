@@ -307,6 +307,24 @@ impl SketchRecordList {
     pub(super) fn point(&self, index: usize) -> Option<usize> {
         self.points.get(index).copied()
     }
+
+    /// The lines of the sketch that follow the object of a projected line, whose own sketch
+    /// records part them from the lines before it. `after` holds the heads after the list.
+    fn missing_lines(&self, payload: &[u8], after: &[usize]) -> usize {
+        let count = self.curves.first();
+        let count = count.and_then(|&first| list_count(payload, first));
+        let after = after.iter();
+        let projected = after.take_while(|&&head| external_record(payload, head));
+        let projected = projected.count();
+        if projected == 0 {
+            return 0;
+        }
+        let read = self.curves.len().checked_add(projected);
+        let missing = count
+            .zip(read)
+            .and_then(|(count, read)| count.checked_sub(read));
+        missing.unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +369,7 @@ impl SketchRecordLists {
         let heads = record_heads(payload);
         let mut lists: Vec<SketchRecordList> = Vec::new();
         let mut later_curves = Vec::new();
+        let mut missing = Vec::new();
         let mut index = 0_usize;
         while index < heads.len() {
             let Some(list) = sketch_at(payload, &heads, index) else {
@@ -372,6 +391,7 @@ impl SketchRecordLists {
                 break;
             };
             index = next_index;
+            missing.push(list.missing_lines(payload, &heads[index..]));
             lists.push(list);
         }
         let mut records = BTreeMap::new();
@@ -397,7 +417,15 @@ impl SketchRecordLists {
                 };
                 next = after;
             }
-            if let Some(owner) = owner {
+            let mut lines = missing.iter_mut().enumerate().take(next).rev();
+            let around = lines.find_map(|(around, lines)| {
+                let left = lines.checked_sub(1)?;
+                line_record(payload, curve).then_some((around, lines, left))
+            });
+            if let Some((around, lines, left)) = around {
+                *lines = left;
+                records.insert(curve, (around, RecordPlace::FirstCurveList));
+            } else if let Some(owner) = owner {
                 records.insert(curve, (owner, RecordPlace::LaterCurveList));
             }
         }
@@ -916,6 +944,10 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
         }
         _ => None,
     }
+}
+
+fn line_record(payload: &[u8], offset: usize) -> bool {
+    matches!(framed_curve(payload, offset), Some((_, FramedCurve::Line)))
 }
 
 /// The two endpoint indices of the line record at `offset` whose selector

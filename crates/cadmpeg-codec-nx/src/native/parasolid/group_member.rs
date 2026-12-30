@@ -117,16 +117,16 @@ impl GroupMemberTarget {
     }
 }
 
-#[derive(Deserialize)]
-pub(super) struct MemberWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+pub(super) struct MemberWire<S> {
+    id: S,
     primary_stream_ordinal: u32,
     group_xmt: u32,
     group_node_id: u32,
     ordinal: u32,
     list_record_xmt: u32,
     member_xmt: u32,
-    member_family: String,
+    member_family: S,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -143,25 +143,10 @@ pub(super) struct MemberWire {
 
 cadmpeg_core::named_optional_field!(deserialize_member_node_id, u32, "member_node_id");
 
-#[derive(Serialize)]
-struct MemberRef<'a> {
-    id: &'a str,
-    primary_stream_ordinal: u32,
-    group_xmt: u32,
-    group_node_id: u32,
-    ordinal: u32,
-    list_record_xmt: u32,
-    member_xmt: u32,
-    member_family: &'static str,
-    member_node_id: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    current_member_xmt: Option<u32>,
-}
-
 impl Serialize for ParasolidGroupMember {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        MemberRef {
-            id: &self.id,
+        MemberWire {
+            id: self.id.as_str(),
             primary_stream_ordinal: self.primary_stream_ordinal,
             group_xmt: self.group_xmt,
             group_node_id: self.group_node_id,
@@ -169,16 +154,16 @@ impl Serialize for ParasolidGroupMember {
             list_record_xmt: self.list_record_xmt,
             member_xmt: self.member_xmt,
             member_family: self.target.family.name(),
-            member_node_id: self.target.node_id,
+            member_node_id: Some(self.target.node_id),
             current_member_xmt: self.target.current_xmt,
         }
         .serialize(serializer)
     }
 }
 
-impl TryFrom<MemberWire> for ParasolidGroupMember {
+impl TryFrom<MemberWire<String>> for ParasolidGroupMember {
     type Error = &'static str;
-    fn try_from(wire: MemberWire) -> Result<Self, Self::Error> {
+    fn try_from(wire: MemberWire<String>) -> Result<Self, Self::Error> {
         let family = GroupNodeFamily::from_name(wire.member_family.as_str())
             .ok_or("member_family: unsupported GROUP member family")?;
         let target = GroupMemberTarget {

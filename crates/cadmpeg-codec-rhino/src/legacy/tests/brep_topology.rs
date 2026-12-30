@@ -757,17 +757,23 @@ fn v1_face_with_mismatched_pcurve_falls_back_to_valid_carriers() {
         &legacy_face_archive_of(&trims, &[]),
         "V1 face with mismatched pcurve",
     );
-    assert!(result.ir().geometry.bodies.is_empty());
-    assert!(!result.ir().geometry.curves.is_empty());
-    assert!(!result.ir().geometry.surfaces.is_empty());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(
-        result.report().losses.iter().any(|loss| {
-            loss.code == RhinoLossCode::TopologyBrepFallback.kind()
-                && loss.message.contains(
-                    "pcurve mapped through the face surface misses the edge's vertex positions",
-                )
-        }),
-        "expected fallback loss: {:?}",
+        result
+            .ir()
+            .geometry
+            .coedges
+            .iter()
+            .any(|coedge| coedge.pcurves.is_empty()),
+        "expected failing coedge pcurve to be dropped"
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == RhinoLossCode::TrimPcurveDropped.kind()),
+        "expected TrimPcurveDropped loss: {:?}",
         result.report().losses
     );
     let report =

@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{message_names, record_finding};
+use super::{record_finding, OwnerFindings};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::identities::IdentitySet;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -27,32 +27,24 @@ fn design_identities(
     cadmpeg_ir::document::every_arena_registry!(collect)
 }
 
-#[derive(Default)]
-struct OwnerFindings {
-    by_owner: std::collections::HashMap<String, Vec<usize>>,
-    seen: usize,
-}
+const MISSING_REFERENCE_RULES: &[&str] = &[
+    "drawings.asset-unresolved",
+    "physics.references-missing",
+    "point_clouds.references-missing-product-definition",
+    "products.representation-names-no-body-definition",
+    "products.representation-names-no-feature-definition-scope",
+    "products.representation-names-no-occurrence-definition",
+    "referential_integrity.unresolved-typed-reference",
+    "saved_views.references-missing-product-definition",
+    "topology.references-missing",
+];
 
-impl OwnerFindings {
-    fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
-        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
-            if finding.check != Check::ReferentialIntegrity {
-                continue;
-            }
-            if let Some(entity) = &finding.entity {
-                self.by_owner
-                    .entry(entity.clone())
-                    .or_default()
-                    .push(position);
-            }
-        }
-        self.seen = findings.len();
-        self.by_owner.get(owner).is_some_and(|positions| {
-            positions
-                .iter()
-                .any(|&position| message_names(&findings[position].message, target))
-        })
-    }
+fn is_referential_finding(finding: &Finding) -> bool {
+    finding.check == Check::ReferentialIntegrity
+        && finding.severity == Severity::Error
+        && MISSING_REFERENCE_RULES
+            .binary_search(&finding.rule.as_str())
+            .is_ok()
 }
 
 pub(super) fn check_typed_references(
@@ -247,7 +239,7 @@ fn check_entity_slice<T: EntitySchema>(
             if targets.index.contains(target) {
                 return Ok(());
             }
-            if owned.names(findings, owner, target) {
+            if owned.names(findings, owner, target, is_referential_finding) {
                 return Ok(());
             }
             record_finding(
@@ -339,7 +331,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
                 if par_index.contains(target) {
                     return Ok(());
                 }
-                if local_owned.names(&local_findings, owner, target) {
+                if local_owned.names(&local_findings, owner, target, is_referential_finding) {
                     return Ok(());
                 }
                 record_finding(
@@ -382,7 +374,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     let committed = checked.len();
     for (target, finding) in checked.into_iter().flatten() {
         if let (Some(target), Some(owner)) = (&target, &finding.entity) {
-            if owned.names(findings, owner, target) {
+            if owned.names(findings, owner, target, is_referential_finding) {
                 continue;
             }
         }
@@ -656,6 +648,40 @@ mod tests {
                 "{target}: {findings:?}"
             );
         }
+    }
+
+    #[test]
+    fn non_missing_referential_finding_does_not_suppress_unresolved_typed_reference() {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let owner = "test:model:region#owner";
+        let missing = "test:model:shell#missing";
+        ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
+            owner.try_into().unwrap(),
+            "test:model:body#owner".try_into().unwrap(),
+            vec![missing.try_into().unwrap()],
+        ));
+        let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        crate::validate::record_finding(
+            &mut findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            Some(owner),
+            cadmpeg_ir::rule!(
+                "referential_integrity.entity-schema-cannot-state-typed-references",
+                "entity schema cannot state its typed references: {missing}"
+            ),
+        );
+        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        assert!(
+            findings.iter().any(|finding| {
+                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.entity.as_deref() == Some(owner)
+                    && finding.message == format!("unresolved typed reference {missing}")
+            }),
+            "dangling reference was suppressed by unrelated Check::ReferentialIntegrity error: {findings:?}"
+        );
     }
 
     #[test]
