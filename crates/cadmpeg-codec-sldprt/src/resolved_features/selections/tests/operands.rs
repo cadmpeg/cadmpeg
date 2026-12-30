@@ -75,6 +75,7 @@ fn refused(history: &FeatureHistory, lane: &FeatureInputLane) -> usize {
     refused_selection_count(
         std::slice::from_ref(history),
         std::slice::from_ref(lane),
+        None,
         &std::collections::HashSet::new(),
     )
 }
@@ -167,6 +168,7 @@ fn a_record_whose_edges_the_design_names_refuses_no_owner() {
     for (picks, stated) in [
         (edges(&[&named]), true),
         (edges(&[&named, &native]), false),
+        (Picks::Named(Members::default()), false),
         (Picks::Unread, false),
     ] {
         let set = ChamferSet::new(Selection::new(Anchor::Input, picks));
@@ -183,4 +185,31 @@ fn a_record_whose_edges_the_design_names_refuses_no_owner() {
         let records = records_with_named_edges(&features);
         assert_eq!(records.contains(record), stated);
     }
+}
+
+#[test]
+fn the_names_of_one_lane_do_not_answer_for_another_lane() {
+    let mut cells = cell(PRODUCER, 0);
+    push_fields(
+        &mut cells,
+        "00*4 u16:0x8140 00 00 u16:0x8150 00 00 u32:3 u32:4 u32:9 00*4 u32:9 00*8",
+    );
+    let (_, history, lane) = stored_by("Chamfer_c", &[vector(2, 2, &cells)]);
+    let record = lane.edge_selections[0].feature_ref.clone();
+    let named = std::collections::HashSet::from([record.as_str()]);
+    let of_slot = |slot: &str| FeatureInputLane {
+        id: format!("lane-{slot}"),
+        configuration: Some(slot.into()),
+        ..lane.clone()
+    };
+    let count = |lanes: &[FeatureInputLane], active| {
+        refused_selection_count(std::slice::from_ref(&history), lanes, active, &named)
+    };
+    assert_eq!(count(&[of_slot("0")], Some(0)), 0);
+    assert_eq!(count(&[of_slot("0"), of_slot("1")], Some(1)), 1);
+    let bare = FeatureInputLane {
+        edge_selections: Vec::new(),
+        ..of_slot("1")
+    };
+    assert_eq!(count(&[of_slot("0"), bare], Some(1)), 0);
 }

@@ -210,7 +210,8 @@ fn after_text(payload: &[u8], end: usize) -> Option<(usize, u8)> {
     (bytes[3..] == [0, 0, 0]).then_some((end + AFTER_TEXT, bytes[1]))
 }
 
-pub(super) fn active_slot(
+/// The slot of the configuration that is active in the part.
+pub(crate) fn active_slot(
     histories: &[FeatureHistory],
     source: Option<&SourceMeta>,
 ) -> Option<usize> {

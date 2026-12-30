@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
-use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::ids::Identity;
 
 use super::super::component_paths::{component_feature_precedes, path_terminal};
@@ -85,8 +85,9 @@ fn names_every_member<O: MemberOrder>(selection: &Selection<O>) -> bool {
     let Picks::Named(picks) = &selection.picks else {
         return false;
     };
-    let mut targets = picks.as_slice().iter().map(|pick| &pick.target);
-    !targets.any(|target| matches!(target, PickTarget::Native { .. }))
+    let picks = picks.as_slice();
+    let named = |pick: &Picked| !matches!(pick.target, PickTarget::Native { .. });
+    !picks.is_empty() && picks.iter().all(named)
 }
 
 /// The native records of the fillets and the chamfers whose edges `features` state by name. The
@@ -112,17 +113,38 @@ pub(crate) fn records_with_named_edges(features: &[Feature]) -> HashSet<&str> {
     records.map(Identity::as_str).collect()
 }
 
-/// How many edge selections of `lanes` have a refused owner, without those of the records `named`.
+/// The lane whose edges the design states for `record`: that of the active configuration `active`
+/// if it holds an edge selection of the record, else the first that does.
+fn stated_lane<'l>(
+    lanes: &'l [FeatureInputLane],
+    active: Option<usize>,
+    record: &str,
+) -> Option<&'l FeatureInputLane> {
+    let holds = |lane: &&FeatureInputLane| {
+        let mut selections = lane.edge_selections.iter();
+        selections.any(|selection| selection.feature_ref == record)
+    };
+    let of_active = lanes.iter().filter(|lane| lane.is_of(active)).find(holds);
+    of_active.or_else(|| lanes.iter().find(holds))
+}
+
+/// How many edge selections of `lanes` have a refused owner, without those of the records `named`
+/// in the lane whose edges the design states.
 pub(crate) fn refused_selection_count(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    active: Option<usize>,
     named: &HashSet<&str>,
 ) -> usize {
     let refused = |lane: &FeatureInputLane| {
         let features =
             FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane);
+        let stated = |record: &str| {
+            named.contains(record)
+                && stated_lane(lanes, active, record).is_some_and(|stated| stated.id == lane.id)
+        };
         let unnamed = lane.edge_selections.iter();
-        let unnamed = unnamed.filter(|selection| !named.contains(selection.feature_ref.as_str()));
+        let unnamed = unnamed.filter(|selection| !stated(&selection.feature_ref));
         let refused = unnamed.filter(|selection| {
             usize::try_from(selection.offset).is_ok_and(|marker| {
                 let path = CompactEdgePath::at(&lane.native_payload, marker);
@@ -133,6 +155,6 @@ pub(crate) fn refused_selection_count(
         });
         refused.count()
     };
-    let lanes = lanes.iter().filter(|lane| !lane.edge_selections.is_empty());
-    lanes.map(refused).sum()
+    let holding = lanes.iter().filter(|lane| !lane.edge_selections.is_empty());
+    holding.map(refused).sum()
 }
