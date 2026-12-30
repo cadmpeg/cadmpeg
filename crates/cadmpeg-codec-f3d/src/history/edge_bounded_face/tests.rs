@@ -211,3 +211,41 @@ fn bound_start(
     .unwrap();
     (operands.remove(0), losses)
 }
+
+#[test]
+fn incomplete_boundary_rows_refuse_selection_and_fallback() {
+    // Selected face has two loops; loop 1 matches NEAR_EDGE, loop 2 has no loop_coedges row.
+    let mut selected_incomplete =
+        crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
+    selected_incomplete.loops.push(999);
+    selected_incomplete.loops.sort_unstable();
+    let row = selected_incomplete
+        .face_loops
+        .iter_mut()
+        .find(|row| row.owner_ref == NEAR_CAP)
+        .expect("cap face_loops row");
+    row.member_refs.push(999);
+    let mut queries = TopologyQueryCache::default();
+    let op = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
+    assert_eq!(
+        unique_edge_bounded_face(&op, &[FAR_CAP], &selected_incomplete, &mut queries),
+        None
+    );
+
+    // Fallback face has two loops; loop 1 has no NEAR_EDGE, loop 2 has no loop_coedges row.
+    let mut fallback_incomplete =
+        crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
+    fallback_incomplete.loops.push(888);
+    fallback_incomplete.loops.sort_unstable();
+    let row = fallback_incomplete
+        .face_loops
+        .iter_mut()
+        .find(|row| row.owner_ref == FAR_CAP)
+        .expect("far cap face_loops row");
+    row.member_refs.push(888);
+    let mut queries = TopologyQueryCache::default();
+    assert_eq!(
+        unique_edge_bounded_face(&op, &[FAR_CAP], &fallback_incomplete, &mut queries),
+        None
+    );
+}

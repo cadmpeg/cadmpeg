@@ -286,3 +286,51 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     assert!(loss.message.contains("#narrow"), "{}", loss.message);
     assert!(!loss.message.contains("#wide"), "{}", loss.message);
 }
+
+#[test]
+fn a_group_listing_one_item_twice_is_not_a_run() {
+    let scopes = [
+        item(Some((7, 8)), &[]),
+        stated(DesignFeatureKind::Fillet, 20, Some((8, 9))),
+        stated(DesignFeatureKind::Fillet, 30, Some((9, 10))),
+    ];
+    let timelines = [timeline(STREAM, 0, &[10, 20, 30])];
+    let stored = crate::design::features::read(
+        &scopes,
+        &crate::design::features::ordinals(&scopes, &timelines),
+        &[],
+        &mut Vec::new(),
+    );
+    let group = DesignTimelineGroup::try_new(
+        format!("{STREAM}:design-timeline-group#5"),
+        5,
+        40,
+        1,
+        vec![10, 10, 30],
+        "Dup".to_owned(),
+    )
+    .expect("a group");
+    let mut losses = Vec::new();
+    let documents = crate::test_support::with_decode_context(|ctx| {
+        crate::design_v11::timeline::project(
+            ctx,
+            &stored,
+            &scopes,
+            &timelines,
+            crate::design_v11::timeline::ItemRecords::default(),
+            &[group],
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let Container::Ordered { folders, .. } = &documents[""].containers[0] else {
+        panic!("ordered container")
+    };
+    assert!(folders.is_empty(), "folders: {folders:?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::HistoryTimelineGroupUnread.kind()),
+        "losses: {losses:?}"
+    );
+}
