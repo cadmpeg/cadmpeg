@@ -732,21 +732,20 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
         ),
     ];
     let mut type_targets = HashMap::new();
-    let mut remaining = 0_usize;
+    let mut remaining = checks.iter().filter(|check| check.1).count();
+    if remaining == 0 {
+        return;
+    }
     let mut need_spatial = false;
     for (index, &(_, empty, _, type_ids, _, _, only_spatial_members)) in checks.iter().enumerate() {
         if !empty {
             continue;
         }
-        remaining = remaining.checked_add(1).unwrap_or(0);
         need_spatial |= only_spatial_members;
         for &id in type_ids {
             let prev = type_targets.insert(crate::pmdc::type_id_string(id), index);
             debug_assert!(prev.is_none(), "duplicate optional-arena type ID");
         }
-    }
-    if remaining == 0 {
-        return;
     }
     let segments = data
         .metadata
@@ -803,9 +802,9 @@ fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
             continue;
         }
         found[index] = true;
-        remaining = remaining.checked_sub(1).unwrap_or(0);
-        if remaining == 0 {
-            break;
+        match remaining.checked_sub(1) {
+            Some(0) | None => break,
+            Some(next) => remaining = next,
         }
     }
     for (index, &(arena, _, _, _, _, _, _)) in checks.iter().enumerate() {

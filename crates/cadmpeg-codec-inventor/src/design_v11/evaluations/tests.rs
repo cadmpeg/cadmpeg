@@ -317,7 +317,7 @@ fn the_state_before_a_split_is_an_evaluation() {
         .expect("inventor namespace")
         .arenas()
         .iter()
-        .find(|(name, _)| name.as_str() == HISTORY_STATES)
+        .find(|(name, _)| name.as_str() == crate::native::arena::HISTORY_STATES)
         .expect("history states")
         .1;
     let [record] = records.as_slice() else {
@@ -379,7 +379,7 @@ fn history_states(ir: &CadIr) -> Vec<String> {
         .namespace_any("inventor")
         .into_iter()
         .flat_map(cadmpeg_ir::NativeNamespace::arenas)
-        .filter(|(name, _)| name.as_str() == HISTORY_STATES)
+        .filter(|(name, _)| name.as_str() == crate::native::arena::HISTORY_STATES)
         .flat_map(|(_, records)| records.iter().map(|record| record.id().to_owned()))
         .collect()
 }
