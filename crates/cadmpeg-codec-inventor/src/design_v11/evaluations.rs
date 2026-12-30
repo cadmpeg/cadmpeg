@@ -483,7 +483,12 @@ fn place<'a>(
 }
 
 fn stateless(ir: &CadIr, feature: &FeatureId) -> bool {
-    ir.is_stateless(feature, None).unwrap_or(false)
+    let configuration = ir
+        .design
+        .scopes
+        .first()
+        .and_then(|scope| scope.active_configuration.as_ref());
+    ir.is_stateless(feature, configuration).unwrap_or(false)
 }
 
 fn has_state(ir: &CadIr, member: &Member) -> bool {

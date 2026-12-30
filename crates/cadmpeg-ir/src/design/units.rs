@@ -127,6 +127,9 @@ pub enum UnitSymbol {
 }
 
 impl UnitSymbol {
+    /// Millimetres per centimetre, the canonical scale of [`Self::Cm`].
+    pub const MM_PER_CM: f64 = 10.0;
+
     /// Every unit symbol, in declared order.
     pub const ALL: &'static [Self] = &[
         Self::Nm,
@@ -164,7 +167,7 @@ impl UnitSymbol {
             Self::Nm => (1.0 / 1_000_000.0, Quantity::LENGTH),
             Self::Um => (1.0 / 1_000.0, Quantity::LENGTH),
             Self::Mm => (1.0, Quantity::LENGTH),
-            Self::Cm => (10.0, Quantity::LENGTH),
+            Self::Cm => (Self::MM_PER_CM, Quantity::LENGTH),
             Self::M => (1_000.0, Quantity::LENGTH),
             Self::Km => (1_000_000.0, Quantity::LENGTH),
             Self::In => (25.4, Quantity::LENGTH),

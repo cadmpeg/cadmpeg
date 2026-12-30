@@ -9,7 +9,7 @@ use cadmpeg_ir::design::units::{Unit, UnitSymbol, UnitSystem};
 
 use crate::part21::{Part21, Value};
 
-pub(crate) const CM_TO_MM: f64 = 10.0;
+pub(crate) const CM_TO_MM: f64 = UnitSymbol::MM_PER_CM;
 
 const SCALE_TOLERANCE: f64 = 1e-12;
 
