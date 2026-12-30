@@ -62,7 +62,7 @@ fn text_template_directory_rules_follow_legacy_and_later_dialects() {
     ] {
         let result = decode(legacy_fields(global));
         assert_eq!(
-            result.ir().native.namespace_any("iges").unwrap().arenas()["text_templates"].len(),
+            crate::test_support::iges_arena(&result, "text_templates").len(),
             1
         );
         assert!(
@@ -122,11 +122,10 @@ fn color_name_placekeeper_is_4_0_only() {
         .appearances
         .iter()
         .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"));
-    assert!(!v4
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.message.contains("optional color name is not a string") }));
+    assert!(!crate::test_support::mentions(
+        v4.report(),
+        "optional color name is not a string",
+    ));
 
     let v5 = decode(owned_test_file_with_global(&[entity()], global_v5));
     assert!(!v5
@@ -135,11 +134,10 @@ fn color_name_placekeeper_is_4_0_only() {
         .appearances
         .iter()
         .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"));
-    assert!(v5
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.message.contains("optional color name is not a string") }));
+    assert!(crate::test_support::mentions(
+        v5.report(),
+        "optional color name is not a string",
+    ));
 }
 
 #[test]
@@ -319,7 +317,7 @@ fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
         &[],
     );
     let result = decode(bytes);
-    let display = result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"]
+    let display = crate::test_support::iges_arena(&result, "display_attributes")
         .iter()
         .find(|record| record.id() == "iges:presentation:display-attributes#D1")
         .unwrap();
@@ -366,10 +364,11 @@ fn line_font_definition_applies_only_status_and_fallback_rules() {
         ));
 
         assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.code == IgesLossCode::DisplayDataNotProjected.kind()
-                    && loss.message.contains("line-font definition")
-            }),
+            crate::test_support::code_has_text(
+                result.report(),
+                IgesLossCode::DisplayDataNotProjected,
+                "line-font definition",
+            ),
             "invalid {name} was projected: {:#?}",
             result.report().losses
         );
@@ -411,8 +410,7 @@ fn decode_accepts_v5_relative_directory_line_weights() {
         &[(1, 3)],
     ));
 
-    let display =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"][0];
+    let display = &crate::test_support::iges_arena(&result, "display_attributes")[0];
     assert_eq!(display.fields().unwrap()["line_weight_number"], 3);
     assert_eq!(
         display.fields().unwrap()["line_weight_mm"],

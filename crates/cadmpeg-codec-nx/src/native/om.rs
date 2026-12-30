@@ -1551,10 +1551,7 @@ fn stable_object_record_identities(
                 .collect::<Vec<_>>(),
         );
     }
-    let mut graph_work = StableGraphWork {
-        remaining: work_bound,
-        refused: false,
-    };
+    let mut graph_work = StableGraphWork::new(work_bound);
 
     let mut identities = Vec::new();
     let mut bounded = 0_usize;
@@ -1586,17 +1583,23 @@ fn stable_object_record_identities(
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
 struct StableGraphWork {
-    remaining: usize,
+    budget: cadmpeg_core::decode::WorkBudget,
     refused: bool,
 }
 
 impl StableGraphWork {
+    fn new(limit: usize) -> Self {
+        Self {
+            budget: cadmpeg_core::decode::WorkBudget::new(limit),
+            refused: false,
+        }
+    }
+
     fn charge(&mut self, amount: usize) -> Option<()> {
-        let Some(remaining) = self.remaining.checked_sub(amount) else {
+        if !self.budget.charge_if_affordable(amount) {
             self.refused = true;
             return None;
-        };
-        self.remaining = remaining;
+        }
         Some(())
     }
 }
@@ -5283,10 +5286,7 @@ mod object_record_identity_tests {
         ];
         let references = [vec![(2, 1)], vec![(2, 0)]];
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES);
             let identity = super::stable_object_record_graph_identity(
                 "/entry",
                 &records,
@@ -5300,13 +5300,10 @@ mod object_record_identity_tests {
                     "nx:om:object-record:38dd4fb2bf0010eae741dfec63f1d7055e7f0fd4950414bca0d29c58eecee177"
                 )
             );
-            assert_eq!(work.remaining, 0);
+            assert_eq!(work.budget.remaining(), 0);
         });
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES - 1,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES - 1);
             assert_eq!(
                 super::stable_object_record_graph_identity(
                     "/entry",
