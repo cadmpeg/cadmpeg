@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary partition topology and carrier projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -789,14 +791,24 @@ pub(crate) fn project(
         }
         match role {
             Some(ROLE_CONSTRUCTION) => {
-                construction += 1;
+                construction = construction
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("construction body count overflow"))?;
                 losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
                     "the body of node {} of partition {stream} is a construction body, not design geometry",
                     body.index()
                 )));
             }
-            None if !single_body => construction += 1,
-            _ => design += 1,
+            None if !single_body => {
+                construction = construction
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("construction body count overflow"))?;
+            }
+            _ => {
+                design = design
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("design body count overflow"))?;
+            }
         }
         if role == Some(ROLE_DESIGN) {
             design_bodies.push(current_body_id.clone());
@@ -1184,9 +1196,9 @@ pub(crate) fn project(
         emitted.ends.entry(index).or_insert((ends, tolerance));
     }
     surfaces.extend(&supports);
-    let mut stated = 0;
-    loop {
-        for construction in &emitted.constructions[stated..] {
+    let mut stated = 0_usize;
+    while let Some(pending) = emitted.constructions.get(stated..) {
+        for construction in pending {
             surfaces.extend(construction.supports);
             supports.extend(construction.supports);
         }
@@ -2568,9 +2580,13 @@ fn attach_fin_pcurves(
         };
         let Some((_, geometry, _, parameter_range)) = pcurve.filter(|_| attached) else {
             if check.exhausted() {
-                unchecked += 1;
+                unchecked = unchecked
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("unchecked fin count overflow"))?;
             } else {
-                unattached += 1;
+                unattached = unattached
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("unattached fin count overflow"))?;
             }
             continue;
         };

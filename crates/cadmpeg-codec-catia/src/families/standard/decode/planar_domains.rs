@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar containment and coupled winding after native boundary curves resolve.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -96,7 +98,9 @@ pub(super) fn repair(
                         (places.loops[inner], opposite),
                     ],
                 );
-                constraint += 1;
+                constraint = constraint.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("planar domain constraint key overflows usize")
+                })?;
             }
         }
         roles.push((face_index, classified));

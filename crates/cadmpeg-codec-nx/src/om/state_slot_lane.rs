@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation-state slot lanes with token-derived extents.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::state_index::{OperationStateIndex, StateIndexToken};
 use super::state_slots::StateSlots;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StateSlotLane<O = usize> {
     offset: O,
+    end_offset: O,
     slots: StateSlots<Option<StateIndexToken>>,
 }
 
-impl<O: Copy + From<u8> + std::ops::Add<Output = O>> StateSlotLane<O> {
+impl<O: Copy> StateSlotLane<O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
@@ -21,11 +24,7 @@ impl<O: Copy + From<u8> + std::ops::Add<Output = O>> StateSlotLane<O> {
         self.slots
     }
     pub(crate) fn end_offset(&self) -> O {
-        self.slots
-            .iter()
-            .fold(self.offset + O::from(5), |end, (_, slot)| {
-                end + O::from(slot.map_or(1, StateIndexToken::byte_len))
-            })
+        self.end_offset
     }
 }
 
@@ -57,9 +56,10 @@ impl StateSlotLane {
 
     pub(super) fn read(bytes: &[u8], at: usize, end: usize, base: usize) -> Option<Self> {
         let mut slots = Vec::new();
-        Self::scan(bytes, at, end, base, |slot| slots.push(slot))?;
+        let marker_end = Self::scan(bytes, at, end, base, |slot| slots.push(slot))?;
         Some(Self {
             offset: base.checked_add(at)?,
+            end_offset: base.checked_add(marker_end)?,
             slots: StateSlots::new(slots).ok()?,
         })
     }
@@ -74,12 +74,19 @@ impl StateSlotLane<u64> {
         offset: u64,
         slots: StateSlots<Option<StateIndexToken>>,
     ) -> Result<Self, &'static str> {
-        let byte_len = slots.iter().fold(5u64, |len, (_, slot)| {
-            len + u64::from(slot.map_or(1, StateIndexToken::byte_len))
-        });
-        offset
+        let byte_len = slots
+            .iter()
+            .try_fold(5_u64, |len, (_, slot)| {
+                len.checked_add(u64::from(slot.map_or(1, StateIndexToken::byte_len)))
+            })
+            .ok_or("source_offset: slot-lane extent overflows")?;
+        let end_offset = offset
             .checked_add(byte_len)
             .ok_or("source_offset: slot-lane extent overflows")?;
-        Ok(Self { offset, slots })
+        Ok(Self {
+            offset,
+            end_offset,
+            slots,
+        })
     }
 }

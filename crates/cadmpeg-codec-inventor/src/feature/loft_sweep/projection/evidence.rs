@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact generator joins and complete result-face construction checks.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::feature::history_views::{
     ResultStates, StateLimit, StateModel, LEGACY_CAP_CLASS, LEGACY_SIDE_CLASS,
@@ -485,7 +486,7 @@ fn partition_from(
     if new_body
         && (repeated
             || caps.len() != 2
-            || pairs.len() != names * spans
+            || Some(pairs.len()) != names.checked_mul(spans)
             || !(at_start(caps[0].1) && at_end(caps[1].1)
                 || at_end(caps[0].1) && at_start(caps[1].1)))
     {
@@ -1186,14 +1187,18 @@ pub(in crate::feature::loft_sweep) fn loft_join_proof(
     }
     let before = states.before(ctx, generator).map_err(Unproved::Codec)?;
     match &*before {
-        StateModel::Model(model) if largest_solid_faces(&model.geometry) >= foreign => Ok(()),
+        StateModel::Model(model)
+            if largest_solid_faces(&model.geometry).is_none_or(|count| count >= foreign) =>
+        {
+            Ok(())
+        }
         StateModel::Model(_) | StateModel::Unavailable => Err(Unproved::NotJoined),
         StateModel::Failed => Err(Unproved::StateFailed),
         StateModel::Bounded(limit) => Err(Unproved::Bounded(*limit)),
     }
 }
 
-fn largest_solid_faces(geometry: &Topology) -> usize {
+fn largest_solid_faces(geometry: &Topology) -> Option<usize> {
     let owners = geometry.body_owners();
     let solids = geometry
         .bodies
@@ -1208,10 +1213,11 @@ fn largest_solid_faces(geometry: &Topology) -> usize {
         .filter_map(|face| owners.of_face(face))
     {
         if solids.contains(body) {
-            *per_body.entry(body).or_default() += 1;
+            let count = per_body.entry(body).or_default();
+            *count = count.checked_add(1)?;
         }
     }
-    per_body.into_values().max().unwrap_or(0)
+    Some(per_body.into_values().max().unwrap_or(0))
 }
 
 fn joined_result(
@@ -1474,8 +1480,9 @@ fn legacy_side_groups(tail: &[i64], sections: [u32; 2]) -> Option<(Vec<i64>, Vec
         section_of.push(section);
     }
     let (last, first) = (curves.pop()?, curves);
-    let first_ok = section_of[..count - 1].iter().all(|s| *s == first_section);
-    (first_ok && section_of[count - 1] == last_section).then_some((first, vec![last]))
+    let (&last_section_seen, first_sections) = section_of.split_last()?;
+    (first_sections.iter().all(|s| *s == first_section) && last_section_seen == last_section)
+        .then_some((first, vec![last]))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

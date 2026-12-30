@@ -11,11 +11,9 @@ use cadmpeg_ir::design::ops::shared::{
     JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
+    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
@@ -53,68 +51,16 @@ pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     }
 }
 
-pub(crate) struct Meeting {
-    pub(crate) first: Transform,
-    pub(crate) second: Transform,
-    pub(crate) unwritten: usize,
-}
-
-impl Meeting {
-    pub(crate) fn of(
-        joint: &Joint,
-        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
-    ) -> Option<Self> {
-        let JointKind::Motion { motion, offset, .. } = &joint.kind else {
-            return Some(Self {
-                first: Transform::identity(),
-                second: Transform::identity(),
-                unwritten: 0,
-            });
-        };
-        let along = |axis| DriveAxis::Translation { axis };
-        let about = DriveAxis::Rotation { axis: FrameAxis::Z };
-        let mut locked = [0.0; 4];
-        let mut unwritten = 0_usize;
-        for (slot, (freedom, stated)) in locked.iter_mut().zip([
-            (along(FrameAxis::X), literal(offset.x.as_ref(), Length::get)),
-            (along(FrameAxis::Y), literal(offset.y.as_ref(), Length::get)),
-            (along(FrameAxis::Z), literal(offset.z.as_ref(), Length::get)),
-            (about, literal(offset.angle.as_ref(), Angle::get)),
-        ]) {
-            if motion.leaves(freedom) == Some(false) {
-                *slot = stated?;
-            } else if let Some(next) = unwritten.checked_add(usize::from(stated != Some(0.0))) {
-                unwritten = next;
-            }
+/// A half turn about an axis normal to `axis`.
+pub(crate) fn half_turn(axis: FrameAxis) -> Transform {
+    const O: FiniteReal = FiniteReal::ZERO;
+    const I: FiniteReal = FiniteReal::ONE;
+    const N: FiniteReal = FiniteReal::NEG_ONE;
+    match axis {
+        FrameAxis::X => Transform::from_finite_rows([[N, O, O, O], [O, I, O, O], [O, O, N, O]]),
+        FrameAxis::Y | FrameAxis::Z => {
+            Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
         }
-        let [x, y, z, angle] = locked;
-        let (sin, cos) = if joint.half_turned(&placement) {
-            (0.0, -1.0)
-        } else {
-            angle.portable_sin_cos()
-        };
-        let over = if joint.opposed(&placement) == Some(true) {
-            -1.0
-        } else {
-            1.0
-        };
-        Some(Self {
-            first: Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?,
-            second: Transform::affine([
-                [cos, sin, 0.0, 0.0],
-                [-over * sin, over * cos, 0.0, 0.0],
-                [0.0, 0.0, over, 0.0],
-            ])?,
-            unwritten,
-        })
-    }
-}
-
-fn literal<Q: Copy>(stated: Option<&Dimension<Q>>, value: impl Fn(Q) -> f64) -> Option<f64> {
-    match stated {
-        None => Some(0.0),
-        Some(Dimension::Literal(stated)) => Some(value(*stated)),
-        Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
     }
 }
 
@@ -314,16 +260,4 @@ pub(crate) fn from_source(
     };
     let [first, second] = sides;
     Some(Joint::new([connector(first), connector(second)], kind))
-}
-
-pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {
-    let (path, frame) = connector.component_frame()?;
-    let body = match path {
-        None => None,
-        Some(path) => match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => Some(occurrence.clone()),
-            StepRef::Native(_) => return None,
-        },
-    };
-    Some((body, frame))
 }

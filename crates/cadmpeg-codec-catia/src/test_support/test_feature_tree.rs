@@ -236,6 +236,7 @@ pub(crate) enum Property {
     Integer(u8),
     MinusOne,
     Integers(Vec<u8>),
+    SignedIntegers(Vec<i32>),
     Reals(Vec<f64>),
     Octets(Vec<u8>),
     Text(&'static str),
@@ -424,6 +425,13 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
                     let count = 0x81 + u8::try_from(stored.len()).expect("integer count");
                     value.extend([0x20, 0x1c, empty, count, 0x81]);
                     value.extend(stored.iter().map(|integer| 0x81 + integer));
+                }
+                Property::SignedIntegers(stored) => {
+                    let count = 0x81 + u8::try_from(stored.len()).expect("integer count");
+                    value.extend([0x20, 0x1c, empty, count, 0x81]);
+                    for &integer in stored {
+                        value.extend(escaped(integer.cast_unsigned()));
+                    }
                 }
                 Property::Reals(stored) => {
                     let count = 0x81 + u8::try_from(stored.len()).expect("real count");

@@ -6,6 +6,8 @@
 //! sketch, and a member link gives one placed curve an identity that the
 //! relations of that sketch can name.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{insert_unique, View};
@@ -291,7 +293,10 @@ pub(crate) fn attach_folders(
             return false;
         };
         block.name = name(key);
-        let folder = label.header.owner.index() - 1;
+        let Some(folder) = label.header.owner.index().checked_sub(1) else {
+            unlisted.insert(block.id.clone());
+            return false;
+        };
         block.folder = Some(BlockFolder {
             key: format!("{}-{folder}", key.0),
             name: label.name().map(str::to_owned),

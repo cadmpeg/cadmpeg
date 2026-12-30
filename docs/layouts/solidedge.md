@@ -954,7 +954,7 @@ Parsed by:
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
 | 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth in metres, even in inch documents \| |
 | 80 | 4 | `threaded` | `u32` | little | spec | \| 80 \| `u32` threaded flag: `1` for a tapped hole, `0` otherwise \| |
-| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes \| |
+| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth: in millimetres for fixed-offset threads, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes \| |
 
 Unstated regions:
 
@@ -989,13 +989,14 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1045 | 8 | `nominal_diameter` | `f64` | little | spec | \| 1045 \| `f64` nominal thread diameter, in millimetres \| |
 | 1053 | 8 | `minor_diameter` | `f64` | little | spec | \| 1053 \| `f64` thread minor diameter, in millimetres \| |
 | 1061 | 8 | `major_diameter` | `f64` | little | spec | \| 1061 \| `f64` thread major diameter, in millimetres \| |
 | 1069 | 4 | `designation_length` | `u32` | little | spec | \| 1069 \| `u32` thread designation length `k`, in UTF-16 code units \| |
 
 Unstated regions:
 
-- `0..1053` (1053 B): §7.2 states the fields before the thread in the hole_prop_data record.
+- `0..1045` (1045 B): §7.2 states the fields before the thread in the hole_prop_data record.
 
 ## `ref_axis`
 
@@ -3579,7 +3580,7 @@ Unstated regions:
 
 ## `extent_slots`
 
-Spec §6.1 · layout: byte offsets · size: 188 B
+Spec §6.1 · layout: byte offsets · size: 412 B
 
 Offsets are relative to the end of the function name.
 
@@ -3592,6 +3593,9 @@ Parsed by:
 | 100 | 4 | `kind` | `u32` | little | spec | \| 100 \| the extent kind \| |
 | 128 | 4 | `side` | `u32` | little | spec | \| 128 \| the side \| |
 | 184 | 4 | `depth` | `u32` | little | spec | \| 184 \| the depth of an extruded feature, or the axis of a revolved feature \| |
+| 352 | 4 | `second_kind` | `u32` | little | spec | \| 352 \| the second extent kind of an extruded feature \| |
+| 380 | 4 | `second_side` | `u32` | little | spec | \| 380 \| the second side \| |
+| 408 | 4 | `second_depth` | `u32` | little | spec | \| 408 \| the second depth \| |
 
 Unstated regions:
 
@@ -3599,6 +3603,9 @@ Unstated regions:
 - `76..100` (24 B): Other feature fields.
 - `104..128` (24 B): Other feature fields.
 - `132..184` (52 B): Other feature fields.
+- `188..352` (164 B): Other feature fields.
+- `356..380` (24 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
 
 ## `revolve_slots`
 
@@ -3638,6 +3645,8 @@ Parsed by:
 | 208 | 4 | `kind` | `u32` | little | spec | \| 208 \| the extent kind (§6.2) \| |
 | 236 | 4 | `side` | `u32` | little | spec | \| 236 \| the side (§6.2) \| |
 | 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim` or `Double Value Object`, or `0` \| |
+| 292 | 4 | `from_plane` | `u32` | little | spec | \| 292 \| the first plane of a hole between two planes \| |
+| 320 | 4 | `to_plane` | `u32` | little | spec | \| 320 \| the second plane of a hole between two planes \| |
 | 460 | 4 | `thread_depth` | `u32` | little | spec | \| 460 \| the thread depth, a `Double Value Object`, or `0` \| |
 | 488 | 4 | `diameter` | `u32` | little | spec | \| 488 \| the hole diameter, a `Double Value Object`, or `0` \| |
 | 516 | 4 | `head_diameter` | `u32` | little | spec | \| 516 \| the counterbore or countersink diameter, a `Double Value Object`, or `0` \| |
@@ -3651,7 +3660,9 @@ Unstated regions:
 - `156..208` (52 B): Other feature fields.
 - `212..236` (24 B): Other feature fields.
 - `240..264` (24 B): Other feature fields.
-- `268..460` (192 B): Other feature fields.
+- `268..292` (24 B): Other feature fields.
+- `296..320` (24 B): Other feature fields.
+- `324..460` (136 B): Other feature fields.
 - `464..488` (24 B): Other feature fields.
 - `492..516` (24 B): Other feature fields.
 
@@ -5142,6 +5153,40 @@ Parsed by:
 | 8 | 24 | `point` | `f64[3]` | little | spec | \| 8 \| Point on the plane, in metres. \| |
 | 32 | 24 | `normal` | `f64[3]` | little | spec | \| 32 \| Unit plane normal. \| |
 | 56 | 24 | `x_axis` | `f64[3]` | little | spec | \| 56 \| Orthogonal unit local X-axis. \| |
+
+## `hole_thread_names`
+
+Spec §7.2 · layout: byte offsets · size: 102 B
+
+Offsets are relative to the designation end.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 98 | 4 | `first_name_length` | `u32` | little | spec | The first starts 98 bytes |
+
+Unstated regions:
+
+- `0..98` (98 B): Uninterpreted thread fields.
+
+## `hole_thread_drill`
+
+Spec §7.2 · layout: byte offsets · size: 72 B
+
+Offsets are relative to the third name end.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 64 | 8 | `tap_drill` | `f64` | little | spec | starts 64 bytes after the third name end |
+
+Unstated regions:
+
+- `0..64` (64 B): Uninterpreted thread fields.
 
 ## Not tabulated
 

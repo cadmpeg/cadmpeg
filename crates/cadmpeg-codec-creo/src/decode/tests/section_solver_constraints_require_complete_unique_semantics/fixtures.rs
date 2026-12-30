@@ -4,6 +4,7 @@ use crate::feature::definitions::test_support::with_points;
 
 pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinition {
     let segment = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
         directions: [None; 3],
         center_id: None,
@@ -16,6 +17,7 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
         offset: 40,
     };
     let arc = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([2, 3]),
         directions: [None; 3],
         center_id: Some(4),
@@ -28,6 +30,7 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
         offset: 41,
     };
     let point = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Point(4),
         directions: [None; 3],
         center_id: None,
@@ -40,6 +43,7 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
         offset: 42,
     };
     let other_line = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Line([5, 6]),
         directions: [None; 3],
         center_id: None,
@@ -52,6 +56,7 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
         offset: 43,
     };
     let other_arc = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([5, 6]),
         directions: [None; 3],
         center_id: Some(7),

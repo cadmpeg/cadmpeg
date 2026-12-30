@@ -83,6 +83,8 @@ struct MarkerPlacement<'a> {
     markers_by_id: HashMap<&'a str, &'a SketchInputEntity>,
     fits: HashMap<&'a str, Vec<MarkerTransform>>,
     frames: HashMap<&'a SketchId, Option<MarkerTransform>>,
+    /// The configuration of the stream that each sketch is drawn from.
+    configurations: HashMap<&'a SketchId, &'a str>,
 }
 
 impl<'a> MarkerPlacement<'a> {
@@ -102,12 +104,30 @@ impl<'a> MarkerPlacement<'a> {
                 .entry(&sketch.id)
                 .or_insert_with(|| sketch_frame_marker_transform(sketch, QUANTUM));
         }
+        let of_lane = lanes.iter();
+        let of_lane = of_lane.filter_map(|lane| Some((&*lane.id, lane.configuration.as_deref()?)));
+        let of_lane = of_lane.collect::<HashMap<_, _>>();
+        let configurations = sketches.iter().filter_map(|sketch| {
+            // `lanes` need not hold the stream that the sketch is drawn from.
+            let native = sketch.native_ref.as_deref();
+            let drawn = native.and_then(|native| of_lane.get(native).copied());
+            Some((&sketch.id, drawn.or(sketch.configuration.as_deref())?))
+        });
         Self {
+            configurations: configurations.collect(),
             sketches_by_feature: bound.collect(),
             markers_by_id: markers.map(|marker| (marker.id(), marker)).collect(),
             fits: marker_transform_candidates_by_feature(nodes, sketches, entities, lanes),
             frames,
         }
+    }
+
+    /// Whether `lane` is the stream of another configuration than the one that `sketch` is drawn
+    /// from. The solved places of its records are not those of the sketch.
+    fn elsewhere(&self, lane: &FeatureInputLane, sketch: &SketchId) -> bool {
+        let drawn = self.configurations.get(sketch);
+        let own = lane.configuration.as_deref();
+        drawn.zip(own).is_some_and(|(drawn, own)| *drawn != own)
     }
 
     fn fit(&self, feature: &str) -> &[MarkerTransform] {
@@ -685,6 +705,9 @@ pub(crate) fn project_relation_point_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             if is_compact_sketch(sketch)
                 && index_from_u64(marker.offset()).is_none_or(|offset| {
                     marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
@@ -931,6 +954,9 @@ pub(crate) fn project_relation_point_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             let mut endpoints = marker_curve_endpoint_markers(
                 &lane.native_payload,
                 marker,
@@ -1142,6 +1168,9 @@ pub(crate) fn project_relation_solved_line_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             let mut line_operands = match relation.family {
                 LineLineDistance | Angle
                     if relation_uses_solver_line_operand(relation, 0)
@@ -1450,6 +1479,9 @@ pub(crate) fn project_relation_solved_point_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             let Some(ParameterValue::Length(distance)) = values
                 .parameter(relation)
                 .and_then(|parameter| parameter.value.as_ref())
@@ -2482,6 +2514,7 @@ pub(crate) fn project_relation_bindings_with_cache(
         sketch_entities,
         lanes,
     );
+    constraints.retain(|constraint| !read.repeats(constraint));
     let read = RowRelations {
         slot_records,
         ..read

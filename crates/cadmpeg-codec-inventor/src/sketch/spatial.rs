@@ -4,6 +4,8 @@
 //! model-space bounds. Points and lines are read with the work geometry,
 //! which shares their record types.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -447,10 +449,13 @@ pub(crate) fn inventory(
                         })
                     }
                     _ => {
-                        *inventory
+                        let count = inventory
                             .unread_members
                             .entry(crate::pmdc::type_id_string(member.type_id))
-                            .or_default() += 1;
+                            .or_default();
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Inventor spatial unread-member count overflows")
+                        })?;
                         continue;
                     }
                 };
@@ -458,10 +463,13 @@ pub(crate) fn inventory(
                     Ok(()) => {}
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => {
-                        *inventory
+                        let count = inventory
                             .unread_members
                             .entry(crate::pmdc::type_id_string(member.type_id))
-                            .or_default() += 1;
+                            .or_default();
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Inventor spatial unread-member count overflows")
+                        })?;
                     }
                 }
             }

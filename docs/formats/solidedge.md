@@ -1515,9 +1515,13 @@ as `u32` object identifiers after the end of its function name (§4.2):
 | 156 | the profile side |
 | 184 | the depth of an extruded feature, or the axis of a revolved feature |
 | 212 | the sweep angle of a revolved feature |
+| 352 | the second extent kind of an extruded feature |
+| 380 | the second side |
+| 408 | the second depth |
 
 For a protrusion or cutout with `n` profiles (§5.3), add 20·(`n` − 1)
-to the extent-kind, side, profile-side and depth offsets in the table.
+to the extent-kind, side, profile-side, depth and second-extent offsets in the
+table.
 
 An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
@@ -1527,8 +1531,8 @@ A feature with function `JMSheetMetalCutoutFunction` stores its profiles,
 extent kind, side and profile side at the offsets of a cutout. The `u32` 352
 bytes after the end of its function name, plus the shift for several profiles,
 names the cut option, a `Double Value Object`. A `CLSID_JMPart` feature with
-function `JMCutoutFunction` stores `0` in this slot. A plain cutout of the older
-class `PartObject` (§4.2) can store other data there.
+function `JMCutoutFunction` and one extent stores `0` in this slot. A plain
+cutout of the older class `PartObject` (§4.2) can store other data there.
 
 The decoder assumes that cut option `181` selects walls that are square to the
 sheet. It states the profile and the extent of a cutout and the CADIR sheet cut
@@ -1570,6 +1574,20 @@ side `1` or `2`, or names no object. All these
 offsets count from the function-name end, before the multiple-profile shift.
 
 Extent kind `17` is a full turn of a revolved feature (§6.4).
+
+An extruded feature can store an extent for each direction from the profile
+plane. The second kind, side and depth slots are +352, +380 and +408 after
+the function name, with the multiple-profile shift of §6.1. The second side
+is opposite to the first. Each finite depth counts from the profile plane.
+The decoder reads a second kind `13`, `14` or `16` as the start limit of the
+span, against the first direction. A protrusion uses this reading with
+`feature.second-extent-assumed` (DR-5493). A recognized second kind `15` or
+`72`, an invalid opposite side, or an unread finite depth keeps the first
+extent, marks the feature members unstated and charges `feature.extent-unread`.
+A nonzero second kind slot that follows a slot header, but names no recognized
+extent kind, has the same result. Other slots that name no recognized extent
+kind supply no second extent.
+A sheet-metal cutout uses +352 as its cut option (§6.1).
 
 A missing slot, another side value, a zero start reference, a reference
 outside the cluster, or a limiting plane or end face of another class leaves
@@ -1766,8 +1784,9 @@ with a different geometry class also leaves the feature unresolved.
 The depth of a finite extruded feature is a `CLSID_JDim` or a
 `Double Value Object`. A one-sided feature extends by the depth from the
 profile plane. A feature extended to both sides extends by half the depth to
-each side. A feature of kind `14` or `16` keeps the depth object of its
-last finite state; the extent does not use it.
+each side. A finite hole uses its depth on each side (§7.2). A feature of kind
+`14` or `16` keeps the depth object of its last finite state; the extent does
+not use it.
 
 ### 6.4 Revolve axis and angle
 
@@ -2034,6 +2053,8 @@ identifiers after the end of its function name:
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
 | 264 | the depth of a finite hole, a `CLSID_JDim` or `Double Value Object`, or `0` |
+| 292 | the first plane of a hole between two planes |
+| 320 | the second plane of a hole between two planes |
 | 460 | the thread depth, a `Double Value Object`, or `0` |
 | 488 | the hole diameter, a `Double Value Object`, or `0` |
 | 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |
@@ -2063,20 +2084,47 @@ position:
 A hole with a floor, and a hole that continues through a second wall, do not
 meet these conditions.
 
-The decoder reads the side values of a hole with the meanings of §6.2: side
-`3` drills to both sides of the profile plane. Extent kind `16` then runs
-through all material on each side, and kind `14` ends at the next face on each
-side. A CADIR hole has one drilling direction and one extent. For side `3` the
-decoder states the direction against the profile normal and the stored extent
-in that direction. It adds the native option `solidedge:hole-side` with the
-text `both`, marks the feature members unstated and charges
-`feature.hole-side-assumed`. How a finite depth divides between the two sides
-is not settled (DR-1281).
+Side `3` drills to both sides of the profile plane. For a finite hole with
+a plain head, the stored depth applies to each side. The decoder places each
+start point one depth along the profile normal, sets the direction against
+the normal and states twice the depth. Each hole with side `3` retains the
+native text option `solidedge:hole-side` as `both`.
+For kind `14` or `16`, or a hole with a counterbore or countersink, the decoder
+keeps the stored extent against the normal, marks the members unstated and
+charges `feature.hole-side-assumed`. The headed side-3 reading remains an
+assumption (DR-5493).
+
+A hole of kind `15` uses `ReferencePlaneObject` limits (§8.2). A plain hole
+runs from the first plane to the second. The first plane supplies its start
+positions and the second supplies `Limit::ToPlane`. A start away from the
+profile plane uses the position constructions below.
+The order of the planes sets the direction; the side and retained finite
+depth do not set it. A counterbore or countersink starts on the profile plane,
+has its head there and runs to the second plane. Its first plane does not
+change the solid. A tapped hole with a counterbore uses this reading with
+`feature.hole-extent-assumed`. Each plane used by the reading must be parallel
+to the profile plane. An unread plane, coincident plain-hole limits or a
+headed end plane on the profile plane leaves the hole without an extent or
+direction. The hole keeps its other operands, marks its members unstated and
+charges `feature.dressup-unread`.
 
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
 frame (§5.1). When present, the `f64` at object offset 40 is the bore diameter
 cut in the solid, in metres.
+
+For a start away from the profile plane, each position construction keeps its
+sketch point in stored order with a `Whole` `Projection` input. A second input
+states `Whole` `Offset` from the sketch's XY plane with the signed start
+distance. The distance is positive along the profile normal. For a finite
+plain hole with side `3`, the start distance and the length of twice the depth
+both stay literal when the depth slot names a parameter, because a dimension
+cannot state twice a parameter. The resolved point
+keeps its model coordinates. These symbolic picks use the input anchor and
+state no resolved pick without stored input-state geometry. If any position
+has no unique stated sketch point, the hole keeps resolved position values,
+charges `feature.hole-positions-resolved`, and retains the source profile in
+the native ordered selection `solidedge:hole-profile`.
 
 A `CLSID_JMHolePropData` object stores:
 
@@ -2089,7 +2137,8 @@ A `CLSID_JMHolePropData` object stores:
 | 36 | `f64` countersink angle, in degrees |
 | 72 | `f64` hole depth in metres, even in inch documents |
 | 80 | `u32` threaded flag: `1` for a tapped hole, `0` otherwise |
-| 92 | `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes |
+| 92 | `f64` thread depth: in millimetres for fixed-offset threads, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes |
+| 1045 | `f64` nominal thread diameter, in millimetres |
 | 1053 | `f64` thread minor diameter, in millimetres |
 | 1061 | `f64` thread major diameter, in millimetres |
 | 1069 | `u32` thread designation length `k`, in UTF-16 code units |
@@ -2109,10 +2158,27 @@ diameter when all members agree on a positive finite value. It requires kind
 A hole of type `3` can store a counterbore diameter and depth at offsets 20
 and 28, together with the thread depth at offset 92.
 
-A hole of type `3` is threaded with the stored thread. A hole of another
-type with offset-80 flag `0` can keep thread values from an earlier type; they
-do not apply. The
-thread depth at offset 92 is stored for every hole type. It does not change
+A hole of type `3` is threaded with the stored thread. With offset-80 flag
+`0`, a type-0 hole with a designation and an offset-12 diameter equal to the
+nominal diameter at +1045 is assumed threaded. The decoder charges
+`feature.hole-thread-assumed`. Its major diameter is the nominal diameter.
+Three counted UTF-16LE names follow the designation. The first starts 98 bytes
+after the designation end; the third repeats the designation. The tap drill
+`f64`, in millimetres, starts 64 bytes after the third name end. The drill must
+be positive and less than the nominal diameter. The profile bore diameter
+takes precedence; otherwise an unread drill leaves the bore diameter and
+thread unstated with `feature.dressup-unread` and `feature.thread-unread`.
+The hole keeps its positions, head, extent and direction, and marks its
+members unstated. Other holes with flag `0` keep their shape without these
+retained thread values. Flag `1` uses the inline thread reading above.
+
+Thread depth counts from the profile plane. A plain hole between planes adds
+the distance from its start to that plane to the blind thread length. If this
+length is not positive, the native length option `solidedge:thread-depth`
+retains the stored depth. For side `3`, the thread is assumed to lie half on
+each side of the profile plane. The decoder omits the thread length from the
+hole start, retains that option and charges `feature.thread-depth-assumed`.
+The thread depth at offset 92 is stored for every hole type. It does not change
 the solid. The field that stores the thread depth method is not known
 (DR-1027). The decoder states the depth as a blind thread length and reports
 `feature.thread-depth-assumed`.

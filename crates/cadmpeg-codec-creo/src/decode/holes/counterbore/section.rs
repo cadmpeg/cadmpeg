@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole-local dimensional sections and qualified length inference.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::NonZeroLength;
@@ -24,7 +25,7 @@ fn dimension_ids(section: &FeatureDefinition) -> Option<Vec<u32>> {
         }
     }
     let table = section.order_table.as_ref()?;
-    (table.has_prototype && table.is_complete()).then_some(())?;
+    table.is_complete().then_some(())?;
     let last = table.rows.last()?;
     let mut view = View::over_retained(&section.body);
     view.seek(last.offset.checked_sub(section.offset)?)?;

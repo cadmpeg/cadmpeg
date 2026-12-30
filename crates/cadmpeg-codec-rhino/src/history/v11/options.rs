@@ -2,6 +2,8 @@
 //! The native options of Rhino records: one named key for each stored value
 //! (`docs/formats/rhino_3dm.md`, Native feature options).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -45,8 +47,10 @@ impl<'c, 'd> Options<'c, 'd> {
     }
 
     pub(crate) fn set(&mut self, key: &str, value: NativeOption) -> Result<(), CodecError> {
+        let count = value_count(&value)
+            .ok_or_else(|| CodecError::malformed("Rhino v11 native option count overflows"))?;
         self.ctx.charge_entities(
-            cadmpeg_core::decode::u64_from_index(value_count(&value)),
+            cadmpeg_core::decode::u64_from_index(count),
             "project Rhino v11 native option",
         )?;
         self.map.insert(codec_name(key)?, value);
@@ -534,10 +538,12 @@ pub(super) fn uuid(value: &Uuid) -> NativeOption {
     NativeOption::text(value.to_string())
 }
 
-pub(super) fn value_count(option: &NativeOption) -> usize {
+pub(super) fn value_count(option: &NativeOption) -> Option<usize> {
     match option {
-        NativeOption::List(values) => 1 + values.iter().map(value_count).sum::<usize>(),
-        _ => 1,
+        NativeOption::List(values) => values
+            .iter()
+            .try_fold(1_usize, |acc, item| acc.checked_add(value_count(item)?)),
+        _ => Some(1),
     }
 }
 

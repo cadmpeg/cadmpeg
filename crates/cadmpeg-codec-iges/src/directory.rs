@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Directory Entry pairs and fixed status fields.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::card::{CardScan, PhysicalLine, Section};
 
@@ -61,7 +62,10 @@ pub(crate) fn render_field(bytes: &[u8]) -> Result<[u8; 8], CodecError> {
         ));
     }
     let mut output = [b' '; 8];
-    output[8 - bytes.len()..].copy_from_slice(bytes);
+    let start = 8_usize
+        .checked_sub(bytes.len())
+        .ok_or_else(|| CodecError::malformed("IGES Directory field exceeds eight columns"))?;
+    output[start..].copy_from_slice(bytes);
     Ok(output)
 }
 
@@ -408,7 +412,7 @@ impl<T> Default for SeqIndex<T> {
 impl<T> SeqIndex<T> {
     fn dense_slot(sequence: u32) -> Option<usize> {
         if sequence % 2 == 1 {
-            usize::try_from((sequence - 1) / 2).ok()
+            usize::try_from(sequence.checked_sub(1)? / 2).ok()
         } else {
             None
         }
@@ -424,7 +428,10 @@ impl<T> SeqIndex<T> {
         for (sequence, value) in pairs {
             if let Some(slot) = Self::dense_slot(sequence).filter(|slot| *slot < max_dense) {
                 if slot >= dense.len() {
-                    let needed = slot + 1;
+                    let Some(needed) = slot.checked_add(1) else {
+                        overflow.insert(sequence, value);
+                        continue;
+                    };
                     if dense.capacity() < needed {
                         let target = max_dense.min(needed.max(len_hint));
                         if let Some(extra) = target.checked_sub(dense.len()) {
@@ -482,10 +489,15 @@ fn integer(field: [u8; 8], name: &'static str) -> Result<i64, DirectoryDefect> {
         if start == field.len() {
             return Ok(0);
         }
-        let end = field
+        let end = match field
             .iter()
             .rposition(|byte| !is_ascii_trim_whitespace(*byte))
-            .map_or(start, |pos| pos + 1);
+        {
+            Some(pos) => pos
+                .checked_add(1)
+                .ok_or(DirectoryDefect::FieldNotAnInteger(name))?,
+            None => start,
+        };
         let trimmed = &field[start..end];
         let (negative, digits) = match trimmed[0] {
             b'-' => (true, &trimmed[1..]),
@@ -497,9 +509,21 @@ fn integer(field: [u8; 8], name: &'static str) -> Result<i64, DirectoryDefect> {
         }
         let mut value = 0_i64;
         for &digit in digits {
-            value = value * 10 + i64::from(digit - b'0');
+            let digit_value = digit
+                .checked_sub(b'0')
+                .ok_or(DirectoryDefect::FieldNotAnInteger(name))?;
+            value = value
+                .checked_mul(10)
+                .and_then(|scaled| scaled.checked_add(i64::from(digit_value)))
+                .ok_or(DirectoryDefect::FieldNotAnInteger(name))?;
         }
-        return Ok(if negative { -value } else { value });
+        return if negative {
+            value
+                .checked_neg()
+                .ok_or(DirectoryDefect::FieldNotAnInteger(name))
+        } else {
+            Ok(value)
+        };
     }
     let text = std::str::from_utf8(&field)
         .map_err(|_| DirectoryDefect::FieldNotAscii(name))?
@@ -548,13 +572,26 @@ fn status(field: [u8; 8]) -> Result<SourceStatus, DirectoryDefect> {
         return Err(DirectoryDefect::StatusNumberInvalid);
     }
     digits[first_digit..].copy_from_slice(&field[first_digit..]);
-    let digit = |at: usize| digits[at] - b'0';
-    let pair = |at: usize| digit(at) * 10 + digit(at + 1);
+    let digit = |at: usize| -> Result<u8, DirectoryDefect> {
+        digits[at]
+            .checked_sub(b'0')
+            .ok_or(DirectoryDefect::StatusNumberInvalid)
+    };
+    let pair = |at: usize| -> Result<u8, DirectoryDefect> {
+        let next = at
+            .checked_add(1)
+            .ok_or(DirectoryDefect::StatusNumberInvalid)?;
+        let high = digit(at)?
+            .checked_mul(10)
+            .ok_or(DirectoryDefect::StatusNumberInvalid)?;
+        high.checked_add(digit(next)?)
+            .ok_or(DirectoryDefect::StatusNumberInvalid)
+    };
     Ok(SourceStatus {
-        blank: pair(0),
-        subordinate: pair(2),
-        use_flag: pair(4),
-        hierarchy: pair(6),
+        blank: pair(0)?,
+        subordinate: pair(2)?,
+        use_flag: pair(4)?,
+        hierarchy: pair(6)?,
     })
 }
 
@@ -646,8 +683,11 @@ pub(crate) fn parse(
 ) -> Result<(Vec<DirectoryEntry>, Vec<QuarantinedDirectoryRecord>), CodecError> {
     let lines: Vec<_> = scan.section(Section::Directory).collect();
     let pair_count = lines.len() / 2;
-    let paired_lines = &lines[..pair_count * 2];
-    let remainder = &lines[pair_count * 2..];
+    let paired_len = pair_count
+        .checked_mul(2)
+        .ok_or_else(|| CodecError::malformed("IGES Directory pair count overflows"))?;
+    let paired_lines = &lines[..paired_len];
+    let remainder = &lines[paired_len..];
     let chunks: Vec<_> = paired_lines.chunks(DIRECTORY_PARSE_CHUNK * 2).collect();
     let parsed = ctx.try_map_ordered(&chunks, |ctx, chunk| {
         let mut chunk_entries = Vec::with_capacity(chunk.len() / 2);
@@ -724,7 +764,10 @@ pub(crate) fn negated_text_font(value: i64, entries: &SeqIndex<&DirectoryEntry>)
 pub(crate) fn summary_notes(entries: &[DirectoryEntry]) -> Vec<String> {
     let mut census = BTreeMap::<(i64, i64), usize>::new();
     for entry in entries {
-        *census.entry((entry.entity_type, entry.form)).or_default() += 1;
+        let count = census.entry((entry.entity_type, entry.form)).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     let mut notes = vec![format!("entities={}", entries.len())];
     for ((entity_type, form), count) in census {

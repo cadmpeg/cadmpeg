@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Strict sequential parser for `Display/Styles/Library<n>` and
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{utf16le_checked, View};
 use cadmpeg_ir::topology::Color;
@@ -19,6 +20,12 @@ const COMMON_SIG: [u8; 12] = [
 ];
 const COMMON_OFFSET: usize = 8;
 const COMMON_SHORT_OFFSET: usize = 4;
+const HDR_MAGIC_END: usize = hdr::MAGIC + 2;
+
+fn field_at(base: usize, offset: usize) -> Result<usize, String> {
+    base.checked_add(offset)
+        .ok_or_else(|| format!("style offset overflow at {base}"))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StyleRecord {
@@ -101,18 +108,18 @@ fn parse_record(
     let head = bytes
         .get(start..end)
         .ok_or_else(|| format!("short style header at {start}/{}", bytes.len()))?;
-    if head[hdr::MAGIC..hdr::MAGIC + 2] != hdr::MAGIC_VALUE || !matches!(head[hdr::FORM], 1 | 2) {
+    if head[hdr::MAGIC..HDR_MAGIC_END] != hdr::MAGIC_VALUE || !matches!(head[hdr::FORM], 1 | 2) {
         return Err(format!("invalid style record header at {start}"));
     }
     let version = head[hdr::VERSION];
     let form = head[hdr::FORM];
-    let five = read_u32(bytes, start + hdr::TAG)?;
+    let five = read_u32(bytes, field_at(start, hdr::TAG)?)?;
     if five != hdr::TAG_VALUE {
         return Err(format!("unexpected style record tag {five} at {start}"));
     }
-    let kind = read_u32(bytes, start + hdr::KIND)?;
-    let key = read_u32(bytes, start + hdr::KEY)?;
-    let (name, mut p) = crate::counted_span(bytes, start + hdr::NAME_UNITS, 2)
+    let kind = read_u32(bytes, field_at(start, hdr::KIND)?)?;
+    let key = read_u32(bytes, field_at(start, hdr::KEY)?)?;
+    let (name, mut p) = crate::counted_span(bytes, field_at(start, hdr::NAME_UNITS)?, 2)
         .ok_or_else(|| format!("truncated style name at {end}"))?;
     let name = decode_utf16le_trimmed(name, bad_utf16);
 
@@ -123,20 +130,20 @@ fn parse_record(
     if fixed_end > bytes.len() {
         return Err(format!("truncated style fixed payload at {p}"));
     }
-    p += 16;
+    p = field_at(p, 16)?;
     let mut colors = [[0.0f32; 4]; 5];
     for color in &mut colors {
         for component in color.iter_mut() {
             *component = read_f32(bytes, p)?;
-            p += 4;
+            p = field_at(p, 4)?;
         }
     }
     let mut scalars = [0.0f32; 4];
     for scalar in &mut scalars {
         *scalar = read_f32(bytes, p)?;
-        p += 4;
+        p = field_at(p, 4)?;
     }
-    p += 4;
+    p = field_at(p, 4)?;
 
     let mut images = Vec::new();
     if form == 2 {
@@ -237,7 +244,7 @@ fn parse_record(
             scalars,
             images,
         },
-        p + 1,
+        field_at(p, 1)?,
     ))
 }
 
@@ -262,7 +269,7 @@ fn texture_slot(
     bad_utf16: &mut usize,
 ) -> Result<usize, String> {
     let tag = read_u32(bytes, at)?;
-    let p = at + 4;
+    let p = field_at(at, 4)?;
     match tag {
         24 => p
             .checked_add(24)

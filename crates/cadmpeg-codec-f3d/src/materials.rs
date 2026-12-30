@@ -24,7 +24,7 @@ static ROUGHNESS_MARKER_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'stat
     std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\x0e\x20\x00\x00"));
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::records::act::ActEntity;
 use cadmpeg_f3d_native::records::{
     bodies::DesignBodyBinding, references::DesignMaterialAssignment,
@@ -910,7 +910,7 @@ pub(crate) fn decode_assets<'a>(
         || {
             cadmpeg_f3d_native::scoped::join(
                 workers > 2 && !bulk_entries.is_empty(),
-                || decode_face_appearance_assignments(scan),
+                || decode_face_appearance_assignments(scan, workers),
                 || scan_design_bulkstreams(scan, &bulk_entries, workers),
             )
         },
@@ -1420,8 +1420,9 @@ fn scan_design_bulkstreams(
     entries: &[&cadmpeg_core::ContainerEntry],
     workers: usize,
 ) -> Result<Vec<ScannedDesignBulkStream>, CodecError> {
+    let inner_workers = if entries.len() == 1 { workers } else { 1 };
     let scanned = Schedule::at_once(workers).map(entries.len(), |index| {
-        scan_one_design_bulkstream(scan, &entries[index].name)
+        scan_one_design_bulkstream(scan, &entries[index].name, inner_workers)
     });
     let mut out = Vec::with_capacity(entries.len());
     for entry in scanned {
@@ -1435,6 +1436,7 @@ fn scan_design_bulkstreams(
 fn scan_one_design_bulkstream(
     scan: &ContainerScan<'_>,
     stream_name: &str,
+    workers: usize,
 ) -> Result<Option<ScannedDesignBulkStream>, CodecError> {
     let bytes = scan.entry_bytes(stream_name)?;
     let Some(metadata) = crate::design::decode::meta::metadata_for_bulk_stream(scan, stream_name)?
@@ -1442,7 +1444,7 @@ fn scan_one_design_bulkstream(
         return Ok(None);
     };
     let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-    let body_appearances = collect_body_appearances(bytes, &metadata)?;
+    let body_appearances = collect_body_appearances(bytes, &metadata, workers)?;
     let occurrence_appearances = occurrences::read_stream(stream_name, bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
@@ -1688,7 +1690,22 @@ fn same_face_color(left: Color, right: Color) -> bool {
 /// [`modern_face_appearance_assignments`] the paired-library form. Both forms
 /// stay inside one exact primary-index frame
 /// ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
-fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppearances, CodecError> {
+static LIBRARY_PAIR_0_LP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+    let id = APPEARANCE_LIBRARY_ID_PAIR[0];
+    let mut buf = Vec::with_capacity(4 + id.len() * 2);
+    buf.extend_from_slice(&u32::try_from(id.len()).unwrap_or(0).to_le_bytes());
+    for unit in id.encode_utf16() {
+        buf.extend_from_slice(&unit.to_le_bytes());
+    }
+    buf
+});
+static LIBRARY_PAIR_0_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(LIBRARY_PAIR_0_LP.as_slice()));
+
+fn decode_face_appearance_assignments(
+    scan: &ContainerScan,
+    workers: usize,
+) -> Result<FaceAppearances, CodecError> {
     let mut out = FaceAppearances::default();
     for entry in scan
         .entries
@@ -1703,12 +1720,18 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
         };
         let versions = metadata
             .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
-        for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
-            let presentation = versions.get(&frame.entity_id);
-            let record = &bytes[frame.start..frame.end];
-            let (mut entries, mut paired) =
-                record_face_appearances(record, presentation.copied().flatten());
-            if presentation.is_some() {
+        let frames = crate::metastream::primary_record_frames(&metadata, bytes.len())?;
+        let chunk_len = frames.len().div_ceil(workers.max(1)).max(1);
+        let decoded = Schedule::at_once(workers)
+            .when(frames.len() >= 64)
+            .map_chunks(&frames, chunk_len, |frame| {
+                let presentation = versions.get(&frame.entity_id).copied();
+                let record = &bytes[frame.start..frame.end];
+                let (entries, paired) = record_face_appearances(record, presentation.flatten());
+                (frame.entity_id, presentation.is_some(), entries, paired)
+            });
+        for (entity_id, is_presentation, mut entries, mut paired) in decoded {
+            if is_presentation {
                 for face in entries
                     .settled
                     .iter_mut()
@@ -1717,7 +1740,7 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
                 {
                     face.owner = EntryOwner::Record {
                         stream: entry.name.clone(),
-                        entity: frame.entity_id,
+                        entity: entity_id,
                     };
                 }
                 out.unread.extend(entries.unread);
@@ -1738,7 +1761,11 @@ fn record_face_appearances(
     version: Option<u32>,
 ) -> (FaceEntries, Vec<FaceAppearanceAssignment>) {
     let mut entries = face_entries(record, version);
-    let paired = modern_face_appearance_assignments(record, &lp_utf16_strings(record));
+    let paired = if LIBRARY_PAIR_0_FINDER.find(record).is_some() {
+        modern_face_appearance_assignments(record, &lp_utf16_strings(record))
+    } else {
+        Vec::new()
+    };
     entries
         .unread
         .retain(|guid| paired.iter().all(|face| face.face_guid != *guid));
@@ -1887,6 +1914,7 @@ struct BodyAppearances {
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
+    workers: usize,
 ) -> Result<BodyAppearances, CodecError> {
     let bodies = metadata
         .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
@@ -1897,7 +1925,7 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, workers);
     let containers = metadata
         .types
         .iter()
@@ -1905,10 +1933,20 @@ fn collect_body_appearances(
             row.is_type(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
         })
         .flat_map(|row| row.entities.values().copied())
-        .collect::<BTreeSet<u64>>();
-    let mut owned = BTreeSet::new();
-    for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
-        if let Some(&version) = bodies.get(&frame.entity_id) {
+        .collect::<FastSet<u64>>();
+    let frames = crate::metastream::primary_record_frames(metadata, bytes.len())?;
+    let matched: Vec<_> = frames
+        .into_iter()
+        .filter_map(|frame| {
+            bodies
+                .get(&frame.entity_id)
+                .map(|&version| (frame, version))
+        })
+        .collect();
+    let chunk_len = matched.len().div_ceil(workers.max(1)).max(1);
+    let per_frame = Schedule::at_once(workers)
+        .when(matched.len() >= 64)
+        .map_chunks(&matched, chunk_len, |&(frame, version)| {
             let stored_record = &bytes[frame.start..frame.end];
             let record = lp_utf16_strings(stored_record);
             let stored = StoredAppearance::read(&record, |visual| {
@@ -1925,45 +1963,71 @@ fn collect_body_appearances(
                             .is_some_and(|own| own.is_entry && record[own.visual].1 == token))
             };
             let set = body_record_appearances(&record, &nodes, stored.as_ref(), frame.entity_id);
-            out.version_assumed.extend(
-                set.iter()
-                    .filter(|(entity, token)| !settled(*entity, token))
-                    .cloned(),
-            );
-            for given in &set {
-                if given.0 == frame.entity_id {
-                    owned.insert(given.clone());
-                } else {
-                    out.owner_assumed.push(given.clone());
+            let version_assumed: Vec<_> = set
+                .iter()
+                .filter(|(entity, token)| !settled(*entity, token))
+                .cloned()
+                .collect();
+            let own = own_appearances(&record, &nodes, stored.as_ref(), frame.entity_id);
+            let (stored_id, material, extra_version_assumed) = match &stored {
+                None => (
+                    stores_unread_token(&record, &nodes).then_some(frame.entity_id),
+                    None,
+                    None,
+                ),
+                Some(stored) => {
+                    let mat = if stored.origin == AppearanceOrigin::Material
+                        && (stored.is_entry
+                            || record_node_candidate(&record, stored.visual, &nodes)
+                                == Some(frame.entity_id))
+                    {
+                        DesignVisualToken::try_from(record[stored.visual].1.clone()).ok()
+                    } else {
+                        None
+                    };
+                    let extra = mat
+                        .as_ref()
+                        .filter(|token| !settled(frame.entity_id, token))
+                        .map(|token| (frame.entity_id, token.clone()));
+                    (
+                        Some(frame.entity_id),
+                        mat.map(|token| (frame.entity_id, token)),
+                        extra,
+                    )
                 }
-            }
-            out.set.extend(set);
-            out.own.extend(own_appearances(
-                &record,
-                &nodes,
-                stored.as_ref(),
-                frame.entity_id,
-            ));
-            let Some(stored) = &stored else {
-                if stores_unread_token(&record, &nodes) {
-                    out.stored.push(frame.entity_id);
-                }
-                continue;
             };
-            out.stored.push(frame.entity_id);
-            if stored.origin != AppearanceOrigin::Material
-                || (!stored.is_entry
-                    && record_node_candidate(&record, stored.visual, &nodes)
-                        != Some(frame.entity_id))
-            {
-                continue;
+            (
+                frame.entity_id,
+                set,
+                version_assumed,
+                own,
+                stored_id,
+                material,
+                extra_version_assumed,
+            )
+        });
+    let mut owned = FastSet::default();
+    for (entity_id, set, version_assumed, own, stored_id, material, extra_version_assumed) in
+        per_frame
+    {
+        out.version_assumed.extend(version_assumed);
+        for given in &set {
+            if given.0 == entity_id {
+                owned.insert(given.clone());
+            } else {
+                out.owner_assumed.push(given.clone());
             }
-            if let Ok(token) = DesignVisualToken::try_from(record[stored.visual].1.clone()) {
-                if !settled(frame.entity_id, &token) {
-                    out.version_assumed.push((frame.entity_id, token.clone()));
-                }
-                out.material.push((frame.entity_id, token));
-            }
+        }
+        out.set.extend(set);
+        out.own.extend(own);
+        if let Some(id) = stored_id {
+            out.stored.push(id);
+        }
+        if let Some(extra) = extra_version_assumed {
+            out.version_assumed.push(extra);
+        }
+        if let Some(mat) = material {
+            out.material.push(mat);
         }
     }
     out.owner_assumed.retain(|given| !owned.contains(given));
@@ -1983,7 +2047,7 @@ fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> 
 
 fn own_appearances(
     strings: &[(usize, String)],
-    nodes: &std::collections::HashMap<String, u64>,
+    nodes: &FastMap<String, u64>,
     own: Option<&StoredAppearance>,
     entity: u64,
 ) -> Vec<(u64, occurrences::OwnAppearance)> {
@@ -2021,7 +2085,7 @@ fn own_appearances(
 
 fn body_record_appearances(
     strings: &[(usize, String)],
-    nodes: &std::collections::HashMap<String, u64>,
+    nodes: &FastMap<String, u64>,
     own: Option<&StoredAppearance>,
     entity: u64,
 ) -> Vec<(u64, DesignVisualToken)> {
@@ -2149,10 +2213,7 @@ fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
         .then(|| (visual, strings[library].1.as_str()))
 }
 
-fn stores_unread_token(
-    strings: &[(usize, String)],
-    nodes: &std::collections::HashMap<String, u64>,
-) -> bool {
+fn stores_unread_token(strings: &[(usize, String)], nodes: &FastMap<String, u64>) -> bool {
     let is_token =
         |value: &str| names_guid(value) && !nodes.contains_key(&value.to_ascii_lowercase());
     match named_physical_library(strings) {
@@ -2184,7 +2245,10 @@ fn dedup_browser_body_appearances(
     mut out: Vec<(u64, DesignVisualToken)>,
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
     let mut keep = ctx.alloc_filled(out.len(), false, "mark F3D unique browser appearances")?;
-    let mut seen = std::collections::HashSet::with_capacity(out.len());
+    let mut seen = FastSet::with_capacity_and_hasher(
+        out.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for (index, (entity_suffix, visual)) in out.iter().enumerate() {
         let text: &str = visual;
         if seen.contains(&(*entity_suffix, text)) {
@@ -2209,7 +2273,7 @@ pub(crate) fn browser_body_appearances(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, 1);
     let strings = lp_utf16_strings(bytes);
     let own = StoredAppearance::read(&strings, |_| None);
     dedup_browser_body_appearances(
@@ -2231,16 +2295,13 @@ fn window_start(library: usize) -> usize {
 
 struct BodyNodeWindow<'a> {
     strings: &'a [(usize, String)],
-    nodes: &'a std::collections::HashMap<String, u64>,
+    nodes: &'a FastMap<String, u64>,
     end: usize,
     named: Option<NamedEntity>,
 }
 
 impl<'a> BodyNodeWindow<'a> {
-    fn new(
-        strings: &'a [(usize, String)],
-        nodes: &'a std::collections::HashMap<String, u64>,
-    ) -> Self {
+    fn new(strings: &'a [(usize, String)], nodes: &'a FastMap<String, u64>) -> Self {
         Self {
             strings,
             nodes,
@@ -2300,7 +2361,7 @@ impl<'a> BodyNodeWindow<'a> {
 fn record_node_candidate(
     strings: &[(usize, String)],
     visual_index: usize,
-    nodes: &std::collections::HashMap<String, u64>,
+    nodes: &FastMap<String, u64>,
 ) -> Option<u64> {
     let read = &strings[..=visual_index];
     let library = read

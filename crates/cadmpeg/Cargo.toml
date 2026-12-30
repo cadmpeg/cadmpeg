@@ -151,6 +151,7 @@ cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-measure.workspace = true
+cadmpeg-mechanism.workspace = true
 cadmpeg-tessellate.workspace = true
 cadmpeg-registry.workspace = true
 cadmpeg-codec-freecad = { workspace = true, optional = true }

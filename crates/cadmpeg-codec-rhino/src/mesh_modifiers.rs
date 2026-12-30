@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XML-backed mesh modifier userdata attached to object attributes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
@@ -335,7 +336,10 @@ fn parse_xml_userdata(
     let xml = match xml_version {
         1 => {
             let bytes = settings::utf16_payload(&mut reader)?;
-            cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| {
+            let code_units = bytes.len().checked_div(2).ok_or_else(|| {
+                FramingError::structural(reader.position(), "invalid UTF-16 byte length")
+            })?;
+            cadmpeg_core::decode::utf16le_text(bytes, code_units, false).map_err(|error| {
                 if crate::loss::PartError::is_limit(&error) {
                     error.into()
                 } else {

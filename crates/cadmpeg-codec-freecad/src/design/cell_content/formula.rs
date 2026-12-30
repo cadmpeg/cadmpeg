@@ -210,6 +210,7 @@ pub(crate) trait Scope {
 pub(crate) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
     let lexemes = lex(text)?;
     let mut parser = Parser {
+        source: text,
         lexemes,
         at: 0,
         nesting: 0,
@@ -927,6 +928,7 @@ fn word(rest: &str) -> (Token<'_>, usize) {
 }
 
 struct Parser<'a> {
+    source: &'a str,
     lexemes: Vec<Lexeme<'a>>,
     at: usize,
     nesting: usize,
@@ -1202,10 +1204,8 @@ impl<'a> Parser<'a> {
             }
             let label = matches!(self.peek(), Some(Token::Text(_)));
             self.object(&mut path)?;
-            let named = matches!(
-                self.peek_at(1),
-                Some(Token::Text(_) | Token::Identifier(_) | Token::Cell(_))
-            );
+            let named =
+                matches!(self.peek_at(1), Some(Token::Text(_))) || self.member_name_at(1).is_some();
             if label || path.origin == Origin::Outside || (self.symbol('.') && named) {
                 self.require('.')?;
                 self.sub_object(&mut path);
@@ -1213,7 +1213,7 @@ impl<'a> Parser<'a> {
             }
         }
         loop {
-            if self.symbol('.') && matches!(self.peek_at(1), Some(Token::Identifier(_))) {
+            if self.symbol('.') && self.member_name_at(1).is_some() {
                 self.advance(1);
                 path.components.push(self.id_or_cell()?);
             } else if self.eat('[') {
@@ -1260,15 +1260,27 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn id_or_cell(&mut self) -> Result<String, Unparsed> {
-        match self.peek() {
-            Some(Token::Identifier(name) | Token::Cell(name)) => {
-                let name = (*name).to_owned();
-                self.advance(1);
-                Ok(name)
+    fn member_name_at(&self, offset: usize) -> Option<&'a str> {
+        let at = self.at.checked_add(offset)?;
+        let lexeme = self.lexemes.get(at)?;
+        match &lexeme.token {
+            Token::Identifier(name) | Token::Cell(name) => Some(*name),
+            Token::Constant { name, .. } => Some(*name),
+            Token::Unit(_) => {
+                let name = self.source.get(lexeme.start..lexeme.end)?;
+                name.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+                    .then_some(name)
             }
-            _ => Err(Unparsed::Syntax),
+            _ => None,
         }
+    }
+
+    fn id_or_cell(&mut self) -> Result<String, Unparsed> {
+        let name = self.member_name_at(0).ok_or(Unparsed::Syntax)?.to_owned();
+        self.advance(1);
+        Ok(name)
     }
 }
 

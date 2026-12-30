@@ -329,6 +329,66 @@ pub(crate) enum StepLossCode {
     TaskMethodLinkIncomplete,
     /// A task-method graph entity appears in a file whose declared schema lacks it.
     TaskMethodSchemaMismatch,
+    /// A design-recipe expression graph contains a dependency cycle.
+    DesignRecipeExpressionCycle,
+    /// A design-recipe expression references a missing parameter or element.
+    DesignRecipeMissingDependency,
+    /// An unsupported design-recipe expression was kept inert without executing it.
+    DesignRecipeUnsupportedExpressionInert,
+    /// A paired evaluated shape does not match the current design-recipe revision.
+    DesignRecipeStaleEvaluatedShape,
+    /// A procedural design-recipe sequence references a missing or removed operation.
+    DesignRecipeMissingOperationRef,
+    /// A PMI tolerance attachment references a missing or removed recipe operation.
+    DesignRecipeBrokenPmiAttachment,
+    /// Retained opaque recipe data was kept distinct from editable recipe data.
+    DesignRecipeOpaqueRecovery,
+    /// A target schema lacks procedural/variational design-recipe entities.
+    DesignRecipeSchemaUnavailable,
+    /// Design-recipe entities appear in a file whose declared schema lacks them.
+    DesignRecipeSchemaMismatch,
+    /// Overlapping serial-number effectivity intervals make revision selection ambiguous.
+    ConfigurationEffectivityAmbiguous,
+    /// A configuration, effectivity, qualification, or approval references a missing target.
+    ConfigurationMissingTarget,
+    /// A security classification or risk record omits its responsible role or owner.
+    ConfigurationMissingResponsibleRole,
+    /// A security classification scope was narrowed or lost during conversion.
+    ConfigurationScopeLost,
+    /// A packaged delivery member or derivative signature could not be verified.
+    ConfigurationDeliveryUnverified,
+    /// An interface connector version link violates the same-product or endpoint constraint.
+    ConfigurationInterfaceProductMismatch,
+    /// Qualification links were exchanged or targeted an unpermitted entity kind.
+    ConfigurationQualificationChanged,
+    /// An approval assignment targeted an ACTION_METHOD instead of an EXECUTED_ACTION.
+    ConfigurationApprovalWrongTargetType,
+    /// A risk consequence scope violated formation applicability rules.
+    ConfigurationRiskScopeViolation,
+    /// A target schema cannot carry requested configuration-control or E4 governance links.
+    ConfigurationSchemaUnavailable,
+    /// Configuration-control or E4 governance entities appear under an earlier declared schema.
+    ConfigurationSchemaMismatch,
+    /// A kinematic joint is missing a required link or occurrence endpoint.
+    KinematicsMissingEndpoint,
+    /// A joint, limit, marker, constraint, or motion sample declares an unknown or incompatible unit.
+    KinematicsUnknownUnit,
+    /// A joint kind or coupling cannot be represented or evaluated by the codec.
+    KinematicsUnsupportedCoupling,
+    /// An XML actuation declaration violates schema-family rules (e.g. missing Name in DM 3-4 or invalid axis).
+    KinematicsUnsupportedActuation,
+    /// A semantic comparison detected an axis, kind (rotation vs translation), sense, or link mismatch.
+    KinematicsActuationSemanticMismatch,
+    /// A motion trajectory references a missing joint/link or cannot be represented.
+    KinematicsMotionUnrepresentable,
+    /// A kinematic loop is incomplete or references missing joints.
+    KinematicsLoopUnresolved,
+    /// An assembly mating constraint is missing an occurrence endpoint.
+    KinematicsConstraintIncomplete,
+    /// A target schema cannot carry AP242 kinematics or assembly constraints.
+    KinematicsSchemaUnavailable,
+    /// Kinematic or assembly constraint entities appear under a declared schema that lacks them.
+    KinematicsSchemaMismatch,
 }
 }
 
@@ -629,6 +689,42 @@ impl StepLossCode {
             Self::TaskMethodFlattened => "manufacturing.task-method-flattened",
             Self::TaskMethodLinkIncomplete => "manufacturing.task-method-link-incomplete",
             Self::TaskMethodSchemaMismatch => "manufacturing.task-method-schema-mismatch",
+            Self::DesignRecipeExpressionCycle => "design-recipe.expression-cycle",
+            Self::DesignRecipeMissingDependency => "design-recipe.missing-dependency",
+            Self::DesignRecipeUnsupportedExpressionInert => {
+                "design-recipe.unsupported-expression-inert"
+            }
+            Self::DesignRecipeStaleEvaluatedShape => "design-recipe.stale-evaluated-shape",
+            Self::DesignRecipeMissingOperationRef => "design-recipe.missing-operation-ref",
+            Self::DesignRecipeBrokenPmiAttachment => "design-recipe.broken-pmi-attachment",
+            Self::DesignRecipeOpaqueRecovery => "design-recipe.opaque-recovery",
+            Self::DesignRecipeSchemaUnavailable => "design-recipe.schema-unavailable",
+            Self::DesignRecipeSchemaMismatch => "design-recipe.schema-mismatch",
+            Self::ConfigurationEffectivityAmbiguous => "configuration.effectivity-ambiguous",
+            Self::ConfigurationMissingTarget => "configuration.missing-target",
+            Self::ConfigurationMissingResponsibleRole => "configuration.missing-responsible-role",
+            Self::ConfigurationScopeLost => "configuration.scope-lost",
+            Self::ConfigurationDeliveryUnverified => "configuration.delivery-unverified",
+            Self::ConfigurationInterfaceProductMismatch => {
+                "configuration.interface-product-mismatch"
+            }
+            Self::ConfigurationQualificationChanged => "configuration.qualification-changed",
+            Self::ConfigurationApprovalWrongTargetType => {
+                "configuration.approval-wrong-target-type"
+            }
+            Self::ConfigurationRiskScopeViolation => "configuration.risk-scope-violation",
+            Self::ConfigurationSchemaUnavailable => "configuration.schema-unavailable",
+            Self::ConfigurationSchemaMismatch => "configuration.schema-mismatch",
+            Self::KinematicsMissingEndpoint => "kinematics.missing-endpoint",
+            Self::KinematicsUnknownUnit => "kinematics.unknown-unit",
+            Self::KinematicsUnsupportedCoupling => "kinematics.unsupported-coupling",
+            Self::KinematicsUnsupportedActuation => "kinematics.unsupported-actuation",
+            Self::KinematicsActuationSemanticMismatch => "kinematics.actuation-semantic-mismatch",
+            Self::KinematicsMotionUnrepresentable => "kinematics.motion-unrepresentable",
+            Self::KinematicsLoopUnresolved => "kinematics.loop-unresolved",
+            Self::KinematicsConstraintIncomplete => "kinematics.constraint-incomplete",
+            Self::KinematicsSchemaUnavailable => "kinematics.schema-unavailable",
+            Self::KinematicsSchemaMismatch => "kinematics.schema-mismatch",
         }
     }
 
@@ -968,6 +1064,37 @@ impl StepLossCode {
             Self::OperationAssociationUnavailable
             | Self::TaskMethodGraphUnavailable
             | Self::TaskMethodFlattened => LossTaxonomy::SourceAssociationOmitted,
+            Self::DesignRecipeExpressionCycle
+            | Self::DesignRecipeMissingDependency
+            | Self::DesignRecipeUnsupportedExpressionInert
+            | Self::DesignRecipeStaleEvaluatedShape
+            | Self::DesignRecipeMissingOperationRef
+            | Self::DesignRecipeBrokenPmiAttachment
+            | Self::DesignRecipeSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::DesignRecipeOpaqueRecovery => LossTaxonomy::RecordNotTyped,
+            Self::DesignRecipeSchemaUnavailable => LossTaxonomy::ParametricRecordOmitted,
+            Self::ConfigurationEffectivityAmbiguous
+            | Self::ConfigurationMissingTarget
+            | Self::ConfigurationMissingResponsibleRole
+            | Self::ConfigurationDeliveryUnverified
+            | Self::ConfigurationInterfaceProductMismatch
+            | Self::ConfigurationQualificationChanged
+            | Self::ConfigurationApprovalWrongTargetType
+            | Self::ConfigurationRiskScopeViolation
+            | Self::ConfigurationSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::ConfigurationScopeLost | Self::ConfigurationSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
+            Self::KinematicsMissingEndpoint
+            | Self::KinematicsUnknownUnit
+            | Self::KinematicsUnsupportedCoupling
+            | Self::KinematicsUnsupportedActuation
+            | Self::KinematicsActuationSemanticMismatch
+            | Self::KinematicsMotionUnrepresentable
+            | Self::KinematicsLoopUnresolved
+            | Self::KinematicsConstraintIncomplete
+            | Self::KinematicsSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::KinematicsSchemaUnavailable => LossTaxonomy::SourceAssociationOmitted,
         }
     }
 
@@ -1308,6 +1435,36 @@ mod tests {
                 "manufacturing.task-method-flattened",
                 "manufacturing.task-method-link-incomplete",
                 "manufacturing.task-method-schema-mismatch",
+                "design-recipe.expression-cycle",
+                "design-recipe.missing-dependency",
+                "design-recipe.unsupported-expression-inert",
+                "design-recipe.stale-evaluated-shape",
+                "design-recipe.missing-operation-ref",
+                "design-recipe.broken-pmi-attachment",
+                "design-recipe.opaque-recovery",
+                "design-recipe.schema-unavailable",
+                "design-recipe.schema-mismatch",
+                "configuration.effectivity-ambiguous",
+                "configuration.missing-target",
+                "configuration.missing-responsible-role",
+                "configuration.scope-lost",
+                "configuration.delivery-unverified",
+                "configuration.interface-product-mismatch",
+                "configuration.qualification-changed",
+                "configuration.approval-wrong-target-type",
+                "configuration.risk-scope-violation",
+                "configuration.schema-unavailable",
+                "configuration.schema-mismatch",
+                "kinematics.missing-endpoint",
+                "kinematics.unknown-unit",
+                "kinematics.unsupported-coupling",
+                "kinematics.unsupported-actuation",
+                "kinematics.actuation-semantic-mismatch",
+                "kinematics.motion-unrepresentable",
+                "kinematics.loop-unresolved",
+                "kinematics.constraint-incomplete",
+                "kinematics.schema-unavailable",
+                "kinematics.schema-mismatch",
             ]
         );
     }

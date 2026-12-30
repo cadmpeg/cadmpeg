@@ -2,6 +2,8 @@
 //! Length-framed A8 and B5 records of an object stream
 //! (`docs/formats/catia.md` §6.6 and §6.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::ops::Range;
@@ -16,7 +18,7 @@ pub(crate) struct ObjectFrame {
     pub(crate) object_id: u32,
     pub(crate) family: u8,
     pub(crate) class: u8,
-    header: u8,
+    payload_start: usize,
 }
 
 pub(crate) fn object_frame_lead(byte: u8) -> bool {
@@ -33,21 +35,20 @@ impl ObjectFrame {
             ConsolidatedFamily::A => 0xa8,
             ConsolidatedFamily::B => 0xb5,
         };
-        let end = start
-            .checked_add(header.payload_at)?
-            .checked_add(header.payload_len)?;
+        let payload_start = start.checked_add(header.payload_at)?;
+        let end = payload_start.checked_add(header.payload_len)?;
         (end <= bytes.len()).then_some(Self {
             start,
             end,
             object_id: header.token.value(),
             family,
             class: header.class,
-            header: u8::try_from(header.payload_at).ok()?,
+            payload_start,
         })
     }
 
     pub(crate) fn payload_start(&self) -> usize {
-        self.start + usize::from(self.header)
+        self.payload_start
     }
 
     pub(crate) fn payload<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
@@ -149,7 +150,11 @@ fn next_frame(bytes: &[u8], position: usize) -> Option<ObjectFrame> {
         .iter()
         .enumerate()
         .filter(|(_, byte)| object_frame_lead(**byte))
-        .find_map(|(offset, _)| ObjectFrame::at(bytes, position + offset))
+        .find_map(|(offset, _)| {
+            position
+                .checked_add(offset)
+                .and_then(|at| ObjectFrame::at(bytes, at))
+        })
 }
 
 fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {

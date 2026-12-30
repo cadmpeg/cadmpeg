@@ -177,6 +177,18 @@ pub struct StepWriteOptions {
     /// task-method graphs when the target schema cannot represent them
     /// losslessly.
     pub manufacturing_links_policy: ManufacturingLinksExportPolicy,
+    /// Policy for exporting authored design recipes and evaluated-shape
+    /// pairings when the target schema cannot represent them losslessly or
+    /// the recipe contains invalid, stale, broken, or opaque state.
+    pub design_recipe_policy: DesignRecipeExportPolicy,
+    /// Policy for exporting AP242 configuration control, effectivity,
+    /// access-scope, interface-connector, qualification, approval-scope, and
+    /// risk records when the target schema cannot represent them losslessly.
+    pub configuration_control_policy: ConfigurationControlExportPolicy,
+    /// Policy for exporting AP242 assembly constraints, kinematic joint frames,
+    /// motion trajectories, and actuation metadata when the target schema
+    /// cannot represent them losslessly.
+    pub kinematics_policy: KinematicsExportPolicy,
     /// Options for AP242 BO-Model XML and Domain Model XML package exports.
     pub xml: StepXmlWriteOptions,
 }
@@ -195,6 +207,68 @@ pub enum ManufacturingLinksExportPolicy {
 
 impl ManufacturingLinksExportPolicy {
     /// Returns `true` when lossy manufacturing-link export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
+/// Policy for exporting authored design recipes separately from evaluated
+/// shapes to target schemas.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DesignRecipeExportPolicy {
+    /// Emit named loss notes for schema gaps, opaque recovery, stale shapes,
+    /// broken links, or inert/invalid expressions and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any design recipe cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl DesignRecipeExportPolicy {
+    /// Returns `true` when lossy design-recipe export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
+/// Policy for exporting configuration control, effectivity, scoped security
+/// classifications, interface connectors, qualifications, approval scopes, and
+/// risk consequences to target schemas that cannot carry every link.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConfigurationControlExportPolicy {
+    /// Emit named loss notes for unrepresentable links or invariant violations and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any configuration-control link or governance rule
+    /// cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl ConfigurationControlExportPolicy {
+    /// Returns `true` when lossy configuration-control export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
+/// Policy for exporting AP242 assembly mating constraints, kinematic joints,
+/// frames, loops, poses, motion trajectories, and actuation metadata to target
+/// schemas that cannot carry every link.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KinematicsExportPolicy {
+    /// Emit named loss notes for unrepresentable links or diagnostics and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any constraint, joint, coupling, loop, motion, or
+    /// actuation link cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl KinematicsExportPolicy {
+    /// Returns `true` when lossy kinematics export must be refused.
     #[must_use]
     pub const fn refuse_lossy(self) -> bool {
         matches!(self, Self::RefuseLossy)
@@ -244,6 +318,9 @@ impl Default for StepWriteOptions {
             add_periodic_seams: false,
             refuse_lossy_local_splines: false,
             manufacturing_links_policy: ManufacturingLinksExportPolicy::BestEffort,
+            design_recipe_policy: DesignRecipeExportPolicy::BestEffort,
+            configuration_control_policy: ConfigurationControlExportPolicy::BestEffort,
+            kinematics_policy: KinematicsExportPolicy::BestEffort,
             xml: StepXmlWriteOptions::default(),
         }
     }

@@ -143,7 +143,7 @@ pub(crate) struct Projection {
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) annotations: Annotations,
-    pub(crate) left_out_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+    pub(crate) left_out_relations: Vec<String>,
 }
 
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
@@ -1326,6 +1326,7 @@ pub(crate) fn project(
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
     }
+    let spatial_not_applied = sketches.spatial_not_applied.into_iter();
     Ok(Projection {
         added,
         design,
@@ -1337,6 +1338,8 @@ pub(crate) fn project(
             .into_iter()
             .chain(sketches.not_applied)
             .chain(sketches.stated_rows)
+            .map(|relation| relation.to_string())
+            .chain(spatial_not_applied.map(|relation| relation.to_string()))
             .collect(),
         annotations: annotations.build(),
     })
@@ -1530,15 +1533,14 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let at = index(holder)?;
     let mut bar = features.len();
+    let suppressed =
+        |feature: &Feature| matches!(feature.suppressed, Some(Dimension::Literal(true)));
     for name in later {
         let position = index(name.clone())?;
         if position <= at {
             return Err(Unread::FeatureOutOfOrder { name });
         }
-        if !matches!(
-            features[position].suppressed,
-            Some(Dimension::Literal(true))
-        ) {
+        if !suppressed(&features[position]) {
             bar = bar.min(position);
         }
     }
@@ -1549,6 +1551,7 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let unrecorded = features[at + 1..bar]
         .iter()
+        .filter(|feature| !suppressed(feature))
         .find(|feature| {
             feature
                 .name

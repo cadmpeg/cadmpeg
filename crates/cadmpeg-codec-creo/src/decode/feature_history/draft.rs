@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema, thicken, datum, and sweep-admission feature definitions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::holes::counterbore::{
     counterbore_axis_placement, counterbore_dimensions, counterbore_directed_placement,
@@ -813,6 +814,11 @@ pub(in super::super) fn schema_operation(
         {
             return Ok(definition);
         }
+    }
+    if let Some(operation) = schema_class.and_then(|class| {
+        super::class_steps::operation(scan, ir, source_carriers, feature_id, class.code())
+    }) {
+        return Ok(operation);
     }
     Ok(Operation::Native {
         kind: kind.to_owned(),

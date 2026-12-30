@@ -304,6 +304,7 @@ fn run(
             Err(MeasureError::StrictRejected { report, entry }) => {
                 return Err(ConversionRefusal::StrictMeasureRejected {
                     decode_report: loaded.reported_decode().cloned(),
+                    operation: "measurement",
                     loss: Box::new(report.losses()[entry].clone()),
                 }
                 .into())

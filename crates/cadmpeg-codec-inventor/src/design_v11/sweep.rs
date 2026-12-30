@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partial Sweep definitions with source selections and parameter bindings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -179,7 +181,7 @@ pub(super) fn sweep_operands<'a>(
         None
     };
     Some(PartialSweep {
-        further_sections: items.references().len() - 1,
+        further_sections: items.references().len().checked_sub(1)?,
         profile,
         path,
         rail,
