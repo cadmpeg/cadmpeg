@@ -5,12 +5,13 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::math::{Point3, Vector3};
 
+use super::selection::EdgeContextIndex;
+use super::topology_cache::TopologyQueryCache;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 
@@ -22,9 +23,10 @@ pub(super) struct BoundaryEdgeContinuities {
     pub(super) undetermined: Vec<i64>,
 }
 
-pub(super) fn support_boundary_edge_continuities<'a>(
-    contexts: impl IntoIterator<Item = &'a DesignHistoricalFaceSupportContext>,
-    topology: &AsmHistoricalTopology,
+pub(super) fn support_boundary_edge_continuities<'a, 'b>(
+    contexts: impl IntoIterator<Item = &'b DesignHistoricalFaceSupportContext>,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<BoundaryEdgeContinuities, ResourceLimit> {
     let edges = contexts
         .into_iter()
@@ -36,40 +38,24 @@ pub(super) fn support_boundary_edge_continuities<'a>(
     if edges.is_empty() {
         return Ok(continuities);
     }
-    let face_of_loop = sole_owners(&topology.face_loops);
-    let mut loops_by_edge: FastMap<i64, Option<(i64, Option<i64>)>> = FastMap::default();
-    for coedge in &topology.coedge_topology {
-        loops_by_edge
-            .entry(coedge.edge)
-            .and_modify(|entry| {
-                *entry = match *entry {
-                    Some((first, None)) => Some((first, Some(coedge.owner_loop))),
-                    _ => None,
-                };
-            })
-            .or_insert(Some((coedge.owner_loop, None)));
-    }
+    let edge_contexts = topology_queries
+        .edge_contexts
+        .get(topology, EdgeContextIndex::new);
     let mut edge_samples: FastMap<i64, Option<Point3>> = FastMap::default();
     for sample in &topology.edge_samples {
-        edge_samples
-            .entry(sample.edge)
-            .and_modify(|slot| {
-                if *slot != Some(sample.interior) {
-                    *slot = None;
-                }
-            })
-            .or_insert(Some(sample.interior));
+        cadmpeg_core::collections::insert_consistent(
+            &mut edge_samples,
+            sample.edge,
+            sample.interior,
+        );
     }
     let mut face_samples: FastMap<i64, Option<&HistoricalFaceSurface>> = FastMap::default();
     for sample in &topology.face_samples {
-        face_samples
-            .entry(sample.face)
-            .and_modify(|slot| {
-                if *slot != Some(&sample.surface) {
-                    *slot = None;
-                }
-            })
-            .or_insert(Some(&sample.surface));
+        cadmpeg_core::collections::insert_consistent(
+            &mut face_samples,
+            sample.face,
+            &sample.surface,
+        );
     }
     let face_normal = |face: i64, point: Point3| -> Result<Option<Vector3>, ResourceLimit> {
         let Some(surface) = face_samples.get(&face).copied().flatten() else {
@@ -99,18 +85,9 @@ pub(super) fn support_boundary_edge_continuities<'a>(
     };
     for edge in edges {
         let tangent = (|| -> Result<Option<bool>, ResourceLimit> {
-            let Some((first_loop, Some(second_loop))) = loops_by_edge.get(&edge).copied().flatten()
-            else {
+            let Some((first_face, second_face)) = edge_contexts.incident_face_pair(edge) else {
                 return Ok(None);
             };
-            let face = |loop_| face_of_loop.get(&loop_).copied().flatten();
-            let (Some(first_face), Some(second_face)) = (face(first_loop), face(second_loop))
-            else {
-                return Ok(None);
-            };
-            if first_face == second_face {
-                return Ok(None);
-            }
             let Some(point) = edge_samples.get(&edge).copied().flatten() else {
                 return Ok(None);
             };

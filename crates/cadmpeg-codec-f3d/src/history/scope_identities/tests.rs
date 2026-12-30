@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
-};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -17,16 +14,9 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
                 crate::test_support::history::linked_state(state, (state > 1).then_some(state - 1));
             found.1 = Some(AsmHistoricalTopology {
                 faces: vec![5].into(),
-                persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
-                    entity_kind: AsmHistoricalEntityKind::Face,
-                    entity_ref: 5,
-                    selector: 1,
-                    token: "tag".into(),
-                    token_integer: 0,
-                    discriminator: 0,
-                    design_references: identities.to_vec().into(),
-                    ordinal: 0,
-                }]
+                persistent_subentity_tags: vec![crate::test_support::history::face_name_tag(
+                    5, "tag", identities,
+                )]
                 .into(),
                 ..AsmHistoricalTopology::default()
             });

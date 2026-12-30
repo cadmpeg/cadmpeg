@@ -264,15 +264,8 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                     .into(),
                 persistent_subentity_tags: [(10, "first"), (20, "second")]
                     .into_iter()
-                    .map(|(entity_ref, token)| AsmHistoricalPersistentSubentityTag {
-                        entity_kind: AsmHistoricalEntityKind::Face,
-                        entity_ref,
-                        selector: 1,
-                        token: token.into(),
-                        token_integer: 0,
-                        discriminator: 0,
-                        design_references: vec![50].into(),
-                        ordinal: 0,
+                    .map(|(entity_ref, token)| {
+                        crate::test_support::history::face_name_tag(entity_ref, token, &[50])
                     })
                     .collect(),
                 ..Default::default()
@@ -828,15 +821,8 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
             Vec::new(),
         )
     };
-    let tag = |entity_ref, token: &str| AsmHistoricalPersistentSubentityTag {
-        entity_ref,
-        entity_kind: AsmHistoricalEntityKind::Face,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: vec![303].into(),
-        ordinal: 0,
+    let tag = |entity_ref, token: &str| {
+        crate::test_support::history::face_name_tag(entity_ref, token, &[303])
     };
     let sibling_topology = || AsmHistoricalTopology {
         faces: vec![10, 20].into(),

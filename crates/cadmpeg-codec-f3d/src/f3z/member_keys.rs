@@ -268,24 +268,17 @@ impl MemberKeys {
             let chunks = super::merge::map_arena_chunks(ctx, &arenas, |ctx, name, records| {
                 let mut rescoped = Vec::with_capacity(records.len());
                 let mut targets = Vec::new();
-                let has_fields = super::native_ids::has_identity_fields(name);
                 for record in records {
-                    if let Some(target_id) = self.map_identity(record.identity(), &occurrences)? {
-                        targets.push((record.id().to_owned(), target_id.as_str().to_owned()));
-                        rescoped.push(super::native_ids::rescope_record_with_id(
-                            ctx, record, name, target_id, &map,
-                        )?);
-                    } else if has_fields {
-                        rescoped.push(super::native_ids::rescope_record_with_id(
-                            ctx,
-                            record,
-                            name,
-                            record.identity().clone(),
-                            &map,
-                        )?);
-                    } else {
-                        rescoped.push(record.clone());
-                    }
+                    let target_id = match self.map_identity(record.identity(), &occurrences)? {
+                        Some(target_id) => {
+                            targets.push((record.id().to_owned(), target_id.as_str().to_owned()));
+                            target_id
+                        }
+                        None => record.identity().clone(),
+                    };
+                    rescoped.push(super::native_ids::rescope_record_with_id(
+                        ctx, record, name, target_id, &map,
+                    )?);
                 }
                 Ok((rescoped, targets))
             })?;

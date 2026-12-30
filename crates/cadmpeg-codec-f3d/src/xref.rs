@@ -1272,19 +1272,24 @@ fn component_path_len(body: &[u8]) -> Option<usize> {
     let (_, at) = occurrence_path_members(body)?;
     let placement = at.checked_add(1)?;
     let mut lengths = std::collections::BTreeSet::new();
-    // An identity marker, a marker and a matrix, or a matrix alone.
-    for placement_len in [1, 129, 128] {
-        let tail = placement.checked_add(placement_len)?;
-        for magic in [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)] {
-            let Some((len, _)) = placement_tail_end(body, tail, magic, false) else {
+    for magic in [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)] {
+        for identity_marker in [true, false] {
+            let Some((_, tail)) = placement_matrix_end(
+                body,
+                placement,
+                identity_marker,
+                decode_matrix::<ComponentPathTransform>,
+            ) else {
                 continue;
             };
-            if body
-                .get(..len)
-                .and_then(component_path_closing_chain)
-                .is_some_and(|chain| chain.closings_name_records)
-            {
-                lengths.insert(len);
+            if let Some((len, _)) = placement_tail_end(body, tail, magic, false) {
+                if body
+                    .get(..len)
+                    .and_then(component_path_closing_chain)
+                    .is_some_and(|chain| chain.closings_name_records)
+                {
+                    lengths.insert(len);
+                }
             }
         }
     }
@@ -2497,6 +2502,27 @@ fn component_path_closing(
 
 type MatrixDecoder = fn(&[u8], usize) -> Option<[[f64; 4]; 4]>;
 
+fn placement_matrix_end(
+    body: &[u8],
+    at: usize,
+    identity_marker: bool,
+    decode_matrix: MatrixDecoder,
+) -> Option<(Option<[[f64; 4]; 4]>, usize)> {
+    if identity_marker {
+        match body.get(at) {
+            Some(1) => Some((None, at.checked_add(1)?)),
+            Some(0) => {
+                let matrix = decode_matrix(body, at.checked_add(1)?)?;
+                Some((Some(matrix), at.checked_add(129)?))
+            }
+            _ => None,
+        }
+    } else {
+        let matrix = decode_matrix(body, at)?;
+        Some((Some(matrix), at.checked_add(128)?))
+    }
+}
+
 fn placement_matrix_and_tail_with(
     body: &[u8],
     at: usize,
@@ -2505,27 +2531,11 @@ fn placement_matrix_and_tail_with(
     allow_legacy_closing: bool,
 ) -> Option<ClosedPlacement> {
     for identity_marker in [true, false] {
-        let mut cursor = at;
-        let mut transform = None;
-        if identity_marker {
-            match body.get(cursor) {
-                Some(1) => cursor = cursor.checked_add(1)?,
-                Some(0) => {
-                    let Some(matrix) = decode_matrix(body, cursor.checked_add(1)?) else {
-                        continue;
-                    };
-                    transform = Some(matrix);
-                    cursor = cursor.checked_add(129)?;
-                }
-                _ => continue,
-            }
-        } else {
-            let Some(matrix) = decode_matrix(body, cursor) else {
-                continue;
-            };
-            transform = Some(matrix);
-            cursor = cursor.checked_add(128)?;
-        }
+        let Some((transform, cursor)) =
+            placement_matrix_end(body, at, identity_marker, decode_matrix)
+        else {
+            continue;
+        };
         if let Some(closings_name_records) =
             placement_tail_with(body, cursor, serializer_magic, allow_legacy_closing)
         {
@@ -2909,12 +2919,15 @@ fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'
     has_legacy.then_some((members, at))
 }
 
-fn closing_local_prefix(body: &[u8], tail_offset: usize) -> Option<Vec<u64>> {
+fn closing_run_count(body: &[u8], tail_offset: usize, min_count: usize) -> Option<(usize, usize)> {
     let count = usize::try_from(View::u32_le_at(body, tail_offset)?).ok()?;
-    if count == 0 || count > 256 {
-        return None;
-    }
-    let mut at = tail_offset.checked_add(4)?;
+    (min_count..=256)
+        .contains(&count)
+        .then_some((count, tail_offset.checked_add(4)?))
+}
+
+fn closing_local_prefix(body: &[u8], tail_offset: usize) -> Option<Vec<u64>> {
+    let (count, mut at) = closing_run_count(body, tail_offset, 1)?;
     let mut locals = Vec::new();
     let mut seen_legacy = false;
     for _ in 0..count {
@@ -3888,15 +3901,11 @@ fn placement_tail_with(
 /// closing references are non-null with a target other than `0`.
 fn placement_tail_end(
     body: &[u8],
-    mut at: usize,
+    at: usize,
     serializer_magic: Option<u32>,
     allow_legacy: bool,
 ) -> Option<(usize, bool)> {
-    let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
-    if count > 256 {
-        return None;
-    }
-    at = at.checked_add(4)?;
+    let (count, mut at) = closing_run_count(body, at, 0)?;
     for _ in 0..count {
         if allow_legacy && take_nonzero_legacy_reference(body, &mut at).is_some() {
             continue;

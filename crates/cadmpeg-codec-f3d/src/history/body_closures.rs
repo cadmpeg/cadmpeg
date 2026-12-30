@@ -183,6 +183,182 @@ pub(super) struct BodyClosures<'t> {
     shell_vertices: ShellRanks,
 }
 
+trait BodyClosureLookup {
+    fn regions(&self, body: i64) -> Option<&[i64]>;
+    fn shells(&self, region: i64) -> Option<&[i64]>;
+    fn faces(&self, shell: i64) -> Option<&[i64]>;
+    fn wire_edges(&self, shell: i64) -> Option<&[i64]>;
+    fn free_vertices(&self, shell: i64) -> Option<&[i64]>;
+    fn surface(&self, face: i64) -> Option<i64>;
+    fn loops(&self, face: i64) -> Option<&[i64]>;
+    fn coedges(&self, loop_: i64) -> Option<&[i64]>;
+    fn coedge_edge(&self, coedge: i64) -> Option<i64>;
+    fn edge_ends(&self, edge: i64) -> Option<[i64; 2]>;
+    fn vertex_point(&self, vertex: i64) -> Option<i64>;
+    fn pcurve(&self, coedge: i64) -> Option<i64>;
+    fn has_pcurves(&self) -> bool;
+    fn start_shell(&mut self);
+    fn visit_edge(&mut self, edge: i64) -> Option<()>;
+    fn visit_vertex(&mut self, vertex: i64) -> Option<()>;
+    fn finish_shell(&mut self, reach: &mut impl FnMut(i64)) -> Option<()>;
+}
+
+fn walk_body_closure<const EMIT: bool>(
+    lookup: &mut impl BodyClosureLookup,
+    body: i64,
+    mut reach: impl FnMut(i64),
+) -> Option<()> {
+    let has_pcurves = EMIT && lookup.has_pcurves();
+    if EMIT {
+        reach(body);
+    }
+    let regions = lookup.regions(body)?;
+    for &region in regions {
+        if EMIT {
+            reach(region);
+        }
+        let shells = lookup.shells(region)?;
+        for &shell in shells {
+            if EMIT {
+                reach(shell);
+            }
+            lookup.start_shell();
+            for &edge in lookup.wire_edges(shell)? {
+                if EMIT {
+                    lookup.visit_edge(edge)?;
+                } else {
+                    let [start, end] = lookup.edge_ends(edge)?;
+                    lookup.vertex_point(start)?;
+                    lookup.vertex_point(end)?;
+                }
+            }
+            for &vertex in lookup.free_vertices(shell)? {
+                if EMIT {
+                    lookup.visit_vertex(vertex)?;
+                } else {
+                    lookup.vertex_point(vertex)?;
+                }
+            }
+            for &face in lookup.faces(shell)? {
+                if EMIT {
+                    reach(face);
+                }
+                let surface = lookup.surface(face)?;
+                if EMIT {
+                    reach(surface);
+                }
+                for &loop_ in lookup.loops(face)? {
+                    if EMIT {
+                        reach(loop_);
+                    }
+                    for &coedge in lookup.coedges(loop_)? {
+                        if EMIT {
+                            reach(coedge);
+                        }
+                        let edge = lookup.coedge_edge(coedge)?;
+                        if EMIT {
+                            lookup.visit_edge(edge)?;
+                            if has_pcurves {
+                                if let Some(pcurve) = lookup.pcurve(coedge) {
+                                    reach(pcurve);
+                                }
+                            }
+                        } else {
+                            let [start, end] = lookup.edge_ends(edge)?;
+                            lookup.vertex_point(start)?;
+                            lookup.vertex_point(end)?;
+                        }
+                    }
+                }
+            }
+            if EMIT {
+                lookup.finish_shell(&mut reach)?;
+            }
+        }
+    }
+    Some(())
+}
+
+impl BodyClosureLookup for BodyClosures<'_> {
+    fn regions(&self, body: i64) -> Option<&[i64]> {
+        self.body_regions.members(body)
+    }
+    fn shells(&self, region: i64) -> Option<&[i64]> {
+        self.region_shells.members(region)
+    }
+    fn faces(&self, shell: i64) -> Option<&[i64]> {
+        self.shell_faces.members(shell)
+    }
+    fn wire_edges(&self, shell: i64) -> Option<&[i64]> {
+        self.shell_wire_edges.members(shell)
+    }
+    fn free_vertices(&self, shell: i64) -> Option<&[i64]> {
+        self.shell_free_vertices.members(shell)
+    }
+    fn surface(&self, face: i64) -> Option<i64> {
+        Some(self.face_surfaces.sole(face)?.carrier)
+    }
+    fn loops(&self, face: i64) -> Option<&[i64]> {
+        self.face_loops.members(face)
+    }
+    fn coedges(&self, loop_: i64) -> Option<&[i64]> {
+        self.loop_coedges.members(loop_)
+    }
+    fn coedge_edge(&self, coedge: i64) -> Option<i64> {
+        Some(self.coedges.sole(coedge)?.edge)
+    }
+    fn edge_ends(&self, edge: i64) -> Option<[i64; 2]> {
+        let row = self.edges.sole(edge)?;
+        Some([row.start_vertex, row.end_vertex])
+    }
+    fn vertex_point(&self, vertex: i64) -> Option<i64> {
+        Some(self.vertex_points.sole(vertex)?.carrier)
+    }
+    fn pcurve(&self, coedge: i64) -> Option<i64> {
+        self.coedge_pcurves.sole(coedge)?.carrier
+    }
+    fn has_pcurves(&self) -> bool {
+        !self.coedge_pcurves.is_empty()
+    }
+    fn start_shell(&mut self) {
+        self.shell_edges.start_shell();
+        self.shell_vertices.start_shell();
+    }
+    fn visit_edge(&mut self, edge: i64) -> Option<()> {
+        self.shell_edges.visit(self.edges.rank(edge)?);
+        Some(())
+    }
+    fn visit_vertex(&mut self, vertex: i64) -> Option<()> {
+        self.shell_vertices.visit(self.vertex_points.rank(vertex)?);
+        Some(())
+    }
+    fn finish_shell(&mut self, reach: &mut impl FnMut(i64)) -> Option<()> {
+        let has_curves = !self.edge_curves.is_empty();
+        for &rank in &self.shell_edges.ranks {
+            let edge = self.edges.at(rank);
+            reach(edge.edge);
+            for vertex in [edge.start_vertex, edge.end_vertex] {
+                self.shell_vertices.visit(self.vertex_points.rank(vertex)?);
+            }
+            if has_curves {
+                if let Some(curve) = self
+                    .edge_curves
+                    .get_at_rank(edge.edge, rank)
+                    .and_then(|binding| binding.carrier)
+                {
+                    reach(curve);
+                }
+            }
+        }
+        for &rank in &self.shell_vertices.ranks {
+            let point = self.vertex_points.at(rank);
+            reach(point.entity);
+            reach(point.carrier);
+        }
+        Some(())
+    }
+}
+
 impl<'t> BodyClosures<'t> {
     pub(super) fn new(topology: &'t AsmHistoricalTopology) -> Self {
         let edges = KeyedRows::indexed(&topology.edge_vertices);
@@ -210,116 +386,19 @@ impl<'t> BodyClosures<'t> {
         &mut self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
     ) -> Option<()> {
-        self.walk_inner::<false>(bodies, |_, _| {})
+        for &body in bodies {
+            walk_body_closure::<false>(self, body, |_| {})?;
+        }
+        Some(())
     }
 
     pub(super) fn walk(
         &mut self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
-        reach: impl FnMut(i64, i64),
-    ) -> Option<()> {
-        self.walk_inner::<true>(bodies, reach)
-    }
-
-    fn walk_inner<const EMIT: bool>(
-        &mut self,
-        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
         mut reach: impl FnMut(i64, i64),
     ) -> Option<()> {
-        let Self {
-            body_regions,
-            region_shells,
-            shell_faces,
-            shell_wire_edges,
-            shell_free_vertices,
-            face_loops,
-            loop_coedges,
-            coedges,
-            edges,
-            face_surfaces,
-            edge_curves,
-            coedge_pcurves,
-            vertex_points,
-            shell_edges,
-            shell_vertices,
-        } = self;
-        let has_pcurves = EMIT && !coedge_pcurves.is_empty();
-        let has_curves = EMIT && !edge_curves.is_empty();
         for &body in bodies {
-            if EMIT {
-                reach(body, body);
-            }
-            for &region in body_regions.members(body)? {
-                if EMIT {
-                    reach(body, region);
-                }
-                for &shell in region_shells.members(region)? {
-                    if EMIT {
-                        reach(body, shell);
-                    }
-                    shell_edges.start_shell();
-                    shell_vertices.start_shell();
-                    for &edge in shell_wire_edges.members(shell)? {
-                        shell_edges.visit(edges.rank(edge)?);
-                    }
-                    for &vertex in shell_free_vertices.members(shell)? {
-                        shell_vertices.visit(vertex_points.rank(vertex)?);
-                    }
-                    for &face in shell_faces.members(shell)? {
-                        if EMIT {
-                            reach(body, face);
-                        }
-                        let face_rank = face_surfaces.rank(face)?;
-                        if EMIT {
-                            reach(body, face_surfaces.at(face_rank).carrier);
-                        }
-                        for &loop_ in &face_loops.get_at_rank(face, face_rank)?.member_refs {
-                            if EMIT {
-                                reach(body, loop_);
-                            }
-                            for &coedge in loop_coedges.members(loop_)? {
-                                if EMIT {
-                                    reach(body, coedge);
-                                }
-                                let rank = coedges.rank(coedge)?;
-                                shell_edges.visit(edges.rank(coedges.at(rank).edge)?);
-                                if has_pcurves {
-                                    if let Some(pcurve) = coedge_pcurves
-                                        .get_at_rank(coedge, rank)
-                                        .and_then(|binding| binding.carrier)
-                                    {
-                                        reach(body, pcurve);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    for &rank in &shell_edges.ranks {
-                        let edge = edges.at(rank);
-                        if EMIT {
-                            reach(body, edge.edge);
-                        }
-                        for vertex in [edge.start_vertex, edge.end_vertex] {
-                            shell_vertices.visit(vertex_points.rank(vertex)?);
-                        }
-                        if has_curves {
-                            if let Some(curve) = edge_curves
-                                .get_at_rank(edge.edge, rank)
-                                .and_then(|binding| binding.carrier)
-                            {
-                                reach(body, curve);
-                            }
-                        }
-                    }
-                    for &rank in &shell_vertices.ranks {
-                        if EMIT {
-                            let point = vertex_points.at(rank);
-                            reach(body, point.entity);
-                            reach(body, point.carrier);
-                        }
-                    }
-                }
-            }
+            walk_body_closure::<true>(self, body, |slot| reach(body, slot))?;
         }
         Some(())
     }
@@ -588,67 +667,10 @@ impl TopologyForwardMaps {
         &self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
     ) -> bool {
-        for &body in bodies {
-            let Some(regions) = self.body_regions.get(&body) else {
-                return false;
-            };
-            for &region in regions {
-                let Some(shells) = self.region_shells.get(&region) else {
-                    return false;
-                };
-                for &shell in shells {
-                    let (Some(wire_edges), Some(free_vertices), Some(faces)) = (
-                        self.shell_wire_edges.get(&shell),
-                        self.shell_free_vertices.get(&shell),
-                        self.shell_faces.get(&shell),
-                    ) else {
-                        return false;
-                    };
-                    for &edge in wire_edges {
-                        let Some(&[start, end]) = self.edges.get(&edge) else {
-                            return false;
-                        };
-                        if !self.vertex_points.contains_key(&start)
-                            || !self.vertex_points.contains_key(&end)
-                        {
-                            return false;
-                        }
-                    }
-                    for &vertex in free_vertices {
-                        if !self.vertex_points.contains_key(&vertex) {
-                            return false;
-                        }
-                    }
-                    for &face in faces {
-                        if !self.face_surfaces.contains_key(&face) {
-                            return false;
-                        }
-                        let Some(loops) = self.face_loops.get(&face) else {
-                            return false;
-                        };
-                        for &loop_ in loops {
-                            let Some(coedges) = self.loop_coedges.get(&loop_) else {
-                                return false;
-                            };
-                            for &coedge in coedges {
-                                let Some(&edge) = self.coedges.get(&coedge) else {
-                                    return false;
-                                };
-                                let Some(&[start, end]) = self.edges.get(&edge) else {
-                                    return false;
-                                };
-                                if !self.vertex_points.contains_key(&start)
-                                    || !self.vertex_points.contains_key(&end)
-                                {
-                                    return false;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        true
+        let mut lookup = MapClosureLookup::new(self, None);
+        bodies
+            .iter()
+            .all(|&body| walk_body_closure::<false>(&mut lookup, body, |_| {}).is_some())
     }
 
     pub(super) fn body_closure_with_undo(
@@ -657,115 +679,191 @@ impl TopologyForwardMaps {
         topology: &AsmHistoricalTopology,
         body: i64,
     ) -> Option<Vec<i64>> {
-        fn get_rel<'a>(
-            current: &'a FastMap<i64, Vec<i64>>,
-            u: Option<&'a FastMap<i64, Option<Vec<i64>>>>,
-            key: i64,
-        ) -> Option<&'a [i64]> {
-            u.map_or_else(|| current.get(&key), |u| get_with_undo(current, u, key))
-                .map(Vec::as_slice)
-        }
         let mut slots = Vec::new();
         if !topology.bodies.contains(&body) {
             return Some(slots);
         }
-        let get_val = |current: &FastMap<i64, i64>,
-                       u: Option<&FastMap<i64, Option<i64>>>,
-                       key: i64|
-         -> Option<i64> {
-            u.map_or_else(|| current.get(&key), |u| get_with_undo(current, u, key))
-                .copied()
-        };
-        let get_opt = |current: &FastMap<i64, Option<i64>>,
-                       u: Option<&FastMap<i64, Option<i64>>>,
-                       key: i64|
-         -> Option<i64> {
-            if let Some(old) = u.and_then(|u| u.get(&key)) {
-                *old
-            } else {
-                current.get(&key).copied().flatten()
-            }
-        };
-        let edge = |k| {
-            undo.map_or_else(
-                || self.edges.get(&k),
-                |u| get_with_undo(&self.edges, &u.edges, k),
-            )
-            .copied()
-        };
-        let vertex_point = |k| get_val(&self.vertex_points, undo.map(|u| &u.vertex_points), k);
-        slots.push(body);
-        for &region in get_rel(&self.body_regions, undo.map(|u| &u.body_regions), body)? {
-            slots.push(region);
-            for &shell in get_rel(&self.region_shells, undo.map(|u| &u.region_shells), region)? {
-                slots.push(shell);
-                let mut shell_edges = Vec::new();
-                let mut shell_vertices = Vec::new();
-                for &e in get_rel(
-                    &self.shell_wire_edges,
-                    undo.map(|u| &u.shell_wire_edges),
-                    shell,
-                )? {
-                    edge(e)?;
-                    shell_edges.push(e);
-                }
-                for &v in get_rel(
-                    &self.shell_free_vertices,
-                    undo.map(|u| &u.shell_free_vertices),
-                    shell,
-                )? {
-                    vertex_point(v)?;
-                    shell_vertices.push(v);
-                }
-                for &face in get_rel(&self.shell_faces, undo.map(|u| &u.shell_faces), shell)? {
-                    slots.push(face);
-                    slots.push(get_val(
-                        &self.face_surfaces,
-                        undo.map(|u| &u.face_surfaces),
-                        face,
-                    )?);
-                    for &loop_ in get_rel(&self.face_loops, undo.map(|u| &u.face_loops), face)? {
-                        slots.push(loop_);
-                        for &c in get_rel(&self.loop_coedges, undo.map(|u| &u.loop_coedges), loop_)?
-                        {
-                            slots.push(c);
-                            let e = get_val(&self.coedges, undo.map(|u| &u.coedges), c)?;
-                            edge(e)?;
-                            shell_edges.push(e);
-                            if let Some(pcurve) =
-                                get_opt(&self.coedge_pcurves, undo.map(|u| &u.coedge_pcurves), c)
-                            {
-                                slots.push(pcurve);
-                            }
-                        }
-                    }
-                }
-                shell_edges.sort_unstable();
-                shell_edges.dedup();
-                for e in shell_edges {
-                    slots.push(e);
-                    let [start, end] = edge(e)?;
-                    if vertex_point(start).is_none() || vertex_point(end).is_none() {
-                        return None;
-                    }
-                    shell_vertices.push(start);
-                    shell_vertices.push(end);
-                    if let Some(curve) = get_opt(&self.edge_curves, undo.map(|u| &u.edge_curves), e)
-                    {
-                        slots.push(curve);
-                    }
-                }
-                shell_vertices.sort_unstable();
-                shell_vertices.dedup();
-                for v in shell_vertices {
-                    slots.push(v);
-                    slots.push(vertex_point(v)?);
-                }
-            }
-        }
+        let mut lookup = MapClosureLookup::new(self, undo);
+        walk_body_closure::<true>(&mut lookup, body, |slot| slots.push(slot))?;
         slots.sort_unstable();
         slots.dedup();
         Some(slots)
+    }
+}
+
+struct MapClosureLookup<'a> {
+    maps: &'a TopologyForwardMaps,
+    undo: Option<&'a ClosureUndo>,
+    shell_edges: Vec<i64>,
+    shell_vertices: Vec<i64>,
+}
+
+impl<'a> MapClosureLookup<'a> {
+    fn new(maps: &'a TopologyForwardMaps, undo: Option<&'a ClosureUndo>) -> Self {
+        Self {
+            maps,
+            undo,
+            shell_edges: Vec::new(),
+            shell_vertices: Vec::new(),
+        }
+    }
+
+    fn rel(
+        &self,
+        current: &'a FastMap<i64, Vec<i64>>,
+        u: Option<&'a FastMap<i64, Option<Vec<i64>>>>,
+        key: i64,
+    ) -> Option<&'a [i64]> {
+        u.map_or_else(|| current.get(&key), |u| get_with_undo(current, u, key))
+            .map(Vec::as_slice)
+    }
+
+    fn val(
+        &self,
+        current: &FastMap<i64, i64>,
+        u: Option<&FastMap<i64, Option<i64>>>,
+        key: i64,
+    ) -> Option<i64> {
+        u.map_or_else(|| current.get(&key), |u| get_with_undo(current, u, key))
+            .copied()
+    }
+
+    fn opt(
+        &self,
+        current: &FastMap<i64, Option<i64>>,
+        u: Option<&FastMap<i64, Option<i64>>>,
+        key: i64,
+    ) -> Option<i64> {
+        if let Some(old) = u.and_then(|u| u.get(&key)) {
+            *old
+        } else {
+            current.get(&key).copied().flatten()
+        }
+    }
+}
+
+impl BodyClosureLookup for MapClosureLookup<'_> {
+    fn regions(&self, body: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.body_regions,
+            self.undo.map(|u| &u.body_regions),
+            body,
+        )
+    }
+    fn shells(&self, region: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.region_shells,
+            self.undo.map(|u| &u.region_shells),
+            region,
+        )
+    }
+    fn faces(&self, shell: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.shell_faces,
+            self.undo.map(|u| &u.shell_faces),
+            shell,
+        )
+    }
+    fn wire_edges(&self, shell: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.shell_wire_edges,
+            self.undo.map(|u| &u.shell_wire_edges),
+            shell,
+        )
+    }
+    fn free_vertices(&self, shell: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.shell_free_vertices,
+            self.undo.map(|u| &u.shell_free_vertices),
+            shell,
+        )
+    }
+    fn surface(&self, face: i64) -> Option<i64> {
+        self.val(
+            &self.maps.face_surfaces,
+            self.undo.map(|u| &u.face_surfaces),
+            face,
+        )
+    }
+    fn loops(&self, face: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.face_loops,
+            self.undo.map(|u| &u.face_loops),
+            face,
+        )
+    }
+    fn coedges(&self, loop_: i64) -> Option<&[i64]> {
+        self.rel(
+            &self.maps.loop_coedges,
+            self.undo.map(|u| &u.loop_coedges),
+            loop_,
+        )
+    }
+    fn coedge_edge(&self, coedge: i64) -> Option<i64> {
+        self.val(&self.maps.coedges, self.undo.map(|u| &u.coedges), coedge)
+    }
+    fn edge_ends(&self, edge: i64) -> Option<[i64; 2]> {
+        self.undo
+            .map_or_else(
+                || self.maps.edges.get(&edge),
+                |u| get_with_undo(&self.maps.edges, &u.edges, edge),
+            )
+            .copied()
+    }
+    fn vertex_point(&self, vertex: i64) -> Option<i64> {
+        self.val(
+            &self.maps.vertex_points,
+            self.undo.map(|u| &u.vertex_points),
+            vertex,
+        )
+    }
+    fn pcurve(&self, coedge: i64) -> Option<i64> {
+        self.opt(
+            &self.maps.coedge_pcurves,
+            self.undo.map(|u| &u.coedge_pcurves),
+            coedge,
+        )
+    }
+    fn has_pcurves(&self) -> bool {
+        true
+    }
+    fn start_shell(&mut self) {
+        self.shell_edges.clear();
+        self.shell_vertices.clear();
+    }
+    fn visit_edge(&mut self, edge: i64) -> Option<()> {
+        self.edge_ends(edge)?;
+        self.shell_edges.push(edge);
+        Some(())
+    }
+    fn visit_vertex(&mut self, vertex: i64) -> Option<()> {
+        self.vertex_point(vertex)?;
+        self.shell_vertices.push(vertex);
+        Some(())
+    }
+    fn finish_shell(&mut self, reach: &mut impl FnMut(i64)) -> Option<()> {
+        self.shell_edges.sort_unstable();
+        self.shell_edges.dedup();
+        for &e in &self.shell_edges {
+            reach(e);
+            let [start, end] = self.edge_ends(e)?;
+            self.vertex_point(start)?;
+            self.vertex_point(end)?;
+            self.shell_vertices.push(start);
+            self.shell_vertices.push(end);
+            if let Some(curve) =
+                self.opt(&self.maps.edge_curves, self.undo.map(|u| &u.edge_curves), e)
+            {
+                reach(curve);
+            }
+        }
+        self.shell_vertices.sort_unstable();
+        self.shell_vertices.dedup();
+        for &v in &self.shell_vertices {
+            reach(v);
+            reach(self.vertex_point(v)?);
+        }
+        Some(())
     }
 }
 

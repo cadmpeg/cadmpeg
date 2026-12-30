@@ -226,6 +226,38 @@ pub(super) fn face_operand_support_candidates<'a>(
     candidates
 }
 
+pub(super) fn complete_face_edges<'a>(
+    boundaries: &cadmpeg_f3d_native::history_records::face_points::FaceBoundaries<'a>,
+    slot: i64,
+) -> Option<Vec<i64>> {
+    let mut edges = Vec::new();
+    boundaries.visit_complete_edges(slot, |edge| {
+        edges.push(edge);
+        Some(())
+    })?;
+    edges.sort_unstable();
+    edges.dedup();
+    Some(edges)
+}
+
+pub(super) fn complete_face_boundary_edges<'a>(
+    faces: &[cadmpeg_ir::ids::FaceId],
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<Vec<i64>> {
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
+    );
+    let mut edges = Vec::new();
+    for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
+        edges.extend(complete_face_edges(boundaries, face)?);
+    }
+    edges.sort_unstable_by(Ord::cmp);
+    edges.dedup();
+    Some(edges)
+}
+
 pub(super) fn face_boundary_edges<'a>(
     faces: &[cadmpeg_ir::ids::FaceId],
     topology: &'a AsmHistoricalTopology,

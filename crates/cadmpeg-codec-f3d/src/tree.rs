@@ -78,7 +78,7 @@ pub(crate) fn state_root_definition(
                     other.as_str()
                 )));
             }
-            document.version = document.version.take().or(identity.version);
+            let _ = crate::xref::merge_identity_value(&mut document.version, identity.version);
         }
     }
     Ok(losses)

@@ -102,7 +102,9 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
             "reference {name}: resolved to archive member {member_name} by lineage and version URN; the document has no RedirectionsStream.dat"
         )));
         if let Some(identity) = table.documents.remove(path) {
-            table.documents.entry(member.to_owned()).or_insert(identity);
+            let stored = table.documents.entry(member.to_owned()).or_default();
+            let _ = super::merge_identity_value(&mut stored.document_id, identity.document_id);
+            let _ = super::merge_identity_value(&mut stored.version, identity.version);
         }
     }
     let references = table

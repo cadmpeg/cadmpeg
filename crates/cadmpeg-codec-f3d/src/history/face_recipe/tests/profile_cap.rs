@@ -33,9 +33,7 @@ fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
 #[test]
 fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
-    };
+    use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion};
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
@@ -46,16 +44,11 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
         reference.design_reference += 401;
         preceding
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref: face,
-                selector: 1,
-                token: reference.token.as_str().into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![reference.design_reference].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::face_name_tag(
+                face,
+                reference.token.as_str(),
+                &[reference.design_reference],
+            ));
     }
     let state = |state_id, mut topology: AsmHistoricalTopology, versions| {
         topology.faces.sort_unstable();

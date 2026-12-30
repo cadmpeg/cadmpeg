@@ -636,15 +636,17 @@ impl<'a> F3zSession<'a> {
                             Storage::File { .. } | Storage::Embedded => continue,
                         };
                         if let Some(identity) = identity {
-                            identity_changed |= (document.document_id.is_none()
-                                && identity.document_id.is_some())
-                                || (document.version.is_none() && identity.version.is_some());
-                            document.document_id = document
-                                .document_id
-                                .take()
-                                .or_else(|| identity.document_id.clone());
-                            document.version =
-                                document.version.take().or_else(|| identity.version.clone());
+                            let had = (document.document_id.is_some(), document.version.is_some());
+                            let _ = crate::xref::merge_identity_value(
+                                &mut document.document_id,
+                                identity.document_id.clone(),
+                            );
+                            let _ = crate::xref::merge_identity_value(
+                                &mut document.version,
+                                identity.version.clone(),
+                            );
+                            identity_changed |= (!had.0 && document.document_id.is_some())
+                                || (!had.1 && document.version.is_some());
                         }
                     }
                     if id == self.model_root {

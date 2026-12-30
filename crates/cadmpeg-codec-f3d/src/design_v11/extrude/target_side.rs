@@ -323,12 +323,18 @@ impl<'a, 'b> Heights<'a, 'b> {
             Some(_) => return None,
             None => limit_plane(group, self.source)?,
         };
-        let along = facing.dot(self.normal);
         let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
+        let offset = cadmpeg_ir::scalar::Length::new(offset)?;
+        let moved = crate::history::extrude_face_offset::along_travel(
+            offset,
+            facing,
+            self.normal,
+            EPS_PARALLEL,
+        )?;
         let parallel =
             crate::design::face_resolve::parallel_vectors(facing, self.normal, EPS_PARALLEL)
                 .is_some();
-        parallel.then(|| [bare, bare + along.signum() * offset])
+        parallel.then(|| [bare, bare + moved.get()])
     }
 }
 

@@ -129,16 +129,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
     let mut input = topology(false);
     input
         .persistent_subentity_tags
-        .push(AsmHistoricalPersistentSubentityTag {
-            entity_kind: AsmHistoricalEntityKind::Face,
-            entity_ref: 2,
-            selector: 1,
-            token: "7".into(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![113].into(),
-            ordinal: 0,
-        });
+        .push(crate::test_support::history::face_name_tag(2, "7", &[113]));
     let history = crate::test_support::history::history(
         "f3d:history".into(),
         0,
@@ -249,16 +240,11 @@ fn bounded_shell_input() -> (
         ));
         input
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref: face,
-                selector: 1,
-                token: token.into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![10 + ordinal].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::face_name_tag(
+                face,
+                token,
+                &[10 + ordinal],
+            ));
     }
     (input, references)
 }

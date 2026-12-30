@@ -312,12 +312,18 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
     assert_eq!(operations.len(), 1, "derived member operation missing");
     let operation = &operations[0];
     assert_eq!(
-        operation.field("setup").and_then(serde_json::Value::as_str),
+        operation
+            .field("setup")
+            .as_ref()
+            .and_then(serde_json::Value::as_str),
         Some(setups[0].id()),
         "operation setup link does not match setup id"
     );
     assert_eq!(
-        operation.field("tool").and_then(serde_json::Value::as_str),
+        operation
+            .field("tool")
+            .as_ref()
+            .and_then(serde_json::Value::as_str),
         Some(tools[0].id()),
         "operation tool link does not match tool id"
     );

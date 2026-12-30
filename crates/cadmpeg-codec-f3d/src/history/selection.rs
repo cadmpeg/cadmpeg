@@ -182,6 +182,22 @@ impl<'a> EdgeContextIndex<'a> {
         }
     }
 
+    pub(super) fn incident_face_pair(&self, edge: i64) -> Option<(i64, i64)> {
+        let head = *self.incident_head.get(&edge)?;
+        let first = self.incident_coedges[head].owner_loop;
+        let next = self.incident_next[head]?;
+        if self.incident_next[next].is_some() {
+            return None;
+        }
+        let second = self.incident_coedges[next].owner_loop;
+        let faces = self
+            .faces
+            .get_or_init(|| sole_owners(&self.topology.face_loops));
+        let first_face = (*faces.get(&first)?)?;
+        let second_face = (*faces.get(&second)?)?;
+        (first_face != second_face).then_some((first_face, second_face))
+    }
+
     pub(super) fn context(
         &self,
         edge: i64,
