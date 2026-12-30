@@ -819,18 +819,23 @@ impl<'a> StateSources<'a> {
             position,
         );
         if let Some(&evaluation) = self.evaluations.get(&state) {
+            let holds = |evaluation: &crate::design::evaluation::Evaluation| {
+                evaluation.scope == scope.definition
+                    && evaluation.configuration.as_ref() == configuration
+                    && evaluation.status == EvaluationStatus::Current
+            };
             return match evaluation {
                 Some(at)
                     if self.chains.is_current(at)
-                        && self.chains.root(at, self.limits).is_ok_and(|(_, root)| {
-                            root.is_none_or(|(root_scope, root_state)| {
+                        && self.chains.chain(at, self.limits).is_ok_and(|chain| {
+                            chain.root.is_none_or(|(root_scope, root_state)| {
                                 is_usable_root(
                                     &self.ir.design,
                                     &scope.definition,
                                     configuration,
                                     &self.ir.design.scopes[root_scope].current[root_state],
                                 )
-                            })
+                            }) && chain.evaluations.iter().copied().all(holds)
                         }) =>
                 {
                     StateSourceLookup::Found(StateSource::Eval(at))
@@ -848,7 +853,9 @@ impl<'a> StateSources<'a> {
             .filter(|(_, state)| &state.at == position);
         match (states.next(), states.next()) {
             (None, _) => StateSourceLookup::Absent,
-            (Some((state, current)), None) if current.status == EvaluationStatus::Current => {
+            (Some((state, current)), None)
+                if is_usable_root(&self.ir.design, &scope.definition, configuration, current) =>
+            {
                 StateSourceLookup::Found(StateSource::Root(Some((scope_idx, state))))
             }
             (Some(_), _) => StateSourceLookup::Invalid,

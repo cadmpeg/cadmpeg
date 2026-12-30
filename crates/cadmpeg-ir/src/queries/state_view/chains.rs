@@ -44,7 +44,7 @@ impl<'a, C> StateChain<'a, C> {
 /// Whether `current`, as the root of a state chain for `scope` and
 /// `configuration`, is current and belongs to the active configuration of
 /// `scope`.
-pub(in crate::queries) fn is_usable_root(
+pub fn is_usable_root(
     design: &Design,
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,

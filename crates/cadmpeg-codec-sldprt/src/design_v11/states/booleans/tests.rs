@@ -432,3 +432,27 @@ fn a_feature_joins_only_a_stored_solid() {
         assert!(!separate(second, None));
     }
 }
+
+#[test]
+fn a_current_evaluation_on_a_stale_base_is_not_used_for_boolean() {
+    let scope = super::super::super::root_definition();
+    let at = after("First");
+    let bodies = [body("a")];
+    let mut stale_base = state("First", StateBase::Current(at.clone()), Vec::new());
+    stale_base.status = EvaluationStatus::Stale;
+    let leaf = state(
+        "Second",
+        StateBase::Evaluation(stale_base.id.clone()),
+        Vec::new(),
+    );
+    let states = Settled {
+        scope: &scope,
+        evaluations: vec![&stale_base, &leaf],
+        configuration: None,
+        current: (&at, &bodies),
+        faces: &[],
+        alone: HashSet::new(),
+    };
+    let limits = ResourceLimits::default();
+    assert!(!super::states_after(&states, &limits).contains_key(&id("Second")));
+}

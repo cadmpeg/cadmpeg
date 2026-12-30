@@ -14,7 +14,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
-use cadmpeg_ir::queries::state_view::StateBodies;
+use cadmpeg_ir::queries::state_view::{StateBodies, StateChains};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
 use super::super::ops::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
@@ -188,6 +188,12 @@ fn states_after<'a>(
         states.evaluations.iter().copied(),
         [(states.scope, at, current)],
     );
+    let mut chains = StateChains::new(states.evaluations.iter().copied(), [(states.scope, at, ())]);
+    let holds = |evaluation: &Evaluation| {
+        evaluation.scope == *states.scope
+            && evaluation.configuration.as_ref() == states.configuration
+            && evaluation.status == EvaluationStatus::Current
+    };
     let mut after = HashMap::new();
     if let Some(feature) = at.feature() {
         after.insert(
@@ -199,9 +205,7 @@ fn states_after<'a>(
         );
     }
     for (index, &evaluation) in states.evaluations.iter().enumerate() {
-        if evaluation.configuration.as_ref() != states.configuration
-            || evaluation.status != EvaluationStatus::Current
-        {
+        if !holds(evaluation) {
             continue;
         }
         let Evaluated::State(position) = &evaluation.of else {
@@ -210,6 +214,13 @@ fn states_after<'a>(
         let Some(feature) = position.feature() else {
             continue;
         };
+        if !chains.is_current(index)
+            || !chains
+                .chain(index, limits)
+                .is_ok_and(|chain| chain.evaluations.iter().copied().all(holds))
+        {
+            continue;
+        }
         if let Ok(held) = bodies.at(index, limits) {
             after.entry(feature).or_insert_with(|| After {
                 bodies: held.clone(),
