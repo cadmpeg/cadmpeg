@@ -18,21 +18,21 @@
     },
     {
       "attributes": {
-        "family": "unknown",
+        "family": "sw-objects",
         "offset": "247",
-        "sha256": "912bd84c61291bcf4159fd5b0d906f0efc0fc8e6905d9ce2c026ae99300f11ba",
+        "sha256": "0a11eccf458d9f26b7aef8e4fba60ccde3b6f88f663314c8c1df7b9e5acdebf5",
         "type_id": "0x00000043"
       },
-      "expanded": 441,
+      "expanded": 453,
       "kind": "deflate",
       "name": "SWObjects",
       "role": "block",
-      "stored": 210
+      "stored": 216
     },
     {
       "attributes": {
         "family": "unknown",
-        "offset": "492",
+        "offset": "498",
         "sha256": "ad953ff8d8d6ad383961a12b1afadfebcac37fe6e2ded3779ae646f3bfcbc64a",
         "type_id": "0x00000044"
       },
