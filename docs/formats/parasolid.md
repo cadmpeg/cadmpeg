@@ -103,7 +103,8 @@ string is a byte count and that many printable ASCII bytes. Each field
 declares its name as a short string, pointer class as a big-endian u16, and extent as a positive
 integer using the biased index encoding. Extent zero is scalar, one is
 variable, and a greater extent is a fixed array. A zero pointer class adds the
-field type as a short string; a nonzero class identifies a pointer. Variable
+field type as a short string; a nonzero class identifies a pointer. A field of
+type `t` stores a tag in the encoding of a pointer field. Variable
 fields add their transmit flag as a byte. Fixed fields imply transmit flag
 one.
 
@@ -393,13 +394,14 @@ and original-curve slots. A fixed-record-shaped byte run with no such owner is
 not part of the body topology image.
 
 A CHART and a type-141 record of five non-null references are also record
-boundaries for a preceding fixed record. Attribute records of types 79 through 84
-are record boundaries for a preceding fixed record. In a byte scan, a complete
-type-81, type-82, or type-83 record that ends at a record boundary and spans at
-most 16,384 bytes owns its bytes: a fixed-record-shaped byte run inside that record
-is attribute data. An attribute-tag run with a count that spans more than
-16,384 bytes is schema text or node fields, and the nodes inside that span
-frame as nodes. The compact index 81, 82, or 83 of a complete fixed
+boundaries for a preceding fixed record. Attribute records of types 79 through
+84 and 88 are record boundaries for a preceding fixed record. In a byte scan, a
+complete type-81, type-82, type-83, or type-88 record that ends at a record
+boundary and spans at most 16,384 bytes owns its bytes: a fixed-record-shaped
+byte run inside that record is attribute data. An attribute-tag run with a
+count that spans more than 16,384 bytes is schema text or node fields, and the
+nodes inside that span frame as nodes. The scan follows a type-88 record of at
+most 8,192 values. The compact index 81, 82, 83, or 88 of a complete fixed
 record has the same two bytes as these tags, so those bytes belong to the fixed
 record.
 
@@ -581,17 +583,17 @@ instance count, and a greater extent consumes that fixed number of values.
 An untransmitted variable field retains its descriptor and count but has no
 value storage.
 
-Every pointer value is a nonzero compact or extended XMT reference followed
-by status `00` or `01`. Null pointer value `1` remains distinct from the
-node's non-null identity. Characters and bytes occupy one byte, logicals are
-`00` or `01`, short and word fields occupy two big-endian bytes, and integer
-fields occupy four big-endian bytes, and all 32 bits of an integer field are
-significant. Real values occupy eight big-endian bytes. Interval, vector, and box
-values contain two, three, and six binary64 bit patterns. A Deltas Hvec
-contains eleven binary64 bit patterns in the order defined in section 6.3.
-Schema metadata and first-instance values retain separate boundaries inside
-one complete first-node span. A subsequent node or schema program owns its
-own storage.
+Every pointer or tag value is a nonzero compact or extended XMT reference
+followed by status `00` or `01`. Null pointer value `1` remains distinct from
+the node's non-null identity. Characters and bytes occupy one byte, logicals
+are `00` or `01`, short and word fields occupy two big-endian bytes, and
+integer fields occupy four big-endian bytes, and all 32 bits of an integer
+field are significant. Real values occupy eight big-endian bytes. Interval,
+vector, and box values contain two, three, and six binary64 bit patterns. A
+Deltas Hvec contains eleven binary64 bit patterns in the order defined in
+section 6.3. Schema metadata and first-instance values retain separate
+boundaries inside one complete first-node span. A subsequent node or schema
+program owns its own storage.
 
 The BODY effective field order with both lattice fields is:
 
@@ -1905,13 +1907,15 @@ XMT.
 |   85 | POINT_VALUES | `00 55 [ff], count:u32 BE, xmt, xyz[count]`                                                                                                                |
 |   86 | VECTOR_VALUES | `00 56 [ff], count:u32 BE, xmt, xyz[count]`                                                                                                               |
 |   87 | AXIS_VALUES  | `00 57 [ff], vector_count:u32 BE, xmt, xyz[vector_count]`                                                                                                  |
-|   88 | TAG_VALUES   | `00 58 [ff], count:u32 BE, xmt, value[count]:u32 BE`                                                                                                       |
+|   88 | TAG_VALUES   | `00 58 [ff], count:u32 BE, xmt, value[count]:reference`                                                                                                    |
 |   89 | DIRECTION_VALUES | `00 59 [ff], count:u32 BE, xmt, xyz[count]`                                                                                                            |
 |   98 | UNICODE_VALUES | `00 62 [ff], count:u32 BE, xmt, code_unit[count]:u16 BE`                                                                                                  |
 |   99 | FIELD_NAMES  | `00 63 [ff], name_count:u32 BE, xmt, name[name_count]`                                                                                                     |
 
 XMT and reference fields use the compact or extended XMT encoding. A reference
-value `1` is the null token.
+value `1` is the null token. A type-88 value is a reference, so the length of its
+record depends on the encoding of each value. A value that names no node of the
+stream keeps its index.
 
 A type-79 record is an independent node. `name` is non-empty printable ASCII,
 and the record carries no other field. A type-84 `CHAR_VALUES` payload may
