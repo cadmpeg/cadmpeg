@@ -897,7 +897,7 @@ fn cached_edge_resolution_selects_as_a_direct_resolution() {
 
 #[test]
 fn owned_child_ordinal_counts_allocation_addresses() {
-    let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x0d, 3, 5];
+    let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x1d, 3, 5];
     let owner = [
         0xb2, 3, 0x62, 11, 5, 0x85, 3, 0x0b, 5, 0x7f, 0x21, 0x84, 0x41, 0xff, 0x0f, 1,
     ];
