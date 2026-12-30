@@ -3457,6 +3457,9 @@ pub(crate) fn component_path_matches(
                 },
             )
             && carrier.transform == path.transform.map(ComponentPathTransform::rows)
+            && path.closing_chain
+                == component_path_closing_chain(&path.frame_bytes)
+                    .and_then(|chain| chain.to_design_closing_chain())
     })
 }
 
