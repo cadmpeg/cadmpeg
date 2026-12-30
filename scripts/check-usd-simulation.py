@@ -110,6 +110,31 @@ def held(result, falls, placed=True):
     return failures
 
 
+def driven(result, names):
+    """The nut of a screw with a pitch of 200 mm falls, and drives a gear, a pulley, and a rack.
+
+    The relations are those that FreeCAD gives the parts in its own simulation.
+    """
+    screw, gear, pulley, rack, nut = (result[name] for name in names)
+    travel = nut["position"][2] - nut["start"][2]
+    turned = screw["turned"]
+    failures = [] if travel < -RUN_TOLERANCE else [f"the nut moved by {travel} m, not down"]
+    for name, found, expected in [
+        ("screw", turned, -travel / 0.2 * 360.0),
+        ("gear", gear["turned"], -0.5 * turned),
+        ("pulley", pulley["turned"], 0.5 * turned),
+        ("rack", rack["position"][0] - rack["start"][0], 0.01 * math.radians(turned)),
+    ]:
+        if not close(found, expected):
+            failures.append(f"the {name} moved by {found:.5f}, not by {expected:.5f}")
+    return failures
+
+
+COUPLED_PARTS = [
+    f"/fcstd_native_object_Assembly/fcstd_native_object_{name}"
+    for name in ("Leader", "Gear", "Pulley", "Rack", "Nut")
+]
+
 # The axis of each joint is vertical. Gravity turns no hinge, and a slider falls
 # to its limit, which is 11 mm below the place where its file saves it.
 # (source, bodies, relation, seconds).
@@ -171,6 +196,12 @@ CAD_CASES = [
         ["/M02a/P03a_1_", "/M02a/P16a_1_"],
         lambda result: held(result, {"/M02a/P16a_1_": fallen(0.5)}),
         0.5,
+    ),
+    (
+        "freecad_fcstd/fixtures/couplings.FCStd",
+        COUPLED_PARTS,
+        lambda result: driven(result, COUPLED_PARTS),
+        0.3,
     ),
 ]
 
@@ -471,7 +502,7 @@ def main():
             failures += report(args.engine, f"coupled.usda ({name})", coupled(result, turn, travel))
         for source, bodies, relation, seconds in CAD_CASES:
             written = (pathlib.Path(scratch) / source).with_suffix(".usda")
-            written.parent.mkdir(exist_ok=True)
+            written.parent.mkdir(parents=True, exist_ok=True)
             convert(args.cadmpeg, ROOT / "corpus" / source, written, "--simulation")
             result = simulate(written, seconds, bodies, *solver)
             failures += report(args.engine, source, relation(result))

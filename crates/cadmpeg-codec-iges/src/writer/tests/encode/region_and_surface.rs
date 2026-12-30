@@ -428,7 +428,7 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
             resolution,
             "{name}: Global minimum resolution"
         );
-        let entity = decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+        let entity = crate::test_support::iges_arena(&decoded, "entities")
             .iter()
             .find(|record| {
                 record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)
@@ -500,7 +500,7 @@ fn assert_type_128_properties(
         resolution,
         "{name}: Global minimum resolution"
     );
-    let entity = decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+    let entity = crate::test_support::iges_arena(&decoded, "entities")
         .iter()
         .find(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(128))
         .unwrap_or_else(|| panic!("{name}: missing Type 128 entity"));
@@ -942,7 +942,7 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
         let decoded = IgesCodec
             .decode(&mut Cursor::new(written), &DecodeOptions::default())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let entity = decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+        let entity = crate::test_support::iges_arena(&decoded, "entities")
             .iter()
             .find(|record| {
                 record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)

@@ -33,7 +33,7 @@ A component moves with the component that holds it where the source says so. A c
 
 A rigid group that holds its own definition grounds its other members.
 
-A coupling, such as a gear or a screw, connects the parts of the two joints that it couples. Grounded parts on its two sides thus have one base, and one articulation holds both joints.
+A coupling, such as a gear, a screw, or a cam, connects the parts of the two joints that it couples. Grounded parts on its two sides thus have one base, and one articulation holds both joints.
 
 A grounded component of a subassembly is fixed to the world where each component above it is also fixed. A component above it is fixed where it is grounded, or where no joint names it, it is not stated to be free, and nothing beside it is grounded. Otherwise, the grounded component is held to the component above it that moves, or, where that component is no part, to the other grounded components in it.
 
@@ -82,7 +82,8 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 
 - A leader follows nothing. Joints that couplings connect in a row all follow one joint: the one with a drive, or else the first.
 - A coupling keeps the coordinates that its joints have where the document places their components. A linear relation states its own offset.
-- These couplings give no follower: a cam, a coupling without a ratio or with a ratio that a parameter holds, a coupling that names no joints, and one that closes a loop of couplings.
+- A coupling that names no joints acts on the joints that hold its two components to one part, each about or along the axis of its connector. Components that a rigid joint, a rigid group, or their grounding holds together are one part. `FreeCAD` states its gear, belt, rack and pinion, and screw joints this way.
+- These couplings give no follower: a cam, a coupling without a ratio, one that closes a loop of couplings, one that names no joints where its components are one part or where joints hold them to no common part or to more than one, and a screw between the two components of one cylindrical joint.
 
 [USD §16.4](formats/usd.md) states what PhysX and Newton read.
 

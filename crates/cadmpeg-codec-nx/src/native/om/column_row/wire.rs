@@ -147,54 +147,22 @@ impl TargetRowEncodingWire<NativeBytes<Vec<u8>>> {
     }
 }
 
-fn compact_targets_3<T>(
-    indices: &[u32; 3],
-    raw_indices: &[NativeBytes<Vec<u8>>; 3],
-    targets: [T; 3],
-) -> Result<[CompactIndexTarget<T>; 3], String> {
-    let [a0, a1, a2] = row_indices(indices, raw_indices);
-    let [t0, t1, t2] = targets;
-    Ok([
-        CompactIndexTarget {
-            atom: a0?,
-            target: t0,
-        },
-        CompactIndexTarget {
-            atom: a1?,
-            target: t1,
-        },
-        CompactIndexTarget {
-            atom: a2?,
-            target: t2,
-        },
-    ])
-}
-
-fn compact_targets_4<T>(
-    indices: &[u32; 4],
-    raw_indices: &[NativeBytes<Vec<u8>>; 4],
-    targets: [T; 4],
-) -> Result<[CompactIndexTarget<T>; 4], String> {
-    let [a0, a1, a2, a3] = row_indices(indices, raw_indices);
-    let [t0, t1, t2, t3] = targets;
-    Ok([
-        CompactIndexTarget {
-            atom: a0?,
-            target: t0,
-        },
-        CompactIndexTarget {
-            atom: a1?,
-            target: t1,
-        },
-        CompactIndexTarget {
-            atom: a2?,
-            target: t2,
-        },
-        CompactIndexTarget {
-            atom: a3?,
-            target: t3,
-        },
-    ])
+fn compact_targets<T, const N: usize>(
+    indices: &[u32; N],
+    raw_indices: &[NativeBytes<Vec<u8>>; N],
+    targets: [T; N],
+) -> Result<[CompactIndexTarget<T>; N], String> {
+    let atoms = row_indices(indices, raw_indices);
+    let mut targets = targets.into_iter();
+    let mut out = Vec::with_capacity(N);
+    for (atom, target) in atoms.into_iter().zip(targets.by_ref()) {
+        out.push(CompactIndexTarget {
+            atom: atom?,
+            target,
+        });
+    }
+    out.try_into()
+        .map_err(|_| "row index target count mismatch".to_owned())
 }
 
 #[derive(Clone, Copy)]
@@ -211,7 +179,7 @@ pub(in crate::native::om) fn build_index_row<T>(
     targets: [T; 4],
     source_offset: u64,
 ) -> Result<IndexRow<T, u64>, String> {
-    let indices_out = compact_targets_4(indices.indices, indices.raw, targets)?;
+    let indices_out = compact_targets(indices.indices, indices.raw, targets)?;
     let first_atom = atom(first.0, first.1, "first_index/raw_first_index")?;
     let flag = LinkedIndexFlag::try_from(flag).map_err(|_| "flag: must be 3 or 7")?;
     let frame = IndexRow::<T, u64>::new(first_atom, flag, indices_out, source_offset)
@@ -234,7 +202,7 @@ pub(in crate::native::om) fn build_linked_row<T>(
     source_offset: u64,
     overflow_field: &str,
 ) -> Result<LinkedRow<T, u64>, String> {
-    let indices = compact_targets_3(fields.indices, fields.raw_indices, targets.1)?;
+    let indices = compact_targets(fields.indices, fields.raw_indices, targets.1)?;
     let first_atom = atom(first.0, first.1, first.2)?;
     let target = CompactIndexTarget {
         atom: atom(
@@ -277,7 +245,7 @@ pub(in crate::native::om) fn build_target_row<T>(
     source_offset: u64,
     overflow_field: &str,
 ) -> Result<TargetRow<T, u64>, String> {
-    let indices = compact_targets_3(fields.indices, fields.raw_indices, targets.1)?;
+    let indices = compact_targets(fields.indices, fields.raw_indices, targets.1)?;
     let target = CompactIndexTarget {
         atom: atom(
             fields.target_index,

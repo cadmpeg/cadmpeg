@@ -532,25 +532,19 @@ mod tests {
     }
 
     fn surface_payload(x: f64) -> Vec<u8> {
-        let mut bytes = vec![0x10];
-        for value in [3_i32, 1, 2, 2, 2, 2, 0, 0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend([0; 48]);
-        for knots in [[5.0_f64, 6.0], [7.0, 9.0]] {
-            bytes.extend(2_i32.to_le_bytes());
-            bytes.extend(knots.into_iter().flat_map(f64::to_le_bytes));
-        }
-        bytes.extend(4_i32.to_le_bytes());
-        for pole in [
-            [0.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 1.0],
-            [x, 0.0, 0.0, 1.0],
-            [2.0 * x, 2.0, 0.0, 2.0],
-        ] {
-            bytes.extend(pole.into_iter().flat_map(f64::to_le_bytes));
-        }
-        bytes
+        crate::surfaces::tests::surface_payload_with_poles(
+            [2, 2],
+            [2, 2],
+            true,
+            &[5.0, 6.0],
+            &[7.0, 9.0],
+            &[
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [x, 0.0, 0.0, 1.0],
+                [2.0 * x, 2.0, 0.0, 2.0],
+            ],
+        )
     }
 
     fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {

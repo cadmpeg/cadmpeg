@@ -101,7 +101,11 @@ fn encoding_error(error: std::str::Utf8Error) -> CodecError {
     ))
 }
 
-const SPECIFIERS: &[&str] = &["def", "over", "class"];
+const SPECIFIERS: &[(&str, Specifier)] = &[
+    ("def", Specifier::Def),
+    ("over", Specifier::Over),
+    ("class", Specifier::Class),
+];
 
 /// The byte offset of the closing quote of a string starting at `start`
 /// (pointing at the opening quote), or the reason it fails to close.
@@ -206,12 +210,11 @@ fn scan_asset_end(text: &str, start: usize) -> Result<(usize, usize), &'static s
 /// Reads the `(type_name, name)` of a trimmed prim header line using the
 /// grammar's specifier and string rules.
 pub(crate) fn scan_prim_head(line: &str) -> Option<(&str, &str)> {
-    let (keyword, rest) = line.split_once(' ')?;
-    if !SPECIFIERS.contains(&keyword) {
-        return None;
-    }
-    let rest = rest.trim_start();
-    let quote_offset = rest.find('"')?;
+    let end = line.find([' ', '\t'])?;
+    let (keyword, rest) = line.split_at(end);
+    SPECIFIERS.iter().find(|(word, _)| *word == keyword)?;
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let quote_offset = rest.find(['"', '\''])?;
     let kind = rest.get(..quote_offset)?.trim();
     let end = scan_quoted_end(rest, quote_offset, false).ok()?;
     Some((kind, rest.get(quote_offset.checked_add(1)?..end)?))
@@ -1433,20 +1436,18 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     }
 
     fn at_prim_spec(&self) -> bool {
-        SPECIFIERS.iter().any(|word| self.at_keyword(word))
+        SPECIFIERS.iter().any(|(word, _)| self.at_keyword(word))
     }
 
     fn prim_spec(&mut self) -> Parsed<PrimSpec> {
         let _depth = self.ctx.enter_nested("usda_prim_nesting")?;
         self.ctx.charge_entities(1, "usda_prim")?;
         let offset = self.pos;
-        let specifier = if self.eat_keyword("def") {
-            Specifier::Def
-        } else if self.eat_keyword("over") {
-            Specifier::Over
-        } else if self.eat_keyword("class") {
-            Specifier::Class
-        } else {
+        let Some((_, specifier)) = SPECIFIERS
+            .iter()
+            .copied()
+            .find(|(word, _)| self.eat_keyword(word))
+        else {
             return self.fail("`def`, `over`, or `class`");
         };
         self.token_separator()?;
