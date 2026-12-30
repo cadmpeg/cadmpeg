@@ -317,31 +317,29 @@ fn without_stored_states_emits_no_resolved_historical_picks_and_validates() {
     }
 }
 
-#[test]
-fn without_stored_states_preserves_live_picks_and_restating() {
-    use std::collections::{BTreeMap, BTreeSet};
+struct LivePickAudit<'a> {
+    live: (
+        &'a std::collections::BTreeSet<&'a str>,
+        &'a std::collections::BTreeSet<&'a str>,
+        &'a std::collections::BTreeSet<&'a str>,
+        &'a std::collections::BTreeSet<&'a str>,
+    ),
+    live_resolved: usize,
+    generated_targets: usize,
+}
 
-    use cadmpeg_check::validate::validate_neutral_for_decode;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product};
-    use cadmpeg_ir::design::ids::FeatureId;
-    use cadmpeg_ir::design::names::TopoName;
-    use cadmpeg_ir::design::selection::PickTarget;
+impl<'a> cadmpeg_ir::design::walk::Visit<'a> for LivePickAudit<'a> {
+    fn selection<O: MemberOrder>(
+        &mut self,
+        selection: &'a Selection<O>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        use cadmpeg_ir::design::names::TopoName;
+        use cadmpeg_ir::design::selection::PickTarget;
 
-    fn check_selection<O: MemberOrder>(
-        selection_picks: &Picks<O>,
-        live: (
-            &BTreeSet<&str>,
-            &BTreeSet<&str>,
-            &BTreeSet<&str>,
-            &BTreeSet<&str>,
-        ),
-        live_resolved: &mut usize,
-        generated_targets: &mut usize,
-    ) {
-        let (live_bodies, live_faces, live_edges, live_vertices) = live;
+        let (live_bodies, live_faces, live_edges, live_vertices) = self.live;
         let mut check_pick = |pick: &Picked| {
             if matches!(&pick.target, PickTarget::Entity(TopoName::Generated { .. })) {
-                *generated_targets += 1;
+                self.generated_targets += 1;
             }
             for entity in pick.resolved.iter().flatten() {
                 let present = match entity {
@@ -355,10 +353,10 @@ fn without_stored_states_preserves_live_picks_and_restating() {
                     present,
                     "resolved pick {entity:?} is absent from live geometry without stored states"
                 );
-                *live_resolved += 1;
+                self.live_resolved += 1;
             }
         };
-        match selection_picks {
+        match &selection.picks {
             Picks::Unread => {}
             Picks::Named(members) => {
                 for pick in members.as_slice() {
@@ -380,12 +378,53 @@ fn without_stored_states_preserves_live_picks_and_restating() {
                 }
             }
         }
+        Ok(())
     }
+}
+
+fn audit_live_picks(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
+    members_only: bool,
+) -> (usize, usize) {
+    use std::collections::BTreeSet;
+
+    let live_bodies: BTreeSet<&str> = ir.geometry.bodies.iter().map(|b| b.id.as_str()).collect();
+    let live_faces: BTreeSet<&str> = ir.geometry.faces.iter().map(|f| f.id.as_str()).collect();
+    let live_edges: BTreeSet<&str> = ir.geometry.edges.iter().map(|e| e.id.as_str()).collect();
+    let live_vertices: BTreeSet<&str> =
+        ir.geometry.vertices.iter().map(|v| v.id.as_str()).collect();
+    let mut audit = LivePickAudit {
+        live: (&live_bodies, &live_faces, &live_edges, &live_vertices),
+        live_resolved: 0,
+        generated_targets: 0,
+    };
+    for feature in &ir.design.features {
+        if members_only && !feature.id.as_str().contains('@') {
+            continue;
+        }
+        cadmpeg_ir::design::walk::Walk::walk(&feature.definition.operation, ctx, &mut audit)
+            .expect("walk feature operation");
+    }
+    (audit.live_resolved, audit.generated_targets)
+}
+
+#[test]
+fn without_stored_states_preserves_live_picks_and_restating() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use cadmpeg_check::validate::validate_neutral_for_decode;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product};
+    use cadmpeg_ir::design::ids::FeatureId;
 
     let options = DecodeOptions {
         demand: DecodeDemand::everything().without(Product::StoredStates),
         ..DecodeOptions::default()
     };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDemand::everything());
+
     let bytes = include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d");
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &options)
@@ -393,111 +432,11 @@ fn without_stored_states_preserves_live_picks_and_restating() {
     let ir = result.ir();
     assert!(ir.design.evaluations.is_empty());
     assert!(ir.omitted().contains(Product::StoredStates));
-
-    let live_bodies: BTreeSet<&str> = ir.geometry.bodies.iter().map(|b| b.id.as_str()).collect();
-    let live_faces: BTreeSet<&str> = ir.geometry.faces.iter().map(|f| f.id.as_str()).collect();
-    let live_edges: BTreeSet<&str> = ir.geometry.edges.iter().map(|e| e.id.as_str()).collect();
-    let live_vertices: BTreeSet<&str> =
-        ir.geometry.vertices.iter().map(|v| v.id.as_str()).collect();
-
-    let mut live_resolved = 0usize;
-    let mut generated_targets = 0usize;
-    let live = (&live_bodies, &live_faces, &live_edges, &live_vertices);
-
-    for feature in &ir.design.features {
-        match &feature.definition.operation {
-            FeatureOperation::Extrude(extrude) => {
-                if let Some(Boolean::Apply {
-                    targets: Some(Targets::Selected(selection)),
-                    ..
-                }) = &extrude.output.boolean
-                {
-                    check_selection(
-                        &selection.picks,
-                        live,
-                        &mut live_resolved,
-                        &mut generated_targets,
-                    );
-                }
-                if let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin {
-                    check_selection(
-                        &faces.picks,
-                        live,
-                        &mut live_resolved,
-                        &mut generated_targets,
-                    );
-                }
-                if let Some(Span::Between { start, end }) = &extrude.span {
-                    for limit in [start, end] {
-                        if let Limit::ToGeometry { target, .. } = limit.as_ref() {
-                            check_selection(
-                                &target.picks,
-                                live,
-                                &mut live_resolved,
-                                &mut generated_targets,
-                            );
-                        }
-                    }
-                }
-            }
-            FeatureOperation::Chamfer(chamfer) => {
-                for set in &chamfer.sets {
-                    check_selection(
-                        &set.edges.picks,
-                        live,
-                        &mut live_resolved,
-                        &mut generated_targets,
-                    );
-                }
-            }
-            FeatureOperation::Fillet(fillet) => {
-                for set in &fillet.sets {
-                    if let FilletSet::Edges { edges, .. } = set {
-                        check_selection(
-                            &edges.picks,
-                            live,
-                            &mut live_resolved,
-                            &mut generated_targets,
-                        );
-                    }
-                }
-            }
-            FeatureOperation::Shell(shell) => {
-                if let Some(bodies) = &shell.bodies {
-                    check_selection(
-                        &bodies.picks,
-                        live,
-                        &mut live_resolved,
-                        &mut generated_targets,
-                    );
-                }
-            }
-            FeatureOperation::Split(split) => {
-                if let SplitMode::ByTools {
-                    targets: Some(targets),
-                    tools: SplitTool::Plane(_),
-                    ..
-                } = &split.mode
-                {
-                    check_selection(
-                        &targets.picks,
-                        live,
-                        &mut live_resolved,
-                        &mut generated_targets,
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
+    let (_, generated_targets) = audit_live_picks(&ctx, ir, false);
     assert!(
-        live_resolved > 0 || generated_targets > 0,
-        "expected live state_picks output without StoredStates (live_resolved={live_resolved}, generated_targets={generated_targets})"
+        generated_targets > 0,
+        "expected generated body targets without StoredStates (generated_targets={generated_targets})"
     );
-
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDemand::everything());
     let report = validate_neutral_for_decode(&ctx, ir).expect("validate document");
     let errors: Vec<_> = report
         .findings
@@ -505,6 +444,31 @@ fn without_stored_states_preserves_live_picks_and_restating() {
         .filter(|finding| finding.severity == Severity::Error)
         .collect();
     assert!(errors.is_empty(), "validation errors: {errors:#?}");
+
+    // Verify live pick resolution against scope.current when StoredStates is omitted.
+    let live_bytes = include_bytes!("../../../../corpus/f3d/timeline_combine_suppressed.f3d");
+    let live_result = F3dCodec
+        .decode(&mut Cursor::new(live_bytes), &options)
+        .expect("decode timeline fixture without stored states");
+    let live_ir = live_result.ir();
+    assert!(live_ir.design.evaluations.is_empty());
+    assert!(live_ir.omitted().contains(Product::StoredStates));
+    let (live_resolved, _) = audit_live_picks(&ctx, live_ir, false);
+    assert!(
+        live_resolved > 0,
+        "expected live resolved picks without StoredStates (live_resolved={live_resolved})"
+    );
+    let live_report =
+        validate_neutral_for_decode(&ctx, live_ir).expect("validate live pick document");
+    let live_errors: Vec<_> = live_report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == Severity::Error)
+        .collect();
+    assert!(
+        live_errors.is_empty(),
+        "live pick validation errors: {live_errors:#?}"
+    );
 
     // Verify `finish_restating` works cleanly with `restated: None`.
     let records = crate::design_v11::records::Records::default();
@@ -552,9 +516,59 @@ fn without_stored_states_preserves_live_picks_and_restating() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(!sym_measures(sym_full.ir()).is_empty());
-    assert_eq!(
-        sym_measures(sym_stateless.ir()),
-        sym_measures(sym_full.ir())
+    let full_sym_measures = sym_measures(sym_full.ir());
+    let stateless_sym_measures = sym_measures(sym_stateless.ir());
+    assert!(!full_sym_measures.is_empty());
+    assert!(
+        stateless_sym_measures
+            .iter()
+            .any(|(_, measure)| measure.is_some()),
+        "expected at least one resolved symmetric measure without StoredStates: {stateless_sym_measures:?}"
     );
+    assert_eq!(stateless_sym_measures, full_sym_measures);
+    let sym_report =
+        validate_neutral_for_decode(&ctx, sym_stateless.ir()).expect("validate symmetric document");
+    let sym_errors: Vec<_> = sym_report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == Severity::Error)
+        .collect();
+    assert!(
+        sym_errors.is_empty(),
+        "symmetric validation errors: {sym_errors:#?}"
+    );
+}
+
+#[test]
+fn without_stored_states_resolves_f3z_member_scopes_and_validates() {
+    use cadmpeg_check::validate::validate_neutral_for_decode;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product};
+
+    let options = DecodeOptions {
+        demand: DecodeDemand::everything().without(Product::StoredStates),
+        ..DecodeOptions::default()
+    };
+    let bytes = include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("decode f3z without stored states");
+    let ir = result.ir();
+    assert!(ir.design.evaluations.is_empty());
+    assert!(ir.omitted().contains(Product::StoredStates));
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDemand::everything());
+    let (_, member_generated_targets) = audit_live_picks(&ctx, ir, true);
+    assert!(
+        member_generated_targets > 0,
+        "expected member scope generated targets without StoredStates (member_generated_targets={member_generated_targets})"
+    );
+    let report = validate_neutral_for_decode(&ctx, ir).expect("validate f3z document");
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "f3z validation errors: {errors:#?}");
 }

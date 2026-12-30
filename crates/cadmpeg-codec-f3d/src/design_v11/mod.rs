@@ -1061,7 +1061,10 @@ pub(crate) fn project(
                 &state_picks::ScopePickRequest {
                     scope_definition: &root.definition,
                     inputs: state_picks::Inputs {
-                        scope_histories: walk.map_or(&empty_histories, |walk| walk.scope_histories),
+                        scope_histories: walk
+                            .map(|walk| walk.scope_histories)
+                            .or(member_scope_histories)
+                            .unwrap_or(&empty_histories),
                         body_tails: &body_tails,
                         bound_move_faces: &bound_move_faces,
                     },
