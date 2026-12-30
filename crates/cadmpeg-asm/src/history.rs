@@ -2,6 +2,8 @@
 //! ASM `delta_state` history: `BulletinBoard` chain framing and historical
 //! `RecordTable` materialization (`docs/formats/asm.md` section 3.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::reader::take_tagged_int;
 use crate::sab::{past_terminator, Record, Token, TERMINATOR_TAG};
@@ -185,16 +187,26 @@ impl SnapshotCensus {
     pub fn count(&mut self, name: &str) -> bool {
         let end = KernelFamily::of_end_record(name).is_some();
         let section = KernelFamily::of_history_section_end(name).is_some();
-        self.boundaries += usize::from(end || section);
-        self.snapshots += usize::from(!end);
-        self.entities += usize::from(!end && !section);
+        if let Some(next) = self.boundaries.checked_add(usize::from(end || section)) {
+            self.boundaries = next;
+        }
+        if let Some(next) = self.snapshots.checked_add(usize::from(!end)) {
+            self.snapshots = next;
+        }
+        if let Some(next) = self.entities.checked_add(usize::from(!end && !section)) {
+            self.entities = next;
+        }
         !end
     }
 
     /// Count a state whose records do not frame.
     pub fn count_unframed(&mut self) {
-        self.snapshots += 1;
-        self.entities += 1;
+        if let Some(next) = self.snapshots.checked_add(1) {
+            self.snapshots = next;
+        }
+        if let Some(next) = self.entities.checked_add(1) {
+            self.entities = next;
+        }
     }
 
     /// How many snapshot records are counted.
@@ -365,8 +377,9 @@ pub(crate) fn contiguous_run(values: &[i64]) -> Option<std::ops::Range<i64>> {
     }
     let mut seen: Vec<u64> = (0..values.len().div_ceil(64)).map(|_| 0_u64).collect();
     for &value in values {
-        let offset = usize::try_from(value - min).ok()?;
-        let (word, bit) = (offset / 64, 1_u64 << (offset % 64));
+        let offset = usize::try_from(value.checked_sub(min)?).ok()?;
+        let shift = u32::try_from(offset % 64).ok()?;
+        let (word, bit) = (offset / 64, 1_u64.checked_shl(shift)?);
         let cell = seen.get_mut(word)?;
         if *cell & bit != 0 {
             return None;
@@ -553,7 +566,9 @@ impl SlotVersions {
                     };
                     *cell = rev;
                     if prev.is_none() {
-                        self.len += 1;
+                        if let Some(next) = self.len.checked_add(1) {
+                            self.len = next;
+                        }
                     }
                     return prev;
                 }
@@ -566,14 +581,18 @@ impl SlotVersions {
                     Some(old)
                 };
                 if prev.is_none() {
-                    self.len += 1;
+                    if let Some(next) = self.len.checked_add(1) {
+                        self.len = next;
+                    }
                 }
                 return prev;
             }
         }
         let prev = self.overflow.insert(slot, rev);
         if prev.is_none() {
-            self.len += 1;
+            if let Some(next) = self.len.checked_add(1) {
+                self.len = next;
+            }
         }
         prev
     }
@@ -590,14 +609,18 @@ impl SlotVersions {
                     Some(old)
                 };
                 if prev.is_some() {
-                    self.len -= 1;
+                    if let Some(next) = self.len.checked_sub(1) {
+                        self.len = next;
+                    }
                 }
                 return prev;
             }
         }
         let prev = self.overflow.remove(&slot);
         if prev.is_some() {
-            self.len -= 1;
+            if let Some(next) = self.len.checked_sub(1) {
+                self.len = next;
+            }
         }
         prev
     }
@@ -1061,7 +1084,11 @@ pub fn dense_record_archive_with_prefix(
                 if KernelFamily::of_end_record(&row.name).is_some() {
                     continue;
                 }
-                if !ends_at_terminator(bytes, &(row.offset..row.offset + row.len)) {
+                if !row
+                    .offset
+                    .checked_add(row.len)
+                    .is_some_and(|end| ends_at_terminator(bytes, &(row.offset..end)))
+                {
                     return Ok(None);
                 }
                 ctx.admit_entities(1, &mut 0, "admit SAB native record")?;
@@ -1069,7 +1096,7 @@ pub fn dense_record_archive_with_prefix(
             }
         }
     }
-    if records.len() - active != archived_count {
+    if records.len().checked_sub(active) != Some(archived_count) {
         return Ok(None);
     }
     Ok(resolve_revisions(states, active, records))
@@ -1148,8 +1175,9 @@ fn resolve_revisions(
     let slot_of = |revision: i64| *slots.get(usize::try_from(revision).ok()?)?;
     let resolve_from = |first: usize, records: &mut [Record]| {
         records.iter_mut().enumerate().all(|(index, record)| {
-            i64::try_from(first + index)
-                .ok()
+            first
+                .checked_add(index)
+                .and_then(|revision| i64::try_from(revision).ok())
                 .and_then(|revision| move_to_slot(record, revision, slot_of))
                 .is_some()
         })
@@ -1157,11 +1185,19 @@ fn resolve_revisions(
     let parallel = records.len() >= 4_096 && cadmpeg_core::parallelism() > 1;
     let ok = if parallel {
         let workers = cadmpeg_core::parallelism().min(12);
-        let chunk_len = records.len().div_ceil(workers);
+        let chunk_len = records
+            .len()
+            .checked_sub(1)
+            .and_then(|last| last.checked_div(workers))
+            .and_then(|idx| idx.checked_add(1))?;
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
             for (index, chunk) in records.chunks_mut(chunk_len).enumerate() {
-                handles.push(scope.spawn(move || resolve_from(index * chunk_len, chunk)));
+                handles.push(scope.spawn(move || {
+                    index
+                        .checked_mul(chunk_len)
+                        .is_some_and(|first| resolve_from(first, chunk))
+                }));
             }
             let mut all_ok = true;
             for handle in handles {
@@ -1186,7 +1222,7 @@ pub fn historical_record_archive(
     states: &[DeltaStateView<'_>],
     frames: RecordArchiveFrames,
 ) -> Option<HashMap<i64, Record>> {
-    let total = frames.active.len() + frames.archived.len();
+    let total = frames.active.len().checked_add(frames.archived.len())?;
     let mut slots =
         crate::fast_hash::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
     place_revisions(
@@ -1238,7 +1274,10 @@ pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
             let Some(start) = header.record_stream_start(&bytes[pos..]) else {
                 return Vec::new();
             };
-            pos += start;
+            let Some(next_pos) = pos.checked_add(start) else {
+                return Vec::new();
+            };
+            pos = next_pos;
         }
     }
     let mut offsets = Vec::new();
@@ -1298,7 +1337,9 @@ impl DeltaStateHeader {
     }
 
     fn read(bytes: &[u8], offset: usize, width: RefWidth) -> Result<Option<Self>, DeltaStateFault> {
-        let mut position = offset + DELTA_STATE_MARKER.len();
+        let Some(mut position) = offset.checked_add(DELTA_STATE_MARKER.len()) else {
+            return Ok(None);
+        };
         if position >= bytes.len() {
             return Ok(None);
         }
@@ -1319,7 +1360,10 @@ impl DeltaStateHeader {
             node_index,
             partner,
             owner_ref,
-            body_start: position + 1,
+            body_start: match position.checked_add(1) {
+                Some(start) => start,
+                None => return Ok(None),
+            },
         }))
     }
 }
@@ -1374,9 +1418,13 @@ pub enum StateRecords {
 /// body from the records after it. `None` where no such sequence is stored.
 #[must_use]
 pub fn after_state_separator(bytes: &[u8], mut position: usize, width: RefWidth) -> Option<usize> {
-    (take_tagged_int(bytes, &mut position, 0x04, width)? == 0
-        && bytes.get(position) == Some(&TERMINATOR_TAG))
-    .then_some(position + 1)
+    if take_tagged_int(bytes, &mut position, 0x04, width)? == 0
+        && bytes.get(position) == Some(&TERMINATOR_TAG)
+    {
+        position.checked_add(1)
+    } else {
+        None
+    }
 }
 
 /// The offset of the records of the state whose body ends at `body_end`.
@@ -1397,7 +1445,12 @@ pub fn frame_state_records(
     width: RefWidth,
 ) -> Result<StateRecords, CodecError> {
     let start = state_records_start(bytes, state_end, width);
-    let limit = next_delta.map_or(bytes.len(), |offset| offset + 1);
+    let limit = match next_delta {
+        Some(offset) => offset
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("delta state offset overflows"))?,
+        None => bytes.len(),
+    };
     if start >= limit {
         return Ok(StateRecords::Empty);
     }
@@ -1561,7 +1614,10 @@ fn frame_history_chain_inner(
             ctx,
             bytes,
             body_end,
-            offsets.get(ordinal + 1).copied(),
+            ordinal
+                .checked_add(1)
+                .and_then(|next| offsets.get(next))
+                .copied(),
             width,
         )? {
             StateRecords::Empty => Vec::new(),

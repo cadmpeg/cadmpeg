@@ -3,6 +3,8 @@
 //! blank status of a carrier no topology uses, the entity label of every
 //! carrier, and the level of every projected record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -111,7 +113,9 @@ pub(super) fn state(
         let visible = entry.status.is_visible();
         let Some((appearance, color)) = entry.color.map(resolve).transpose()?.flatten() else {
             if !visible {
-                hidden_without_color += 1;
+                if let Some(next) = hidden_without_color.checked_add(1) {
+                    hidden_without_color = next;
+                }
             }
             continue;
         };
@@ -424,7 +428,11 @@ pub(in crate::entities) fn entry_levels(
             };
             let count = property.count(1).unwrap_or(0);
             (0..count)
-                .filter_map(|index| property.integer(2 + index))
+                .filter_map(|index| {
+                    2_usize
+                        .checked_add(index)
+                        .and_then(|field| property.integer(field))
+                })
                 .collect()
         }
         None => Vec::new(),

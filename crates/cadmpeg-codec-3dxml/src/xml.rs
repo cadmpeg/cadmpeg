@@ -3,6 +3,8 @@
 //! descriptors, `Model_3dxml`, and V6/`3DEXPERIENCE` authored product
 //! structures.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;

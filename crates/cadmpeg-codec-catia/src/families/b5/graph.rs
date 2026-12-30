@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
@@ -890,7 +892,11 @@ pub(crate) fn parse(
     let first = graphs.next();
     let others = graphs.count();
     if others > 0 {
-        refusal.push_b5_graph_ambiguous(others + 1);
+        refusal.push_b5_graph_ambiguous(
+            others
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("catia b5 graph count overflow"))?,
+        );
         return Ok(None);
     }
     Ok(first)
@@ -1712,7 +1718,9 @@ fn object_stream_pcurve_candidate(
         distinct_knots: jet.knots(),
         multiplicities: ctx.alloc_filled(
             jet.sites.len(),
-            crate::families::a5a8::records::A8Pcurve::DEGREE + 1,
+            crate::families::a5a8::records::A8Pcurve::DEGREE
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("catia b5 pcurve degree overflow"))?,
             "catia_B5_object_pcurve_multiplicities",
         )?,
         control_points,
@@ -2065,7 +2073,7 @@ pub(in crate::families) fn parameter_incidence(record: &B5Record) -> Option<B5Pa
     if record.payload.get(position) != Some(&expected) {
         return None;
     }
-    position += 1;
+    position = position.checked_add(1)?;
     let mut lanes = Vec::new();
     for curve in references {
         let parameter = f64_le(&record.payload, position)?;
@@ -2412,8 +2420,11 @@ fn bind_native_vertices(
                     continue;
                 };
 
+                let Some(index) = locus.combined_index(points.len()) else {
+                    continue;
+                };
                 tolerances
-                    .entry(locus.combined_index(points.len()))
+                    .entry(index)
                     .and_modify(|tolerance| {
                         if candidate > *tolerance {
                             *tolerance = candidate;
@@ -2568,8 +2579,17 @@ fn settle_occurrence_senses(
         _ => false,
     };
     if opposed {
+        if loop_
+            .members
+            .iter()
+            .any(|member| member.controls[0].checked_neg().is_none())
+        {
+            return;
+        }
         for member in &mut loop_.members {
-            member.controls[0] = -member.controls[0];
+            if let Some(negated) = member.controls[0].checked_neg() {
+                member.controls[0] = negated;
+            }
         }
     }
 }
@@ -2622,7 +2642,7 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
                 f64_le(&record.payload, b5_line_profile::PARAMETER_RANGE)?.get(),
                 f64_le(
                     &record.payload,
-                    b5_line_profile::PARAMETER_RANGE + std::mem::size_of::<f64>(),
+                    b5_line_profile::PARAMETER_RANGE.checked_add(std::mem::size_of::<f64>())?,
                 )?
                 .get(),
             ])?;
@@ -2648,7 +2668,7 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
                 f64_le(&record.payload, b5_arc_profile::PARAMETER_RANGE)?.get(),
                 f64_le(
                     &record.payload,
-                    b5_arc_profile::PARAMETER_RANGE + std::mem::size_of::<f64>(),
+                    b5_arc_profile::PARAMETER_RANGE.checked_add(std::mem::size_of::<f64>())?,
                 )?
                 .get(),
             ];
@@ -2874,15 +2894,20 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             )?;
             let u_range = IncreasingParameterInterval::new([
                 f64_le(&record.payload, b5_plane_payload::U_RANGE)?.get(),
-                f64_le(&record.payload, b5_plane_payload::U_RANGE + 8)?.get(),
+                f64_le(&record.payload, b5_plane_payload::U_RANGE.checked_add(8)?)?.get(),
             ])?;
             let v_range = IncreasingParameterInterval::new([
                 f64_le(&record.payload, b5_plane_payload::V_RANGE)?.get(),
-                f64_le(&record.payload, b5_plane_payload::V_RANGE + 8)?.get(),
+                f64_le(&record.payload, b5_plane_payload::V_RANGE.checked_add(8)?)?.get(),
             ])?;
             let frame = completed_frame(direction_u, direction_v)?;
             (f64_le(&record.payload, b5_plane_payload::FIXED_VALUES)?.get() == 1.0
-                && f64_le(&record.payload, b5_plane_payload::FIXED_VALUES + 8)?.get() == 1.0)
+                && f64_le(
+                    &record.payload,
+                    b5_plane_payload::FIXED_VALUES.checked_add(8)?,
+                )?
+                .get()
+                    == 1.0)
                 .then_some(B5Surface::Plane {
                     origin: f64_point(&record.payload, b5_plane_payload::ORIGIN)?,
                     frame,
@@ -2990,7 +3015,8 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 f64_le(
                     &record.payload,
                     position.checked_add(
-                        b5_revolution_carrier_tail::ANGULAR_RANGE + std::mem::size_of::<f64>(),
+                        b5_revolution_carrier_tail::ANGULAR_RANGE
+                            .checked_add(std::mem::size_of::<f64>())?,
                     )?,
                 )?
                 .get(),
@@ -3004,18 +3030,21 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 f64_le(
                     &record.payload,
                     position.checked_add(
-                        b5_revolution_carrier_tail::PROFILE_RANGE + std::mem::size_of::<f64>(),
+                        b5_revolution_carrier_tail::PROFILE_RANGE
+                            .checked_add(std::mem::size_of::<f64>())?,
                     )?,
                 )?
                 .get(),
             ];
-            let angular_scale = PositiveReal::new(
-                f64_le(
-                    &record.payload,
-                    position.checked_add(b5_revolution_carrier_tail::ANGULAR_SCALE)?,
-                )?
-                .get(),
-            )?;
+            let controls_start = position.checked_add(b5_revolution_carrier_tail::CONTROLS)?;
+            let angular_scale_at =
+                position.checked_add(b5_revolution_carrier_tail::ANGULAR_SCALE)?;
+            let one0_at = position.checked_add(b5_revolution_carrier_tail::ONE0)?;
+            let one1_at = position.checked_add(b5_revolution_carrier_tail::ONE1)?;
+            let zero_at = position.checked_add(b5_revolution_carrier_tail::ZERO)?;
+            let terminal_at = position.checked_add(b5_revolution_carrier_tail::TERMINAL)?;
+            let angular_scale =
+                PositiveReal::new(f64_le(&record.payload, angular_scale_at)?.get())?;
             let reference_x = read_f64_array::<3>(
                 &record.payload,
                 position.checked_add(b5_revolution_carrier_tail::REFERENCE_X)?,
@@ -3031,11 +3060,8 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 position.checked_add(b5_revolution_carrier_tail::AXIS)?,
             )?
             .map(FiniteReal::get);
-            (record.payload.get(
-                position + b5_revolution_carrier_tail::CONTROLS
-                    ..position + b5_revolution_carrier_tail::ANGULAR_SCALE,
-            ) == Some(&[0x05, 0x05]))
-            .then_some(())?;
+            (record.payload.get(controls_start..angular_scale_at) == Some(&[0x05, 0x05]))
+                .then_some(())?;
             let frame = OrthonormalFrame3::right_handed_euclidean_1e12(
                 UnitVector3::new(Vector3::from(axis_direction))?,
                 ExactUnitVector3::new(reference_x)?.into(),
@@ -3046,16 +3072,10 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             let [lower, upper] = angular_range.endpoints();
             (upper / angular_scale.get() - lower / angular_scale.get()
                 <= std::f64::consts::TAU + REVOLUTION_SPAN_TOLERANCE
-                && f64_le(&record.payload, position + b5_revolution_carrier_tail::ONE0)?.get()
-                    == 1.0
-                && f64_le(&record.payload, position + b5_revolution_carrier_tail::ONE1)?.get()
-                    == 1.0
-                && f64_le(&record.payload, position + b5_revolution_carrier_tail::ZERO)?.get()
-                    == 0.0
-                && record
-                    .payload
-                    .get(position + b5_revolution_carrier_tail::TERMINAL)
-                    == Some(&0x01))
+                && f64_le(&record.payload, one0_at)?.get() == 1.0
+                && f64_le(&record.payload, one1_at)?.get() == 1.0
+                && f64_le(&record.payload, zero_at)?.get() == 0.0
+                && record.payload.get(terminal_at) == Some(&0x01))
             .then_some(B5Surface::Revolution {
                 profile_curve,
                 axis_origin: f64_point(&record.payload, position)?,
@@ -3141,14 +3161,14 @@ fn surface_alias_target(record: &B5Record) -> Option<u32> {
         return extended_fillet_result(record);
     }
     (record.family == 0xb5 && matches!(record.class, 0x2e | 0x38)).then_some(())?;
-    let mut position = 0;
+    let mut position: usize = 0;
     if record.payload.first() == Some(&0x81) {
-        position += 1;
+        position = position.checked_add(1)?;
     }
     let target = wire::tokens::object_ref(&record.payload, &mut position)?;
     if record.class == 0x38 {
         (record.payload.get(position..) == Some(&[0x05, 0x05, 0x09])).then_some(())?;
-        position += 3;
+        position = position.checked_add(3)?;
     }
     (position == record.payload.len()).then_some(target)
 }
@@ -3179,11 +3199,11 @@ fn parse_offset_surface_fields(record: &B5Record) -> Option<B5OffsetSurface> {
     let carrier_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let source_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let distance = f64_le(&record.payload, position)?;
-    position += 8;
+    position = position.checked_add(8)?;
     let carrier_kind = B5OffsetCarrierKind::from_byte(*record.payload.get(position)?)?;
-    position += 1;
+    position = position.checked_add(1)?;
     let [u0, u1, v0, v1] = read_f64_array::<4>(&record.payload, position)?.map(FiniteReal::get);
-    position += 32;
+    position = position.checked_add(32)?;
     (position == record.payload.len()).then_some(())?;
     Some(B5OffsetSurface {
         object_id: record.object_id,
@@ -3659,7 +3679,7 @@ fn parse_offset_cache(record: &B5Record) -> Option<B5OffsetCache> {
     let mut position = 1;
     let source_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let [distance, u0, v0, u1, v1] = read_f64_array::<5>(&record.payload, position)?;
-    position += 40;
+    position = position.checked_add(40)?;
     (position == record.payload.len() && u0 < u1 && v0 < v1).then_some(B5OffsetCache {
         source_surface,
         distance,
@@ -3775,7 +3795,7 @@ fn extrusion_carrier(record: &B5Record) -> Option<B5ExtrusionCarrier> {
     let mut position = 1;
     let directrix_id = wire::tokens::object_ref(&record.payload, &mut position)?;
     let values = read_f64_array::<9>(&record.payload, position)?.map(FiniteReal::get);
-    position += 72;
+    position = position.checked_add(72)?;
     (values[5].to_bits() == 1.0f64.to_bits() && values[6].to_bits() == 0.0f64.to_bits())
         .then_some(())?;
     Some(B5ExtrusionCarrier {
@@ -3877,12 +3897,13 @@ fn parse_surface_curve_directrix(
             .then_some(())?;
         let mut position = 1;
         let pcurve = wire::tokens::object_ref(&record.payload, &mut position)?;
-        if record.payload.get(position..position + 2) != Some(&[0x81, 0x01]) {
+        let tag_end = position.checked_add(2)?;
+        if record.payload.get(position..tag_end) != Some(&[0x81, 0x01]) {
             return None;
         }
-        position += 2;
+        position = tag_end;
         let [start, end, zero] = read_f64_array::<3>(&record.payload, position)?;
-        position += 24;
+        position = position.checked_add(24)?;
         let interval = IncreasingParameterInterval::new([start.get(), end.get()])?;
         if record.payload.get(position..) != Some(&[0x01])
             || zero.get().to_bits() != 0.0f64.to_bits()
@@ -3924,15 +3945,15 @@ fn parse_offset_curve_directrix(
         let source_parameter_range = IncreasingParameterInterval::new(
             read_f64_array::<2>(&record.payload, position)?.map(FiniteReal::get),
         )?;
-        position += 16;
+        position = position.checked_add(16)?;
         if record.payload.get(position) != Some(&0x05) {
             return None;
         }
-        position += 1;
+        position = position.checked_add(1)?;
         let [distance, x, y, z, start, end] = read_f64_array::<6>(&record.payload, position)?;
         let [x, y, z, start, end] = [x, y, z, start, end].map(FiniteReal::get);
         let parameter_range = IncreasingParameterInterval::new([start, end])?;
-        position += 48;
+        position = position.checked_add(48)?;
         let source_record = records.get(&source_id)?;
         if !((source_record.family == 0xb5 && source_record.class == 0x24)
             || is_class25_directrix(source_record))
@@ -4703,8 +4724,11 @@ fn great_circle_fields(bytes: &[u8]) -> Option<GreatCircleFields> {
             let u = bytes.get(reflected::U_EXPRESSION..reflected::V_SELECTOR_TAG)?;
             let v = bytes.get(reflected::V_EXPRESSION..)?;
             let selector = |tag: usize, values: [f64; 3]| {
-                bytes.get(tag..tag + 2) == Some(&reflected::U_SELECTOR_TAG_VALUE)
-                    && read_f64_array::<3>(bytes, tag + 2)
+                let Some(value_at) = tag.checked_add(2) else {
+                    return false;
+                };
+                bytes.get(tag..value_at) == Some(&reflected::U_SELECTOR_TAG_VALUE)
+                    && read_f64_array::<3>(bytes, value_at)
                         .is_some_and(|stored| stored.map(FiniteReal::get) == values)
             };
             (u == v
@@ -4714,14 +4738,15 @@ fn great_circle_fields(bytes: &[u8]) -> Option<GreatCircleFields> {
         }
         _ => return None,
     };
-    let circle_tag = principal::CIRCLE_TAG - principal::AFFINE_TAG;
+    let circle_tag = principal::CIRCLE_TAG.checked_sub(principal::AFFINE_TAG)?;
+    let circle_at = circle_tag.checked_add(1)?;
     (expression.get(..2) == Some(&principal::AFFINE_TAG_VALUE)
-        && expression.get(circle_tag..circle_tag + 1) == Some(&principal::CIRCLE_TAG_VALUE))
+        && expression.get(circle_tag..circle_at) == Some(&principal::CIRCLE_TAG_VALUE))
     .then_some(())?;
     Some(GreatCircleFields {
         bounds: read_f64_array::<4>(bytes, 0)?,
         affine: read_f64_array::<3>(expression, 2)?,
-        circle: read_f64_array::<5>(expression, circle_tag + 1)?,
+        circle: read_f64_array::<5>(expression, circle_at)?,
         reflected: bytes.len() == reflected::LEN,
     })
 }
@@ -4736,9 +4761,10 @@ fn parse_opaque_pcurve_surface(record: &B5Record) -> Option<u32> {
         0x1a => {
             (record.payload.len() == position.checked_add(74)?).then_some(())?;
             read_f64_array::<2>(&record.payload, position)?;
-            position += 16;
-            (record.payload.get(position..position + 2) == Some(&[0x05, 0x05])).then_some(())?;
-            read_f64_array::<7>(&record.payload, position + 2)?;
+            position = position.checked_add(16)?;
+            let floats_at = position.checked_add(2)?;
+            (record.payload.get(position..floats_at) == Some(&[0x05, 0x05])).then_some(())?;
+            read_f64_array::<7>(&record.payload, floats_at)?;
         }
         0x1d => {
             great_circle_fields(record.payload.get(position..)?)?;
@@ -5157,8 +5183,10 @@ fn retain_result_faces(
         let Some((&surface, bounds)) = face.references.split_first() else {
             continue;
         };
-        if stream
-            .get(frame.start + 1)
+        if frame
+            .start
+            .checked_add(1)
+            .and_then(|offset| stream.get(offset))
             .is_some_and(|flag| flag & DATUM_FACE_FLAG != 0)
             || axis_faces.contains(&(frame.object_id, surface))
         {
@@ -5322,14 +5350,26 @@ pub(in crate::families) fn select_object_stream_population(
             return exhausted();
         };
         stream_datum_faces.push(datum_faces);
-        let mut frame_cursor = 0;
+        let mut frame_cursor: usize = 0;
         for range in ranges {
-            while frame_cursor < frames.len() && frames[frame_cursor].start < range.start {
-                frame_cursor += 1;
+            while frames
+                .get(frame_cursor)
+                .is_some_and(|frame| frame.start < range.start)
+            {
+                let Some(next) = frame_cursor.checked_add(1) else {
+                    return exhausted();
+                };
+                frame_cursor = next;
             }
             let frame_start = frame_cursor;
-            while frame_cursor < frames.len() && frames[frame_cursor].end <= range.end {
-                frame_cursor += 1;
+            while frames
+                .get(frame_cursor)
+                .is_some_and(|frame| frame.end <= range.end)
+            {
+                let Some(next) = frame_cursor.checked_add(1) else {
+                    return exhausted();
+                };
+                frame_cursor = next;
             }
             let frame_range = frame_start..frame_cursor;
             let topology = frames[frame_range.clone()]
@@ -5423,13 +5463,28 @@ pub(in crate::families) fn select_object_stream_population(
     let mut frames = Vec::new();
     for frame in selected_frames {
         let mut frame = *frame;
-        frame.start -= selected.range.start;
-        frame.end -= selected.range.start;
+        let (Some(start), Some(end)) = (
+            frame.start.checked_sub(selected.range.start),
+            frame.end.checked_sub(selected.range.start),
+        ) else {
+            return ObjectStreamSelection::Unselected {
+                run_count,
+                census_records,
+            };
+        };
+        frame.start = start;
+        frame.end = end;
         frames.push(frame);
     }
     let mut records = selected_records;
     for record in &mut records {
-        record.offset -= selected.range.start;
+        let Some(offset) = record.offset.checked_sub(selected.range.start) else {
+            return ObjectStreamSelection::Unselected {
+                run_count,
+                census_records,
+            };
+        };
+        record.offset = offset;
     }
     if topology {
         let stream_runs = runs
@@ -5489,12 +5544,16 @@ impl<'stream> StreamPopulations<'stream> {
         if isolated.is_empty() {
             return std::borrow::Cow::Borrowed(run);
         }
-        let attached = isolated
+        let Some(remaining) = isolated
             .iter()
-            .map(|frame| frame.end - frame.start)
-            .sum::<usize>();
-        let Some(remaining) = self.attach_allowance.checked_sub(attached) else {
-            self.bounded_runs += 1;
+            .try_fold(0usize, |total, frame| {
+                total.checked_add(frame.end.checked_sub(frame.start)?)
+            })
+            .and_then(|attached| self.attach_allowance.checked_sub(attached))
+        else {
+            if let Some(next) = self.bounded_runs.checked_add(1) {
+                self.bounded_runs = next;
+            }
             return std::borrow::Cow::Borrowed(run);
         };
         self.attach_allowance = remaining;
@@ -5600,7 +5659,13 @@ fn surface_reference(class: u8, payload: &[u8]) -> Option<u32> {
 }
 
 fn record_from_frame_accepts(bytes: &[u8], frame: &ObjectFrame) -> bool {
-    frame.family != 0xa8 || frame.class != 0x25 || bytes.get(frame.start + 1) == Some(&0x03)
+    frame.family != 0xa8
+        || frame.class != 0x25
+        || frame
+            .start
+            .checked_add(1)
+            .and_then(|offset| bytes.get(offset))
+            == Some(&0x03)
 }
 
 fn record_references(record: &B5Record) -> impl Iterator<Item = u32> + '_ {
@@ -5815,13 +5880,12 @@ fn parse_loop(
 
 pub(in crate::families) fn parse_loop_record(record: &B5Record) -> Option<B5Loop> {
     let (references, metadata, edge_controls) = loop_references_and_metadata(record)?;
-    let &surface = references.last()?;
-    let pairs = &references[..references.len() - 1];
-    if pairs.len() / 2 != edge_controls.len() {
+    let (&surface, pairs) = references.split_last()?;
+    let pair_chunks = pairs.chunks_exact(2);
+    if !pair_chunks.remainder().is_empty() || pair_chunks.len() != edge_controls.len() {
         return None;
     }
-    let members = pairs
-        .chunks_exact(2)
+    let members = pair_chunks
         .zip(edge_controls)
         .map(|(pair, controls)| B5LoopMember {
             pcurve: pair[0],
@@ -5843,13 +5907,13 @@ fn loop_references_and_metadata(record: &B5Record) -> LoopReferencesOutput {
     }
     let mut position = 0;
     let count = counted_cardinality(&record.payload, &mut position)?;
-    if count < 3 || count % 2 == 0 {
+    if count < 3 || count.checked_rem(2) == Some(0) {
         return None;
     }
     let references = (0..count)
         .map(|_| wire::tokens::object_ref(&record.payload, &mut position))
         .collect::<Option<Vec<_>>>()?;
-    let edge_count = (count - 1) / 2;
+    let edge_count = count.checked_sub(1)?.checked_div(2)?;
     if counted_cardinality(&record.payload, &mut position) != Some(edge_count) {
         return None;
     }
@@ -5891,7 +5955,11 @@ fn loop_metadata(bytes: &[u8], edge_count: usize) -> Option<(B5LoopMetadata, Vec
                 controls[1..].copy_from_slice(extended.get(
                     b5_loop_numeric_terminal::TRAILING_CONTROLS..b5_loop_numeric_terminal::BOUNDS,
                 )?);
-                if controls.iter().any(|control| control % 4 != 1) || controls[5] != 0x01 {
+                if controls
+                    .iter()
+                    .any(|control| control.checked_rem(4) != Some(1))
+                    || controls[5] != 0x01
+                {
                     return None;
                 }
                 let mut view = View::over_retained(extended);
@@ -5943,8 +6011,8 @@ fn loop_metadata(bytes: &[u8], edge_count: usize) -> Option<(B5LoopMetadata, Vec
 fn counted_cardinality(bytes: &[u8], position: &mut usize) -> Option<usize> {
     let lead = *bytes.get(*position)?;
     if lead >= 0x80 {
-        *position += 1;
-        Some(usize::from(lead - 0x80))
+        *position = position.checked_add(1)?;
+        Some(usize::from(lead.checked_sub(0x80)?))
     } else {
         usize::try_from(wire::tokens::object_ref(bytes, position)?).ok()
     }

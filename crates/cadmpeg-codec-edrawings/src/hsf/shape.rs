@@ -10,6 +10,8 @@
 //! shell and reuses its strips unchanged. Lengths leave this module in
 //! millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
@@ -274,7 +276,10 @@ pub(super) fn append_shell_data(
     )?;
     if let Some(error) = dropped_normal {
         mesh.normals = None;
-        mesh.dropped_normal_shells += 1;
+        mesh.dropped_normal_shells = mesh
+            .dropped_normal_shells
+            .checked_add(1)
+            .ok_or(ShellError::TooLarge)?;
         mesh.dropped_normals_error.get_or_insert(error);
     }
     Ok(())

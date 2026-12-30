@@ -3,6 +3,7 @@
 //!
 //! The property names and enumeration items are the CAM workbench's. A stored
 //! path stays a native toolpath. This module does not decode G-code motions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod modifier;
 mod operation;
@@ -243,6 +244,7 @@ impl<'a> Steps<'a> {
             let class = parameters.graph.path_class(object);
             if object.type_name.starts_with("App::DocumentObjectGroup") {
                 if folders.contains(&object.id().as_str()) {
+                    job.refuse(parameters, object, "the group lists itself");
                     continue;
                 }
                 if depth >= DEPTH {
@@ -251,7 +253,11 @@ impl<'a> Steps<'a> {
                 }
                 folders.push(object.id());
                 let members = parameters.graph.links(object, "Group");
-                let members = self.list(parameters, job, members, folders, depth + 1)?;
+                let next_depth = depth.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("CAM job group nesting depth overflows".into())
+                })?;
+                let members = self.list(parameters, job, members, folders, next_depth)?;
+                folders.pop();
                 steps.push(StepRef::Folder(
                     parameters.graph.label(object).to_owned(),
                     members,
@@ -348,7 +354,8 @@ impl<'a> Job<'a> {
         }
         if let Some(group) = parameters.graph.link(object, "Operations") {
             let listed = parameters.graph.links(group, "Group");
-            job.steps = steps.list(parameters, &mut job, listed, &mut Vec::new(), 0)?;
+            let mut folders = vec![group.id().as_str()];
+            job.steps = steps.list(parameters, &mut job, listed, &mut folders, 0)?;
         }
         Ok(job)
     }
@@ -488,13 +495,17 @@ fn job_type(fields: &mut Fields<'_, '_>) -> (Option<Choice<JobKind>>, Option<Axi
 
 fn work_offset(code: &str) -> Option<WorkOffset> {
     let number = match code.strip_prefix("G59.") {
-        Some(tenth) => 6 + tenth.parse::<u32>().ok().filter(|n| (1..=9).contains(n))?,
+        Some(tenth) => {
+            let digit = tenth.parse::<u32>().ok().filter(|n| (1..=9).contains(n))?;
+            6_u32.checked_add(digit)?
+        }
         None => {
-            code.strip_prefix('G')?
+            let base = code
+                .strip_prefix('G')?
                 .parse::<u32>()
                 .ok()
-                .filter(|n| (54..=59).contains(n))?
-                - 53
+                .filter(|n| (54..=59).contains(n))?;
+            base.checked_sub(53)?
         }
     };
     NonZeroU32::new(number).map(WorkOffset::Number)

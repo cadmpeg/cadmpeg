@@ -5,6 +5,7 @@
 //! a 15-byte `ACIS BinaryFile` magic, four little-endian `u32` words, three
 //! `0x07`-tagged strings, and three `0x06`-tagged tolerance doubles. The SAB
 //! record stream begins immediately after the doubles.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::kernel_header::RefWidth;
 use crate::sab::{lex, Lexed};
@@ -58,9 +59,12 @@ const KEY_FLAG_FALSE: u8 = 0x0b;
 const KEY_FLAG_TRUE: u8 = 0x0a;
 
 pub(crate) fn skip_key(bytes: &[u8], position: usize) -> usize {
+    let Some(next) = position.checked_add(1) else {
+        return position;
+    };
     match bytes.get(position) {
-        Some(&KEY_FLAG_FALSE) => position + 1,
-        Some(&KEY_FLAG_TRUE) => match lex(bytes, position + 1, RefWidth::Four) {
+        Some(&KEY_FLAG_FALSE) => next,
+        Some(&KEY_FLAG_TRUE) => match lex(bytes, next, RefWidth::Four) {
             Ok((Lexed::Str(_), end)) => end,
             _ => position,
         },

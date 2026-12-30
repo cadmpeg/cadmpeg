@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The radius entries of a fillet and the end forms that differ by file version.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{fillet_end_at, isclass, objat, ver_or, EF};
 use crate::carchive::reader::{bad, FilletEnd, Reader, Res};
@@ -59,11 +60,15 @@ pub(super) fn read_entries(r: &mut Reader<'_>, count: u32) -> Res<()> {
 /// zero bytes, then the next entry (two u32, an f64 and its edge or face) or the end block.
 fn short_tail_before_6000(r: &Reader<'_>) -> bool {
     const TO_EDGE: usize = 16;
-    let next = r.p + short_tail::LEN;
+    let Some(next) = r.p.checked_add(short_tail::LEN) else {
+        return false;
+    };
+    let Some(edge_at) = next.checked_add(TO_EDGE) else {
+        return false;
+    };
     ver_or(r, UNSTATED_VERSION) < SHORT_FORM_FROM
         && r.zeros(r.p, short_tail::LEN)
-        && (isclass(r, next + TO_EDGE, EF).unwrap_or(false)
-            || fillet_end_at(r, next, short_end::ZEROS))
+        && (isclass(r, edge_at, EF).unwrap_or(false) || fillet_end_at(r, next, short_end::ZEROS))
 }
 
 /// Skips the zero bytes after a radius entry's edge: 58 of the short tail, which must stand; 62 in
@@ -86,31 +91,34 @@ fn entry_tail(r: &mut Reader<'_>, short: bool) -> Res<()> {
 /// a file of `swVersion` 6000 or below, the head alone before an object. A file of `swVersion` 6001 to 6999
 /// has the short entry tail and no short end block.
 pub(super) fn short_end_len(r: &Reader<'_>) -> Option<usize> {
+    const PAD_LEN: usize = short_end::BYTE - short_end::ZEROS;
+    const TRAILING_LEN: usize = short_end::LEN - short_end::TRAILING_ZEROS;
     if !fillet_end_at(r, r.p, short_end::ZEROS) {
         return None;
     }
     let version = ver_or(r, UNSTATED_VERSION);
     if version <= SHORT_FORM_FROM {
-        return objat(r, r.p + short_end::ZEROS).then_some(short_end::ZEROS);
+        return objat(r, r.p.checked_add(short_end::ZEROS)?).then_some(short_end::ZEROS);
     }
     if !(SHORT_END_BYTES_FROM..=SHORT_FORM_UNTIL).contains(&version) {
         return None;
     }
-    if !(r.zeros(r.p + short_end::ZEROS, short_end::BYTE - short_end::ZEROS)
-        && r.byte(r.p + short_end::BYTE).is_ok_and(|byte| byte <= 1)
-        && r.zeros(
-            r.p + short_end::TRAILING_ZEROS,
-            short_end::LEN - short_end::TRAILING_ZEROS,
-        ))
+    let zeros_at = r.p.checked_add(short_end::ZEROS)?;
+    let byte_at = r.p.checked_add(short_end::BYTE)?;
+    let trailing_at = r.p.checked_add(short_end::TRAILING_ZEROS)?;
+    if !(r.zeros(zeros_at, PAD_LEN)
+        && r.byte(byte_at).is_ok_and(|byte| byte <= 1)
+        && r.zeros(trailing_at, TRAILING_LEN))
     {
         return None;
     }
-    let after = r.p + short_end::LEN;
+    let after = r.p.checked_add(short_end::LEN)?;
     if objat(r, after) {
         return Some(short_end::LEN);
     }
     let rest = r.len().checked_sub(after)?;
-    r.zeros(after, rest).then_some(short_end::LEN + rest)
+    r.zeros(after, rest)
+        .then_some(short_end::LEN.checked_add(rest)?)
 }
 
 /// Whether the 22 zero bytes that end the stream in place of a fillet's end block stand at the

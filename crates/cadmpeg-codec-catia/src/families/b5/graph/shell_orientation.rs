@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-closed shell membership for a selected standard plane population.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -64,7 +66,8 @@ fn roster(payload: &[u8]) -> Option<Vec<(u32, i16)>> {
         .into_iter()
         .enumerate()
         .map(|(index, face)| {
-            let member = View::i16_le_at(payload, position + 2 * index)?;
+            let member_at = position.checked_add(index.checked_mul(2)?)?;
+            let member = View::i16_le_at(payload, member_at)?;
             matches!(member, -1 | 1).then_some((face, member))
         })
         .collect()

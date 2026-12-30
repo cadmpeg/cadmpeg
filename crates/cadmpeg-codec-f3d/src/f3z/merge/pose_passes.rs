@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The passes that place the occurrences of a merged model at their stored poses.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -84,7 +86,7 @@ impl PosePasses<'_> {
                     ordered,
                     &mut pose_index,
                 )?;
-                placed += place_contained_poses_in_members_cached(
+                let nested = place_contained_poses_in_members_cached(
                     ctx,
                     ir,
                     &qualified_table,
@@ -93,11 +95,16 @@ impl PosePasses<'_> {
                     ordered,
                     &mut pose_index,
                 )?;
+                placed = placed
+                    .checked_add(nested)
+                    .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
                 Ok(placed)
             },
         )?;
-        left_identity += placed;
-        left_identity += place_contained_poses_in_members_cached(
+        left_identity = left_identity
+            .checked_add(placed)
+            .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
+        let nested = place_contained_poses_in_members_cached(
             ctx,
             ir,
             self.table,
@@ -109,6 +116,9 @@ impl PosePasses<'_> {
             },
             &mut pose_index,
         )?;
+        left_identity = left_identity
+            .checked_add(nested)
+            .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
         let (mut own_placed, mut posed) = pose_index.map_or_else(
             || (Vec::new(), BTreeSet::new()),
             |index| (index.own_placed, index.posed),

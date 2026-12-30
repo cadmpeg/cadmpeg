@@ -2,6 +2,8 @@
 //! Pattern profiles with an inline member list
 //! (`docs/formats/solidedge.md` §5.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
@@ -38,10 +40,13 @@ pub(super) fn members(types: &TypeTable, object: &Object<'_>) -> Option<Vec<u32>
 
 pub(super) fn frame(object: &Object<'_>, members: usize) -> Result<FrameValue, String> {
     let unread = || "its frame does not read".to_owned();
+    let base = pattern_profile::FIRST_MEMBER
+        .checked_add(ENTRY_PREFIX)
+        .ok_or_else(unread)?;
     let mut at = members
         .checked_add(1)
         .and_then(|words| words.checked_mul(WORD))
-        .and_then(|span| span.checked_add(pattern_profile::FIRST_MEMBER + ENTRY_PREFIX))
+        .and_then(|span| span.checked_add(base))
         .ok_or_else(unread)?;
     for _ in 0..members {
         let tag = *object.bytes.get(at).ok_or_else(unread)?;

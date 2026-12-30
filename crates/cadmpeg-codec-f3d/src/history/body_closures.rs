@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body intersection, touching, and closure walks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::topology_rows::ShellRanks;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -17,17 +19,14 @@ pub(crate) fn stable_ref(id: &str) -> Option<i64> {
     let bytes = id.as_bytes();
     let mut i = bytes.len();
     let tail = loop {
-        if i == 0 {
-            return None;
-        }
-        i -= 1;
+        i = i.checked_sub(1)?;
         if bytes[i] == b'#' {
-            break &bytes[i + 1..];
+            break &bytes[i.checked_add(1)?..];
         }
     };
-    let mut end = 0;
+    let mut end = 0_usize;
     while end < tail.len() && tail[end] != b':' {
-        end += 1;
+        end = end.checked_add(1)?;
     }
     cadmpeg_f3d_native::ids::parse_ascii_i64(&tail[..end])
 }
@@ -89,7 +88,7 @@ fn collect_queries_and_run(
                 std::hash::BuildHasherDefault::default(),
             );
         for (query, entities) in queries.iter().enumerate() {
-            let bit = 1_u32 << query;
+            let bit = 1_u32.checked_shl(u32::try_from(query).ok()?)?;
             for &entity in *entities {
                 *queried.entry(entity).or_default() |= bit;
             }
@@ -105,7 +104,10 @@ fn collect_queries_and_run(
                             }
                         }
                     }
-                    bits &= bits - 1;
+                    let Some(prev) = bits.checked_sub(1) else {
+                        break;
+                    };
+                    bits &= prev;
                 }
             }
         })?;

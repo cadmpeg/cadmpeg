@@ -10,6 +10,8 @@
 //! picks and their names as its native selection, and a body operand keeps the
 //! body names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::cross;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,7 +117,9 @@ fn unit(vector: V3) -> Option<V3> {
 
 impl Inputs<'_> {
     fn unread<O: MemberOrder>(&self, source: &Value) -> Option<Selection<O>> {
-        self.unread.set(self.unread.get() + 1);
+        if let Some(next) = self.unread.get().checked_add(1) {
+            self.unread.set(next);
+        }
         make::unread(source.to_string())
     }
 
@@ -953,7 +957,9 @@ impl Inputs<'_> {
                 .iter()
                 .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
                 .count();
-            self.unread.set(self.unread.get() + count);
+            if let Some(next) = self.unread.get().checked_add(count) {
+                self.unread.set(next);
+            }
         }
         Some(selection)
     }

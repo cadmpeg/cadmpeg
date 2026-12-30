@@ -4,6 +4,8 @@
 //! construction-plane item"): each item's records in Fusion's record order,
 //! and the construction collection that lists their plane entities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::base_feature::timestamp_table;
@@ -242,7 +244,9 @@ impl Item<'_> {
                 },
             )?;
         }
-        let parent = u64::from(ORIGIN_PLANES + self.planned.base.ordinal());
+        let parent = u64::from(ORIGIN_PLANES)
+            .checked_add(u64::from(self.planned.base.ordinal()))
+            .ok_or_else(|| CodecError::NotImplemented("WorkPlane parent record overflow".into()))?;
         placement_path(
             self.ctx,
             self.classes,

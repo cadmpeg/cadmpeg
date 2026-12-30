@@ -2,6 +2,8 @@
 //! The native keys that name an occurrence below its parent, and the walk from
 //! an occurrence down the keys of a joint operand.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
@@ -346,8 +348,12 @@ impl<'o> KeyedOccurrences<'o> {
         for key in keys {
             match self.step(descent.occurrence, key) {
                 Some(Named::Child(child)) => {
+                    let Some(next) = descent.consumed.checked_add(1) else {
+                        descent.ambiguous = Some(key);
+                        break;
+                    };
                     descent.occurrence = child;
-                    descent.consumed += 1;
+                    descent.consumed = next;
                 }
                 Some(Named::Shared) => {
                     descent.ambiguous = Some(key);

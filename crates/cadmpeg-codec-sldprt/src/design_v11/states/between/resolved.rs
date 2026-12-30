@@ -763,10 +763,11 @@ impl<'a> Resolve<'a, '_> {
         }
         match pick.resolved.as_deref() {
             None => Some(self.diagnose_unresolved(pick)),
-            Some([EntityRef::Edge(edge)]) => {
-                (!pick.witness.as_ref().is_some_and(has_source_geometry))
-                    .then(|| self.diagnose_edge_witness(edge))
-            }
+            Some([EntityRef::Edge(edge)]) => pick
+                .witness
+                .as_ref()
+                .is_none_or(|witness| !has_source_geometry(witness))
+                .then(|| self.diagnose_edge_witness(edge)),
             Some(_) => Some("the pick resolves to an entity that is not an edge"),
         }
     }

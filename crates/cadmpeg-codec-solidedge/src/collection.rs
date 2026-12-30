@@ -8,6 +8,8 @@
 //! text where the bit of the entry is clear. The count is one byte that holds
 //! the length times four. Another form reads as form 3.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use crate::layout::references_collection as header;
@@ -91,7 +93,8 @@ fn flagged_entry(bytes: &[u8], index: usize, at: usize) -> Option<(Entry<'_>, us
     let flags = *bytes.get(header::LEN.checked_add(index / 8)?)?;
     let object = View::u32_le_at(bytes, at)?;
     let start = at.checked_add(4)?;
-    if (flags >> (index % 8)) & 1 == 1 {
+    let bit = u32::try_from(index % 8).ok()?;
+    if flags.checked_shr(bit)? & 1 == 1 {
         return Some((Entry { object, text: &[] }, start));
     }
     let count = *bytes.get(start)?;

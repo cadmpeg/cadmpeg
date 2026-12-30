@@ -5,6 +5,7 @@
 //! replaced by its image, and every string that names an open record
 //! replaced by a placeholder. Two values of one type have equal keys exactly
 //! when their wire values are equal after these replacements.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::fmt;
 
@@ -124,12 +125,16 @@ impl<'a> Key<'a> {
 
     fn open_compound(&mut self, tag: u8, levels: usize) {
         self.out.push(tag);
-        self.depth += levels;
+        self.depth = self.depth.checked_add(levels).unwrap_or(self.depth);
     }
 
     fn close_compound(&mut self, tags: &[u8], levels: usize) {
         self.out.extend_from_slice(tags);
-        self.depth -= levels;
+        self.depth = if self.depth >= levels {
+            self.depth.abs_diff(levels)
+        } else {
+            0
+        };
     }
 
     fn skipped(&self, name: &str) -> bool {
@@ -391,10 +396,8 @@ impl ser::SerializeMap for &mut Key<'_> {
         if self.depth == 1 {
             let name = &self.out[start..];
             if self.skip.iter().any(|skipped| {
-                let prefix = 1 + std::mem::size_of::<usize>();
-                name.len() == prefix + skipped.len()
-                    && name[0] == b'"'
-                    && &name[prefix..] == skipped.as_bytes()
+                const PREFIX_BASE: usize = 1 + std::mem::size_of::<usize>();
+                name.first() == Some(&b'"') && name.get(PREFIX_BASE..) == Some(skipped.as_bytes())
             }) {
                 self.out.truncate(start);
                 self.skip_value = true;

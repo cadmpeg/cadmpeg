@@ -13,6 +13,7 @@ fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
         name,
         value,
         owner: Some(42),
+        negative_owner: false,
         owner_type: Some(3),
         unit: b"",
         offset: 17,
@@ -69,8 +70,9 @@ fn a_datum_label_of_another_type_marks_only_its_own_segment() {
         let mut tolerance = super::Tolerance::default();
         let attribute = Attribute {
             name,
-            value: Value::Other,
+            value: Value::Integer(None),
             owner: Some(1),
+            negative_owner: false,
             owner_type: Some(219),
             unit: b"",
             offset: 1,

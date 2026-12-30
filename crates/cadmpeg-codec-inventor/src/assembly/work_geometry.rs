@@ -13,6 +13,8 @@
 //! identity values, are the origin items; the rest are user items. Participants
 //! after the end marker are below it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -79,7 +81,10 @@ pub(crate) fn nodes(
         .chain(points.keys())
         .map(|(token, _)| *token)
     {
-        *datum_counts.entry(token).or_default() += 1;
+        let count = datum_counts.entry(token).or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor assembly datum count overflows"))?;
     }
     let mut nodes = Vec::new();
     let mut ordinal = 0_u64;
@@ -220,7 +225,9 @@ fn origin_item(item: &Listed<'_>, position: usize) -> bool {
             let PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } = &record.kind else {
                 return false;
             };
-            let direction = position - 3;
+            let Some(direction) = position.checked_sub(3) else {
+                return false;
+            };
             (0..3).all(|axis| {
                 (origin[axis].get() - if axis == direction { -1.0 } else { 0.0 }).abs() <= EPS_EXACT
                     && (span[axis].get() - if axis == direction { 2.0 } else { 0.0 }).abs()

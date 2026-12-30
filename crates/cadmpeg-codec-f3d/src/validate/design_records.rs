@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of act, configuration, design-intent, timeline, mesh, and body records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::parameter_scopes::act_link_is_document_root;
 use super::{
@@ -106,14 +107,17 @@ pub(super) fn validate_act(
     for root in &native.act_component_links {
         let stream = root.stream();
 
-        root_counts
+        let count = &mut root_counts
             .entry(stream)
             .or_insert((root.id().as_str(), 0))
-            .1 += usize::from(act_link_is_document_root(
-            native,
-            stream,
-            root.references.tracked_entity,
-        ));
+            .1;
+        *count = count
+            .checked_add(usize::from(act_link_is_document_root(
+                native,
+                stream,
+                root.references.tracked_entity,
+            )))
+            .ok_or_else(|| CodecError::malformed("F3D ACT document-root count overflows"))?;
         let unique_record_index = record_indices.insert((stream, root.record_index));
         if !unique_record_index {
             push_constant_finding(

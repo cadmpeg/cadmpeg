@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrude parameter and face-operand consistency.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
@@ -190,7 +191,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                                 .is_some_and(|parameter| parameter.source_kind() == source_kind)
                         })
                 });
-                parameter_kind_count(source_kind) + usize::from(lane.is_some() && !lane_is_owner)
+                parameter_kind_count(source_kind)
+                    .checked_add(usize::from(lane.is_some() && !lane_is_owner))
             };
             let profile_offset_count = lane_count(
                 "ProfileOffset",
@@ -205,12 +207,11 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     && fixed.against_distance.is_none()
                     && fixed.side_two_taper_angle.is_none()
             });
-            let omitted_zero_side_one_offset =
+            let omitted_zero_side_one_offset = side_one_offset_count.is_some_and(|count| {
                 crate::design::face_resolve::extrude_omits_zero_side_one_offset(
-                    scope,
-                    &prologue,
-                    side_one_offset_count,
-                );
+                    scope, &prologue, count,
+                )
+            });
             let mut side_one_offsets = parameter_kind_values("Side1Offset");
             let side_one_offset_is_absent = match side_one_offsets.next() {
                 None => true,
@@ -260,7 +261,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && if target_shape_group_count == 1 {
                             side_one_offset_is_absent
                         } else {
-                            side_one_offset_count == 1 || omitted_zero_side_one_offset
+                            side_one_offset_count == Some(1) || omitted_zero_side_one_offset
                         }
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces => {
@@ -268,8 +269,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && !has_fixed_along
                         && against_count == 0
                         && !has_fixed_against
-                        && side_one_offset_count == 1
-                        && side_two_offset_count == 1
+                        && side_one_offset_count == Some(1)
+                        && side_two_offset_count == Some(1)
                         && (!prologue.direction_reversed()
                             || class_296_two_faces_layout
                             || design::decode::operands::construction_groups::extrude_has_selected_termination(scope))
@@ -277,31 +278,31 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedDistance => {
                     has_one_along_carrier
                         && has_one_against_carrier
-                        && side_one_offset_count == 0
+                        && side_one_offset_count == Some(0)
                         && !prologue.direction_reversed()
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceThroughAll => {
                     has_one_along_carrier
                         && against_count == 0
                         && !has_fixed_against
-                        && side_one_offset_count == 0
-                        && side_two_offset_count == 0
+                        && side_one_offset_count == Some(0)
+                        && side_two_offset_count == Some(0)
                         && !prologue.direction_reversed()
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedThroughAllDistance => {
                     along_count == 0
                         && !has_fixed_along
                         && has_one_against_carrier
-                        && side_one_offset_count == 0
-                        && side_two_offset_count == 0
+                        && side_one_offset_count == Some(0)
+                        && side_two_offset_count == Some(0)
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
                 | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne => {
                     along_count == 1
                         && !has_fixed_extrude_parameters
                         && against_count == 0
-                        && side_one_offset_count == 0
-                        && side_two_offset_count == 1
+                        && side_one_offset_count == Some(0)
+                        && side_two_offset_count == Some(1)
                         && !prologue.direction_reversed()
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedThroughAllToFace => {
@@ -309,14 +310,14 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && !has_fixed_along
                         && against_count == 0
                         && !has_fixed_against
-                        && side_one_offset_count == 0
-                        && side_two_offset_count == 1
+                        && side_one_offset_count == Some(0)
+                        && side_two_offset_count == Some(1)
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero => {
                     ((has_one_along_carrier && against_count == 0 && !has_fixed_against)
                         || (along_count == 0 && !has_fixed_along && has_one_against_carrier))
-                        && side_one_offset_count == 1
-                        && side_two_offset_count == 0
+                        && side_one_offset_count == Some(1)
+                        && side_two_offset_count == Some(0)
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedToTargetsOptionZero
                 | records::feature::extrude::DesignExtrudeExtent::TwoSidedToTargetsOptionTwo => {
@@ -324,8 +325,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && !has_fixed_along
                         && against_count == 0
                         && !has_fixed_against
-                        && side_one_offset_count == 1
-                        && side_two_offset_count == 1
+                        && side_one_offset_count == Some(1)
+                        && side_two_offset_count == Some(1)
                 }
                 records::feature::extrude::DesignExtrudeExtent::SymmetricDistance => {
                     has_one_along_carrier
@@ -337,8 +338,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     along_count == 0
                         && !has_fixed_extrude_parameters
                         && against_count == 0
-                        && side_one_offset_count == 0
-                        && side_two_offset_count == 0
+                        && side_one_offset_count == Some(0)
+                        && side_two_offset_count == Some(0)
                         && !prologue.direction_reversed()
                         && through_all::taper_parameters_match(
                             scope,
@@ -368,11 +369,11 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             let extrude_start = prologue.start();
             let start_matches_operands = match extrude_start {
                 records::feature::extrude::DesignExtrudeStart::ProfilePlane => {
-                    profile_offset_count == 0
+                    profile_offset_count == Some(0)
                 }
                 records::feature::extrude::DesignExtrudeStart::OffsetProfilePlane
                 | records::feature::extrude::DesignExtrudeStart::FromFace => {
-                    profile_offset_count == 1
+                    profile_offset_count == Some(1)
                 }
             };
             let target_face_group_count = match extrude_extent {
@@ -385,23 +386,34 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 }
                 _ => Some(0),
             };
-            let expected_face_group_count = target_face_group_count.map(|target_face_group_count| usize::from(
-                matches!(
-                    extrude_extent,
-                    records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
-                ) && target_shape_group_count == 0,
-            ) + 2 * usize::from(matches!(
-                extrude_extent,
-                records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces
-            )) + usize::from(matches!(
-                extrude_extent,
-                records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
-                    | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne
-                    | records::feature::extrude::DesignExtrudeExtent::TwoSidedThroughAllToFace
-            )) + target_face_group_count + usize::from(matches!(
-                extrude_start,
-                records::feature::extrude::DesignExtrudeStart::FromFace
-            )));
+            let expected_face_group_count =
+                target_face_group_count.and_then(|target_face_group_count| {
+                    usize::from(
+                        matches!(
+                            extrude_extent,
+                            records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
+                        ) && target_shape_group_count == 0,
+                    )
+                    .checked_add(if matches!(
+                        extrude_extent,
+                        records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces
+                    ) {
+                        2_usize
+                    } else {
+                        0_usize
+                    })?
+                    .checked_add(usize::from(matches!(
+                        extrude_extent,
+                        records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
+                            | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne
+                            | records::feature::extrude::DesignExtrudeExtent::TwoSidedThroughAllToFace
+                    )))?
+                    .checked_add(target_face_group_count)?
+                    .checked_add(usize::from(matches!(
+                        extrude_start,
+                        records::feature::extrude::DesignExtrudeStart::FromFace
+                    )))
+                });
             let mut face_groups = native.design_construction_operand_groups.iter().filter(|group| {
                     design_stream(&group.id) == native_stream
                         && group.scope_record_index == scope.record_index
@@ -422,39 +434,40 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     if start == records::feature::extrude::DesignExtrudeStart::FromFace {
                         roles.push(records::topology::extrude_selection::DesignExtrudeFaceRole::Start);
                     }
-                    let terminations = expected_face_group_count
+                    expected_face_group_count
                         .and_then(|count| count.checked_sub(roles.len()))
-                        .unwrap_or(0);
-                    roles.extend(std::iter::repeat_n(
-                        records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
-                        terminations,
-                    ));
-                    roles
+                        .map(|terminations| {
+                            roles.extend(std::iter::repeat_n(
+                                records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
+                                terminations,
+                            ));
+                            roles
+                        })
                 }
                 (
                     records::feature::extrude::DesignExtrudeStart::FromFace,
                     records::feature::extrude::DesignExtrudeExtent::OneSidedToFace,
-                ) if target_shape_group_count == 0 => vec![
+                ) if target_shape_group_count == 0 => Some(vec![
                     records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
                     records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
-                ],
+                ]),
                 (records::feature::extrude::DesignExtrudeStart::FromFace, _) => {
-                    vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Start]
+                    Some(vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Start])
                 }
                 (_, records::feature::extrude::DesignExtrudeExtent::OneSidedToFace)
                     if target_shape_group_count == 0 =>
                 {
-                    vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Termination]
+                    Some(vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Termination])
                 }
-                (_, records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces) => vec![
+                (_, records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces) => Some(vec![
                     records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
                     records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
-                ],
+                ]),
                 (_, records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
                     | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne) => {
-                    vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Termination]
+                    Some(vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Termination])
                 }
-                _ => Vec::new(),
+                _ => Some(Vec::new()),
             };
             let invalid_face_groups_hide_extent_conflict =
                 class_296_two_faces_layout && face_operand_group_count == 0;
@@ -490,11 +503,13 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     })));
             // DR-360: a one-sided face target whose roster stores every
             // expected group except its termination group.
-            let termination_missing = one_sided_face_target_lacks_only_its_termination(
-                extrude_extent,
-                &expected_face_roles,
-                face_groups.iter().map(|group| group.extrude_face_role()),
-            );
+            let termination_missing = expected_face_roles.as_deref().is_some_and(|expected| {
+                one_sided_face_target_lacks_only_its_termination(
+                    extrude_extent,
+                    expected,
+                    face_groups.iter().map(|group| group.extrude_face_role()),
+                )
+            });
             if ctx.holds_design_intent()
                 && !invalid_face_groups_hide_extent_conflict
                 && (!extent_matches_operands
@@ -502,10 +517,12 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     || (!selected_start_without_group
                         && !termination_missing
                         && (Some(face_operand_group_count) != expected_face_group_count
-                            || face_groups
-                                .iter()
-                                .map(|group| group.extrude_face_role())
-                                .ne(expected_face_roles.iter().copied().map(Some)))))
+                            || expected_face_roles.as_deref().is_none_or(|expected| {
+                                face_groups
+                                    .iter()
+                                    .map(|group| group.extrude_face_role())
+                                    .ne(expected.iter().copied().map(Some))
+                            }))))
             {
                 push_constant_finding(findings, Check::NativeLinks, "Fusion Design Extrude start or extent conflicts with its parameters and face operands", Some(scope.id.clone()));
             }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolidWorks` appearance definitions, assignments, and resolution.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -96,9 +97,10 @@ pub(crate) fn definitions(
     for section in scan.sections() {
         let bytes = section.payload();
         for offset in memchr::memmem::find_iter(bytes, VISUAL_PROPERTIES_CLASS) {
-            if let Some(definition) =
-                definition_at(ctx, section, offset + VISUAL_PROPERTIES_CLASS.len(), offset)?
-            {
+            let Some(packed_offset) = offset.checked_add(VISUAL_PROPERTIES_CLASS.len()) else {
+                continue;
+            };
+            if let Some(definition) = definition_at(ctx, section, packed_offset, offset)? {
                 definitions.push(definition);
             }
         }
@@ -159,10 +161,13 @@ fn inline_definitions(
         if tag & 0xff00 != 0x8000 || index == 0 || index == 0xff {
             continue;
         }
-        let offset = start + relative;
-        if let Some(definition) =
-            definition_at(ctx, section, offset + inline_visual::PACKED_COLOR, offset)?
-        {
+        let Some(offset) = start.checked_add(relative) else {
+            break;
+        };
+        let Some(packed_offset) = offset.checked_add(inline_visual::PACKED_COLOR) else {
+            continue;
+        };
+        if let Some(definition) = definition_at(ctx, section, packed_offset, offset)? {
             definitions.push(definition);
         }
     }
@@ -311,12 +316,25 @@ pub(crate) fn feature_assignments(
         let finder = memchr::memmem::Finder::new(&feature_visual::MARKER_VALUE);
         let mut cursor = 0;
         while let Some(rel) = finder.find(&bytes[cursor..]) {
-            let marker_offset = cursor + rel;
-            cursor = marker_offset + 1;
+            let Some(marker_offset) = cursor.checked_add(rel) else {
+                break;
+            };
+            let Some(next_cursor) = marker_offset.checked_add(1) else {
+                break;
+            };
+            cursor = next_cursor;
             let Some(record_offset) = marker_offset.checked_sub(feature_visual::MARKER) else {
                 continue;
             };
-            let Some(record) = bytes.get(record_offset..record_offset + feature_visual::LEN) else {
+            let Some(record_end) = record_offset.checked_add(feature_visual::LEN) else {
+                continue;
+            };
+            let Some(record) = bytes.get(record_offset..record_end) else {
+                continue;
+            };
+            let Some(prefix_end) = feature_visual::INSTANCE_PREFIX
+                .checked_add(feature_visual::INSTANCE_PREFIX_VALUE.len())
+            else {
                 continue;
             };
             if !classes
@@ -324,7 +342,7 @@ pub(crate) fn feature_assignments(
                 .is_some_and(|class| {
                     class.name == "moCompFeature_c"
                         && class.content.start() <= record_offset
-                        && record_offset + feature_visual::LEN <= class.content.end()
+                        && record_end <= class.content.end()
                 })
                 || View::u32_le_at(record, feature_visual::SELECTOR_ONE_A)
                     != Some(feature_visual::SELECTOR_ONE_A_VALUE)
@@ -332,11 +350,8 @@ pub(crate) fn feature_assignments(
                     != Some(feature_visual::SELECTOR_ONE_B_VALUE)
                 || View::u32_le_at(record, feature_visual::SELECTOR_TWO)
                     != Some(feature_visual::SELECTOR_TWO_VALUE)
-                || record.get(
-                    feature_visual::INSTANCE_PREFIX
-                        ..feature_visual::INSTANCE_PREFIX
-                            + feature_visual::INSTANCE_PREFIX_VALUE.len(),
-                ) != Some(feature_visual::INSTANCE_PREFIX_VALUE.as_slice())
+                || record.get(feature_visual::INSTANCE_PREFIX..prefix_end)
+                    != Some(feature_visual::INSTANCE_PREFIX_VALUE.as_slice())
             {
                 continue;
             }

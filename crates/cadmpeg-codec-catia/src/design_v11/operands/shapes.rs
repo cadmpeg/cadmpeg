@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operands of the surface, wireframe, and transform features (§7.3.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
@@ -305,8 +307,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             } else if OPERAND_CLASSES.contains(&child.class()) {
                 let first = open.len();
                 open.extend(child.fields().all());
+                let added = open.len().checked_sub(first).ok_or_else(|| {
+                    CodecError::malformed("CATIA operand sketch search stack shrunk unexpectedly")
+                })?;
                 self.ctx.charge_entities(
-                    u64_from_index(open.len() - first),
+                    u64_from_index(added),
                     "find the sketches of a CATIA operand record",
                 )?;
                 open[first..].reverse();
@@ -670,7 +675,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let senses = record.properties().integers("SectionOrientations");
         if let Some(senses) = senses.filter(|senses| {
-            senses.len() == sections.len() && senses.iter().all(|sense| sense.abs() == 1)
+            senses.len() == sections.len() && senses.iter().all(|&sense| matches!(sense, -1 | 1))
         }) {
             for (section, sense) in sections.iter_mut().zip(&senses) {
                 section.reversed = Some(*sense < 0);
@@ -801,16 +806,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some((element, motion)) = element.zip(motion) else {
             return Ok(Read::new(None, OPEN));
         };
-        if matches!(motion, Motion::Rotate { .. })
-            || matches!(
-                &motion,
-                Motion::Translate { direction, .. }
-                    if !matches!(
-                        direction,
-                        Heading::Vector(_) | Heading::Components { frame: None, .. }
-                    )
-            )
-        {
+        if matches!(motion, Motion::Rotate { .. }) {
             self.open.senses.push(record.object.id.clone());
         }
         Ok(Read::new(
@@ -821,6 +817,39 @@ impl<'r, 'a> Reader<'r, 'a> {
             }),
             &["ResultType"],
         ))
+    }
+
+    pub(super) fn settled_direction(&mut self, direction: &Heading) -> bool {
+        use cadmpeg_ir::design::selection::PrincipalEntity::{XAxis, YAxis, ZAxis};
+        let is_axis = |entity| matches!(entity, XAxis | YAxis | ZAxis);
+        match direction {
+            Heading::Vector(_) | Heading::Components { frame: None, .. } => true,
+            Heading::Element(target) => match target.selected.as_deref() {
+                Some(crate::operation::Selected::Frame { feature, entity }) if is_axis(*entity) => {
+                    let entity_id = feature
+                        .as_str()
+                        .rsplit_once('-')
+                        .and_then(|(_, raw)| raw.parse::<u32>().ok())
+                        .filter(|id| {
+                            crate::native::member_feature_id(self.graph_offset, *id)
+                                .ok()
+                                .as_ref()
+                                == Some(feature)
+                        });
+                    entity_id
+                        .filter(|id| {
+                            self.named
+                                .record(self.graph, *id)
+                                .is_some_and(|r| r.fields().entity("RefAxisSystem").is_none())
+                        })
+                        .and_then(|id| self.places.of(id))
+                        .is_some_and(|position| !position.assumed)
+                }
+                None => target.principal.is_some_and(is_axis),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn translation(&self, record: &NamedRecord<'a>) -> Result<Option<Motion>, CodecError> {
@@ -1287,7 +1316,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             } else {
                 Vec::new()
             };
-            listed += 1;
+            listed = listed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA trim element count overflows usize"))?;
             if stated.is_empty() {
                 stated.extend(self.itself(trimmed)?);
             }

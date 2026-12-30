@@ -2,6 +2,8 @@
 //! The `Contents/Config-0` stream of a generated part: its one `moPart_c`
 //! object (`docs/formats/sldprt.md` §2.3 "Configuration objects").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use crate::layout::atom_data;
@@ -256,7 +258,7 @@ fn patch_section_lengths(bytes: &mut [u8], first: usize, second: usize) -> Resul
     let first_length = length(first, second)?;
     let second_length = length(second, bytes.len())?;
     for (at, value) in [(first, first_length), (second, second_length)] {
-        if let Some(slot) = bytes.get_mut(at..at + 4) {
+        if let Some(slot) = at.checked_add(4).and_then(|end| bytes.get_mut(at..end)) {
             slot.copy_from_slice(&value.to_le_bytes());
         }
     }

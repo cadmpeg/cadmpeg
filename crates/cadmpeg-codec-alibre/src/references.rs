@@ -5,6 +5,7 @@
 //! `CONSTITUENTS` stream repeats each reference as text. The `VERSION` stream
 //! of a file states the reference that names the file itself, in the same
 //! text (`alibre.md` §5.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 

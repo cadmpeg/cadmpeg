@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The payload of a consolidated class-`27` plane.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};

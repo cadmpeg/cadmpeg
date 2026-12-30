@@ -61,6 +61,10 @@ pub(crate) struct PropertyType {
     pub(crate) link: Option<LinkForm>,
 }
 
+pub(crate) fn is_vector_type(type_name: &str) -> bool {
+    property_type(type_name).is_some_and(|spec| spec.root == Some("PropertyVector"))
+}
+
 pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
     use PropertyFamily as Family;
     if let Some(link) = LinkForm::of(type_name) {

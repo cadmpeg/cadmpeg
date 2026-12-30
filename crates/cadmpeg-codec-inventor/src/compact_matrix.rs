@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::reader::Cursor;
 use crate::units::MM_PER_CM;
@@ -37,7 +38,11 @@ impl CompactMatrix {
     ) -> Result<Self, CodecError> {
         let mut matrix = [[FiniteReal::ZERO; 4]; 4];
         for (index, value) in matrix.iter_mut().flatten().enumerate() {
-            let bit = 1u16 << index;
+            let shift = u32::try_from(index)
+                .map_err(|_| CodecError::malformed("compact matrix cell index overflows u32"))?;
+            let bit = 1_u16
+                .checked_shl(shift)
+                .ok_or_else(|| CodecError::malformed("compact matrix cell index out of range"))?;
             *value = match (value_mask & bit != 0, zero_mask & bit != 0) {
                 (false, false) => explicit(index)?,
                 (true, false) => FiniteReal::ONE,

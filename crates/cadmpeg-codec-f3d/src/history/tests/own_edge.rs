@@ -167,7 +167,11 @@ fn a_pipe_recipe_names_its_path_edge() {
 
 #[test]
 fn the_first_design_reference_selects_among_equal_evidence() {
-    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
+    for kind in [
+        DesignFeatureKind::Sweep,
+        DesignFeatureKind::Loft,
+        DesignFeatureKind::PathPattern,
+    ] {
         let selected = selected_in(kind, &FREE_EDGE, &TWO_NAMES, sheet_with_second_names(60));
         assert_eq!(selected, (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! State-dependent point association tails.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
@@ -154,7 +156,7 @@ fn on_circle(
     };
     let angle = |end: [FiniteReal; 2]| (end[1].get() - center[1]).atan2(end[0].get() - center[0]);
     let start_angle = angle(start);
-    let sweep = (angle(end) - start_angle).rem_euclid(std::f64::consts::TAU);
+    let sweep = f64::rem_euclid(angle(end) - start_angle, std::f64::consts::TAU);
     if sweep == 0.0 {
         return false;
     }

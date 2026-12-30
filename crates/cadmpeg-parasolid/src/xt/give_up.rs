@@ -6,6 +6,7 @@
 //! keeps the inflated bytes, so each part keeps only their length and digest.
 //! The host states the codec name of the parts and the loss text of each
 //! [`XtLoss`] reason.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -69,15 +70,20 @@ pub(crate) fn give_up_record(
 }
 
 #[derive(Debug)]
+enum PartSpan {
+    Bytes(Range<usize>),
+    Named { start: usize },
+}
+
+#[derive(Debug)]
 struct PendingPart {
     stream: PartStream,
     kind: &'static str,
-    range: Range<usize>,
+    span: PartSpan,
     cause: Cause,
     reason: XtLoss,
     id: Identity,
     record: Option<(NodeKind, u32)>,
-    named: bool,
 }
 
 /// The parts of the streams that the decode gives up, with the records that
@@ -111,15 +117,17 @@ impl PendingParts {
         record: Option<(NodeKind, u32)>,
     ) -> Result<Identity, CodecError> {
         let id = Identity::from(stream_part(self.codec, stream, kind, pos, bytes).id()?);
+        let end = pos
+            .checked_add(bytes.len())
+            .ok_or_else(|| CodecError::malformed("given-up part end overflows usize"))?;
         self.parts.push(PendingPart {
             stream: stream.clone(),
             kind,
-            range: pos..pos + bytes.len(),
+            span: PartSpan::Bytes(pos..end),
             cause,
             reason,
             id: id.clone(),
             record,
-            named: false,
         });
         Ok(id)
     }
@@ -134,12 +142,11 @@ impl PendingParts {
         self.parts.push(PendingPart {
             stream: stream.clone(),
             kind: "parasolid-record",
-            range: node.pos()..node.pos() + node.bytes().len(),
+            span: PartSpan::Named { start: node.pos() },
             cause,
             reason,
             id: record.clone(),
             record: None,
-            named: true,
         });
         record
     }
@@ -201,52 +208,54 @@ impl PendingParts {
             mut charges,
         } = self;
         for part in parts {
-            if part.named {
-                let marked = marks
-                    .remove(&part.id)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|record| holds(record));
-                let why = note(&part.reason);
-                charges.push(
-                    GivenUpRecord::new(
-                        part.id,
-                        part.cause,
-                        format_args!("{}: {}", why.code, why.message),
-                    )
-                    .at(SourceProvenance::in_stream(
-                        codec,
-                        part.stream.name.clone(),
-                        u64_from_index(part.range.start),
-                    ))
-                    .marking(marked)
-                    .loss(),
-                );
-                continue;
+            match part.span {
+                PartSpan::Named { start } => {
+                    let marked = marks
+                        .remove(&part.id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|record| holds(record));
+                    let why = note(&part.reason);
+                    charges.push(
+                        GivenUpRecord::new(
+                            part.id,
+                            part.cause,
+                            format_args!("{}: {}", why.code, why.message),
+                        )
+                        .at(SourceProvenance::in_stream(
+                            codec,
+                            part.stream.name.clone(),
+                            u64_from_index(start),
+                        ))
+                        .marking(marked)
+                        .loss(),
+                    );
+                }
+                PartSpan::Bytes(range) => {
+                    let index = part.stream.index;
+                    let bytes = bytes(index)
+                        .and_then(|stream| stream.get(range.clone()))
+                        .ok_or_else(|| {
+                            CodecError::malformed(format_args!(
+                                "XT stream #{index} has no bytes at {range:?}"
+                            ))
+                        })?;
+                    let marked = marks
+                        .remove(&part.id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|record| holds(record));
+                    let why = note(&part.reason);
+                    given_up.push(
+                        ctx.give_up_part(
+                            stream_part(codec, &part.stream, part.kind, range.start, bytes)
+                                .marking(marked),
+                            part.cause,
+                            part.cause.error(format!("{}: {}", why.code, why.message)),
+                        )?,
+                    );
+                }
             }
-            let index = part.stream.index;
-            let bytes = bytes(index)
-                .and_then(|stream| stream.get(part.range.clone()))
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "XT stream #{index} has no bytes at {:?}",
-                        part.range
-                    ))
-                })?;
-            let marked = marks
-                .remove(&part.id)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|record| holds(record));
-            let why = note(&part.reason);
-            given_up.push(
-                ctx.give_up_part(
-                    stream_part(codec, &part.stream, part.kind, part.range.start, bytes)
-                        .marking(marked),
-                    part.cause,
-                    part.cause.error(format!("{}: {}", why.code, why.message)),
-                )?,
-            );
         }
         Ok(charges)
     }

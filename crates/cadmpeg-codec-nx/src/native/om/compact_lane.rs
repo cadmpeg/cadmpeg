@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved counted and ABR compact-index lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::control_index_data_block;
 use crate::container::Container;
 use crate::om::compact_lane::scan::{abr_lanes, counted_lanes};
@@ -43,13 +45,15 @@ fn push_resolved_lanes<L, T>(
     let Some(source_base) = entry_offset.checked_add(u64_from_index(relative_offset)) else {
         return Ok(());
     };
-    let mut ordinal = 0usize;
+    let mut ordinal: usize = 0;
     for lane in lanes {
         let row_ordinal =
             u32::try_from(ordinal).map_err(|_| CodecError::malformed(overflow_message))?;
         if let Some(record) = build(lane, source_base, ordinal, row_ordinal)? {
             output.push(record);
-            ordinal += 1;
+            ordinal = ordinal
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed(overflow_message))?;
         }
     }
     Ok(())
@@ -62,9 +66,14 @@ pub(in crate::native) fn data_block_counted_index_lanes(
     super::column_row::for_each_offset_store_section(
         container,
         |section_ordinal, _, entry_offset, _, records| {
-            let block_count = records.len() + 1;
+            let block_count = records
+                .len()
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("NX counted lane block count overflows"))?;
             for (record_ordinal, block) in records.iter().enumerate() {
-                let block_ordinal = record_ordinal + 1;
+                let block_ordinal = record_ordinal.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("NX counted lane block ordinal overflows")
+                })?;
                 push_resolved_lanes(
                     &mut output,
                     entry_offset,
@@ -109,7 +118,10 @@ pub(in crate::native) fn data_block_abr_reference_lanes(
             let Some(storage_offset) = records.first().map(|record| record.offset) else {
                 return Ok(());
             };
-            let block_count = records.len() + 1;
+            let block_count = records
+                .len()
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("NX ABR lane block count overflows"))?;
             push_resolved_lanes(
                 &mut output,
                 entry_offset,

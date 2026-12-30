@@ -588,7 +588,7 @@ fn step_plans_stop_at_the_work_left() {
     else {
         panic!("expected an incremental plan")
     };
-    let cost = incremental.work_cost();
+    let cost = incremental.work_cost().expect("incremental work cost");
     assert!(cost > 0);
     assert!(plan(cost).is_ok());
     assert!(plan(cost - 1).is_err());

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text annotations and linear, radial, and diameter dimensions into CADIR PMI.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -346,10 +348,15 @@ pub(super) fn emit_texts(
                     .up
                     .and_then(vector3_from)
                     .or_else(|| {
-                        out.model
-                            .camera
-                            .as_ref()
-                            .and_then(|c| Some(vector3_from(c.eye)? - vector3_from(c.target)?))
+                        out.model.camera.as_ref().and_then(|c| {
+                            let eye = vector3_from(c.eye)?;
+                            let target = vector3_from(c.target)?;
+                            Some(Vector3::new(
+                                eye.x - target.x,
+                                eye.y - target.y,
+                                eye.z - target.z,
+                            ))
+                        })
                     })
                     .unwrap_or_else(|| Vector3::new(0.0, 0.0, 1.0));
                 if let (Some(frame), Some(start), Some(tip)) = (

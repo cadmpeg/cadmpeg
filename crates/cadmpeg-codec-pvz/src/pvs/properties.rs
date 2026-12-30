@@ -2,6 +2,8 @@
 //! Property streams (§3.13): property sets applied to definitions by a
 //! cursor over definition indexes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::rc::Rc;
 
 use cadmpeg_core::CodecError;
@@ -53,11 +55,13 @@ pub(super) fn apply(
             }
             step
         } else {
-            local.element(set);
+            local.element(set)?;
             continue;
         };
         cursor = advance(cursor, step, definitions.len())?;
-        let index = cursor - 1;
+        let index = cursor
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("property set cursor underflows"))?;
         for property in set.children() {
             let typed = if property.is(family::PROPERTY, token::DESC_U8_LENGTH, None) {
                 false
@@ -68,7 +72,7 @@ pub(super) fn apply(
             ) {
                 true
             } else {
-                local.element(property);
+                local.element(property)?;
                 continue;
             };
             let mut payload = property.payload;
@@ -95,7 +99,7 @@ pub(super) fn apply(
         }
     }
     assign(definitions, assigned);
-    residue.absorb(local);
+    residue.absorb(local)?;
     Ok(())
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! EUC-JP selection for the byte strings of one legacy persistence.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use encoding_rs::EUC_JP;
 
 use super::StringValue;
@@ -36,13 +38,16 @@ pub(super) fn decode<'a>(values: impl Iterator<Item = &'a mut StringValue>) {
 }
 
 fn has_kana_run(text: &str) -> bool {
-    let mut run = 0;
+    let mut run = 0_usize;
     text.chars().any(|character| {
-        run = if matches!(character, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}') {
-            run + 1
+        if matches!(character, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}') {
+            let Some(next) = run.checked_add(1) else {
+                return true;
+            };
+            run = next;
         } else {
-            0
-        };
+            run = 0;
+        }
         run == KANA_RUN
     })
 }

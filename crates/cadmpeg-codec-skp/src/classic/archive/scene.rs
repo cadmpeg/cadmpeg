@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Camera, rendering options, shadow info, font, dimension, text, and scene readers for classic `CArchive`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::assemble_u32_le;
 use cadmpeg_core::decode::u64_from_index;
 
@@ -303,7 +305,7 @@ impl Archive<'_, '_> {
                         let len = self.check_count(png_len, 1, "CViewPage PNG")?;
                         self.skip(len)?;
                         if len > 0 {
-                            self.skipped.scene_thumbnails += 1;
+                            self.add_skipped(|s| &mut s.scene_thumbnails, 1)?;
                         }
                     }
                 }
@@ -361,7 +363,7 @@ impl Archive<'_, '_> {
                 let n1 = self.u32()?;
                 self.check_count(n1, 2, "connection path1")?;
                 if matches!(which, ConnSlot::Text) && n1 > 0 {
-                    self.skipped.text_path1 += u64::from(n1);
+                    self.add_skipped(|s| &mut s.text_path1, u64::from(n1))?;
                 }
                 self.push_frame(ObjFrame::ConnPathLoop {
                     slot,
@@ -389,7 +391,7 @@ impl Archive<'_, '_> {
                     let n2 = self.u32()?;
                     self.check_count(n2, 2, "connection path2")?;
                     if n2 > 0 {
-                        self.skipped.conn_path2 += u64::from(n2);
+                        self.add_skipped(|s| &mut s.conn_path2, u64::from(n2))?;
                         self.push_frame(ObjFrame::ConnPathLoop {
                             slot,
                             which,
@@ -400,12 +402,14 @@ impl Archive<'_, '_> {
                     return Ok(());
                 }
                 if remaining > 1 {
-                    self.push_frame(ObjFrame::ConnPathLoop {
-                        slot,
-                        which,
-                        is_second,
-                        remaining: remaining - 1,
-                    })?;
+                    if let Some(next_remaining) = remaining.checked_sub(1) {
+                        self.push_frame(ObjFrame::ConnPathLoop {
+                            slot,
+                            which,
+                            is_second,
+                            remaining: next_remaining,
+                        })?;
+                    }
                 }
                 let target = if is_second {
                     SlotTarget::ConnPath2(slot, which)
@@ -485,7 +489,7 @@ impl Archive<'_, '_> {
                         self.skip_pid()?;
                     }
                     self.skip(if self.major >= 5 { 107 } else { 106 })?;
-                    self.skipped.scene_axes += 1;
+                    self.add_skipped(|s| &mut s.scene_axes, 1)?;
                 }
                 let hidden_entities = if (flags & 0x10) != 0 {
                     self.read_entity_ref_vec("CViewPage hidden entities")?
@@ -502,9 +506,13 @@ impl Archive<'_, '_> {
                 } else {
                     Vec::new()
                 };
-                if active_sections.len() > 1 {
-                    self.skipped.scene_extra_active_sections +=
-                        u64_from_index(active_sections.len() - 1);
+                if let Some(extra) = active_sections.len().checked_sub(1) {
+                    if extra > 0 {
+                        self.add_skipped(
+                            |s| &mut s.scene_extra_active_sections,
+                            u64_from_index(extra),
+                        )?;
+                    }
                 }
                 let (transition_time, delay_time, include_in_animation) = if self.major >= 6 {
                     let tr = self.array::<17>()?;

@@ -1109,3 +1109,149 @@ fn fixed_object_table_handles_boundary_crossing_monotone_run() {
     })
     .is_none());
 }
+
+#[test]
+fn polynomial_spline_accepts_forms_3_and_7_with_unit_weights() {
+    // Form 3 (clamped piecewise-polynomial quadratic): 3 poles, order 3, 6 knots.
+    let mut form3 = vec![0x00];
+    form3.extend_from_slice(&SPLINE_HEADER_MARKER);
+    form3.extend_from_slice(&[0x04, 4, 4, 3]);
+    form3.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    form3.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        form3.extend_from_slice(&encode_om_f64(k));
+    }
+    form3.extend_from_slice(&SPLINE_POLES_MARKER);
+    form3.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        form3.extend_from_slice(&encode_om_f64(p));
+    }
+    let s3 = parse_model_spline(&form3, 1.0).expect("form 3 polynomial spline");
+    assert_eq!(s3.degree, 2);
+    assert_eq!(s3.poles.len(), 3);
+
+    // Form 7 (piecewise-linear): 3 poles, order 2, 5 knots.
+    let mut form7 = vec![0x00];
+    form7.extend_from_slice(&SPLINE_HEADER_MARKER);
+    form7.extend_from_slice(&[0x04, 4, 3, 7]);
+    form7.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    form7.push(6);
+    for k in [0.0, 0.0, 0.5, 1.0, 1.0] {
+        form7.extend_from_slice(&encode_om_f64(k));
+    }
+    form7.extend_from_slice(&SPLINE_POLES_MARKER);
+    form7.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 5.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        form7.extend_from_slice(&encode_om_f64(p));
+    }
+    let s7 = parse_model_spline(&form7, 1.0).expect("form 7 piecewise-linear spline");
+    assert_eq!(s7.degree, 1);
+    assert_eq!(s7.poles.len(), 3);
+
+    // Non-unit weight on form 3 must still be refused.
+    let mut bad_form3 = vec![0x00];
+    bad_form3.extend_from_slice(&SPLINE_HEADER_MARKER);
+    bad_form3.extend_from_slice(&[0x04, 4, 4, 3]);
+    bad_form3.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    bad_form3.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        bad_form3.extend_from_slice(&encode_om_f64(k));
+    }
+    bad_form3.extend_from_slice(&SPLINE_POLES_MARKER);
+    bad_form3.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 2.0, 10.0, 0.0, 0.0, 1.0] {
+        bad_form3.extend_from_slice(&encode_om_f64(p));
+    }
+    assert!(parse_model_spline(&bad_form3, 1.0).is_none());
+
+    // Unsupported form 4 must still be refused.
+    let mut bad_form = form3;
+    bad_form[8] = 4;
+    assert!(parse_model_spline(&bad_form, 1.0).is_none());
+}
+
+#[test]
+fn off_plane_external_reference_entities_are_excluded_without_charging_unprojected() {
+    let mat_bytes = encode_matrix(&[0x01], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let make_line = |attr: u8, flag: u8, z: f64| {
+        let mut obj = vec![
+            0x04, 0x01, attr, 0x01, 0xc0, 0x45, flag, 0x00, 0x80, 0x86, 0x02,
+        ];
+        obj.extend_from_slice(&[0x00, 0x01, 0x00]);
+        for s in [0.0, 0.0, z, 10.0, 0.0, z] {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        obj
+    };
+    let make_point = |attr: u8, flag: u8, z: f64| {
+        let mut obj = vec![
+            0x03, 0x01, attr, 0x01, 0xc0, 0x45, flag, 0x00, 0x80, 0x86, 0x02,
+        ];
+        obj.extend_from_slice(&[0x00, 0x01]);
+        for s in [1.0, 2.0, z] {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        obj
+    };
+    let make_arc = |attr: u8, flag: u8, z: f64| {
+        let mut obj = vec![
+            0x06, 0x01, attr, 0x01, 0xc0, 0x43, flag, 0x00, 0x80, 0x86, 0x02,
+        ];
+        obj.extend_from_slice(&[0x00, 0x01, 0x00]);
+        for s in [0.0, 0.0, z, 5.0, 0.0, std::f64::consts::FRAC_PI_2] {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        // Relative reference back to matrix at index 0 from index 3.
+        obj.push(0x40 - 3);
+        obj
+    };
+
+    let section = build_model_section(
+        &[
+            (10, mat_bytes),
+            (11, make_line(0x03, 0x10, 12.0)),
+            (12, make_point(0x03, 0x10, -8.0)),
+            (13, make_arc(0x03, 0x10, 5.0)),
+            (14, make_line(0x03, 0x10, 0.0)),
+            (15, make_line(0x04, 0x04, 12.0)),
+            (16, make_line(0x03, 0x04, 12.0)),
+        ],
+        false,
+    );
+    let table = ModelObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &section,
+    })
+    .expect("model table");
+    let space = SketchFrame {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        basis: [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ],
+        linear_tol: 1.0e-6,
+        plane_tol: 1.0e-2,
+        length_scale: 1.0,
+    };
+
+    // Off-plane external references (`attr = 03`, `flag = 10`) are excluded.
+    for idx in [1, 2, 3] {
+        assert!(matches!(
+            project_entity_to_plane(&table, idx, table.object(idx).unwrap().0, &space),
+            SketchProjection::ExcludedExternalRef
+        ));
+    }
+    // In-plane external reference entities still project.
+    assert!(matches!(
+        project_entity_to_plane(&table, 4, table.object(4).unwrap().0, &space),
+        SketchProjection::Projected(PlanarCurve::Line { .. })
+    ));
+    // Non-external-ref off-plane entities (`attr = 04` or `flag = 04`) remain unprojected.
+    for idx in [5, 6] {
+        assert!(matches!(
+            project_entity_to_plane(&table, idx, table.object(idx).unwrap().0, &space),
+            SketchProjection::Unprojected
+        ));
+    }
+}

@@ -139,7 +139,7 @@ fn source_less_payloads_follow_request_order_before_gui_payloads() {
             .add_side_entry(name, bytes.to_vec())
             .expect("required invariant");
     }
-    let document = builder.document_xml();
+    let document = builder.document_xml().expect("valid document xml");
     let order = builder
         .restoration_entries(&document)
         .expect("required invariant");
@@ -263,7 +263,7 @@ fn source_less_gui_external_links_do_not_register_archive_requests() {
     builder
         .add_side_entry("External.FCStd", b"unrelated".to_vec())
         .expect("unrelated payload");
-    let document = builder.document_xml();
+    let document = builder.document_xml().expect("valid document xml");
     let entries = builder
         .restoration_entries(&document)
         .expect("request schedule");

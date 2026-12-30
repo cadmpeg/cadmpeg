@@ -9,6 +9,9 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use self::consumed_slots::OmittedBody;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
@@ -98,6 +101,8 @@ pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
     pub(crate) inputs: Inputs<'a>,
     pub(crate) head_consumed: &'a BTreeMap<(String, u64), BodyId>,
+    /// The working bodies of the kernel that the states omit.
+    pub(crate) head_working: &'a BTreeSet<BodyId>,
     /// The sketch derivations whose picks state where the source is, or that it
     /// is in the component of the Sketch.
     pub(crate) placed_sources: &'a BTreeSet<String>,
@@ -216,7 +221,9 @@ fn resolve_disjoint(
     let (scopes, evaluations) = (&design.scopes, &design.evaluations);
     let parameters = datum_faces::evaluated(&design.parameters);
     let tasks = requests.iter().zip(metas).zip(owned).collect();
-    let workers = cadmpeg_core::parallelism::available_helpers() + 1;
+    let workers = cadmpeg_core::parallelism::available_helpers()
+        .checked_add(1_usize)
+        .unwrap_or(1_usize);
     let single_scope = requests.len() == 1;
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
@@ -422,6 +429,19 @@ type OwnedFeature<'a> = (&'a mut cadmpeg_ir::design::feature::Feature, &'a str, 
 const SHARED_WALK_FEATURES: usize = 32;
 const SINGLE_SCOPE_WALK_FEATURES: usize = 16;
 
+fn partition_size(len: usize, workers: usize) -> usize {
+    if len == 0 {
+        return 1_usize;
+    }
+    if workers <= 1 {
+        return len;
+    }
+    len.checked_sub(1_usize)
+        .and_then(|adjusted| adjusted.checked_div(workers))
+        .and_then(|quotient| quotient.checked_add(1_usize))
+        .unwrap_or(len)
+}
+
 struct ScopeWalk<'a, 'b> {
     document: &'b DocumentTables<'a>,
     inputs: Inputs<'b>,
@@ -461,7 +481,7 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             inputs: request.inputs,
             consumed_slots: consumed_slots::ConsumedSlots::new(
                 &states,
-                head_consumed,
+                (head_consumed, request.head_working),
                 std::iter::once(document.geometry)
                     .chain(
                         evaluations
@@ -500,13 +520,23 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
         } else {
             SHARED_WALK_FEATURES
         };
-        let available = cadmpeg_core::parallelism::available_helpers() + 1;
+        let available = cadmpeg_core::parallelism::available_helpers()
+            .checked_add(1_usize)
+            .unwrap_or(1_usize);
         let workers = if owned.len() < min_features || available <= 1 {
             1
         } else {
             available
         };
-        let chunk_len = owned.len().div_ceil(workers).max(1);
+        let chunk_len = if single_scope {
+            workers
+                .checked_mul(4_usize)
+                .and_then(|d| owned.len().checked_div(d))
+                .unwrap_or(1_usize)
+                .clamp(1_usize, 8_usize)
+        } else {
+            partition_size(owned.len(), workers)
+        };
         let chunks =
             Schedule::at_once(workers).map_owned(owned.chunks_mut(chunk_len).collect(), |chunk| {
                 let mut walked = Walked::default();
@@ -552,6 +582,7 @@ fn walk_feature_in_scope(
         copy_sources: env.copy_sources.get(native_ref),
         consumed_slots: &env.consumed_slots,
         assumed_consumed: std::cell::RefCell::default(),
+        assumed_working: std::cell::RefCell::default(),
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
@@ -621,15 +652,28 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
-    let assumed_consumed = walker.assumed_consumed.take();
-    if !assumed_consumed.is_empty() {
-        let slots = assumed_consumed
+    for (code, assumed, owner) in [
+        (
+            F3dLossCode::FeatureConsumedBodySlotAssumed,
+            walker.assumed_consumed.take(),
+            "a consumed body",
+        ),
+        (
+            F3dLossCode::FeatureWorkingBodySlotAssumed,
+            walker.assumed_working.take(),
+            "a working body of the modeling kernel",
+        ),
+    ] {
+        if assumed.is_empty() {
+            continue;
+        }
+        let slots = assumed
             .iter()
             .map(i64::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
-            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a consumed body that the input state omits too, and the picks name the entities of the other slots",
+        losses.push(code.note(format!(
+            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id
         )));
     }
@@ -1041,7 +1085,7 @@ fn resolve_sketch_derivation_picks(
                         ..
                     } = source;
                     if let Some(allowed) = &allowed_breps {
-                        if !brep_source.is_some_and(|src| allowed.contains(src)) {
+                        if brep_source.is_none_or(|src| !allowed.contains(src)) {
                             continue;
                         }
                     }
@@ -1123,10 +1167,12 @@ fn resolve_sketch_derivation_picks(
     };
     let mut assumed = BTreeMap::<String, (usize, String)>::new();
     let mut note_assumed = |sketch: &str, entity: &str| {
-        assumed
+        let entry = assumed
             .entry(sketch.to_owned())
-            .or_insert_with(|| (0, entity.to_owned()))
-            .0 += 1;
+            .or_insert_with(|| (0_usize, entity.to_owned()));
+        if let Some(next) = entry.0.checked_add(1_usize) {
+            entry.0 = next;
+        }
     };
     for entity in design.planar {
         resolve_derived_entity(
@@ -2195,11 +2241,19 @@ impl PagedBits {
         self.len
     }
 
+    fn page_location(idx: usize) -> Option<(usize, usize, u64)> {
+        let page_idx = idx.checked_div(PAGE_BITS)?;
+        let in_page = idx.checked_rem(PAGE_BITS)?;
+        let word_idx = in_page.checked_div(64_usize)?;
+        let shift = u32::try_from(in_page.checked_rem(64_usize)?).ok()?;
+        let bit = 1_u64.checked_shl(shift)?;
+        Some((page_idx, word_idx, bit))
+    }
+
     fn contains(&self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         self.pages
             .get(page_idx)
             .and_then(Option::as_ref)
@@ -2207,10 +2261,9 @@ impl PagedBits {
     }
 
     fn insert(&mut self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         if self
             .pages
             .get(page_idx)
@@ -2219,34 +2272,41 @@ impl PagedBits {
         {
             return false;
         }
+        let (Some(needed_pages), Some(next_len)) =
+            (page_idx.checked_add(1_usize), self.len.checked_add(1_usize))
+        else {
+            return false;
+        };
         if page_idx >= self.pages.len() {
-            self.pages.resize(page_idx + 1, None);
+            self.pages.resize(needed_pages, None);
         }
         if let Some(page) = &mut self.pages[page_idx] {
             Arc::make_mut(page)[word_idx] |= bit;
         } else {
-            let mut words = [0u64; PAGE_WORDS];
+            let mut words = [0_u64; PAGE_WORDS];
             words[word_idx] = bit;
             self.pages[page_idx] = Some(Arc::new(words));
         }
-        self.len += 1;
+        self.len = next_len;
         true
     }
 
     fn remove(&mut self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         let Some(Some(page)) = self.pages.get_mut(page_idx) else {
             return false;
         };
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
         if page[word_idx] & bit == 0 {
             return false;
         }
+        let Some(next_len) = self.len.checked_sub(1_usize) else {
+            return false;
+        };
         let words = Arc::make_mut(page);
         words[word_idx] &= !bit;
-        self.len -= 1;
+        self.len = next_len;
         if words.iter().all(|&word| word == 0) {
             self.pages[page_idx] = None;
         }
@@ -2266,28 +2326,38 @@ impl PagedBits {
             };
             match dst {
                 None => {
-                    let added: usize = src_page
-                        .iter()
-                        .map(|word| usize::try_from(word.count_ones()).unwrap_or(0))
-                        .sum();
-                    self.len += added;
+                    let Some(added) = src_page.iter().try_fold(0_usize, |acc, word| {
+                        acc.checked_add(usize::try_from(word.count_ones()).ok()?)
+                    }) else {
+                        continue;
+                    };
+                    let Some(next_len) = self.len.checked_add(added) else {
+                        continue;
+                    };
+                    self.len = next_len;
                     *dst = Some(Arc::clone(src_page));
                 }
                 Some(dst_page) => {
                     if Arc::ptr_eq(dst_page, src_page) {
                         continue;
                     }
-                    let added: usize = dst_page
-                        .iter()
-                        .zip(src_page.iter())
-                        .map(|(&dw, &sw)| usize::try_from((!dw & sw).count_ones()).unwrap_or(0))
-                        .sum();
+                    let Some(added) = dst_page.iter().zip(src_page.iter()).try_fold(
+                        0_usize,
+                        |acc, (&dw, &sw)| {
+                            acc.checked_add(usize::try_from((!dw & sw).count_ones()).ok()?)
+                        },
+                    ) else {
+                        continue;
+                    };
                     if added > 0 {
+                        let Some(next_len) = self.len.checked_add(added) else {
+                            continue;
+                        };
                         let words = Arc::make_mut(dst_page);
                         for (dw, &sw) in words.iter_mut().zip(src_page.iter()) {
                             *dw |= sw;
                         }
-                        self.len += added;
+                        self.len = next_len;
                     }
                 }
             }
@@ -2702,7 +2772,7 @@ impl<'a> ScopeStates<'a> {
             1
         };
         if eval_workers > 1 {
-            let chunk_len = scope_evals.len().div_ceil(eval_workers).max(1);
+            let chunk_len = partition_size(scope_evals.len(), eval_workers);
             let chunks: Vec<&[&'a cadmpeg_ir::design::evaluation::Evaluation]> =
                 scope_evals.chunks(chunk_len).collect();
             let overlays = Schedule::at_once(eval_workers).map_owned(chunks, |chunk| {
@@ -2742,10 +2812,10 @@ impl<'a> ScopeStates<'a> {
             .enumerate()
             .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
         let order = chains.bottom_up(starts, limits);
-        let mut remaining_uses = vec![0usize; scope_evals.len()];
+        let mut remaining_uses = vec![0_usize; scope_evals.len()];
         for &(_, base, _) in &order {
             if let Some(p) = base {
-                remaining_uses[p] += 1;
+                remaining_uses[p] = remaining_uses[p].checked_add(1_usize)?;
             }
         }
         let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
@@ -2755,7 +2825,7 @@ impl<'a> ScopeStates<'a> {
             };
             let base_state = match base {
                 Some(bidx) => {
-                    remaining_uses[bidx] -= 1;
+                    remaining_uses[bidx] = remaining_uses[bidx].checked_sub(1_usize)?;
                     let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
                     if remaining_uses[bidx] == 0 && !want_output {
                         resolved_evals[bidx].take()
@@ -2997,25 +3067,28 @@ fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
                     }
                     stated
                 }
-                None => 0,
+                None => 0_usize,
             };
-            terms
-                .iter_mut()
-                .chain(excluded.iter_mut())
-                .map(|term| clear_members(&mut term.seeds))
-                .sum::<usize>()
-                + together
+            let mut total = together;
+            for term in terms.iter_mut().chain(excluded.iter_mut()) {
+                if let Some(next) = total.checked_add(clear_members(&mut term.seeds)) {
+                    total = next;
+                }
+            }
+            total
         }
     }
 }
 
 fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     let mut picks = members.as_slice().to_vec();
-    let mut cleared = 0usize;
+    let mut cleared = 0_usize;
     let mut changed = false;
     for pick in picks.iter_mut().filter(|pick| pick.context.is_none()) {
         if pick.resolved.take().is_some() {
-            cleared += 1;
+            if let Some(next) = cleared.checked_add(1_usize) {
+                cleared = next;
+            }
             changed = true;
         }
         match &mut pick.resolution {
@@ -3269,6 +3342,7 @@ struct FeatureWalker<'a, 'b> {
     copy_sources: Option<&'a BTreeMap<u64, BodyId>>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     assumed_consumed: std::cell::RefCell<BTreeSet<i64>>,
+    assumed_working: std::cell::RefCell<BTreeSet<i64>>,
     assumed_identity: std::cell::Cell<bool>,
     assumed_tail: std::cell::Cell<bool>,
     assumed_body: std::cell::Cell<bool>,
@@ -3682,6 +3756,23 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// The face of the input state that a limit or a profile member in another
+    /// component selects.
+    fn component_face(
+        &self,
+        stored: &[&LiveState],
+        &(source, face): &(&str, &DesignInputEntity),
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let face = self.states.match_slot(
+            stored,
+            self.prefix,
+            Some(source),
+            EntityKind::Face,
+            face.slot,
+        )?;
+        (entity_brep_source(face.id()) == Some(source)).then(|| (vec![face], Exactness::Inferred))
+    }
+
     fn resolve_pick_entity_slots(
         &self,
         stored: &[&LiveState],
@@ -3713,11 +3804,27 @@ impl FeatureWalker<'_, '_> {
         let names_several = tail_key.is_some_and(|key| self.tails.several.contains(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
-            || pick.context.is_some()
             || !(pick.target == (PickTarget::Native { within: None })
                 || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
+        }
+        // Without the witness of the limit, the design does not hold its
+        // occurrence. The operand can then keep a face of its own component.
+        let limit = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.component_faces.get(&key)
+            })
+            .filter(|(_, face)| {
+                pick.witness
+                    .as_ref()
+                    .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
+            });
+        if pick.context.is_some() {
+            return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
             Some((EntityKind::Face, vec![(value, None)], false))
@@ -3750,26 +3857,8 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
-        // Without the witness of the limit, the design does not hold its
-        // occurrence. The operand can then keep a face of its own component.
-        let limit = u32::try_from(value)
-            .ok()
-            .filter(|_| !asm_slot_direct)
-            .and_then(|record| {
-                let key = (self.stream, self.scope_record_index, record);
-                self.slots.component_faces.get(&key)
-            })
-            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
-        if let Some(&(source, face)) = limit {
-            let face = self.states.match_slot(
-                stored,
-                self.prefix,
-                Some(source),
-                EntityKind::Face,
-                face.slot,
-            )?;
-            return (entity_brep_source(face.id()) == Some(source))
-                .then(|| (vec![face], Exactness::Inferred));
+        if let Some(limit) = limit {
+            return self.component_face(stored, limit);
         }
         if slot_resolution.is_none() {
             if let Some(&Some(component)) = tail_key
@@ -3823,6 +3912,7 @@ impl FeatureWalker<'_, '_> {
         let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
         let mut assumed_consumed = Vec::new();
+        let mut assumed_working = Vec::new();
         for (slot, brep) in slots {
             let source = source.or(brep);
             if several && !self.datum_element() {
@@ -3832,11 +3922,15 @@ impl FeatureWalker<'_, '_> {
                     (self.prefix, source),
                     (kind, slot),
                 ) {
-                    Some(Exactness::Inferred) => {
+                    Some(OmittedBody::Consumed) => continue,
+                    Some(OmittedBody::AssumedConsumed) => {
                         assumed_consumed.push(slot);
                         continue;
                     }
-                    Some(_) => continue,
+                    Some(OmittedBody::AssumedWorking) => {
+                        assumed_working.push(slot);
+                        continue;
+                    }
                     None => {}
                 }
             }
@@ -3891,13 +3985,18 @@ impl FeatureWalker<'_, '_> {
         if body_assumed {
             self.assumed_body.set(true);
         }
-        let exactness =
-            if inferred || body_assumed || self.datum_element() || !assumed_consumed.is_empty() {
-                Exactness::Inferred
-            } else {
-                Exactness::Derived
-            };
+        let exactness = if inferred
+            || body_assumed
+            || self.datum_element()
+            || !assumed_consumed.is_empty()
+            || !assumed_working.is_empty()
+        {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
         self.assumed_consumed.borrow_mut().extend(assumed_consumed);
+        self.assumed_working.borrow_mut().extend(assumed_working);
         Some((resolved, exactness))
     }
 
@@ -4421,7 +4520,9 @@ impl FeatureWalker<'_, '_> {
         if cleared == 0 {
             return;
         }
-        self.unstored += cleared;
+        if let Some(next) = self.unstored.checked_add(cleared) {
+            self.unstored = next;
+        }
         self.changed = true;
         let given_up = GivenUp {
             feature: self.feature.clone(),
@@ -5910,7 +6011,10 @@ fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
 fn first_branch(ends: &[[VertexId; 2]]) -> Option<(&VertexId, usize)> {
     let mut incident: FastMap<&VertexId, usize> = FastMap::default();
     for vertex in ends.iter().flatten() {
-        *incident.entry(vertex).or_default() += 1;
+        let count = incident.entry(vertex).or_default();
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
     }
     ends.iter()
         .flatten()

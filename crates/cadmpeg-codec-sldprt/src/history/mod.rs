@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolidWorks` Keywords XML feature history.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod bind;
 pub(crate) mod classify;
 pub(crate) mod extrude_direction;
@@ -127,15 +129,22 @@ impl ApplicationCut {
                 parent.tag_name().name()
             )
         });
-        let mut pending = vec![(child, level + 1)];
+        let Some(next_level) = level.checked_add(1) else {
+            return;
+        };
+        let mut pending = vec![(child, next_level)];
         while let Some((node, at)) = pending.pop() {
-            self.elements += 1;
+            if let Some(elements) = self.elements.checked_add(1) {
+                self.elements = elements;
+            }
             self.deepest = self.deepest.max(at);
-            pending.extend(
-                node.children()
-                    .filter(roxmltree::Node::is_element)
-                    .map(|grandchild| (grandchild, at + 1)),
-            );
+            if let Some(next_at) = at.checked_add(1) {
+                pending.extend(
+                    node.children()
+                        .filter(roxmltree::Node::is_element)
+                        .map(|grandchild| (grandchild, next_at)),
+                );
+            }
         }
     }
 }
@@ -189,22 +198,37 @@ fn report_normalised(losses: &mut Vec<LossNote>, member: &str, document: &roxmlt
     for node in document.descendants() {
         match node.node_type() {
             roxmltree::NodeType::Comment => {
-                comments += usize::from(!is_text_separator(node));
+                if let Some(next) = comments.checked_add(usize::from(!is_text_separator(node))) {
+                    comments = next;
+                }
             }
-            roxmltree::NodeType::PI => instructions += 1,
+            roxmltree::NodeType::PI => {
+                if let Some(next) = instructions.checked_add(1) {
+                    instructions = next;
+                }
+            }
             roxmltree::NodeType::Text => {
                 let text = node.text().unwrap_or_default();
                 let kept = text.trim();
                 let value = !kept.is_empty()
                     || (node.prev_sibling().is_none() && node.next_sibling().is_none());
-                trimmed += usize::from(value && kept.len() != text.len());
+                if let Some(next) =
+                    trimmed.checked_add(usize::from(value && kept.len() != text.len()))
+                {
+                    trimmed = next;
+                }
             }
             roxmltree::NodeType::Element => {
-                namespaced += usize::from(node.tag_name().namespace().is_some())
-                    + node
-                        .attributes()
-                        .filter(|attribute| attribute.namespace().is_some())
-                        .count();
+                let attr_ns = node
+                    .attributes()
+                    .filter(|attribute| attribute.namespace().is_some())
+                    .count();
+                if let Some(next) = usize::from(node.tag_name().namespace().is_some())
+                    .checked_add(attr_ns)
+                    .and_then(|delta| namespaced.checked_add(delta))
+                {
+                    namespaced = next;
+                }
             }
             roxmltree::NodeType::Root => {}
         }
@@ -267,13 +291,12 @@ fn history_element(
                 content.push(HistoryElementContent::Text(value.to_owned()));
             }
         } else if child.is_element() {
-            if level < MAX_APPLICATION_LEVELS {
+            if let Some(next_level) = level
+                .checked_add(1)
+                .filter(|_| level < MAX_APPLICATION_LEVELS)
+            {
                 content.push(HistoryElementContent::Element(history_element(
-                    losses,
-                    record,
-                    child,
-                    level + 1,
-                    cut,
+                    losses, record, child, next_level, cut,
                 )));
             } else {
                 cut.take(node, child, level);
@@ -600,7 +623,9 @@ pub(crate) fn histories(
                         let id = format!(
                             "sldprt:history:configuration#{source}:{configuration_ordinal}"
                         );
-                        configuration_ordinal += 1;
+                        if let Some(next) = configuration_ordinal.checked_add(1) {
+                            configuration_ordinal = next;
+                        }
                         Some(HistoryContent::Configuration(id))
                     } else if let Some((_, element)) = applications
                         .iter()

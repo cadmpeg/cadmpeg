@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -88,7 +89,7 @@ fn conic_forward(
         Ok(alignment > 0.0)
     } else {
         let (from, mid_angle, to) = open_angles()?;
-        let turn = |target: f64| (target - from).rem_euclid(std::f64::consts::TAU);
+        let turn = |target: f64| f64::rem_euclid(target - from, std::f64::consts::TAU);
         Ok(turn(mid_angle) < turn(to))
     }
 }
@@ -736,7 +737,10 @@ impl<'a> Inputs<'a> {
             return Ok(false);
         };
         let normal = unit(sketch.normal)?;
-        let path = format!("{}/bodydetails/{}.json", self.prefix, ordinal + 1);
+        let body_index = ordinal
+            .checked_add(1)
+            .ok_or("body detail ordinal overflow")?;
+        let path = format!("{}/bodydetails/{body_index}.json", self.prefix);
         let Ok(response) = self.bundle.json(&path) else {
             return Ok(false);
         };
@@ -793,10 +797,13 @@ impl<'a> Inputs<'a> {
             }
             Ok(others)
         };
-        if others(ordinal)? != others(ordinal + 1)? {
+        let after_ordinal = ordinal
+            .checked_add(1)
+            .ok_or("the derived rollback index overflows")?;
+        if others(ordinal)? != others(after_ordinal)? {
             return Err("the derived feature changes a body that is not a free solid".into());
         }
-        Ok((self.parts(ordinal)?, self.parts(ordinal + 1)?))
+        Ok((self.parts(ordinal)?, self.parts(after_ordinal)?))
     }
 
     pub(in crate::reader) fn frozen(&self, ordinal: usize) -> Mapping<Value> {
@@ -1026,7 +1033,10 @@ fn operands(response: &Value) -> Mapping<Operands<'_>> {
 }
 
 fn absent_edge_case(ordinal: usize, states: &[usize], sketch: bool) -> &'static str {
-    if states.contains(&(ordinal + 1)) {
+    if ordinal
+        .checked_add(1)
+        .is_some_and(|next| states.contains(&next))
+    {
         "feature own result"
     } else if states.iter().any(|&at| at > ordinal) {
         "later state"
