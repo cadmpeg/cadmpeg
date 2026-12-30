@@ -14,7 +14,6 @@
 //!   reaches the domain's natural edges and 0 otherwise; a point just left
 //!   of a loop is a member and fixes `c`.
 
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use super::{
@@ -211,11 +210,6 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
 }
 
 fn polyline_size(points: &[[f64; 2]]) -> f64 {
-    let mut low = Point2::new(f64::INFINITY, f64::INFINITY);
-    let mut high = Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for point in points {
-        low = Point2::new(low.u.min(point[0]), low.v.min(point[1]));
-        high = Point2::new(high.u.max(point[0]), high.v.max(point[1]));
-    }
-    (high.u - low.u).hypot(high.v - low.v)
+    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
+    (high[0] - low[0]).hypot(high[1] - low[1])
 }

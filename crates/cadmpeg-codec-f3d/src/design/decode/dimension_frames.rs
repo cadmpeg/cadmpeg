@@ -307,6 +307,7 @@ fn consecutive_reference_run(prefix: &[u8], at: usize) -> Option<(u32, u32, usiz
 }
 
 const STANDARD_PREFIX_FORM: u32 = 3;
+const MINIMUM_GROUP_COUNT: u32 = 4;
 
 pub(crate) fn one_reference_per_operand(
     prefix: &[u8],
@@ -333,7 +334,7 @@ pub(crate) fn decode_recipe_references(
     match group_count {
         2 => decode_paired_recipe_references(prefix, prefix_offset),
         STANDARD_PREFIX_FORM => decode_standard_recipe_references(prefix, prefix_offset),
-        group_count if group_count >= 4 => usize::try_from(group_count)
+        group_count if group_count >= MINIMUM_GROUP_COUNT => usize::try_from(group_count)
             .ok()
             .map_or_else(Vec::new, |group_count| {
                 decode_grouped_recipe_references(prefix, prefix_offset, group_count)
@@ -494,60 +495,76 @@ fn decode_grouped_recipe_references(
     prefix_offset: u64,
     group_count: usize,
 ) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
+    grouped_recipe_operands(prefix, prefix_offset, group_count)
+        .map_or_else(Vec::new, |operands| operands.references)
+}
+
+struct GroupedRecipeOperands {
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+    /// Whether the closing table after the groups has entries.
+    has_table: bool,
+}
+
+/// The names of a grouped prefix. Each group is one prefix operand, so all of
+/// its names have the offset of the group.
+fn grouped_recipe_operands(
+    prefix: &[u8],
+    prefix_offset: u64,
+    group_count: usize,
+) -> Option<GroupedRecipeOperands> {
     const MINIMUM_PACKED_OPERAND_SIZE: usize = 17;
     const GROUP_COUNT_WORD_SIZE: usize = 4;
 
     let mut references = Vec::new();
     let mut at = grouped_recipe::LEN;
-    let Some(available) = prefix.len().checked_sub(at) else {
-        return Vec::new();
-    };
-    let Some(required) =
-        group_count.checked_mul(GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE)
-    else {
-        return Vec::new();
-    };
+    let available = prefix.len().checked_sub(at)?;
+    let required = group_count.checked_mul(GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE)?;
     if required > available {
-        return Vec::new();
+        return None;
     }
     for _ in 0..group_count {
-        let Some(operand_count) = View::u32_le_at(prefix, at).map(index_from_u32) else {
-            return Vec::new();
-        };
-        let Some(next) = at.checked_add(4) else {
-            return Vec::new();
-        };
-        at = next;
-        if operand_count == 0
-            || prefix
-                .len()
-                .checked_sub(at)
-                .is_none_or(|remaining| operand_count > remaining / MINIMUM_PACKED_OPERAND_SIZE)
-        {
-            return Vec::new();
+        let operand_offset = prefix_offset.checked_add(u64_from_index(at))?;
+        let name_count = View::u32_le_at(prefix, at).map(index_from_u32)?;
+        at = at.checked_add(GROUP_COUNT_WORD_SIZE)?;
+        let remaining = prefix.len().checked_sub(at)?;
+        if name_count == 0 || name_count > remaining / MINIMUM_PACKED_OPERAND_SIZE {
+            return None;
         }
-        for _ in 0..operand_count {
-            let Some(parsed) = decode_recipe_reference_operand(
+        for _ in 0..name_count {
+            let name = decode_recipe_reference_operand(
                 prefix,
                 prefix_offset,
                 at,
                 RecipeReferenceTokenFrame::Packed,
-            ) else {
-                return Vec::new();
-            };
-            let DecodedRecipeReferenceOperand {
-                references: operand_references,
-                next,
-            } = parsed;
-            references.extend(operand_references);
-            at = next;
+            )?;
+            references.extend(name.references.into_iter().map(|mut reference| {
+                reference.operand_offset = Some(operand_offset);
+                reference
+            }));
+            at = name.next;
         }
     }
-    if prefix.get(at..) == Some(&[0, 0, 0, 0]) {
-        references
-    } else {
-        Vec::new()
+    let suffix = prefix.get(at..)?;
+    let has_table = suffix != [0; 4];
+    if has_table {
+        let table = closing_table(suffix, ClosingName::WithoutDiscriminator)?;
+        if table.end != suffix.len() {
+            return None;
+        }
     }
+    Some(GroupedRecipeOperands {
+        references,
+        has_table,
+    })
+}
+
+/// Whether a closing table with entries follows the groups of the grouped
+/// prefix `prefix`.
+pub(super) fn is_grouped_prefix_with_table(prefix: &[u8]) -> bool {
+    recipe_prefix_body(prefix)
+        .filter(|(_, _, groups)| *groups >= MINIMUM_GROUP_COUNT)
+        .and_then(|(body, _, groups)| grouped_recipe_operands(body, 0, index_from_u32(groups)))
+        .is_some_and(|operands| operands.has_table)
 }
 
 pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool {
@@ -555,7 +572,7 @@ pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool
 }
 
 pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
-    matches!(recipe_prefix_body(prefix), Some((body, _, groups)) if groups >= 4
+    matches!(recipe_prefix_body(prefix), Some((body, _, groups)) if groups >= MINIMUM_GROUP_COUNT
         && !decode_grouped_recipe_references(body, 0, index_from_u32(groups)).is_empty())
 }
 
@@ -744,47 +761,73 @@ fn is_decimal_integer_token(token: &[u8]) -> bool {
 /// token. The run ends where `bytes` end; after a run of one name, two zero
 /// bytes can follow.
 fn recipe_reference_suffix(bytes: &[u8]) -> bool {
-    /// Bytes of an operand with one name that stores one Design reference.
-    const MINIMUM_OPERAND_SIZE: usize = 24;
-
     if bytes == [0; 4] {
         return true;
     }
-    let Some(operand_count) = View::u32_le_at(bytes, 0)
-        .map(index_from_u32)
-        .filter(|count| (1..=bytes.len() / MINIMUM_OPERAND_SIZE).contains(count))
-    else {
+    let Some(table) = closing_table(bytes, ClosingName::WithDiscriminator) else {
         return false;
     };
-    let mut name_total = 0usize;
-    let mut at = 4usize;
-    for _ in 0..operand_count {
-        let Some(name_count) = View::u32_le_at(bytes, at)
-            .map(index_from_u32)
-            .filter(|count| (1..=bytes.len() / 4).contains(count))
-        else {
-            return false;
-        };
-        at += 4;
-        for _ in 0..name_count {
-            let Some(next) = tokenless_name_end(bytes, at) else {
-                return false;
-            };
-            at = next;
-        }
-        name_total += name_count;
-    }
-    match bytes.get(at..) {
+    match bytes.get(table.end..) {
         Some([]) => true,
-        Some([0, 0]) => name_total == 1,
+        Some([0, 0]) => table.name_count == 1,
         _ => false,
     }
 }
 
-/// The end of the name at `at` of a closing operand: an empty length-prefixed
+/// Whether the names of a closing table end with a discriminator, as those of
+/// a standard prefix do.
+#[derive(Clone, Copy)]
+enum ClosingName {
+    WithDiscriminator,
+    WithoutDiscriminator,
+}
+
+impl ClosingName {
+    const fn discriminator_len(self) -> usize {
+        match self {
+            Self::WithDiscriminator => 4,
+            Self::WithoutDiscriminator => 0,
+        }
+    }
+}
+
+struct ClosingTable {
+    end: usize,
+    name_count: usize,
+}
+
+/// The closing table with entries that starts `bytes`.
+fn closing_table(bytes: &[u8], form: ClosingName) -> Option<ClosingTable> {
+    /// Bytes of an entry with one name that stores one Design reference and no
+    /// discriminator.
+    const MINIMUM_ENTRY_SIZE: usize = 20;
+
+    let minimum_entry_size = MINIMUM_ENTRY_SIZE + form.discriminator_len();
+    let entry_count = View::u32_le_at(bytes, 0)
+        .map(index_from_u32)
+        .filter(|count| (1..=bytes.len() / minimum_entry_size).contains(count))?;
+    let mut name_total = 0usize;
+    let mut at = 4usize;
+    for _ in 0..entry_count {
+        let name_count = View::u32_le_at(bytes, at)
+            .map(index_from_u32)
+            .filter(|count| (1..=bytes.len() / 4).contains(count))?;
+        at += 4;
+        for _ in 0..name_count {
+            at = tokenless_name_end(bytes, at, form)?;
+        }
+        name_total += name_count;
+    }
+    Some(ClosingTable {
+        end: at,
+        name_count: name_total,
+    })
+}
+
+/// The end of the name at `at` of a closing table: an empty length-prefixed
 /// token, the token integer zero, a counted run of nonzero Design references,
-/// and the discriminator zero.
-fn tokenless_name_end(bytes: &[u8], at: usize) -> Option<usize> {
+/// and, in a standard prefix, the discriminator zero.
+fn tokenless_name_end(bytes: &[u8], at: usize, form: ClosingName) -> Option<usize> {
     if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 0 {
         return None;
     }
@@ -796,12 +839,11 @@ fn tokenless_name_end(bytes: &[u8], at: usize) -> Option<usize> {
     )?;
     let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
     let references = bytes.get(references_at..references_end)?;
-    if references.chunks_exact(4).any(|word| word == [0; 4])
-        || View::u32_le_at(bytes, references_end)? != 0
-    {
-        return None;
-    }
-    references_end.checked_add(4)
+    let end = references_end.checked_add(form.discriminator_len())?;
+    let discriminator = bytes.get(references_end..end)?;
+    let is_name = references.chunks_exact(4).all(|word| word != [0; 4])
+        && discriminator.iter().all(|byte| *byte == 0);
+    is_name.then_some(end)
 }
 
 pub(crate) struct RecipeTags<'a> {

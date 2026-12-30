@@ -128,6 +128,7 @@ fn wrap(c: &str) -> Option<usize> {
         | "moPLineProjIdRep_c"
         | "moPLineSurfIdRep_c"
         | "moPunchSurfIdRep_c"
+        | "moMirPatternSurfIdRep2_c"
         | "moCopySurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep_c"

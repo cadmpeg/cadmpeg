@@ -106,7 +106,7 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
             EntityChange::Update { .. } => continue,
         };
         if let Some(record) = record {
-            if record.head() == "body"
+            if super::naming_attribute::record_head(record) == "body"
                 && body_key(record).is_some_and(|key| part_keys.contains(&key))
             {
                 return Some(StepEffect::MakesOrRemovesPartSolid);
@@ -122,7 +122,8 @@ fn is_part_solid_body(
     part_keys: &HashSet<i64>,
 ) -> bool {
     archive.get(&revision).is_some_and(|record| {
-        record.head() == "body" && body_key(record).is_some_and(|key| part_keys.contains(&key))
+        super::naming_attribute::record_head(record) == "body"
+            && body_key(record).is_some_and(|key| part_keys.contains(&key))
     })
 }
 

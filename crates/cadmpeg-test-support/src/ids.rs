@@ -13,3 +13,29 @@ where
 {
     T::try_from(text.to_owned()).expect(text)
 }
+
+/// The first element of `items` whose key equals `id`.
+///
+/// # Panics
+///
+/// Panics if no element has `id`.
+#[track_caller]
+pub fn find_by_id<'a, T>(items: &'a [T], id: &str, key: impl Fn(&T) -> &str) -> &'a T {
+    items
+        .iter()
+        .find(|item| key(item) == id)
+        .unwrap_or_else(|| panic!("missing {id}"))
+}
+
+/// Mutable form of [`find_by_id`].
+///
+/// # Panics
+///
+/// Panics if no element has `id`.
+#[track_caller]
+pub fn find_by_id_mut<'a, T>(items: &'a mut [T], id: &str, key: impl Fn(&T) -> &str) -> &'a mut T {
+    items
+        .iter_mut()
+        .find(|item| key(item) == id)
+        .unwrap_or_else(|| panic!("missing {id}"))
+}

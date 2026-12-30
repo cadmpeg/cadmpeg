@@ -1245,6 +1245,8 @@ The drive output is `stiffness · (targetPosition − position) + damping · (ta
 
 `PhysicsMaterialAPI` on a `Material` prim states `physics:density`, `physics:staticFriction`, `physics:dynamicFriction`, and `physics:restitution` (float, unauthored value `0`). A collider takes the material of its `material:binding:physics` relationship, or of its all-purpose `material:binding` relationship (§15.1).
 
+`CadmpegMaterialDataAPI` on the prim states the engineering data of the material. `cadmpeg:material:designation` and `cadmpeg:material:description` are strings. The token `cadmpeg:material:family` is `wood`, `polymer`, `glass`, `metal`, or `other`. The properties below `cadmpeg:op:` hold the other designations, the sources, and the properties of the material with their conditions, in the record encoding (§19.2). Densities are in kilograms per cubic millimetre, thicknesses in millimetres, and all other quantities in SI units. An absent list is empty. The decoder reads a material with this schema also when no collider binds it. A `Material` whose data does not decode keeps its physics values.
+
 ### 16.7 Physics scenes
 
 A `PhysicsScene` prim states a simulated world. `physics:gravityDirection` (vector3f, unauthored value `(0, 0, 0)`) is the direction of gravity; the zero vector is the direction opposite the stage up axis. `physics:gravityMagnitude` (float, unauthored value `-inf`) is the gravitational acceleration in length units per squared second; `-inf` is standard gravity, 9.80665 metres per squared second.
@@ -1614,3 +1616,11 @@ The attributes of a `CadmpegSketch` prim have the prefix `cadmpeg:sketch:`. The 
 `centerlineEntities` lists the centerlines. `roleEntities`, `roleOwners`, `roleTypes`, and `roleIndices` state that one entity is a part of another, such as the center point of an arc. `solveState` is the state of the solver.
 
 An entity or constraint that the arrays cannot hold whole keeps the other members in the record encoding, in `entities` or `constraints`. `places` gives the positions and `data` the members.
+
+### 19.5 View prims
+
+A `CadmpegRecord` can have a child prim that a viewer shows. The writer adds the child only where the parent of the record has the coordinates of the record: the definition of the root prim, or the document when the root prim has no transform.
+
+The camera of a `savedView` record is a child `Camera` prim, and the record then has no `camera` member. The camera looks along the negative `z` axis of its transform. `focusDistance` is the distance from the eye to the target. A perspective camera has the vertical field of view `2 atan(verticalAperture / (2 focalLength))`. An orthographic camera shows the height `verticalAperture / 10` in stage units. `horizontalAperture` and `clippingRange` are for display, and the decoder does not read them. A camera that gives no line of sight, or whose `focusDistance` is not positive, gives up the record. A record that has a `camera` member uses it, and not the child prim.
+
+The accepted shape of a `cableRoute` record and the positions of a `motionTrace` record are a child `BasisCurves` prim with `type = "linear"` and `purpose = "guide"`. A route has one curve for each span. The width is the diameter of a round cable, the width of a ribbon, or 0.5 mm. The record holds the exact values, and the decoder does not read the child prim.
