@@ -346,7 +346,7 @@ pub trait EntitySchema: sealed::Entity + Serialize + rewrite::typed::RewriteIden
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        self.visit_typed_references(ctx, &mut |target, _| visitor(target))
+        EntitySchema::visit_typed_references(self, ctx, &mut |target, _| visitor(target))
     }
 
     /// Visit borrowed typed references together with the expected target kind.

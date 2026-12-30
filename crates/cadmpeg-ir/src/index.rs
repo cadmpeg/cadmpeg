@@ -183,6 +183,7 @@ impl IdentityOwner {
     fn neutral<T: EntitySchema>(_: &T) -> Self {
         Self {
             native: false,
+            staged_native: false,
             kind: Some(T::KIND),
         }
     }
@@ -638,7 +639,7 @@ macro_rules! define_model_index {
             /// Whether the arena of `kind` holds `identity`.
             pub fn contains_kind(&self, identity: &str, kind: EntityKind) -> bool {
                 $(if kind == <$element as EntitySchema>::KIND {
-                    return lookup_identity(&self.ir.$lookup_home.$lookup, &self.$lookup, identity, &StandardIndex).is_some();
+                    return self.$lookup(identity, StandardIndex).is_some();
                 })*
                 false
             }
