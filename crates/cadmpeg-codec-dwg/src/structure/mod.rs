@@ -8,6 +8,8 @@
 //! dictionaries, extension dictionaries, `XRECORD` payloads, `EED`, and
 //! reactors.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod blocks;
 pub(crate) mod layers;
 pub(crate) mod layouts;

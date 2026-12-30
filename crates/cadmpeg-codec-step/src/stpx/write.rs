@@ -20,6 +20,8 @@
 //! records. BO-Model XML omits Domain Model semantic PMI and charges
 //! `step/pmi.annotation-not-written` for each omitted annotation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
@@ -182,7 +184,7 @@ pub(crate) fn write_stpx_package(
         }
     }
 
-    let plan = plan_product_structure(ir, opts);
+    let plan = plan_product_structure(ir, opts)?;
     let mut member_entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut part_files: BTreeMap<ProductDefinitionId, LinkedFile> = BTreeMap::new();
     let mut face_targets: HashMap<FaceId, ResolvedMemberTarget> = HashMap::new();
@@ -219,7 +221,9 @@ pub(crate) fn write_stpx_package(
             continue;
         }
 
-        file_counter += 1;
+        file_counter = file_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX file counter overflow"))?;
         let df_uid = format!("df-{file_counter}");
         let egm_uid = format!("egm-{file_counter}");
         let fli_uid = format!("fli-{file_counter}");
@@ -229,7 +233,7 @@ pub(crate) fn write_stpx_package(
         let preferred_path = ext_doc
             .and_then(|d| d.path.as_ref())
             .map(NonBlankString::as_str);
-        let member_path = allocate_member_path(preferred_path, def, &mut used_paths);
+        let member_path = allocate_member_path(preferred_path, def, &mut used_paths)?;
         let basename = member_path
             .rsplit('/')
             .next()
@@ -340,7 +344,7 @@ pub(crate) fn write_stpx_package(
         },
         losses: &mut losses,
         pmi_edition_losses_recorded,
-    });
+    })?;
 
     let bytes = if opts.xml.standalone_xml {
         xml_doc.into_bytes()
@@ -447,7 +451,7 @@ struct ProductPlan {
     occ_uid_by_idx: Vec<String>,
 }
 
-fn plan_product_structure(ir: &CadIr, _opts: &StepWriteOptions) -> ProductPlan {
+fn plan_product_structure(ir: &CadIr, _opts: &StepWriteOptions) -> Result<ProductPlan, CodecError> {
     let defs = &ir.model.product_definitions;
     let mut def_idx_by_id = HashMap::with_capacity(defs.len());
     for (idx, def) in defs.iter().enumerate() {
@@ -503,7 +507,9 @@ fn plan_product_structure(ir: &CadIr, _opts: &StepWriteOptions) -> ProductPlan {
 
     let mut used_uids: BTreeSet<String> = BTreeSet::new();
     for (seq, &idx) in ordered_defs.iter().enumerate() {
-        let ordinal = seq + 1;
+        let ordinal = seq
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX product ordinal overflow"))?;
         let def = &defs[idx];
         let base = def
             .part_number
@@ -511,13 +517,13 @@ fn plan_product_structure(ir: &CadIr, _opts: &StepWriteOptions) -> ProductPlan {
             .or(def.source_name.as_deref())
             .or(def.label.as_deref())
             .map_or_else(|| format!("item-{ordinal}"), |s| sanitize_xml_id(s, "item"));
-        part_uid_by_idx[idx] = unique_uid(&format!("p-{base}"), &mut used_uids);
-        pv_uid_by_idx[idx] = unique_uid(&format!("pv-{base}"), &mut used_uids);
-        pvv_uid_by_idx[idx] = unique_uid(&format!("pvv-{base}"), &mut used_uids);
-        occ_uid_by_idx[idx] = unique_uid(&format!("occ-{base}"), &mut used_uids);
+        part_uid_by_idx[idx] = unique_uid(&format!("p-{base}"), &mut used_uids)?;
+        pv_uid_by_idx[idx] = unique_uid(&format!("pv-{base}"), &mut used_uids)?;
+        pvv_uid_by_idx[idx] = unique_uid(&format!("pvv-{base}"), &mut used_uids)?;
+        occ_uid_by_idx[idx] = unique_uid(&format!("occ-{base}"), &mut used_uids)?;
     }
 
-    ProductPlan {
+    Ok(ProductPlan {
         ordered_defs,
         is_assembly,
         def_idx_by_id,
@@ -525,7 +531,7 @@ fn plan_product_structure(ir: &CadIr, _opts: &StepWriteOptions) -> ProductPlan {
         pv_uid_by_idx,
         pvv_uid_by_idx,
         occ_uid_by_idx,
-    }
+    })
 }
 
 struct LinkedFile {
@@ -565,7 +571,7 @@ struct XmlRenderInput<'a> {
     pmi_edition_losses_recorded: bool,
 }
 
-fn render_xml_document(input: XmlRenderInput<'_>) -> String {
+fn render_xml_document(input: XmlRenderInput<'_>) -> Result<String, CodecError> {
     let XmlRenderInput {
         ir,
         profile,
@@ -752,8 +758,12 @@ fn render_xml_document(input: XmlRenderInput<'_>) -> String {
                 let Some(&child_idx) = plan.def_idx_by_id.get(&occ.prototype) else {
                     continue;
                 };
-                nauo_counter += 1;
-                ct_counter += 1;
+                nauo_counter = nauo_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("STPX occurrence counter overflow"))?;
+                ct_counter = ct_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("STPX transform counter overflow"))?;
                 let rel_uid = format!("nauo-{nauo_counter}");
                 let rel_id = occ
                     .name
@@ -882,14 +892,14 @@ fn render_xml_document(input: XmlRenderInput<'_>) -> String {
         StpxWriteProfile::DomainModel => {
             if !pmi_edition_losses_recorded && schema::edition_supports_semantic_pmi(schema_version)
             {
-                render_domain_model_pmi(&mut out, ir, pmi_targets, losses);
+                render_domain_model_pmi(&mut out, ir, pmi_targets, losses)?;
             }
         }
     }
 
     writeln!(out, r"  </DataContainer>").ok();
     writeln!(out, r"</n0:Uos>").ok();
-    out
+    Ok(out)
 }
 
 fn render_header(
@@ -1134,8 +1144,11 @@ impl PmiEmitter<'_> {
         }
     }
 
-    fn write_eer(&mut self, indent: &str, target: &TargetRef) {
-        self.eer_counter += 1;
+    fn write_eer(&mut self, indent: &str, target: &TargetRef) -> Result<(), CodecError> {
+        self.eer_counter = self
+            .eer_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX element reference counter overflow"))?;
         let eer_uid = format!("eer-{}", self.eer_counter);
         writeln!(
             self.out,
@@ -1184,19 +1197,23 @@ impl PmiEmitter<'_> {
             }
         }
         writeln!(self.out, r"{indent}</ExternalElementReference>").ok();
+        Ok(())
     }
 
-    fn ensure_shape_element(&mut self, target: TargetRef) -> String {
+    fn ensure_shape_element(&mut self, target: TargetRef) -> Result<String, CodecError> {
         if let Some(existing) = self.shape_uid_by_target.get(&target) {
-            return existing.clone();
+            return Ok(existing.clone());
         }
-        self.shape_counter += 1;
+        self.shape_counter = self
+            .shape_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX shape element counter overflow"))?;
         let se_uid = format!("se-{}", self.shape_counter);
         writeln!(self.out, r#"    <ShapeElement uid="{se_uid}">"#).ok();
-        self.write_eer("      ", &target);
+        self.write_eer("      ", &target)?;
         writeln!(self.out, r"    </ShapeElement>").ok();
         self.shape_uid_by_target.insert(target, se_uid.clone());
-        se_uid
+        Ok(se_uid)
     }
 }
 
@@ -1205,9 +1222,9 @@ fn render_domain_model_pmi(
     ir: &CadIr,
     lookup: &PmiTargetLookup<'_>,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     if ir.model.pmi.is_empty() {
-        return;
+        return Ok(());
     }
 
     let mut datums: Vec<&PmiAnnotation> = Vec::new();
@@ -1256,7 +1273,7 @@ fn render_domain_model_pmi(
         let mut uids = Vec::new();
         for t in &ann.targets {
             if let Some(tr) = emitter.resolve_target(&ann.id, &t.entity) {
-                uids.push(emitter.ensure_shape_element(tr));
+                uids.push(emitter.ensure_shape_element(tr)?);
             }
         }
         diam_shape_uids.push((idx, uids));
@@ -1266,7 +1283,7 @@ fn render_domain_model_pmi(
         let mut uids = Vec::new();
         for t in &ann.targets {
             if let Some(tr) = emitter.resolve_target(&ann.id, &t.entity) {
-                uids.push(emitter.ensure_shape_element(tr));
+                uids.push(emitter.ensure_shape_element(tr)?);
             }
         }
         pos_shape_uids.push((idx, uids));
@@ -1292,7 +1309,10 @@ fn render_domain_model_pmi(
                 )));
             continue;
         };
-        emitter.datum_counter += 1;
+        emitter.datum_counter = emitter
+            .datum_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX datum counter overflow"))?;
         let dat_uid = format!("dat-{}", emitter.datum_counter);
         writeln!(emitter.out, r#"    <Datum uid="{dat_uid}">"#).ok();
         writeln!(
@@ -1313,11 +1333,14 @@ fn render_domain_model_pmi(
 
         for t in &ann.targets {
             if let Some(tr) = emitter.resolve_target(&ann.id, &t.entity) {
-                emitter.datum_feat_counter += 1;
+                emitter.datum_feat_counter = emitter
+                    .datum_feat_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("STPX datum feature counter overflow"))?;
                 let df_uid = format!("df-feat-{}", emitter.datum_feat_counter);
                 writeln!(emitter.out, r#"    <DatumFeature uid="{df_uid}">"#).ok();
                 writeln!(emitter.out, r#"      <OfDatum uidRef="{dat_uid}"/>"#).ok();
-                emitter.write_eer("      ", &tr);
+                emitter.write_eer("      ", &tr)?;
                 writeln!(emitter.out, r"    </DatumFeature>").ok();
             }
         }
@@ -1351,7 +1374,10 @@ fn render_domain_model_pmi(
         if missing_datum || emitted_refs.is_empty() {
             continue;
         }
-        emitter.ds_counter += 1;
+        emitter.ds_counter = emitter
+            .ds_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX datum system counter overflow"))?;
         let ds_uid = format!("ds-{}", emitter.ds_counter);
         writeln!(emitter.out, r#"    <DatumSystem uid="{ds_uid}">"#).ok();
         if let Some(name) = ann.name.as_deref() {
@@ -1414,7 +1440,10 @@ fn render_domain_model_pmi(
                 )));
             continue;
         }
-        emitter.dim_counter += 1;
+        emitter.dim_counter = emitter
+            .dim_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX dimension counter overflow"))?;
         let dim_uid = format!("dim-{}", emitter.dim_counter);
         writeln!(emitter.out, r#"    <DiameterSize uid="{dim_uid}">"#).ok();
         if let Some(name) = ann.name.as_deref() {
@@ -1530,7 +1559,10 @@ fn render_domain_model_pmi(
                 ann.id
             )));
         }
-        emitter.gt_counter += 1;
+        emitter.gt_counter = emitter
+            .gt_counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX geometric tolerance counter overflow"))?;
         let gt_uid = format!("gt-{}", emitter.gt_counter);
         writeln!(emitter.out, r#"    <PositionTolerance uid="{gt_uid}">"#).ok();
         if let Some(name) = ann.name.as_deref() {
@@ -1606,6 +1638,7 @@ fn render_domain_model_pmi(
         }
         writeln!(emitter.out, r"    </PositionTolerance>").ok();
     }
+    Ok(())
 }
 
 fn diameter_geometry_type(ir: &CadIr, ann: &PmiAnnotation) -> &'static str {
@@ -1854,7 +1887,7 @@ fn allocate_member_path(
     preferred: Option<&str>,
     def: &ProductDefinition,
     used: &mut BTreeSet<String>,
-) -> String {
+) -> Result<String, CodecError> {
     let base_path = preferred
         .map(str::trim)
         .filter(|path| is_safe_relative_path(path) && has_part21_extension(path))
@@ -1875,19 +1908,21 @@ fn allocate_member_path(
         );
 
     if used.insert(base_path.clone()) {
-        return base_path;
+        return Ok(base_path);
     }
     let (stem, ext) = match base_path.rsplit_once('.') {
         Some((s, e)) => (s, format!(".{e}")),
         None => (base_path.as_str(), ".stp".to_owned()),
     };
-    let mut counter = 2usize;
+    let mut counter = 2_usize;
     loop {
         let candidate = format!("{stem}_{counter}{ext}");
         if used.insert(candidate.clone()) {
-            return candidate;
+            return Ok(candidate);
         }
-        counter += 1;
+        counter = counter
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX member path counter overflow"))?;
     }
 }
 
@@ -1957,17 +1992,19 @@ fn sanitize_xml_id(raw: &str, fallback: &str) -> String {
     }
 }
 
-fn unique_uid(base: &str, used: &mut BTreeSet<String>) -> String {
+fn unique_uid(base: &str, used: &mut BTreeSet<String>) -> Result<String, CodecError> {
     if used.insert(base.to_owned()) {
-        return base.to_owned();
+        return Ok(base.to_owned());
     }
-    let mut n = 2usize;
+    let mut n = 2_usize;
     loop {
         let candidate = format!("{base}-{n}");
         if used.insert(candidate.clone()) {
-            return candidate;
+            return Ok(candidate);
         }
-        n += 1;
+        n = n
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("STPX UID counter overflow"))?;
     }
 }
 

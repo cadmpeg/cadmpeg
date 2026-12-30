@@ -2,6 +2,8 @@
 //! Bounded extraction of `AutoCAD` `.dwg` preview, summary, and application
 //! metadata sections (`AcDb:Preview`, `AcDb:SummaryInfo`, `AcDb:AppInfo`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -630,7 +632,9 @@ fn extract_preview_payload(
             let palette_entries = if colors_used != 0 {
                 colors_used
             } else if bit_count > 0 && bit_count <= 8 {
-                1_u32 << u32::from(bit_count)
+                1_u32.checked_shl(u32::from(bit_count)).ok_or_else(|| {
+                    CodecError::Malformed("preview bmp palette shift overflow".into())
+                })?
             } else {
                 0
             };

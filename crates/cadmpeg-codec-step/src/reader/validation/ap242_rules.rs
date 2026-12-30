@@ -11,6 +11,7 @@
 //! directly against Part 21 MIM instances; missing mappings, empty
 //! populations, unsupported checks, and unevaluated checks are reported as
 //! distinct [`RuleOutcome`] variants.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -451,18 +452,28 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
-    let mut local_constraints_tracked = 0;
-    let mut global_rules_tracked = 0;
-    let mut dependency_edges_tracked = 0;
+    let mut local_constraints_tracked: usize = 0;
+    let mut global_rules_tracked: usize = 0;
+    let mut dependency_edges_tracked: usize = 0;
     for descriptor in RULE_CATALOG {
         if !descriptor.editions.contains(&edition) {
             continue;
         }
         match descriptor.layer {
-            RuleLayer::MimLocal => local_constraints_tracked += 1,
-            RuleLayer::MimGlobal | RuleLayer::ArmMappedToMim => global_rules_tracked += 1,
+            RuleLayer::MimLocal => {
+                local_constraints_tracked = local_constraints_tracked
+                    .checked_add(1)
+                    .unwrap_or(local_constraints_tracked);
+            }
+            RuleLayer::MimGlobal | RuleLayer::ArmMappedToMim => {
+                global_rules_tracked = global_rules_tracked
+                    .checked_add(1)
+                    .unwrap_or(global_rules_tracked);
+            }
         }
-        dependency_edges_tracked += descriptor.dependencies.len();
+        dependency_edges_tracked = dependency_edges_tracked
+            .checked_add(descriptor.dependencies.len())
+            .unwrap_or(dependency_edges_tracked);
     }
     EditionCatalogInfo {
         edition,
@@ -848,17 +859,26 @@ pub(super) fn collect_refs_bounded(value: &Value, budget: TraversalBudget) -> BT
         if visits >= budget.max_visits || depth > budget.max_depth {
             break;
         }
-        visits += 1;
+        visits = match visits.checked_add(1) {
+            Some(next) => next,
+            None => break,
+        };
         match current {
             Value::Reference(id) => {
                 out.insert(*id);
             }
             Value::List(values) => {
-                for item in values {
-                    stack.push((item, depth + 1));
+                if let Some(next_depth) = depth.checked_add(1) {
+                    for item in values {
+                        stack.push((item, next_depth));
+                    }
                 }
             }
-            Value::Typed(_, inner) => stack.push((inner.as_ref(), depth + 1)),
+            Value::Typed(_, inner) => {
+                if let Some(next_depth) = depth.checked_add(1) {
+                    stack.push((inner.as_ref(), next_depth));
+                }
+            }
             _ => {}
         }
     }

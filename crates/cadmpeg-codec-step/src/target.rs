@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP target resolution and export reporting.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -886,8 +888,12 @@ pub(crate) fn recover_tolerant_edges_overlay(
     subset.tolerances = ir.tolerances;
     let mut candidate_edge_ids =
         HashSet::with_capacity_and_hasher(candidate_ordinals.len(), FastBuildHasher::default());
-    let mut vertex_ids =
-        HashSet::with_capacity_and_hasher(candidate_ordinals.len() * 2, FastBuildHasher::default());
+    let mut vertex_ids = match candidate_ordinals.len().checked_mul(2_usize) {
+        Some(vertex_cap) => {
+            HashSet::with_capacity_and_hasher(vertex_cap, FastBuildHasher::default())
+        }
+        None => HashSet::with_hasher(FastBuildHasher::default()),
+    };
     let mut replaced_pairs = Vec::with_capacity(prep.replaced.len());
     subset.geometry.edges.reserve(candidate_ordinals.len());
     for (doc_ordinal, &orig_ordinal) in candidate_ordinals.iter().enumerate() {

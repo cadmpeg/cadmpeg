@@ -2,6 +2,8 @@
 //! Maps `HATCH` (`0x4E`) and `MPOLYGON` boundary paths to exact CADIR wire bodies
 //! in WCS millimetres without duplicating referenced entity geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::any::Any;
 use std::f64::consts::TAU;
 
@@ -13,8 +15,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::entities::curves::map::{
     append_bulge_segment, bump_count, named_wire_ids, push_arc_edge, push_closed_circle_edge,
-    push_ellipse_edge, push_line_edge, push_nurbs_edge, push_wire, source_assoc, ArcEdgeSpec,
-    BulgeSegmentSpec, MapContext,
+    push_ellipse_edge, push_line_edge, push_nurbs_edge, push_wire, source_assoc, wrap_next_index,
+    ArcEdgeSpec, BulgeSegmentSpec, MapContext,
 };
 use crate::entities::curves::spline::{
     interpolate_fit_spline, ocs_spline_to_wcs_mm, OcsSplineSpec,
@@ -158,10 +160,15 @@ fn collect_poly_loop_edges(
     if n < 2 {
         return;
     }
-    let segs = if closed { n } else { n - 1 };
-    for i in 0..segs {
-        let a = vertices[i];
-        let b = vertices[(i + 1) % n];
+    let Some(open_segs) = n.checked_sub(1) else {
+        return;
+    };
+    let segs = if closed { n } else { open_segs };
+    for (i, &a) in vertices.iter().take(segs).enumerate() {
+        let Some(next) = wrap_next_index(i, n) else {
+            return;
+        };
+        let b = vertices[next];
         if let Some(eid) = append_bulge_segment(
             ctx.ir,
             plane.key,
@@ -220,14 +227,14 @@ fn map_hatch_edge(
             );
             let (ax, ay, az) = space::arbitrary_axis_frame(extrusion);
             let (axis, u, v, t0, t1) = if *ccw {
-                let sweep = (*end_angle - *start_angle).rem_euclid(TAU);
-                let s0 = start_angle.rem_euclid(TAU);
+                let sweep = f64::rem_euclid(*end_angle - *start_angle, TAU);
+                let s0 = f64::rem_euclid(*start_angle, TAU);
                 (az, ax, ay, s0, s0 + sweep)
             } else {
                 let neg_az = [-az[0], -az[1], -az[2]];
                 let neg_ay = [-ay[0], -ay[1], -ay[2]];
-                let sweep = (*start_angle - *end_angle).rem_euclid(TAU);
-                let s0 = (-*start_angle).rem_euclid(TAU);
+                let sweep = f64::rem_euclid(*start_angle - *end_angle, TAU);
+                let s0 = f64::rem_euclid(-*start_angle, TAU);
                 (neg_az, ax, neg_ay, s0, s0 + sweep)
             };
             let Ok(circle) = CircleCurve::try_new(
@@ -301,7 +308,7 @@ fn map_hatch_edge(
             ) else {
                 return Ok(None);
             };
-            let span = (*end_param - *start_param).rem_euclid(TAU);
+            let span = f64::rem_euclid(*end_param - *start_param, TAU);
             let range = if span == 0.0 || (span - TAU).abs() <= FULL_TURN_TOL_RAD {
                 None
             } else {
@@ -313,7 +320,7 @@ fn map_hatch_edge(
                 let eff_span = if *ccw {
                     span
                 } else {
-                    (*start_param - *end_param).rem_euclid(TAU)
+                    f64::rem_euclid(*start_param - *end_param, TAU)
                 };
                 Some([t0, t0 + eff_span])
             };

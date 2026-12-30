@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion operands and native profile selections.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 
@@ -545,7 +546,15 @@ fn surface_extent<'a>(
             }
             let least = profile()
                 .and_then(|(frame, curves)| {
-                    let gap = distance_to(to, &frame, travel)? - distance_to(from, &frame, travel)?;
+                    let to_form = distance_to(to, &frame, travel)?;
+                    let from_form = distance_to(from, &frame, travel)?;
+                    let gap = LinearForm {
+                        constant: to_form.constant - from_form.constant,
+                        slope: [
+                            to_form.slope[0] - from_form.slope[0],
+                            to_form.slope[1] - from_form.slope[1],
+                        ],
+                    };
                     let [least, _] = gap.range_over(curves)?;
                     Some(least)
                 })

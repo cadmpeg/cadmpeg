@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored derived-body source operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -130,12 +131,16 @@ impl Shape {
         }
     }
 
-    fn source_len(self) -> usize {
-        self.header_len() + self.source_stamps * stamp::LEN + source_field::LEN
+    fn source_len(self) -> Option<usize> {
+        self.header_len()
+            .checked_add(self.source_stamps.checked_mul(stamp::LEN)?)?
+            .checked_add(source_field::LEN)
     }
 
-    fn component_len(self) -> usize {
-        self.header_len() + fields::LEN + if self.suffix { suffix::LEN } else { 0 }
+    fn component_len(self) -> Option<usize> {
+        self.header_len()
+            .checked_add(fields::LEN)?
+            .checked_add(if self.suffix { suffix::LEN } else { 0 })
     }
 }
 
@@ -266,7 +271,7 @@ pub(crate) fn operands<'a>(
     transforms: &'a [PmDcTransform],
 ) -> Option<(&'a PmDcFeatureProperty, &'a PmDcTransform)> {
     let shape = Shape::of(feature.save_version_major)?;
-    let (source_len, component_len) = (shape.source_len(), shape.component_len());
+    let (source_len, component_len) = (shape.source_len()?, shape.component_len()?);
     let slots = feature.properties.references();
     if feature.properties.marker() != 2
         || slots.len() != 3

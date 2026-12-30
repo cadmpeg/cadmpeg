@@ -3,6 +3,8 @@
 //! DXF group decoding, named `dwg:proxies` native records (including unparsed
 //! custom classes `>= 500`), and proxy-graphics extraction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod graphics;
 
 use std::collections::BTreeMap;
@@ -272,7 +274,10 @@ fn decode_proxy_dxf_groups(
             DxfValType::Binary => match dat.read_bs() {
                 Ok(len_u16) => {
                     let len = usize::from(len_u16);
-                    if dat.skip_bits(len * 8).is_err() {
+                    let Some(skip_len) = len.checked_mul(8) else {
+                        break;
+                    };
+                    if dat.skip_bits(skip_len).is_err() {
                         break;
                     }
                     ProxyDxfValue::BinaryLen(len)
@@ -281,7 +286,10 @@ fn decode_proxy_dxf_groups(
             },
             DxfValType::Handle => {
                 let h = objids.get(objid_cursor).copied().unwrap_or(0);
-                objid_cursor += 1;
+                let Some(next_cursor) = objid_cursor.checked_add(1) else {
+                    break;
+                };
+                objid_cursor = next_cursor;
                 ProxyDxfValue::Handle(h)
             }
             DxfValType::Invalid => break,
@@ -385,8 +393,7 @@ pub(crate) fn apply_proxies(
                     .preview
                     .len()
                     .checked_mul(64)
-                    .unwrap_or(MAX_PG_WORK)
-                    .clamp(65_536, MAX_PG_WORK);
+                    .map_or(MAX_PG_WORK, |work| work.clamp(65_536, MAX_PG_WORK));
                 let pg_work = WorkBudget::new(pg_budget);
                 let sum = graphics::decode_proxy_graphics(
                     graphics::ProxyGraphicsInput {
@@ -403,10 +410,15 @@ pub(crate) fn apply_proxies(
                     ir,
                 );
                 if sum.malformed {
-                    malformed_graphics += 1;
+                    malformed_graphics = malformed_graphics.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("malformed proxy count overflow".to_owned())
+                    })?;
                 }
                 for (op, cnt) in &sum.unsupported_opcodes {
-                    *unsupported_totals.entry(*op).or_insert(0) += cnt;
+                    let entry = unsupported_totals.entry(*op).or_insert(0);
+                    *entry = entry.checked_add(*cnt).ok_or_else(|| {
+                        CodecError::Malformed("unsupported proxy opcode count overflow".to_owned())
+                    })?;
                 }
                 Some(sum)
             } else {

@@ -7,6 +7,8 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::queries::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, ReachedIds, UsedRecord,
 };
@@ -145,7 +147,15 @@ pub(crate) enum Open {
     Rule,
 }
 
+#[cfg(test)]
 fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
+    wants_checked(records, outcome).expect("history body wants fit usize")
+}
+
+fn wants_checked(
+    records: &[FeatureHistoryState],
+    outcome: &mut Outcome,
+) -> Result<Vec<Want>, CodecError> {
     let mut wants = Vec::new();
     for (record, state) in records.iter().enumerate() {
         let role = match state.kind.as_str() {
@@ -165,7 +175,9 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
         let Some(ordinal) = ordinal else {
             continue;
         };
-        outcome.requested += 1;
+        outcome.requested = outcome.requested.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor requested history body count overflows")
+        })?;
         wants.push(Want {
             index: wants.len(),
             record,
@@ -177,9 +189,10 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
             stated: false,
         });
     }
-    wants
+    Ok(wants)
 }
 
+#[cfg(test)]
 fn result_requests(
     records: &[FeatureHistoryState],
     index: &super::history_states::StateIndex,
@@ -187,6 +200,17 @@ fn result_requests(
     requested: &mut Vec<Want>,
     outcome: &mut Outcome,
 ) {
+    result_requests_checked(records, index, step_effects, requested, outcome)
+        .expect("history body requests fit usize");
+}
+
+fn result_requests_checked(
+    records: &[FeatureHistoryState],
+    index: &super::history_states::StateIndex,
+    step_effects: &BTreeMap<String, StepEffect>,
+    requested: &mut Vec<Want>,
+    outcome: &mut Outcome,
+) -> Result<(), CodecError> {
     for (record, row) in records.iter().enumerate() {
         if row.binding != Binding::Bound || creates_body(&row.kind) || row.kind == SPLIT_TAG {
             continue;
@@ -224,8 +248,11 @@ fn result_requests(
                 || row.result_key.is_some()
                 || (row.body_key.is_none() && (made || changed)),
         });
-        outcome.requested += 1;
+        outcome.requested = outcome.requested.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor requested history body count overflows")
+        })?;
     }
+    Ok(())
 }
 
 fn bound(
@@ -234,7 +261,9 @@ fn bound(
     records: &[FeatureHistoryState],
 ) -> Result<Vec<Want>, CodecError> {
     for want in wants.split_off(wants.len().min(MAX_HISTORY_BODIES)) {
-        built.outcome.bounded += 1;
+        built.outcome.bounded = built.outcome.bounded.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor bounded history body count overflows")
+        })?;
         built.give_up(&want, Unbuilt::Bounded, records)?;
     }
     Ok(wants)
@@ -249,14 +278,14 @@ pub(crate) fn build(
     nodes: &[super::node::Node],
 ) -> Result<Built, CodecError> {
     let mut built = Built::default();
-    let mut requested = wants(records, &mut built.outcome);
-    result_requests(
+    let mut requested = wants_checked(records, &mut built.outcome)?;
+    result_requests_checked(
         records,
         &closed.index,
         step_effects,
         &mut requested,
         &mut built.outcome,
-    );
+    )?;
     let bases = requested
         .iter()
         .filter(|want| want.role == Role::Base)
@@ -264,7 +293,13 @@ pub(crate) fn build(
         .collect::<Vec<_>>();
     let mut wants = bound(requested, &mut built, records)?;
     let Ok(header) = carrier.header.as_ref() else {
-        built.outcome.undecoded += wants.len();
+        built.outcome.undecoded = built
+            .outcome
+            .undecoded
+            .checked_add(wants.len())
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor undecoded history body count overflows")
+            })?;
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
@@ -274,7 +309,13 @@ pub(crate) fn build(
         return Ok(built);
     }
     let Some(source) = closed.stream() else {
-        built.outcome.undecoded += wants.len();
+        built.outcome.undecoded = built
+            .outcome
+            .undecoded
+            .checked_add(wants.len())
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor undecoded history body count overflows")
+            })?;
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
@@ -377,7 +418,12 @@ pub(crate) fn build(
                         } else {
                             keep = true;
                             built.held.push(body);
-                            built.outcome.built += 1;
+                            built.outcome.built =
+                                built.outcome.built.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor built history body count overflows",
+                                    )
+                                })?;
                             continue;
                         }
                     }
@@ -385,12 +431,37 @@ pub(crate) fn build(
                     Err(why) => why,
                 };
                 match why {
-                    Unbuilt::Bounded | Unbuilt::ResourceBounded(_) => built.outcome.bounded += 1,
-                    Unbuilt::Undecoded | Unbuilt::Unsolved | Unbuilt::Ambiguous => {
-                        built.outcome.undecoded += 1;
+                    Unbuilt::Bounded | Unbuilt::ResourceBounded(_) => {
+                        built.outcome.bounded =
+                            built.outcome.bounded.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor bounded history body count overflows",
+                                )
+                            })?;
                     }
-                    Unbuilt::NotClosed(open) => built.outcome.open[open.slot()] += 1,
-                    Unbuilt::Unlinked => built.outcome.unlinked += 1,
+                    Unbuilt::Undecoded | Unbuilt::Unsolved | Unbuilt::Ambiguous => {
+                        built.outcome.undecoded =
+                            built.outcome.undecoded.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor undecoded history body count overflows",
+                                )
+                            })?;
+                    }
+                    Unbuilt::NotClosed(open) => {
+                        let slot = open.slot();
+                        built.outcome.open[slot] =
+                            built.outcome.open[slot].checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("Inventor open history body count overflows")
+                            })?;
+                    }
+                    Unbuilt::Unlinked => {
+                        built.outcome.unlinked =
+                            built.outcome.unlinked.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor unlinked history body count overflows",
+                                )
+                            })?;
+                    }
                 }
                 built.give_up(want, why, records)?;
             }
@@ -402,7 +473,9 @@ pub(crate) fn build(
     }
     for (index, want) in wants.iter().enumerate() {
         if !handled[index] {
-            built.outcome.undecoded += 1;
+            built.outcome.undecoded = built.outcome.undecoded.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor undecoded history body count overflows")
+            })?;
             built.give_up(want, Unbuilt::Undecoded, records)?;
         }
     }
@@ -461,8 +534,20 @@ fn release_current(
         Ok(())
     })?;
     built.unbuilt.retain(|(id, _, _)| !released.contains(id));
-    built.outcome.bounded -= released.len();
-    built.outcome.requested -= released.len();
+    built.outcome.bounded = built
+        .outcome
+        .bounded
+        .checked_sub(released.len())
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor released history body count exceeds bounded count")
+        })?;
+    built.outcome.requested = built
+        .outcome
+        .requested
+        .checked_sub(released.len())
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor released history body count exceeds requested count")
+        })?;
     Ok(())
 }
 
@@ -581,17 +666,20 @@ fn closed(
     let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
         let [forward, reversed] = uses.entry(coedge.edge.as_str()).or_default();
-        *match coedge.sense {
+        let slot = match coedge.sense {
             Sense::Forward => forward,
             Sense::Reversed => reversed,
-        } += 1;
+        };
+        *slot = slot.checked_add(1).ok_or(Open::Edge)?;
         if coedge.radial_next == coedge.id {
             self_partnered.insert(coedge.edge.as_str());
         }
     }
     let sound = in_body(&geometry.edges, reached).all(|edge| {
         let [forward, reversed] = uses.get(edge.id.as_str()).copied().unwrap_or_default();
-        let count = forward + reversed;
+        let Some(count) = forward.checked_add(reversed) else {
+            return false;
+        };
         count == 2
             || (sheet && count == 1)
             || (!sheet && count > 2 && forward == reversed)

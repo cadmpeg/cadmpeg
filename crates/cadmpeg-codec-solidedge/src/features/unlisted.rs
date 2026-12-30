@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature objects and bodies that the feature list does not account for
 //! (`docs/formats/solidedge.md` §4.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -168,7 +169,7 @@ fn unlisted(
     types: &TypeTable,
     listed: &[Listed],
     apart: &[u32],
-) -> (BTreeMap<String, usize>, usize) {
+) -> (BTreeMap<String, Option<usize>>, Option<usize>) {
     let mut known: BTreeSet<u32> = apart.iter().copied().collect();
     known.extend(
         cluster
@@ -248,8 +249,8 @@ fn unlisted(
             }
         }
     }
-    let mut kinds = BTreeMap::new();
-    let mut procedural_count = 0_usize;
+    let mut kinds: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    let mut procedural_count: Option<usize> = Some(0);
     for object in cluster
         .objects()
         .filter(|object| !known.contains(&object.id))
@@ -260,9 +261,10 @@ fn unlisted(
             _ => continue,
         };
         if procedural.contains(&object.id) {
-            procedural_count += 1;
+            procedural_count = procedural_count.and_then(|count| count.checked_add(1));
         }
-        *kinds.entry(kind).or_insert(0) += 1;
+        let entry = kinds.entry(kind).or_insert(Some(0));
+        *entry = entry.and_then(|count| count.checked_add(1));
     }
     (kinds, procedural_count)
 }
@@ -279,13 +281,18 @@ pub(super) fn charge(
     if !omitted.is_empty() {
         let kinds = omitted
             .iter()
-            .map(|(kind, count)| format!("{count} {kind}"))
+            .map(|(kind, count)| match count {
+                Some(count) => format!("{count} {kind}"),
+                None => format!("more than usize::MAX {kind}"),
+            })
             .collect::<Vec<_>>()
             .join(", ");
-        let owner_note = if procedural_count > 0 {
-            format!("; {procedural_count} object(s) are held by a PROCEDURE part owner")
-        } else {
-            String::new()
+        let owner_note = match procedural_count {
+            Some(0) => String::new(),
+            Some(count) => {
+                format!("; {count} object(s) are held by a PROCEDURE part owner")
+            }
+            None => "; more than usize::MAX objects are held by a PROCEDURE part owner".to_owned(),
         };
         losses.push(SolidEdgeLossCode::FeatureUnlisted.note(format!(
             "the feature list omits feature objects that the document stores ({kinds}){owner_note}; \
