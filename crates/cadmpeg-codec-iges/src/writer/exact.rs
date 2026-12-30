@@ -145,7 +145,7 @@ pub(super) fn state_pcurves<'ir>(
             stated.geometry.pcurves.extend(pcurves);
         }
     }
-    Ok(Cow::Owned(stated))
+    Ok((Cow::Owned(stated), losses))
 }
 
 fn plane_pcurve(

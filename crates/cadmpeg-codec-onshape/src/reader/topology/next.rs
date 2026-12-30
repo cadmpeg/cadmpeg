@@ -673,9 +673,7 @@ fn read_face(
                 .and_then(|n| cost.checked_add(n))
         })
         .ok_or("the exact extent work count exceeds the limit")?;
-    *work = work
-        .checked_sub(cost)
-        .ok_or("the exact extent work budget is exhausted")?;
+    charge(work, Some(cost))?;
     let mut charted = Vec::new();
     let mut footprint = Vec::new();
     for lp in loops {
@@ -740,9 +738,7 @@ fn read_face(
             chart_segments.push((chart(start), chart(end)));
             footprint_segments.push((frame.project(start), frame.project(end)));
         }
-        *work = work
-            .checked_sub(chart_segments.len())
-            .ok_or("the exact extent work budget is exhausted")?;
+        charge(work, Some(chart_segments.len()))?;
         let order = chain(&chart_segments)?;
         charted.push((is_outer, Ring::new(&chart_segments, &order)?));
         footprint.push((is_outer, Ring::new(&footprint_segments, &order)?));
