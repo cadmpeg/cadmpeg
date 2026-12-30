@@ -49,14 +49,13 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         Some(variables) => variables.reconciled_points().points,
         None => BTreeMap::new(),
     };
-    let has_complete_trim_entities = definition
-        .trim_entities
-        .as_ref()
-        .is_some_and(|table| table.has_complete_bucket_frame());
+    let has_complete_trim_entities = definition.trim_entities.as_ref().is_some_and(
+        crate::feature::definitions::FeatureTrimEntityTable::has_complete_bucket_frame,
+    );
     let has_unique_trim_entities = definition
         .trim_entities
         .as_ref()
-        .is_some_and(|table| table.has_unique_external_ids());
+        .is_some_and(crate::feature::definitions::FeatureTrimEntityTable::has_unique_external_ids);
     let vertices = || {
         definition
             .trim_vertices
