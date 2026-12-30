@@ -1195,7 +1195,7 @@ fn validate_native_rejects_dangling_body_native_key() -> TestResult {
 
 #[test]
 fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> TestResult {
-    // 1. Malformed JSON fails NativeData::load with inventor/validate.native-records.
+    // 1. Malformed JSON fails NativeData::load with inventor/validate.native-arenas.
     let (ctx, token, mut ir) = empty_native_ir("part")?;
     ir.native.own_mut(token).set_arena(
         &ctx,
@@ -1208,10 +1208,10 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
     let findings = super::validate_native(&ctx, token, &ir)?;
     assert!(
         findings.iter().any(|f| {
-            f.rule.as_str() == "inventor/validate.native-records"
+            f.rule.as_str() == "inventor/validate.native-arenas"
                 && f.message.contains("am_dc_constraints")
         }),
-        "expected native-records finding for invalid am_dc_constraints JSON, got {findings:?}"
+        "expected native-arenas finding for invalid am_dc_constraints JSON, got {findings:?}"
     );
 
     // 2. Well-formed AssemblyConstraintRecord with no matching RSe record hits validate_history_and_am_dc.
