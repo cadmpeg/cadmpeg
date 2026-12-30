@@ -565,6 +565,30 @@ that gate.
   decode emits one `creo/curve.cross-section-body-opaque` with the row count.
 - Holes and rounds transfer typed operation definitions where their affected
   geometry, edge identities, radii, and extents resolve uniquely.
+- Stored `SpecTopolRefs.edge_refs` arrays supply input-edge picks when each
+  identifier joins exactly one visible or historical topology row with an
+  earlier generator. Historical references without portable names remain
+  native picks. Missing or ambiguous joins withhold the selection.
+- Complete labelled and positional `AllFeatur.contours` arrays supply a
+  round or chamfer input selection when stored `edge_refs` is unread. The
+  boundary comparison assumes an edge removed from exactly two faces, absent
+  from inserted boundaries, with no new edge shared by that pair. It charges
+  `creo/feature.blend-edges-inferred` once per selection. Truncated arrays,
+  unread count state, and unresolved historical joins withhold the selection
+  with `creo/feature.blend-edges-unresolved`. Repeated seam uses count one
+  face. Null inserted boundaries preserve the old face incidence.
+- Stored input references remain authoritative. A comparison that omits a
+  stored reference charges `creo/feature.blend-edges-conflict`. Additional
+  boundary edges can be chain members (DE-53). Affected rosters remain native
+  data; rounds and chamfers do not select their neighbors.
+  Synthetic tests cover closed edges and seams; public-file verification of
+  those cases remains open in DE-53.
+- Round radius dimensions and equal chamfer distance dimensions supply literal
+  constant sizes in millimetres. Quarter and half literals, half low-byte
+  replacements, and packed dimension owners are read. Conflicting stored sizes
+  stay unread with `creo/feature.blend-size-unresolved`. Equal chamfer setbacks
+  retain the dimension-scheme assumption. Unequal sets and distance-angle
+  schemes remain unresolved.
 - A generated round-table entry with no surface row of its own and no
   transferred carrier emits `creo/geometry.round-carrier-owner-unresolved`.
 - A round with a complete placed set of generated cylinder carriers transfers
