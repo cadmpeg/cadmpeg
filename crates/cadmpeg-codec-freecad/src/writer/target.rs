@@ -585,12 +585,12 @@ fn entry_names(
     namespace: &cadmpeg_ir::native::NativeNamespace,
     ids: &[String],
 ) -> Result<HashSet<String>, CodecError> {
-    if ids.is_empty() {
-        return Ok(HashSet::new());
-    }
     #[derive(serde::Deserialize)]
     struct Named {
         name: String,
+    }
+    if ids.is_empty() {
+        return Ok(HashSet::new());
     }
     let ids = ids.iter().map(String::as_str).collect::<HashSet<_>>();
     Ok(super::read_arena_each::<Named>(ctx, namespace, "entries")?

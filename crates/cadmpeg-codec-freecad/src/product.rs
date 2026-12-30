@@ -2498,6 +2498,12 @@ fn scale_property<'a>(
         single_parsed_value(property, "App::PropertyFloat", "Scale", "Float", |raw| {
             raw.parse::<f64>().ok().and_then(FiniteReal::new)
         })
+        .map_err(|_| {
+            CodecError::malformed(format_args!(
+                "product property {} has an invalid finite value for Scale",
+                property.id
+            ))
+        })
     }) {
         Stored::Absent => Stored::Read(restore_uniform.then_some([FiniteReal::ONE; 3].into())),
         Stored::Read(value) => Stored::Read(Some([value; 3].into())),
