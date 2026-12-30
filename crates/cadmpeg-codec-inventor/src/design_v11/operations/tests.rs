@@ -668,7 +668,7 @@ fn a_thread_without_a_standard_keeps_its_designation_and_class() {
     let operation::Operation::Hole(hole) = &mut record else {
         panic!("hole");
     };
-    hole.thread = Some(operands::HoleThreadFields {
+    hole.thread = Some(crate::feature::thread::HoleThreadFields {
         standard: None,
         designation: Some(cadmpeg_core::nonblank_literal!("M4")),
         class: Some(cadmpeg_core::nonblank_literal!("6H")),
