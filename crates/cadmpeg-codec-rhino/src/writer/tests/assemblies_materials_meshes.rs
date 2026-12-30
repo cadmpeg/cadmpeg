@@ -477,7 +477,13 @@ fn an_occurrence_placed_after_the_rollback_is_not_written() {
         ir.model.product_definitions = vec![part, root];
         ir.model.occurrences = placed
             .iter()
-            .map(|id| Occurrence::new(id.clone(), part_id.clone(), None))
+            .map(|id| {
+                Occurrence::new(
+                    id.clone(),
+                    part_id.clone(),
+                    Some(cadmpeg_ir::transform::Transform::identity()),
+                )
+            })
             .collect();
         cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &placed[1], built);
         ir.finalize();
