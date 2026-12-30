@@ -37,7 +37,7 @@ pub(in crate::validate) fn configuration_in_scope(
 ) -> bool {
     configurations
         .get(configuration)
-        .is_some_and(|listed| scope.is_none_or(|scope| listed.scope.as_str() == scope))
+        .is_some_and(|listed| listed.in_scope(scope))
 }
 
 /// Checks repeat `(key, configuration)` entries, configuration scope membership,

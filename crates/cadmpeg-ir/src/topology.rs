@@ -1279,10 +1279,15 @@ impl Loop {
     /// Ring neighbors of `coedge` when this loop owns it.
     #[must_use]
     pub fn ring_neighbors_of(&self, coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
-        if self.id != coedge.owner_loop {
+        let ring = self.coedges();
+        if !child_agrees(
+            self.id.as_str(),
+            coedge.id.as_str(),
+            coedge.owner_loop.as_str(),
+            ring.iter().map(CoedgeId::as_str),
+        ) {
             return None;
         }
-        let ring = self.coedges();
         let index = ring.iter().position(|item| item == &coedge.id)?;
         let next = ring.get((index + 1) % ring.len())?.clone();
         let previous = ring.get((index + ring.len() - 1) % ring.len())?.clone();

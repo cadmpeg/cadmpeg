@@ -7285,31 +7285,18 @@ fn curve_reference_span_inner(
 }
 
 struct ConstructionCurveIndex<'ir> {
-    procedural_surfaces: std::collections::HashMap<
-        &'ir cadmpeg_ir::ids::ProceduralSurfaceId,
-        &'ir cadmpeg_ir::geometry::ProceduralSurface,
-    >,
     support_curves: Vec<&'ir cadmpeg_ir::geometry::Curve>,
 }
 
 impl<'ir> ConstructionCurveIndex<'ir> {
     fn build(ir: &'ir CadIr) -> Self {
-        let procedural_surfaces = ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .map(|row| (&row.id, row))
-            .collect();
         let support_curves = ir
             .geometry
             .curves
             .iter()
             .filter(|curve| is_support_curve(curve))
             .collect();
-        Self {
-            procedural_surfaces,
-            support_curves,
-        }
+        Self { support_curves }
     }
 
     fn mark_curves(
@@ -7325,7 +7312,7 @@ impl<'ir> ConstructionCurveIndex<'ir> {
         else {
             return Ok(());
         };
-        let Some(procedural) = self.procedural_surfaces.get(construction).copied() else {
+        let Some(procedural) = lookup.records.procedural_surfaces(construction.as_str()) else {
             return Ok(());
         };
         let directrix = match procedural.definition() {

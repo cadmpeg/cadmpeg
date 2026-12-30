@@ -129,24 +129,7 @@ pub(crate) fn decode_advanced_brep(
     }
 
     // Wire radial_next cycles around each shared Edge.
-    let mut coedges_by_edge: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (ci, ce) in stage.coedges.iter().enumerate() {
-        if let Some(&ei) = stage.edge_pos_by_id.get(ce.edge.as_str()) {
-            coedges_by_edge.entry(ei).or_default().push(ci);
-        }
-    }
-    for indices in coedges_by_edge.values() {
-        let len = indices.len();
-        for pos in 0..len {
-            let cur = indices[pos];
-            let next_pos = pos
-                .checked_add(1)
-                .and_then(|v| v.checked_rem(len))
-                .unwrap_or(0);
-            let next_id = stage.coedges[indices[next_pos]].id.clone();
-            stage.coedges[cur].radial_next = next_id;
-        }
-    }
+    cadmpeg_ir::topology::radial_rings::link(&mut stage.coedges);
 
     let body_id = BodyId::mint(format!("ifc:model:body#{}", stage.tag))
         .map_err(|e| CodecError::malformed(format_args!("body id: {e}")))?;

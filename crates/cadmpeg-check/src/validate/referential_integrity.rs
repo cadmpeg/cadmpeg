@@ -1190,4 +1190,471 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn each_removed_domain_existence_check_is_reported_once_by_typed_walk() {
+        use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+        use cadmpeg_ir::assets::AssetId;
+        use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
+        use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+        use cadmpeg_ir::ids::{
+            AppearanceId, AttributeId, DrawingId, LayerId, OccurrenceId, PmiId, PointCloudId,
+            ProductDefinitionId, RegionId, ShellId, SubdId, TessellationId,
+        };
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::pmi::{
+            PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget,
+        };
+        use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+        use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+        use cadmpeg_ir::references::InstanceTarget;
+        use cadmpeg_ir::tessellation::{
+            Meshed, Tessellation, TessellationMesh, TessellationTextureAssignment,
+        };
+        use cadmpeg_ir::transform::Transform;
+
+        let check_once = |label: &str, owner: &str, missing: &str, edit: fn(&mut CadIr, &str)| {
+            let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+            edit(&mut ir, missing);
+            ir.finalize();
+            let report = crate::validate::validate_neutral(&ir).unwrap();
+            let matching: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| {
+                    finding.missing.as_deref() == Some(missing)
+                        && finding.entity.as_deref() == Some(owner)
+                })
+                .map(|finding| finding.rule.as_str())
+                .collect();
+            assert_eq!(
+                matching,
+                ["referential_integrity.unresolved-typed-reference"],
+                "{label}: expected exactly one typed-walk finding, got {:?}",
+                report.findings
+            );
+            assert!(
+                report.findings.iter().all(|finding| !matches!(
+                    finding.rule.as_str(),
+                    "presentation.unresolved-presentation-layer-parent"
+                        | "presentation.unresolved-presentation-layer-item"
+                        | "appearance_attributes.references-missing"
+                        | "pmi.unresolved-pmi-target"
+                        | "products.invalid-product-body-reference"
+                        | "geometry_payloads.references-missing-tessellation-texture-asset"
+                )),
+                "{label}: removed rule still fired: {:?}",
+                report.findings
+            );
+        };
+
+        let layer = "test:model:layer#1";
+        let add_layer = |ir: &mut CadIr, parent: Option<&str>, item: Option<PresentationItem>| {
+            let mut record = PresentationLayer::new(LayerId::mint(layer).unwrap(), "L".into());
+            record.parent = parent.map(|id| LayerId::mint(id).unwrap());
+            if let Some(item) = item {
+                record.items.insert(InstanceTarget::new(item));
+            }
+            ir.model.presentation_layers.push(record);
+        };
+        check_once(
+            "layer.parent",
+            layer,
+            "test:model:layer#missing",
+            |ir, id| {
+                let mut record = PresentationLayer::new(
+                    LayerId::mint("test:model:layer#1").unwrap(),
+                    "L".into(),
+                );
+                record.parent = Some(LayerId::mint(id).unwrap());
+                ir.model.presentation_layers.push(record);
+            },
+        );
+        for (label, missing, make_item) in [
+            (
+                "layer.body",
+                "test:model:body#missing",
+                (|id: &str| PresentationItem::Body {
+                    body: BodyId::mint(id).unwrap(),
+                }) as fn(&str) -> PresentationItem,
+            ),
+            ("layer.face", "test:model:face#missing", |id| {
+                PresentationItem::Face {
+                    face: FaceId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.edge", "test:model:edge#missing", |id| {
+                PresentationItem::Edge {
+                    edge: EdgeId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.vertex", "test:model:vertex#missing", |id| {
+                PresentationItem::Vertex {
+                    vertex: VertexId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.point", "test:model:point#missing", |id| {
+                PresentationItem::Point {
+                    point: PointId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.curve", "test:model:curve#missing", |id| {
+                PresentationItem::Curve {
+                    curve: CurveId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.surface", "test:model:surface#missing", |id| {
+                PresentationItem::Surface {
+                    surface: SurfaceId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.product", "test:model:product#missing", |id| {
+                PresentationItem::Product {
+                    product: ProductDefinitionId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.occurrence", "test:model:occurrence#missing", |id| {
+                PresentationItem::Occurrence {
+                    occurrence: OccurrenceId::mint(id).unwrap(),
+                }
+            }),
+            ("layer.pmi", "test:model:pmi#missing", |id| {
+                PresentationItem::Pmi {
+                    annotation: PmiId::mint(id).unwrap(),
+                }
+            }),
+            (
+                "layer.tessellation",
+                "test:model:tessellation#missing",
+                |id| PresentationItem::Tessellation {
+                    tessellation: TessellationId::mint(id).unwrap(),
+                },
+            ),
+            (
+                "layer.point_cloud",
+                "test:model:point-cloud#missing",
+                |id| PresentationItem::PointCloud {
+                    point_cloud: PointCloudId::mint(id).unwrap(),
+                },
+            ),
+        ] {
+            let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+            add_layer(&mut ir, None, Some(make_item(missing)));
+            ir.finalize();
+            let report = crate::validate::validate_neutral(&ir).unwrap();
+            let rules: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| {
+                    finding.missing.as_deref() == Some(missing)
+                        && finding.entity.as_deref() == Some(layer)
+                })
+                .map(|finding| finding.rule.as_str())
+                .collect();
+            assert_eq!(
+                rules,
+                ["referential_integrity.unresolved-typed-reference"],
+                "{label}: {rules:?}"
+            );
+        }
+
+        let binding = "test:model:appearance-binding#1";
+        let add_binding = |ir: &mut CadIr, target: AppearanceTarget| {
+            let appearance_id = AppearanceId::mint("test:model:appearance#1").unwrap();
+            ir.model.appearances.push(Appearance {
+                id: appearance_id.clone(),
+                name: None,
+                asset_guid: None,
+                library_id: None,
+                visual_guid: None,
+                physical_token: None,
+                schema: None,
+                category: None,
+                base_color: None,
+                properties: std::collections::BTreeMap::new(),
+                textures: Vec::new(),
+            });
+            ir.model.appearance_bindings.push(AppearanceBinding {
+                id: binding.try_into().unwrap(),
+                target: target.into(),
+                appearance: appearance_id,
+                precedence: None,
+                source_entity_id: None,
+                visible: None,
+                channels: std::collections::BTreeMap::new(),
+                native_ref: None,
+            });
+        };
+        for (label, missing, make_target) in [
+            (
+                "appearance.occurrence",
+                "test:model:occurrence#missing",
+                (|id: &str| AppearanceTarget::Occurrence(OccurrenceId::mint(id).unwrap()))
+                    as fn(&str) -> AppearanceTarget,
+            ),
+            (
+                "appearance.definition",
+                "test:model:product#missing",
+                |id| AppearanceTarget::Definition(ProductDefinitionId::mint(id).unwrap()),
+            ),
+        ] {
+            let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+            add_binding(&mut ir, make_target(missing));
+            ir.finalize();
+            let report = crate::validate::validate_neutral(&ir).unwrap();
+            let rules: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| {
+                    finding.missing.as_deref() == Some(missing)
+                        && finding.entity.as_deref() == Some(binding)
+                })
+                .map(|finding| finding.rule.as_str())
+                .collect();
+            assert_eq!(
+                rules,
+                ["referential_integrity.unresolved-typed-reference"],
+                "{label}: {rules:?}"
+            );
+        }
+
+        let attribute = "test:model:attribute#1";
+        for (label, missing, make_target) in [
+            (
+                "attr.shell",
+                "test:model:shell#missing",
+                (|id: &str| AttributeTarget::Shell(ShellId::mint(id).unwrap()))
+                    as fn(&str) -> AttributeTarget,
+            ),
+            ("attr.loop", "test:model:loop#missing", |id| {
+                AttributeTarget::Loop(LoopId::mint(id).unwrap())
+            }),
+            ("attr.region", "test:model:region#missing", |id| {
+                AttributeTarget::Region(RegionId::mint(id).unwrap())
+            }),
+            ("attr.surface", "test:model:surface#missing", |id| {
+                AttributeTarget::Surface(SurfaceId::mint(id).unwrap())
+            }),
+            ("attr.curve", "test:model:curve#missing", |id| {
+                AttributeTarget::Curve(CurveId::mint(id).unwrap())
+            }),
+            ("attr.point", "test:model:point#missing", |id| {
+                AttributeTarget::Point(PointId::mint(id).unwrap())
+            }),
+            (
+                "attr.tessellation",
+                "test:model:tessellation#missing",
+                |id| AttributeTarget::Tessellation(TessellationId::mint(id).unwrap()),
+            ),
+            ("attr.feature", "test:design:feature#missing", |id| {
+                AttributeTarget::Feature(FeatureId::mint(id).unwrap())
+            }),
+            ("attr.sketch", "test:design:sketch#missing", |id| {
+                AttributeTarget::Sketch(SketchId::mint(id).unwrap())
+            }),
+            ("attr.parameter", "test:design:parameter#missing", |id| {
+                AttributeTarget::Parameter(ParameterId::mint(id).unwrap())
+            }),
+            ("attr.product", "test:model:product#missing", |id| {
+                AttributeTarget::ProductDefinition(ProductDefinitionId::mint(id).unwrap())
+            }),
+            ("attr.occurrence", "test:model:occurrence#missing", |id| {
+                AttributeTarget::Occurrence(OccurrenceId::mint(id).unwrap())
+            }),
+            ("attr.pmi", "test:model:pmi#missing", |id| {
+                AttributeTarget::Pmi(PmiId::mint(id).unwrap())
+            }),
+            ("attr.drawing", "test:model:drawing#missing", |id| {
+                AttributeTarget::Drawing(DrawingId::mint(id).unwrap())
+            }),
+        ] {
+            let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+            ir.model.attributes.push(SourceAttribute::new(
+                AttributeId::mint(attribute).unwrap(),
+                make_target(missing).into(),
+                "prop".into(),
+            ));
+            ir.finalize();
+            let report = crate::validate::validate_neutral(&ir).unwrap();
+            let rules: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| {
+                    finding.missing.as_deref() == Some(missing)
+                        && finding.entity.as_deref() == Some(attribute)
+                })
+                .map(|finding| finding.rule.as_str())
+                .collect();
+            assert_eq!(
+                rules,
+                ["referential_integrity.unresolved-typed-reference"],
+                "{label}: {rules:?}"
+            );
+        }
+
+        let pmi = "test:model:pmi#1";
+        for (label, missing, make_target) in [
+            (
+                "pmi.body",
+                "test:model:body#missing",
+                (|id: &str| PmiTarget::Body {
+                    body: BodyId::mint(id).unwrap(),
+                }) as fn(&str) -> PmiTarget,
+            ),
+            ("pmi.face", "test:model:face#missing", |id| {
+                PmiTarget::Face {
+                    face: FaceId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.edge", "test:model:edge#missing", |id| {
+                PmiTarget::Edge {
+                    edge: EdgeId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.vertex", "test:model:vertex#missing", |id| {
+                PmiTarget::Vertex {
+                    vertex: VertexId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.point", "test:model:point#missing", |id| {
+                PmiTarget::Point {
+                    point: PointId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.curve", "test:model:curve#missing", |id| {
+                PmiTarget::Curve {
+                    curve: CurveId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.product", "test:model:product#missing", |id| {
+                PmiTarget::Product {
+                    product: ProductDefinitionId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.occurrence", "test:model:occurrence#missing", |id| {
+                PmiTarget::Occurrence {
+                    occurrence: OccurrenceId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.surface", "test:model:surface#missing", |id| {
+                PmiTarget::Surface {
+                    surface: SurfaceId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.subd", "test:model:subd#missing", |id| {
+                PmiTarget::Subd {
+                    subd: SubdId::mint(id).unwrap(),
+                }
+            }),
+            (
+                "pmi.tessellation",
+                "test:model:tessellation#missing",
+                |id| PmiTarget::Tessellation {
+                    tessellation: TessellationId::mint(id).unwrap(),
+                },
+            ),
+            ("pmi.annotation", "test:model:pmi#missing", |id| {
+                PmiTarget::Annotation {
+                    annotation: PmiId::mint(id).unwrap(),
+                }
+            }),
+            ("pmi.feature", "test:design:feature#missing", |id| {
+                PmiTarget::Feature {
+                    feature: FeatureId::mint(id).unwrap(),
+                }
+            }),
+        ] {
+            let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+            ir.model.pmi.push(PmiAnnotation::new(
+                PmiId::mint(pmi).unwrap(),
+                vec![InstanceTarget::new(make_target(missing))],
+                PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size)),
+            ));
+            ir.finalize();
+            let report = crate::validate::validate_neutral(&ir).unwrap();
+            let rules: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| {
+                    finding.missing.as_deref() == Some(missing)
+                        && finding.entity.as_deref() == Some(pmi)
+                })
+                .map(|finding| finding.rule.as_str())
+                .collect();
+            assert_eq!(
+                rules,
+                ["referential_integrity.unresolved-typed-reference"],
+                "{label}: {rules:?}"
+            );
+        }
+
+        check_once(
+            "product.body",
+            "test:model:product#1",
+            "test:model:body#missing",
+            |ir, id| {
+                let mut def = ProductDefinition::new(
+                    ProductDefinitionId::mint("test:model:product#1").unwrap(),
+                    Storage::Embedded,
+                );
+                def.bodies.push(BodyId::mint(id).unwrap());
+                ir.model.product_definitions.push(def);
+            },
+        );
+        check_once(
+            "product.occurrence",
+            "test:model:product#1",
+            "test:model:occurrence#missing",
+            |ir, id| {
+                let mut def = ProductDefinition::new(
+                    ProductDefinitionId::mint("test:model:product#1").unwrap(),
+                    Storage::Embedded,
+                );
+                def.occurrences.push(OccurrenceId::mint(id).unwrap());
+                ir.model.product_definitions.push(def);
+            },
+        );
+        check_once(
+            "occurrence.prototype",
+            "test:model:occurrence#1",
+            "test:model:product#missing",
+            |ir, id| {
+                ir.model.occurrences.push(Occurrence::new(
+                    OccurrenceId::mint("test:model:occurrence#1").unwrap(),
+                    ProductDefinitionId::mint(id).unwrap(),
+                    Some(Transform::identity()),
+                ));
+            },
+        );
+        check_once(
+            "tessellation.texture",
+            "test:model:tessellation#1",
+            "test:model:asset#missing",
+            |ir, id| {
+                let body = ir.geometry.bodies[0].id.clone();
+                let mesh = Tessellation::try_new(
+                    TessellationId::mint("test:model:tessellation#1").unwrap(),
+                    Meshed::Body {
+                        body,
+                        faces: Vec::new(),
+                    },
+                    TessellationMesh::List {
+                        vertices: vec![
+                            Point3::new(0.0, 0.0, 0.0),
+                            Point3::new(1.0, 0.0, 0.0),
+                            Point3::new(0.0, 1.0, 0.0),
+                        ],
+                        triangles: vec![[0, 1, 2]],
+                    },
+                    Vec::new(),
+                )
+                .unwrap()
+                .with_texture_assignments(vec![TessellationTextureAssignment::new(
+                    AssetId::mint(id).unwrap(),
+                )])
+                .unwrap();
+                ir.model.tessellations.push(mesh);
+            },
+        );
+    }
 }

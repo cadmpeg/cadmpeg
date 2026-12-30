@@ -207,13 +207,8 @@ pub(in crate::validate) const fn holds_faces(class: Class) -> bool {
 pub(in crate::validate) const fn is_plane(class: Class) -> bool {
     matches!(
         class,
-        Class::Name(NameKind::Face | NameKind::Surface)
-            | Class::Datum
-            | Class::SketchFrame
-            | Class::Principal(
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-            )
-    )
+        Class::Name(NameKind::Face | NameKind::Surface) | Class::Datum | Class::SketchFrame
+    ) || matches!(class, Class::Principal(entity) if entity.plane_normal().is_some())
 }
 
 pub(in crate::validate) const fn is_point(class: Class) -> bool {

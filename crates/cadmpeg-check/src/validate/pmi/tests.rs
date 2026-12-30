@@ -866,7 +866,11 @@ fn a_marked_annotation_with_a_dangling_target_keeps_the_finding() {
         face: cadmpeg_ir::ids::FaceId::mint("test:model:face#missing").expect("valid identity"),
     })];
     ir.model.pmi[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-    assert_errors(&mut ir, "pmi.unresolved-pmi-target", 1);
+    assert_errors(
+        &mut ir,
+        "referential_integrity.unresolved-typed-reference",
+        1,
+    );
 }
 
 #[test]
@@ -1130,7 +1134,7 @@ fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
         (tolerance("on", vec![on("size")], Vec::new()), misplaced, 0),
         (
             tolerance("on", vec![on("absent")], Vec::new()),
-            "pmi.unresolved-pmi-target",
+            "referential_integrity.unresolved-typed-reference",
             1,
         ),
         (

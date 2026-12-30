@@ -299,7 +299,10 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
             }
         }
         if let SelectionRule::Region { boundary } = term.rule {
-            let curves = boundary.as_slice().iter().any(picks_curve);
+            let curves = boundary
+                .as_slice()
+                .iter()
+                .any(|pick| pick.target.picks_curve(true));
             let containing = term
                 .seeds
                 .iter()
@@ -328,19 +331,6 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
                 "two Explicit terms of one selection have equal propagation"
             ));
         }
-    }
-}
-
-fn picks_curve(pick: &Picked) -> bool {
-    match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
-        }
-        target => matches!(
-            super::ops::picks::target_class(target),
-            super::ops::picks::Class::SketchEntity | super::ops::picks::Class::SpatialSketchEntity
-        ),
     }
 }
 

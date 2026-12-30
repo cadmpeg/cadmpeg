@@ -29,74 +29,55 @@ pub(super) fn check_products_with(
 ) {
     let ir = ids.ir();
     decode_set::check_component_records(records, findings);
+    let mut owners: BorrowedIdentities<'_, &str> = BorrowedIdentities::new();
     for definition in &ir.model.product_definitions {
-        for body in &definition.bodies {
-            if ids.bodies(body.as_str(), StandardIndex).is_none() {
+        for occurrence in &definition.occurrences {
+            if ids
+                .occurrences(occurrence.as_str(), StandardIndex)
+                .is_none()
+            {
+                continue;
+            }
+            if owners.get(occurrence.as_str()).is_some() {
                 record_finding(
                     findings,
                     Check::ReferentialIntegrity,
                     cadmpeg_ir::report::Severity::Error,
                     Some(definition.id.as_str()),
                     cadmpeg_ir::rule!(
-                        "products.invalid-product-body-reference",
-                        "invalid product body reference"
+                        "products.occurrence-owning-definition",
+                        "occurrence has more than one owning definition"
                     ),
                 );
                 break;
             }
-        }
-    }
-    let mut owners: BorrowedIdentities<'_, &str> = BorrowedIdentities::new();
-    for definition in &ir.model.product_definitions {
-        for occurrence in &definition.occurrences {
-            let message = if ids
-                .occurrences(occurrence.as_str(), StandardIndex)
-                .is_none()
-            {
-                Some("invalid product occurrence reference")
-            } else if owners.get(occurrence.as_str()).is_some() {
-                Some("occurrence has more than one owning definition")
-            } else {
-                owners.insert_unique(occurrence.as_str(), definition.id.as_str());
-                None
-            };
-            if let Some(message) = message {
-                record_finding(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    cadmpeg_ir::report::Severity::Error,
-                    Some(definition.id.as_str()),
-                    cadmpeg_ir::rule!("products.occurrence-owning-definition", "{message}"),
-                );
-                break;
-            }
+            owners.insert_unique(occurrence.as_str(), definition.id.as_str());
         }
     }
     for occurrence in &ir.model.occurrences {
-        let message = if ids
+        if ids
             .product_definitions(occurrence.prototype.as_str(), StandardIndex)
             .is_none()
         {
-            Some("invalid occurrence prototype")
-        } else if owners.get(occurrence.id.as_str()).is_none() {
-            Some("occurrence has no owning definition")
-        } else {
-            None
-        };
-        if let Some(message) = message {
+            continue;
+        }
+        if owners.get(occurrence.id.as_str()).is_none() {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 cadmpeg_ir::report::Severity::Error,
                 Some(occurrence.id.as_str()),
-                cadmpeg_ir::rule!("products.occurrence-prototype-and-owner", "{message}"),
+                cadmpeg_ir::rule!(
+                    "products.occurrence-prototype-and-owner",
+                    "occurrence has no owning definition"
+                ),
             );
         }
     }
     check_root_definition(ir, findings);
     check_body_owners(ir, findings);
     check_placement(ids, findings);
-    definitions::check(records, findings);
+    definitions::check(ids, records, findings);
 }
 
 /// Part 10: where `model` is in scope and the document is not a fragment, a

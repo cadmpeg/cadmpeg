@@ -16,6 +16,7 @@ use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::design::units::{Quantity, UnitSystem};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::products::{
     GeneratedFrom, ListedContent, MemberAction, MemberRule, ProductDefinition,
     RepresentationContent, Storage,
@@ -26,10 +27,22 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 
-pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check(
+    ids: &ModelIndex<'_>,
+    records: &DesignRecords<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let ir = records.ir;
     let moved = records.moved_occurrences();
     let stored = ir.stored_listed_bodies();
+    let eval_bodies: BTreeSet<&str> = ir
+        .design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| content.delta.records.bodies.iter())
+        .map(|body| body.id.as_str())
+        .collect();
     for definition in &ir.model.product_definitions {
         let id = definition.id.as_str();
         if matches!(definition.storage, Storage::External(_))
@@ -54,7 +67,15 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         if let Some(units) = &definition.units {
             check_units(id, units, findings);
         }
-        check_representations(records, moved, &stored, definition, findings);
+        check_representations(
+            ids,
+            records,
+            moved,
+            &stored,
+            &eval_bodies,
+            definition,
+            findings,
+        );
         if let Some(shown) = &definition.default_representation {
             check_representation(records, Some(id), shown, id, findings);
         }
@@ -192,9 +213,11 @@ fn check_representation_name(
 }
 
 fn check_representations(
+    ids: &ModelIndex<'_>,
     records: &DesignRecords<'_>,
     moved: &BTreeSet<&str>,
     stored: &ListedBodies,
+    eval_bodies: &BTreeSet<&str>,
     definition: &ProductDefinition,
     findings: &mut Vec<Finding>,
 ) {
@@ -215,7 +238,17 @@ fn check_representations(
         }
         match &representation.content {
             Some(RepresentationContent::Listed(listed)) => {
-                check_listed(records, moved, stored, definition, name, listed, findings);
+                check_listed(
+                    ids,
+                    records,
+                    moved,
+                    stored,
+                    eval_bodies,
+                    definition,
+                    name,
+                    listed,
+                    findings,
+                );
             }
             Some(RepresentationContent::Members(rule)) => {
                 check_member_rule(records, moved, id, name, rule, findings);
@@ -228,10 +261,13 @@ fn check_representations(
 /// The bodies, features, and occurrences a representation lists are the
 /// definition's. With `design` out of scope the scope rule reports the
 /// features (§2.1).
+#[allow(clippy::too_many_arguments)]
 fn check_listed(
+    ids: &ModelIndex<'_>,
     records: &DesignRecords<'_>,
     moved: &BTreeSet<&str>,
     stored: &ListedBodies,
+    eval_bodies: &BTreeSet<&str>,
     definition: &ProductDefinition,
     name: &str,
     listed: &ListedContent,
@@ -243,25 +279,10 @@ fn check_listed(
         .iter()
         .filter(|_| !listed.bodies.is_empty())
         .collect::<BTreeSet<_>>();
-    let body_exists: BTreeSet<&str> = records
-        .ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .chain(
-            records
-                .ir
-                .design
-                .evaluations
-                .iter()
-                .filter_map(|evaluation| evaluation.content.as_ref())
-                .flat_map(|content| content.delta.records.bodies.iter())
-                .map(|body| body.id.as_str()),
-        )
-        .collect();
     for body in &listed.bodies {
-        if body_exists.contains(body.as_str())
+        let exists = ids.bodies(body.as_str(), StandardIndex).is_some()
+            || eval_bodies.contains(body.as_str());
+        if exists
             && !bodies.contains(body)
             && !stored.contains(&(definition.id.clone(), body.clone()))
         {

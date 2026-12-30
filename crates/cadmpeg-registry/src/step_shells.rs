@@ -354,28 +354,7 @@ fn extract_shell_subset<'ir>(
     let mut keep_proc_surfaces: FastSet<&'ir str> = FastSet::default();
     let mut keep_proc_curves: FastSet<&'ir str> = FastSet::default();
 
-    let loop_map: FastMap<&'ir str, &_> = geom.loops.iter().map(|l| (l.id.as_str(), l)).collect();
-    let coedge_map: FastMap<&'ir str, &_> =
-        geom.coedges.iter().map(|c| (c.id.as_str(), c)).collect();
-    let edge_map: FastMap<&'ir str, &_> = geom.edges.iter().map(|e| (e.id.as_str(), e)).collect();
-    let vertex_map: FastMap<&'ir str, &_> =
-        geom.vertices.iter().map(|v| (v.id.as_str(), v)).collect();
-    let point_map: FastMap<&'ir str, &_> = geom.points.iter().map(|p| (p.id.as_str(), p)).collect();
-    let surface_map: FastMap<&'ir str, &_> =
-        geom.surfaces.iter().map(|s| (s.id.as_str(), s)).collect();
-    let curve_map: FastMap<&'ir str, &_> = geom.curves.iter().map(|c| (c.id.as_str(), c)).collect();
-    let pcurve_map: FastMap<&'ir str, &_> =
-        geom.pcurves.iter().map(|p| (p.id.as_str(), p)).collect();
-    let proc_surf_map: FastMap<&'ir str, &_> = geom
-        .procedural_surfaces
-        .iter()
-        .map(|s| (s.id.as_str(), s))
-        .collect();
-    let proc_curve_map: FastMap<&'ir str, &_> = geom
-        .procedural_curves
-        .iter()
-        .map(|c| (c.id.as_str(), c))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(geom);
     let surface_owners = geom.procedural_surface_owners();
     let mut proc_by_surface: FastMap<&'ir str, Vec<&'ir str>> = FastMap::default();
     for ps in &geom.procedural_surfaces {
@@ -409,33 +388,31 @@ fn extract_shell_subset<'ir>(
         }
         keep_shells.insert(shell.id.as_str());
         for vid in shell.free_vertices() {
-            if let Some((&k, v)) = vertex_map.get_key_value(vid.as_str()) {
-                if keep_vertices.insert(k) {
-                    if let Some((&pid, _)) = point_map.get_key_value(v.point.as_str()) {
-                        keep_points.insert(pid);
+            if let Some(v) = records.vertices(vid.as_str()) {
+                if keep_vertices.insert(v.id.as_str()) {
+                    if let Some(point) = records.points(v.point.as_str()) {
+                        keep_points.insert(point.id.as_str());
                     }
                 }
             }
         }
         for eid in shell.wire_edges() {
-            if let Some((&k, edge)) = edge_map.get_key_value(eid.as_str()) {
-                if keep_edges.insert(k) {
+            if let Some(edge) = records.edges(eid.as_str()) {
+                if keep_edges.insert(edge.id.as_str()) {
                     if let Some(ends) = &edge.ends {
                         for vid in [ends.start.as_str(), ends.end.as_str()] {
-                            if let Some((&vk, v)) = vertex_map.get_key_value(vid) {
-                                if keep_vertices.insert(vk) {
-                                    if let Some((&pid, _)) =
-                                        point_map.get_key_value(v.point.as_str())
-                                    {
-                                        keep_points.insert(pid);
+                            if let Some(v) = records.vertices(vid) {
+                                if keep_vertices.insert(v.id.as_str()) {
+                                    if let Some(point) = records.points(v.point.as_str()) {
+                                        keep_points.insert(point.id.as_str());
                                     }
                                 }
                             }
                         }
                     }
                     if let Some(cid) = edge.curve() {
-                        if let Some((&ck, _)) = curve_map.get_key_value(cid.as_str()) {
-                            pending_curves.push(ck);
+                        if let Some(curve) = records.curves(cid.as_str()) {
+                            pending_curves.push(curve.id.as_str());
                         }
                     }
                 }
@@ -451,75 +428,63 @@ fn extract_shell_subset<'ir>(
             continue;
         }
         keep_faces.insert(face.id.as_str());
-        if let Some((&sid, _)) = surface_map.get_key_value(face.surface.as_str()) {
-            pending_surfaces.push(sid);
+        if let Some(surface) = records.surfaces(face.surface.as_str()) {
+            pending_surfaces.push(surface.id.as_str());
         }
         for loop_id in face.loops.stated() {
-            if let Some((&lid, lp)) = loop_map.get_key_value(loop_id.as_str()) {
-                if !keep_loops.insert(lid) {
+            if let Some(lp) = records.loops(loop_id.as_str()) {
+                if !keep_loops.insert(lp.id.as_str()) {
                     continue;
                 }
                 match &lp.boundary {
                     LoopBoundary::Vertex { vertex, pcurves } => {
-                        if let Some((&vk, v)) = vertex_map.get_key_value(vertex.as_str()) {
-                            if keep_vertices.insert(vk) {
-                                if let Some((&pid, _)) = point_map.get_key_value(v.point.as_str()) {
-                                    keep_points.insert(pid);
+                        if let Some(v) = records.vertices(vertex.as_str()) {
+                            if keep_vertices.insert(v.id.as_str()) {
+                                if let Some(point) = records.points(v.point.as_str()) {
+                                    keep_points.insert(point.id.as_str());
                                 }
                             }
                         }
                         for p in pcurves {
-                            if let Some((&pid, _)) = pcurve_map.get_key_value(p.pcurve.as_str()) {
-                                pending_pcurves.push(pid);
+                            if let Some(pcurve) = records.pcurves(p.pcurve.as_str()) {
+                                pending_pcurves.push(pcurve.id.as_str());
                             }
                         }
                     }
                     LoopBoundary::Ring(_) => {
                         for coedge_id in lp.coedges() {
-                            if let Some((&cid, coedge)) =
-                                coedge_map.get_key_value(coedge_id.as_str())
-                            {
-                                if !keep_coedges.insert(cid) {
+                            if let Some(coedge) = records.coedges(coedge_id.as_str()) {
+                                if !keep_coedges.insert(coedge.id.as_str()) {
                                     continue;
                                 }
                                 for p in &coedge.pcurves {
-                                    if let Some((&pid, _)) =
-                                        pcurve_map.get_key_value(p.pcurve.as_str())
-                                    {
-                                        pending_pcurves.push(pid);
+                                    if let Some(pcurve) = records.pcurves(p.pcurve.as_str()) {
+                                        pending_pcurves.push(pcurve.id.as_str());
                                     }
                                 }
                                 if let Some(use_curve) = &coedge.use_curve {
-                                    if let Some((&k, _)) =
-                                        curve_map.get_key_value(use_curve.curve.as_str())
-                                    {
-                                        pending_curves.push(k);
+                                    if let Some(curve) = records.curves(use_curve.curve.as_str()) {
+                                        pending_curves.push(curve.id.as_str());
                                     }
                                 }
-                                if let Some((&ek, edge)) =
-                                    edge_map.get_key_value(coedge.edge.as_str())
-                                {
-                                    if keep_edges.insert(ek) {
+                                if let Some(edge) = records.edges(coedge.edge.as_str()) {
+                                    if keep_edges.insert(edge.id.as_str()) {
                                         if let Some(ends) = &edge.ends {
                                             for vid in [ends.start.as_str(), ends.end.as_str()] {
-                                                if let Some((&vk, v)) =
-                                                    vertex_map.get_key_value(vid)
-                                                {
-                                                    if keep_vertices.insert(vk) {
-                                                        if let Some((&pid, _)) = point_map
-                                                            .get_key_value(v.point.as_str())
+                                                if let Some(v) = records.vertices(vid) {
+                                                    if keep_vertices.insert(v.id.as_str()) {
+                                                        if let Some(point) =
+                                                            records.points(v.point.as_str())
                                                         {
-                                                            keep_points.insert(pid);
+                                                            keep_points.insert(point.id.as_str());
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                         if let Some(cid) = edge.curve() {
-                                            if let Some((&ck, _)) =
-                                                curve_map.get_key_value(cid.as_str())
-                                            {
-                                                pending_curves.push(ck);
+                                            if let Some(curve) = records.curves(cid.as_str()) {
+                                                pending_curves.push(curve.id.as_str());
                                             }
                                         }
                                     }
@@ -540,42 +505,40 @@ fn extract_shell_subset<'ir>(
         || !pending_proc_curves.is_empty()
     {
         let mut queue_ref = |target: &str| {
-            if let Some((&k, _)) = surface_map.get_key_value(target) {
-                discovered.push(k);
-            } else if let Some((&k, _)) = curve_map.get_key_value(target) {
-                discovered.push(k);
-            } else if let Some((&k, _)) = pcurve_map.get_key_value(target) {
-                discovered.push(k);
-            } else if let Some((&k, _)) = proc_surf_map.get_key_value(target) {
-                discovered.push(k);
-            } else if let Some((&k, _)) = proc_curve_map.get_key_value(target) {
-                discovered.push(k);
-            } else if let Some((&k, _)) = point_map.get_key_value(target) {
-                keep_points.insert(k);
-            } else if let Some((&k, v)) = vertex_map.get_key_value(target) {
-                if keep_vertices.insert(k) {
-                    if let Some((&pid, _)) = point_map.get_key_value(v.point.as_str()) {
-                        keep_points.insert(pid);
+            if let Some(s) = records.surfaces(target) {
+                discovered.push(s.id.as_str());
+            } else if let Some(c) = records.curves(target) {
+                discovered.push(c.id.as_str());
+            } else if let Some(p) = records.pcurves(target) {
+                discovered.push(p.id.as_str());
+            } else if let Some(ps) = records.procedural_surfaces(target) {
+                discovered.push(ps.id.as_str());
+            } else if let Some(pc) = records.procedural_curves(target) {
+                discovered.push(pc.id.as_str());
+            } else if let Some(pt) = records.points(target) {
+                keep_points.insert(pt.id.as_str());
+            } else if let Some(v) = records.vertices(target) {
+                if keep_vertices.insert(v.id.as_str()) {
+                    if let Some(pt) = records.points(v.point.as_str()) {
+                        keep_points.insert(pt.id.as_str());
                     }
                 }
-            } else if let Some((&k, e)) = edge_map.get_key_value(target) {
-                if keep_edges.insert(k) {
+            } else if let Some(e) = records.edges(target) {
+                if keep_edges.insert(e.id.as_str()) {
                     if let Some(ends) = &e.ends {
                         for vid in [ends.start.as_str(), ends.end.as_str()] {
-                            if let Some((&vk, v)) = vertex_map.get_key_value(vid) {
-                                if keep_vertices.insert(vk) {
-                                    if let Some((&pid, _)) =
-                                        point_map.get_key_value(v.point.as_str())
-                                    {
-                                        keep_points.insert(pid);
+                            if let Some(v) = records.vertices(vid) {
+                                if keep_vertices.insert(v.id.as_str()) {
+                                    if let Some(pt) = records.points(v.point.as_str()) {
+                                        keep_points.insert(pt.id.as_str());
                                     }
                                 }
                             }
                         }
                     }
                     if let Some(cid) = e.curve() {
-                        if let Some((&ck, _)) = curve_map.get_key_value(cid.as_str()) {
-                            discovered.push(ck);
+                        if let Some(c) = records.curves(cid.as_str()) {
+                            discovered.push(c.id.as_str());
                         }
                     }
                 }
@@ -588,7 +551,7 @@ fn extract_shell_subset<'ir>(
             if let Some(procs) = proc_by_surface.get(sid) {
                 pending_proc_surfaces.extend(procs.iter().copied());
             }
-            if let Some(surface) = surface_map.get(sid) {
+            if let Some(surface) = records.surfaces(sid) {
                 surface.visit_identity_references(ctx, &mut |id| {
                     queue_ref(id);
                     Ok(())
@@ -602,7 +565,7 @@ fn extract_shell_subset<'ir>(
             if let Some(procs) = proc_by_curve.get(cid) {
                 pending_proc_curves.extend(procs.iter().copied());
             }
-            if let Some(curve) = curve_map.get(cid) {
+            if let Some(curve) = records.curves(cid) {
                 curve.visit_identity_references(ctx, &mut |id| {
                     queue_ref(id);
                     Ok(())
@@ -613,7 +576,7 @@ fn extract_shell_subset<'ir>(
             if !keep_pcurves.insert(pid) {
                 continue;
             }
-            if let Some(pcurve) = pcurve_map.get(pid) {
+            if let Some(pcurve) = records.pcurves(pid) {
                 pcurve.visit_identity_references(ctx, &mut |id| {
                     queue_ref(id);
                     Ok(())
@@ -624,7 +587,7 @@ fn extract_shell_subset<'ir>(
             if !keep_proc_surfaces.insert(psid) {
                 continue;
             }
-            if let Some(ps) = proc_surf_map.get(psid) {
+            if let Some(ps) = records.procedural_surfaces(psid) {
                 ps.visit_identity_references(ctx, &mut |id| {
                     queue_ref(id);
                     Ok(())
@@ -635,7 +598,7 @@ fn extract_shell_subset<'ir>(
             if !keep_proc_curves.insert(pcid) {
                 continue;
             }
-            if let Some(pc) = proc_curve_map.get(pcid) {
+            if let Some(pc) = records.procedural_curves(pcid) {
                 pc.visit_identity_references(ctx, &mut |id| {
                     queue_ref(id);
                     Ok(())
@@ -643,15 +606,15 @@ fn extract_shell_subset<'ir>(
             }
         }
         for key in discovered.drain(..) {
-            if surface_map.contains_key(key) {
+            if records.surfaces(key).is_some() {
                 pending_surfaces.push(key);
-            } else if curve_map.contains_key(key) {
+            } else if records.curves(key).is_some() {
                 pending_curves.push(key);
-            } else if pcurve_map.contains_key(key) {
+            } else if records.pcurves(key).is_some() {
                 pending_pcurves.push(key);
-            } else if proc_surf_map.contains_key(key) {
+            } else if records.procedural_surfaces(key).is_some() {
                 pending_proc_surfaces.push(key);
-            } else if proc_curve_map.contains_key(key) {
+            } else if records.procedural_curves(key).is_some() {
                 pending_proc_curves.push(key);
             }
         }

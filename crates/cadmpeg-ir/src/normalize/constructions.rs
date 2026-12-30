@@ -160,10 +160,7 @@ impl ConstructionFacts for Facts<'_> {
                 ..
             }
             | PickTarget::Principal { entity, .. }
-            | PickTarget::SketchFrame { entity, .. } => matches!(
-                entity,
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-            ),
+            | PickTarget::SketchFrame { entity, .. } => entity.plane_normal().is_some(),
             _ => false,
         }
     }

@@ -130,45 +130,22 @@ pub(super) fn check_pmi(
             );
         }
         for target in annotation.targets.iter().chain(further()) {
-            let resolved = match &target.entity {
-                PmiTarget::Body { body } => ids.bodies(body.as_str(), StandardIndex).is_some(),
-                PmiTarget::Face { face } => ids.faces(face.as_str(), StandardIndex).is_some(),
-                PmiTarget::Edge { edge } => ids.edges(edge.as_str(), StandardIndex).is_some(),
-                PmiTarget::Vertex { vertex } => {
-                    ids.vertices(vertex.as_str(), StandardIndex).is_some()
+            if let PmiTarget::Annotation { annotation: target } = &target.entity {
+                if let Some(definition) = definition_of(target.as_str()) {
+                    if !matches!(definition, PmiDefinition::Dimension(_)) {
+                        record_finding(
+                            findings,
+                            Check::Pmi,
+                            cadmpeg_ir::report::Severity::Error,
+                            Some(annotation.id.as_str()),
+                            cadmpeg_ir::rule!(
+                                "pmi.unresolved-pmi-target",
+                                "{}",
+                                "unresolved PMI target"
+                            ),
+                        );
+                    }
                 }
-                PmiTarget::Point { point } => ids.points(point.as_str(), StandardIndex).is_some(),
-                PmiTarget::Curve { curve } => ids.curves(curve.as_str(), StandardIndex).is_some(),
-                PmiTarget::Product { product } => ids
-                    .product_definitions(product.as_str(), StandardIndex)
-                    .is_some(),
-                PmiTarget::Occurrence { occurrence } => ids
-                    .occurrences(occurrence.as_str(), StandardIndex)
-                    .is_some(),
-                PmiTarget::Surface { surface } => {
-                    ids.surfaces(surface.as_str(), StandardIndex).is_some()
-                }
-                PmiTarget::Subd { subd } => ids.subds(subd.as_str(), StandardIndex).is_some(),
-                PmiTarget::Tessellation { tessellation } => ids
-                    .tessellations(tessellation.as_str(), StandardIndex)
-                    .is_some(),
-                PmiTarget::Annotation { annotation } => matches!(
-                    definition_of(annotation.as_str()),
-                    Some(PmiDefinition::Dimension(_))
-                ),
-                PmiTarget::Feature { feature } => design.features.contains_key(feature.as_str()),
-                PmiTarget::ViewElement { .. }
-                | PmiTarget::External { .. }
-                | PmiTarget::Unresolved { .. } => true,
-            };
-            if !resolved {
-                record_finding(
-                    findings,
-                    Check::Pmi,
-                    cadmpeg_ir::report::Severity::Error,
-                    Some(annotation.id.as_str()),
-                    cadmpeg_ir::rule!("pmi.unresolved-pmi-target", "{}", "unresolved PMI target"),
-                );
             }
             if matches!(target.entity, PmiTarget::Annotation { .. }) && target.current().is_none() {
                 error(

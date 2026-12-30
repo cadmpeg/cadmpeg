@@ -629,17 +629,11 @@ fn validate_model_findings_with_index<'ir>(
     warm_shared(cadmpeg_core::parallelism(), ids, scope, || {
         states();
     });
-    let doc_records = std::sync::OnceLock::new();
     let appearance_findings = std::sync::OnceLock::new();
     let get_appearance_findings = || -> &Vec<Finding> {
         appearance_findings.get_or_init(|| {
             let mut found = Vec::new();
-            appearance_attributes::check_appearance_attributes_with(
-                ir,
-                ids,
-                &doc_records,
-                &mut found,
-            );
+            appearance_attributes::check_appearance_attributes_with(ir, ids, &mut found);
             found
         })
     };

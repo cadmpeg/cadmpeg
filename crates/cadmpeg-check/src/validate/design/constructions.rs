@@ -182,19 +182,16 @@ fn check_construction(
             .and_then(|record| record.active_configuration.as_ref());
         for configuration in resolved_in {
             let records = &index.records;
-            let other = records
-                .configurations
-                .get(configuration.as_str())
-                .is_some_and(|record| {
-                    record.scope.as_str() == scope
-                        || (records.configurations.len() < records.ir.design.configurations.len()
-                            && records
-                                .scope_configurations
-                                .get(scope)
-                                .is_some_and(|group| {
-                                    group.iter().any(|record| record.id == *configuration)
-                                }))
-                });
+            let other = super::configurations::configuration_in_scope(
+                &records.configurations,
+                configuration.as_str(),
+                Some(scope),
+            ) || (records.configurations.len()
+                < records.ir.design.configurations.len()
+                && records
+                    .scope_configurations
+                    .get(scope)
+                    .is_some_and(|group| group.iter().any(|record| record.id == *configuration)));
             if !other || active == Some(configuration) {
                 error(cadmpeg_ir::rule!("design.resolved-names-not-configuration-construction-scope", 
                         "resolved_in names {}, which is not a configuration of the construction's scope other than its active one",
@@ -632,9 +629,6 @@ fn picks_datum_or_principal(
 
 fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
-        PickTarget::Entity(name) => {
-            matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve))
-        }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
@@ -651,7 +645,7 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
             datum_element(index, feature.as_str()),
             DatumFeature::Unstated
         ),
-        _ => false,
+        target => target.picks_curve(false),
     }
 }
 

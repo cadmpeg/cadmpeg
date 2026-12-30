@@ -1179,7 +1179,14 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> (Vec<(Unjoin, String)>, BTreeMap<Stri
             [] | [_] => continue,
             [first, second] => {
                 let (one, other) = (&geometry.coedges[first], &geometry.coedges[second]);
-                if one.radial_next != other.id || other.radial_next != one.id {
+                if cadmpeg_ir::topology::radial_rings::ring(first, 2, |at| {
+                    let next = &geometry.coedges[at].radial_next;
+                    (next == &one.id)
+                        .then_some(first)
+                        .or_else(|| (next == &other.id).then_some(second))
+                })
+                .is_none()
+                {
                     Unjoin::UnpairedRing
                 } else if one.sense == other.sense {
                     Unjoin::EqualSenses
