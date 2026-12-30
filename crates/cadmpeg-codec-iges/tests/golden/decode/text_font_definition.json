@@ -539,7 +539,7 @@
       "references.resolved=2"
     ],
     "transfer": {
-      "geometry_transferred": true,
+      "geometry_transferred": false,
       "kind": "design"
     },
     "transfer_ledger": {
