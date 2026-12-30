@@ -14,7 +14,6 @@ use crate::dialect::{QIF2_NAMESPACE, QIF3_NAMESPACE};
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const ROOT_LOCAL_NAME: &str = "QIFDocument";
 const UNIT_FACTOR_REL_TOL: f64 = 1.0e-9;
-const MICROMETER_IN_METERS: f64 = 1.0e-6;
 
 // resource-cap: MAX_PROLOGUE_SKIP = 1
 const MAX_PROLOGUE_SKIP: usize = 32;
@@ -609,15 +608,16 @@ fn resolve_linear_symbol(name: &str) -> Option<UnitSymbol> {
 }
 
 fn infer_linear_symbol_from_meters(meters_per_unit: f64) -> Option<UnitSymbol> {
-    let candidates = [
-        (1.0e-3, UnitSymbol::Mm),
-        (1.0, UnitSymbol::M),
-        (0.0254, UnitSymbol::In),
-        (0.01, UnitSymbol::Cm),
-        (0.3048, UnitSymbol::Ft),
-        (MICROMETER_IN_METERS, UnitSymbol::Um),
+    const CANDIDATES: [UnitSymbol; 6] = [
+        UnitSymbol::Mm,
+        UnitSymbol::M,
+        UnitSymbol::In,
+        UnitSymbol::Cm,
+        UnitSymbol::Ft,
+        UnitSymbol::Um,
     ];
-    for (reference, symbol) in candidates {
+    for symbol in CANDIDATES {
+        let reference = symbol.canonical().0 / 1_000.0;
         if (meters_per_unit - reference).abs() <= reference * UNIT_FACTOR_REL_TOL {
             return Some(symbol);
         }

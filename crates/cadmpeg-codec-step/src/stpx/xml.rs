@@ -532,24 +532,24 @@ pub(super) fn parse_unit(node: Node<'_, '_>) -> Option<ParsedUnit> {
         (Some("kilo"), "metre" | "meter") | (None, "kilometre" | "kilometer") => {
             Some(ParsedUnit::Length {
                 symbol: UnitSymbol::Km,
-                scale_to_mm: 1_000_000.0,
+                scale_to_mm: UnitSymbol::Km.canonical().0,
             })
         }
         (None, "inch" | "inches") => Some(ParsedUnit::Length {
             symbol: UnitSymbol::In,
-            scale_to_mm: 25.4,
+            scale_to_mm: UnitSymbol::In.canonical().0,
         }),
         (None, "foot" | "feet") => Some(ParsedUnit::Length {
             symbol: UnitSymbol::Ft,
-            scale_to_mm: 304.8,
+            scale_to_mm: UnitSymbol::Ft.canonical().0,
         }),
         (None, "yard") => Some(ParsedUnit::Length {
             symbol: UnitSymbol::Yd,
-            scale_to_mm: 914.4,
+            scale_to_mm: UnitSymbol::Yd.canonical().0,
         }),
         (None, "mile") => Some(ParsedUnit::Length {
             symbol: UnitSymbol::Mi,
-            scale_to_mm: 1_609_344.0,
+            scale_to_mm: UnitSymbol::Mi.canonical().0,
         }),
         (None, "radian") => Some(ParsedUnit::Angle(UnitSymbol::Rad)),
         (None, "degree") => Some(ParsedUnit::Angle(UnitSymbol::Deg)),

@@ -1286,15 +1286,16 @@ fn detect_document_units(
     losses: &mut Vec<LossNote>,
 ) -> (f64, Option<UnitSystem>) {
     let unit_from_label = |label: &str| -> Option<(f64, UnitSymbol)> {
-        match label.trim().to_ascii_lowercase().as_str() {
-            "millimeters" | "millimetres" | "mm" => Some((1.0, UnitSymbol::Mm)),
-            "centimeters" | "centimetres" | "cm" => Some((10.0, UnitSymbol::Cm)),
-            "meters" | "metres" | "m" => Some((1000.0, UnitSymbol::M)),
-            "inches" | "inch" | "in" => Some((25.4, UnitSymbol::In)),
-            "feet" | "foot" | "ft" => Some((304.8, UnitSymbol::Ft)),
-            "micrometers" | "micrometres" | "um" => Some((0.001, UnitSymbol::Um)),
-            _ => None,
-        }
+        let symbol = match label.trim().to_ascii_lowercase().as_str() {
+            "millimeters" | "millimetres" | "mm" => UnitSymbol::Mm,
+            "centimeters" | "centimetres" | "cm" => UnitSymbol::Cm,
+            "meters" | "metres" | "m" => UnitSymbol::M,
+            "inches" | "inch" | "in" => UnitSymbol::In,
+            "feet" | "foot" | "ft" => UnitSymbol::Ft,
+            "micrometers" | "micrometres" | "um" => UnitSymbol::Um,
+            _ => return None,
+        };
+        Some((symbol.canonical().0, symbol))
     };
     for pairs in element_props.values() {
         for &(key_id, val_id) in pairs {

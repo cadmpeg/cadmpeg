@@ -9,6 +9,7 @@
 //! (`K^-1`). Absent units, reference points, environment conditions, or tensor
 //! components are never defaulted or replaced with zero.
 
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::physics::material_data::{
     MaterialConditions, MaterialValue, TemperatureApplicability,
 };
@@ -33,9 +34,9 @@ impl MassUnit {
     #[must_use]
     pub const fn to_kg(self) -> f64 {
         match self {
-            Self::Kilogram => 1.0,
-            Self::Gram => 1.0e-3,
-            Self::Pound => 0.453_592_37,
+            Self::Kilogram => UnitSymbol::Kg.canonical().0,
+            Self::Gram => UnitSymbol::G.canonical().0,
+            Self::Pound => UnitSymbol::Lb.canonical().0,
         }
     }
 
@@ -68,10 +69,10 @@ impl LengthUnit {
     #[must_use]
     pub const fn to_mm(self) -> f64 {
         match self {
-            Self::Millimetre => 1.0,
-            Self::Metre => 1.0e3,
-            Self::Centimetre => 10.0,
-            Self::Inch => 25.4,
+            Self::Millimetre => UnitSymbol::Mm.canonical().0,
+            Self::Metre => UnitSymbol::M.canonical().0,
+            Self::Centimetre => UnitSymbol::Cm.canonical().0,
+            Self::Inch => UnitSymbol::In.canonical().0,
         }
     }
 
@@ -151,7 +152,7 @@ impl DensityUnit {
             Self::KgPerM3 => KG_PER_M3_TO_KG_PER_MM3,
             Self::GPerCm3 => G_PER_CM3_TO_KG_PER_MM3,
             Self::KgPerIn3 => 1.0 / (25.4 * 25.4 * 25.4),
-            Self::LbPerIn3 => 0.453_592_37 / (25.4 * 25.4 * 25.4),
+            Self::LbPerIn3 => UnitSymbol::Lb.canonical().0 / (25.4 * 25.4 * 25.4),
         }
     }
 

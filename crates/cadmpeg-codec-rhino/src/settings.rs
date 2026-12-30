@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::{utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeReal, PositiveAngle, PositiveLength, PositiveReal,
@@ -303,24 +304,24 @@ impl StandardUnit {
 
     const fn code_and_millimeters(self) -> (u8, f64) {
         match self {
-            Self::Microns => (1, 0.001),
-            Self::Millimeters => (2, 1.0),
-            Self::Centimeters => (3, 10.0),
-            Self::Meters => (4, 1000.0),
-            Self::Kilometers => (5, 1_000_000.0),
+            Self::Microns => (1, UnitSymbol::Um.canonical().0),
+            Self::Millimeters => (2, UnitSymbol::Mm.canonical().0),
+            Self::Centimeters => (3, UnitSymbol::Cm.canonical().0),
+            Self::Meters => (4, UnitSymbol::M.canonical().0),
+            Self::Kilometers => (5, UnitSymbol::Km.canonical().0),
             Self::Microinches => (6, 0.000_025_4),
             Self::Mils => (7, 0.0254),
-            Self::Inches => (8, 25.4),
-            Self::Feet => (9, 304.8),
-            Self::Miles => (10, 1_609_344.0),
+            Self::Inches => (8, UnitSymbol::In.canonical().0),
+            Self::Feet => (9, UnitSymbol::Ft.canonical().0),
+            Self::Miles => (10, UnitSymbol::Mi.canonical().0),
             Self::Angstroms => (12, 0.000_000_1),
-            Self::Nanometers => (13, 0.000_001),
+            Self::Nanometers => (13, UnitSymbol::Nm.canonical().0),
             Self::Decimeters => (14, 100.0),
             Self::Dekameters => (15, 10_000.0),
             Self::Hectometers => (16, 100_000.0),
             Self::Megameters => (17, 1_000_000_000.0),
             Self::Gigameters => (18, 1_000_000_000_000.0),
-            Self::Yards => (19, 914.4),
+            Self::Yards => (19, UnitSymbol::Yd.canonical().0),
             Self::PrinterPoints => (20, 0.352_777_777_777_777_8),
             Self::PrinterPicas => (21, 4.233_333_333_333_333),
             Self::NauticalMiles => (22, 1_852_000.0),

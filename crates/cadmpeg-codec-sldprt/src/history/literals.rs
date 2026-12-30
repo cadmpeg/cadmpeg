@@ -11,7 +11,6 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
 
 const EPS_LITERALS_VALID_PLANE_FRAME_E9: f64 = 1.0e-9;
-const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
 const EPS_LITERALS_PARSE_LENGTH_MM_E7: f64 = 1.0e-7;
 const EPS_LITERALS_FORMAT_F64_LITERAL_E6: f64 = 1.0e-6;
 
@@ -52,18 +51,18 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     for (suffix, scale) in [
         ("uin", 25.4e-6),
         ("mil", 0.0254),
-        ("mm", 1.0),
-        ("cm", 10.0),
-        ("in", MM_PER_INCH),
-        ("ft", 304.8),
-        ("nm", EPS_LITERALS_PARSE_LENGTH_MM_E6),
-        ("um", 1.0e-3),
-        ("µm", 1.0e-3),
-        ("μm", 1.0e-3),
+        ("mm", UnitSymbol::Mm.canonical().0),
+        ("cm", UnitSymbol::Cm.canonical().0),
+        ("in", UnitSymbol::In.canonical().0),
+        ("ft", UnitSymbol::Ft.canonical().0),
+        ("nm", UnitSymbol::Nm.canonical().0),
+        ("um", UnitSymbol::Um.canonical().0),
+        ("µm", UnitSymbol::Um.canonical().0),
+        ("μm", UnitSymbol::Um.canonical().0),
         ("Å", EPS_LITERALS_PARSE_LENGTH_MM_E7),
         ("A", EPS_LITERALS_PARSE_LENGTH_MM_E7),
-        ("km", 1.0e6),
-        ("m", 1000.0),
+        ("km", UnitSymbol::Km.canonical().0),
+        ("m", UnitSymbol::M.canonical().0),
     ] {
         if let Some(number) = value.strip_suffix(suffix) {
             return number
