@@ -57,7 +57,7 @@ fn constant_v_line_on_cylinder_lifts_to_circle() {
         let cylinder = B5Surface::Cylinder {
             origin: test_b5::point([0.0, 0.0, 0.0]),
             frame: cadmpeg_ir::scalar::OrthonormalFrame3::IDENTITY,
-            radius: test_b5::positive(2.0),
+            radius: PositiveLength::new(2.0).expect("radius"),
             u_range: test_b5::increasing([0.0, 4.0]),
             v_range: test_b5::increasing([-1.0, 1.0]),
             angular_scale: test_b5::finite(1.0),

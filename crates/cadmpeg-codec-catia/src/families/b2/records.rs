@@ -1639,7 +1639,7 @@ fn class18_records<'a>(
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<
     Item = (
-        crate::wire::records::FamilyFrame,
+        crate::wire::records::ConsolidatedFrame,
         CompactUnsigned,
         u8,
         &'a [u8],

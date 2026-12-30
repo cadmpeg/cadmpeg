@@ -398,7 +398,8 @@ fn conflicting_duplicate_loop_id_keeps_other_face() {
     append_b5_record(&mut stream, 0x5f, 501, &second_face);
     // Append a conflicting copy of loop 401 with a different byte.
     let mut conflicting = loop_payload;
-    conflicting[conflicting.len() - 2] = 0x02;
+    let at = conflicting.len() - 2;
+    conflicting[at] = 0x02;
     append_b5_record(&mut stream, 0x62, 401, &conflicting);
     stream.extend(tail);
     let graph = crate::test_support::with_service_context(|ctx| {

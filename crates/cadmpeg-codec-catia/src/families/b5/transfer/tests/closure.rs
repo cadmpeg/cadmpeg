@@ -578,9 +578,7 @@ fn supports_with_one_pair_of_ends_and_different_paths_do_not_agree() {
 
 #[test]
 fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
-    use crate::test_support::test_b5::{
-        finite, finite_lane, finite_vector, increasing, point, positive,
-    };
+    use crate::test_support::test_b5::{finite, finite_lane, finite_vector, increasing, point};
     use cadmpeg_ir::scalar::OrthonormalFrame3;
 
     let cylinder = |ref_dir: [f64; 3]| B5Surface::Cylinder {
@@ -590,7 +588,7 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
             crate::test_support::test_b5::unit(ref_dir),
         )
         .expect("frame"),
-        radius: positive(1.0),
+        radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
         u_range: increasing([-10.0, 10.0]),
         v_range: increasing([-10.0, 10.0]),
         angular_scale: finite(1.0),

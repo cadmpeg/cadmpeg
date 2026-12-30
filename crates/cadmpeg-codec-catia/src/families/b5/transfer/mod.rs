@@ -691,7 +691,8 @@ fn build_plan(
                             }) {
                                 supports.push((loop_.surface, pcurve_id, support_range));
                             }
-                            merge_curve_plan(
+                            admitted!(merge_curve_plan(
+                                ctx,
                                 &mut edge_curve_plan,
                                 &mut conflicting_edge_curves,
                                 edge_id,
@@ -700,7 +701,7 @@ fn build_plan(
                                     parameter_range: None,
                                     cache_fit_tolerance: None,
                                 },
-                            );
+                            ));
                         }
                         edge_ids.insert(edge_id);
                         continue;
