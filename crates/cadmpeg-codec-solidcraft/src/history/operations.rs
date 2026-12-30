@@ -81,6 +81,8 @@ pub(super) struct Inputs<'i> {
     pub(super) unread: Cell<usize>,
     /// The fields of a typed operation that no native option holds.
     pub(super) omitted: RefCell<Vec<String>>,
+    /// Whether a fillet or chamfer omitted `tangent_chain` and was decoded as explicit picks.
+    pub(super) tangent_chain_assumed: Cell<bool>,
 }
 
 /// Whether each field of `record` that has a value is a field of every feature
@@ -546,11 +548,18 @@ impl Inputs<'_> {
         })))
     }
 
+    fn check_tangent_chain(&self, record: &Value) -> bool {
+        match record.get("tangent_chain") {
+            None | Some(Value::Null) => {
+                self.tangent_chain_assumed.set(true);
+                true
+            }
+            Some(value) => value.as_bool() == Some(false),
+        }
+    }
+
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
-        if record
-            .get("tangent_chain")
-            .is_some_and(|value| !value.is_null() && value.as_bool() != Some(false))
-        {
+        if !self.check_tangent_chain(record) {
             return None;
         }
         let chord = match record
@@ -605,10 +614,7 @@ impl Inputs<'_> {
     }
 
     fn chamfer(&self, record: &Value) -> Option<FeatureOperation> {
-        if record
-            .get("tangent_chain")
-            .is_some_and(|value| !value.is_null() && value.as_bool() != Some(false))
-        {
+        if !self.check_tangent_chain(record) {
             return None;
         }
         let distance = self.positive(record.get("distance"))?;

@@ -220,27 +220,45 @@ fn operand(role: CodecName, picks: &[Value], faces: names::FaceCatalog<'_>) -> W
         return operand;
     }
     let element = |pick: &Value| {
-        let name = pick.get("name")?.as_str()?;
-        let (target, at) = match point(pick, "face") {
-            Some(at) => (names::parse_face(name, faces)?, at),
-            None => (names::parse_edge(name, faces)?, point(pick, "edge")?),
-        };
-        let mut picked = Picked::new(PickTarget::Entity(target));
-        picked.native = make::native_name(name);
-        picked.witness = Some(Witness {
-            point: Some(at),
-            ..Witness::default()
+        let name = pick.get("name").and_then(Value::as_str);
+        let parsed = name.and_then(|name| {
+            let (target, at) = match point(pick, "face") {
+                Some(at) => (names::parse_face(name, faces)?, at),
+                None => (names::parse_edge(name, faces)?, point(pick, "edge")?),
+            };
+            Some((PickTarget::Entity(target), at))
         });
-        Some(picked)
+        let (target, at, ok) = match parsed {
+            Some((target, at)) => (target, Some(at), true),
+            None => (
+                PickTarget::Native { within: None },
+                point(pick, "face").or_else(|| point(pick, "edge")),
+                false,
+            ),
+        };
+        let mut picked = Picked::new(target);
+        picked.native = name
+            .and_then(make::native_name)
+            .or_else(|| make::native_name(&pick.to_string()));
+        if let Some(at) = at {
+            picked.witness = Some(Witness {
+                point: Some(at),
+                ..Witness::default()
+            });
+        }
+        (picked, ok)
     };
     let native: Vec<String> = picks.iter().map(Value::to_string).collect();
-    let named = picks.iter().map(element).collect::<Option<Vec<_>>>();
+    let results: Vec<(Picked, bool)> = picks.iter().map(element).collect();
+    let has_entity = results.iter().any(|(_, ok)| *ok);
+    let named: Vec<Picked> = results.into_iter().map(|(pick, _)| pick).collect();
     operand.selection = Some(Selection {
         native: native.try_into().ok(),
         ..Selection::new(
             Anchor::Current,
-            named
-                .and_then(|picks| picks.try_into().ok())
+            has_entity
+                .then(|| named.try_into().ok())
+                .flatten()
                 .map_or(Picks::Unread, Picks::Named),
         )
     });
@@ -328,17 +346,30 @@ fn weld(records: &Records<'_>, record: &Value) -> Option<(Weld, Vec<String>)> {
     weld.passes = settings
         .all("passes", |pass| pass.as_u64()?.try_into().ok())
         .unwrap_or_default();
+    let mut bad_picks = 0_usize;
     weld.operands = settings
         .take("picks", |picks| {
             picks
                 .as_object()?
                 .iter()
                 .map(|(role, picks)| {
-                    Some(operand(
-                        make::codec_name(role)?,
-                        picks.as_array()?,
-                        records.faces,
-                    ))
+                    let picks = picks.as_array()?;
+                    let op = operand(make::codec_name(role)?, picks, records.faces);
+                    if let Some(sel) = &op.selection {
+                        match &sel.picks {
+                            Picks::Unread => bad_picks = bad_picks.checked_add(picks.len())?,
+                            Picks::Named(members) => {
+                                let n = members
+                                    .as_slice()
+                                    .iter()
+                                    .filter(|p| matches!(p.target, PickTarget::Native { .. }))
+                                    .count();
+                                bad_picks = bad_picks.checked_add(n)?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(op)
                 })
                 .collect()
         })
@@ -364,7 +395,13 @@ fn weld(records: &Records<'_>, record: &Value) -> Option<(Weld, Vec<String>)> {
             unstated.extend(rest);
         }
     }
-    let make::Stated { options, omitted } = make::options(&unstated, &[]);
+    let make::Stated {
+        options,
+        mut omitted,
+    } = make::options(&unstated, &[]);
+    if bad_picks > 0 {
+        omitted.push(format!("{bad_picks} unread pick(s)"));
+    }
     let shown = |name: &CodecName| {
         DISPLAY
             .iter()

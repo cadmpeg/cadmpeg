@@ -143,48 +143,21 @@ fn partial_projection_emits_unread_selections_and_losses() {
             .iter()
             .find(|feature| feature.id == node.id)
             .expect("part feature");
-        if further {
-            let FeatureOperation::Loft(loft) = &feature.definition.operation else {
-                panic!(
-                    "multi-section sweep should emit Loft, got {:?}",
-                    feature.definition.operation
-                )
-            };
-            assert_eq!(loft.sections.len(), 2);
-            for section in &loft.sections {
-                let cadmpeg_ir::design::ops::swept::SectionForm::Profile(profile) = &section.form
-                else {
-                    panic!("profile section");
-                };
-                assert!(matches!(profile.picks, Picks::Unread));
-            }
-            let Some(cadmpeg_ir::design::ops::swept::Spine::Path { path, .. }) = &loft.spine else {
-                panic!("expected Spine::Path, got {:?}", loft.spine);
-            };
-            assert!(matches!(path.picks, Picks::Unread));
-            assert_eq!(loft.guides.len(), 1);
-            assert!(matches!(loft.guides[0].path.picks, Picks::Unread));
-            assert_eq!(
-                loft.output.body,
-                Some(cadmpeg_ir::design::options::BodyForm::Solid)
-            );
-        } else {
-            let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
-                panic!("typed partial feature")
-            };
-            let SweepSection::Profile(profile) = &sweep.section else {
-                panic!("profile section")
-            };
-            assert!(matches!(profile.picks, Picks::Unread));
-            assert!(matches!(sweep.path.picks, Picks::Unread));
-            assert_eq!(sweep.guides.len(), 1);
-            assert!(matches!(sweep.guides[0].path.picks, Picks::Unread));
-            assert!(sweep.controls.orientation.is_none());
-            assert_eq!(
-                sweep.output.body,
-                Some(cadmpeg_ir::design::options::BodyForm::Solid)
-            );
-        }
+        let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+            panic!("typed partial feature")
+        };
+        let SweepSection::Profile(profile) = &sweep.section else {
+            panic!("profile section")
+        };
+        assert!(matches!(profile.picks, Picks::Unread));
+        assert!(matches!(sweep.path.picks, Picks::Unread));
+        assert_eq!(sweep.guides.len(), 1);
+        assert!(matches!(sweep.guides[0].path.picks, Picks::Unread));
+        assert!(sweep.controls.orientation.is_none());
+        assert_eq!(
+            sweep.output.body,
+            Some(cadmpeg_ir::design::options::BodyForm::Solid)
+        );
         let other = ir
             .design
             .features
@@ -201,6 +174,12 @@ fn partial_projection_emits_unread_selections_and_losses() {
             .collect::<Vec<_>>();
         assert!(codes.contains(&"feature.sweep-definition-partial"));
         assert!(codes.contains(&"feature.sweep-guide-rail-native"));
+        assert_eq!(
+            losses
+                .iter()
+                .any(|note| note.message.contains("1 further rings of the profile")),
+            further
+        );
     }
 }
 

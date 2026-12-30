@@ -229,22 +229,29 @@ pub(super) fn picks<O: MemberOrder>(
     let mut picks = Vec::new();
     let mut has_entity = false;
     for (name, point) in names.iter().zip(points) {
-        let name = name.as_str()?;
-        let target = match parse(name, catalog) {
-            Some(entity) => {
-                has_entity = true;
-                cadmpeg_ir::design::selection::PickTarget::Entity(entity)
-            }
-            None => cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+        let Some(name_str) = name.as_str() else {
+            let mut pick =
+                Picked::new(cadmpeg_ir::design::selection::PickTarget::Native { within: None });
+            pick.native = make::native_name(&name.to_string());
+            picks.push(pick);
+            continue;
         };
-        let mut pick = Picked::new(target);
-        pick.native = make::native_name(name);
-        if let Some(point) = sketch::numbers3(Some(point)).and_then(make::point3) {
-            pick.witness = Some(Witness {
+        let witness = sketch::numbers3(Some(point))
+            .and_then(make::point3)
+            .map(|point| Witness {
                 point: Some(point),
                 ..Witness::default()
             });
-        }
+        let target = match (parse(name_str, catalog), witness.is_some()) {
+            (Some(entity), true) => {
+                has_entity = true;
+                cadmpeg_ir::design::selection::PickTarget::Entity(entity)
+            }
+            _ => cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+        };
+        let mut pick = Picked::new(target);
+        pick.native = make::native_name(name_str);
+        pick.witness = witness;
         picks.push(pick);
     }
     has_entity.then(|| make::selection(picks)).flatten()

@@ -22,7 +22,7 @@ pub(super) fn stored<'a>(rows: impl IntoIterator<Item = &'a Value>) -> NativeOpt
     }
     values
         .into_iter()
-        .filter_map(|(key, values)| Some((name(key)?, list(values)?)))
+        .filter_map(|(key, values)| Some((name(key)?, NativeOption::of_values(values)?)))
         .collect()
 }
 
@@ -85,24 +85,16 @@ fn name(key: &str) -> Option<CodecName> {
     )
 }
 
-fn list(mut values: Vec<NativeOption>) -> Option<NativeOption> {
-    match values.len() {
-        0 => None,
-        1 => values.pop(),
-        _ => Some(NativeOption::List(values)),
-    }
-}
-
 fn value(row: &Value) -> Option<NativeOption> {
     if let Some(queries) = row.get("queries").and_then(Value::as_array) {
-        return list(queries.iter().filter_map(query).collect());
+        return NativeOption::of_values(queries.iter().filter_map(query).collect());
     }
     if let Some(items) = row.get("items").and_then(Value::as_array) {
-        return list(
+        return NativeOption::of_values(
             items
                 .iter()
                 .filter_map(|item| {
-                    list(
+                    NativeOption::of_values(
                         item.get("parameters")?
                             .as_array()?
                             .iter()

@@ -3948,19 +3948,21 @@ fn accumulate_display_jt_material(
         JtMaterialVersion::One => attribute.field_inhibit_flags & LEGACY_DIFFUSE != 0,
         JtMaterialVersion::Two(_) => attribute.field_inhibit_flags & DIFFUSE_ALPHA != 0,
     };
-    for (flag, target, source) in [
-        (AMBIENT, &mut path.ambient, attribute.ambient),
-        (SPECULAR, &mut path.specular, attribute.specular),
-        (EMISSION, &mut path.emission, attribute.emission),
-    ] {
-        if attribute.field_inhibit_flags & flag == 0 {
-            for (slot, component) in target.iter_mut().zip(source) {
-                *slot = Some(component);
+    if matches!(attribute.version, JtMaterialVersion::One) {
+        for (flag, target, source) in [
+            (AMBIENT, &mut path.ambient, attribute.ambient),
+            (SPECULAR, &mut path.specular, attribute.specular),
+            (EMISSION, &mut path.emission, attribute.emission),
+        ] {
+            if attribute.field_inhibit_flags & flag == 0 {
+                for (slot, component) in target.iter_mut().zip(source) {
+                    *slot = Some(component);
+                }
             }
         }
-    }
-    if attribute.field_inhibit_flags & SHININESS == 0 {
-        path.shininess = Some(attribute.shininess);
+        if attribute.field_inhibit_flags & SHININESS == 0 {
+            path.shininess = Some(attribute.shininess);
+        }
     }
     if !rgb_inhibited {
         for (target, component) in path.diffuse[..3].iter_mut().zip(attribute.diffuse) {
@@ -3985,14 +3987,9 @@ fn display_jt_path_properties(
         ("specular", path.specular),
         ("emission", path.emission),
     ] {
-        for (component, value) in ["r", "g", "b", "a"].into_iter().zip(rgba) {
-            if let (Some(key), Some(real)) = (
-                cadmpeg_core::text::NonBlankString::new(format!("{channel}.{component}")),
-                value.and_then(|v| FiniteReal::new(f64::from(v.get()))),
-            ) {
-                properties.insert(key, real);
-            }
-        }
+        let components = rgba.map(|value| value.map(|v| f64::from(v.get())));
+        let _ =
+            cadmpeg_ir::appearance::Appearance::set_channel(&mut properties, channel, &components);
     }
     if let (Some(key), Some(real)) = (
         cadmpeg_core::text::NonBlankString::new("shininess"),
@@ -4304,7 +4301,7 @@ fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
 }
 
 pub(super) type DisplayJtAppearance = (
-    Color,
+    Option<Color>,
     std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
 );
 
@@ -4329,6 +4326,16 @@ pub(super) fn display_jt_tessellations(
         compressed_elements,
         ..
     } = *inputs;
+    let v2_materials = inputs
+        .materials
+        .iter()
+        .filter(|material| matches!(material.version, JtMaterialVersion::Two(_)))
+        .count();
+    if v2_materials > 0 {
+        losses.push(crate::loss::NxLossCode::DisplayColorUnresolved.note(format!(
+            "{v2_materials} JT version-2 material attribute(s) keep only diffuse RGBA; non-diffuse inhibit bits and reflectivity remain open."
+        )));
+    }
     let coordinate_headers = first_by_key(coordinate_headers, |header| header.id.as_str());
     let coordinates = first_by_key(coordinates, |coordinates| coordinates.header.as_str());
     let shape_elements = first_by_key(shape_elements, |element| element.id.as_str());
@@ -4459,10 +4466,15 @@ pub(super) fn display_jt_tessellations(
         for path in paths {
             let placement = required!(PositiveReal::new(MM_PER_METRE)
                 .and_then(|scale| path.placement.scaled_translation(scale)));
-            let color = if color_array.is_none() || path.override_vertex_colors == Some(true) {
-                display_jt_path_color(&path).map(|color| (color, display_jt_path_properties(&path)))
-            } else {
-                None
+            let color = {
+                let diffuse = if color_array.is_none() || path.override_vertex_colors == Some(true)
+                {
+                    display_jt_path_color(&path)
+                } else {
+                    None
+                };
+                let properties = display_jt_path_properties(&path);
+                (diffuse.is_some() || !properties.is_empty()).then_some((diffuse, properties))
             };
             let instance_path = path.instance_path;
             let node_path = path

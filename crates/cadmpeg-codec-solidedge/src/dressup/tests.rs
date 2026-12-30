@@ -378,7 +378,10 @@ fn round_and_chamfer_keep_readable_sets_when_one_edge_proxy_fails() {
     ];
     let round_result = decode(dressup_document(ROUND, None, &round_slots));
     let round = fillet(&round_result);
-    assert_eq!(round.sets.len(), 1);
+    assert_eq!(round.sets.len(), 2);
+    let set_sizes = set_sizes(round);
+    assert!(set_sizes[0].is_some());
+    assert!(set_sizes[1].is_some());
     assert_one_operand_unread(&round_result);
 
     let chamfer_slots = [
@@ -389,7 +392,8 @@ fn round_and_chamfer_keep_readable_sets_when_one_edge_proxy_fails() {
     ];
     let chamfer_result = decode(dressup_document(CHAMFER, None, &chamfer_slots));
     let chamfer = chamfer(&chamfer_result);
-    assert_eq!(chamfer.sets.len(), 1);
+    assert_eq!(chamfer.sets.len(), 2);
+    assert!(chamfer.sets[1].size.is_some());
     assert_one_operand_unread(&chamfer_result);
 }
 
@@ -1193,4 +1197,24 @@ fn malformed_dressup_feature_marks_unstated_members() {
         result.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
+}
+
+#[test]
+fn hole_keeps_readable_positions_when_one_position_is_non_finite() {
+    let result = hole_with(
+        props(0, 0.005),
+        13.0,
+        3.0,
+        &[[0.002, 0.003], [f64::NAN, 0.001]],
+        &[],
+    );
+    let h = hole(&result);
+    let found = points(&result, h);
+    assert_eq!(found.len(), 1);
+    assert!((found[0][0] - 2.0).abs() < 1.0e-9 && (found[0][1] - 3.0).abs() < 1.0e-9);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("1 hole position(s) are unreadable")));
 }

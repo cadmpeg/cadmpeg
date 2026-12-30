@@ -80,12 +80,7 @@ fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
     let FeatureOperation::Place(place) = operation else {
         return None;
     };
-    (place
-        .source_settings
-        .get(&crate::codec_name!("f3d:item_kind"))
-        .and_then(NativeOption::literal_text)
-        == Some("CutPaste"))
-    .then_some(&place.occurrence)
+    place.is_cut_paste().then_some(&place.occurrence)
 }
 
 /// The features that create each occurrence (§6.7, Existence): of the
@@ -181,6 +176,18 @@ pub struct Place {
     /// Source options with no design meaning.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub source_settings: NativeOptions,
+}
+
+impl Place {
+    /// Whether this placement is a Fusion `CutPaste` move, which transfers an
+    /// existing occurrence to another owner rather than creating one.
+    #[must_use]
+    pub fn is_cut_paste(&self) -> bool {
+        self.source_settings
+            .get(&crate::codec_name!("f3d:item_kind"))
+            .and_then(NativeOption::literal_text)
+            == Some("CutPaste")
+    }
 }
 
 /// What a `Place` feature's `placement` is relative to.

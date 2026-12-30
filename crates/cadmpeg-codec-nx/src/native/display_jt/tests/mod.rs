@@ -975,7 +975,10 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ["instance-node"]
     );
     assert_eq!(
-        tessellations[0].2.as_ref().map(|(color, _)| color),
+        tessellations[0]
+            .2
+            .as_ref()
+            .and_then(|(color, _)| color.as_ref()),
         Some(
             &Color::new(
                 f64::from(0.2_f32),
@@ -1394,6 +1397,7 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
     );
 
     let mut full = material([0.2, 0.3, 0.4, 1.0], 0, 0);
+    full.version = cadmpeg_jt::elements::JtMaterialVersion::try_from((1, None)).unwrap();
     full.ambient = super::jt_rgba_from_wire([0.1, 0.2, 0.3, 1.0]).unwrap();
     full.specular = super::jt_rgba_from_wire([0.5, 0.6, 0.7, 1.0]).unwrap();
     full.emission = super::jt_rgba_from_wire([0.2, 0.0, 0.1, 1.0]).unwrap();
@@ -1426,6 +1430,24 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
         Some(f64::from(0.1_f32))
     );
     assert_eq!(properties.get("shininess").map(|v| v.get()), Some(32.0));
+
+    let mut v2 = full.clone();
+    v2.version = cadmpeg_jt::elements::JtMaterialVersion::try_from((2, Some(0.5))).unwrap();
+    let mut v2_path = super::DisplayJtPath {
+        placement: cadmpeg_ir::transform::Transform::identity(),
+        final_transform: false,
+        ambient: [None; 4],
+        diffuse: [None; 4],
+        specular: [None; 4],
+        emission: [None; 4],
+        shininess: None,
+        override_vertex_colors: None,
+        final_material: false,
+        node_path: Vec::new(),
+        instance_path: Vec::new(),
+    };
+    super::accumulate_display_jt_material(&mut v2_path, &v2);
+    assert!(super::display_jt_path_properties(&v2_path).is_empty());
 }
 
 #[test]

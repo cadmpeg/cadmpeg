@@ -734,10 +734,19 @@ fn relation(
     let (name, stated) = kind.stated();
     let parameter = kind.parameter();
     let bound = parameter.and_then(|parameter| {
-        let quantity = match kinds.get(parameter) {
-            Some(ValueKind::Quantity(quantity)) => *quantity,
-            Some(_) => return None,
-            None => stated.quantity()?,
+        use cadmpeg_ir::design::parameter::{dimension_binding, DimensionBinding};
+        let held = kinds.get(parameter);
+        let quantity = match stated.quantity() {
+            Some(expected) => {
+                let effective = held.cloned().unwrap_or(ValueKind::Quantity(expected));
+                (dimension_binding(Some(&effective), expected, false)
+                    == DimensionBinding::Parameter)
+                    .then_some(expected)?
+            }
+            None => match held? {
+                ValueKind::Quantity(quantity) => *quantity,
+                _ => return None,
+            },
         };
         ScalarDimension::bound(parameter.clone(), quantity)
     });

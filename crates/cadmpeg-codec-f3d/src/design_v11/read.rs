@@ -2316,11 +2316,7 @@ impl<'a> Read<'a> {
 
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
         let stream = native_stream(&scope.id)?;
-        if let Some(Some(selection)) =
-            self.index
-                .profile_curves
-                .get(&(stream, scope.record_index, record))
-        {
+        if let Some(selection) = Self::by_scope_record(scope, record, &self.index.profile_curves) {
             return self.within(stream, selection.owner_text.parse().ok()?);
         }
         let selection = self.entity(scope, record)?;
@@ -3891,10 +3887,7 @@ impl<'a> Read<'a> {
             .iter()
             .filter(|group| group.role() == DesignOperandRole::PROFILE)
             .flat_map(|group| group.members())
-            .map(|member| {
-                let key = (stream, scope.record_index, member.value);
-                *self.index.profile_curves.get(&key)?
-            })
+            .map(|member| Self::by_scope_record(scope, member.value, &self.index.profile_curves))
             .collect::<Option<Vec<_>>>()?;
         let first = selections.first()?;
         let owner = first.owner_text.parse::<u32>().ok()?;

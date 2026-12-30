@@ -91,22 +91,24 @@ pub(crate) fn operands(
     losses: &mut Vec<LossNote>,
 ) -> Result<Operands, String> {
     let mut sections = Vec::new();
+    let mut section_losses = Vec::new();
     let mut readable_sections = 0_usize;
     let mut incomplete = false;
     let mut proxy_sections = 0_usize;
     for word in loft_section_words(cluster, types, object, end) {
-        let unread_slot = |reason: String, losses: &mut Vec<LossNote>, incomplete: &mut bool| {
-            *incomplete = true;
-            losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-                "loft feature object {:#x}: {reason}; the loft keeps its other sections",
-                object.id
-            )));
-            Selection::new(Anchor::Input, Picks::Unread)
-        };
+        let unread_slot =
+            |reason: String, section_losses: &mut Vec<LossNote>, incomplete: &mut bool| {
+                *incomplete = true;
+                section_losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                    "loft feature object {:#x}: {reason}; the loft keeps its other sections",
+                    object.id
+                )));
+                Selection::new(Anchor::Input, Picks::Unread)
+            };
         let Ok(profile) = word else {
             sections.push(Section::of(unread_slot(
                 "the feature block holds no section slot".to_owned(),
-                losses,
+                &mut section_losses,
                 &mut incomplete,
             )));
             continue;
@@ -116,14 +118,14 @@ pub(crate) fn operands(
             if matches!(selection.picks, Picks::Unread) {
                 sections.push(Section::of(unread_slot(
                     "the section proxy stores no readable edge".to_owned(),
-                    losses,
+                    &mut section_losses,
                     &mut incomplete,
                 )));
                 continue;
             }
             if !stated {
                 incomplete = true;
-                losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                section_losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
                     "loft feature object {:#x}: a record of section proxy {profile:#x} does not read",
                     object.id
                 )));
@@ -136,7 +138,11 @@ pub(crate) fn operands(
             match select(profile, "section") {
                 Ok(selection) => selection,
                 Err(reason) => {
-                    sections.push(Section::of(unread_slot(reason, losses, &mut incomplete)));
+                    sections.push(Section::of(unread_slot(
+                        reason,
+                        &mut section_losses,
+                        &mut incomplete,
+                    )));
                     continue;
                 }
             }
@@ -146,12 +152,13 @@ pub(crate) fn operands(
             .ok_or_else(|| "the loft section count overflowed".to_owned())?;
         sections.push(Section::of(selection));
     }
-    if sections.len() < MIN_SECTIONS || readable_sections < MIN_SECTIONS {
+    if sections.len() < MIN_SECTIONS || readable_sections == 0 {
         return Err(format!(
             "the feature names {readable_sections} readable section profile(s) out of {}",
             sections.len()
         ));
     }
+    losses.extend(section_losses);
     if proxy_sections > 0 {
         losses.push(SolidEdgeLossCode::FeatureLoftProxySectionAssumed.note(format!(
             "loft feature object {:#x}: {proxy_sections} section(s) read from stored topology-proxy edge records without a link to their creating feature; an edit of that feature does not update the section",

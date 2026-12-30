@@ -99,7 +99,11 @@ fn inserted_body_kind(
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
-    inserted_bodies_kind(&before, &after)
+    match inserted_bodies_kind(&before, &after)? {
+        cadmpeg_ir::design::options::BodyForm::Solid => Some(BodyKind::Solid),
+        cadmpeg_ir::design::options::BodyForm::Sheet => Some(BodyKind::Sheet),
+        cadmpeg_ir::design::options::BodyForm::Thin(_) => None,
+    }
 }
 
 pub(crate) struct SourceOutputs {

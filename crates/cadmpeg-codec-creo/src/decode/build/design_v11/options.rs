@@ -83,19 +83,25 @@ pub(super) fn options(
             .or_default()
             .extend(record.row_classes.iter().map(|class| integer(class.code())));
     }
-    for (name, mut values) in rows {
-        let value = if values.len() == 1 {
-            values.remove(0)
-        } else {
-            NativeOption::List(values)
+    for (name, values) in rows {
+        let Some(value) = NativeOption::of_values(values) else {
+            continue;
         };
         let key = key(name)?;
-        if !state_option(&mut options, key.clone(), value) {
-            return Err(CodecError::malformed(format!(
-                "Creo v11 feature {} has conflicting native option {}",
-                record.id.as_str(),
-                key.as_str()
-            )));
+        if !state_option(&mut options, key.clone(), value.clone()) {
+            if let Some(existing) = options.remove(&key) {
+                let mut combined = match existing {
+                    NativeOption::List(items) => items,
+                    other => vec![other],
+                };
+                match value {
+                    NativeOption::List(items) => combined.extend(items),
+                    other => combined.push(other),
+                }
+                if let Some(list) = NativeOption::of_values(combined) {
+                    options.insert(key, list);
+                }
+            }
         }
     }
     Ok(options)
@@ -151,4 +157,40 @@ fn generated(generated: &GeneratedEntity) -> NativeOption {
             .map(integer)
             .to_vec(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::feature_record::RowParameter;
+    use cadmpeg_ir::ids::FeatureId;
+
+    #[test]
+    fn parameter_colliding_with_parents_merges_into_a_list_without_error() {
+        let scan = crate::test_support::empty_container_scan();
+        let parent = FeatureId::mint("creo:feature#1").unwrap();
+        let child = FeatureId::mint("creo:feature#2").unwrap();
+        let order = [parent.clone(), child.clone()];
+        let names = Names::new(&scan, &order);
+        let owners = Owners::new(&scan, &[], &[]).unwrap();
+        let mut record = FeatureRecord::new(child, Operation::StoredGeometry);
+        record.dependencies.push(parent);
+        record.parameters.push(RowParameter {
+            name: "parents".to_owned(),
+            value: RowValue::Integer(7),
+        });
+        let options = options(&record, &names, &owners).expect("collision must not fail decode");
+        let parents = options
+            .get(&key("parents").unwrap())
+            .expect("parents option");
+        let NativeOption::List(items) = parents else {
+            panic!("expected combined List, got {parents:?}");
+        };
+        assert_eq!(items.len(), 2);
+        assert!(matches!(items[0], NativeOption::OrderedSelection(_)));
+        assert!(matches!(
+            items[1],
+            NativeOption::Integer(Dimension::Literal(7))
+        ));
+    }
 }

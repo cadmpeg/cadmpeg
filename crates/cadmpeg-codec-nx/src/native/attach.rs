@@ -823,7 +823,7 @@ fn attach_display_jt_color(
     annotation_stream: &cadmpeg_ir::annotations::StreamHandle,
     (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
     (color, properties): (
-        Color,
+        Option<Color>,
         BTreeMap<cadmpeg_core::text::NonBlankString, cadmpeg_ir::scalar::FiniteReal>,
     ),
 ) -> Result<(), CodecError> {
@@ -861,7 +861,7 @@ fn attach_display_jt_color(
         }
     }
     ir.model.appearances.push(Appearance {
-        base_color: Some(color),
+        base_color: color,
         properties,
         ..Appearance::new(id.clone())
     });

@@ -321,21 +321,30 @@ fn loft_accepts_edge_proxy_at_either_section_and_refuses_empty_proxy() {
                 .local_code()
                 .to_owned()
         ));
-        let refused = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, false)));
-        assert!(matches!(
-            operation(&refused),
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+        let partial = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, false)));
+        let partial_loft = loft(&partial);
+        assert_eq!(partial_loft.sections.len(), 2);
+        let SectionForm::Profile(unread_section) = &partial_loft.sections[index].form else {
+            panic!("expected profile section");
+        };
+        assert_eq!(
+            unread_section.picks,
+            cadmpeg_ir::design::selection::Picks::Unread
+        );
+        assert!(codes(&partial).contains(&"feature.selection-unread".to_owned()));
+        assert_eq!(
+            partial.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
     }
 }
 
 #[test]
 fn malformed_loft_feature_marks_unstated_members() {
-    let refused = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((0, false)));
-    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+    let partial = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((0, false)));
+    assert!(codes(&partial).contains(&"feature.selection-unread".to_owned()));
     assert_eq!(
-        refused.ir().design.features[0].unstated,
+        partial.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
 }

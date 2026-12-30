@@ -233,12 +233,12 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
         return Targets::unread(Anchor::Input);
     };
     let Some(names) = listed.as_array().filter(|names| !names.is_empty()) else {
+        bodies.note_unread();
         return unread(listed.to_string())
             .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
     };
     if names[..] == [json!("*")] {
-        return unread(listed.to_string())
-            .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
+        return Targets::unread(Anchor::Input);
     }
     bodies
         .selection(names)
@@ -326,15 +326,16 @@ mod tests {
     #[test]
     fn unread_body_targets_keep_the_stated_text() {
         let bodies = super::super::bind::BodyNames::default();
-        for (record, expected) in [
-            (json!({"targets": ["*"]}), "[\"*\"]"),
-            (json!({"targets": 42}), "42"),
-        ] {
-            let Targets::Selected(selection) = body_targets(&record, &bodies) else {
-                panic!("expected unread selected targets for {record}");
-            };
-            let native = selection.native.expect("native target text should be kept");
-            assert_eq!(native.as_slice(), [expected]);
-        }
+        assert_eq!(
+            body_targets(&json!({"targets": ["*"]}), &bodies),
+            Targets::unread(Anchor::Input)
+        );
+        assert_eq!(bodies.take_unread(), 0);
+        let Targets::Selected(selection) = body_targets(&json!({"targets": 42}), &bodies) else {
+            panic!("expected unread selected targets for non-array targets");
+        };
+        let native = selection.native.expect("native target text should be kept");
+        assert_eq!(native.as_slice(), ["42"]);
+        assert_eq!(bodies.take_unread(), 1);
     }
 }

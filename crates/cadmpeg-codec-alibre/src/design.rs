@@ -350,6 +350,7 @@ struct Projection<'a> {
     selections: Option<Selections>,
     stored: StoredShapes,
     radii: BTreeMap<usize, Result<Radius, &'static str>>,
+    unread_sections: std::cell::Cell<usize>,
 }
 
 impl Projection<'_> {
@@ -400,19 +401,33 @@ impl Projection<'_> {
                 style = Some(LoftStyle::Native(native("alibre:not-straight")?));
             }
         }
+        let mut loft_sections = Vec::with_capacity(sections.len());
+        let mut readable = false;
+        for (index, sketch) in sections.iter().enumerate() {
+            let selection = match self.sketch_pick(*sketch) {
+                Ok(selection) => {
+                    readable = true;
+                    selection
+                }
+                Err(_) => {
+                    if let Some(next) = self.unread_sections.get().checked_add(1) {
+                        self.unread_sections.set(next);
+                    }
+                    Selection::new(Anchor::Input, Picks::Unread)
+                }
+            };
+            loft_sections.push(Section {
+                condition: shape
+                    .and_then(|shape| shape.ends.get(index))
+                    .and_then(|end| section_condition(*end)),
+                ..Section::of(selection)
+            });
+        }
+        if !readable {
+            return Err(invalid("a loft names no sketch that reads"));
+        }
         Ok(Loft {
-            sections: sections
-                .iter()
-                .enumerate()
-                .map(|(index, sketch)| {
-                    Ok(Section {
-                        condition: shape
-                            .and_then(|shape| shape.ends.get(index))
-                            .and_then(|end| section_condition(*end)),
-                        ..Section::of(self.sketch_pick(*sketch)?)
-                    })
-                })
-                .collect::<Result<Vec<_>, CodecError>>()?,
+            sections: loft_sections,
             correspondence,
             native_options,
             ..Loft::new(
@@ -1429,6 +1444,7 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
+        unread_sections: std::cell::Cell::new(0),
         stored,
         radii: BTreeMap::new(),
     };
@@ -1624,6 +1640,12 @@ pub(crate) fn project(
         {
             product.units = Some(system);
         }
+    }
+    if projection.unread_sections.get() > 0 {
+        notes.push(AlibreLossCode::HistoryOperationUnmapped.note(format!(
+            "{} loft section(s) named a state without a sketch and were kept as unread",
+            projection.unread_sections.get()
+        )));
     }
     losses.append(&mut notes);
     if let Some(kind) = history.document_kind() {

@@ -125,6 +125,17 @@ impl NativeOption {
         }
     }
 
+    /// One value stays itself, several become a [`Self::List`], and none gives
+    /// `None`.
+    #[must_use]
+    pub fn of_values(mut values: Vec<Self>) -> Option<Self> {
+        match values.len() {
+            0 => None,
+            1 => values.pop(),
+            _ => Some(Self::List(values)),
+        }
+    }
+
     /// The option of a JSON boolean, number, or string, else `None`. An
     /// unsigned integer above the range of `i64` keeps its decimal digits as
     /// text via [`Self::unsigned`].
