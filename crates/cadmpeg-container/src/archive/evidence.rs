@@ -114,13 +114,55 @@ impl PackageEvidence {
             Self::None => Confidence::No,
         }
     }
+
+    /// Walks the local ZIP headers at the start of `prefix`, up to the first
+    /// name cut off by the prefix.
+    pub fn local_members(prefix: &[u8]) -> impl Iterator<Item = LocalMember<'_>> {
+        local_members(prefix)
+    }
 }
 
-struct LocalMember<'bytes> {
+/// A member read from a local ZIP header in a file prefix.
+pub struct LocalMember<'bytes> {
     name: Cow<'bytes, str>,
     compression: ZipCompression,
     encrypted: bool,
     payload: &'bytes [u8],
+}
+
+impl<'bytes> LocalMember<'bytes> {
+    /// The member name decoded lossily as UTF-8.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Reads the start of an unencrypted stored or deflated member, capping
+    /// deflate input and output at `max_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of an inflate probe.
+    pub fn probe(
+        &self,
+        ctx: &DecodeContext<'_>,
+        max_bytes: usize,
+    ) -> Result<Option<Cow<'bytes, [u8]>>, CodecError> {
+        if self.encrypted {
+            return Ok(None);
+        }
+        let stored = match self.compression {
+            ZipCompression::Deflate => self.payload.get(..max_bytes).unwrap_or(self.payload),
+            ZipCompression::Stored => self.payload,
+            ZipCompression::Zstd | ZipCompression::Unsupported(_) => return Ok(None),
+        };
+        self.compression.start(ctx, stored, max_bytes)
+    }
+}
+
+/// The member names read from local ZIP headers in `prefix`, without needing
+/// the central directory footer.
+pub fn local_member_names(prefix: &[u8]) -> impl Iterator<Item = Cow<'_, str>> {
+    local_members(prefix).map(|member| member.name)
 }
 
 /// The members of `prefix`, the first bytes of a ZIP, up to the first name that

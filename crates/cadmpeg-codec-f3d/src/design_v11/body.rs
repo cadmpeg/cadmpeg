@@ -66,7 +66,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 #[cfg(test)]
 pub(super) mod tests;
 
-pub(super) const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 pub(super) const TARGET_BODIES: &str = "the target bodies";
 
@@ -927,15 +927,10 @@ fn project_feature<'s>(
     let marked = !unstated.is_empty();
     if marked || !unread.is_empty() {
         incomplete = true;
-        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state {}.",
-            feature.id,
-            unread
-                .into_iter()
-                .chain(unstated.iter().map(AsRef::as_ref))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
+        losses.push(super::omitted_operands_loss(
+            &feature.id,
+            unread.into_iter().chain(unstated.iter().map(AsRef::as_ref)),
+        ));
     }
     let update = if let Some(mut operation) = operation {
         if scope.enters_empty_state() {

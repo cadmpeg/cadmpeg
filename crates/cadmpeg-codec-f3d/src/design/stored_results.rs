@@ -11,7 +11,6 @@ use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
-use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::derived_base::{
     projected_derived_base_group, timeline_items,
 };
@@ -97,10 +96,7 @@ fn results(
         }
         DesignFeatureKind::BaseFeature => {
             let construction = scope.base_feature_construction()?;
-            same_component_copies(scope, construction, rows)
-                .map(|(_, copies)| copies)
-                .or_else(|| cross_component_copies(scope, construction, rows))
-                .or_else(|| bound_bodies(scope, construction.body_entity_suffixes(), rows))
+            bound_bodies(scope, construction.body_entity_suffixes(), rows)
         }
         _ => None,
     }
@@ -155,82 +151,4 @@ pub(crate) fn bound_bodies(
     rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
     bound_bodies_in_stream(rows, scope_stream(scope), suffixes)
-}
-
-fn copy_component<'a>(rows: &BodyRows<'a>, stream: &str, suffix: u64) -> Option<(&'a BodyId, u64)> {
-    let binding = rows.row(stream, suffix)?;
-    let component = binding.component_owner.as_ref()?.component_for(suffix)?;
-    Some((binding.body.as_ref()?, component))
-}
-
-fn copied_bodies(
-    rows: &BodyRows<'_>,
-    stream: &str,
-    copies: impl ExactSizeIterator<Item = u64>,
-    sources: usize,
-) -> Option<(Vec<BodyId>, u64)> {
-    if sources == 0 || sources != copies.len() {
-        return None;
-    }
-    let mut copy_bodies = Vec::with_capacity(sources);
-    let mut component = None;
-    for copy in copies {
-        let (body, copy_component) = copy_component(rows, stream, copy)?;
-        if *component.get_or_insert(copy_component) != copy_component {
-            return None;
-        }
-        copy_bodies.push(body.clone());
-    }
-    distinct(&copy_bodies).then_some((copy_bodies, component?))
-}
-
-pub(crate) fn same_component_copies(
-    scope: &DesignParameterScope,
-    construction: &DesignBaseFeatureConstruction,
-    rows: &BodyRows<'_>,
-) -> Option<(Vec<BodyId>, Vec<BodyId>)> {
-    let stream = scope_stream(scope);
-    let sources = construction.copy_source_suffixes();
-    let (copy_bodies, component) = copied_bodies(
-        rows,
-        stream,
-        construction.body_entity_suffixes(),
-        sources.len(),
-    )?;
-    let mut source_bodies = Vec::with_capacity(sources.len());
-    for source in sources {
-        let (source_body, source_component) = copy_component(rows, stream, source)?;
-        if source_component != component {
-            return None;
-        }
-        source_bodies.push(source_body.clone());
-    }
-    (distinct(&source_bodies) && !copy_bodies.iter().any(|copy| source_bodies.contains(copy)))
-        .then_some((source_bodies, copy_bodies))
-}
-
-pub(crate) fn cross_component_copies(
-    scope: &DesignParameterScope,
-    construction: &DesignBaseFeatureConstruction,
-    rows: &BodyRows<'_>,
-) -> Option<Vec<BodyId>> {
-    let stream = scope_stream(scope);
-    let sources = construction.copy_source_suffixes();
-    let (copy_bodies, component) = copied_bodies(
-        rows,
-        stream,
-        construction.body_entity_suffixes(),
-        sources.len(),
-    )?;
-    for source in sources {
-        let source_component = rows
-            .row(stream, source)?
-            .component_owner
-            .as_ref()?
-            .component_for(source)?;
-        if source_component == component {
-            return None;
-        }
-    }
-    Some(copy_bodies)
 }

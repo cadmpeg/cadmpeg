@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub mod geometry_layout;
 use geometry_layout::DesignCanvasGeometryLayout;
 
-const DESIGN_CANVAS_LENGTH_TO_MM: f64 = 10.0;
+use crate::records::DESIGN_LENGTH_TO_MILLIMETRE;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesignCanvasGeometryPayload {
@@ -66,9 +66,9 @@ impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
             FiniteReal::new(origin_z).ok_or_else(invalid_frame)?,
         ];
         let origin = FinitePoint3::new(Point3::new(
-            origin_x * DESIGN_CANVAS_LENGTH_TO_MM,
-            origin_y * DESIGN_CANVAS_LENGTH_TO_MM,
-            origin_z * DESIGN_CANVAS_LENGTH_TO_MM,
+            origin_x * DESIGN_LENGTH_TO_MILLIMETRE,
+            origin_y * DESIGN_LENGTH_TO_MILLIMETRE,
+            origin_z * DESIGN_LENGTH_TO_MILLIMETRE,
         ))
         .ok_or_else(invalid_frame)?;
         let u_axis = UnitVector3::new(Vector3::from(u_components)).ok_or_else(invalid_frame)?;
@@ -162,8 +162,8 @@ impl DesignCanvasBounds {
         let origin = plane
             .origin()
             .get()
-            .translated(plane_u, origin_corner.u * DESIGN_CANVAS_LENGTH_TO_MM)
-            .translated(plane_v, origin_corner.v * DESIGN_CANVAS_LENGTH_TO_MM);
+            .translated(plane_u, origin_corner.u * DESIGN_LENGTH_TO_MILLIMETRE)
+            .translated(plane_v, origin_corner.v * DESIGN_LENGTH_TO_MILLIMETRE);
         let u_part_a = plane_u.scale(width_delta.u / width);
         let u_part_b = plane_v.scale(width_delta.v / width);
         let v_part_a = plane_u.scale(height_delta.u / height);
@@ -185,8 +185,8 @@ impl DesignCanvasBounds {
         let bounds = NondegenerateImageBounds::new([
             Point2::new(0.0, 0.0),
             Point2::new(
-                width * DESIGN_CANVAS_LENGTH_TO_MM,
-                height * DESIGN_CANVAS_LENGTH_TO_MM,
+                width * DESIGN_LENGTH_TO_MILLIMETRE,
+                height * DESIGN_LENGTH_TO_MILLIMETRE,
             ),
         ])
         .ok_or("Canvas image dimensions must be finite and positive")?;

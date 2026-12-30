@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
+use cadmpeg_ir::design::stated_relation::EntityClass;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -95,20 +96,22 @@ enum PairKind {
     Collinear,
 }
 
+// Solid Edge geometric pairs accept bounded `Line` only, not `InfiniteLine`
+// (narrower than `EntityClass::suits_line`).
 fn is_line(curve: &PlanarCurve) -> bool {
     matches!(curve, PlanarCurve::Line { .. })
 }
 
 fn is_circular(curve: &PlanarCurve) -> bool {
-    matches!(curve, PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+    EntityClass::from(curve).suits_circle()
 }
 
 fn is_circular_or_elliptic(curve: &PlanarCurve) -> bool {
-    is_circular(curve) || matches!(curve, PlanarCurve::Ellipse { .. })
+    EntityClass::from(curve).suits_concentric()
 }
 
 fn is_curve(curve: &PlanarCurve) -> bool {
-    !matches!(curve, PlanarCurve::Point(_))
+    EntityClass::from(curve).suits_curve()
 }
 
 /// Whether the saved curves miss `relation` by more than its tolerance and
