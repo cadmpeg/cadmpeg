@@ -2774,14 +2774,15 @@ pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(
     if let Some(source) = section_profile_source_at(payload, prefix) {
         return Some((source, false));
     }
-    identified_section_source(payload, prefix).map(|source| (source, true))
+    identified_section_source(payload, prefix).map(|(source, _)| (source, true))
 }
 
 /// The source ID of a sweep cross-section whose child prefix at `prefix`
 /// stores the zero block and schema word of the feature-identifier form, and
-/// whose source record at prefix +45 holds a feature identifier in its
-/// reference word (open item DI-127).
-fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
+/// whose source record, at prefix +45 or after a version word at prefix +85,
+/// holds a feature identifier in its reference word (open item DI-127). The
+/// second value tells whether the record follows the version word.
+fn identified_section_source(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
     let frame = payload.get(prefix..prefix.checked_add(section::LEN)?)?;
     if !component_child_prefix_at(payload, prefix)
         || frame[section::ZERO_BLOCK..section::SCHEMA_WORD] != section::ZERO_BLOCK_VALUE
@@ -2790,8 +2791,33 @@ fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
     {
         return None;
     }
-    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, is_identity)
-        .map(|(source, _)| source)
+    let source_at = |offset: usize| {
+        let at = prefix.checked_add(offset)?;
+        component_source_record_matching(payload, at, is_identity).map(|(source, _)| source)
+    };
+    agreed_section_source(
+        source_at(section::LEN),
+        source_at(placement::VERSIONED_SOURCE),
+    )
+}
+
+/// The source ID that the record at an earlier placement and the record after
+/// the version word give, and whether only the second one is complete. Two
+/// complete records that name different sources give none.
+fn agreed_section_source(placed: Option<u32>, versioned: Option<u32>) -> Option<(u32, bool)> {
+    let source = unanimous(placed.into_iter().chain(versioned))?;
+    Some((source, placed.is_none()))
+}
+
+fn section_profile_record_at(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
+    if !component_child_prefix_at(payload, prefix) {
+        return None;
+    }
+    let versioned = prefix
+        .checked_add(placement::VERSIONED_SOURCE)
+        .and_then(|at| component_source_record_at(payload, at))
+        .map(|(source, _)| source);
+    agreed_section_source(component_profile_source_at(payload, prefix), versioned)
 }
 
 /// Whether the ten-byte child prefix at `prefix` carries a complete sweep
@@ -2864,11 +2890,15 @@ pub(super) fn component_profile_path_record_at(
 }
 
 pub(super) fn section_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {
-    component_profile_path_record_at(payload, prefix).map(|(source, _, _)| source)
+    section_profile_record_at(payload, prefix).map(|(source, _)| source)
 }
 
+/// Whether the sweep cross-section child prefix at `prefix` names its source
+/// only through the record after the u32 word at prefix +81.
 pub(super) fn header_word_source_at(payload: &[u8], prefix: usize) -> bool {
-    component_profile_path_record_at(payload, prefix).is_some_and(|(_, _, header)| header)
+    section_profile_record_at(payload, prefix)
+        .or_else(|| identified_section_source(payload, prefix))
+        .is_some_and(|(_, versioned)| versioned)
 }
 
 pub(super) fn component_reference_curve_path_at(

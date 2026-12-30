@@ -17381,7 +17381,7 @@ name = "component_profile_source_placements"
 kind = "byte"
 section = "2"
 anchor = "Exactly one of these placements holds a complete source record"
-size = 85
+size = 89
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 
@@ -17442,6 +17442,13 @@ offset = 81
 type = "u32"
 source = "spec"
 anchor = "the source record starts at prefix +69 or at prefix +81"
+
+[[record.field]]
+name = "versioned_source"
+offset = 85
+type = "u32"
+source = "spec"
+anchor = "a u32 version word at prefix +81 and a complete source record at prefix +85"
 
 [[record]]
 name = "sweep_reference_blob_prefix"

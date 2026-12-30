@@ -288,3 +288,80 @@ fn two_lanes_with_same_unsourced_section_reference_keep_profile() {
         "two lanes with the same unsourced section reference must agree"
     );
 }
+
+/// Zero bytes from prefix +10 on, with a two-handle source record at each of
+/// `records`: its offset from the prefix, its source and its reference word.
+fn section_records(input: &mut Input, records: &[(usize, u32, u32)]) {
+    let prefix = input.section_prefix;
+    let payload = &mut input.lane.native_payload;
+    payload[prefix + 10..prefix + 150].fill(0);
+    for (offset, source, reference) in records {
+        let at = prefix + offset;
+        payload[at..at + 4].copy_from_slice(&source.to_le_bytes());
+        payload[at + 4..at + 8].copy_from_slice(&0x0102_0304u32.to_le_bytes());
+        payload[at + 24..at + 28].copy_from_slice(&reference.to_le_bytes());
+        for handle in [32, 36] {
+            payload[at + handle..at + handle + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        }
+    }
+}
+
+fn follows_version_word(input: &Input) -> bool {
+    crate::resolved_features::selections::header_word_source_at(
+        &input.lane.native_payload,
+        input.section_prefix,
+    )
+}
+
+#[test]
+fn a_section_source_stands_at_its_place_or_after_a_version_word() {
+    for (offset, version, versioned) in [(45, 0_u32, false), (85, 12_345, true), (85, 0, true)] {
+        let mut input = input(false, false, false);
+        section_records(&mut input, &[(offset, 19, u32::MAX)]);
+        if versioned {
+            let at = input.section_prefix + 81;
+            input.lane.native_payload[at..at + 4].copy_from_slice(&version.to_le_bytes());
+        }
+        assert_eq!(follows_version_word(&input), versioned, "+{offset}");
+        enrich(&mut input);
+        assert_eq!(profile(&input), Some("section"), "+{offset}");
+    }
+}
+
+#[test]
+fn an_identified_section_source_can_follow_a_version_word() {
+    for (offset, versioned) in [(45, false), (85, true)] {
+        let mut input = input(false, false, false);
+        section_records(&mut input, &[(offset, 19, 0x1f)]);
+        let schema = input.section_prefix + 17;
+        input.lane.native_payload[schema..schema + 4].copy_from_slice(&4_321_u32.to_le_bytes());
+        assert_eq!(follows_version_word(&input), versioned, "+{offset}");
+        let notes = enrich(&mut input);
+        assert_eq!(profile(&input), Some("section"), "+{offset}");
+        assert!(notes.iter().any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+    }
+}
+
+#[test]
+fn two_complete_section_sources_bind_only_where_they_agree() {
+    for (second, bound) in [(19, true), (11, false)] {
+        let mut input = input(false, false, false);
+        section_records(&mut input, &[(41, 19, 0), (85, second, 0)]);
+        assert!(!follows_version_word(&input));
+        enrich(&mut input);
+        assert_eq!(profile(&input) == Some("section"), bound);
+        assert_ne!(profile(&input), Some("prior"));
+    }
+}
+
+#[test]
+fn an_incomplete_record_after_the_version_word_names_no_section() {
+    let mut input = input(false, false, false);
+    section_records(&mut input, &[(85, 19, 0)]);
+    let handle = input.section_prefix + 85 + 36;
+    input.lane.native_payload[handle] = 0;
+    assert!(!follows_version_word(&input));
+    enrich(&mut input);
+    assert_ne!(profile(&input), Some("section"));
+}

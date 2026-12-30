@@ -4113,7 +4113,7 @@ pub(crate) mod loft_section_reference_tail {
 
 /// Byte offsets for the `component_profile_source_placements` record.
 ///
-/// Spec §2. Record length 85 B.
+/// Spec §2. Record length 89 B.
 pub(crate) mod component_profile_source_placements {
     /// Offset of `class_token` (`u16`, little-endian). Spec §2.
     pub(crate) const CLASS_TOKEN: usize = 0;
@@ -4129,6 +4129,8 @@ pub(crate) mod component_profile_source_placements {
     pub(crate) const EXTENDED_SOURCE: usize = 69;
     /// Offset of `late_extended_source` (`u32`, little-endian). Spec §2.
     pub(crate) const LATE_EXTENDED_SOURCE: usize = 81;
+    /// Offset of `versioned_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSIONED_SOURCE: usize = 85;
 }
 
 /// Byte offsets for the `sweep_reference_blob_prefix` record.
