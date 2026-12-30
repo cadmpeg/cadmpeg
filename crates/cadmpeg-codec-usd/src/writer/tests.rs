@@ -1630,7 +1630,7 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
-    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTarget};
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
     use cadmpeg_ir::transform::Transform;
 
     let face_quads: [([f64; 3], [[f64; 3]; 4]); 6] = [
@@ -1710,13 +1710,10 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
     let tess_id = TessellationId::try_from("test:model:tessellation#cube".to_owned()).unwrap();
     let mesh = TessellationMesh::from_list_lanes(positions, triangles, Some(normals)).unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.tessellations.push(Tessellation::new(
-        tess_id,
-        TessellationTarget::Definition {
-            definition: part_id.clone(),
-        },
-        mesh,
-    ));
+    let tess = Tessellation::from_parts(tess_id, mesh, Vec::new())
+        .expect("tessellation")
+        .with_of(Meshed::definition(part_id.clone()));
+    ir.model.tessellations.push(tess);
     let part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
     let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
     root.occurrences = vec![occ_id.clone()];
@@ -1737,9 +1734,10 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
     let flipped = transform.orientation().expect("orientation") < 0.0;
     assert!(flipped, "expected negative-determinant transform");
     let tess = &back.model.tessellations[0];
-    let back_positions = tess.positions();
+    let back_positions = tess.vertices();
     let back_normals = tess.vertex_normals();
     assert_eq!(back_normals.len(), back_positions.len());
+    let origin = Point3::new(0.0, 0.0, 0.0);
     let mut signed_volume = 0.0;
     for tri in tess.triangles() {
         let [a, b, c] = if flipped {
@@ -1754,7 +1752,7 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
                 .get()
         };
         let (pa, pb, pc) = (world_p(a), world_p(b), world_p(c));
-        let face_normal = (pb - pa).cross(pc - pa);
+        let face_normal = pb.vector_from(pa).cross(pc.vector_from(pa));
         let vn = transform
             .apply_normal(back_normals[usize::try_from(a).unwrap()].get())
             .unwrap();
@@ -1762,10 +1760,10 @@ fn mirrored_mesh_preserves_outward_winding_and_normals() {
             vn.as_raw().dot(face_normal) > 0.0,
             "normal {vn:?} disagrees with face normal {face_normal:?}"
         );
-        signed_volume += pa.vector_from(Point3::ORIGIN).dot(
-            pb.vector_from(Point3::ORIGIN)
-                .cross(pc.vector_from(Point3::ORIGIN)),
-        ) / 6.0;
+        signed_volume += pa
+            .vector_from(origin)
+            .dot(pb.vector_from(origin).cross(pc.vector_from(origin)))
+            / 6.0;
     }
     assert!(
         (signed_volume - 1.0).abs() < 1e-5,

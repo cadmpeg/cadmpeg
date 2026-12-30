@@ -2237,23 +2237,24 @@ mod tests {
             "mirrored body should already face outward: {losses:?}"
         );
         let tess = &ir.model.tessellations[0];
-        let positions = tess.positions();
+        let positions = tess.vertices();
         let normals = tess.vertex_normals();
         assert_eq!(normals.len(), positions.len());
+        let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
         let mut signed_volume = 0.0_f64;
         for [a, b, c] in tess.triangles() {
             let p = |idx: u32| positions[usize::try_from(idx).unwrap()].get();
             let (pa, pb, pc) = (p(a), p(b), p(c));
-            let face_normal = (pb - pa).cross(pc - pa);
+            let face_normal = pb.vector_from(pa).cross(pc.vector_from(pa));
             let vn = normals[usize::try_from(a).unwrap()].get();
             assert!(
                 vn.dot(face_normal) > 0.0,
                 "vertex normal {vn:?} disagrees with geometric normal {face_normal:?}"
             );
-            signed_volume += pa.vector_from(cadmpeg_ir::math::Point3::ORIGIN).dot(
-                pb.vector_from(cadmpeg_ir::math::Point3::ORIGIN)
-                    .cross(pc.vector_from(cadmpeg_ir::math::Point3::ORIGIN)),
-            ) / 6.0;
+            signed_volume += pa
+                .vector_from(origin)
+                .dot(pb.vector_from(origin).cross(pc.vector_from(origin)))
+                / 6.0;
         }
         assert!(
             (signed_volume - 1000.0).abs() < 1e-3,
