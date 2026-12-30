@@ -166,7 +166,8 @@ fn only_joint(
             let JointConnector::Frame(frame) = connector else {
                 panic!("a frame connector: {connector:?}")
             };
-            let Some(InputReference::Picks(selection)) = &frame.inputs[0].reference else {
+            let input = frame.inputs.first()?;
+            let Some(InputReference::Picks(selection)) = &input.reference else {
                 panic!("a pick input: {frame:?}")
             };
             let Picks::Named(picks) = &selection.picks else {
@@ -245,4 +246,38 @@ fn a_joint_to_the_origin_of_its_component_picks_there_in_a_file_and_in_an_archiv
             vec!["Sub".to_owned(), "A".to_owned()]
         ]
     );
+}
+
+/// Fusion holds the two frames of a revolute joint together, so the frame on
+/// the root component is where the frame on the arm is.
+#[test]
+fn a_joint_to_the_root_component_states_its_frame_there() {
+    let result =
+        decode(include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d").to_vec());
+    let ir = result.ir();
+    let joint = ir
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(joint),
+            _ => None,
+        })
+        .unwrap();
+    let on_root = joint.connectors.iter().filter(|side| {
+        side.component_frame()
+            .is_some_and(|(path, _)| path.is_none())
+    });
+    assert_eq!(on_root.count(), 1);
+    let place = |id: &cadmpeg_ir::ids::OccurrenceId| {
+        let mut placed = ir.model.occurrences.iter();
+        placed.find(|placed| placed.id == *id)?.transform
+    };
+    let [first, second] = joint
+        .placed_frames(place)
+        .unwrap()
+        .map(|frame| frame.affine_rows().map(|row| row[3]));
+    for (first, second) in first.into_iter().zip(second) {
+        assert!((first - second).abs() < 1e-6, "{first} != {second}");
+    }
 }

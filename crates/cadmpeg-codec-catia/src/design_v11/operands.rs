@@ -2,6 +2,8 @@
 //! Operands of compact features (§7.3.3): the records that a feature's named
 //! fields select, and the values that those records store.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

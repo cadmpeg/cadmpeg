@@ -2,6 +2,8 @@
 //! Faces whose record states no surface, and the binding of a candidate surface
 //! to them from the points of their boundary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -105,12 +107,14 @@ pub(super) fn write_carriers(
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
     bindings: impl IntoIterator<Item = (usize, SolvedSurfaceGeometry)>,
 ) -> Result<usize, CodecError> {
-    let mut count = 0;
+    let mut count = 0_usize;
     for (place, geometry) in bindings {
         let surface = &mut ir.geometry.surfaces[place];
         surface.geometry = SurfaceGeometry::Solved(geometry);
         annotations.derived(&surface.id, "geometry")?;
-        count += 1;
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("bound carrier count overflows usize"))?;
     }
     Ok(count)
 }

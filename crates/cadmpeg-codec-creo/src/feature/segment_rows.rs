@@ -49,7 +49,7 @@ impl SegmentRow {
             Self::Conic(row) => &mut row.offset,
             Self::Opaque(row) => &mut row.offset,
         };
-        *offset += base;
+        add_offset(offset, base);
     }
 
     fn offset(&self) -> usize {
@@ -154,7 +154,7 @@ impl SegmentRows {
         for row in &mut self.rows {
             row.add_offset(base);
         }
-        self.rows_end += base;
+        add_offset(&mut self.rows_end, base);
     }
 
     pub(crate) fn ordinary(&self) -> impl Iterator<Item = &FeatureSegment> {
@@ -211,6 +211,14 @@ impl SegmentRows {
             SegmentRow::Opaque(row) => Some(row),
             _ => None,
         })
+    }
+}
+
+fn add_offset(offset: &mut usize, base: usize) {
+    let shifted = offset.checked_add(base);
+    assert!(shifted.is_some(), "Creo section offset overflow");
+    if let Some(shifted) = shifted {
+        *offset = shifted;
     }
 }
 

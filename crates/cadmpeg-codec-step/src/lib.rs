@@ -21,6 +21,7 @@
 
 mod archive;
 mod codec;
+mod configuration_control;
 mod coverage;
 mod design_recipe;
 mod dialect;
@@ -48,8 +49,9 @@ pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, Archive
 pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{
-    Ap242XmlSchemaVersion, DesignRecipeExportPolicy, ManufacturingLinksExportPolicy, RegionShells,
-    ShellRoles, StepWriteOptions, StepXmlWriteOptions,
+    Ap242XmlSchemaVersion, ConfigurationControlExportPolicy, DesignRecipeExportPolicy,
+    ManufacturingLinksExportPolicy, RegionShells, ShellRoles, StepWriteOptions,
+    StepXmlWriteOptions,
 };
 
 #[cfg(test)]

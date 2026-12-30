@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-history record extractors and their record types.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::om::parse_positive_decimal_suffix;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -1358,7 +1359,9 @@ impl Serialize for FeaturePayloadScalarPair {
             };
         let mut record = serializer.serialize_struct(
             "FeaturePayloadScalarPair",
-            10 + usize::from(discriminator.is_some()),
+            10_usize
+                .checked_add(usize::from(discriminator.is_some()))
+                .ok_or_else(|| serde::ser::Error::custom("struct field count overflows"))?,
         )?;
         record.serialize_field("id", &self.id)?;
         record.serialize_field("operation_label", &self.operation_label)?;
@@ -1714,7 +1717,7 @@ impl TryFrom<FeatureDatumPlanePayloadWire> for FeatureDatumPlanePayload {
         ) {
             (None, None, None, true) => None,
             (Some(offset), Some(declared_count), Some(trailer), _) => {
-                if declared_count != wire.index_lane_values.len() + 1 {
+                if wire.index_lane_values.len().checked_add(1) != Some(declared_count) {
                     return Err("index_lane_declared_count must fit a byte and equal the nonempty entry count plus one".to_owned());
                 }
                 if wire.index_lane_values.len() != wire.index_lane_raw_indices.len()
@@ -4068,8 +4071,12 @@ pub(super) fn feature_operation_bodies(
     container: &Container,
 ) -> Result<BTreeMap<String, FeatureBodies>, cadmpeg_core::CodecError> {
     let mut bodies = BTreeMap::new();
-    let mut section = 0;
+    let mut section = 0_usize;
+    let mut section_overflow = false;
     visit_feature_history_operations(container, |bytes, operations, labels| {
+        if section_overflow {
+            return;
+        }
         let named = |numbers: Vec<usize>| {
             numbers
                 .into_iter()
@@ -4086,8 +4093,17 @@ pub(super) fn feature_operation_bodies(
             };
             bodies.insert(label.clone(), bodies_of);
         }
-        section += 1;
+        if let Some(next) = section.checked_add(1) {
+            section = next;
+        } else {
+            section_overflow = true;
+        }
     })?;
+    if section_overflow {
+        return Err(CodecError::malformed(
+            "NX feature history section count overflows",
+        ));
+    }
     Ok(bodies)
 }
 
@@ -4161,7 +4177,7 @@ pub(super) fn feature_boolean_operations(
     let mut operations = Vec::new();
     let mut indexed_section = None;
     let mut by_offset = BTreeMap::new();
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
             if indexed_section.as_deref() != Some(section_key) {
@@ -4172,7 +4188,7 @@ pub(super) fn feature_boolean_operations(
                 }
             }
             let Some(operation) = by_offset.get(&record.label().header.end_offset()) else {
-                return;
+                return Ok(());
             };
             let kind = match operation.kind {
                 crate::om::BooleanOperationKind::Unite => FeatureBooleanKind::Unite,
@@ -4181,11 +4197,28 @@ pub(super) fn feature_boolean_operations(
             };
             let mut tools = Vec::new();
             for tool in &operation.tools {
+                let offset = entry_offset
+                    .checked_add(cadmpeg_core::decode::u64_from_index(tool.offset))
+                    .ok_or_else(|| {
+                        CodecError::malformed("NX boolean operation tool offset overflows")
+                    })?;
                 tools.push(crate::om::PayloadObjectReference {
                     token: tool.token,
-                    offset: entry_offset + cadmpeg_core::decode::u64_from_index(tool.offset),
+                    offset,
                 });
             }
+            let target_offset = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(
+                    operation.target.offset,
+                ))
+                .ok_or_else(|| {
+                    CodecError::malformed("NX boolean operation target offset overflows")
+                })?;
+            let source_offset = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(operation.offset))
+                .ok_or_else(|| {
+                    CodecError::malformed("NX boolean operation source offset overflows")
+                })?;
             operations.push(FeatureBooleanOperation {
                 id: format_feature_history_id("boolean", section_key, operation_ordinal, None),
                 operation_label: format_feature_history_id(
@@ -4197,13 +4230,12 @@ pub(super) fn feature_boolean_operations(
                 kind,
                 target: crate::om::PayloadObjectReference {
                     token: operation.target.token,
-                    offset: entry_offset
-                        + cadmpeg_core::decode::u64_from_index(operation.target.offset),
+                    offset: target_offset,
                 },
                 tools,
-                source_offset: entry_offset
-                    + cadmpeg_core::decode::u64_from_index(operation.offset),
+                source_offset,
             });
+            Ok(())
         },
     )?;
     Ok(operations)
@@ -4520,12 +4552,12 @@ fn body_history_partition_streams(
                     .and_then(|key| plain_bindings.get(&key).copied().flatten())
                     .is_some_and(|binding| {
                         (binding.stream_role == BODY_HISTORY_TERMINAL_STREAM_ROLE)
-                            == (ordinal + 1 == run.end)
+                            == (ordinal.checked_add(1) == Some(run.end))
                     })
             })
     };
     let mut partitions = BTreeMap::new();
-    let mut run_start = 0;
+    let mut run_start = 0_usize;
     for (ordinal, stream) in streams.iter().enumerate() {
         if stream.kind() == crate::parasolid::StreamKind::Plain {
             continue;
@@ -4539,7 +4571,10 @@ fn body_history_partition_streams(
                 }
             }
         }
-        run_start = ordinal + 1;
+        let Some(next_start) = ordinal.checked_add(1) else {
+            break;
+        };
+        run_start = next_start;
     }
     partitions
 }
@@ -7182,20 +7217,29 @@ pub(super) fn offset_store_named_points(
             ) else {
                 continue;
             };
-            let records = &records[ordinal..ordinal + point.block_count];
-            let first_source =
-                entry_offset + cadmpeg_core::decode::u64_from_index(records[0].offset);
+            let Some(records) = ordinal
+                .checked_add(point.block_count)
+                .and_then(|end| records.get(ordinal..end))
+            else {
+                continue;
+            };
+            let Some(first_record) = records.first() else {
+                continue;
+            };
+            let first_source = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(first_record.offset))
+                .ok_or_else(|| CodecError::malformed("NX named point source offset overflows"))?;
             let value_source_offset = |payload_offset: usize| {
                 let mut relative = payload_offset;
                 for record in records {
                     if relative < record.bytes.len() {
-                        return Some(
-                            entry_offset
-                                + cadmpeg_core::decode::u64_from_index(record.offset)
-                                + cadmpeg_core::decode::u64_from_index(relative),
-                        );
+                        return entry_offset
+                            .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                            .and_then(|base| {
+                                base.checked_add(cadmpeg_core::decode::u64_from_index(relative))
+                            });
                     }
-                    relative -= record.bytes.len();
+                    relative = relative.checked_sub(record.bytes.len())?;
                 }
                 None
             };

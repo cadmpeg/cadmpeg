@@ -45,6 +45,10 @@ pub(crate) enum CreoLossCode {
     MetadataUnread => ("metadata.record-unresolved", Warning, MetadataNotTransferred),
     MetadataUnitUnresolved => ("metadata.unit-unresolved", Warning, MetadataNotTransferred),
     MetadataDensityFlagAssumed => ("metadata.density-flag-assumed", Warning, DecodeDiagnostic),
+    /// The program's own symbols are told from a person's by table, class, and attribute bits.
+    MetadataParameterOriginAssumed => ("metadata.parameter-origin-assumed", Warning, DecodeDiagnostic),
+    /// A parameter unit identifier has no stored unit name.
+    MetadataParameterUnitAssumed => ("metadata.parameter-unit-assumed", Warning, DecodeDiagnostic),
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
     LegacyByteStringEncodingRetained => ("legacy.byte-string-encoding-retained", Warning, AttributesNotTransferred),
     /// Legacy type-0 object array element count differs from declared extents.
@@ -338,6 +342,8 @@ mod tests {
                 "metadata.record-unresolved",
                 "metadata.unit-unresolved",
                 "metadata.density-flag-assumed",
+                "metadata.parameter-origin-assumed",
+                "metadata.parameter-unit-assumed",
                 "legacy.byte-string-encoding-retained",
                 "legacy.object-array-incomplete",
                 "legacy.object-payload-undefined",

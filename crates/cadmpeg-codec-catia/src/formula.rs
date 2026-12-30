@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of CATIA named values and their relations to parameters.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -49,6 +51,28 @@ mod value;
 const OWN_NAME: &str = "name";
 
 const FORMULA_TEXT_OPERATION: &str = "retain CATIA formula output expression";
+
+pub(super) fn add_count(
+    count: &mut usize,
+    delta: usize,
+    label: &'static str,
+) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(label))?;
+    Ok(())
+}
+
+pub(super) fn sub_count(
+    count: &mut usize,
+    delta: usize,
+    label: &'static str,
+) -> Result<(), CodecError> {
+    *count = count
+        .checked_sub(delta)
+        .ok_or_else(|| CodecError::malformed(label))?;
+    Ok(())
+}
 
 pub(crate) fn transfer_parameters<'a>(
     ctx: &DecodeContext<'_>,
@@ -103,7 +127,11 @@ pub(crate) fn transfer_parameters<'a>(
         .filter(|entity| in_scope(entity.object_graph.as_str()))
         .filter_map(|entity| Some((entity, entity.formula_relation()?)))
     {
-        transfer.untransferred_formula_count += 1;
+        add_count(
+            &mut transfer.untransferred_formula_count,
+            1,
+            "CATIA untransferred formula count overflow",
+        )?;
         let expression_entity = entity_of(&relation.expression_entity.reference);
         let text = expression_entity.and_then(|entity| entity.relation_expression.as_ref());
         if let Some(text) = text {
@@ -149,8 +177,16 @@ pub(crate) fn transfer_parameters<'a>(
         if active_entity
             .is_some_and(|entity| catalog_of(entity).is_some_and(|it| is_false(entity, it)))
         {
-            transfer.untransferred_formula_count -= 1;
-            transfer.inactive_formula_count += 1;
+            sub_count(
+                &mut transfer.untransferred_formula_count,
+                1,
+                "CATIA untransferred formula count underflow",
+            )?;
+            add_count(
+                &mut transfer.inactive_formula_count,
+                1,
+                "CATIA inactive formula count overflow",
+            )?;
             continue;
         }
         if let Some(entity) = output_entity {
@@ -158,8 +194,16 @@ pub(crate) fn transfer_parameters<'a>(
         }
         let mut operands = relation.inputs.iter().chain([&relation.output_entity]);
         if operands.any(|operand| operand.reference.is_null()) {
-            transfer.untransferred_formula_count -= 1;
-            transfer.external_formula_count += 1;
+            sub_count(
+                &mut transfer.untransferred_formula_count,
+                1,
+                "CATIA untransferred formula count underflow",
+            )?;
+            add_count(
+                &mut transfer.external_formula_count,
+                1,
+                "CATIA external formula count overflow",
+            )?;
             continue;
         }
         let (Some(expression_entity), Some(text), Some(sig)) =
@@ -228,10 +272,22 @@ pub(crate) fn transfer_parameters<'a>(
         })
         .map(|entity| (entity.id.as_str(), entity))
         .collect::<HashMap<_, _>>();
-    transfer.untransferred_formula_count -= drivers.definitions.len();
+    sub_count(
+        &mut transfer.untransferred_formula_count,
+        drivers.definitions.len(),
+        "CATIA transferred formula count exceeds candidates",
+    )?;
     for (output, definition) in std::mem::take(&mut drivers.definitions) {
-        transfer.check_count += usize::from(definition.is_check);
-        transfer.unchecked_formula_count += usize::from(!definition.checked);
+        add_count(
+            &mut transfer.check_count,
+            usize::from(definition.is_check),
+            "CATIA check count overflow",
+        )?;
+        add_count(
+            &mut transfer.unchecked_formula_count,
+            usize::from(!definition.checked),
+            "CATIA unchecked formula count overflow",
+        )?;
         consumed.extend(
             definition
                 .records
@@ -245,7 +301,7 @@ pub(crate) fn transfer_parameters<'a>(
     }
     for rule in rules {
         consumed.extend(rule.records.map(|entity| (entity.id.as_str(), entity)));
-        rule.assign(&drivers.outputs, &mut candidates, &mut transfer);
+        rule.assign(&drivers.outputs, &mut candidates, &mut transfer)?;
     }
     knowledge.tables(&mut candidates, &drivers, &mut transfer)?;
     let object_records = native
@@ -271,14 +327,36 @@ pub(crate) fn transfer_parameters<'a>(
         candidate.parameter.ordinal = u32::try_from(ordinal).map_err(|_| {
             CodecError::malformed("CATIA parameter ordinal exceeds its local bound")
         })?;
-        transfer.typed_parameter_count += usize::from(candidate.from_entity);
-        transfer.unread_value_count +=
-            usize::from(candidate.from_entity && candidate.parameter.value.is_none());
-        transfer.assumed_unit_count += usize::from(candidate.value_type.assumes_unit());
-        transfer.native_quantity_count +=
-            usize::from(matches!(candidate.parameter.kind, ValueKind::Native(_)));
-        transfer.domain_count += usize::from(candidate.bounded);
-        transfer.external_parameter_count += usize::from(candidate.external);
+        add_count(
+            &mut transfer.typed_parameter_count,
+            usize::from(candidate.from_entity),
+            "CATIA typed parameter count overflow",
+        )?;
+        add_count(
+            &mut transfer.unread_value_count,
+            usize::from(candidate.from_entity && candidate.parameter.value.is_none()),
+            "CATIA unread value count overflow",
+        )?;
+        add_count(
+            &mut transfer.assumed_unit_count,
+            usize::from(candidate.value_type.assumes_unit()),
+            "CATIA assumed unit count overflow",
+        )?;
+        add_count(
+            &mut transfer.native_quantity_count,
+            usize::from(matches!(candidate.parameter.kind, ValueKind::Native(_))),
+            "CATIA native quantity count overflow",
+        )?;
+        add_count(
+            &mut transfer.domain_count,
+            usize::from(candidate.bounded),
+            "CATIA parameter domain count overflow",
+        )?;
+        add_count(
+            &mut transfer.external_parameter_count,
+            usize::from(candidate.external),
+            "CATIA external parameter count overflow",
+        )?;
         transfer.parameters.push(candidate.parameter);
     }
     parameter_names::normalize(&mut transfer.parameters);
@@ -557,7 +635,12 @@ fn charge_text(
     text: &CatiaRelationExpression,
     operation: &'static str,
 ) -> Result<(), CodecError> {
-    let length = text.expression.value.len() + text.type_signature.value.len();
+    let length = text
+        .expression
+        .value
+        .len()
+        .checked_add(text.type_signature.value.len())
+        .ok_or_else(|| CodecError::malformed("CATIA formula text length overflow"))?;
     ctx.retain_bytes(u64_from_index(length), operation)
 }
 
@@ -595,13 +678,13 @@ impl<'a> Readings<'a> {
     ) -> Option<&RelationReading> {
         let inputs = relation.parameter_dependencies.as_slice();
         let known = self.0.entry(expression.id.as_str()).or_default();
-        let index = known
-            .iter()
-            .position(|(other, _)| *other == inputs)
-            .unwrap_or_else(|| {
+        let index = match known.iter().position(|(other, _)| *other == inputs) {
+            Some(index) => index,
+            None => {
                 known.push((inputs, read()));
-                known.len() - 1
-            });
+                known.len().checked_sub(1)?
+            }
+        };
         known.get(index)?.1.as_ref()
     }
 }
@@ -684,7 +767,9 @@ fn placed_references<'a>(
             return None;
         };
         let start = usize::try_from(*offset).ok()?;
-        Some((start..start + symbol.len(), reference.clone()))
+        start
+            .checked_add(symbol.len())
+            .map(|end| (start..end, reference.clone()))
     })
 }
 
@@ -830,7 +915,11 @@ fn admit_legacy_run(
     let typed_values = run.typed_values.iter().filter(|_| restated.is_none());
     for typed in typed_values {
         let Some(name) = &typed.name else {
-            transfer.unnamed += 1;
+            add_count(
+                &mut transfer.unnamed,
+                1,
+                "CATIA unnamed legacy value count overflow",
+            )?;
             continue;
         };
         let record = run
@@ -839,11 +928,19 @@ fn admit_legacy_run(
             .ok()
             .and_then(|index| run.identities.get(index));
         let Some(record) = record else {
-            transfer.unnamed += 1;
+            add_count(
+                &mut transfer.unnamed,
+                1,
+                "CATIA unnamed legacy value count overflow",
+            )?;
             continue;
         };
         let Some((value_type, stored, reading)) = legacy_typed_value(typed) else {
-            transfer.unnamed += 1;
+            add_count(
+                &mut transfer.unnamed,
+                1,
+                "CATIA unnamed legacy value count overflow",
+            )?;
             continue;
         };
         admit(
@@ -852,8 +949,16 @@ fn admit_legacy_run(
             (value_type, stored),
             typed.byte_offset,
         )?;
-        transfer.parameters += 1;
-        transfer.unitless += usize::from(reading == LegacyReading::Unitless);
+        add_count(
+            &mut transfer.parameters,
+            1,
+            "CATIA legacy parameter count overflow",
+        )?;
+        add_count(
+            &mut transfer.unitless,
+            usize::from(reading == LegacyReading::Unitless),
+            "CATIA unitless legacy parameter count overflow",
+        )?;
     }
     let mut inline = Vec::new();
     for field in &run.fields {
@@ -861,12 +966,20 @@ fn admit_legacy_run(
             continue;
         };
         let Some(role) = &field.role else {
-            transfer.unnamed += 1;
+            add_count(
+                &mut transfer.unnamed,
+                1,
+                "CATIA unnamed legacy value count overflow",
+            )?;
             continue;
         };
         let value = f64::from_bits(bits);
         if !value.is_finite() {
-            transfer.unread += 1;
+            add_count(
+                &mut transfer.unread,
+                1,
+                "CATIA unread legacy value count overflow",
+            )?;
             continue;
         }
         let value_type = inline_value_type(role);
@@ -879,8 +992,16 @@ fn admit_legacy_run(
         if let Some(graph) = restated {
             inline.push((id, member_feature_id(graph, field.entity_id)?));
         }
-        transfer.parameters += 1;
-        transfer.unitless += usize::from(value_type == ValueType::Real);
+        add_count(
+            &mut transfer.parameters,
+            1,
+            "CATIA legacy parameter count overflow",
+        )?;
+        add_count(
+            &mut transfer.unitless,
+            usize::from(value_type == ValueType::Real),
+            "CATIA unitless legacy parameter count overflow",
+        )?;
     }
     for (id, feature) in inline {
         if let Some(candidate) = candidates.0.get_mut(&id) {

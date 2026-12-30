@@ -921,6 +921,17 @@ impl ExactProfiles {
         projections.get(index.ok()?)
     }
 
+    /// The one profile feature whose sketch the profile feature `name` reuses, in each of `lanes`
+    /// that states one.
+    pub(crate) fn reused_profile(&self, lanes: &[FeatureInputLane], name: &str) -> Option<&str> {
+        let stated = lanes.iter().flat_map(|lane| {
+            let reused = self.slice(&lane.id, |walk| &walk.reused_profiles).iter();
+            reused.filter(|(reuse, _)| reuse == name)
+        });
+        let bases = stated.map(|(_, base)| base.as_str());
+        sole::sole(bases.collect::<std::collections::BTreeSet<_>>())
+    }
+
     /// The sketch object that the profile feature `name` of the lane `lane` has in the earlier
     /// stream `config`.
     pub(crate) fn shared_sketch(

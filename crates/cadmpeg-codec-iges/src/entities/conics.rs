@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic-arc classification and bounded neutral projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{points_coincide, WireProjectionInput, WireProjectionOutcome};
@@ -49,8 +51,12 @@ pub(super) fn project(
         let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
             continue;
         };
-        let values =
-            std::array::from_fn(|index| record.number(index + 1).and_then(FiniteReal::new));
+        let values = std::array::from_fn(|index| {
+            index
+                .checked_add(1)
+                .and_then(|field| record.number(field))
+                .and_then(FiniteReal::new)
+        });
         #[rustfmt::skip]
         let [
             Some(coeff_a), Some(coeff_b), Some(coeff_c), Some(coeff_d), Some(coeff_e),
@@ -238,7 +244,7 @@ pub(super) fn project(
                 let complete = points_coincide(start, end, global.minimum_resolution_mm())
                     && owners.closes(
                         entry.sequence,
-                        (last - first).rem_euclid(std::f64::consts::TAU),
+                        f64::rem_euclid(last - first, std::f64::consts::TAU),
                     );
                 arc_range([first, if complete { first } else { last }]).map(|range| {
                     (

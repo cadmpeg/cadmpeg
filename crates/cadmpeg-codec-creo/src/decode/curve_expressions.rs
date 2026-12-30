@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve-from-equation feature transfer and assignment parameters.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::graph::cycles;
@@ -182,7 +184,7 @@ fn curve_expression_parameter_names(
             .iter()
             .filter_map(|assignment| Some(assignment.parameter_target()?.0.to_ascii_lowercase())),
     );
-    let mut occurrences = BTreeMap::new();
+    let mut occurrences = BTreeMap::<String, usize>::new();
     let mut names = Vec::new();
     for assignment in assignments {
         let name = if let Some((name, _)) = assignment.parameter_target() {
@@ -192,29 +194,44 @@ fn curve_expression_parameter_names(
                 Some(name.to_owned())
             } else {
                 let occurrence = match occurrences.entry(key) {
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0usize),
+                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0_usize),
                     std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 };
-                *occurrence += 1;
+                *occurrence = occurrence.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo curve expression parameter occurrence overflows")
+                })?;
                 let mut output = name.to_owned();
-                let mut digits = [0u8; 20];
+                let mut digits = [0_u8; 20];
                 let mut value = *occurrence;
-                let mut width = 0;
+                let mut width = 0_usize;
                 loop {
-                    digits[width] = u8::try_from(value % 10).map_err(|_| {
+                    let digit = value
+                        .checked_rem(10)
+                        .ok_or_else(|| CodecError::malformed("Creo occurrence digit rem failed"))?;
+                    let slot = digits.get_mut(width).ok_or_else(|| {
+                        CodecError::malformed("Creo occurrence decimal width exceeds buffer")
+                    })?;
+                    *slot = u8::try_from(digit).map_err(|_| {
                         cadmpeg_core::CodecError::malformed(
                             "Creo occurrence decimal digit exceeds u8",
                         )
                     })?;
-                    width += 1;
-                    value /= 10;
+                    width = width.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Creo occurrence decimal width overflows")
+                    })?;
+                    value = value
+                        .checked_div(10)
+                        .ok_or_else(|| CodecError::malformed("Creo occurrence digit div failed"))?;
                     if value == 0 {
                         break;
                     }
                 }
                 output.push('#');
                 for &digit in digits[..width].iter().rev() {
-                    output.push(char::from(b'0' + digit));
+                    let ascii = b'0'.checked_add(digit).ok_or_else(|| {
+                        CodecError::malformed("Creo occurrence ASCII digit overflows u8")
+                    })?;
+                    output.push(char::from(ascii));
                 }
                 Some(output)
             }
@@ -335,7 +352,7 @@ pub(super) fn transfer_curve_expression_features(
     dimension_parameters: &BTreeMap<String, ParameterId>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut transferred_parameter_count = 0;
+    let mut transferred_parameter_count = 0_usize;
     for record in scan
         .curves
         .expressions
@@ -424,7 +441,10 @@ pub(super) fn transfer_curve_expression_features(
                 dependencies,
                 native_ref: curve_expression_record_id(record),
             });
-            transferred_parameter_count += 1;
+            transferred_parameter_count =
+                transferred_parameter_count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo transferred parameter count overflows")
+                })?;
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
         let frame = curve_expression_frame(record);

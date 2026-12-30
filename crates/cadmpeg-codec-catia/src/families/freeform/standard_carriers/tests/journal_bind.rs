@@ -837,6 +837,57 @@ fn rolling_extended_and_prev_contiguous_checks_on_journal_route() {
         true,
     );
 
+    // 0x37 0x88 contiguous mapped A:0x32 without the +2 extended sheet trailer
+    // is accepted on the journal route, while unmapped A:0x32 stays assumed.
+    let mut mapped_a32 = extended_a32(true);
+    let mapped_tail = crate::test_support::test_a5a8::a5_freeform_curve_stream().len() - 79;
+    mapped_a32[mapped_tail + 32..mapped_tail + 40].copy_from_slice(&4.0_f64.to_le_bytes());
+    mapped_a32.truncate(mapped_a32.len() - 2);
+    let mapped_len = u32::try_from(mapped_a32.len() - 8).expect("short jet");
+    mapped_a32[3..7].copy_from_slice(&mapped_len.to_le_bytes());
+    check_assumed(
+        "0x37 0x88 contiguous mapped without +2 trailer",
+        vec![mapped_a32, b2_frame(0x37, 5, &w88)],
+        1,
+        false,
+    );
+    check_assumed(
+        "0x37 0x88 contiguous unmapped A:32",
+        vec![
+            crate::test_support::test_a5a8::a5_freeform_curve_stream(),
+            b2_frame(0x37, 5, &w88),
+        ],
+        1,
+        true,
+    );
+
+    // 0x38 0x82 ruled bridge accepts a B:0x1a ellipse profile pcurve and keeps
+    // unrecognized profile classes assumed.
+    let mut ruled_82 = vec![0x82, 0x05, 0x09, 0x05, 0x01, 0x01];
+    for value in [0.0_f64, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0] {
+        ruled_82.extend_from_slice(&value.to_le_bytes());
+    }
+    check_assumed(
+        "0x38 0x82 with B:0x1a profile",
+        vec![
+            b2_frame(0x1a, 5, &[0]),
+            a5_frame(0x39, 5, &u32_guide_payload([-1.0, 3.0])),
+            b2_frame(0x38, 5, &ruled_82),
+        ],
+        2,
+        false,
+    );
+    check_assumed(
+        "0x38 0x82 with B:0x1b profile",
+        vec![
+            b2_frame(0x1b, 5, &[0]),
+            a5_frame(0x39, 5, &u32_guide_payload([-1.0, 3.0])),
+            b2_frame(0x38, 5, &ruled_82),
+        ],
+        2,
+        true,
+    );
+
     // prev_contiguous_record checks resolved record identity matches records[origin - 1].
     let pair_bytes = [
         b2_frame(0x28, 5, &[0]),

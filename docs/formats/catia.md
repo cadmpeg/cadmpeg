@@ -1583,7 +1583,9 @@ is orthonormal. For each layout, `P(U,V)=origin+U·u_axis+V·v_axis`.
 The [CATIA record layouts](../layouts/catia.md) give the fixed payload layouts.
 
 A sheet class-`38` ruled surface has two allocation references, one to a
-class-`39` guide jet and one to a profile pcurve. The reference lane starts
+class-`39` guide jet and one to a profile pcurve. The profile pcurve can be an
+A- or B-family class-`20` pcurve, a B-family class-`18` line pcurve, or a
+B-family class-`1a` ellipse pcurve. The reference lane starts
 with `82`. Its tail is `05 01 01`, a finite signed binary64 value, a unit
 vector, and the four increasing U and V limits. The guide jet supplies
 two XYZ positions and the first and second derivatives of both positions
@@ -1631,7 +1633,7 @@ An eight-reference B-family class-`37` construction payload is `88 <allocation_r
 | `+4` | `bytes[8]` | construction zero lane |
 | `+12` | `bytes[2]` | construction terminal `01 05` |
 
-Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
+Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. That carrier can be an extended sheet carrier whose explicit V end equals its chart V end, or a mapped rolling-ball carrier that carries an explicit scalar jet without the two-byte extended sheet trailer. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
 
 A reference-closed eight-reference form uses the same framing and tail offsets.
 Reference zero names an A-family class-`32` extended rolling carrier whose

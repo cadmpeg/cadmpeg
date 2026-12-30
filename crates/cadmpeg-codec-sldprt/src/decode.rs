@@ -1163,6 +1163,12 @@ fn unprojected_sketch_relation_records(
         .sketch_constraints
         .iter()
         .map(|constraint| constraint.id.as_str())
+        .chain(
+            read.row_relations
+                .spatial
+                .iter()
+                .map(|row| row.row.as_str()),
+        )
         .collect::<HashSet<_>>();
     let sketch_feature_refs = read
         .nodes
@@ -3469,6 +3475,7 @@ fn build_ir(
             &mut read.nodes,
             &read.sketches,
             &histories,
+            |name| exact_profiles.reused_profile(sketch_lanes, name),
         );
         let chosen = |name: &str| {
             let mut lanes = sketch_lanes.iter();
@@ -3563,6 +3570,12 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+        );
+        crate::resolved_features::spatial_rows::project(
+            &mut read.row_relations,
+            &read.nodes,
+            &read.spatial_sketch_entities,
+            &mut read.spatial_sketch_constraints,
         );
         (relation_points, unbound_readings, outside_profile)
     } else {
@@ -4420,7 +4433,7 @@ fn finish_design_projection(
     let replaced = projection
         .left_out_relations
         .iter()
-        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact direct operation reference fields and their derived positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::reference_index::CanonicalFeatureReferenceToken;
 use crate::om::operation_record::OperationPayload;
-use std::ops::Add;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReferenceFieldKind {
@@ -44,6 +45,7 @@ pub(crate) struct DirectReferenceFrame<O> {
     kind: ReferenceFieldKind,
     object: CanonicalFeatureReferenceToken,
     offset: O,
+    object_offset: O,
 }
 
 impl<O> DirectReferenceFrame<O> {
@@ -54,20 +56,25 @@ impl<O> DirectReferenceFrame<O> {
         self.object
     }
     pub(crate) fn byte_len(&self) -> u8 {
-        3 + self.object.byte_len()
-            + match self.kind {
-                ReferenceFieldKind::Tagged17 => 5,
-                ReferenceFieldKind::DataBlock03 => 6,
-            }
+        [
+            3_u8,
+            self.object.byte_len(),
+            match self.kind {
+                ReferenceFieldKind::Tagged17 => 5_u8,
+                ReferenceFieldKind::DataBlock03 => 6_u8,
+            },
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
-impl<O: Copy + Add<Output = O> + From<u8>> DirectReferenceFrame<O> {
+impl<O: Copy> DirectReferenceFrame<O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
     pub(crate) fn object_offset(&self) -> O {
-        self.offset + O::from(3)
+        self.object_offset
     }
 }
 
@@ -79,10 +86,12 @@ macro_rules! positioned_frame {
                 object: CanonicalFeatureReferenceToken,
                 offset: $offset,
             ) -> Option<Self> {
+                let object_offset = offset.checked_add(3)?;
                 let frame = Self {
                     kind,
                     object,
                     offset,
+                    object_offset,
                 };
                 offset.checked_add(<$offset>::from(frame.byte_len()))?;
                 Some(frame)
