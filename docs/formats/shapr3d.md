@@ -119,7 +119,7 @@ Two layouts exist:
   - `ConstraintAngleBetweenCurves(ConstraintID, SketchID, CurveID1, CurveID2, PointOfCurve1IsEndPoint, PointOfCurve2IsEndPoint, Angle)` (angle in radians; matches JSON type `0`).
   - `ConstraintArcRadius(ConstraintID, SketchID, ArcID, Radius)` and `ConstraintCircleRadius(ConstraintID, SketchID, CircleID, Radius)` (radius in meters; match JSON types `1`, `2`, `21`).
   - `ConstraintDistanceBetweenPointAndLine(ConstraintID, SketchID, LineID, PointID, Distance)` (matches JSON type `4`).
-  - `ConstraintDistanceBetweenPoints(ConstraintID, SketchID, PointID1, PointID2, Distance, TypeOfConstraint)` (`TypeOfConstraint = 2` matches JSON type `3` aligned Euclidean distance).
+  - `ConstraintDistanceBetweenPoints(ConstraintID, SketchID, PointID1, PointID2, Distance, TypeOfConstraint)` (`TypeOfConstraint = 2` matches JSON type `3` aligned Euclidean distance). A row whose `TypeOfConstraint` does not read is read as `2`, with `shapr3d:sketch.row-unreadable`.
   - `ConstraintEqualLengthLines(ConstraintID, SketchID, Line1ID, Line2ID)` (matches JSON type `9`).
   - `ConstraintHorizontalOrVerticalLine(ConstraintID, SketchID, LineID, Type)` (`0` horizontal, `1` vertical; matches JSON type `8`).
   - `ConstraintMidpointOnLine(ConstraintID, SketchID, LineID, PointID)` (matches JSON type `12`).
@@ -230,7 +230,7 @@ In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whos
 
 `HistoryTreeNodes` stores `(HistoryTreeNodeID, HistoryTreeNodeType, Properties)`. Each workspace uses one encoding for `Properties`: UTF-8 JSON when the payload starts with `{`, or MessagePack otherwise.
 
-Step order follows depth-first pre-order traversal from the type-`0` root node, because `HistoryTreeNodeID` order does not match display order. `Settings.HistorySuppressedNodes` stores a JSON object `{"nodes":[...]}` listing suppressed step node identifiers.
+Step order follows depth-first pre-order traversal from the type-`0` root node, because `HistoryTreeNodeID` order does not match display order. `Settings.HistorySuppressedNodes` stores a JSON object `{"nodes":[...]}` listing suppressed step node identifiers. A value that does not read in full gives `shapr3d:history.tree-incomplete`.
 
 ### 5.1 Node types
 

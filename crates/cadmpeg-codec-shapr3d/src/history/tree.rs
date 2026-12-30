@@ -112,6 +112,7 @@ pub(crate) struct HistoryTree {
     pub(crate) steps: Vec<StepNode>,
     pub(crate) var_defs: Vec<VarDefNode>,
     pub(crate) suppressed_ids: BTreeSet<i64>,
+    pub(crate) suppression_unread: bool,
     pub(crate) damaged_nodes: Vec<(i64, String)>,
     pub(crate) scan_capped: bool,
 }
@@ -126,7 +127,8 @@ impl HistoryTree {
         if !db.has_table("HistoryTreeNodes") {
             return Ok(None);
         }
-        let suppressed_ids = parse_suppressed_nodes(settings.get("HistorySuppressedNodes"));
+        let (suppressed_ids, suppression_unread) =
+            parse_suppressed_nodes(settings.get("HistorySuppressedNodes"));
         let mut nodes: BTreeMap<i64, HistoryNode> = BTreeMap::new();
         let mut damaged_nodes: Vec<(i64, String)> = Vec::new();
         let mut root_id: Option<i64> = None;
@@ -188,6 +190,7 @@ impl HistoryTree {
             steps: Vec::new(),
             var_defs: Vec::new(),
             suppressed_ids,
+            suppression_unread,
             damaged_nodes,
             scan_capped: outcome == ScanOutcome::Capped,
         };
@@ -275,24 +278,29 @@ impl HistoryTree {
     }
 }
 
-/// Parse `Settings.HistorySuppressedNodes` (`{"nodes":[id, ...]}`).
-pub(crate) fn parse_suppressed_nodes(raw: Option<&String>) -> BTreeSet<i64> {
+/// Parse `Settings.HistorySuppressedNodes` (`{"nodes":[id, ...]}`). The flag
+/// is true when some part of a stored value does not read.
+pub(crate) fn parse_suppressed_nodes(raw: Option<&String>) -> (BTreeSet<i64>, bool) {
     let mut out = BTreeSet::new();
     let Some(text) = raw else {
-        return out;
+        return (out, false);
     };
     let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return out;
+        return (out, true);
     };
     let Some(nodes) = value.get("nodes").and_then(Value::as_array) else {
-        return out;
+        return (out, true);
     };
+    let mut unread = false;
     for item in nodes {
-        if let Some(id) = item.as_i64() {
-            out.insert(id);
+        match item.as_i64() {
+            Some(id) => {
+                out.insert(id);
+            }
+            None => unread = true,
         }
     }
-    out
+    (out, unread)
 }
 
 #[cfg(test)]
@@ -303,14 +311,14 @@ mod tests {
     fn parses_suppressed_nodes_json_and_ignores_malformed_values() {
         let valid = r#"{"nodes":[10,42,7]}"#.to_owned();
         assert_eq!(
-            parse_suppressed_nodes(Some(&valid)),
+            parse_suppressed_nodes(Some(&valid)).0,
             BTreeSet::from([7, 10, 42])
         );
         let empty = r#"{"nodes":[]}"#.to_owned();
-        assert!(parse_suppressed_nodes(Some(&empty)).is_empty());
+        assert!(parse_suppressed_nodes(Some(&empty)).0.is_empty());
         let bad = "{not json".to_owned();
-        assert!(parse_suppressed_nodes(Some(&bad)).is_empty());
-        assert!(parse_suppressed_nodes(None).is_empty());
+        assert!(parse_suppressed_nodes(Some(&bad)).0.is_empty());
+        assert!(parse_suppressed_nodes(None).0.is_empty());
     }
 
     #[test]
@@ -383,6 +391,7 @@ mod tests {
             steps: Vec::new(),
             var_defs: Vec::new(),
             suppressed_ids: BTreeSet::new(),
+            suppression_unread: false,
             damaged_nodes: Vec::new(),
             scan_capped: false,
         };

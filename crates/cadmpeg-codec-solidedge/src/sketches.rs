@@ -1589,7 +1589,11 @@ fn emit_sketch_group(
                 member: member_id,
                 pattern: profile.pattern_sources.is_some(),
                 curve,
-                construction: profile.construction.contains(&member_id).then_some(true),
+                construction: if profile.construction.contains(&member_id) {
+                    Some(true)
+                } else {
+                    curve_flags(cluster, types, member_id).map(|_| false)
+                },
                 centerline: profile.centerline.contains(&member_id).then_some(true),
             });
         }

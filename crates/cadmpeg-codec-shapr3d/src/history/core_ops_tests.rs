@@ -1060,6 +1060,7 @@ fn collect_native_params_decodes_list_children_instead_of_node_ids() {
         steps: Vec::new(),
         var_defs: Vec::new(),
         suppressed_ids: BTreeSet::new(),
+        suppression_unread: false,
         damaged_nodes: Vec::new(),
         scan_capped: false,
     };

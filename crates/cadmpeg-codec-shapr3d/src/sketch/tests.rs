@@ -1999,7 +1999,6 @@ fn rejects_legacy_curve_id_duplicated_across_sketches() {
 
 #[test]
 fn a_legacy_constraint_reports_the_value_that_it_cannot_read() {
-    let line = r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
     let tables = |sql: &'static str, name: &'static str, row: Vec<Field<'static>>| {
         decode_tables_with_page_size(
             16_384,

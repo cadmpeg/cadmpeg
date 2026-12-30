@@ -101,6 +101,11 @@ pub(crate) fn decode_into(
             "{encoding_label} HistoryTreeNodes contains no readable type-0 root node; step order unavailable"
         )));
     }
+    if tree.suppression_unread {
+        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+            "Settings.HistorySuppressedNodes does not read in full; a suppressed step can be stated as active",
+        ));
+    }
     for (node_id, reason) in &tree.damaged_nodes {
         losses.push(
             Shapr3dLossCode::HistoryNodeDamaged
