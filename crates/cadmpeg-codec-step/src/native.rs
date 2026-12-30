@@ -11,6 +11,7 @@ pub(crate) const TASK_METHOD_GRAPHS_ARENA: &str = "task_method_graphs";
 pub(crate) const DESIGN_RECIPES_ARENA: &str = "design_recipes";
 pub(crate) const CONFIGURATION_CONTROL_ARENA: &str = "configuration_control";
 pub(crate) const KINEMATICS_ARENA: &str = "kinematics";
+pub(crate) const HARNESS_ARENA: &str = "harness";
 
 /// Resolution status of a STEP length-unit declaration or document fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

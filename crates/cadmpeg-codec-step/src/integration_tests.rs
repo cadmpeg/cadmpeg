@@ -13,6 +13,7 @@ mod csg_solids;
 mod declared_measures;
 mod design_recipes;
 mod general_tolerance;
+mod harness;
 mod header_attributes;
 mod item_names;
 mod kinematics;
