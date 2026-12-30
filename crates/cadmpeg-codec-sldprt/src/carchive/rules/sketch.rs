@@ -5453,10 +5453,9 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_body_list(false);
     let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
     let fillet = r.starts_fillet_list();
-    let shell = fillet && r.list_owner() == Some("moShell_c");
     let mut after_face = false;
     for item in &mut out {
-        if shell
+        if fillet
             && after_face
             && r.zeros(r.p, 2)
             && off(r.p, 2).is_some_and(|p| isclass(r, p, &["moCompFace_c"]).unwrap_or(false))

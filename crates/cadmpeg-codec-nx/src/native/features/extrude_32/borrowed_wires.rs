@@ -42,17 +42,12 @@ impl Serialize for FeatureExtrudePayload32Branch {
             "atom_data_blocks",
             &IterWire(frame.atoms().map(|(_, binding, _)| binding.as_deref())),
         )?;
-        wire.serialize_entry(
-            "first_indices",
-            &IterWire(frame.first_indices().map(|(token, _, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_first_indices",
-            &IterWire(
-                frame
-                    .first_indices()
-                    .map(|(token, _, _)| RawCompactIndex(token)),
-            ),
+        super::super::borrowed_wires::serialize_located_tokens(
+            &mut wire,
+            ("first_indices", "raw_first_indices", None, None),
+            frame
+                .first_indices()
+                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
         )?;
         wire.serialize_entry(
             "first_index_source_offsets",
@@ -66,17 +61,12 @@ impl Serialize for FeatureExtrudePayload32Branch {
                     .map(|(_, binding, _)| binding.as_deref()),
             ),
         )?;
-        wire.serialize_entry(
-            "second_indices",
-            &IterWire(frame.second_indices().map(|(token, _, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_second_indices",
-            &IterWire(
-                frame
-                    .second_indices()
-                    .map(|(token, _, _)| RawCompactIndex(token)),
-            ),
+        super::super::borrowed_wires::serialize_located_tokens(
+            &mut wire,
+            ("second_indices", "raw_second_indices", None, None),
+            frame
+                .second_indices()
+                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
         )?;
         wire.serialize_entry(
             "second_index_source_offsets",

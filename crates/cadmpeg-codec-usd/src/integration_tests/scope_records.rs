@@ -465,4 +465,19 @@ fn a_camera_that_no_record_takes_is_not_read() {
         let text = with_child(&bare, "def CadmpegRecord \"Front\"", child);
         assert_eq!(given_up(&text), 1, "{text}");
     }
+
+    let fisheye = with_child(
+        &bare,
+        "def CadmpegRecord \"Front\"",
+        "def Camera \"Eye\"\n{\n    float focusDistance = 1\n    uniform token projection = \"fisheye\"\n}\n",
+    );
+    let decoded = decode(&fisheye);
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code == UsdLossCode::PropertyNotTransferred.kind()
+                && loss.message.contains("projection (fisheye)")
+        }),
+        "expected PropertyNotTransferred for unknown projection token: {:#?}",
+        decoded.report().losses
+    );
 }
